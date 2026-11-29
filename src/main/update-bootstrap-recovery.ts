@@ -18,6 +18,10 @@ import {
 import { resolveUpdateTransactionFacts } from './update-transaction-states'
 import { finalizeUpdateTransactionAndCleanup, scheduleUpdateRollbackAfterExit } from './update-transaction-helper'
 
+// This is only the launch-to-journal gap; once a journal exists its owner
+// decides startup deferral. A failed spawn must not lock out the old GUI.
+const UPDATE_HANDOFF_GRACE_MS = 60_000
+
 export type UpdateBootstrapRecoveryDeps = {
   platform: NodeJS.Platform
   version: () => string
@@ -25,6 +29,7 @@ export type UpdateBootstrapRecoveryDeps = {
   relaunch: () => void
   exit: (code: number) => void
   readTransaction?: (match: { oldVersion: string, newVersion: string, installDir?: string }) => Promise<InstallerUpdateTransaction | null>
+  now?: () => number
   installerIsAlive?: typeof runtimeProcessIsAlive
   log?: (message: string) => void
 }
@@ -135,6 +140,14 @@ export async function recoverUpdateBeforeRuntimeStart(
         return true
       }
       transaction = null
+    }
+    if (!inspectionDeferred && !transaction && !result && deps.version() === pending.oldVersion) {
+      const ageMs = (deps.now?.() ?? Date.now()) - Date.parse(pending.writtenAt)
+      if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < UPDATE_HANDOFF_GRACE_MS) {
+        deps.log?.('[kun-gui updater] startup deferred while the installer establishes its update transaction')
+        deps.exit(0)
+        return true
+      }
     }
     if (installerOwnsUpdateCutover(transaction, deps.installerIsAlive)) {
       // Do not clear pending recovery or arm runtime/watchdog recovery while
