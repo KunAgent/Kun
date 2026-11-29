@@ -158,13 +158,14 @@ describe('gui updater pending state', () => {
       HealthResult: `${root}\\abc-health.json`, BackupRoot: `${root}\\backup`, PreserveOtherScope: '0',
       ProductName: 'Kun', SecondarySource: 'C:\\Legacy', Source: 'C:\\Legacy',
       StageRoot: 'C:\\Kun.kun-stage-1', Target: 'C:\\Kun',
-      UninstallRegistryKey: 'Software\\Kun\\Uninstall'
+      UninstallRegistryKey: 'Software\\Kun\\Uninstall', UpdatedAt: '2026-11-29T00:00:00.000Z'
     }
     const options = {
       platform: 'win32' as const, recoveryRoot: root, readdirApi: async () => ['abc-update.json'],
       readApi: async () => `\uFEFF${JSON.stringify(record)}`
     }
     const transaction = await pending.readInstallerUpdateTransaction({ oldVersion: '0.1.0', newVersion: '0.2.0' }, options)
+    expect(transaction?.updatedAt).toBe(record.UpdatedAt)
     expect(transaction?.recoveryEnvironment).toEqual({
       KUN_INSTALLER_APP_EXECUTABLE: record.AppExecutable,
       KUN_INSTALLER_APP_GUID: record.AppGuid,

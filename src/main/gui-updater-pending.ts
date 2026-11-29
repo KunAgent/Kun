@@ -13,6 +13,8 @@ export const GUI_UPDATE_RECOVERY_FILE = 'gui-update-recovery.json'
 export const GUI_UPDATE_BACKUP_GRACE_MS = 7 * 86_400_000
 export const GUI_UPDATE_HEALTH_RETRY_MS = 6 * 60 * 60 * 1_000
 export const GUI_UPDATE_MAX_HEALTH_ATTEMPTS = 3
+/** Keep the old GUI out of the way while the elevated installer creates its transaction. */
+export const GUI_UPDATE_HANDOFF_GRACE_MS = 10 * 60_000
 export const KUN_PENDING_UPDATE_PATH = 'KUN_PENDING_UPDATE_PATH'
 export const KUN_PENDING_UPDATE_RESULT = 'KUN_PENDING_UPDATE_RESULT'
 export const KUN_INSTALLER_OLD_VERSION = 'KUN_INSTALLER_OLD_VERSION'
@@ -82,6 +84,7 @@ export type PendingUpdateResult = {
 export type InstallerUpdateTransaction = {
   installerPid?: number
   installerProcessIdentity?: string
+  updatedAt?: string
   transactionPath: string
   schemaVersion: number
   phase: string
@@ -91,6 +94,19 @@ export type InstallerUpdateTransaction = {
   journalPath: string
   transactionRoot: string
   recoveryEnvironment: InstallerRecoveryEnvironment
+}
+
+/**
+ * A pending record is written immediately before the old GUI exits, while the
+ * installer transaction is created slightly later. During that window a
+ * second old GUI must not interpret the missing transaction as a failed update.
+ */
+export function pendingUpdateHandoffIsRecent(
+  pending: Pick<PendingUpdate, 'writtenAt'>,
+  now = Date.now()
+): boolean {
+  const writtenAt = Date.parse(pending.writtenAt)
+  return Number.isFinite(writtenAt) && writtenAt <= now && now - writtenAt < GUI_UPDATE_HANDOFF_GRACE_MS
 }
 
 export type GuiUpdateRecovery = {
@@ -474,6 +490,7 @@ export async function readInstallerUpdateTransaction(
       transactionPath,
       schemaVersion: Number(record.SchemaVersion ?? 0),
       phase: String(record.Phase ?? ''),
+      ...(typeof record.UpdatedAt === 'string' ? { updatedAt: record.UpdatedAt } : {}),
       oldVersion: match.oldVersion,
       newVersion: match.newVersion,
       backupDir: typeof record.BackupRoot === 'string' ? record.BackupRoot : '',

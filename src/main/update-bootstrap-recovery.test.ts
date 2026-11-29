@@ -15,6 +15,14 @@ vi.mock('./gui-updater-pending', () => ({
   clearGuiUpdateRecovery: vi.fn(async () => { recovery = null }),
   clearPendingUpdate: vi.fn(async () => { pending = null }),
   clearPendingUpdateResult: vi.fn(async () => { result = null }),
+  pendingUpdateHandoffIsRecent: vi.fn((value, now = Date.now()) => {
+    const writtenAt = Date.parse(String(value.writtenAt))
+    return Number.isFinite(writtenAt) && writtenAt <= now && now - writtenAt < 10 * 60_000
+  }),
+  writePendingUpdateResult: vi.fn(async (value) => {
+    result = { schemaVersion: 2, at: new Date().toISOString(), ...value }
+    return result
+  }),
   readGuiUpdateRecovery: vi.fn(async () => recovery),
   readPendingUpdate: vi.fn(async () => pending),
   readPendingUpdateResult: vi.fn(async () => result),
@@ -137,6 +145,62 @@ describe('recoverUpdateBeforeRuntimeStart', () => {
     expect(pending).not.toBeNull()
     expect(deps.relaunch).not.toHaveBeenCalled()
     expect(deps.scheduleRollback).not.toHaveBeenCalled()
+  })
+
+  it('defers startup while the installer handoff is recent but its transaction is not visible yet', async () => {
+    result = null
+    transaction = null
+    const now = Date.parse('2026-11-29T00:05:00.000Z')
+    pending = { oldVersion: '0.1.0', newVersion: '0.2.0', channel: 'stable', writtenAt: '2026-11-29T00:00:00.000Z' }
+    const { recoverUpdateBeforeRuntimeStart } = await import('./update-bootstrap-recovery')
+    const exit = vi.fn()
+    await expect(recoverUpdateBeforeRuntimeStart({
+      platform: 'win32', version: () => '0.1.0', scheduleRollback: vi.fn(), relaunch: vi.fn(), exit,
+      now: () => now
+    })).resolves.toBe(true)
+    expect(exit).toHaveBeenCalledWith(0)
+    expect(pending).not.toBeNull()
+  })
+
+  it('times out a stale prepared installer, records an aborted result, and exits without relaunching', async () => {
+    const now = Date.parse('2026-11-29T00:20:00.000Z')
+    result = null
+    transaction = {
+      phase: 'prepared', updatedAt: '2026-11-29T00:00:00.000Z', installerPid: 123,
+      installerProcessIdentity: 'win32-v1:2026-10-27T00:00:00.0000000Z',
+      backupDir: 'C:\\recovery\\update-backup-123',
+      recoveryEnvironment: { KUN_INSTALLER_TRANSACTION: 'C:\\recovery\\abc-update.json' }
+    }
+    const { recoverUpdateBeforeRuntimeStart } = await import('./update-bootstrap-recovery')
+    const terminateInstaller = vi.fn()
+    const exit = vi.fn()
+    await expect(recoverUpdateBeforeRuntimeStart({
+      platform: 'win32', version: () => '0.1.0', scheduleRollback: vi.fn(), relaunch: vi.fn(), exit,
+      now: () => now, installerIsAlive: vi.fn().mockReturnValue(true), terminateInstaller
+    })).resolves.toBe(true)
+    expect(terminateInstaller).toHaveBeenCalledWith(123, 'win32-v1:2026-10-27T00:00:00.0000000Z')
+    expect(result).toMatchObject({ outcome: 'aborted', code: 'installer_timeout', transactionState: 'prepared' })
+    expect(exit).toHaveBeenCalledWith(0)
+  })
+
+  it('does not terminate a prepared installer before the stall deadline', async () => {
+    const now = Date.parse('2026-11-29T00:05:00.000Z')
+    result = null
+    transaction = {
+      phase: 'prepared', updatedAt: '2026-11-29T00:00:00.000Z', installerPid: 123,
+      installerProcessIdentity: 'win32-v1:2026-10-27T00:00:00.0000000Z',
+      recoveryEnvironment: { KUN_INSTALLER_TRANSACTION: 'C:\\recovery\\abc-update.json' }
+    }
+    const { recoverUpdateBeforeRuntimeStart } = await import('./update-bootstrap-recovery')
+    const terminateInstaller = vi.fn()
+    const exit = vi.fn()
+    await expect(recoverUpdateBeforeRuntimeStart({
+      platform: 'win32', version: () => '0.1.0', scheduleRollback: vi.fn(), relaunch: vi.fn(), exit,
+      now: () => now, installerIsAlive: vi.fn().mockReturnValue(true), terminateInstaller
+    })).resolves.toBe(true)
+    expect(terminateInstaller).not.toHaveBeenCalled()
+    expect(result).toBeNull()
+    expect(exit).toHaveBeenCalledWith(0)
   })
 
   it('allows startup after the exact installer exits or its PID is reused', async () => {

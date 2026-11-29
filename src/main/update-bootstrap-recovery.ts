@@ -7,10 +7,12 @@ import {
   clearGuiUpdateRecovery,
   clearPendingUpdate,
   clearPendingUpdateResult,
+  pendingUpdateHandoffIsRecent,
   readGuiUpdateRecovery,
   readInstallerUpdateTransaction,
   readPendingUpdate,
   readPendingUpdateResult,
+  writePendingUpdateResult,
   writeGuiUpdateRecovery,
   type InstallerRecoveryEnvironment,
   type InstallerUpdateTransaction
@@ -24,6 +26,8 @@ export type UpdateBootstrapRecoveryDeps = {
   scheduleRollback: typeof scheduleUpdateRollbackAfterExit
   relaunch: () => void
   exit: (code: number) => void
+  now?: () => number
+  terminateInstaller?: (pid: number, processIdentity: string) => void | Promise<void>
   readTransaction?: (match: { oldVersion: string, newVersion: string, installDir?: string }) => Promise<InstallerUpdateTransaction | null>
   installerIsAlive?: typeof runtimeProcessIsAlive
   log?: (message: string) => void
@@ -34,7 +38,24 @@ const defaultDeps: UpdateBootstrapRecoveryDeps = {
   version: () => app.getVersion(),
   scheduleRollback: scheduleUpdateRollbackAfterExit,
   relaunch: relaunchApp,
-  exit: (code) => app.exit(code)
+  exit: (code) => app.exit(code),
+  terminateInstaller: (pid) => {
+    try { process.kill(pid) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    }
+  }
+}
+
+/** A stuck prepared installer must not leave the old GUI and installer spinning forever. */
+export const GUI_UPDATE_INSTALLER_STALL_TIMEOUT_MS = 10 * 60_000
+
+export function installerTransactionIsStalled(
+  transaction: Pick<InstallerUpdateTransaction, 'phase' | 'updatedAt'>,
+  now = Date.now()
+): boolean {
+  if (transaction.phase !== 'prepared' || !transaction.updatedAt) return false
+  const updatedAt = Date.parse(transaction.updatedAt)
+  return Number.isFinite(updatedAt) && updatedAt <= now && now - updatedAt >= GUI_UPDATE_INSTALLER_STALL_TIMEOUT_MS
 }
 
 type InstallerRecoveryContext = {
@@ -122,6 +143,7 @@ export async function recoverUpdateBeforeRuntimeStart(
   deps: UpdateBootstrapRecoveryDeps = defaultDeps
 ): Promise<boolean> {
   if (deps.platform !== 'win32') return false
+  const now = deps.now?.() ?? Date.now()
   const [pending, result] = await Promise.all([readPendingUpdate(), readPendingUpdateResult()])
   let transaction: InstallerUpdateTransaction | null = null
   let inspectionDeferred = false
@@ -136,10 +158,37 @@ export async function recoverUpdateBeforeRuntimeStart(
       }
       transaction = null
     }
-    if (installerOwnsUpdateCutover(transaction, deps.installerIsAlive)) {
+    const recentHandoff = Boolean(!result && pending && deps.version() === pending.oldVersion &&
+      pendingUpdateHandoffIsRecent(pending, now))
+    const installerOwnsCutover = installerOwnsUpdateCutover(transaction, deps.installerIsAlive)
+    if (installerOwnsCutover && transaction && installerTransactionIsStalled(transaction, now)) {
+      deps.log?.('[kun-gui updater] prepared installer exceeded its bounded handoff deadline; terminating owned installer')
+      try {
+        await deps.terminateInstaller?.(transaction.installerPid!, transaction.installerProcessIdentity!)
+      } catch (error) {
+        deps.log?.(`[kun-gui updater] could not terminate stalled installer: ${String(error)}`)
+      }
+      try {
+        await writePendingUpdateResult({
+          outcome: 'aborted',
+          code: 'installer_timeout',
+          message: 'The Windows update installer stopped responding during the prepared stage; recovery will retry safely.',
+          phase: 'prepared',
+          transactionState: 'prepared',
+          rollbackOutcome: 'not_started',
+          backupDir: transaction.backupDir || undefined,
+          recoveryEnvironment: transaction.recoveryEnvironment
+        })
+      } catch (error) {
+        deps.log?.(`[kun-gui updater] could not record stalled installer result: ${String(error)}`)
+      }
+      deps.exit(0)
+      return true
+    }
+    if (installerOwnsCutover || (recentHandoff && (!transaction || transaction.phase === 'prepared'))) {
       // Do not clear pending recovery or arm runtime/watchdog recovery while
       // the exact installer still owns cutover. Health probes use a separate entry.
-      deps.log?.('[kun-gui updater] startup deferred while the update installer is active')
+      deps.log?.('[kun-gui updater] startup deferred while the update installer handoff is active')
       deps.exit(0)
       return true
     }
