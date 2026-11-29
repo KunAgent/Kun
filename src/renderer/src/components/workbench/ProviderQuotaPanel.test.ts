@@ -87,10 +87,24 @@ function text(renderer: ReactTestRenderer): string {
   return JSON.stringify(renderer.toJSON())
 }
 
+function deferredQuota(): {
+  promise: Promise<ProviderQuotaListResult>
+  resolve: (value: ProviderQuotaListResult) => void
+  reject: (error: Error) => void
+} {
+  let resolve!: (value: ProviderQuotaListResult) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<ProviderQuotaListResult>((onResolve, onReject) => {
+    resolve = onResolve
+    reject = onReject
+  })
+  return { promise, resolve, reject }
+}
+
 describe('ProviderQuotaPanel', () => {
   beforeEach(async () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     vi.setSystemTime(NOW)
     clearProviderQuotaListCache()
     await i18n.changeLanguage('en')
@@ -99,6 +113,49 @@ describe('ProviderQuotaPanel', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+
+  it('shows visible feedback through a slow first load, a failure, and a retry', async () => {
+    await i18n.changeLanguage('zh')
+    const first = deferredQuota()
+    const retry = deferredQuota()
+    const listProviderQuotas = vi.fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(retry.promise)
+    const onStatusChange = vi.fn()
+    stubWindow(listProviderQuotas)
+
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = createRenderer(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { onStatusChange }))
+    })
+    expect(text(renderer)).toContain('正在加载额度…')
+    expect(renderer.root.findAllByProps({ className: 'kq-card provider-quota-placeholder' })).toHaveLength(2)
+    expect(renderer.root.findByProps({ role: 'status' })).toBeTruthy()
+    expect(onStatusChange).toHaveBeenLastCalledWith({ loading: true })
+
+    act(() => { vi.advanceTimersByTime(7_999) })
+    expect(text(renderer)).not.toContain('仍在查询额度…')
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(text(renderer)).toContain('仍在查询额度…')
+    expect(renderer.root.findAllByProps({ role: 'alert' })).toHaveLength(0)
+
+    await act(async () => first.reject(new Error('provider offline')))
+    expect(text(renderer)).toContain('未能加载额度')
+    expect(renderer.root.findAllByProps({ 'data-provider-quota-loading': true })).toHaveLength(0)
+    expect(onStatusChange).toHaveBeenLastCalledWith({ loading: false })
+
+    act(() => renderer.root.findByProps({ className: 'kq-chip-button provider-quota-retry' }).props.onClick())
+    expect(listProviderQuotas).toHaveBeenLastCalledWith({ forceRefresh: true })
+    expect(text(renderer)).toContain('正在加载额度…')
+    expect(text(renderer)).not.toContain('仍在查询额度…')
+    expect(onStatusChange).toHaveBeenLastCalledWith({ loading: true })
+
+    await act(async () => retry.resolve(result))
+    expect(renderer.root.findAllByProps({ 'data-provider-quota-loading': true })).toHaveLength(0)
+    expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(2)
+    expect(onStatusChange).toHaveBeenLastCalledWith({ loading: false, refreshedAt: result.refreshedAt })
+    act(() => renderer.unmount())
   })
 
   it('lays allowances, balances, problems and unsupported providers out as sections', async () => {
@@ -252,6 +309,37 @@ describe('ProviderQuotaPanel', () => {
     expect(onStatusChange).not.toHaveBeenCalledWith(expect.objectContaining({ loading: true }))
     await act(async () => release({ ...result, refreshedAt: '2027-01-15T08:01:01.000Z' }))
     expect(onStatusChange).toHaveBeenLastCalledWith({ loading: false, refreshedAt: '2027-01-15T08:01:01.000Z' })
+    act(() => renderer.unmount())
+  })
+
+  it('keeps a manual refresh pending when a superseded quiet read finishes', async () => {
+    const quiet = deferredQuota()
+    const manual = deferredQuota()
+    const listProviderQuotas = vi.fn()
+      .mockResolvedValueOnce(result)
+      .mockReturnValueOnce(quiet.promise)
+      .mockReturnValueOnce(manual.promise)
+    const onStatusChange = vi.fn()
+    stubWindow(listProviderQuotas)
+
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = createRenderer(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { onStatusChange, refreshKey: 0 }))
+    })
+    await act(async () => providerQuotaListCache.markStale())
+    await act(async () => renderer.update(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, {
+      onStatusChange, refreshKey: 1
+    })))
+    expect(listProviderQuotas.mock.calls).toEqual([[undefined], [undefined], [{ forceRefresh: true }]])
+
+    await act(async () => quiet.reject(new Error('superseded')))
+    expect(onStatusChange).toHaveBeenLastCalledWith({ loading: true, refreshing: true, refreshedAt: result.refreshedAt })
+    expect(renderer.root.findAllByProps({ role: 'alert' })).toHaveLength(0)
+    expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(2)
+
+    const refreshedAt = '2027-01-15T08:01:00.000Z'
+    await act(async () => manual.resolve({ ...result, refreshedAt }))
+    expect(onStatusChange).toHaveBeenLastCalledWith({ loading: false, refreshedAt })
     act(() => renderer.unmount())
   })
 

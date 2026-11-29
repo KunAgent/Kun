@@ -1,0 +1,140 @@
+[data-provider-quota-loading] {
+  --kq-track: color-mix(in srgb, var(--kq-text) 11%, transparent);
+  gap: 8px;
+}
+
+.provider-quota-load-status {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.provider-quota-loader {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  transform-origin: center;
+}
+
+.provider-quota-loader circle {
+  stroke: var(--kq-track);
+}
+
+.provider-quota-loader path {
+  stroke: var(--kq-accent);
+}
+
+.provider-quota-load-status strong,
+.provider-quota-load-error strong {
+  display: block;
+  color: var(--kq-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.provider-quota-load-status p,
+.provider-quota-load-error p {
+  margin: 2px 0 0;
+  color: var(--kq-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.provider-quota-placeholders {
+  display: grid;
+  gap: 8px;
+}
+
+.kq-card.provider-quota-placeholder {
+  gap: 12px;
+}
+
+.provider-quota-placeholder-head,
+.provider-quota-placeholder-meter > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.provider-quota-placeholder span {
+  display: block;
+  border-radius: 6px;
+  background: var(--kq-track);
+  animation: provider-quota-breathe 1.8s ease-in-out infinite;
+}
+
+.provider-quota-placeholder-head span:first-child {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 8px;
+}
+
+.provider-quota-placeholder-head span:nth-child(2) {
+  width: 112px;
+  height: 12px;
+}
+
+.provider-quota-placeholder-head span:last-child {
+  width: 32px;
+  height: 12px;
+  margin-inline-start: auto;
+}
+
+.provider-quota-placeholder-meter > div {
+  justify-content: space-between;
+}
+
+.provider-quota-placeholder-meter > div span {
+  width: 64px;
+  height: 10px;
+}
+
+.provider-quota-placeholder-meter > div span:last-child {
+  width: 28px;
+}
+
+.provider-quota-placeholder-meter > span {
+  height: 6px;
+  margin-top: 6px;
+}
+
+@keyframes provider-quota-breathe {
+  50% {
+    opacity: 0.65;
+  }
+}
+
+.kq-card.provider-quota-load-error {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
+.provider-quota-load-error-icon {
+  display: grid;
+  height: 28px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--kq-danger);
+  background: var(--ds-danger-soft);
+}
+
+.provider-quota-load-error .provider-quota-retry {
+  min-height: 30px;
+  margin-top: 12px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .provider-quota-placeholder span {
+    animation: none;
+  }
+}

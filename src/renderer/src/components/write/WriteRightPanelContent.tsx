@@ -6,6 +6,7 @@ import type { WriteRightPanelId } from '../../write/write-right-panel-state'
 import { WriteRightPanelHeader } from './WriteRightPanelHeader'
 import { useWorkConversationStage } from '../../write/work-conversation-stage'
 import { WRITE_DOCUMENT_PANEL_IDS } from './write-side-rail-items'
+import { UsageQuotaPanel } from '../workbench/UsageQuotaPanel'
 
 const WriteAssistantPanel = lazy(() =>
   import('./WriteAssistantPanel').then((module) => ({ default: module.WriteAssistantPanel }))
@@ -27,9 +28,6 @@ const SubagentDetailPanel = lazy(() =>
 )
 const McpSkillsPanel = lazy(() =>
   import('../workbench/McpSkillsPanel').then((module) => ({ default: module.McpSkillsPanel }))
-)
-const UsageQuotaPanel = lazy(() =>
-  import('../workbench/UsageQuotaPanel').then((module) => ({ default: module.UsageQuotaPanel }))
 )
 
 type WriteAssistantPanelProps = Omit<ComponentProps<typeof WriteAssistantPanel>, 'className'>
@@ -98,7 +96,7 @@ export function WriteRightPanelContent({
         return (
           <div className="flex h-full min-h-0 flex-col">
             <WriteRightPanelHeader id="usage" onCollapse={collapse} />
-            <div className="relative min-h-0 flex-1">
+            <div className="relative flex min-h-0 flex-1 flex-col">
               <UsageQuotaPanel activeThreadId={activeThreadId} active={activeId === 'usage'} />
             </div>
           </div>
