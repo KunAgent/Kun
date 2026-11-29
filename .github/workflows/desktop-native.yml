@@ -13,8 +13,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   native:
+    if: github.event_name != 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -68,3 +70,30 @@ jobs:
           sudo apt-get install -y xvfb xdotool x11-xserver-utils python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-pipewire
           xvfb-run -a resources/native/linux-desktop/desktop_input.py --probe
           xvfb-run -a sh -c 'cd native/remote-desktop/linux && /usr/bin/python3 -m unittest discover -p "*_test.py"'
+  packaged-capture:
+    name: Verify tested 0.4.8 packaged capture
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ec960331e8c71ca179c2fa6264daea77bd42e808
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.1'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build --workspace @kun/provider-catalog
+      - run: npm run ensure:electron
+      - name: Download the tested macOS artifact
+        run: gh run download 46271532731 --repo KunAgent/Kun --name pr-macos-adhoc-packages --dir capture-candidate
+      - name: Extract the Apple Silicon package and verify its version
+        run: |
+          ditto -xk capture-candidate/Kun-0.4.8-mac-arm64.zip capture-app
+          node -e "require('./scripts/packaged-app-version.cjs').assertPackagedAppVersion('capture-app/Kun.app/Contents/Resources', '0.4.8')"
+      - name: Verify shipped capture assets with a synthetic frame
+        run: npm run smoke:packaged-desktop-capture -- --app "$PWD/capture-app/Kun.app" --control-directory "$PWD/node_modules/@kun/control-runtime/baselines/darwin-arm64" --control-process
