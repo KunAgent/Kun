@@ -38,6 +38,13 @@ export async function terminateDesktopProcess(pid: number, birth: string) {
   await exec(desktopHelperPath(), ['--terminate', String(pid), birth], { windowsHide: true, timeout: 2000, maxBuffer: 4096 })
     .catch(() => { throw new Error('DESKTOP_CLEANUP_UNCONFIRMED') })
 }
+
+function nativeLeaseMs(remainingMs: number, limit: number): number {
+  // The Windows helper decodes an integer. Round down to stay within the caller's deadline.
+  if (!Number.isFinite(remainingMs)) return 0
+  return Math.max(0, Math.min(limit, Math.floor(remainingMs)))
+}
+
 /** NDJSON only; credentials and input text are never passed in process arguments or logs. */
 export class NativeDesktopInput {
   private process?: ChildProcessWithoutNullStreams
@@ -106,8 +113,8 @@ export class NativeDesktopInput {
       })
     })
   }
-  setupLease(ms: number) { return this.command('setupLease', { remainingMs: Math.min(15000, Math.max(0, ms)) }) }
-  lease(ms: number) { return this.command('lease', { remainingMs: Math.min(6000, Math.max(0, ms)) }) }
+  setupLease(ms: number) { return this.command('setupLease', { remainingMs: nativeLeaseMs(ms, 15_000) }) }
+  lease(ms: number) { return this.command('lease', { remainingMs: nativeLeaseMs(ms, 6_000) }) }
   ready() { return this.command('ready') }
   input(event: Record<string, unknown>) {
     const normalized = ['pointer.button', 'pointer.gameButton'].includes(String(event.type)) ? { ...event, button: event.button === 'right' ? 2 : event.button === 'middle' ? 1 : 0 } : event

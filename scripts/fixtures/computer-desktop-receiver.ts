@@ -35,6 +35,11 @@ void(async()=>{
     }
     return manager.snapshot().phase==='controlling'
   },'control not acquired on fresh media')
+  if (fixture.privacy) {
+    const leaseEndsAt = performance.now() + manager.snapshot().session!.expiresInMs
+    await until(async () => performance.now() >= leaseEndsAt && manager.snapshot().phase === 'controlling' &&
+      (await fixture.stats()).leaseRenewals >= 3, 'phone desktop control did not survive input lease renewal')
+  }
   const verifyPrivacy = fixture.privacy ? await exercisePrivacy(fixture, video, manager.snapshot().session!) : undefined
   manager.input('key',{code:'KeyA',pressed:true});manager.input('key',{code:'KeyA',pressed:false});manager.input('text.commit',{text:'合成测试'})
   if (fixture.gaming) {
