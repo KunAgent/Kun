@@ -14,7 +14,8 @@ const platformNames: Record<string, string> = { macos: 'macOS', windows: 'Window
 function deviceStatus(device: ComputerDevice, zh: boolean) {
   if (!device.supported || !device.enabled) {
     if (device.online === false) return zh ? '离线 · 对端未开放桌面访问' : 'Offline · desktop access is off'
-    return zh ? '请在对端开启「允许访问本机」' : 'Turn on “Allow access here” on the remote computer'
+    if (!device.enabled) return zh ? '对端桌面访问已关闭' : 'Host access is off'
+    return zh ? '对端桌面访问暂不可用' : 'Host desktop access is unavailable'
   }
   if (device.readiness === 'permission') return zh ? '需在对端允许屏幕共享' : 'Screen permission needed'
   if (device.online === false) return zh ? '离线' : 'Offline'
@@ -66,6 +67,7 @@ export function ComputerAccessPanel({ link, desktop, onBack }: { link: MobileLin
   const requests = link.state?.pairings.filter(item => item.purpose === 'desktop') ?? []
   const grants = link.state?.grants.filter(item => item.purpose === 'desktop') ?? []
   const hosting = link.state?.computerAccess === true
+  const hostLoading = link.signedIn && !hosting && (!link.state || link.state.computerStarting === true || link.state.starting === true)
   return <>
     <RemoteDetailHeader title={zh ? '电脑远程桌面' : 'Computer remote desktop'} onBack={onBack} />
     <div className="flex flex-wrap gap-2" aria-label={zh ? '电脑远控页面' : 'Computer access pages'}>
@@ -109,20 +111,20 @@ export function ComputerAccessPanel({ link, desktop, onBack }: { link: MobileLin
         {api?.systemLogin && <ComputerSystemLogin device={device} zh={zh} disabled={busy || !link.computerAllowed}
           open={address => { void run(() => api.systemLogin(device.id, address)) }} />}
       </div></RemoteGroup>)}
-      {value && !value.devices.length && link.computerAllowed ? <p className="text-[12px] text-ds-muted">{zh ? '请在另一台电脑登录同一账号，并开启「允许访问本机」。' : 'Sign in on another computer and enable access there.'}</p> : null}
+      {value && !value.devices.length && link.computerAllowed ? <p className="text-[12px] text-ds-muted">{zh ? '尚未发现其他电脑。在另一台电脑上打开 Kun 并登录同一账号后，它会显示在这里。' : 'No other computers found. Open Kun on another computer and sign in with the same account to see it here.'}</p> : null}
     </> : <>
       <RemoteGroup><div className="space-y-2 p-3"><div className="flex items-center gap-2"><span className="flex-1 text-[13px] text-ds-ink">{zh ? '允许桌面访问' : 'Allow desktop access'}</span>
-        <button type="button" className={REMOTE_BUTTON_CLASS} disabled={!api || !link.signedIn || busy || (!hosting && !link.computerAllowed)} onClick={event => runTrustedUserActivation(event, () => { void run(() => api!.enableHost(!hosting)) })}>{hosting ? zh ? '关闭' : 'Turn off' : zh ? '开启' : 'Turn on'}</button>
-      </div><p className="text-[12px] text-ds-muted">{zh ? '开启后，同账号电脑可直接查看本机桌面，并在连接后接管键鼠，无需再次确认。不会授予聊天、终端或文件权限；关闭即可停止访问。仅在本次 Kun 启用周期有效。' : 'When enabled, computers on the same account can view this desktop and take control after connecting, without another approval. Chat, terminals and files stay private. Turn off to stop access. Consent lasts for this app session.'}</p></div></RemoteGroup>
+        <button type="button" className={REMOTE_BUTTON_CLASS} disabled={!api || !link.signedIn || busy || hostLoading || (!hosting && !link.computerAllowed)} onClick={event => runTrustedUserActivation(event, () => { void run(() => link.setComputerHost(!hosting)) })}>{hostLoading ? zh ? '正在读取…' : 'Loading…' : hosting ? zh ? '关闭' : 'Turn off' : zh ? '开启' : 'Turn on'}</button>
+      </div><p className="text-[12px] text-ds-muted">{zh ? '默认允许同账号电脑查看本机桌面并控制键鼠，无需逐次确认。关闭后将停止访问，重启 Kun 也会保持关闭。此设置不授予聊天、终端或文件权限。' : 'Computers on the same account can view this desktop and control the keyboard and mouse by default. Turning access off stops it and stays in effect after restarting Kun. This does not grant chat, terminal or file access.'}</p></div></RemoteGroup>
       {hosting && desktop.value?.enabled ? <RemoteGroup><fieldset className="space-y-2 p-3 text-[12px]"><legend className="px-1 text-ds-muted">{zh ? '允许分享的显示器' : 'Displays available to share'}</legend>
         {desktop.value.displays.map(item => <label key={item.token} className="flex items-center gap-2"><input type="checkbox" checked={item.allowed}
-          disabled={busy || !link.computerAllowed || item.allowed && desktop.value!.displays.filter(display => display.allowed).length === 1}
+          disabled={busy || !link.computerAllowed || item.rotation !== 0 || item.allowed && desktop.value!.displays.filter(display => display.allowed).length === 1}
           onChange={event => {
             const tokens = desktop.value!.displays.filter(display => display.token === item.token ? event.target.checked : display.allowed).map(display => display.token)
             void run(() => link.api!.desktopConfigure!({enabled:true,displayTokens:tokens}))
-          }} />{item.label || (zh ? '显示器' : 'Display')} · {item.pixelWidth} × {item.pixelHeight}</label>)}
+          }} />{item.label || (zh ? '显示器' : 'Display')} · {item.pixelWidth} × {item.pixelHeight}{item.rotation !== 0 ? zh ? '（不支持旋转显示器）' : ' (rotated displays are not supported)' : ''}</label>)}
       </fieldset></RemoteGroup> : null}
-      {hosting && desktop.value?.enabled && desktop.value.gameSupported ? <RemoteGroup><fieldset disabled={busy} className="space-y-2 p-3 text-[12px]">
+      {hosting && desktop.value?.enabled && desktop.value.gameSupported ? <RemoteGroup><fieldset disabled={busy || !link.computerAllowed} className="space-y-2 p-3 text-[12px]">
         <legend>{zh ? '游戏串流（预览）' : 'Game streaming (preview)'}</legend>
         {(['allowGame', 'allowSystemAudio'] as const).map(key => <label key={key} className="flex items-center gap-2">
           <input type="checkbox" disabled={key === 'allowSystemAudio' && !desktop.value?.gameEnabled}

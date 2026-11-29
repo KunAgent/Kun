@@ -7,14 +7,14 @@ import { assertTrustedWorkbenchSender } from '../ipc/app-ipc-handler-utils'
 import { COMPUTER_ACCESS_CHANNELS as channels } from '../../shared/computer-access'
 import { loadIdentity, resetIdentity } from '../mobile-link/identity'
 import { MobileLinkSockets } from '../mobile-link/socket'
-import type { MobileLinkService } from '../mobile-link/service'
+import type { MobileLinkStatus } from '../../shared/mobile-link'
 import { controllerSupported } from '../remote-desktop/platform'
 import { ComputerAccessService } from './service'
 import { ComputerViewerWindow } from './viewer-window'
 import { registerComputerSession } from './lifecycle'
 import { openSystemLogin } from './system-login'
 
-export function registerComputerAccess(options: RegisterAppIpcHandlersOptions, account: ArtAccountAccess, host: MobileLinkService) {
+export function registerComputerAccess(options: RegisterAppIpcHandlersOptions, account: ArtAccountAccess, setHost: (enabled: boolean) => Promise<MobileLinkStatus>) {
   const links = join(app.getPath('userData'), 'mobile-link'), sockets = new MobileLinkSockets()
   let viewer: ComputerViewerWindow
   const service = new ComputerAccessService({ account, name: hostname(), origin: 'https://api-kun-server.com',
@@ -34,7 +34,7 @@ export function registerComputerAccess(options: RegisterAppIpcHandlersOptions, a
   handle(channels.systemLogin, (id, address) => service.systemLogin(id, address, () => options.getMainWindow()?.isFocused() === true))
   handle(channels.close, async () => { await viewer.close(); return service.status() })
   handle(channels.confirmClosed, () => service.confirmClosed())
-  handle(channels.host, value => { if (typeof value !== 'boolean') throw Error('INVALID_REQUEST'); return host.enableComputerAccess(value) })
+  handle(channels.host, value => { if (typeof value !== 'boolean') throw Error('INVALID_REQUEST'); return setHost(value) })
   app.once('will-quit', () => { unregister(); void viewer.dispose(); void service.dispose(); sockets.dispose() })
   return { async resetIdentity(owner: string) {
     await viewer.close('identity_reset'); await service.reset()

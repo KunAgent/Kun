@@ -109,7 +109,7 @@ export class ControlDesktop {
     this.virtualEnabled = status.virtualEnabled === true
     this.enabled = status.enabled; this.cached = status; this.ports.reopen(); return this.localStatus(status)
   }
-  async configureRemoteAccess(enabled: boolean, current: () => boolean = () => true) {
+  async configureRemoteAccess(enabled: boolean, current: () => boolean = () => true, source?: 'computer' | 'computer-auto') {
     const revision = ++this.revision
     this.enabled = false
     this.ports.beginStop()
@@ -117,17 +117,26 @@ export class ControlDesktop {
     this.gameEnabled = false; this.systemAudio = false; this.unlockEnabled = false
     if (!enabled) this.unlockConfigured = undefined
     if (enabled) {
-      await this.deps.prepareHost?.(true)
+      // A background start must not open the Wayland system screen chooser.
+      if (source !== 'computer-auto') await this.deps.prepareHost?.(true)
       if (revision !== this.revision || !current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
     }
     let status: DesktopAccessStatus
-    try { status = await this.command<DesktopAccessStatus>('configureRemoteAccess', enabled) }
-    catch (error) {
+    try {
+      status = await this.command<DesktopAccessStatus>('configureRemoteAccess', enabled)
+      if (enabled && source && status.supported && status.displays.some(d => d.rotation === 0 && !d.allowed)) {
+        if (revision !== this.revision || !current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
+        const displayTokens = status.displays.filter(d => d.rotation === 0).map(d => d.token)
+        status = await this.command<DesktopAccessStatus>('configure', { enabled: true, displayTokens })
+      }
+    } catch (error) {
       if (revision === this.revision) await this.deps.prepareHost?.(false)
       throw error
     }
     if (revision !== this.revision || !current()) { await this.stopAll('authorization_changed'); throw Error('DESKTOP_AUTHORITY_CHANGED') }
     if (!enabled) await this.deps.prepareHost?.(false)
+    this.gameEnabled = enabled && !!source && status.enabled && this.gameCapable
+    this.systemAudio = this.gameEnabled
     this.selected = this.selectedIds(status)
     this.virtualEnabled = status.virtualEnabled === true
     this.unlockEnabled = status.enabled && this.deps.unlockSupported?.() === true && (this.unlockConfigured ?? true)

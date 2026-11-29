@@ -110,6 +110,12 @@ export function useMobileLink() {
     computerAllowed,
     computerMembershipState,
     refreshMembership: membership.refresh,
+    setComputerHost: async (enabled: boolean) => {
+      if (!api?.computers || !accountId || (enabled && !computerAllowed)) return
+      const serial = ++operation.current
+      const next = await api.computers.enableHost(enabled)
+      if (serial === operation.current && owner.current === accountId) { ++operation.current; setState(next) }
+    },
     retryVip: () => api && signedIn && mobileAllowed && void action(() => api.reconnect(), 'start'),
     resetIdentity: () => api && void action(() => api.resetIdentity()),
     toggle: () => {
