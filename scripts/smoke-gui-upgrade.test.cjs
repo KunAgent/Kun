@@ -179,7 +179,8 @@ test('Windows CI compares published control and required same-run PR candidate w
   assert.deepEqual(job.strategy.matrix.include, [
     { source: 'published-release', baseline: '0.4.3' },
     { source: 'pull-request', baseline: '0.4.3' },
-    { source: 'pull-request', baseline: '0.4.4' }
+    { source: 'pull-request', baseline: '0.4.4' },
+    { source: 'pull-request', baseline: '0.4.6' }
   ])
   assert.equal(job.env.GUI_UPGRADE_BASELINE, '${{ matrix.baseline }}')
   assert.equal(job['continue-on-error'], "${{ matrix.source == 'published-release' }}")

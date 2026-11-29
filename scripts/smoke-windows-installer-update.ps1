@@ -1,6 +1,16 @@
 # Dot-sourced only by the clean-CI installer smoke. This exercises the compiled
 # --updated path, not a real cross-version upgrade or a normal desktop launch.
 # Runtime health data is temporary; Electron may write disposable CI-profile caches.
+function Resolve-SmokeExpectedVersion([string]$Value) {
+  if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:KUN_APP_VERSION }
+  if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:DEEPSEEK_GUI_APP_VERSION }
+  if ([string]::IsNullOrWhiteSpace($Value)) {
+    $Value = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../package.json') -Raw | ConvertFrom-Json).version
+  }
+  if ([string]::IsNullOrWhiteSpace($Value)) { throw 'The expected release version is required.' }
+  return $Value.Trim()
+}
+
 function Invoke-SmokeAutomaticUpdate([string]$Scenario) {
   Assert-True ($script:installLocation.StartsWith($script:root + '\', [StringComparison]::OrdinalIgnoreCase)) `
     'The automatic update smoke must own its temporary installation.'
@@ -11,6 +21,8 @@ function Invoke-SmokeAutomaticUpdate([string]$Scenario) {
   Assert-True ($LASTEXITCODE -eq 0) "[$Scenario] Unable to read the installed app version."
   Assert-True (-not [string]::IsNullOrWhiteSpace($version)) "[$Scenario] Installed app version is empty."
   Write-Host "[$Scenario] Installed app version: $version"
+  Assert-True ($version.Trim() -eq $script:ExpectedVersion) `
+    "[$Scenario] Installed desktop version $version does not match release target $script:ExpectedVersion."
   $sentinel = Join-Path $script:installLocation 'smoke-preserved-user-file.txt'
   $sentinelValue = 'owned smoke user file ' + [Guid]::NewGuid().ToString('N')
   Set-Content -LiteralPath $sentinel -Value $sentinelValue -Encoding UTF8

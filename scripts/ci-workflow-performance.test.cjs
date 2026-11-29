@@ -137,7 +137,8 @@ test('parallel packaging preserves required cross-version and prepared-restart c
       assert.deepEqual(job.strategy.matrix.include, [
         { source: 'published-release', baseline: '0.4.3' },
         { source: 'pull-request', baseline: '0.4.3' },
-        { source: 'pull-request', baseline: '0.4.4' }
+        { source: 'pull-request', baseline: '0.4.4' },
+        { source: 'pull-request', baseline: '0.4.6' }
       ])
     }
     assert.equal(job.strategy['fail-fast'], false)
@@ -169,8 +170,8 @@ test('current Windows stable upgrades the exact PR candidate with distinct evide
     name => name === './package.json' ? { version } : require(name),
     { env: { GUI_UPGRADE_BASELINE: baseline } }
   )
-  for (const baseline of ['0.4.3', '0.4.4']) {
-    for (const version of ['0.4.5', '0.4.10', '0.5.0', '1.0.0']) checkVersion(version, baseline)
+  for (const baseline of ['0.4.3', '0.4.4', '0.4.6']) {
+    for (const version of ['0.4.8', '0.4.10', '0.5.0', '1.0.0']) checkVersion(version, baseline)
     for (const version of ['0.4.0', baseline]) {
       assert.throws(() => checkVersion(version, baseline), /must be newer/)
     }
@@ -184,7 +185,9 @@ test('current Windows stable upgrades the exact PR candidate with distinct evide
   const smoke = job.steps.find(step => step.run?.includes('node scripts/smoke-gui-upgrade.cjs'))
   assert.match(smoke.run, /--directory cross-version-candidate --version \$version --baseline-version \$env:GUI_UPGRADE_BASELINE/)
   assert.match(smoke.run, /'published-release'\) \{ '0\.4\.4' \} else \{ node -p "require\('\.\/package.json'\).version" \}/)
-  assert.match(smoke.run, /'published-release'\) \{ 'normal' \} else \{ 'normal,busy,rollback' \}/)
+  assert.match(smoke.run, /'published-release'\) \{ 'normal' \}/)
+  assert.match(smoke.run, /GUI_UPGRADE_BASELINE -eq '0\.4\.6'\) \{ 'normal,busy,rollback,manual' \}/)
+  assert.match(smoke.run, /else \{ 'normal,busy,rollback' \}/)
   const report = 'windows-cross-version-${{ matrix.baseline }}-${{ matrix.source }}.json'
   assert.ok(smoke.run.includes(`--report ${report}`))
   const stage = job.steps.find(step => step.id === 'stage_windows_evidence')
@@ -195,6 +198,6 @@ test('current Windows stable upgrades the exact PR candidate with distinct evide
   const expand = (template, row) => template.replace('${{ matrix.baseline }}', row.baseline)
     .replace('${{ matrix.source }}', row.source)
   for (const template of [job.name, report, upload.with.name, upload.with.path]) {
-    assert.equal(new Set(job.strategy.matrix.include.map(row => expand(template, row))).size, 3)
+    assert.equal(new Set(job.strategy.matrix.include.map(row => expand(template, row))).size, 4)
   }
 })

@@ -1,5 +1,6 @@
 param(
   [string]$InstallerPath = '',
+  [string]$ExpectedVersion = '',
   [switch]$AllowLocal
 )
 
@@ -60,6 +61,7 @@ function Invoke-SmokeUninstaller {
 }
 
 try {
+  $ExpectedVersion = Resolve-SmokeExpectedVersion $ExpectedVersion
   [IO.Directory]::CreateDirectory($root) | Out-Null
   [Environment]::SetEnvironmentVariable('KUN_INSTALLER_DIAGNOSTIC_PATH', $diagnosticPath, 'Process')
 

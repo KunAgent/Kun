@@ -419,6 +419,8 @@ jobs:
             baseline: '0.4.3'
           - source: pull-request
             baseline: '0.4.4'
+          - source: pull-request
+            baseline: '0.4.6'
     env:
       GH_TOKEN: ${{ github.token }}
       GUI_UPGRADE_SOURCE: ${{ matrix.source }}
@@ -445,7 +447,7 @@ jobs:
       - name: Upgrade normally launched released ${{ matrix.baseline }} through its real updater
         run: |
           $version = if ($env:GUI_UPGRADE_SOURCE -eq 'published-release') { '0.4.4' } else { node -p "require('./package.json').version" }
-          $scenarios = if ($env:GUI_UPGRADE_SOURCE -eq 'published-release') { 'normal' } else { 'normal,busy,rollback' }
+          $scenarios = if ($env:GUI_UPGRADE_SOURCE -eq 'published-release') { 'normal' } elseif ($env:GUI_UPGRADE_BASELINE -eq '0.4.6') { 'normal,busy,rollback,manual' } else { 'normal,busy,rollback' }
           node scripts/smoke-gui-upgrade.cjs --directory cross-version-candidate --version $version --baseline-version $env:GUI_UPGRADE_BASELINE --scenarios $scenarios --report windows-cross-version-${{ matrix.baseline }}-${{ matrix.source }}.json
       - name: Stage owned cross-version evidence on the checkout volume
         id: stage_windows_evidence
