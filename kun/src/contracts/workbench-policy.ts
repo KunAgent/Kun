@@ -22,12 +22,17 @@ export type AgentWorkbenchPolicy = z.infer<typeof AgentWorkbenchPolicySchema>
 export const DEFAULT_WORKBENCH_POLICY: AgentWorkbenchPolicy = AgentWorkbenchPolicySchema.parse({})
 
 /** Missing or malformed stored policy always resolves to the conservative defaults. */
-export function resolveWorkbenchPolicy(value: unknown): AgentWorkbenchPolicy {
+export function resolveWorkbenchPolicy(value: unknown, engine: 'kun' | 'external' = 'kun'): AgentWorkbenchPolicy {
   const parsed = AgentWorkbenchPolicySchema.safeParse(value ?? {})
-  return parsed.success ? parsed.data : DEFAULT_WORKBENCH_POLICY
+  const policy = parsed.success ? parsed.data : DEFAULT_WORKBENCH_POLICY
+  if (engine !== 'external') return policy
+  // Kun's default read is not an external grant. Only an explicitly saved read opts in.
+  const explicitRead = parsed.success && typeof value === 'object' && value !== null && 'work' in value && value.work === 'read'
+  return { ...policy, work: explicitRead ? 'read' : 'off' }
 }
 
 /** Agent tool names by the capability that gates them. */
+export const DAILY_NOTES_TOOL_NAMES = ['read_daily_notes', 'add_daily_note_task', 'set_daily_note_task_done'] as const
 export const WORKBENCH_READ_CODE_TOOLS = ['list_code_projects', 'list_code_harnesses', 'search_code_threads', 'read_code_thread'] as const
 export const WORKBENCH_WRITE_CODE_TOOLS = ['create_code_task', 'get_code_task', 'message_code_task', 'stop_code_task', 'add_board_card'] as const
 export const WORKBENCH_READ_WORK_TOOLS = ['list_work_spaces', 'search_work_documents', 'read_work_document'] as const

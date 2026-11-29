@@ -1,16 +1,24 @@
 import type { ChildProcess } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
-import { join, posix } from 'node:path'
-import type {
-  ColabSessionArtifact,
-  ColabSessionView,
-  ColabStartRunRequest
+import { dirname, join, posix, resolve, sep } from 'node:path'
+import {
+  type ColabSessionArtifact,
+  type ColabSessionView,
+  type ColabStartRunRequest
 } from '../../shared/colab/colab-types'
 import { classifyColabErrorOutput, type ColabCliRuntime } from './colab-cli-runtime'
 import type { ColabCredentialStore } from './colab-credential-store'
+import {
+  buildArtifactListPython,
+  isGoogleDriveRemotePath,
+  parseArtifactListOutput,
+  resolveColabRemoteDir,
+  runSessionDriveFlushHelper,
+  runSessionDriveMountHelper
+} from './colab-drive-protocol'
 import { provisionColabHardware } from './colab-hardware-provisioner'
 import { colabUploadAccess } from './colab-upload-access'
-import { uploadRuntimeFiles } from './runtime-file-upload'
+import { uploadRuntimeFiles, type UploadAccess } from './runtime-file-upload'
 import type { ColabPythonIsolation } from './colab-python-isolation'
 import {
   buildExtendVmWatchdogPython,
@@ -20,8 +28,11 @@ import {
 import {
   collectSyncFileList,
   parseTrainingStdoutLine,
-  readWorkspaceColabConfig
+  readWorkspaceColabConfig,
+  resolveWorkspaceOutputLocalDir
 } from './colab-workspace-sync'
+import { ColabResourceMonitor, startExclusivePoll } from './colab-session-telemetry'
+import { listLiveArtifacts } from './colab-runtime-metadata'
 
 function buildRemoteShellRunnerPython(
   command: string,
@@ -61,67 +72,32 @@ sys.exit(proc.wait())
 `
 }
 
-const RUNTIME_PROBE_PYTHON = (includeGpu: boolean): string => `import shutil, subprocess
-try:
-    mt = ma = 0
-    with open("/proc/meminfo") as f:
-        for ln in f:
-            if ln.startswith("MemTotal:"): mt = int(ln.split()[1])
-            elif ln.startswith("MemAvailable:"): ma = int(ln.split()[1])
-    du = shutil.disk_usage("/content")
-    ram_used = max(0.0, (mt - ma) / 1048576.0) if mt else 0.0
-    disk_pct = round(du.used * 100.0 / du.total) if du.total else 0
-    print(f"KUN_SYS:{ram_used:.1f},{disk_pct}")
-except Exception:
-    pass
-${
-  includeGpu
-    ? `try:
-    out = subprocess.check_output(
-        ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"],
-        text=True,
-        timeout=5,
-    ).strip().splitlines()[0]
-    print("KUN_GPU:" + out)
-except Exception:
-    pass`
-    : ''
-}
-`
-
-const ARTIFACT_LIST_PYTHON = (remoteDir: string): string => `import json, os
-root = os.path.join("/content", ${JSON.stringify(remoteDir.replace(/^\/+|\/+$/g, ''))})
-items = []
-if os.path.isdir(root):
-    for name in sorted(os.listdir(root))[:40]:
-        full = os.path.join(root, name)
-        if os.path.isfile(full):
-            items.append({"name": name, "remotePath": os.path.relpath(full, "/"), "sizeBytes": os.path.getsize(full)})
-print("KUN_ARTIFACTS:" + json.dumps(items))
-`
-
 export type ActiveExecutionHandle = {
   abortController: AbortController
   child: ChildProcess | null
-  telemetryTimer: ReturnType<typeof setInterval> | null
   maxRuntimeTimer: ReturnType<typeof setTimeout> | null
 }
 
 export class ColabSessionExecutor {
   private readonly handles = new Map<string, ActiveExecutionHandle>()
 
+  private readonly resources: ColabResourceMonitor
+
   constructor(
     private readonly deps: {
       cli: ColabCliRuntime
       credentials: ColabCredentialStore
       isolation: ColabPythonIsolation
+      openExternal?: (url: string) => Promise<void>
       getSession: (sessionId: string) => ColabSessionView | undefined
       patchSession: (sessionId: string, patch: Partial<ColabSessionView>) => void
       appendLog: (sessionId: string, line: string, metricPattern?: string) => void
       onSessionAuthExpired: (connectionId: string) => void
       onSessionFinished: (session: ColabSessionView) => void
     }
-  ) {}
+  ) {
+    this.resources = new ColabResourceMonitor(deps.getSession, deps.patchSession)
+  }
 
   isRunning(sessionId: string): boolean {
     return this.handles.has(sessionId)
@@ -132,11 +108,11 @@ export class ColabSessionExecutor {
     const handle: ActiveExecutionHandle = {
       abortController: controller,
       child: null,
-      telemetryTimer: null,
       maxRuntimeTimer: null
     }
     this.handles.set(session.id, handle)
 
+    let keepTerminalHandle = false
     const savedConfig = await readWorkspaceColabConfig(request.workspaceRoot)
     const metricPattern = savedConfig?.metricPattern
 
@@ -158,6 +134,7 @@ export class ColabSessionExecutor {
         sessionsJsonPath: paths.sessionsJsonPath,
         env,
         runCli: (p) => this.deps.cli.runCommand(p),
+        upgradeCli: async () => (await this.deps.cli.ensureInstalled({ upgrade: true })).state === 'ready',
         syncTokenBack: () => this.deps.credentials.syncRuntimeTokenBack(session.connectionId),
         onAttempt: (attempt, maxAttempts, sessionName) => {
           session.sessionName = sessionName
@@ -200,6 +177,7 @@ export class ColabSessionExecutor {
         paths.sessionsJsonPath,
         env
       )
+      if (controller.signal.aborted) return
       this.scheduleMaxRuntimeTimer(session.id, handle, request.maxRuntimeHours)
 
       if (request.terminalOnly) {
@@ -208,7 +186,8 @@ export class ColabSessionExecutor {
           provisioningStep: 'start'
         })
         this.deps.appendLog(session.id, `[colab] Runtime '${session.sessionName}' ready.`)
-        this.startTelemetryLoop(session.id, paths.sessionsJsonPath, env, handle)
+        this.startRunMonitoring(session, paths.sessionsJsonPath, env, handle)
+        keepTerminalHandle = true
         return
       }
 
@@ -256,13 +235,22 @@ export class ColabSessionExecutor {
         provisioningStep: 'install'
       })
       if (request.mountDrive) {
-        await this.deps.cli.runCommand({
+        const mounted = await runSessionDriveMountHelper({
+          pythonPath: this.deps.cli.venvPythonPath,
           sessionsJsonPath: paths.sessionsJsonPath,
-          args: ['drivemount', '-s', session.sessionName, '/content/drive'],
+          sessionName: session.sessionName,
           env,
-          timeoutMs: 180_000,
-          signal: controller.signal
+          expectedEmail: session.connectionEmail,
+          signal: controller.signal,
+          openExternal: this.deps.openExternal,
+          onLog: (line) => this.deps.appendLog(session.id, line)
         })
+        await this.deps.credentials.syncRuntimeTokenBack(session.connectionId)
+        if (!mounted.ok) {
+          if (controller.signal.aborted) return
+          throw new Error(mounted.message)
+        }
+        this.deps.appendLog(session.id, `[colab] Google Drive mounted at ${mounted.mountPath}.`)
       }
       const hasRequirements = syncFiles.some((f) => f.remoteRelPath === 'requirements.txt')
       if (hasRequirements) {
@@ -279,13 +267,14 @@ export class ColabSessionExecutor {
         }
       }
 
+      if (controller.signal.aborted) return
       // Step 4: Stream training command execution
       this.deps.patchSession(session.id, {
         phase: 'running',
         provisioningStep: 'start'
       })
       this.deps.appendLog(session.id, `$ ${request.entryCommand}`)
-      this.startTelemetryLoop(session.id, paths.sessionsJsonPath, env, handle)
+      this.startRunMonitoring(session, paths.sessionsJsonPath, env, handle)
 
       const runnerPy = buildRemoteShellRunnerPython(
         request.entryCommand,
@@ -321,22 +310,37 @@ export class ColabSessionExecutor {
 
       if (controller.signal.aborted) return
 
-      // Refresh & auto-download output artifacts
-      const artifacts = await this.listRemoteArtifacts(
+      // Refresh & auto-download output artifacts (skip bulk local download only when truly persisted on mounted Drive)
+      const scan = await this.scanRemoteArtifacts(
         session.sessionName,
         request.outputRemoteDir,
         paths.sessionsJsonPath,
         env
       )
-      this.deps.patchSession(session.id, { artifacts })
-      if (artifacts.length > 0 && request.outputLocalDir.trim()) {
-        await this.downloadArtifactsToWorkspace(
-          session.sessionName,
-          artifacts,
-          join(request.workspaceRoot, request.outputLocalDir),
-          paths.sessionsJsonPath,
-          env
+      this.deps.patchSession(session.id, { artifacts: scan.items })
+      const persistedOnDrive =
+        (isGoogleDriveRemotePath(request.outputRemoteDir) && scan.driveMounted) || scan.rootMounted
+      if (persistedOnDrive) {
+        this.deps.appendLog(
+          session.id,
+          `[colab] Checkpoints & outputs saved in Google Drive: ${resolveColabRemoteDir(request.outputRemoteDir)}`
         )
+      } else {
+        if (isGoogleDriveRemotePath(request.outputRemoteDir) && !scan.driveMounted) {
+          this.deps.appendLog(
+            session.id,
+            `[colab] Warning: ${resolveColabRemoteDir(request.outputRemoteDir)} is not mounted to Google Drive; downloading outputs locally before shutdown.`
+          )
+        }
+        if (scan.items.length > 0 && request.outputLocalDir.trim()) {
+          await this.downloadArtifactsToWorkspace(
+            session.sessionName,
+            scan.items,
+            resolveWorkspaceOutputLocalDir(request.workspaceRoot, request.outputLocalDir),
+            paths.sessionsJsonPath,
+            env
+          )
+        }
       }
 
       if (exitCode !== 0) {
@@ -349,20 +353,10 @@ export class ColabSessionExecutor {
           })
           return
         }
-        this.deps.patchSession(session.id, {
-          phase: 'failed',
-          finishedAt: new Date().toISOString(),
-          errorKind: 'command_failed',
-          errorMessage: `训练命令退出码 ${exitCode}。`
-        })
-      } else {
-        this.deps.patchSession(session.id, {
-          phase: 'completed',
-          finishedAt: new Date().toISOString()
-        })
       }
 
       if (request.autoStop) {
+        await this.flushMountedDriveBestEffort(session.sessionName, paths.sessionsJsonPath, env, session.id)
         await this.deps.cli.runCommand({
           sessionsJsonPath: paths.sessionsJsonPath,
           args: ['stop', '-s', session.sessionName],
@@ -371,23 +365,41 @@ export class ColabSessionExecutor {
         })
         this.deps.appendLog(session.id, `[colab] 已自动停机（${session.sessionName}）。`)
       }
+
+      this.deps.patchSession(
+        session.id,
+        exitCode !== 0
+          ? {
+              phase: 'failed',
+              finishedAt: new Date().toISOString(),
+              errorKind: 'command_failed',
+              errorMessage: `训练命令退出码 ${exitCode}。`
+            }
+          : {
+              phase: 'completed',
+              finishedAt: new Date().toISOString()
+            }
+      )
     } catch (error) {
       if (!controller.signal.aborted) {
         const msg = error instanceof Error ? error.message : String(error)
+        if (request.autoStop) {
+          await this.bestEffortRemoteStop(session.connectionId, session.sessionName, session.id)
+        }
         this.deps.patchSession(session.id, {
           phase: 'failed',
           finishedAt: new Date().toISOString(),
           errorKind: classifyColabErrorOutput(msg),
           errorMessage: msg
         })
-        if (request.autoStop) {
-          await this.bestEffortRemoteStop(session.connectionId, session.sessionName)
-        }
       }
     } finally {
-      this.cleanupHandle(session.id)
-      const latest = this.deps.getSession(session.id)
-      if (latest) this.deps.onSessionFinished(latest)
+      if (!keepTerminalHandle && this.handles.get(session.id) === handle) {
+        this.resources.stop(session.id)
+        this.cleanupHandle(session.id)
+        const latest = this.deps.getSession(session.id)
+        if (latest) this.deps.onSessionFinished(latest)
+      }
     }
   }
 
@@ -498,82 +510,55 @@ export class ColabSessionExecutor {
     return true
   }
 
-  private startTelemetryLoop(
-    sessionId: string,
-    sessionsJsonPath: string,
-    env: Record<string, string>,
-    handle: ActiveExecutionHandle
-  ): void {
-    const poll = async (): Promise<void> => {
-      const current = this.deps.getSession(sessionId)
-      if (!current || current.phase !== 'running') return
-      const res = await this.deps.cli.runCommand({
-        sessionsJsonPath,
-        args: ['exec', '-s', current.sessionName, '--timeout', '10'],
-        env,
-        stdinText: RUNTIME_PROBE_PYTHON(current.accelerator !== 'CPU'),
-        timeoutMs: 15_000
-      })
-      const lines = res.stdout.split(/\r?\n/)
-      const patch: Partial<ColabSessionView> = {}
-      const sysLine = lines.find((l) => l.startsWith('KUN_SYS:'))
-      if (sysLine) {
-        const [ramRaw, diskRaw] = sysLine.slice('KUN_SYS:'.length).split(',')
-        const ramUsed = Number(ramRaw?.trim())
-        const diskPct = Number(diskRaw?.trim())
-        if (Number.isFinite(ramUsed)) patch.ramUsedGb = Number(ramUsed.toFixed(1))
-        if (Number.isFinite(diskPct)) patch.diskUsedPct = Math.round(diskPct)
+  private startRunMonitoring(session: ColabSessionView, sessionsJsonPath: string,
+    env: Record<string, string>, handle: ActiveExecutionHandle): void {
+    const access = colabUploadAccess({ pythonPath: this.deps.cli.venvPythonPath,
+      sessionsJsonPath, env, sessionName: session.sessionName })
+    if (handle.abortController.signal.aborted) return
+    this.resources.start(session.id, access)
+    if (!session.outputRemoteDir.trim()) return
+    startExclusivePoll(20_000, handle.abortController.signal, async () => {
+      const signal = AbortSignal.any([handle.abortController.signal, AbortSignal.timeout(15_000)])
+      const artifacts = await listLiveArtifacts(access, session.outputRemoteDir, signal)
+      if (!signal.aborted && this.deps.getSession(session.id)?.phase === 'running' && artifacts.length) {
+        this.deps.patchSession(session.id, { artifacts })
       }
-      const gpuLine = lines.find((l) => l.startsWith('KUN_GPU:'))
-      if (gpuLine) {
-        const [utilRaw, usedMbRaw] = gpuLine.slice('KUN_GPU:'.length).split(',')
-        const util = Number(utilRaw?.trim())
-        const usedGb = Number(usedMbRaw?.trim()) / 1024
-        if (Number.isFinite(util)) {
-          patch.gpuUtilizationPct = Math.round(util)
-          patch.vramUsedGb = Number.isFinite(usedGb) ? Number(usedGb.toFixed(1)) : current.vramUsedGb
-          patch.gpuHistory = [...current.gpuHistory, util].slice(-24)
-        }
-      }
-      if (Object.keys(patch).length > 0) this.deps.patchSession(sessionId, patch)
-      if (current.outputRemoteDir.trim()) {
-        const artifacts = await this.listRemoteArtifacts(
-          current.sessionName,
-          current.outputRemoteDir,
-          sessionsJsonPath,
-          env
-        )
-        if (artifacts.length > 0) {
-          this.deps.patchSession(sessionId, { artifacts })
-        }
-      }
-    }
-    void poll()
-    handle.telemetryTimer = setInterval(() => {
-      void poll()
-    }, 20_000)
+    }, false)
   }
 
-  async listRemoteArtifacts(
+  resumeResourceMonitoring(session: ColabSessionView): void {
+    let access: UploadAccess | undefined
+    this.resources.start(session.id, async (signal) => {
+      if (!access) {
+        const token = await this.deps.credentials.materializeRuntimeToken(session.connectionId)
+        signal.throwIfAborted()
+        const { paths, env } = await this.deps.isolation.prepareConnectionEnvironment(session.connectionId, token)
+        signal.throwIfAborted()
+        access = colabUploadAccess({ pythonPath: this.deps.cli.venvPythonPath,
+          sessionsJsonPath: paths.sessionsJsonPath, env, sessionName: session.sessionName, endpoint: session.endpoint })
+      }
+      return access(signal)
+    })
+  }
+
+  stopMonitoring(): void {
+    this.resources.stopAll()
+  }
+
+  private async scanRemoteArtifacts(
     sessionName: string,
     outputRemoteDir: string,
     sessionsJsonPath: string,
     env: Record<string, string>
-  ): Promise<ColabSessionArtifact[]> {
+  ): Promise<{ items: ColabSessionArtifact[]; driveMounted: boolean; rootMounted: boolean }> {
     const res = await this.deps.cli.runCommand({
       sessionsJsonPath,
       args: ['exec', '-s', sessionName, '--timeout', '10'],
       env,
-      stdinText: ARTIFACT_LIST_PYTHON(outputRemoteDir),
+      stdinText: buildArtifactListPython(outputRemoteDir),
       timeoutMs: 15_000
     })
-    const line = res.stdout.split(/\r?\n/).find((l) => l.startsWith('KUN_ARTIFACTS:'))
-    if (!line) return []
-    try {
-      return JSON.parse(line.slice('KUN_ARTIFACTS:'.length)) as ColabSessionArtifact[]
-    } catch {
-      return []
-    }
+    return parseArtifactListOutput<ColabSessionArtifact>(res.stdout)
   }
 
   async downloadArtifactsToWorkspace(
@@ -583,43 +568,77 @@ export class ColabSessionExecutor {
     sessionsJsonPath: string,
     env: Record<string, string>
   ): Promise<void> {
-    await mkdir(localDir, { recursive: true })
+    const baseDir = resolve(localDir)
+    await mkdir(baseDir, { recursive: true })
     for (const item of artifacts) {
+      const dest = resolve(baseDir, item.name)
+      if (dest === baseDir || !dest.startsWith(baseDir + sep)) continue
+      const remoteRel = item.remotePath.trim().replaceAll('\\', '/').replace(/^\/+/, '')
+      if (!remoteRel || remoteRel.split('/').some((seg) => seg === '..')) continue
+      await mkdir(dirname(dest), { recursive: true })
       await this.deps.cli.runCommand({
         sessionsJsonPath,
-        args: ['download', '-s', sessionName, item.remotePath, join(localDir, item.name)],
+        args: ['download', '-s', sessionName, remoteRel, dest],
         env,
         timeoutMs: 180_000
       })
     }
   }
 
+  private async flushMountedDriveBestEffort(
+    sessionName: string,
+    sessionsJsonPath: string,
+    env: Record<string, string>,
+    sessionId?: string
+  ): Promise<void> {
+    try {
+      const flushed = await runSessionDriveFlushHelper({
+        pythonPath: this.deps.cli.venvPythonPath,
+        sessionsJsonPath,
+        sessionName,
+        env
+      })
+      if (flushed && sessionId) {
+        this.deps.appendLog(sessionId, '[colab] Flushed Google Drive (/content/drive) before stopping.')
+      }
+    } catch {
+      // Never block VM shutdown if the runtime is already unreachable.
+    }
+  }
+
   async stopSession(sessionId: string, remoteStop = true): Promise<void> {
+    this.resources.stop(sessionId)
     const session = this.deps.getSession(sessionId)
     const handle = this.handles.get(sessionId)
     if (handle) {
-      handle.abortController.abort()
       handle.child?.kill('SIGTERM')
       this.cleanupHandle(sessionId)
     }
     if (session) {
       if (remoteStop) {
-        await this.bestEffortRemoteStop(session.connectionId, session.sessionName)
+        await this.bestEffortRemoteStop(session.connectionId, session.sessionName, session.id)
       }
+      this.resources.stop(sessionId)
       this.deps.patchSession(sessionId, {
         phase: 'stopped',
         finishedAt: new Date().toISOString()
       })
+      if (handle) this.deps.onSessionFinished(session)
     }
   }
 
-  async bestEffortRemoteStop(connectionId: string, sessionName: string): Promise<void> {
+  async bestEffortRemoteStop(
+    connectionId: string,
+    sessionName: string,
+    sessionId?: string
+  ): Promise<void> {
     try {
       const credFile = await this.deps.credentials.materializeRuntimeToken(connectionId)
       const { paths, env } = await this.deps.isolation.prepareConnectionEnvironment(
         connectionId,
         credFile
       )
+      await this.flushMountedDriveBestEffort(sessionName, paths.sessionsJsonPath, env, sessionId)
       await this.deps.cli.runCommand({
         sessionsJsonPath: paths.sessionsJsonPath,
         args: ['stop', '-s', sessionName],
@@ -635,7 +654,7 @@ export class ColabSessionExecutor {
   private cleanupHandle(sessionId: string): void {
     const handle = this.handles.get(sessionId)
     if (!handle) return
-    if (handle.telemetryTimer) clearInterval(handle.telemetryTimer)
+    handle.abortController.abort()
     if (handle.maxRuntimeTimer) clearTimeout(handle.maxRuntimeTimer)
     this.handles.delete(sessionId)
   }

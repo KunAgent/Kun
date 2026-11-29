@@ -1,9 +1,10 @@
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { CONTROL_PACKAGE_MEMBERSHIP_REQUIRED } from '../../shared/control-package'
 import { join } from 'node:path'
 import { UPDATE_TRUST, CONTROL_HOST_BUILD_GENERATION } from './update-trust'
 import { ControlPackageManager, type Manifest, type RpcPeer } from '@kun/control-host'
 import type { ClientDependencies } from '@kun/remote-protocol'
-import type { DesktopEngineDependencies } from '@kun/control-runtime/desktop'
+import type { DesktopEngineDependencies } from '../remote-desktop/session-service'
 import { ControlDesktop } from './desktop'
 import { ControlRelay } from './transport'
 import { startControlProcess, type ControlProcess } from './process'
@@ -13,10 +14,19 @@ import { logWarn } from '../logger'
 import { desktopActivityGate } from '../remote-desktop/activity-gate'
 import { stopComputerSessions } from '../computer-access/lifecycle'
 import { ControlPackageAccess } from './package-access'
+import type { ControlPackageUpdates } from './package-updates'
+
+type PackageUpdates = Pick<ControlPackageUpdates, 'run' | 'fetch'>
+const unconfiguredUpdates = {
+  run: async () => { throw Error(CONTROL_PACKAGE_MEMBERSHIP_REQUIRED) },
+  fetch: async () => { throw Error(CONTROL_PACKAGE_MEMBERSHIP_REQUIRED) }
+} satisfies PackageUpdates
 
 export class ControlRuntimeHost {
   readonly manager: ControlPackageManager
   private readonly access: ControlPackageAccess
+  private updates: PackageUpdates = unconfiguredUpdates
+  private packageChanged?: () => void
   private process?: ControlProcess
   private desktops = new Map<string, ControlDesktop>()
   private relays = new Map<string, ControlRelay>()
@@ -34,13 +44,14 @@ export class ControlRuntimeHost {
     this.manager = new ControlPackageManager({ home: join(app.getPath('userData'), 'control-packages'),
       trust: UPDATE_TRUST,
       host: { platform: process.platform, arch: process.arch, hostApi: 1, minimumVersion: '0.2.0', buildId: `kun-control-host-${CONTROL_HOST_BUILD_GENERATION}-electron${process.versions.electron}-node${process.versions.node}` },
-      fetch: (input, init) => net.fetch(String(input), init),
+      fetch: (input, init) => this.updates.fetch(input, init),
+      changed: () => this.packageChanged?.(),
       driver: { probe: (path, release) => this.probe(path, release), activate: (path, release) => this.activate(path, release),
         drain: () => this.drain(), resume: async () => { if (!this.stopping) resumeControlAdmission() }, stop: () => this.stopProcess() } })
     this.access = new ControlPackageAccess(this.manager, () => {
       const transitional = ['starting', 'activating', 'rolling_back', 'disabled', 'not_installed'].includes(this.manager.status().phase)
       return !transitional && this.process && !this.process.exited ? this.process.rpc : undefined
-    }, () => this.stopping)
+    }, () => this.stopping, { run: task => this.updates.run(task) })
     this.startup = this.initialize()
     void this.startup.catch(() => logWarn('control-package', 'CONTROL_INITIALIZATION_FAILED'))
     this.timer = setInterval(() => {
@@ -76,6 +87,10 @@ export class ControlRuntimeHost {
     return this.access.ready()
   }
   available() { return this.access.available() }
+  configurePackageUpdates(updates: PackageUpdates, changed: () => void) {
+    this.updates = updates
+    this.packageChanged = changed
+  }
   packageOperation(operation: 'check' | 'install' | 'apply') { return this.access.operation(operation) }
   captureDirectory() { if (!this.directory || this.stopping) throw Error('CONTROL_PROCESS_UNAVAILABLE'); return this.directory }
   async viewerResource() {

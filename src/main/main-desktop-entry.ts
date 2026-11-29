@@ -3,6 +3,7 @@ import { stopBuiltinTerminalEngines } from './remote-terminal/engine'
 import { stopBuiltinSimulatorEngines } from './remote-simulator/engine'
 import { app } from 'electron'
 import {
+  gotSingleInstanceLock,
   mainState,
   runningClawScheduleMcpServer
 } from './main-app-context'
@@ -15,10 +16,11 @@ import {
 } from './main-lifecycle'
 import { stopRuntimeWatchdog } from './main-runtime-health'
 import { requestProviderMutationFlush } from './provider-mutation-barrier'
-import { startMainApp } from './main-ready'
+import { exitSecondaryDesktopInstance, startMainApp } from './main-ready'
 import { desktopProcessStack } from './runtime/desktop-process-stack'
 import { notifyApplicationQuitting } from './app-quit-signal'
 import { beginOwnedProcessShutdown } from '../../kun/src/process/owned-process.js'
+import { installMacosNativeExitGuard } from './runtime/macos-native-exit-guard'
 import {
   packagedUpdateHandoffSmokeFailure,
   packagedUpdateHandoffSmokeRequested,
@@ -26,6 +28,10 @@ import {
 } from './packaged-update-handoff-smoke'
 
 export function startDesktopMainEntry(): void {
+  if (!gotSingleInstanceLock) {
+    void exitSecondaryDesktopInstance()
+    return
+  }
   // Record every ipcMain.handle channel before any registration so the Remote
   // gateway can dispatch browser invokes through the same handlers.
   installRemoteIpcRegistry()
@@ -55,6 +61,8 @@ export function startDesktopMainEntry(): void {
 
   let quitBarrierPromise: Promise<void> | null = null
   let quitBarrierCompleted = false
+  let quitCleanupConfirmed = false
+  installMacosNativeExitGuard(app, () => quitBarrierCompleted && quitCleanupConfirmed)
 
   app.on('before-quit', (event) => {
     if (quitBarrierCompleted) return
@@ -65,6 +73,7 @@ export function startDesktopMainEntry(): void {
     beginOwnedProcessShutdown()
     stopRuntimeWatchdog()
     stopCheckpointCleanupTimer()
+    console.info('[kun-gui] application quit: cleanup starting')
     quitBarrierPromise = (async () => {
       try {
         await stopBuiltinSimulatorEngines().catch(() => console.warn('[kun-gui] simulator cleanup was not confirmed'))
@@ -89,11 +98,12 @@ export function startDesktopMainEntry(): void {
         }
         stopRuntimeWatchdog()
         stopCheckpointCleanupTimer()
-        if (!runtimeShutdown.isStoppedForQuit) {
-          await stopManagedRuntimesForQuit().catch((error) => {
-            console.warn('[kun-gui] failed to stop Kun runtime:', error)
-          })
-        }
+        // Even an update-prepared quit must release the final session reservation.
+        await stopManagedRuntimesForQuit().then(() => {
+          quitCleanupConfirmed = runtimeShutdown.isStoppedForQuit
+        }).catch((error) => {
+          console.warn('[kun-gui] failed to stop Kun runtime:', error)
+        })
         if (runtimeShutdown.isStoppedForQuit) {
           try { releaseRuntimeDataRecoveryMigrationLock() } catch (error) {
             console.error('[kun-gui] failed to release Runtime data recovery lock during quit:', error)
@@ -101,6 +111,7 @@ export function startDesktopMainEntry(): void {
         }
       } finally {
         quitBarrierCompleted = true
+        console.info(`[kun-gui] application quit: cleanup confirmed=${quitCleanupConfirmed}`)
         app.quit()
       }
     })()

@@ -3,13 +3,17 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { basename, join, posix } from 'node:path'
 import type { KunColabSettingsV1 } from '../../shared/app-settings-colab'
 import type { RuntimeUploadResult } from '../../shared/colab/runtime-upload'
+import { runSessionDriveProbeHelper } from './colab-drive-protocol'
 import { colabUploadAccess } from './colab-upload-access'
 import { uploadRuntimeFiles, type UploadOptions } from './runtime-file-upload'
 import { activeDrivePullSessions } from './colab-drive-notebooks'
 import type { ColabSessionView, ColabUntrackedSession } from '../../shared/colab/colab-types'
 import {
+  buildColabCcuInfoPython,
   classifyColabErrorOutput,
   type ColabCliRuntime,
+  type ParsedColabUsage,
+  parseColabCcuInfoOutput,
   parseColabSessionsOutput,
   parseColabUsageOutput
 } from './colab-cli-runtime'
@@ -17,6 +21,29 @@ import type { ColabCredentialStore } from './colab-credential-store'
 import type { ColabPythonIsolation } from './colab-python-isolation'
 import type { ColabSessionExecutor } from './colab-session-executor'
 import type { PersistedConnectionRecord } from './colab-state-store'
+import { resolveWorkspaceOutputLocalDir } from './colab-workspace-sync'
+
+export function deriveColabPlanLabel(parsed: ParsedColabUsage): string {
+  const tier = parsed.subscriptionTier ?? ''
+  if (/ultra/i.test(tier) || parsed.eligibleAccelerators?.includes('H100')) {
+    return 'Google AI Ultra'
+  }
+  if (
+    /pro_plus|pro\+/i.test(tier) ||
+    parsed.balanceCu >= 300 ||
+    parsed.eligibleAccelerators?.includes('G4')
+  ) {
+    return 'Colab Pro+'
+  }
+  if (
+    /\bpro\b/i.test(tier) ||
+    parsed.balanceCu > 0 ||
+    parsed.eligibleAccelerators?.some((acc) => acc === 'A100' || acc === 'L4' || acc === 'V6E1')
+  ) {
+    return 'Colab Pro'
+  }
+  return 'Colab'
+}
 
 export async function pollColabBalancesAndRemoteSessions(options: {
   targets: PersistedConnectionRecord[]
@@ -37,26 +64,48 @@ export async function pollColabBalancesAndRemoteSessions(options: {
       const credFile = await options.credentials.materializeRuntimeToken(conn.id)
       const { paths, env } = await options.isolation.prepareConnectionEnvironment(conn.id, credFile)
 
-      const usageRes = await options.cli.runCommand({
-        sessionsJsonPath: paths.sessionsJsonPath,
-        args: ['usage'],
-        env,
-        timeoutMs: 20_000
-      })
-      await options.credentials.syncRuntimeTokenBack(conn.id)
-
-      if (usageRes.exitCode !== 0) {
-        if (classifyColabErrorOutput(`${usageRes.stdout}\n${usageRes.stderr}`) === 'auth_expired') {
+      let parsed: ParsedColabUsage | null = null
+      if (typeof options.cli.runPythonScript === 'function') {
+        const ccuRes = await options.cli.runPythonScript({
+          script: buildColabCcuInfoPython(paths.sessionsJsonPath),
+          env,
+          timeoutMs: 20_000
+        })
+        await options.credentials.syncRuntimeTokenBack(conn.id)
+        if (ccuRes.exitCode === 0) {
+          parsed = parseColabCcuInfoOutput(ccuRes.stdout)
+        } else if (classifyColabErrorOutput(`${ccuRes.stdout}\n${ccuRes.stderr}`) === 'auth_expired') {
           conn.status = 'expired'
+          continue
         }
-        continue
       }
-      const parsed = parseColabUsageOutput(usageRes.stdout)
+
+      if (!parsed) {
+        const usageRes = await options.cli.runCommand({
+          sessionsJsonPath: paths.sessionsJsonPath,
+          args: ['usage'],
+          env,
+          timeoutMs: 20_000
+        })
+        await options.credentials.syncRuntimeTokenBack(conn.id)
+
+        if (usageRes.exitCode !== 0) {
+          if (classifyColabErrorOutput(`${usageRes.stdout}\n${usageRes.stderr}`) === 'auth_expired') {
+            conn.status = 'expired'
+          }
+          continue
+        }
+        parsed = parseColabUsageOutput(usageRes.stdout)
+      }
+
       if (parsed) {
         conn.balanceCu = Number(parsed.balanceCu.toFixed(1))
         conn.burnRateCuPerHour = Number(parsed.burnRateCuPerHour.toFixed(2))
-        conn.planLabel =
-          conn.balanceCu >= 300 ? 'Colab Pro+' : conn.balanceCu > 0 ? 'Colab Pro' : 'Colab'
+        if (parsed.eligibleAccelerators) {
+          conn.eligibleAccelerators = parsed.eligibleAccelerators
+          conn.ineligibleAccelerators = parsed.ineligibleAccelerators ?? []
+        }
+        conn.planLabel = deriveColabPlanLabel(parsed)
         conn.updatedAt = new Date().toISOString()
 
         if (
@@ -95,6 +144,7 @@ export async function pollColabBalancesAndRemoteSessions(options: {
               endpoint: item.endpoint,
               remoteLabel: item.untracked ? `colab-${item.endpoint.slice(-4)}` : item.name,
               accelerator: item.accelerator,
+              ...(item.highMem ? { highMem: true } : {}),
               variant: item.variant,
               detectedAt: new Date().toISOString()
             })
@@ -136,28 +186,90 @@ export async function stopRemoteUntrackedEndpoint(options: {
   }
 }
 
+export function normalizeColabUploadTargetDir(targetRemoteDir?: string): string {
+  const cleaned = (targetRemoteDir ?? '').trim().replace(/^\/+|\/+$/g, '')
+  if (!cleaned) return 'content'
+  if (
+    cleaned.includes('\\') ||
+    [...cleaned].some((ch) => ch.charCodeAt(0) < 32) ||
+    cleaned.split('/').some((seg) => !seg || seg === '.' || seg === '..') ||
+    (cleaned !== 'content' && !cleaned.startsWith('content/'))
+  ) {
+    throw new Error('Invalid Colab upload destination directory.')
+  }
+  return cleaned
+}
+
 export async function uploadFilesToColabSession(options: {
   session: ColabSessionView
   localPaths: string[]
+  targetRemoteDir?: string
   transfer?: UploadOptions
   cli: ColabCliRuntime
   credentials: ColabCredentialStore
   isolation: ColabPythonIsolation
+  fetchImpl?: typeof fetch
+  spawnProcess?: typeof spawn
 }): Promise<RuntimeUploadResult> {
   try {
+    const destDir = normalizeColabUploadTargetDir(options.targetRemoteDir)
+    if (
+      destDir === 'content/drive' ||
+      (destDir.startsWith('content/drive/') &&
+        !/^content\/drive\/(MyDrive|My Drive|Shareddrives)(\/|$)/.test(destDir))
+    ) {
+      return {
+        ok: false,
+        uploadedCount: 0,
+        message: 'Choose a folder inside /content/drive/MyDrive to upload files.'
+      }
+    }
     const credFile = await options.credentials.materializeRuntimeToken(options.session.connectionId)
     const { paths, env } = await options.isolation.prepareConnectionEnvironment(
       options.session.connectionId,
       credFile
     )
+    const driveMountMatch = /^content\/([^/]+)\/(?:MyDrive|My Drive|Shareddrives)(?:\/|$)/.exec(
+      destDir
+    )
+    if (driveMountMatch) {
+      const mountPoint = `/content/${driveMountMatch[1]}`
+      const probed = await runSessionDriveProbeHelper({
+        pythonPath: options.cli.venvPythonPath,
+        sessionsJsonPath: paths.sessionsJsonPath,
+        sessionName: options.session.sessionName,
+        env,
+        mountPoint,
+        signal: options.transfer?.signal,
+        spawnProcess: options.spawnProcess
+      })
+      if (options.transfer?.signal?.aborted) {
+        return { ok: false, canceled: true, uploadedCount: 0 }
+      }
+      if (!probed.mounted) {
+        return {
+          ok: false,
+          uploadedCount: 0,
+          message: `Mount Google Drive (${mountPoint}) before uploading files to Drive.`
+        }
+      }
+    }
     const access = colabUploadAccess({
-      pythonPath: options.cli.venvPythonPath, sessionsJsonPath: paths.sessionsJsonPath,
-      sessionName: options.session.sessionName, env
+      pythonPath: options.cli.venvPythonPath,
+      sessionsJsonPath: paths.sessionsJsonPath,
+      sessionName: options.session.sessionName,
+      env
     })
     return await uploadRuntimeFiles(options.localPaths.map((localPath) => ({
-      localPath, remotePath: posix.join('content', basename(localPath))
-    })), access, options.transfer)
-  } catch {
+      localPath, remotePath: posix.join(destDir, basename(localPath))
+    })), access, options.transfer, options.fetchImpl)
+  } catch (error) {
+    if (options.transfer?.signal?.aborted) {
+      return { ok: false, canceled: true, uploadedCount: 0 }
+    }
+    if (error instanceof Error && error.message.includes('Invalid Colab upload destination')) {
+      return { ok: false, uploadedCount: 0, message: error.message }
+    }
     return { ok: false, uploadedCount: 0, message: 'Could not prepare the connected Colab runtime for upload.' }
   }
 }
@@ -176,16 +288,27 @@ export async function downloadArtifactsFromColabSession(options: {
       options.session.connectionId,
       credFile
     )
-    const localDir = join(
+    const localDir = resolveWorkspaceOutputLocalDir(
       options.session.workspaceRoot || process.cwd(),
       options.session.outputLocalDir || './outputs'
     )
     await mkdir(localDir, { recursive: true })
     if (options.remotePath) {
-      const dest = join(localDir, basename(options.remotePath))
+      const normalizedRemote = options.remotePath.trim().replaceAll('\\', '/').replace(/^\/+|\/+$/g, '')
+      const fileName = posix.basename(normalizedRemote)
+      if (
+        !normalizedRemote.startsWith('content/') ||
+        normalizedRemote.split('/').some((seg) => !seg || seg === '.' || seg === '..') ||
+        !fileName ||
+        fileName === '.' ||
+        fileName === '..'
+      ) {
+        return { ok: false, message: 'Invalid remote file path.' }
+      }
+      const dest = join(localDir, fileName)
       const res = await options.cli.runCommand({
         sessionsJsonPath: paths.sessionsJsonPath,
-        args: ['download', '-s', options.session.sessionName, options.remotePath, dest],
+        args: ['download', '-s', options.session.sessionName, normalizedRemote, dest],
         env,
         timeoutMs: 180_000
       })

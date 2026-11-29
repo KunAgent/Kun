@@ -5,6 +5,7 @@ import { SidebarCommandRow, SidebarIconButton } from './SidebarPrimitives'
 import { SidebarFocusModeControl } from './SidebarFocusModeControl'
 import { SidebarFocusModeSwitch, SidebarKunStatus, useSidebarSceneFooter } from './SidebarKunFooter'
 import { SidebarGuiUpdate } from './SidebarGuiUpdate'
+import { SidebarControlPackageUpdate } from './SidebarControlPackageUpdate'
 import { GuidedToursButton } from '../guided-tour/GuidedToursButton'
 import { KunAccountControl, kunAccountAvailable } from '../account/KunAccountControl'
 import '../account/kun-account-dock.css'
@@ -82,6 +83,7 @@ export function SidebarStandardFooter({
             <KunAccountControl variant="mini" onOpenSettings={onOpenSettings} />
             <div className="min-w-0 flex-1" data-footer-settings-slot="spacer" />
             <SidebarGuiUpdate />
+            <SidebarControlPackageUpdate />
             <SidebarFocusModeSwitch enabled={focusModeEnabled} onChange={onFocusModeChange} />
             <div className="kun-account-focus-tools flex items-center gap-1">
               {settingsButton}
@@ -97,6 +99,7 @@ export function SidebarStandardFooter({
         <div className="ds-sidebar-footer-bar kun-account-dock-bar relative flex items-center gap-1">
           <div className="min-w-0 flex-1" data-footer-settings-slot="spacer" />
           <SidebarGuiUpdate />
+          <SidebarControlPackageUpdate />
           <SidebarFocusModeSwitch enabled={focusModeEnabled} onChange={onFocusModeChange} />
           {tools}
         </div>
@@ -128,6 +131,7 @@ export function SidebarStandardFooter({
           </div>
         ) : <div className="min-w-0 flex-1" data-footer-settings-slot="spacer" />}
         <SidebarGuiUpdate />
+        <SidebarControlPackageUpdate />
         {!sceneFooter ? (
           <>
             <SidebarFocusModeSwitch enabled={focusModeEnabled} onChange={onFocusModeChange} />

@@ -38,9 +38,15 @@ vi.mock('@kun/control-host', () => ({ControlPackageManager: class {
 import { ControlRuntimeHost } from './runtime-host'
 import { resumeControlAdmission } from './admission'
 let host: ControlRuntimeHost | undefined
+const updateFetch = vi.fn<typeof fetch>()
+function permittedHost() {
+  const value = new ControlRuntimeHost()
+  value.configurePackageUpdates({ run: task => task(), fetch: updateFetch }, () => {})
+  return value
+}
 afterEach(async () => {await host?.shutdown(); host = undefined; h.processes.length = 0; vi.clearAllMocks(); vi.useRealTimers(); resumeControlAdmission()})
 it('starts without a baseline and does not download for status, disabled desktop or check operations', async () => {
-  vi.useFakeTimers(); host = new ControlRuntimeHost()
+  vi.useFakeTimers(); host = permittedHost()
   expect(h.manager.options.baseline).toBeUndefined()
   expect(await host.available()).toBeUndefined()
   const desktop = host.desktop({supported: () => true, displays: () => [], arbiter: {release: async () => {}}, indicator: {hide() {}}} as any)
@@ -53,8 +59,26 @@ it('starts without a baseline and does not download for status, disabled desktop
   expect(h.manager.install).not.toHaveBeenCalled()
   expect(h.processes).toHaveLength(0)
 })
+it('revalidates before automatic checks and does not contact the feed after entitlement is lost', async () => {
+  vi.useFakeTimers()
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+  try {
+    host = permittedHost()
+    const install = host.ready()
+    await vi.advanceTimersByTimeAsync(31000)
+    await install
+    h.manager.check.mockImplementation(() => h.manager.options.fetch('https://updates.test/metadata'))
+    updateFetch.mockResolvedValue(new Response())
+    await vi.advanceTimersByTimeAsync(6 * 3600000)
+    expect(updateFetch).toHaveBeenCalledOnce()
+    host.configurePackageUpdates({ run: async () => { throw Error('CONTROL_MEMBERSHIP_REQUIRED') }, fetch: updateFetch }, () => {})
+    await vi.advanceTimersByTimeAsync(6 * 3600000)
+    expect(h.manager.check).toHaveBeenCalledOnce()
+    expect(updateFetch).toHaveBeenCalledOnce()
+  } finally { random.mockRestore() }
+})
 it('first-use download leaves waiting viewer opens intact and deduplicates concurrent demands', async () => {
-  vi.useFakeTimers(); host = new ControlRuntimeHost()
+  vi.useFakeTimers(); host = permittedHost()
   const a = host.ready(), b = host.ready()
   await vi.advanceTimersByTimeAsync(1000)
   expect(await host.available()).toBeUndefined() // Activation health and engine attach are still running.
@@ -67,7 +91,7 @@ it('first-use download leaves waiting viewer opens intact and deduplicates concu
   expect(h.manager.install).toHaveBeenCalledTimes(1)
 })
 it('preserves pending desktop enable and relay start across first-install drains', async () => {
-  vi.useFakeTimers(); host = new ControlRuntimeHost()
+  vi.useFakeTimers(); host = permittedHost()
   const desktop = host.desktop({supported: () => true, displays: () => [], arbiter: {release: async () => {}}, indicator: {hide() {}}} as any)
   const relay = host.relay({ticket: vi.fn(), renew: vi.fn(), socket: vi.fn(), state: vi.fn()} as any)
   const enabled = desktop.configureRemoteAccess(true)
@@ -83,7 +107,7 @@ it('preserves pending desktop enable and relay start across first-install drains
   relay.stop()
 })
 it('routes host tickets and events again when a suspended relay starts again', async () => {
-  vi.useFakeTimers(); host = new ControlRuntimeHost()
+  vi.useFakeTimers(); host = permittedHost()
   const diagnostic = vi.fn()
   const relay = host.relay({ticket: vi.fn(async () => ({url: 'wss://authorized.test/ws', ticket: 'private-ticket'})),
     renew: vi.fn(), socket: vi.fn(), diagnostic} as any)

@@ -1,6 +1,12 @@
 {
   "rightPanelColab": "Colab",
   "colab": {
+    "gpuLoad": "Загрузка GPU",
+    "staleSample": "Данные устарели",
+    "lastSample": "Последний замер",
+    "awaitSample": "Ожидание замера",
+    "resourceTrends": "Графики ресурсов",
+    "adoptForResources": "Возьмите экземпляр под управление, чтобы увидеть расход ресурсов.",
     "panelTitle": "Colab",
     "emptyTitle": "Аккаунт Google ещё не подключён",
     "emptyDesc": "Войдите, чтобы запускать GPU-сессии Colab прямо из этого рабочего пространства.",
@@ -115,8 +121,11 @@
     "hoursOption": "{{hours}} ч",
     "autoStopCheckbox": "Автоостановка VM после завершения или сбоя (экономит CU)",
     "saveConfigCheckbox": "Сохранить настройки в kun.colab.json",
-    "advancedToggle": "Дополнительно (переменные среды, Google Drive, скрипт)",
+    "advancedToggle": "Дополнительно (переменные среды, скрипт)",
     "mountDriveCheckbox": "Смонтировать Google Drive в /content/drive",
+    "mountDriveDesc": "Рекомендуется для больших моделей и чекпоинтов (сброс буфера перед остановкой)",
+    "useDriveCheckpointsBtn": "В чекпоинты Диска",
+    "driveOutputPersistedHint": "Путь находится на Google Диске — большие чекпоинты сохраняются прямо на Диске без скачивания на диск ПК.",
     "envVarsLabel": "Переменные среды (KEY=VALUE построчно)",
     "setupScriptLabel": "Команды перед запуском (необязательно)",
     "preflightEstimate": "Загрузка ~{{size}} · Макс. ~{{maxCu}} CU (баланс {{balance}} CU)",
@@ -133,6 +142,10 @@
     "locateBtn": "Показать",
     "billedToHint": "Списывается с «{{name}}»",
     "sessionsLabel": "Сеансы",
-    "backToOverview": "К обзору"
+    "backToOverview": "К обзору",
+    "tpuHbmLabel": "{{gb}} ГБ HBM · TPU",
+    "highMemCheckbox": "Использовать ВМ с увеличенной ОЗУ (--high-mem)",
+    "errNotEntitledTitle": "Аккаунту недоступен {{accelerator}}",
+    "errNotEntitledDesc": "Для этого ускорителя требуется более высокий тариф (например, Colab Pro+ или Google AI Ultra) или баланс CU."
   }
 }

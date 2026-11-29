@@ -67,6 +67,7 @@ import {
 } from './extensions/extension-webview-security'
 import { probeRuntimeApi } from './main-runtime-health'
 import { createAppSandboxWebviewGuard } from './app-sandbox/app-sandbox-guards'
+import { widgetAppForContents } from './widget-apps/activation'
 import { appSandboxRegistry, notifyAppSandboxClosed, registerAppSandboxShellRelay } from './app-sandbox/app-sandbox-host'
 import {
   beginBrowserUseHostShutdown,
@@ -201,7 +202,9 @@ export const runtimeShutdown = new ManagedRuntimeShutdownCoordinator(async () =>
         store: mainState.store,
         hasBinding: Boolean(browserUseBinding),
         runtimeIsLive: kunRuntimeAdapter.isChildRunning(),
-        revoke: (settings) => revokeManagedRuntimeBrowserUseBinding(settings, browserUseBinding)
+        // Let the best-effort revoke settle before the shared phase deadline.
+        deadline: cleanup.deadline(2_000) - 100,
+        revoke: (settings, timeoutMs) => revokeManagedRuntimeBrowserUseBinding(settings, browserUseBinding, { timeoutMs })
       })
   }, cleanup.deadline(2_000))
   const releaseLeases = mainState.shutdownDesktopResourceLeases
@@ -353,7 +356,8 @@ export function installDevPreviewWebviewGuards(options: {
       registry: appSandboxRegistry,
       preloadPath: resolveNamedPreloadPath(app.getAppPath(), 'app-sandbox-shell'),
       isTrustedWorkbench: (contents) => Boolean(
-        mainState.mainWindow && !mainState.mainWindow.isDestroyed() && contents.id === mainState.mainWindow.webContents.id
+        widgetAppForContents(contents) ||
+        (mainState.mainWindow && !mainState.mainWindow.isDestroyed() && contents.id === mainState.mainWindow.webContents.id)
       ),
       onGuestGone: (instanceId, reason) => notifyAppSandboxClosed(instanceId, reason)
     }),

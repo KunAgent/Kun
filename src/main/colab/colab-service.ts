@@ -46,10 +46,7 @@ import {
   type PersistedConnectionRecord,
   saveColabPersistedState
 } from './colab-state-store'
-import {
-  inspectWorkspaceSyncCandidates,
-  saveWorkspaceColabConfig
-} from './colab-workspace-sync'
+import { inspectWorkspaceSyncCandidates, saveWorkspaceColabConfig } from './colab-workspace-sync'
 
 export class ColabService {
   readonly cli: ColabCliRuntime
@@ -104,6 +101,7 @@ export class ColabService {
       cli: this.cli,
       credentials: this.credentials,
       isolation: this.isolation,
+      openExternal: options.openExternal,
       getSession: (id) => this.sessions.get(id),
       patchSession: (id, patch) => this.patchSession(id, patch),
       appendLog: (id, line, metricPattern) => {
@@ -434,6 +432,7 @@ export class ColabService {
       await saveWorkspaceColabConfig(wsKey, {
         entryCommand: input.entryCommand,
         accelerator: input.accelerator,
+        ...(input.highMem ? { highMem: true } : {}),
         syncPaths: input.syncPaths,
         outputRemoteDir: input.outputRemoteDir,
         outputLocalDir: input.outputLocalDir,
@@ -469,25 +468,24 @@ export class ColabService {
   }
 
   async reconnectSession(sessionId: string): Promise<{ ok: boolean; message?: string }> {
-    if (!this.sessions.has(sessionId)) return { ok: false, message: '会话不存在。' }
+    const session = this.sessions.get(sessionId)
+    if (!session) return { ok: false, message: '会话不存在。' }
+    if (session.phase !== 'disconnected' && session.phase !== 'running') return { ok: false, message: '运行时不可恢复。' }
     this.patchSession(sessionId, {
       phase: 'running',
       errorKind: undefined,
       errorMessage: undefined
     })
+    this.executor.resumeResourceMonitoring(session)
     return { ok: true }
   }
 
-  async uploadToSession(
-    sessionId: string,
-    localPaths: string[],
-    transfer: UploadOptions
-  ): Promise<RuntimeUploadResult> {
+  async uploadToSession(sessionId: string, localPaths: string[], transfer: UploadOptions, targetRemoteDir?: string): Promise<RuntimeUploadResult> {
     const s = this.sessions.get(sessionId)
     if (!s || s.phase !== 'running') return { ok: false, uploadedCount: 0, message: '运行时未连接。' }
     const res = await uploadFilesToColabSession({
       session: s,
-      localPaths, transfer,
+      localPaths, targetRemoteDir, transfer,
       cli: this.cli,
       credentials: this.credentials,
       isolation: this.isolation
@@ -575,6 +573,7 @@ export class ColabService {
     if (!item || !conn) return { ok: false, message: '未找到该远端会话。' }
     const adopted = buildAdoptedSessionView(item, conn, input.workspaceRoot)
     this.sessions.set(adopted.id, adopted)
+    this.executor.resumeResourceMonitoring(adopted)
     this.untrackedSessions = this.untrackedSessions.filter(
       (u) => !(u.connectionId === input.connectionId && u.endpoint === input.endpoint)
     )
@@ -683,6 +682,7 @@ export class ColabService {
     if (this.refreshInterval) clearInterval(this.refreshInterval)
     this.clockInterval = null
     this.refreshInterval = null
+    this.executor.stopMonitoring()
     await this.oauth.cancelCurrent('shutdown')
 
     const stopRemote = this.options.getColabSettings().stopSessionsOnQuit

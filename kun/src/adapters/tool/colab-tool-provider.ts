@@ -89,7 +89,7 @@ export function buildColabToolProviders(options?: {
   const colabRunTool: LocalTool = LocalToolHost.defineTool({
     name: 'colab_run',
     description:
-      'Create a Google Colab GPU/CPU session for the current workspace, sync selected files, run a training command, stream progress, download output artifacts back to the workspace, and optionally auto-stop the VM when finished. Consumes Compute Units (CU) on the user-selected connection.',
+      'Create a Google Colab GPU/CPU session for the current workspace, mount Google Drive (/content/drive) by default for large models and checkpoints, sync selected files, run a training command, stream progress, and optionally auto-stop the VM after flushing Drive writes. Consumes Compute Units (CU) on the user-selected connection.',
     toolKind: 'command_execution',
     sideEffect: 'unknown',
     effects: {
@@ -105,12 +105,19 @@ export function buildColabToolProviders(options?: {
       properties: {
         entryCommand: {
           type: 'string',
-          description: 'Training command to run in /content, e.g. "python train.py --epochs 10 --out outputs/".'
+          description:
+            'Training command to run in /content, e.g. "python train.py --output_dir /content/drive/MyDrive/checkpoints/run1". Save large model checkpoints to /content/drive/MyDrive/... so they persist.'
         },
         accelerator: {
           type: 'string',
-          enum: ['T4', 'L4', 'A100', 'CPU'],
-          description: 'Colab hardware accelerator. Defaults to T4.'
+          enum: ['T4', 'L4', 'G4', 'A100', 'H100', 'V6E1', 'V5E1', 'CPU'],
+          description:
+            'Colab hardware accelerator: GPUs T4 (15GB), L4 (24GB), G4 (96GB), A100 (40/80GB), H100 (80GB); TPUs V6E1 (v6e-1), V5E1 (v5e-1); or CPU. Defaults to T4.'
+        },
+        highMem: {
+          type: 'boolean',
+          description:
+            'Request a High-RAM VM shape (--high-mem) when supported by the accelerator (CPU, T4, A100).'
         },
         syncPaths: {
           type: 'array',
@@ -119,11 +126,17 @@ export function buildColabToolProviders(options?: {
         },
         outputRemoteDir: {
           type: 'string',
-          description: 'Remote directory under /content to download after completion (default "outputs/").'
+          description:
+            'Remote directory under /content (e.g. "/content/drive/MyDrive/checkpoints" or "outputs/"). Paths inside /content/drive stay persisted in Google Drive without downloading multi-GB weights locally.'
         },
         outputLocalDir: {
           type: 'string',
-          description: 'Local workspace directory where outputs are downloaded (default "./outputs").'
+          description: 'Local workspace directory where non-Drive outputs are downloaded (default "./outputs").'
+        },
+        mountDrive: {
+          type: 'boolean',
+          description:
+            'Mount Google Drive at /content/drive before running (default true). Keep enabled when loading large models or saving training checkpoints.'
         },
         maxRuntimeHours: {
           type: 'number',
@@ -158,14 +171,25 @@ export function buildColabToolProviders(options?: {
       const cmd = typeof args.entryCommand === 'string' ? args.entryCommand : 'python train.py'
       let requireUser = true
       let connSummary = '当前工作区默认连接'
-      let rateCu = accel === 'A100' ? 11.8 : accel === 'L4' ? 4.8 : accel === 'CPU' ? 0.1 : 1.8
+      const defaultRates: Record<string, number> = {
+        T4: 1.8,
+        L4: 4.8,
+        G4: 8.8,
+        A100: 11.8,
+        H100: 18.1,
+        V6E1: 4.1,
+        V5E1: 2.9,
+        CPU: 0.1
+      }
+      let rateCu = defaultRates[accel] ?? 1.8
+      let accelLabel = accel === 'V6E1' ? 'v6e-1 TPU' : accel === 'V5E1' ? 'v5e-1 TPU' : accel
       let balanceSuffix = ''
 
       try {
         const preview = await callColabBridge<{
           requireApprovalForAgent: boolean
           connection: { name: string; email: string; balanceCu: number | null } | null
-          acceleratorSpec: { estimatedCuPerHour: number }
+          acceleratorSpec: { estimatedCuPerHour: number; fullLabel?: string }
         }>(
           binding,
           '/v1/colab/preview',
@@ -178,6 +202,7 @@ export function buildColabToolProviders(options?: {
         )
         requireUser = preview.requireApprovalForAgent
         rateCu = preview.acceleratorSpec?.estimatedCuPerHour ?? rateCu
+        accelLabel = preview.acceleratorSpec?.fullLabel ?? accelLabel
         if (preview.connection) {
           connSummary = `${preview.connection.name} · ${preview.connection.email}`
           if (preview.connection.balanceCu !== null) {
@@ -189,10 +214,13 @@ export function buildColabToolProviders(options?: {
       }
 
       const maxCu = Number((rateCu * maxHours).toFixed(1))
+      const mountDrive = args.mountDrive !== false
+      const highMemSuffix = args.highMem === true ? '（高内存）' : ''
       const userReason = typeof args.reason === 'string' && args.reason.trim() ? args.reason.trim() : ''
       const fullReason = [
         `连接：${connSummary}`,
-        `加速器：${accel} · ~${rateCu} CU/h`,
+        `加速器：${accelLabel}${highMemSuffix} · ~${rateCu} CU/h`,
+        ...(mountDrive ? ['云盘：自动挂载 /content/drive（持久化模型与 Checkpoint）'] : []),
         `命令：${cmd}`,
         `上限：${maxHours} 小时 · 最多 ~${maxCu} CU${balanceSuffix}`,
         ...(userReason ? [`原因：${userReason}`] : [])
@@ -243,9 +271,11 @@ export function buildColabToolProviders(options?: {
             workspaceRoot: context.workspace || '',
             entryCommand: args.entryCommand,
             accelerator: args.accelerator ?? 'T4',
+            ...(typeof args.highMem === 'boolean' ? { highMem: args.highMem } : {}),
             syncPaths: Array.isArray(args.syncPaths) ? args.syncPaths : [],
             outputRemoteDir: args.outputRemoteDir ?? 'outputs/',
             outputLocalDir: args.outputLocalDir ?? './outputs',
+            mountDrive: args.mountDrive !== false,
             maxRuntimeHours: args.maxRuntimeHours ?? 3,
             autoStop: args.autoStop ?? true,
             ...(typeof args.connectionId === 'string' ? { connectionId: args.connectionId } : {})

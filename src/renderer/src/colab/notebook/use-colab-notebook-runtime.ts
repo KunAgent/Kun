@@ -1,5 +1,10 @@
-import { useCallback, useState } from 'react'
-import type { ColabAccelerator, ColabConnectionView, ColabSessionView } from '@shared/colab/colab-types'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  COLAB_ACCELERATOR_SPECS,
+  type ColabAccelerator,
+  type ColabConnectionView,
+  type ColabSessionView
+} from '@shared/colab/colab-types'
 import { COLAB_NOTEBOOK_ENTRY_COMMAND } from '@shared/colab/colab-notebook-types'
 import type {
   JupyterConnectRequest,
@@ -17,6 +22,7 @@ import {
   useColabSubscription
 } from '../colab-store'
 import { COLAB_REMOTE_ROOT, useColabNotebookStore } from './colab-notebook-store'
+import { useColabDriveMountSubscription, useColabDriveStore } from './colab-drive-store'
 import { useColabPortForwardSubscription } from './colab-port-forward-store'
 import { useJupyterStore, useJupyterSubscription } from './jupyter-store'
 
@@ -57,6 +63,8 @@ export function useColabNotebookRuntime(workspaceRoot: string): ColabNotebookRun
   useColabSubscription()
   useJupyterSubscription()
   useColabPortForwardSubscription()
+  useColabDriveMountSubscription()
+  const autoMountSessionRef = useRef<string | null>(null)
   const snapshot = useColabStore((s) => s.snapshot)
   const jupyterSnapshot = useJupyterStore((s) => s.snapshot)
   const selectedBackend = useColabNotebookStore((s) => s.runtimeBackend)
@@ -95,7 +103,7 @@ export function useColabNotebookRuntime(workspaceRoot: string): ColabNotebookRun
   const activeRuntimeLabel = usingJupyter && jupyterSession
     ? `${jupyterSession.serverName} · ${jupyterSession.kernelName}`
     : session
-      ? session.accelerator
+      ? COLAB_ACCELERATOR_SPECS[session.accelerator].label
       : null
   const remoteRoot = (usingJupyter || (selectedBackend === 'jupyter' && !session)) ? '/' : COLAB_REMOTE_ROOT
 
@@ -106,6 +114,7 @@ export function useColabNotebookRuntime(workspaceRoot: string): ColabNotebookRun
       setError(null)
       try {
         const opts = useColabNotebookStore.getState().launchOptions
+        const spec = COLAB_ACCELERATOR_SPECS[accelerator]
         const minVramGb =
           accelerator === 'A100' && opts.requireA10080Gb ? 70 : null
         const res = await window.kunGui.colabStartRun({
@@ -114,7 +123,7 @@ export function useColabNotebookRuntime(workspaceRoot: string): ColabNotebookRun
           entryCommand: COLAB_NOTEBOOK_ENTRY_COMMAND,
           setAsWorkspaceCurrent: true,
           accelerator,
-          highMem: opts.highMem,
+          highMem: Boolean(opts.highMem && spec.supportsHighMem),
           minVramGb,
           maxProvisionAttempts: minVramGb ? 3 : 1,
           syncPaths: [],
@@ -125,10 +134,12 @@ export function useColabNotebookRuntime(workspaceRoot: string): ColabNotebookRun
           maxSpendCu: opts.maxSpendCu,
           minBalanceCu: opts.minBalanceCu,
           autoStop: opts.maxRuntimeHours > 0 || opts.idleAutoStopMinutes > 0,
+          mountDrive: opts.mountDrive,
           terminalOnly: true
         })
         if (!res.ok) setError(res.message)
         else {
+          if (opts.mountDrive) autoMountSessionRef.current = res.session.id
           setRuntimeBackend('colab')
           useColabNotebookStore.getState().resetKernelState()
         }
@@ -140,6 +151,14 @@ export function useColabNotebookRuntime(workspaceRoot: string): ColabNotebookRun
     },
     [pending, session, setRuntimeBackend, wsKey]
   )
+
+  useEffect(() => {
+    if (!session || session.phase !== 'running') return
+    if (autoMountSessionRef.current === session.id || session.mountDrive) {
+      autoMountSessionRef.current = null
+      useColabDriveStore.getState().autoMountSession(session.id)
+    }
+  }, [session])
 
   const disconnect = useCallback(async () => {
     const target = session ?? pending

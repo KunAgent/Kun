@@ -12,8 +12,11 @@ function fixture() {
     recover: vi.fn(async () => ({phase: 'ready'})),
     install: vi.fn(async () => { rpc = {closed: false} as RpcPeer; return {phase: 'ready', version: '1.0.0'} })
   }
-  const access = new ControlPackageAccess(manager, () => rpc, () => stopped)
-  return {access, manager, setCurrent(value?: RpcPeer) {rpc = value}, stop() {stopped = true}}
+  const authorize = vi.fn<() => Promise<void>>(async () => {})
+  const access = new ControlPackageAccess(manager, () => rpc, () => stopped, {
+    run: async task => { await authorize(); return task() }
+  })
+  return {access, manager, authorize, setCurrent(value?: RpcPeer) {rpc = value}, stop() {stopped = true}}
 }
 it('restores local state and handles passive requests without installing', async () => {
   const f = fixture()
@@ -92,6 +95,22 @@ it('shares one failed automatic first attempt and retries only on a later demand
   expect(f.manager.install).toHaveBeenCalledTimes(1)
   await f.access.ready()
   expect(f.manager.install).toHaveBeenCalledTimes(2)
+})
+it('authorizes only networked operations and preserves installed packages without membership', async () => {
+  const f = fixture()
+  f.authorize.mockRejectedValue(Error('CONTROL_MEMBERSHIP_REQUIRED'))
+  for (const operation of ['check', 'install', 'apply'] as const) {
+    await expect(f.access.operation(operation)).rejects.toThrow('CONTROL_MEMBERSHIP_REQUIRED')
+    expect(f.manager[operation]).not.toHaveBeenCalled()
+  }
+  await expect(f.access.ready()).rejects.toThrow('CONTROL_MEMBERSHIP_REQUIRED')
+  expect(f.manager.install).not.toHaveBeenCalled()
+  await f.access.operation('recover')
+  expect(f.manager.recover).toHaveBeenCalledOnce()
+  const rpc = {closed: false} as RpcPeer
+  f.setCurrent(rpc)
+  expect(await f.access.ready()).toBe(rpc)
+  expect(f.authorize).toHaveBeenCalledTimes(4)
 })
 it('does not roll back a healthy runtime installed while crash recovery was queued', async () => {
   const f = fixture()

@@ -1,6 +1,12 @@
 {
   "rightPanelColab": "Colab",
   "colab": {
+    "gpuLoad": "GPU 使用率",
+    "staleSample": "サンプル遅延",
+    "lastSample": "最終サンプル",
+    "awaitSample": "サンプル待機中",
+    "resourceTrends": "リソースの推移",
+    "adoptForResources": "インスタンスを引き継ぐとリソース使用量を確認できます。",
     "panelTitle": "Colab",
     "emptyTitle": "Google アカウントが未接続です",
     "emptyDesc": "ログインすると、このワークスペースから Colab GPU 学習セッションを起動できます。",
@@ -115,8 +121,11 @@
     "hoursOption": "{{hours}} 時間",
     "autoStopCheckbox": "完了・異常終了時に自動で VM を停止（CU 節約）",
     "saveConfigCheckbox": "設定を kun.colab.json に保存",
-    "advancedToggle": "詳細設定（環境変数・Google Drive・事前コマンド）",
+    "advancedToggle": "詳細設定（環境変数・事前コマンド）",
     "mountDriveCheckbox": "Google Drive を /content/drive にマウント",
+    "mountDriveDesc": "大規模モデルやチェックポイントに推奨（自動停止前に書き込みを反映）",
+    "useDriveCheckpointsBtn": "Drive に保存",
+    "driveOutputPersistedHint": "出力先が Google Drive のため、大容量チェックポイントはローカルへ転送せず Drive に永続保存されます。",
     "envVarsLabel": "環境変数（1行につき KEY=VALUE）",
     "setupScriptLabel": "起動前コマンド（任意）",
     "preflightEstimate": "転送約 {{size}} · 最大約 {{maxCu}} CU（残高 {{balance}} CU）",
@@ -133,6 +142,10 @@
     "locateBtn": "表示",
     "billedToHint": "「{{name}}」に課金",
     "sessionsLabel": "セッション",
-    "backToOverview": "概要に戻る"
+    "backToOverview": "概要に戻る",
+    "tpuHbmLabel": "{{gb}} GB HBM · TPU",
+    "highMemCheckbox": "高メモリ VM (--high-mem) を使用",
+    "errNotEntitledTitle": "このアカウントでは {{accelerator}} を利用できません",
+    "errNotEntitledDesc": "このアクセラレータには上位プラン（Colab Pro+ や Google AI Ultra など）または CU 残高が必要です。"
   }
 }

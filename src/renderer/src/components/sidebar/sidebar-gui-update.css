@@ -1,4 +1,4 @@
-/* GUI update chip beside Settings in the sidebar footer, and its card (SidebarGuiUpdate). */
+/* Update chips beside Settings in the sidebar footer, and their cards. */
 .ds-sidebar-footer-bar {
   --ds-update-fg: var(--ds-text);
   --ds-update-bg: var(--ds-surface-subtle);
@@ -20,6 +20,16 @@
   --ds-update-danger-fg: #f8736a;
   --ds-update-danger-bg: rgba(248, 115, 106, 0.14);
   --ds-update-danger-border: rgba(248, 115, 106, 0.34);
+}
+
+/* Two icon-only chips can still exceed the room on a compressed sidebar. */
+.ds-sidebar-footer-bar:has(> .ds-sidebar-update-chip ~ .ds-sidebar-update-chip) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.ds-sidebar-footer-bar:has(> .ds-sidebar-update-chip ~ .ds-sidebar-update-chip) > [data-footer-settings-slot]:not([data-footer-settings-slot='spacer']) {
+  min-width: 31px;
 }
 
 .ds-sidebar-update-chip {

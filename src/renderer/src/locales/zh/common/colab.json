@@ -1,6 +1,12 @@
 {
   "rightPanelColab": "Colab",
   "colab": {
+    "gpuLoad": "GPU 利用率",
+    "staleSample": "采样已延迟",
+    "lastSample": "上次采样",
+    "awaitSample": "等待采样",
+    "resourceTrends": "查看资源趋势",
+    "adoptForResources": "接管后可查看此实例的资源用量。",
     "panelTitle": "Colab",
     "emptyTitle": "还没有连接 Google 账号",
     "emptyDesc": "登录后可在当前工作区启动 Colab GPU 训练会话，自动同步代码与回传产物。",
@@ -115,8 +121,11 @@
     "hoursOption": "{{hours}} 小时",
     "autoStopCheckbox": "训练结束或异常退出后自动停机（节省 CU）",
     "saveConfigCheckbox": "保存配置到工作区 kun.colab.json",
-    "advancedToggle": "高级选项（环境变量、Google Drive、启动前命令）",
+    "advancedToggle": "高级选项（环境变量、启动前命令）",
     "mountDriveCheckbox": "挂载 Google Drive 到 /content/drive",
+    "mountDriveDesc": "大模型权重与训练 Checkpoint 建议直接读写云盘，停机自动刷盘不丢失",
+    "useDriveCheckpointsBtn": "存至云盘 Checkpoints",
+    "driveOutputPersistedHint": "产物目录位于 Google Drive，Checkpoint 将直接持久化保存在云盘，无需回传占满本地磁盘。",
     "envVarsLabel": "环境变量（每行 KEY=VALUE）",
     "setupScriptLabel": "启动前附加命令（可选）",
     "preflightEstimate": "预计上传 {{size}} · 最长消耗 ~{{maxCu}} CU（当前余额 {{balance}} CU）",
@@ -133,6 +142,10 @@
     "locateBtn": "定位",
     "billedToHint": "扣「{{name}}」的额度",
     "sessionsLabel": "会话",
-    "backToOverview": "返回概览"
+    "backToOverview": "返回概览",
+    "tpuHbmLabel": "{{gb}} GB HBM · TPU",
+    "highMemCheckbox": "启用高内存机型 (--high-mem)",
+    "errNotEntitledTitle": "当前账号无权使用 {{accelerator}}",
+    "errNotEntitledDesc": "该加速器需要更高订阅等级（如 Colab Pro+ 或 Google AI Ultra）或充足的 CU 余额。"
   }
 }

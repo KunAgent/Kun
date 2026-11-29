@@ -1,28 +1,25 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  ArrowLeftRight,
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
   Download,
   ExternalLink,
-  File,
-  Folder,
   Laptop,
-  Loader2,
   RefreshCw,
   RotateCcw,
   Server,
-  ShieldCheck,
-  Upload
+  ShieldCheck
 } from 'lucide-react'
-import { workspaceLabelFromPath } from '../../lib/workspace-label'
-import { formatColabBytes, formatColabDuration, useColabStore } from '../colab-store'
-import { RuntimeUploadStatus } from '../RuntimeUploadStatus'
-import { useRuntimeUploads } from '../runtime-upload-store'
+import {
+  COLAB_ACCELERATOR_SPECS,
+  COLAB_RESOURCE_INTERVAL_MS,
+  COLAB_RESOURCE_WINDOW_MS
+} from '@shared/colab/colab-types'
+import { formatColabDuration, useColabStore } from '../colab-store'
+import { ColabFilesTab as ColabFilesTabContent } from './ColabFilesTab'
 import { formatJupyterAuthLabel, isLocalJupyterUrl } from './JupyterRuntimeSection'
+import { ResourceDetails } from './ResourceDetails'
 import { useColabNotebookStore } from './colab-notebook-store'
 import { useNotebookPullStore } from './notebook-pull-store'
 import type { ColabNotebookRuntime } from './use-colab-notebook-runtime'
@@ -44,130 +41,6 @@ function OfflineState({ message }: { message: string }): ReactElement {
         {t('colabNb.connectRuntimeBtn')}
       </button>
     </div>
-  )
-}
-
-function Meter({
-  label,
-  value,
-  pct,
-  barClass = 'bg-accent'
-}: {
-  label: string
-  value: string
-  pct: number | null
-  barClass?: string
-}): ReactElement {
-  return (
-    <div className="space-y-1 py-1.5 text-[12px]">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-ds-muted">{label}</span>
-        <span className="font-mono text-[11.5px] text-ds-ink">{value}</span>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-ds-hover">
-        <span
-          className={`block h-full rounded-full ${barClass}`}
-          style={{ width: `${Math.min(100, Math.max(0, pct ?? 0))}%` }}
-        />
-      </div>
-    </div>
-  )
-}
-
-function RemoteTree({
-  sessionId,
-  path,
-  depth
-}: {
-  sessionId: string
-  path: string
-  depth: number
-}): ReactElement | null {
-  const { t } = useTranslation('common')
-  const dir = useColabNotebookStore((s) => s.remoteDirs[path])
-  const expandedDirs = useColabNotebookStore((s) => s.expandedDirs)
-  const toggle = useColabNotebookStore((s) => s.toggleRemoteDir)
-  const pad = { paddingLeft: 6 + depth * 14 }
-  if (!dir || (dir.status === 'loading' && dir.entries.length === 0)) {
-    return (
-      <div className="py-1 text-[11.5px] text-ds-faint" style={pad}>
-        <Loader2 className="inline h-3 w-3 animate-spin" />
-      </div>
-    )
-  }
-  if (dir.status === 'error') {
-    return (
-      <div className="py-1 text-[11.5px] text-red-500" style={pad}>
-        {dir.error}
-      </div>
-    )
-  }
-  if (dir.entries.length === 0) {
-    return (
-      <div className="py-1 text-[11.5px] text-ds-faint" style={pad}>
-        {t('colabNb.emptyDir')}
-      </div>
-    )
-  }
-  return (
-    <>
-      {dir.entries.map((entry) => {
-        const open = entry.isDir && expandedDirs.includes(entry.path)
-        return (
-          <div key={entry.path}>
-            <div
-              className="group flex items-center gap-1.5 rounded-[7px] py-1 pr-1.5 text-[12.5px] text-ds-ink hover:bg-ds-hover"
-              style={pad}
-            >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                onClick={() => (entry.isDir ? toggle(sessionId, entry.path) : undefined)}
-                title={entry.path}
-              >
-                {entry.isDir ? (
-                  open ? (
-                    <ChevronDown className="h-3 w-3 shrink-0 text-ds-faint" />
-                  ) : (
-                    <ChevronRight className="h-3 w-3 shrink-0 text-ds-faint" />
-                  )
-                ) : (
-                  <span className="w-3 shrink-0" />
-                )}
-                {entry.isDir ? (
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-ds-muted" />
-                ) : (
-                  <File className="h-3.5 w-3.5 shrink-0 text-ds-muted" />
-                )}
-                <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-              </button>
-              {!entry.isDir ? (
-                <>
-                  <span className="shrink-0 text-[11px] text-ds-faint group-hover:hidden">
-                    {formatColabBytes(entry.size)}
-                  </span>
-                  <button
-                    type="button"
-                    className={`${iconButton} hidden group-hover:flex`}
-                    title={t('colabNb.download')}
-                    aria-label={t('colabNb.download')}
-                    onClick={() =>
-                      void window.kunGui.colabDownloadFromSession({
-                        sessionId,
-                        remotePath: entry.path
-                      })
-                    }
-                  >
-                    <Download className="h-3 w-3" />
-                  </button>
-                </>
-              ) : null}
-            </div>
-            {open ? <RemoteTree sessionId={sessionId} path={entry.path} depth={depth + 1} /> : null}
-          </div>
-        )
-      })}
-    </>
   )
 }
 
@@ -235,86 +108,11 @@ export function ColabVariablesTab({ runtime }: { runtime: ColabNotebookRuntime }
 
 export function ColabFilesTab({ runtime }: { runtime: ColabNotebookRuntime }): ReactElement {
   const { t } = useTranslation('common')
-  const activePath = useColabNotebookStore((s) => s.activePath)
-  const dirty = useColabNotebookStore((s) => s.dirty)
-  const saveNotebook = useColabNotebookStore((s) => s.saveNotebook)
-  const loadRemoteDir = useColabNotebookStore((s) => s.loadRemoteDir)
-  const sessionId = runtime.activeSessionId
-  const transfer = useRuntimeUploads((s) => sessionId ? s.sessions[sessionId] : undefined)
-  const completed = transfer && !transfer.busy ? transfer.result : undefined
-  const upload = useRuntimeUploads((s) => s.start)
-  const remoteRoot = runtime.remoteRoot
-  const projectLabel = workspaceLabelFromPath(runtime.wsKey) || 'Project'
-
-  useEffect(() => {
-    if (sessionId) void loadRemoteDir(sessionId, remoteRoot)
-  }, [loadRemoteDir, remoteRoot, sessionId, completed])
-
-  if (!sessionId) {
-    return <OfflineState message={t('colabNb.remoteOffline')} />
-  }
-
-  const syncActiveNotebook = async (): Promise<void> => {
-    await upload(sessionId, activePath ?? undefined, async () => {
-      if (dirty && !(await saveNotebook())) throw new Error(t('colabNb.uploadSaveFailed'))
-    })
-  }
-
-  const usingJupyter = Boolean(
-    sessionId && runtime.jupyterSession && sessionId === runtime.jupyterSession.id
-  )
-  const filesRootLabel =
-    usingJupyter && runtime.jupyterSession
-      ? `${runtime.jupyterSession.serverName} : ${remoteRoot}`
-      : remoteRoot
-
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-colab-tab-pane="files">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-ds-border/70 px-3.5 text-[12px]">
-        <span className="min-w-0 truncate font-mono text-ds-muted" title={filesRootLabel}>
-          {filesRootLabel}
-        </span>
-        <span className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"
-            title={t('colabNb.upload')}
-            disabled={transfer?.busy}
-            onClick={() => void upload(sessionId)}
-          >
-            <Upload className="h-3.5 w-3.5" />{t('colabNb.upload')}
-          </button>
-          <button
-            type="button"
-            className={iconButton}
-            title={t('colabNb.refresh')}
-            aria-label={t('colabNb.refresh')}
-            onClick={() => void loadRemoteDir(sessionId, remoteRoot)}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-        </span>
-      </div>
-      <p className="px-3.5 pt-2 text-[11.5px] text-ds-muted">
-        {t(usingJupyter ? 'colabNb.uploadJupyterHint' : 'colabNb.uploadColabHint')}
-      </p>
-      <RuntimeUploadStatus sessionId={sessionId} />
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-        <RemoteTree sessionId={sessionId} path={remoteRoot} depth={0} />
-      </div>
-      <div className="flex shrink-0 items-center border-t border-ds-border px-3 py-2 text-[11.5px] text-ds-muted">
-        <button
-          type="button"
-          disabled={transfer?.busy}
-          onClick={() => void syncActiveNotebook()}
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"
-          title={t('colabNb.syncProject', { project: projectLabel })}
-        >
-          <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{t('colabNb.syncProject', { project: projectLabel })}</span>
-        </button>
-      </div>
-    </div>
+    <ColabFilesTabContent
+      runtime={runtime}
+      offlineFallback={<OfflineState message={t('colabNb.remoteOffline')} />}
+    />
   )
 }
 
@@ -486,10 +284,6 @@ export function ColabResourcesTab({ runtime }: { runtime: ColabNotebookRuntime }
   }
 
   const account = connections.find((c) => c.id === session.connectionId)
-  const ramPct =
-    session.ramGb > 0 && session.ramUsedGb != null ? (session.ramUsedGb / session.ramGb) * 100 : null
-  const vramPct =
-    session.vramGb && session.vramUsedGb != null ? (session.vramUsedGb / session.vramGb) * 100 : null
   const remainingSec =
     session.maxRuntimeHours > 0
       ? Math.max(0, Math.round(session.maxRuntimeHours * 3600 - session.elapsedSeconds))
@@ -506,7 +300,7 @@ export function ColabResourcesTab({ runtime }: { runtime: ColabNotebookRuntime }
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-[13px] font-semibold text-ds-ink">
-              Colab · {session.accelerator === 'CPU' ? 'CPU' : `${session.accelerator} GPU`}
+              Colab · {COLAB_ACCELERATOR_SPECS[session.accelerator].fullLabel}
             </span>
             {session.highMem ? (
               <span className="shrink-0 rounded bg-accent/10 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
@@ -519,28 +313,11 @@ export function ColabResourcesTab({ runtime }: { runtime: ColabNotebookRuntime }
           </span>
         </div>
 
-        <div className="divide-y divide-ds-border/60">
-          <Meter
-            label="RAM"
-            value={`${(session.ramUsedGb ?? 0).toFixed(1)} / ${session.ramGb} GB`}
-            pct={ramPct}
-            barClass="bg-accent"
-          />
-          {session.vramGb != null ? (
-            <Meter
-              label="GPU VRAM"
-              value={`${(session.vramUsedGb ?? 0).toFixed(1)} / ${session.vramGb} GB`}
-              pct={vramPct}
-              barClass="bg-amber-500"
-            />
-          ) : null}
-          <Meter
-            label={t('colabNb.diskLabel')}
-            value={`${session.diskUsedPct ?? 0}%`}
-            pct={session.diskUsedPct ?? 0}
-            barClass="bg-emerald-500"
-          />
-        </div>
+        <ResourceDetails
+          session={session}
+          intervalMs={COLAB_RESOURCE_INTERVAL_MS}
+          windowMs={COLAB_RESOURCE_WINDOW_MS}
+        />
 
         <dl className="space-y-1.5 border-t border-ds-border/70 pt-2.5 text-[12px]">
           <div className="flex justify-between gap-2">

@@ -1,19 +1,33 @@
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { ipcMain } from 'electron'
 import { afterEach, expect, it, vi } from 'vitest'
 import { admitControlOperation, pauseControlAdmission, resumeControlAdmission } from '../control-host/admission'
+const viewerEntry = resolve('verified release', 'viewer', 'index.html')
 const h = vi.hoisted(() => ({ resource: vi.fn(), windows: [] as any[], handlers: new Map<string, (...args: any[]) => any>() }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   class Window extends EventEmitter {
-    webContents = Object.assign(new EventEmitter(), {send: vi.fn(), mainFrame: {url: 'file:///verified/release/viewer/index.html'}})
+    webContents = Object.assign(new EventEmitter(), {send: vi.fn(), mainFrame: {url: pathToFileURL(viewerEntry).href}})
     destroyed = false
+    full = false
+    setFullScreen = vi.fn()
     constructor() { super(); h.windows.push(this) }
     destroy() { this.destroyed = true; this.emit('closed') }
     isDestroyed() { return this.destroyed }
+    isVisible() { return true }
+    isMinimized() { return false }
+    isFullScreen() { return this.full }
     show() {}
   }
   return { app: {getAppPath: () => '/app'}, BrowserWindow: Window,
-    ipcMain: {handle: (name: string, run: (...args: any[]) => any) => h.handlers.set(name, run),
-      removeHandler: (name: string) => h.handlers.delete(name), on: vi.fn(), removeListener: vi.fn()}, powerMonitor: new EventEmitter() }
+    ipcMain: Object.assign(new EventEmitter(), {handle: (name: string, run: (...args: any[]) => any) => h.handlers.set(name, run),
+      removeHandler: (name: string) => h.handlers.delete(name)}), powerMonitor: new EventEmitter() }
+})
+vi.mock('node:child_process', async importOriginal => {
+  const { EventEmitter } = await import('node:events')
+  // The Linux session watcher belongs to the OS, not to the mocked viewer lifecycle.
+  return { ...await importOriginal<typeof import('node:child_process')>(), spawn: () => new EventEmitter() }
 })
 vi.mock('../control-host/runtime-host', () => ({ controlRuntimeHost: () => ({viewerResource: h.resource}) }))
 vi.mock('../control-host/viewer-resources', () => ({ loadControlViewer: vi.fn(async () => {}), secureControlViewer: vi.fn() }))
@@ -24,7 +38,7 @@ import { ComputerViewerWindow } from './viewer-window'
 let viewer: ComputerViewerWindow | undefined
 function fixture(open = async () => ({hostId: 'host', name: 'Mac'})) {
   resumeControlAdmission()
-  h.resource.mockImplementation(async () => ({entry: '/verified/release/viewer/index.html', release: admitControlOperation()}))
+  h.resource.mockImplementation(async () => ({entry: viewerEntry, release: admitControlOperation()}))
   const service = { open: vi.fn(open), close: vi.fn(async () => {}), status: () => ({}), release: vi.fn(), configuration: vi.fn() }
   viewer = new ComputerViewerWindow(service as any)
   return service
@@ -56,6 +70,48 @@ it('releases the package after an unexpected native window destruction even with
   await viewer!.open('host')
   h.windows[0].destroy()
   await vi.waitFor(() => expect(pauseControlAdmission()).toBe(true))
+})
+it('rejects fullscreen IPC after the main frame leaves the verified viewer URL', async () => {
+  fixture(); await viewer!.open('host')
+  const window = h.windows[0], contents = window.webContents
+  contents.mainFrame.url = new URL('other.html', contents.mainFrame.url).href
+  expect(() => h.handlers.get('computer-viewer:fullscreen')!({ sender: contents, senderFrame: contents.mainFrame }, true))
+    .toThrow('UNTRUSTED_DESKTOP_VIEWER')
+  expect(window.setFullScreen).not.toHaveBeenCalled()
+})
+it('waits for native fullscreen, coalesces clicks and follows an exit performed through system controls', async () => {
+  fixture(); await viewer!.open('host')
+  const window = h.windows[0], contents = window.webContents
+  const toggle = (active?: boolean) => h.handlers.get('computer-viewer:fullscreen')!({sender:contents,senderFrame:contents.mainFrame}, active)
+  const enter = toggle(true)
+  expect(toggle(true)).toBe(enter)
+  expect(window.setFullScreen).toHaveBeenCalledExactlyOnceWith(true)
+  window.full = true; window.emit('enter-full-screen')
+  await expect(enter).resolves.toBe(true)
+  window.full = false; window.emit('leave-full-screen')
+  expect(contents.send).toHaveBeenLastCalledWith('computer-viewer:event', {type:'fullscreen',active:false})
+  const again = toggle()
+  expect(window.setFullScreen).toHaveBeenLastCalledWith(true)
+  window.destroy()
+  await expect(again).rejects.toThrow('DESKTOP_CANCELLED')
+})
+it('reports a native fullscreen transition that never completed and allows another request', async () => {
+  vi.useFakeTimers()
+  try {
+    fixture(); await viewer!.open('host')
+    const window = h.windows[0], contents = window.webContents
+    const event = { sender: contents, senderFrame: contents.mainFrame }
+    const toggle = () => h.handlers.get('computer-viewer:fullscreen')!(event, true)
+    const rejected = expect(toggle()).rejects.toThrow('DESKTOP_FULLSCREEN_FAILED')
+    for (let elapsed = 0; elapsed < 4500; elapsed += 500) {
+      ipcMain.emit('computer-viewer:heartbeat', event)
+      await vi.advanceTimersByTimeAsync(500)
+    }
+    await rejected
+    const retry = toggle()
+    window.full = true; window.emit('enter-full-screen')
+    await expect(retry).resolves.toBe(true)
+  } finally { vi.useRealTimers() }
 })
 it.each(['window_close', 'authority_close'])('fences a pending display restart after %s before releasing the package', async reason => {
   const service = fixture()
