@@ -385,6 +385,9 @@ describe('GraphRuntimeComposition source-turn terminal semantics (#1071)', () =>
     run = await transitionRun(runtime, run, 'running', 'to_running_sched_err')
     run = await acceptAllNodes(runtime, run, 'sched_err')
     run = await recordFinalSummary(runtime, run, 'summary_sched_err', 'Gates passed.')
+    // Scheduler errors are actionable only while awaiting supervision; the
+    // background sweep must never see this fixture's obligation on a running run.
+    run = await transitionRun(runtime, run, 'awaiting_supervision', 'to_awaiting_sched_err')
     const obligation = {
       version: GRAPH_CONTRACT_VERSION,
       id: 'graph_obligation_sched_err',
@@ -412,7 +415,7 @@ describe('GraphRuntimeComposition source-turn terminal semantics (#1071)', () =>
         payload: { obligation }
       }
     })).state
-    run = await transitionRun(runtime, run, 'awaiting_supervision', 'to_awaiting_sched_err')
+    await runtime.supervisor.sweepObligations()
     expect(run.status).toBe('awaiting_supervision')
 
     await settleSourceTurn(threadStore, threadId, sourceTurnId, 'failed')
