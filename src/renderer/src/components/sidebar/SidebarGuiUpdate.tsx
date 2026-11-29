@@ -1,5 +1,5 @@
-import type { ReactElement, RefObject } from 'react'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactElement, ReactNode, RefObject } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowDownToLine,
@@ -34,9 +34,10 @@ let pulsedVersion = ''
  * gear. The label stays in the DOM (visually hidden) so its width is known.
  * In the account dock the slot is an empty spacer, so it only has to stay non-negative.
  */
-function useChipLabelFits(chipRef: RefObject<HTMLButtonElement | null>, label: string): boolean {
+function useChipLabelFits(chipRef: RefObject<HTMLButtonElement | null>, label: string, visible: boolean): boolean {
   const [fits, setFits] = useState(true)
   useLayoutEffect(() => {
+    if (!visible) return
     const chip = chipRef.current
     const bar = chip?.parentElement
     const slot = bar?.querySelector<HTMLElement>(':scope > [data-footer-settings-slot]')
@@ -55,7 +56,7 @@ function useChipLabelFits(chipRef: RefObject<HTMLButtonElement | null>, label: s
     observer.observe(bar)
     observer.observe(slot)
     return () => observer.disconnect()
-  }, [chipRef, label])
+  }, [chipRef, label, visible])
   return fits
 }
 
@@ -228,14 +229,9 @@ export function SidebarGuiUpdate(): ReactElement | null {
 
 function SidebarGuiUpdateChip({ action }: { action: GuiUpdateAction }): ReactElement {
   const { t } = useTranslation(['common', 'settings'])
-  const [open, setOpen] = useState(false)
   const [pulse, setPulse] = useState(false)
-  const chipRef = useRef<HTMLButtonElement>(null)
-  const cardRef = useRef<HTMLDivElement>(null)
-  const titleId = useId()
   const { info, phase, percent } = action
   const label = phase === 'downloading' ? `${percent}%` : t(CHIP_LABEL_KEYS[phase])
-  const labelFits = useChipLabelFits(chipRef, label)
   const chipTitle = {
     available: t('sidebarUpdateTitleAvailable', { version: info.latestVersion }),
     manual: t('sidebarUpdateTitleAvailable', { version: info.latestVersion }),
@@ -251,31 +247,54 @@ function SidebarGuiUpdateChip({ action }: { action: GuiUpdateAction }): ReactEle
     setPulse(true)
   }, [info.latestVersion, phase])
 
+  return <SidebarUpdateChip label={label} title={chipTitle} phase={phase} pulse={pulse}
+    onAnimationEnd={() => setPulse(false)} icon={<ChipIcon phase={phase} percent={percent} />}>
+    {({ titleId, cardRef, close }) => <UpdateCard action={action} titleId={titleId} cardRef={cardRef} onClose={close} />}
+  </SidebarUpdateChip>
+}
+
+export function SidebarUpdateChip({ label, title, phase, icon, pulse, onAnimationEnd, dormant = false, children }: {
+  label: string
+  title: string
+  phase: string
+  icon: ReactNode
+  pulse?: boolean
+  onAnimationEnd?: () => void
+  dormant?: boolean
+  children: (card: { titleId: string; cardRef: RefObject<HTMLDivElement | null>; close: () => void }) => ReactNode
+}): ReactElement | null {
+  const [open, setOpen] = useState(false)
+  const chipRef = useRef<HTMLButtonElement>(null)
+  const cardRef = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  const visible = !dormant || open
+  const labelFits = useChipLabelFits(chipRef, label, visible)
+  const close = useCallback(() => {
+    setOpen(false)
+    chipRef.current?.focus()
+  }, [])
+
   useEffect(() => {
     if (!open || typeof document === 'undefined') return
-    const onPointerDown = (event: PointerEvent): void => {
+    const onInteractOutside = (event: Event): void => {
       const target = event.target as Node | null
       if (target && (cardRef.current?.contains(target) || chipRef.current?.contains(target))) return
       setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      setOpen(false)
-      chipRef.current?.focus()
+      if (event.key === 'Escape') close()
     }
-    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('pointerdown', onInteractOutside)
+    document.addEventListener('focusin', onInteractOutside)
     document.addEventListener('keydown', onKeyDown)
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('pointerdown', onInteractOutside)
+      document.removeEventListener('focusin', onInteractOutside)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [open])
+  }, [open, close])
 
-  const close = (): void => {
-    setOpen(false)
-    chipRef.current?.focus()
-  }
-
+  if (!visible) return null
   return (
     <>
       <button
@@ -286,17 +305,17 @@ function SidebarGuiUpdateChip({ action }: { action: GuiUpdateAction }): ReactEle
         data-phase={phase}
         data-compact={labelFits ? undefined : 'true'}
         data-pulse={pulse ? 'true' : undefined}
-        onAnimationEnd={() => setPulse(false)}
-        onClick={() => setOpen((value) => !value)}
-        title={open ? undefined : chipTitle}
-        aria-label={`${label} · ${chipTitle}`}
+        onAnimationEnd={onAnimationEnd}
+        onClick={() => setOpen(value => !value)}
+        title={open ? undefined : title}
+        aria-label={`${label} · ${title}`}
         aria-expanded={open}
         aria-haspopup="dialog"
       >
-        <ChipIcon phase={phase} percent={percent} />
+        {icon}
         <span className="ds-sidebar-update-chip-label" data-update-chip-label>{label}</span>
       </button>
-      {open ? <UpdateCard action={action} titleId={titleId} cardRef={cardRef} onClose={close} /> : null}
+      {open ? children({ titleId, cardRef, close }) : null}
     </>
   )
 }

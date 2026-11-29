@@ -54,6 +54,7 @@ beforeEach(async () => {
       },
       controlPackage: {
         status: vi.fn(async () => ({ phase: 'ready', version: '0.1.7' })),
+        onStatusChanged: () => () => {},
         check: vi.fn(), install: vi.fn(), apply: vi.fn()
       },
       desktopStatus: vi.fn(async () => desktop),

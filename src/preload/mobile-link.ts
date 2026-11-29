@@ -15,6 +15,11 @@ export const mobileLink: MobileLinkApi = {
   },
   controlPackage: {
     status: () => ipcRenderer.invoke(control.status),
+    onStatusChanged: handler => {
+      const listener = () => handler()
+      ipcRenderer.on(control.changed, listener)
+      return () => { ipcRenderer.removeListener(control.changed, listener) }
+    },
     check: () => ipcRenderer.invoke(control.check),
     install: () => ipcRenderer.invoke(control.install),
     apply: () => ipcRenderer.invoke(control.apply)

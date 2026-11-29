@@ -62,6 +62,7 @@ export function registerMobileLink(
     const log = ['CONNECTING', 'CONNECTED', 'RENEWED', 'WSS_PROXY', 'WSS_DIRECT', 'NETWORK_HINT_CHECK', 'RELAY_RESUMED'].includes(code) ? logInfo : logWarn
     log('mobile-link', code, Object.keys(safe).length ? safe : undefined)
   }
+  registerControlPackage(options, account)
   const sockets = new MobileLinkSockets(undefined, diagnostic)
   const links = join(app.getPath('userData'), 'mobile-link')
   const desktopSchedules = new MobileDesktopSchedules(options)
@@ -94,7 +95,6 @@ export function registerMobileLink(
   const simulator = createSimulatorEngine(async (origin, authority) => {
     if (!await simulatorOrigin(origin, authority)) throw Error('SIMULATOR_ORIGIN_UNAVAILABLE')
   })
-  registerControlPackage(options)
   let completionAttention: WorkboardCompletionAttention = {}
   const serviceDependencies: LinkDependencies = {
     simulator,

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, CircleAlert, LoaderCircle } from 'lucide-react'
-import type { ControlPackageStatus } from '@shared/control-package'
+import { CONTROL_PACKAGE_MEMBERSHIP_REQUIRED, type ControlPackageStatus } from '@shared/control-package'
 import { REMOTE_FOCUS } from './remote-compact-ui'
 import { REMOTE_BUTTON_CLASS } from './remote-panel-ui'
 
@@ -26,11 +26,17 @@ const errors: Record<string, [string, string]> = {
   CONTROL_DISK_SPACE_REQUIRED: ['磁盘空间不足，请清理后重试。', 'Free disk space and try again.'],
   CONTROL_ROLLBACK_UNAVAILABLE: ['未能恢复可用版本，请重新检查更新。', 'A working version could not be restored. Check for updates again.']
 }
+const accessErrors: Record<string, [string, string]> = {
+  [CONTROL_PACKAGE_MEMBERSHIP_REQUIRED]: ['远程控制包下载和更新需要 Plus、Pro 或 Max 会员。', 'Downloading or updating the control package requires Plus, Pro or Max.'],
+  LOGIN_REQUIRED: ['请先登录 Kun 账号。', 'Sign in to Kun first.'],
+  ENTITLEMENTS_UNAVAILABLE: ['暂时无法确认会员权益，请稍后重试。', 'Could not verify membership. Try again later.'],
+  ACCOUNT_CHANGED: ['账号已切换，请重新检查更新。', 'The account changed. Check for updates again.']
+}
 const workingPhases = ['starting', 'checking', 'downloading', 'verifying', 'activating', 'rolling_back']
 const updatePhases = ['downloading', 'verifying', 'waiting_for_idle', 'activating']
 type Operation = 'check' | 'install' | 'apply'
 
-export function ControlPackageCard({ zh }: { zh: boolean }) {
+export function ControlPackageCard({ zh, popover }: { zh: boolean; popover?: { titleId: string; closeButton: ReactNode } }) {
   const api = window.kunGui?.mobileLink?.controlPackage
   const [status, setStatus] = useState<ControlPackageStatus>()
   const [busy, setBusy] = useState<Operation | null>(null)
@@ -106,9 +112,10 @@ export function ControlPackageCard({ zh }: { zh: boolean }) {
       if (operation !== 'check' && next.phase === 'ready') updateOrigin.current ??= { version: status?.version }
       receive(next)
       if (operation === 'check') setChecked(next.phase === 'ready' && !next.error && !next.candidateVersion)
-    } catch {
+    } catch (error) {
       if (!current.active) return
-      setFailure(operation === 'install'
+      const code = Object.keys(accessErrors).find(code => error instanceof Error && error.message.includes(code))
+      setFailure(code ? accessErrors[code][index] : operation === 'install'
         ? text('下载或安装未完成，请检查网络后重试；其他功能可继续使用。', 'Download or installation did not finish. Check your connection and retry. Other features remain available.')
         : text('操作未完成，请查看状态后重试。', 'The operation did not finish. Check the status and retry.'))
       const read = ++reads.current
@@ -126,12 +133,15 @@ export function ControlPackageCard({ zh }: { zh: boolean }) {
     : phase === 'waiting_for_idle' ? text('等待生效', 'Waiting to activate')
       : phase === 'available' ? text('有可用更新', 'Update available') : pending ? text('处理中', 'In progress') : ''
   const step = phase === 'downloading' ? 0 : phase === 'verifying' ? 1 : 2
-  return <section className="rounded-xl border border-ds-border-muted bg-ds-subtle p-4" aria-label={text('远程控制包', 'Remote control package')}>
+  return <section className={popover ? undefined : 'rounded-xl border border-ds-border-muted bg-ds-subtle p-4'} aria-label={popover ? undefined : text('远程控制包', 'Remote control package')}>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-[14px] font-semibold text-ds-ink">{text('远程控制包', 'Remote control package')}</h3>
-      {badge ? <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${done ? 'bg-ds-success-soft text-ds-success' : rolledBack || phase === 'disabled' ? 'bg-ds-danger-soft text-ds-ink' : phase === 'available' ? 'bg-accent-soft text-accent' : 'bg-ds-hover text-ds-muted'}`}>
+      <h3 id={popover?.titleId} className="text-[14px] font-semibold text-ds-ink">{text('远程控制包', 'Remote control package')}</h3>
+      <div className="ml-auto flex items-center gap-2">
+        {badge ? <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${done ? 'bg-ds-success-soft text-ds-success' : rolledBack || phase === 'disabled' ? 'bg-ds-danger-soft text-ds-ink' : phase === 'available' ? 'bg-accent-soft text-accent' : 'bg-ds-hover text-ds-muted'}`}>
         {done ? <Check size={12} aria-hidden /> : rolledBack || phase === 'disabled' ? <CircleAlert size={12} aria-hidden /> : null}{badge}
-      </span> : <span className="text-[12px] text-ds-muted">{status?.version ? `v${status.version}` : '—'}</span>}
+        </span> : <span className="text-[12px] text-ds-muted">{status?.version ? `v${status.version}` : '—'}</span>}
+        {popover?.closeButton}
+      </div>
     </div>
     {compact ? <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
       <p role="status" className="flex items-center gap-2 text-[12px] text-ds-muted"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-ds-success" />
