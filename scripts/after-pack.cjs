@@ -18,6 +18,7 @@ const {
 const { dirname, join } = require('node:path')
 const { checkPackedSanottsRuntime } = require('./after-pack-sanotts.cjs')
 const { validatePackagedKunDependencies } = require('./packaged-kun-dependencies.cjs')
+const { assertPackagedAppVersion } = require('./packaged-app-version.cjs')
 const { withPackedKunPruneArchives, validateNoBundledControlPayload } = require('./after-pack-control-payload.cjs')
 const { writeRuntimeIntegrityManifest } = require('./after-pack-runtime-integrity.cjs')
 const { trimPackedNodePtyPayload, ensureNodePtyHelpersExecutable } = require('./after-pack-node-pty.cjs')
@@ -624,6 +625,8 @@ async function afterPack(context) {
     context.packager?.projectDir ?? join(__dirname, '..'),
     join(packedResourcesDir(context), 'app.asar')
   )
+  assertPackagedAppVersion(packedResourcesDir(context),
+    process.env.KUN_APP_VERSION || process.env.DEEPSEEK_GUI_APP_VERSION || context.packager?.appInfo?.version)
   prunePackedKunDependencies(context)
   materializePackedWorkspaceDependencies(context)
   prunePackedApplicationPayload(context)
