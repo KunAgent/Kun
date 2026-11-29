@@ -1,4 +1,7 @@
 const messages: Record<string, string> = {
+  INVALID_SYSTEM_LOGIN_ADDRESS: '请输入电脑的主机名或 IP 地址，可附端口号。',
+  SYSTEM_VNC_UNAVAILABLE: '未能打开屏幕共享，请确认本机已安装可处理 VNC 连接的客户端。',
+  SYSTEM_RDP_UNAVAILABLE: '未能打开远程桌面，请确认本机已安装可打开 .rdp 文件的客户端。',
   DESKTOP_CONTROLLER_REPLACED: '本机的连接已被另一个 Kun 实例替换。请关闭多余的实例后重新打开 Kun。',
   vip_computer_remote_required: '电脑与电脑远程桌面仅限有效 Max 会员，请升级或续费 Max 后重新连接。',
   ENTITLEMENTS_UNAVAILABLE: '暂时无法确认 Max 会员权益，请刷新会员状态后重试。',

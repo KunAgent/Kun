@@ -50,7 +50,7 @@ beforeEach(async () => {
       computers: {
         status: vi.fn(async () => ({ supported: true, online: true, devices: [] })),
         refresh: vi.fn(async () => ({ supported: true, online: true, devices: [] })),
-        pair: vi.fn(), open: vi.fn(), close: vi.fn(), confirmClosed: vi.fn(), enableHost: vi.fn()
+        pair: vi.fn(), open: vi.fn(), systemLogin: vi.fn(), close: vi.fn(), confirmClosed: vi.fn(), enableHost: vi.fn()
       },
       controlPackage: {
         status: vi.fn(async () => ({ phase: 'ready', version: '0.1.7' })),

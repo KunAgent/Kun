@@ -12,12 +12,13 @@ import { controllerSupported } from '../remote-desktop/platform'
 import { ComputerAccessService } from './service'
 import { ComputerViewerWindow } from './viewer-window'
 import { registerComputerSession } from './lifecycle'
+import { openSystemLogin } from './system-login'
 
 export function registerComputerAccess(options: RegisterAppIpcHandlersOptions, account: ArtAccountAccess, host: MobileLinkService) {
   const links = join(app.getPath('userData'), 'mobile-link'), sockets = new MobileLinkSockets()
   let viewer: ComputerViewerWindow
   const service = new ComputerAccessService({ account, name: hostname(), origin: 'https://api-kun-server.com',
-    supported: controllerSupported(),
+    supported: controllerSupported(), openSystemLogin,
     identity: (owner, role) => loadIdentity(join(links, owner, role === 'host' ? 'identity.enc' : 'computer-controller.enc')),
     fetch: (input, init) => net.fetch(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, init),
     socket: (url, headers) => sockets.open(url, headers), event: value => viewer?.event(value) })
@@ -30,6 +31,7 @@ export function registerComputerAccess(options: RegisterAppIpcHandlersOptions, a
   handle(channels.refresh, () => service.refresh())
   handle(channels.pair, id => service.pair(id))
   handle(channels.open, id => viewer.open(id))
+  handle(channels.systemLogin, (id, address) => service.systemLogin(id, address, () => options.getMainWindow()?.isFocused() === true))
   handle(channels.close, async () => { await viewer.close(); return service.status() })
   handle(channels.confirmClosed, () => service.confirmClosed())
   handle(channels.host, value => { if (typeof value !== 'boolean') throw Error('INVALID_REQUEST'); return host.enableComputerAccess(value) })

@@ -88,7 +88,8 @@ export class NativeDesktopInput {
     const origin = display && screen.dipToScreenPoint({ x: display.bounds.x, y: display.bounds.y })
     const geometry = display && origin ? { label: display.label, bounds: { ...origin,
       width: Math.round(display.size.width * display.scaleFactor), height: Math.round(display.size.height * display.scaleFactor) } } : {}
-    await this.command('configure', { displayId, capturePid, captureBirth, ...geometry })
+    const scale = process.platform === 'win32' && display ? { displayScale: display.scaleFactor } : {}
+    await this.command('configure', { displayId, capturePid, captureBirth, ...geometry, ...scale })
   }
   private closed(child: ChildProcessWithoutNullStreams) {
     if (this.process !== child) return

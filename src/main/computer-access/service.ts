@@ -12,6 +12,7 @@ import { desktopPlatform, isDesktopPlatform } from '../remote-desktop/platform'
 import { registerMobileHost } from '../mobile-link/device-registration'
 import { ComputerMembershipLease } from './membership'
 import { readAccountEntitlements } from '../account-entitlements'
+import { systemLoginProtocol, type SystemLoginProtocol } from '../../shared/computer-access'
 
 type Dependencies = {
   account: ArtAccountAccess; origin: string; name: string; supported: boolean; fetch: typeof fetch
@@ -19,6 +20,7 @@ type Dependencies = {
   socket(url: string, headers: Record<string, string>): Socket
   gate?: DesktopActivityGate
   event?(value: ComputerViewerEvent): void
+  openSystemLogin?(protocol: SystemLoginProtocol, address: unknown, current: () => boolean): Promise<void>
 }
 type Active = { hostId: string; name: string; phase: 'opening' | 'connected' | 'closing' | 'unconfirmed'; pairing?: boolean; preflight?: boolean; gameSupported?: boolean; startId?: string; session?: DesktopSession; generation: number }
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value)
@@ -65,7 +67,20 @@ export class ComputerAccessService {
   }
   configuration() {
     if (!this.active || this.active.phase === 'closing' || this.active.phase === 'unconfirmed') throw Error('DESKTOP_SESSION_EXPIRED')
-    return { hostId: this.active.hostId, name: this.active.name, ...(process.env.KUN_DESKTOP_FORCE_TURN === '1' ? { forceRelay: true } : {}), ...(this.active.gameSupported ? { gameSupported: true } : {}) }
+    const device = this.devices.find(item => item.id === this.active?.hostId)
+    const systemLogin = this.deps.openSystemLogin && systemLoginProtocol(device?.platform)
+    return { hostId: this.active.hostId, name: this.active.name, ...(systemLogin ? { systemLogin } : {}),
+      ...(process.env.KUN_DESKTOP_FORCE_TURN === '1' ? { forceRelay: true } : {}), ...(this.active.gameSupported ? { gameSupported: true } : {}) }
+  }
+  async systemLogin(hostId: string, address: unknown, focused: () => boolean) {
+    if (!uuid(hostId) || !this.deps.openSystemLogin) throw Error('DESKTOP_UNSUPPORTED')
+    const generation = this.generation
+    await this.refresh()
+    await this.requireMax(true)
+    this.current(generation)
+    const protocol = systemLoginProtocol(this.devices.find(item => item.id === hostId)?.platform)
+    if (!protocol) throw Error('DESKTOP_UNSUPPORTED')
+    await this.deps.openSystemLogin(protocol, address, () => generation === this.generation && !this.ending && focused())
   }
   private current(generation: number) {
     if (generation !== this.generation || this.ending || this.owner && this.observedOwner !== undefined && this.observedOwner !== this.owner) throw Error('ACCOUNT_CHANGED')
@@ -146,8 +161,8 @@ export class ComputerAccessService {
   private device(id: string) {
     if (!uuid(id)) throw Error('INVALID_REQUEST')
     const device = this.devices.find(item => item.id === id)
-    if (!device || !isDesktopPlatform(device.platform) || !device.supported) throw Error('COMPUTER_HOST_UPDATE_REQUIRED')
-    if (!device.enabled) throw Error('DESKTOP_DISABLED')
+    if (!device || !isDesktopPlatform(device.platform)) throw Error('COMPUTER_HOST_UPDATE_REQUIRED')
+    if (!device.supported || !device.enabled) throw Error('DESKTOP_DISABLED')
     if (device.online === false) throw Error('DEVICE_OFFLINE')
     return device
   }
@@ -213,9 +228,10 @@ export class ComputerAccessService {
       const access = await this.waitForAccess(active)
       if (this.active !== active || !this.client?.online) throw Error('DEVICE_OFFLINE')
       active.pairing = active.preflight = false
-      if (!access.capabilities.includes(DESKTOP_DEVICE_CAPABILITY) || !access.capabilities.includes(DESKTOP_SCOPED_CAPABILITY)) throw Error('COMPUTER_HOST_UPDATE_REQUIRED')
+      if (!access.supported) throw Error('COMPUTER_HOST_UPDATE_REQUIRED')
       if (!access.enabled) throw Error('DESKTOP_DISABLED')
       if (!access.viewAllowed) throw Error('DESKTOP_VIEW_REQUIRED')
+      if (!access.capabilities.includes(DESKTOP_DEVICE_CAPABILITY) || !access.capabilities.includes(DESKTOP_SCOPED_CAPABILITY)) throw Error('COMPUTER_HOST_UPDATE_REQUIRED')
       if (access.busy) throw Error('DESKTOP_BUSY')
       active.gameSupported = access.capabilities.includes(DESKTOP_GAME_CAPABILITY)
       return this.configuration()

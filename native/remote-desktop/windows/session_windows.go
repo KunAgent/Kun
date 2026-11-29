@@ -25,6 +25,7 @@ type command struct {
 	CapturePid   int
 	CaptureBirth string
 	Bounds       geometry
+	DisplayScale float64
 	RemainingMs  int
 	Event        inputEvent
 }
@@ -36,7 +37,9 @@ func (s *session) command(c command) string {
 		if !defaultDesktop() {
 			return "DESKTOP_HOST_INACTIVE"
 		}
-		if s.configured || !c.Bounds.valid() {
+		monitor, found := c.Bounds.monitorBounds()
+		bounds, matched := c.Bounds.bindMonitor(monitor, c.DisplayScale)
+		if s.configured || !found || !matched {
 			return "DESKTOP_SOURCE_CHANGED"
 		}
 		h, err := captureHandle(c.CapturePid, c.CaptureBirth)
@@ -44,7 +47,7 @@ func (s *session) command(c command) string {
 			return "DESKTOP_CAPTURE_NOT_ISOLATED"
 		}
 		s.renderer = h
-		s.bounds = c.Bounds
+		s.bounds = bounds
 		s.configured = true
 	case "setupLease", "lease":
 		max := 6000

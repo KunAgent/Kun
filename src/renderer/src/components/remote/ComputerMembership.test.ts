@@ -8,16 +8,16 @@ import i18n from '../../i18n'
 
 vi.mock('../../extensions/protected-user-activation',()=>({runTrustedUserActivation:(_event:unknown,action:()=>void)=>action()}))
 let container:HTMLDivElement,root:Root
-const pc={id:'mac',installationId:'other',name:'Other Mac',platform:'macos',enabled:true,supported:true,online:true,grantId:'grant'}
+const pc={id:'mac',installationId:'other',name:'studio-mac.local',platform:'macos',enabled:true,supported:true,online:true,grantId:'grant'}
 beforeEach(async()=>{
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true
   await i18n.changeLanguage('en');container=document.createElement('div');document.body.append(container);root=createRoot(container)
 })
 afterEach(async()=>{await act(async()=>root.unmount());container.remove()})
 const button=(text:string)=>[...container.querySelectorAll('button')].find(b=>b.textContent===text)!
-async function render(allowed:boolean,hosting=false,paired=true,online:boolean|null=true){
-  const device={...pc,online,grantId:paired?pc.grantId:null}
-  const api={status:vi.fn(async()=>({supported:true,online:true,devices:[device]})),refresh:vi.fn(async()=>({supported:true,online:true,devices:[device]})),open:vi.fn(),pair:vi.fn(),enableHost:vi.fn(),close:vi.fn(),confirmClosed:vi.fn()}
+async function render(allowed:boolean,hosting=false,paired=true,online:boolean|null=true,supported=true){
+  const device={...pc,online,supported,grantId:paired?pc.grantId:null}
+  const api={status:vi.fn(async()=>({supported:true,online:true,devices:[device]})),refresh:vi.fn(async()=>({supported:true,online:true,devices:[device]})),open:vi.fn(),systemLogin:vi.fn(),pair:vi.fn(),enableHost:vi.fn(),close:vi.fn(),confirmClosed:vi.fn()}
   const link={api:{computers:api,confirm:vi.fn(),setScopes:vi.fn(),revoke:vi.fn()},zh:false,signedIn:true,account:{state:{user:{id:'owner'}}},mobileAllowed:true,computerAllowed:allowed,
     computerMembershipState:allowed?'active':'maxRequired',refreshMembership:vi.fn(),state:{computerAccess:hosting,pairings:[],grants:[]}} as unknown as MobileLink
   await act(async()=>root.render(createElement(ComputerAccessPanel,{link,desktop:{value:{enabled:hosting,displays:[]},refresh:vi.fn()} as any,onBack:vi.fn()})))
@@ -50,6 +50,19 @@ it('offers a reachability check for unknown presence and disables confirmed offl
   expect(api.open).toHaveBeenCalledExactlyOnceWith('mac')
   await render(true,false,true,false)
   expect(button('Open desktop').disabled).toBe(true)
+})
+it('identifies a computer that has not enabled hosting without asking for an upgrade',async()=>{
+  await render(true,false,false,true,false)
+  expect(container.textContent).toContain('Turn on “Allow access here” on the remote computer')
+  expect(button('Open desktop').disabled).toBe(true)
+})
+it('opens the separate system login only after the user confirms the address',async()=>{
+  const api=await render(true,false,false,true,false)
+  await act(async()=>button('System sign-in').click())
+  expect(api.systemLogin).not.toHaveBeenCalled()
+  await act(async()=>button('Open Screen Sharing').click())
+  expect(api.systemLogin).toHaveBeenCalledWith('mac',pc.name)
+  expect(api.open).not.toHaveBeenCalled()
 })
 it('Max can connect, while losing Max still permits turning existing hosting off',async()=>{
   const api=await render(true)

@@ -20,9 +20,7 @@ var openInputDesktop = user32.NewProc("OpenInputDesktop")
 var getObjectInfo = user32.NewProc("GetUserObjectInformationW")
 var closeDesktop = user32.NewProc("CloseDesktop")
 
-type rectangle struct{ Left, Top, Right, Bottom int32 }
 type point struct{ X, Y int32 }
-type geometry struct{ X, Y, Width, Height int32 }
 type monitorInfo struct {
 	Size          uint32
 	Monitor, Work rectangle
@@ -100,16 +98,21 @@ func defaultDesktop() bool {
 	ok, _, _ := getObjectInfo.Call(h, 2, uintptr(unsafe.Pointer(&name[0])), unsafe.Sizeof(name), uintptr(unsafe.Pointer(&length)))
 	return ok != 0 && syscall.UTF16ToString(name[:]) == "Default"
 }
-func (g geometry) valid() bool {
+func (g geometry) monitorBounds() (rectangle, bool) {
 	if g.Width < 1 || g.Height < 1 {
-		return false
+		return rectangle{}, false
 	}
 	r := rectangle{g.X, g.Y, g.X + g.Width, g.Y + g.Height}
 	h, _, _ := monitorFromRect.Call(uintptr(unsafe.Pointer(&r)), 0)
 	var info monitorInfo
 	info.Size = uint32(unsafe.Sizeof(info))
 	ok, _, _ := getMonitorInfo.Call(h, uintptr(unsafe.Pointer(&info)))
-	return h != 0 && ok != 0 && info.Monitor == r
+	return info.Monitor, h != 0 && ok != 0
+}
+func (g geometry) valid() bool {
+	r, ok := g.monitorBounds()
+	// A configured session is pinned to the exact native rectangle.
+	return ok && r == (rectangle{g.X, g.Y, g.X + g.Width, g.Y + g.Height})
 }
 func submit(in *inputRecord) bool {
 	n, _, _ := sendInput.Call(1, uintptr(unsafe.Pointer(in)), unsafe.Sizeof(*in))

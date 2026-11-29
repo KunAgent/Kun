@@ -7,12 +7,15 @@ import type { DesktopAccess } from './useDesktopAccess'
 import { RemoteDetailHeader } from './remote-compact-ui'
 import { REMOTE_BUTTON_CLASS, REMOTE_PRIMARY_BUTTON_CLASS, RemoteGroup } from './remote-panel-ui'
 import { computerError } from '../../computer-viewer/errors'
+import { ComputerSystemLogin } from './ComputerSystemLogin'
 import { runTrustedUserActivation } from '../../extensions/protected-user-activation'
 
 const platformNames: Record<string, string> = { macos: 'macOS', windows: 'Windows', linux: 'Linux' }
 function deviceStatus(device: ComputerDevice, zh: boolean) {
-  if (!device.supported) return zh ? '需更新对端 Kun' : 'Host update needed'
-  if (!device.enabled) return zh ? '对端未开启桌面访问' : 'Host access is off'
+  if (!device.supported || !device.enabled) {
+    if (device.online === false) return zh ? '离线 · 对端未开放桌面访问' : 'Offline · desktop access is off'
+    return zh ? '请在对端开启「允许访问本机」' : 'Turn on “Allow access here” on the remote computer'
+  }
   if (device.readiness === 'permission') return zh ? '需在对端允许屏幕共享' : 'Screen permission needed'
   if (device.online === false) return zh ? '离线' : 'Offline'
   if (device.online === null) return zh ? '在线状态待确认' : 'Presence unknown'
@@ -45,7 +48,7 @@ export function ComputerAccessPanel({ link, desktop, onBack }: { link: MobileLin
     }
     void refresh()
     const timer = setInterval(() => void refresh(), 5000)
-    return () => { ++generation.current; clearInterval(timer) }
+    return () => { generation.current = current + 1; clearInterval(timer) }
   }, [api, owner, link.signedIn, link.computerAllowed, zh])
   async function run(action: () => Promise<unknown>, message = '') {
     if (inFlight.current) return
@@ -103,6 +106,8 @@ export function ComputerAccessPanel({ link, desktop, onBack }: { link: MobileLin
           })}>
           {connectingId === device.id ? zh ? '连接中…' : 'Connecting…' : device.online === null ? zh ? '尝试连接' : 'Try connection' : zh ? '连接桌面' : 'Open desktop'}
         </button>
+        {api?.systemLogin && <ComputerSystemLogin device={device} zh={zh} disabled={busy || !link.computerAllowed}
+          open={address => { void run(() => api.systemLogin(device.id, address)) }} />}
       </div></RemoteGroup>)}
       {value && !value.devices.length && link.computerAllowed ? <p className="text-[12px] text-ds-muted">{zh ? '请在另一台电脑登录同一账号，并开启「允许访问本机」。' : 'Sign in on another computer and enable access there.'}</p> : null}
     </> : <>
