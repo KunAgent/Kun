@@ -1,15 +1,17 @@
 import { RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useState, type ReactElement } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { relativeTime } from '../usage/quota-view-model'
-import {
-  ProviderQuotaPanel,
-  type ProviderQuotaPanelStatus
-} from './ProviderQuotaPanel'
-import {
-  SidebarUsagePanel,
-  type SidebarUsagePanelStatus
-} from './SidebarUsagePanel'
+import { ProviderQuotaLoading } from './ProviderQuotaLoading'
+import type { ProviderQuotaPanelStatus } from './ProviderQuotaPanel'
+import type { SidebarUsagePanelStatus } from './SidebarUsagePanel'
+
+const ProviderQuotaPanel = lazy(() =>
+  import('./ProviderQuotaPanel').then((module) => ({ default: module.ProviderQuotaPanel }))
+)
+const SidebarUsagePanel = lazy(() =>
+  import('./SidebarUsagePanel').then((module) => ({ default: module.SidebarUsagePanel }))
+)
 
 type UsageQuotaTab = 'quota' | 'usage'
 
@@ -21,12 +23,7 @@ type Props = {
   active?: boolean
 }
 
-type TabStatus = {
-  loading: boolean
-  refreshedAt?: string
-}
-
-const EMPTY_STATUS: TabStatus = { loading: false }
+const LOADING_STATUS = { loading: true }
 
 function readTab(): UsageQuotaTab {
   try {
@@ -51,15 +48,20 @@ export function UsageQuotaPanel({ activeThreadId, active = true }: Props): React
   const [activeTab, setActiveTab] = useState<UsageQuotaTab>(readTab)
   const [usageRefreshKey, setUsageRefreshKey] = useState(0)
   const [quotaRefreshKey, setQuotaRefreshKey] = useState(0)
-  const [usageStatus, setUsageStatus] = useState<TabStatus>(EMPTY_STATUS)
-  const [quotaStatus, setQuotaStatus] = useState<TabStatus>(EMPTY_STATUS)
+  const [usageStatus, setUsageStatus] = useState<SidebarUsagePanelStatus>(LOADING_STATUS)
+  const [quotaStatus, setQuotaStatus] = useState<ProviderQuotaPanelStatus>(LOADING_STATUS)
   const activeStatus = activeTab === 'usage' ? usageStatus : quotaStatus
+  const quotaRefreshing = activeTab === 'quota' && quotaStatus.refreshing === true
+  const spinRefresh = activeTab === 'usage' ? usageStatus.loading : quotaRefreshing
   const now = useNow()
 
   const handleUsageStatus = useCallback((status: SidebarUsagePanelStatus): void => setUsageStatus(status), [])
   const handleQuotaStatus = useCallback((status: ProviderQuotaPanelStatus): void => setQuotaStatus(status), [])
 
   const selectTab = (tab: UsageQuotaTab): void => {
+    if (tab === activeTab) return
+    if (tab === 'quota') setQuotaStatus(LOADING_STATUS)
+    else setUsageStatus(LOADING_STATUS)
     setActiveTab(tab)
     try {
       window.localStorage.setItem(TAB_KEY, tab)
@@ -68,10 +70,11 @@ export function UsageQuotaPanel({ activeThreadId, active = true }: Props): React
     }
   }
   const refresh = (): void => {
+    if (activeStatus.loading) return
     if (activeTab === 'usage') setUsageRefreshKey((value) => value + 1)
     else setQuotaRefreshKey((value) => value + 1)
   }
-  const refreshLabel = t(activeStatus.loading ? 'usageQuotaRefreshing' : 'usageQuotaRefresh')
+  const refreshLabel = t(spinRefresh ? 'usageQuotaRefreshing' : 'usageQuotaRefresh')
   const updated = activeStatus.refreshedAt ? Date.parse(activeStatus.refreshedAt) : Number.NaN
 
   return (
@@ -120,16 +123,20 @@ export function UsageQuotaPanel({ activeThreadId, active = true }: Props): React
               })}
             </span>
           ) : null}
+          {quotaRefreshing ? (
+            <span className="usage-quota-refreshing" role="status">{t('usageQuotaRefreshing')}</span>
+          ) : null}
           <button
             type="button"
             onClick={refresh}
             disabled={activeStatus.loading}
             className="kq-icon-button usage-quota-refresh"
             data-loading={activeStatus.loading ? 'true' : 'false'}
+            data-refreshing={quotaRefreshing ? 'true' : undefined}
             aria-label={refreshLabel}
             title={refreshLabel}
           >
-            <RefreshCw className={activeStatus.loading ? 'kq-spin' : undefined} aria-hidden="true" strokeWidth={1.9} />
+            <RefreshCw className={spinRefresh ? 'kq-spin' : undefined} aria-hidden="true" strokeWidth={1.9} />
           </button>
         </div>
       </header>
@@ -141,18 +148,26 @@ export function UsageQuotaPanel({ activeThreadId, active = true }: Props): React
         className="usage-quota-body"
       >
         {activeTab === 'usage' ? (
-          <SidebarUsagePanel
-            activeThreadId={activeThreadId}
-            enabled={active}
-            refreshKey={usageRefreshKey}
-            onStatusChange={handleUsageStatus}
-          />
+          <Suspense fallback={(
+            <div className="usage-panel-state is-compact" role="status">{t('usageHeatmapLoading')}</div>
+          )}>
+            <SidebarUsagePanel
+              activeThreadId={activeThreadId}
+              enabled={active}
+              refreshKey={usageRefreshKey}
+              onStatusChange={handleUsageStatus}
+            />
+          </Suspense>
         ) : (
-          <ProviderQuotaPanel
-            active={active}
-            refreshKey={quotaRefreshKey}
-            onStatusChange={handleQuotaStatus}
-          />
+          <Suspense fallback={(
+            <div className="usage-panel-scroller"><ProviderQuotaLoading waitingForData={false} /></div>
+          )}>
+            <ProviderQuotaPanel
+              active={active}
+              refreshKey={quotaRefreshKey}
+              onStatusChange={handleQuotaStatus}
+            />
+          </Suspense>
         )}
       </div>
     </section>

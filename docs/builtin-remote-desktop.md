@@ -4,6 +4,10 @@ Kun's built-in desktop viewer is an optional alternative to UU Remote. Computer-
 
 ## Computer hosts
 
+In **Computer remote desktop**, open a computer to view its approved display. The viewer toolbar shows the host, display, connection time and measured route. Click the image or **接管键鼠** to request input. The first click stays local. **控制中心** contains quality, scaling and session actions.
+
+For a locked computer, choose **系统登录** in the computer list or the viewer. Confirm a hostname or IP address reachable from your LAN or VPN. A Mac host needs Screen Sharing enabled for your OS account and a VNC-capable client on the controller. A Windows host needs Remote Desktop enabled and a client that opens RDP files. The system client handles authentication and displays the login session. The Kun relay carries the built-in viewer session. [Apple Screen Sharing](https://support.apple.com/guide/mac-help/mchlp1177/mac) · [Microsoft remote PC connections](https://learn.microsoft.com/en-us/windows-app/get-started-connect-devices-desktops-apps)
+
 Build the Windows input helper with Go 1.22 or later. The macOS helper builds with Xcode. Linux packages carry the Python helper and use the system X11/XTest or Wayland Portal backend. The active login session must be available through logind. Linux playback capture uses the default output monitor. See the [platform setup and release checks](../../kunserve/docs/desktop-cross-platform.zh-CN.md).
 
 ## Setup

@@ -6,6 +6,7 @@ export type MobileLinkStatus = {
   desktopAccess?: boolean
   /** Hosting switch; a separate live Max entitlement still gates every computer session. */
   computerAccess?: boolean
+  computerStarting?: boolean
   starting?: boolean
   online: boolean
   error?: string

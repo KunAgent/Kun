@@ -14,7 +14,7 @@ const anonymous: KunAccountState = { status: 'anonymous', user: null, error: nul
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 let root = ''
 
-function fixture(initial: KunAccountState) {
+function fixture(initial: KunAccountState, computerEnabled = false) {
   let state = initial
   const listeners = new Set<(state: KunAccountState) => void>()
   const ending = new Set<(session: AccountSessionEnding) => Promise<void>>()
@@ -23,6 +23,11 @@ function fixture(initial: KunAccountState) {
     dispose: vi.fn()
   }
   const preference = new RelayPreference(root)
+  const computer = {
+    enable: vi.fn(async (value: boolean, _automatic?: boolean) => ({ enabled: false, computerAccess: value }) as MobileLinkStatus),
+    computerAllowed: vi.fn((id: string) => preference.computerAllowed(id)),
+    setComputerAllowed: (id: string, allowed: boolean) => preference.setComputerAllowed(id, allowed)
+  }
   const account: ArtAccountAccess = {
     getState: async () => state,
     accessToken: async () => 'token',
@@ -32,9 +37,9 @@ function fixture(initial: KunAccountState) {
   }
   return {
     relay,
-    preference,
+    preference, computer,
     launch: async () => {
-      const resume = new MobileRelayResume({ account, relay, preference })
+      const resume = new MobileRelayResume({ account, relay, preference, computer: computerEnabled ? computer : undefined })
       await settle()
       return resume
     },
@@ -47,6 +52,70 @@ beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'kun-relay-resume-'
 afterEach(async () => {
   vi.useRealTimers()
   await rm(root, { recursive: true, force: true })
+})
+
+describe('same-account computer hosting', () => {
+  it('starts at sign-in without starting phone access, and remembers an opt-out across relaunches', async () => {
+    const f = fixture(anonymous, true), first = await f.launch()
+    expect(f.computer.enable).not.toHaveBeenCalled()
+    f.change(signedIn('owner'))
+    await vi.waitFor(() => expect(f.computer.enable).toHaveBeenCalledExactlyOnceWith(true, true))
+    expect(f.relay.enable).not.toHaveBeenCalled()
+    await first.manualComputer(false)
+    expect(await f.preference.computerAllowed('owner')).toBe(false)
+    first.dispose(); f.computer.enable.mockClear(); f.computer.computerAllowed.mockClear()
+    const second = await f.launch()
+    await vi.waitFor(() => expect(f.computer.computerAllowed).toHaveBeenCalledWith('owner'))
+    await f.computer.computerAllowed.mock.results[0].value
+    expect(f.computer.enable).not.toHaveBeenCalled()
+    f.change(signedIn('other'))
+    await vi.waitFor(() => expect(f.computer.enable).toHaveBeenCalledExactlyOnceWith(true, true))
+    expect(await f.preference.computerAllowed('owner')).toBe(false)
+    second.dispose()
+  })
+  it('rechecks after a membership upgrade without resetting a running host or an opt-out', async () => {
+    const f = fixture(signedIn('owner'), true)
+    f.computer.enable.mockRejectedValueOnce(Error('vip_computer_remote_required'))
+    const resume = await f.launch()
+    await vi.waitFor(() => expect(f.computer.enable).toHaveBeenCalledTimes(1))
+    resume.recover(); resume.computerMembershipAvailable('other'); await settle()
+    expect(f.computer.enable).toHaveBeenCalledTimes(1)
+    resume.computerMembershipAvailable('owner')
+    await vi.waitFor(() => expect(f.computer.enable).toHaveBeenCalledTimes(2))
+    resume.computerMembershipAvailable('owner'); await settle()
+    expect(f.computer.enable).toHaveBeenCalledTimes(2)
+    await resume.manualComputer(false)
+    resume.computerMembershipAvailable('owner'); await settle()
+    expect(f.computer.enable).toHaveBeenCalledTimes(3)
+    expect(f.computer.enable).toHaveBeenLastCalledWith(false)
+    resume.dispose()
+  })
+  it('restores a remembered phone relay first and keeps a computer opt-out independent', async () => {
+    const f = fixture(signedIn('owner'), true)
+    await f.preference.remember('owner', true)
+    const resume = await f.launch()
+    await vi.waitFor(() => expect(f.computer.enable).toHaveBeenCalledExactlyOnceWith(true, true))
+    expect(f.relay.enable).toHaveBeenCalledExactlyOnceWith(true, true, true)
+    await resume.manualComputer(false)
+    await resume.manual(false); await resume.manual(true)
+    expect(f.computer.enable).toHaveBeenCalledTimes(2)
+    expect(f.computer.enable).toHaveBeenLastCalledWith(false)
+    resume.dispose()
+  })
+  it('a pending default cannot override a manual stop or revive a signed-out host', async () => {
+    const f = fixture(signedIn('owner'), true)
+    let finish!: (allowed: boolean) => void
+    f.computer.computerAllowed.mockImplementation(() => new Promise(done => { finish = done }))
+    const resume = await f.launch()
+    await vi.waitFor(() => expect(f.computer.computerAllowed).toHaveBeenCalledWith('owner'))
+    await resume.manualComputer(false)
+    finish(true); await settle()
+    f.change(signedIn('other'))
+    await vi.waitFor(() => expect(f.computer.computerAllowed).toHaveBeenCalledWith('other'))
+    await f.end('other'); f.change(anonymous); finish(true); await settle()
+    expect(f.computer.enable).toHaveBeenCalledExactlyOnceWith(false)
+    resume.dispose()
+  })
 })
 
 describe('remembered Kun iOS relay', () => {

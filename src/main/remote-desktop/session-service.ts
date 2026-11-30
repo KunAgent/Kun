@@ -25,6 +25,6 @@ export type DesktopEngineDependencies = Omit<BaseDesktopEngineDependencies, 'dia
 export type RemoteDesktopService = Omit<BaseRemoteDesktopService, 'status' | 'configure' | 'configureRemoteAccess'> & {
   status(): Promise<DesktopAccessStatus>
   configure(value: DesktopConfiguration, current?: () => boolean): Promise<DesktopAccessStatus>
-  configureRemoteAccess(enabled: boolean, current?: () => boolean): Promise<DesktopAccessStatus>
+  configureRemoteAccess(enabled: boolean, current?: () => boolean, source?: 'computer' | 'computer-auto'): Promise<DesktopAccessStatus>
 }
 export type { DesktopAuthority, DesktopHostDisplay, DesktopInputPort }

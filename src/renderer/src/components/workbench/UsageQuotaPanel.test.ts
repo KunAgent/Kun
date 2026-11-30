@@ -1,5 +1,6 @@
 import { createElement } from 'react'
 import { act, create as createRenderer } from 'react-test-renderer'
+import type { ProviderQuotaListResult } from '@shared/provider-quota'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearProviderQuotaListCache } from '../../hooks/provider-quota-list-cache'
 import { resetUsageRequestCacheForTests } from '../../hooks/usage-request-cache'
@@ -140,6 +141,15 @@ function stubWindow(
   return store
 }
 
+async function mountPanel(): Promise<ReturnType<typeof createRenderer>> {
+  let renderer!: ReturnType<typeof createRenderer>
+  act(() => {
+    renderer = createRenderer(createElement(UsageQuotaPanel, { activeThreadId: 'thread-a' }))
+  })
+  await act(async () => vi.dynamicImportSettled())
+  return renderer
+}
+
 describe('UsageQuotaPanel', () => {
   beforeEach(async () => {
     clearProviderQuotaListCache()
@@ -163,18 +173,21 @@ describe('UsageQuotaPanel', () => {
     const store = stubWindow({ runtimeRequest, listProviderQuotas })
 
     let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
+    act(() => {
       renderer = createRenderer(createElement(UsageQuotaPanel, { activeThreadId: 'thread-a' }))
     })
-
     expect(renderer.root.findByProps({ id: 'usage-quota-tab-quota' }).props['aria-selected']).toBe(true)
+    expect(JSON.stringify(renderer.toJSON())).toContain('Loading allowances…')
+    expect(renderer.root.findByProps({ 'aria-label': 'Refresh' }).props.disabled).toBe(true)
+    expect(listProviderQuotas).not.toHaveBeenCalled()
+
+    await act(async () => vi.dynamicImportSettled())
     expect(renderer.root.findByProps({ 'data-provider-quota-panel': true })).toBeTruthy()
     expect(listProviderQuotas).toHaveBeenCalledTimes(1)
     expect(runtimeRequest).not.toHaveBeenCalled()
 
-    await act(async () => {
-      renderer.root.findByProps({ id: 'usage-quota-tab-usage' }).props.onClick()
-    })
+    act(() => renderer.root.findByProps({ id: 'usage-quota-tab-usage' }).props.onClick())
+    await act(async () => vi.dynamicImportSettled())
 
     expect(renderer.root.findByProps({ id: 'usage-quota-tab-usage' }).props['data-active']).toBe('true')
     expect(renderer.root.findByProps({ 'data-sidebar-usage-panel': true })).toBeTruthy()
@@ -188,11 +201,7 @@ describe('UsageQuotaPanel', () => {
     const runtimeRequest = vi.fn(async (path: string) => usageResponse(path))
     stubWindow({ runtimeRequest, listProviderQuotas: vi.fn() }, 'usage')
 
-    let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
-      renderer = createRenderer(createElement(UsageQuotaPanel, { activeThreadId: 'thread-a' }))
-    })
-
+    const renderer = await mountPanel()
     expect(renderer.root.findByProps({ 'data-usage-period': '7d' }).props['aria-checked']).toBe(true)
     const models = (): string[] => renderer.root.findAllByProps({ className: 'usage-model' })
       .map((row) => row.props['data-usage-model'])
@@ -229,11 +238,7 @@ describe('UsageQuotaPanel', () => {
       ]))
     stubWindow({ runtimeRequest, listProviderQuotas: vi.fn() }, 'usage')
 
-    let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
-      renderer = createRenderer(createElement(UsageQuotaPanel, { activeThreadId: 'thread-a' }))
-    })
-
+    const renderer = await mountPanel()
     const output = JSON.stringify(renderer.toJSON())
     expect(output).toContain('No model usage in this period')
     expect(output).not.toContain('glm-4-zero-usage')
@@ -246,11 +251,7 @@ describe('UsageQuotaPanel', () => {
     const runtimeRequest = vi.fn(async (path: string) => usageResponse(path))
     stubWindow({ runtimeRequest, listProviderQuotas: vi.fn(async () => ({ entries: [] })) }, 'usage')
 
-    let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
-      renderer = createRenderer(createElement(UsageQuotaPanel, { activeThreadId: 'thread-a' }))
-    })
-
+    const renderer = await mountPanel()
     const output = JSON.stringify(renderer.toJSON())
     expect(output).toContain('￥9.78')
     expect(output).toContain('订阅折合 ≈￥16,880.03')
@@ -263,10 +264,7 @@ describe('UsageQuotaPanel', () => {
     const listProviderQuotas = vi.fn(async () => ({ refreshedAt: '', entries: [] }))
     stubWindow({ runtimeRequest, listProviderQuotas }, 'usage')
 
-    let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
-      renderer = createRenderer(createElement(UsageQuotaPanel, { activeThreadId: 'thread-a' }))
-    })
+    const renderer = await mountPanel()
     const initialUsageRequests = runtimeRequest.mock.calls.length
 
     await act(async () => {
@@ -278,25 +276,40 @@ describe('UsageQuotaPanel', () => {
     act(() => renderer.unmount())
   })
 
-  it('refreshes only provider quota, asking the vendors again, on the allowances tab', async () => {
+  it('refreshes only provider quota and keeps the data and timestamp until the vendors reply', async () => {
     const runtimeRequest = vi.fn(async (path: string) => usageResponse(path))
-    const listProviderQuotas = vi.fn(async () => ({
+    const previous: ProviderQuotaListResult = {
       refreshedAt: '2026-07-29T08:00:00.000Z',
-      entries: []
-    }))
+      entries: [{
+        providerId: 'deepseek-work', providerName: 'DeepSeek Work', status: 'available',
+        metrics: [{ id: 'balance', label: 'Balance', unit: 'CNY', remaining: 12.5 }]
+      }]
+    }
+    let resolve!: (value: ProviderQuotaListResult) => void
+    const refreshResult = new Promise<ProviderQuotaListResult>((done) => { resolve = done })
+    const listProviderQuotas = vi.fn().mockResolvedValueOnce(previous).mockReturnValueOnce(refreshResult)
     stubWindow({ runtimeRequest, listProviderQuotas }, 'quota')
 
-    let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
-      renderer = createRenderer(createElement(UsageQuotaPanel, { activeThreadId: 'thread-a' }))
-    })
-    await act(async () => {
-      renderer.root.findByProps({ 'aria-label': 'Refresh' }).props.onClick()
-    })
+    const renderer = await mountPanel()
+    const updatedAt = (): string => renderer.root.findByProps({ className: 'usage-quota-refreshed-at' }).props.title
+    const previousTitle = updatedAt()
+    act(() => renderer.root.findByProps({ 'aria-label': 'Refresh' }).props.onClick())
 
+    const refresh = renderer.root.findByProps({ 'aria-label': 'Refreshing…' })
+    expect(refresh.props.disabled).toBe(true)
+    expect(renderer.root.findByProps({ className: 'usage-quota-refreshing', role: 'status' }).children).toEqual(['Refreshing…'])
+    expect(renderer.root.findAllByProps({ 'data-provider-quota-loading': true })).toHaveLength(0)
+    expect(JSON.stringify(renderer.toJSON())).toContain('¥12.50')
+    expect(updatedAt()).toBe(previousTitle)
+    act(() => refresh.props.onClick())
     expect(listProviderQuotas).toHaveBeenCalledTimes(2)
     expect(listProviderQuotas).toHaveBeenLastCalledWith({ forceRefresh: true })
     expect(runtimeRequest).not.toHaveBeenCalled()
+
+    await act(async () => resolve({ ...previous, refreshedAt: '2026-07-29T08:30:00.000Z' }))
+    expect(updatedAt()).not.toBe(previousTitle)
+    expect(renderer.root.findByProps({ 'aria-label': 'Refresh' }).props.disabled).toBe(false)
+    expect(renderer.root.findAllByProps({ className: 'usage-quota-refreshing' })).toHaveLength(0)
     act(() => renderer.unmount())
   })
 
@@ -304,10 +317,7 @@ describe('UsageQuotaPanel', () => {
     const runtimeRequest = vi.fn(async (path: string) => usageResponse(path))
     const store = stubWindow({ runtimeRequest, listProviderQuotas: vi.fn() }, 'usage')
 
-    let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
-      renderer = createRenderer(createElement(UsageQuotaPanel, { activeThreadId: 'thread-a' }))
-    })
+    const renderer = await mountPanel()
 
     await act(async () => {
       renderer.root.findByProps({ 'data-usage-breakdown': 'agent' }).props.onClick()
@@ -334,10 +344,7 @@ describe('UsageQuotaPanel', () => {
     const runtimeRequest = vi.fn(async (path: string) => usageResponse(path, undefined, []))
     stubWindow({ runtimeRequest, listProviderQuotas: vi.fn() }, 'usage')
 
-    let renderer!: ReturnType<typeof createRenderer>
-    await act(async () => {
-      renderer = createRenderer(createElement(UsageQuotaPanel, { activeThreadId: 'thread-a' }))
-    })
+    const renderer = await mountPanel()
 
     await act(async () => {
       renderer.root.findByProps({ 'data-usage-breakdown': 'agent' }).props.onClick()

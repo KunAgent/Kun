@@ -4,6 +4,7 @@ import { controlRuntimeHost } from '../control-host/runtime-host'
 import { registerControlPackage } from '../control-package/register'
 import { registerComputerAccess } from '../computer-access/register'
 import { readAccountEntitlements, requireAccountFeature } from '../account-entitlements'
+import { computerRemoteAllowed } from '../../shared/computer-membership'
 import { transferSharedFiles } from './share-file-services'
 import { MobileDesktopSchedules } from './desktop-schedules'
 import { app, ipcMain, net, powerMonitor } from 'electron'
@@ -46,7 +47,7 @@ const DIAGNOSTIC_CODES = new Set([
   'NOTIFICATIONS_UNAVAILABLE', 'NOTIFICATION_POST_FAILED', 'NOTIFICATION_STREAM_RETRY',
   'SHARE_CAPABILITIES_UNAVAILABLE', 'SHARE_METADATA_UNAVAILABLE', 'SHARE_AUTHORIZATION_UNAVAILABLE', 'SHARE_CONNECTED', 'SHARE_RENEWED', 'SHARE_PONG_TIMEOUT', 'SHARE_RENEW_RETRY',
   'WSS_PROXY', 'WSS_DIRECT', 'WSS_PROXY_RESOLUTION_FAILED',
-  'RELAY_RESUMED', 'RELAY_RESUME_RETRY', 'RELAY_PREFERENCE_FAILED', 'DEVICE_AUTHORIZATION_REQUIRED'
+  'RELAY_RESUMED', 'RELAY_RESUME_RETRY', 'RELAY_PREFERENCE_FAILED', 'DEVICE_AUTHORIZATION_REQUIRED', 'COMPUTER_HOST_START_FAILED'
 ])
 export function registerMobileLink(
   options: RegisterAppIpcHandlersOptions,
@@ -137,9 +138,15 @@ export function registerMobileLink(
     service.workboardAttentionChanged()
     return { applied: true }
   })
-  const computers = registerComputerAccess(options, account, service)
+  const preference = new RelayPreference(links)
+  const resume = new MobileRelayResume({ account, relay: service, preference, diagnostic,
+    computer: serviceDependencies.computerAccess ? {
+      computerAllowed: owner => preference.computerAllowed(owner),
+      setComputerAllowed: (owner, allowed) => preference.setComputerAllowed(owner, allowed),
+      enable: (enabled, automatic) => service.enableComputerAccess(enabled, automatic)
+    } : undefined })
+  const computers = registerComputerAccess(options, account, enabled => resume.manualComputer(enabled))
   registerDirectLink(options, serviceDependencies, links)
-  const resume = new MobileRelayResume({ account, relay: service, preference: new RelayPreference(links), diagnostic })
   let resettingIdentity = false
   const recovery = new MobileLinkRecovery({
     online: () => net.isOnline(), network: networkKey,
@@ -163,11 +170,14 @@ export function registerMobileLink(
   })
   ipcMain.handle(channels.entitlements, (event) => {
     assertTrustedWorkbenchSender(event, options.getMainWindow)
-    return readAccountEntitlements(account, (input, init) => net.fetch(String(input), init))
+    return readAccountEntitlements(account, (input, init) => net.fetch(String(input), init)).then(value => {
+      if (computerRemoteAllowed(value)) resume.computerMembershipAvailable(value.userId)
+      return value
+    })
   })
   ipcMain.handle(channels.status, (event, passive?: boolean) => {
     assertTrustedWorkbenchSender(event, options.getMainWindow)
-    return service.status(passive === true)
+    return service.status(passive === true).then(status => ({ ...status, computerStarting: resume.computerStarting }))
   })
   ipcMain.handle(channels.enable, (event, value) => {
     assertTrustedWorkbenchSender(event, options.getMainWindow)
@@ -185,7 +195,7 @@ export function registerMobileLink(
       const status = await service.status()
       if (status.enabled || status.starting || status.error !== 'DEVICE_AUTHORIZATION_REQUIRED')
         throw new Error('INVALID_IDENTITY_RESET')
-      await resume.manual(false)
+      await resume.manual(false, false)
       const current = await account.getState()
       if (!hasKunAccountSession(current) || current.user?.id !== state.user.id) throw new Error('ACCOUNT_CHANGED')
       await computers?.resetIdentity(state.user.id)
@@ -210,13 +220,12 @@ export function registerMobileLink(
     try { return await service.revoke(id) }
     catch (error) {
       // A failed cloud deletion must not restore this phone's default desktop rights on restart.
-      await resume.manual(false).catch(() => {})
+      await resume.manual(false, false).catch(() => {})
       throw error
     }
   })
   ipcMain.handle(channels.desktopStatus, event => { assertTrustedWorkbenchSender(event, options.getMainWindow); return desktop.status() })
   ipcMain.handle(channels.desktopConfigure, (event, value) => { assertTrustedWorkbenchSender(event, options.getMainWindow); return desktop.configure(value) })
   ipcMain.handle(channels.desktopStop, event => { assertTrustedWorkbenchSender(event, options.getMainWindow); return desktop.stopAll('host_user_ended') })
-  // Sign-in alone never starts remote access; only a start the user left on resumes after a relaunch.
   app.once('before-quit', () => { recovery.dispose(); resume.dispose(); sockets.dispose() })
 }

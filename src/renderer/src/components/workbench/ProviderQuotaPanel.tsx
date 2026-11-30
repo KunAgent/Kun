@@ -4,10 +4,12 @@ import { useTranslation } from 'react-i18next'
 import { PROVIDER_QUOTA_LIST_KEY, providerQuotaListCache, readProviderQuotaList } from '../../hooks/provider-quota-list-cache'
 import { useQuotaCacheEntry } from '../../hooks/use-quota-cache-entry'
 import { useChatStore } from '../../store/chat-store'
-import { QuotaBoard, QuotaBoardSkeleton } from '../usage/QuotaBoard'
+import { QuotaBoard } from '../usage/QuotaBoard'
+import { ProviderQuotaLoading } from './ProviderQuotaLoading'
 
 export type ProviderQuotaPanelStatus = {
   loading: boolean
+  refreshing?: boolean
   refreshedAt?: string
 }
 
@@ -33,12 +35,17 @@ export function ProviderQuotaPanel({
   const [loading, setLoading] = useState(!entry)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
+  const inFlight = useRef<{ manual: boolean } | null>(null)
   const firstRefreshKey = useRef(refreshKey)
   // Read through a ref so a language change does not count as a refresh.
   const tRef = useRef(t)
   tRef.current = t
 
   const refresh = useCallback(async (manual = false): Promise<void> => {
+    // Manual refresh can replace a quiet read, but the superseded read must not clear its status.
+    if (inFlight.current && (!manual || inFlight.current.manual)) return
+    const request = { manual }
+    inFlight.current = request
     if (manual) setRefreshing(true)
     else if (!providerQuotaListCache.peek(PROVIDER_QUOTA_LIST_KEY)) setLoading(true)
     setError('')
@@ -48,10 +55,15 @@ export function ProviderQuotaPanel({
       }
       await readProviderQuotaList({ force: manual })
     } catch (cause) {
-      setError(cause instanceof Error && cause.message ? cause.message : tRef.current('providerQuotaLoadFailed'))
+      if (inFlight.current === request) {
+        setError(cause instanceof Error && cause.message ? cause.message : tRef.current('providerQuotaLoadFailed'))
+      }
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (inFlight.current === request) {
+        inFlight.current = null
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
   }, [])
 
@@ -76,12 +88,16 @@ export function ProviderQuotaPanel({
     return () => window.clearInterval(timer)
   }, [active, refresh])
 
+  const pending = loading || refreshing
+  const refreshingHeld = refreshing && result !== null
+  const refreshedAt = result?.refreshedAt
   useEffect(() => {
     onStatusChange?.({
-      loading: loading || refreshing,
-      ...(result?.refreshedAt ? { refreshedAt: result.refreshedAt } : {})
+      loading: pending,
+      ...(refreshingHeld ? { refreshing: true } : {}),
+      ...(refreshedAt ? { refreshedAt } : {})
     })
-  }, [loading, onStatusChange, refreshing, result?.refreshedAt])
+  }, [onStatusChange, pending, refreshedAt, refreshingHeld])
 
   const openDashboard = (url: string): void => {
     if (typeof window.kunGui?.openExternal === 'function') void window.kunGui.openExternal(url)
@@ -99,12 +115,23 @@ export function ProviderQuotaPanel({
         className="usage-panel-scroller"
         onWheel={(event) => event.stopPropagation()}
       >
-        {loading && !result ? (
-          <QuotaBoardSkeleton label={t('providerQuotaLoading')} />
+        {pending && !result ? (
+          <ProviderQuotaLoading />
         ) : error && !result ? (
-          <div role="alert" className="usage-panel-alert">
-            <AlertCircle aria-hidden="true" strokeWidth={1.8} />
-            <span>{error}</span>
+          <div className="kq-card provider-quota-load-error">
+            <span className="provider-quota-load-error-icon">
+              <AlertCircle aria-hidden="true" size={16} strokeWidth={1.8} />
+            </span>
+            <div>
+              <div role="alert" title={error}>
+                <strong>{t('usagePanelQuotaLoadFailed')}</strong>
+                <p>{t('usagePanelQuotaRetryHint')}</p>
+              </div>
+              <button type="button" className="kq-chip-button provider-quota-retry"
+                onClick={() => void refresh(true)}>
+                {t('usagePanelRetry')}
+              </button>
+            </div>
           </div>
         ) : result ? (
           <>

@@ -47,6 +47,12 @@ export class ComputerViewerWindow {
     })
     ipcMain.handle(channels.ice, event => { this.require(event); return service.ice() })
     ipcMain.handle(channels.restart, event => { this.require(event); return this.restart() })
+    ipcMain.handle(channels.systemLogin, (event, address) => {
+      this.require(event)
+      const window = this.window!, generation = this.generation
+      if (!window.isFocused()) throw Error('DESKTOP_WINDOW_INACTIVE')
+      return service.systemLogin(this.hostId, address, () => this.window === window && this.generation === generation && !window.isDestroyed() && window.isFocused())
+    })
     ipcMain.handle(channels.close, event => { this.require(event); return this.close('user_ended') })
     ipcMain.handle(channels.fullscreen, (event, active?: boolean) => {
       this.require(event)
@@ -172,6 +178,6 @@ export class ComputerViewerWindow {
     powerMonitor.removeListener('lock-screen', this.inactive)
     powerMonitor.removeListener('suspend', this.inactive)
     powerMonitor.removeListener('user-did-resign-active', this.inactive)
-    for (const channel of [channels.configuration, channels.invoke, channels.ice, channels.close, channels.fullscreen, channels.restart]) ipcMain.removeHandler(channel)
+    for (const channel of [channels.configuration, channels.invoke, channels.ice, channels.close, channels.fullscreen, channels.restart, channels.systemLogin]) ipcMain.removeHandler(channel)
   }
 }

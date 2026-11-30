@@ -209,6 +209,34 @@ it.each(['code', 'device'] as const)('runs the %s desktop through real RPC with 
   } finally { await desktop.stopAll().catch(() => {}); await instance.stop() }
 })
 
+it('defaults computer hosts to every usable display, game input and playback without starting capture', async () => {
+  let desktop!: ControlDesktop
+  const instance = await processFixture({ 'desktop.port': value => desktop.ports.call(value) }, () => {})
+  const capture = vi.fn(), prepareHost = vi.fn(async () => {})
+  const displays = [0, 0, 90].map((rotation, id) => ({ id, fingerprint: `screen-${id}`, label: `Screen ${id}`, primary: !id, rotation, pixelWidth: 1280, pixelHeight: 720 }))
+  desktop = new ControlDesktop({ supported: () => true, gameSupported: () => true, displays: () => displays, prepareHost,
+    permissions: async () => ({ screenRecording: 'denied', accessibility: 'denied' }), capture, input: vi.fn(),
+    arbiter: new DesktopInputArbiter(), ice: async () => [], authorizeOrigin: async () => {}, id: randomUUID, now: Date.now }, async () => instance.rpc)
+  try {
+    const status = await desktop.configureRemoteAccess(true, () => true, 'computer-auto')
+    expect(status).toMatchObject({ enabled: true, gameEnabled: true, systemAudioEnabled: true, ready: false, inputReady: false })
+    expect(status.displays.map(d => d.allowed)).toEqual([true, true, false])
+    expect(prepareHost).not.toHaveBeenCalledWith(true)
+    const displayTokens = [status.displays[1].token]
+    await desktop.configure({ enabled: true, displayTokens, allowSystemAudio: false })
+    const changed = await desktop.status()
+    expect(changed).toMatchObject({ gameEnabled: true, systemAudioEnabled: false })
+    expect(changed.displays.map(d => d.allowed)).toEqual([false, true, false])
+    await desktop.configure({ enabled: true, displayTokens, allowGame: false })
+    expect(await desktop.status()).toMatchObject({ gameEnabled: false, systemAudioEnabled: false })
+    await desktop.configureRemoteAccess(false)
+    const phone = await desktop.configureRemoteAccess(true)
+    expect(phone.displays.map(d => d.allowed)).toEqual([true, false, false])
+    expect(phone).toMatchObject({ gameEnabled: false, systemAudioEnabled: false })
+    expect(capture).not.toHaveBeenCalled()
+  } finally { await desktop.stopAll().catch(() => {}); await instance.stop() }
+})
+
 it('the update admission gate drains accepted work and never admits a second mutation during switching', () => {
   resumeControlAdmission()
   const finishAcceptedRequest = admitControlOperation()

@@ -1,5 +1,10 @@
 import type { MobileLinkStatus } from './mobile-link'
 export type { ComputerViewerBridge, ComputerViewerConfiguration, ComputerViewerEvent, DesktopIceConfiguration } from '@kun/control-runtime/viewer'
+export type SystemLoginProtocol = 'vnc' | 'rdp'
+export function systemLoginProtocol(platform?: string): SystemLoginProtocol | undefined {
+  if (platform === 'macos') return 'vnc'
+  if (platform === 'windows') return 'rdp'
+}
 
 export type ComputerDevice = { id: string; installationId: string; name: string; platform: string; readiness?: 'permission' | 'ready' | 'game'; enabled: boolean; supported: boolean; online: boolean | null; grantId: string | null }
 export type ComputerAccessStatus = {
@@ -11,11 +16,13 @@ export type ComputerAccessApi = {
   refresh(): Promise<ComputerAccessStatus>
   pair(hostId: string): Promise<ComputerAccessStatus>
   open(hostId: string): Promise<ComputerAccessStatus>
+  systemLogin(hostId: string, address: string): Promise<void>
   close(): Promise<ComputerAccessStatus>
   confirmClosed(): Promise<ComputerAccessStatus>
   enableHost(enabled: boolean): Promise<MobileLinkStatus>
 }
 export const COMPUTER_ACCESS_CHANNELS = {
   status: 'computer-access:status', refresh: 'computer-access:refresh', pair: 'computer-access:pair',
-  open: 'computer-access:open', close: 'computer-access:close', confirmClosed: 'computer-access:confirm-closed', host: 'computer-access:host'
+  open: 'computer-access:open', close: 'computer-access:close', confirmClosed: 'computer-access:confirm-closed', host: 'computer-access:host',
+  systemLogin: 'computer-access:system-login'
 } as const

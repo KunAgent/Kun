@@ -7,6 +7,7 @@ import { startControlProcess, type ControlProcess } from '../../src/main/control
 import { app, BrowserWindow, ipcMain, screen } from 'electron'
 import { RemoteDesktopService, type DesktopEngineDependencies } from '@kun/control-runtime/desktop'
 import { ElectronDesktopCapture } from '../../src/main/remote-desktop/capture-host'
+import { NativeDesktopInput } from '../../src/main/remote-desktop/native-input'
 import { createWindowsPrivacyDisplay } from './windows-privacy-display'
 import { createPrivacyDisplay } from './mac-privacy-display'
 import { exerciseViewerGameSwitch } from './computer-viewer-game'
@@ -22,6 +23,8 @@ let controlProcess: ControlProcess | undefined
 let inputCount=0,releases=0
 const states: unknown[]=[]
 const privacy = process.env.KUN_FIXTURE_PRIVACY === '1'
+const windowsGuard = process.platform === 'win32' && process.env.KUN_FIXTURE_DISPOSABLE_WINDOWS === '1'
+let leaseRenewals = 0
 let privacyDisplay: Awaited<ReturnType<typeof createPrivacyDisplay>> | undefined
 const gaming=process.env.KUN_FIXTURE_GAME==='1'
 const measureSeconds=Number(process.env.KUN_FIXTURE_SECONDS)||0
@@ -29,7 +32,7 @@ const turnPort = Number(process.env.KUN_FIXTURE_TURN_PORT) || 0
 const testViewer = process.env.KUN_FIXTURE_VIEWER === '1'
 const iceServers = turnPort ? [{urls:'turn:127.0.0.1:' + turnPort,username:'fixture',credential:'loopback-test'}] : []
 const authority={accountId:'fixture-owner',deviceId:'fixture-controller',hostId:'fixture-host',...(privacy ? {} : {purpose:'desktop' as const}),
-  authorizationId:'fixture-authority',scopes:['desktop.view','desktop.control'],current:()=>true,
+  authorizationId:'fixture-authority',scopes:['desktop.view','desktop.control'],current:()=>true,validForMs:()=>60_000,
   emit:(value:unknown)=>{
     if(privacy && (value as any).event !== 'desktop.signal.ice') states.push(value)
     if(receiver&&!receiver.isDestroyed()) receiver.webContents.send(testViewer ? viewer.event : 'fixture:event', testViewer ? {type:'desktop',value} : value)
@@ -47,11 +50,26 @@ async function finish(error?:unknown) {
 app.whenReady().then(async()=>{
   if (privacy) privacyDisplay = process.platform === 'win32' ? await createWindowsPrivacyDisplay() : await createPrivacyDisplay()
   const deps:DesktopEngineDependencies={supported:()=>true, privacySupported:()=>privacy, gameSupported:()=>gaming, systemAudioAllowed:()=>gaming, permissions:async()=>({screenRecording:'granted',accessibility:'granted'}),
-    displays:()=>[{id:privacyDisplay?.id ?? 1,primary:true,fingerprint:'synthetic',label:'Synthetic display',pixelWidth:measureSeconds?1920:320,pixelHeight:measureSeconds?1080:200,rotation:0}],
+    displays:()=>[{id:privacyDisplay?.id ?? (windowsGuard ? screen.getPrimaryDisplay().id : 1),primary:true,fingerprint:'synthetic',label:'Synthetic display',pixelWidth:measureSeconds?1920:320,pixelHeight:measureSeconds?1080:200,rotation:0}],
     id:randomUUID,now:()=>performance.now(),ice:async()=>iceServers,arbiter:new DesktopInputArbiter(),diagnostic:value=>states.push(value),
     authorizeOrigin:async(actor,origin)=>{assert.equal(actor.purpose,privacy ? undefined : 'desktop');assert.deepEqual(origin,privacy ? {kind:'code',id:'fixture-thread'} : {kind:'device',id:'fixture-host'})},
-    input:()=>({start:async()=>{},ready:async()=>{},setupLease:async()=>{},lease:async()=>{},
-      input:async value=>{assert.ok(['key','text.commit','pointer.relative','pointer.gameButton'].includes(String(value.type)));inputCount++;if(privacyDisplay) await privacyDisplay.green()},release:async()=>{releases++},stop:async()=>{releases++}}),
+    input: lost => {
+      // Exercise the Windows helper's lease decoder. Test keystrokes only update the fixture window.
+      const guard = windowsGuard ? new NativeDesktopInput(lost) : undefined
+      return {
+        start: async (displayId, pid, birth) => { await guard?.start(displayId, pid, birth) },
+        ready: async () => { await guard?.ready() },
+        setupLease: async ms => { await guard?.setupLease(ms) },
+        lease: async ms => { await guard?.lease(ms); leaseRenewals++ },
+        input: async value => {
+          assert.ok(['key','text.commit','pointer.relative','pointer.gameButton'].includes(String(value.type)))
+          inputCount++
+          if (privacyDisplay) await privacyDisplay.green()
+        },
+        release: async () => { await guard?.release(); releases++ },
+        stop: async () => { await guard?.stop(); releases++ }
+      }
+    },
     capture:(id,receive)=>{
       let frames: ReturnType<typeof setInterval> | undefined
       const portal = process.env.KUN_FIXTURE_PORTAL === '1' ? {
@@ -123,7 +141,7 @@ app.whenReady().then(async()=>{
       return capture
     }
   }
-  if (privacy) {
+  if (privacy || windowsGuard) {
     const directory = join(app.getAppPath(), 'control')
     const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'))
     const host = new ControlDesktop(deps, async () => controlProcess!.rpc)
@@ -137,13 +155,23 @@ app.whenReady().then(async()=>{
   } else service=new RemoteDesktopService(deps)
   await service.configureRemoteAccess(true)
   const testFullscreen = process.env.KUN_FIXTURE_FULLSCREEN === '1'
+  const testRelay = process.env.KUN_FIXTURE_RELAY === '1'
+  const testLocked = testFullscreen && !testRelay && readFileSync(join(app.getAppPath(), 'control/viewer/index.html'), 'utf8').includes('id="login-recovery"')
+  let locked = testLocked
   receiver=new BrowserWindow({show:testFullscreen,webPreferences:{partition:'computer-fixture-receiver',preload:join(app.getAppPath(),'receiver-preload.cjs'),sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}})
   receiver.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false))
   receiver.webContents.session.setPermissionCheckHandler(()=>false)
   receiver.webContents.session.setDisplayMediaRequestHandler((_request,callback)=>callback({}))
-  ipcMain.handle(testViewer ? viewer.invoke : 'fixture:invoke',(event,method,params)=>{assert.equal(event.sender,receiver.webContents);return service.invoke(method,params,authority)})
+  ipcMain.handle(testViewer ? viewer.invoke : 'fixture:invoke', (event, method, params) => {
+    assert.equal(event.sender, receiver.webContents)
+    if (locked && method === 'desktop.session.start') {
+      locked = false
+      return { state: 'ended', startId: params.startId, confirmed: true, reason: 'host_inactive' }
+    }
+    return service.invoke(method, params, authority)
+  })
   ipcMain.handle('fixture:local-color', (event, kind) => { assert.equal(event.sender,receiver.webContents); return privacyDisplay!.requireColor(kind) })
-  ipcMain.handle('fixture:stats',()=>({inputCount,releases}))
+  ipcMain.handle('fixture:stats',()=>({inputCount,releases,leaseRenewals}))
   ipcMain.handle('fixture:sender-stats', async()=>!captureWindow || captureWindow.isDestroyed() ? null : captureWindow.webContents.executeJavaScript(`(async()=>{
     const pc=window.fixturePc
     const sender=pc?.getSenders().find(s=>s.track?.kind==='video')
@@ -176,9 +204,12 @@ app.whenReady().then(async()=>{
     } catch(error){await finish(error)}
   })
   if(testViewer){
-    const testRelay = process.env.KUN_FIXTURE_RELAY === '1'
-    const config = {hostId:'fixture-host', name:'Test computer', gameSupported:true, fullscreen:false}
-    let firstIceFailure = testFullscreen || testRelay
+    const config = {hostId:'fixture-host', name:'Test computer', gameSupported:true, fullscreen:false, systemLogin:'rdp'}
+    ipcMain.handle(viewer.systemLogin, (event, address) => {
+      assert.equal(event.sender, receiver.webContents)
+      assert.equal(address, 'office-pc.local:3389')
+    })
+    let firstIceFailure = (testFullscreen || testRelay) && !testLocked
     const toggle = bindViewerFullscreen(receiver, active => receiver.webContents.send(viewer.event, {type:'fullscreen',active}))
     ipcMain.handle(viewer.fullscreen, (_event, active) => toggle(active))
     ipcMain.handle(viewer.configuration, () => config)
@@ -186,10 +217,14 @@ app.whenReady().then(async()=>{
       if (firstIceFailure) { firstIceFailure = false; throw Error('DESKTOP_ICE_UNAVAILABLE') }
       return {schemaVersion:1, iceServers, expiresAt:Date.now()+600000}
     })
-    ipcMain.on(viewer.heartbeat, event => event.sender.send(viewer.event, {type:'lease',validForMs:1500}))
+    let pauseHeartbeatsUntil = 0
+    ipcMain.on(viewer.heartbeat, event => {
+      if (performance.now() >= pauseHeartbeatsUntil) event.sender.send(viewer.event, {type:'lease',validForMs:1500})
+    })
     ipcMain.handle(viewer.restart,async()=>{assert.equal((await service.status()).active,undefined);return config})
     await receiver.loadFile(join(app.getAppPath(),'control/viewer/index.html'))
-    if (testFullscreen || testRelay) await exerciseViewerSession(receiver, testFullscreen, testRelay ? () => service.stopAll('connection_failed') : undefined)
+    if (testFullscreen || testRelay) await exerciseViewerSession(receiver, testFullscreen, testRelay ? () => service.stopAll('connection_failed') : undefined,
+      testLocked ? () => { pauseHeartbeatsUntil = performance.now() + 1900 } : undefined)
     await exerciseViewerGameSwitch(receiver)
     console.log(JSON.stringify({computerDesktop:true,viewerGameSwitch:true,gameAudio:true,returnedToOffice:true,fullscreenAndRetry:testFullscreen,relayRetry:testRelay}))
     await finish()

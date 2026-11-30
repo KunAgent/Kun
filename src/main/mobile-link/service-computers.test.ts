@@ -93,7 +93,7 @@ describe('computer host consent lifecycle', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(f.calls.map(call=>call.path)).toEqual(expect.arrayContaining(['/pairings','/desktop/pairings']))
   })
-  it('requires the computer host switch even when phone desktop access is on', async () => {
+  it('keeps phone hosting separate from computer hosting', async () => {
     const f = fixture()
     const status = await f.service.enable(true, true, true)
     expect(status.desktopAccess).toBe(true)
@@ -121,9 +121,16 @@ describe('computer host consent lifecycle', () => {
     await vi.advanceTimersByTimeAsync(COMPUTER_PAIRING_INTERVAL_MS * 2)
     expect(f.calls).toHaveLength(before)
   })
-  it('does not reactivate retained phone grants from the computer-only switch', async () => {
+  it('rejects automatic hosting without Max before configuring or advertising a desktop', async () => {
+    const f = fixture(); f.setTier('pro')
+    await expect(f.service.enableComputerAccess(true, true)).rejects.toThrow('vip_computer_remote_required')
+    expect(f.configureRemoteAccess).not.toHaveBeenCalled()
+    expect(f.calls.some(call => call.path === '/desktop/host')).toBe(false)
+  })
+  it('starts a computer-only host without reactivating retained phone grants', async () => {
     const f = fixture()
-    const status = await f.service.enableComputerAccess(true)
+    const status = await f.service.enableComputerAccess(true, true)
+    expect(f.configureRemoteAccess).toHaveBeenLastCalledWith(true, expect.any(Function), 'computer-auto')
     expect(status.computerAccess).toBe(true)
     expect(status.enabled).toBe(false)
     expect(status.grants).toEqual([])

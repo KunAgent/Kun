@@ -379,6 +379,13 @@ async function scenario(input, name, record, persistReport) {
           }
         })
         journal.event('automatic_runtime_ready', record.automaticReady)
+        // Old published controls and rollback baselines may predate this record.
+        if (input.source !== 'published-release' && name !== 'rollback') {
+          const identity = JSON.parse(await readFile(join(userData, 'desktop-instance.json'), 'utf8'))
+          assert.equal(identity.pid, relaunched.pid, 'Version evidence must belong to the automatically relaunched GUI.')
+          assert.equal(identity.appVersion, input.version)
+          record.automaticGuiVersion = { pid: identity.pid, version: identity.appVersion }
+        }
       } else {
         await waitForBundleReplacement(async () => {
           const result = await run('/usr/libexec/PlistBuddy', ['-c', 'Print CFBundleShortVersionString', join(bundle, 'Contents', 'Info.plist')])
@@ -401,6 +408,14 @@ async function scenario(input, name, record, persistReport) {
     gui = await startGui(executable, environment, userData, undefined, { journal, label: 'inspection' })
     const expectedVersion = name === 'rollback' ? input.baselineVersion : input.version
     assert.equal(await gui.page.evaluate(() => window.kunGui.getAppVersion()), expectedVersion)
+    if (expectedVersion === input.version) {
+      const checked = await gui.page.evaluate(() => window.kunGui.checkGuiUpdate('stable'))
+      assert.equal(checked.ok, true)
+      assert.equal(checked.currentVersion, expectedVersion)
+      assert.equal(checked.hasUpdate, false, 'A completed upgrade must not offer the same version again.')
+      record.postUpgradeUpdateCheck = { currentVersion: checked.currentVersion,
+        latestVersion: checked.latestVersion, hasUpdate: checked.hasUpdate }
+    }
     const after = await gui.page.evaluate(() => window.kunGui.getSettings())
     assert.equal(after.agents.kun.model, before.agents.kun.model)
     assert.equal(after.agents.kun.baseUrl, before.agents.kun.baseUrl)

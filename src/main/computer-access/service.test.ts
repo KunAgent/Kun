@@ -15,7 +15,8 @@ function fixture(tier = 'max', initiallyPaired = true, remotePlatform = 'macos')
   let pairingDelay: Promise<void> | undefined
   let requireGrantForTicket = false, helloDelayMs = 0, presence: boolean | null = true
   const frame = (value: Frame) => online?.onmessage?.({data:JSON.stringify({v:1,...value})})
-  const service = new ComputerAccessService({ supported:true, name:'Local Mac', origin:'https://api.example.test', gate,
+  const openSystemLogin = vi.fn(async () => {})
+  const service = new ComputerAccessService({ supported:true, name:'Local Mac', origin:'https://api.example.test', gate, openSystemLogin,
     account: { getState:async()=>({status:'authenticated',user:{id:owner}}),accessToken:async()=>'token',onState:()=>()=>{},onSessionEnding:()=>()=>{} } as any,
     identity:async(_owner,role)=>({id:role==='host'?host:controller,credential:'a'.repeat(64)}),
     fetch:async(input,init)=>{
@@ -61,12 +62,20 @@ function fixture(tier = 'max', initiallyPaired = true, remotePlatform = 'macos')
     }
   })
   alive.push(service)
-  return {service,gate,calls,invokes,frame,denyStop:(value:boolean)=>{denyStop=value},setTier:(value:string)=>{tier=value},
+  return {service,gate,calls,invokes,frame,openSystemLogin,denyStop:(value:boolean)=>{denyStop=value},setTier:(value:string)=>{tier=value},
     delayPair:(value:Promise<void>)=>{pairingDelay=value},approvePair:(value:boolean)=>{approvePair=value},
     requireGrantForTicket:(value:boolean)=>{requireGrantForTicket=value},delayHello:(ms:number)=>{helloDelayMs=ms},
     denyPreflight:(count:number,code:string)=>{preflightDenials=count;preflightCode=code},presence:(value:boolean|null)=>{presence=value}}
 }
 describe('trusted computer controller',()=>{
+  it('derives the system client from an account-directory device, including a locked or offline PC',async()=>{
+    const f=fixture('max',true,'windows')
+    f.presence(false)
+    await f.service.systemLogin(target,'work-pc.local',()=>true)
+    expect(f.openSystemLogin).toHaveBeenCalledWith('rdp','work-pc.local',expect.any(Function))
+    await expect(f.service.systemLogin(controller,'work-pc.local',()=>true)).rejects.toThrow('DESKTOP_UNSUPPORTED')
+    expect(f.openSystemLogin).toHaveBeenCalledTimes(1)
+  })
   for (const tier of ['free','plus','pro']) it(`blocks ${tier} before creating or registering controller credentials`,async()=>{
     const f=fixture(tier)
     await expect(f.service.refresh()).rejects.toMatchObject({code:'vip_computer_remote_required',status:403})
@@ -110,7 +119,7 @@ describe('trusted computer controller',()=>{
     const f=fixture('max',false)
     await f.service.refresh();await new Promise(resolve=>setTimeout(resolve,10))
     f.denyPreflight(1,code)
-    await expect(f.service.open(target)).resolves.toEqual({hostId:target,name:'Remote Mac'})
+    await expect(f.service.open(target)).resolves.toEqual({hostId:target,name:'Remote Mac',systemLogin:'vnc'})
     expect(f.calls.filter(call=>call.path.endsWith('/desktop/pairings'))).toEqual([expect.objectContaining({device:controller,body:{hostId:target}})])
     expect(f.gate.outgoing()).toBe(true)
     expect(f.invokes.every(call=>call.method==='desktop.access.get')).toBe(true)
@@ -120,14 +129,14 @@ describe('trusted computer controller',()=>{
     f.requireGrantForTicket(true)
     await f.service.refresh();await new Promise(resolve=>setTimeout(resolve,10))
     expect(f.service.status().online).toBe(false)
-    await expect(f.service.open(target)).resolves.toEqual({hostId:target,name:'Remote Mac'})
+    await expect(f.service.open(target)).resolves.toEqual({hostId:target,name:'Remote Mac',systemLogin:'vnc'})
     expect(f.service.status().online).toBe(true)
     expect(f.calls.filter(call=>call.path.endsWith('/desktop/pairings'))).toHaveLength(1)
   })
   it('waits for an in-flight controller relay handshake instead of throwing DEVICE_OFFLINE', async()=>{
     const f=fixture('max',true)
     f.delayHello(40)
-    await expect(f.service.open(target)).resolves.toEqual({hostId:target,name:'Remote Mac'})
+    await expect(f.service.open(target)).resolves.toEqual({hostId:target,name:'Remote Mac',systemLogin:'vnc'})
     expect(f.service.status().online).toBe(true)
   })
   it('probes unknown presence and waits for a paired host to rejoin without creating another pairing', async()=>{

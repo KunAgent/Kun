@@ -2,6 +2,7 @@ import type { ArtAccountAccess } from '../art-assets/account-access'
 import { hasKunAccountSession, type KunAccountState } from '../../shared/kun-account'
 import type { MobileLinkStatus } from '../../shared/mobile-link'
 import type { RelayPreference } from './relay-preference'
+import { COMPUTER_MAX_REQUIRED } from '../../shared/computer-membership'
 
 type Relay = {
   enable(value: boolean, keepGrants?: boolean, desktopAccess?: boolean): Promise<MobileLinkStatus>
@@ -9,12 +10,13 @@ type Relay = {
 }
 // Retrying cannot help until the account or the user acts.
 const FINAL = new Set(['LOGIN_REQUIRED', 'SECURE_STORAGE_REQUIRED', 'vip_mobile_remote_required', 'ENTITLEMENTS_UNAVAILABLE', 'DEVICE_AUTHORIZATION_REQUIRED'])
+const COMPUTER_FINAL = new Set(['LOGIN_REQUIRED', 'ACCOUNT_CHANGED', 'SECURE_STORAGE_REQUIRED', 'DEVICE_AUTHORIZATION_REQUIRED',
+  'DESKTOP_UNSUPPORTED', 'SCREEN_PERMISSION_REQUIRED', 'vip_mobile_remote_required', COMPUTER_MAX_REQUIRED])
 export const RESUME_RETRY_MS = [15000, 30000, 60000, 120000, 300000, 300000]
 
 /**
- * Restores the Kun iOS relay at launch for an account that left it on. A resumed relay keeps its cloud grants, so
- * approved phones reconnect without pairing again. An explicit stop, sign-out or account switch forgets the choice
- * and still revokes every grant; quitting keeps them only while the choice is remembered.
+ * Phones opt in; eligible same-account computers opt out. Starting a phone relay replaces
+ * the shared transport, so restore computer hosting after the phone decision, not in parallel.
  */
 export class MobileRelayResume {
   private owner: string | null | undefined
@@ -24,6 +26,11 @@ export class MobileRelayResume {
   private disposed = false
   private retryable = false
   private inFlight?: number
+  private computerSerial = 0
+  private computerFlight?: number
+  private computerWanted?: boolean
+  private computerRetry?: 'connection' | 'membership'
+  private computerWrites: Promise<void> = Promise.resolve()
   private timer?: ReturnType<typeof setTimeout>
   private stopListening: () => void
   private stopEnding: () => void
@@ -31,6 +38,9 @@ export class MobileRelayResume {
     account: ArtAccountAccess
     relay: Relay
     preference: Pick<RelayPreference, 'remembered' | 'remember' | 'forget'> & Partial<Pick<RelayPreference, 'desktopRemembered'>>
+    computer?: Pick<RelayPreference, 'computerAllowed' | 'setComputerAllowed'> & {
+      enable(enabled: boolean, automatic?: boolean): Promise<MobileLinkStatus>
+    }
     diagnostic?(code: string): void
   }) {
     this.stopListening = deps.account.onState((state) => this.observe(state))
@@ -42,21 +52,67 @@ export class MobileRelayResume {
     }, () => {})
   }
   /** The user's switch. A remembered account restarts with its grants; a stop forgets before it revokes. */
-  async manual(value: boolean): Promise<MobileLinkStatus> {
+  async manual(value: boolean, restoreComputer = true): Promise<MobileLinkStatus> {
     if (this.disposed) throw new Error('RELAY_DISPOSED')
     this.cancel()
     const owner = this.owner, serial = this.serial
     if (!value) {
       if (owner) await this.forget(owner)
-      return this.deps.relay.enable(false)
+      if (owner !== this.owner || this.disposed) throw Error('ACCOUNT_CHANGED')
+      const stopping = this.serial
+      const status = await this.deps.relay.enable(false)
+      if (restoreComputer && owner && this.current(owner, stopping)) void this.restoreComputer(owner, stopping)
+      return status
     }
     const status = await this.deps.relay.enable(true, Boolean(owner && this.remembered.has(owner)), true)
-    if (owner && this.current(owner, serial) && status.enabled) await this.remember(owner, serial)
+    if (owner && this.current(owner, serial) && status.enabled) {
+      await this.remember(owner, serial)
+      void this.restoreComputer(owner, serial)
+    }
     return status
+  }
+  async manualComputer(enabled: boolean): Promise<MobileLinkStatus> {
+    const owner = this.owner, computer = this.deps.computer
+    if (!computer) throw Error('DESKTOP_UNSUPPORTED')
+    if (!owner || this.disposed) throw Error('LOGIN_REQUIRED')
+    const turn = ++this.computerSerial
+    this.computerWanted = enabled; this.computerRetry = undefined
+    const saved = this.computerWrites.then(() => computer.setComputerAllowed(owner, enabled))
+    this.computerWrites = saved.catch(() => {})
+    // A stop fences capture immediately, even if persisting the opt-out takes time or fails.
+    if (!enabled) return (await Promise.all([computer.enable(false), saved]))[0]
+    await saved
+    if (turn !== this.computerSerial || owner !== this.owner || this.disposed) throw Error('ACCOUNT_CHANGED')
+    return computer.enable(true)
+  }
+  private async restoreComputer(owner: string, serial: number) {
+    const computer = this.deps.computer, turn = this.computerSerial
+    if (!computer || !this.current(owner, serial) || this.computerWanted === false || this.computerFlight === turn) return
+    const current = () => this.current(owner, serial) && turn === this.computerSerial
+    this.computerFlight = turn; this.computerRetry = undefined
+    try {
+      await this.computerWrites
+      if (!current()) return
+      const wanted = this.computerWanted ?? await computer.computerAllowed(owner)
+      if (!current()) return
+      this.computerWanted = wanted
+      if (wanted) await computer.enable(true, true)
+    } catch (error) {
+      if (current()) {
+        const code = error instanceof Error ? error.message : ''
+        this.computerRetry = code === COMPUTER_MAX_REQUIRED ? 'membership' : COMPUTER_FINAL.has(code) ? undefined : 'connection'
+        if (code !== COMPUTER_MAX_REQUIRED) this.deps.diagnostic?.('COMPUTER_HOST_START_FAILED')
+      }
+    } finally { if (this.computerFlight === turn) this.computerFlight = undefined }
+  }
+  get computerStarting() { return this.computerFlight === this.computerSerial && !this.disposed }
+  computerMembershipAvailable(owner: string) {
+    if (this.owner === owner && this.computerRetry && !this.retryable) void this.restoreComputer(owner, this.serial)
   }
   /** Network/power hints re-arm a failed remembered start, including after its bounded retries ended. */
   recover() {
     const owner = this.owner
+    if (owner && this.computerRetry === 'connection' && !this.retryable) void this.restoreComputer(owner, this.serial)
     if (!owner || !this.retryable || !this.remembered.has(owner) ||
         !this.current(owner, this.serial) || this.inFlight === this.serial) return
     clearTimeout(this.timer)
@@ -77,13 +133,16 @@ export class MobileRelayResume {
     if (next === this.owner) return
     const previous = this.owner
     this.owner = next
+    this.computerWanted = undefined
     this.cancel()
-    // Sign-out or a switch ended that account's remote session; it must not come back by itself.
+    // Phone access must be requested again after sign-out; computer opt-outs remain on disk.
     if (previous) void this.forget(previous)
     if (next) void this.load(next, this.serial)
   }
   private async load(owner: string, serial: number) {
-    if (!(await this.deps.preference.remembered(owner)) || !this.current(owner, serial)) return
+    const phone = await this.deps.preference.remembered(owner)
+    if (!this.current(owner, serial)) return
+    if (!phone) { await this.restoreComputer(owner, serial); return }
     const desktopAccess = await this.deps.preference.desktopRemembered?.(owner) === true
     if (!this.current(owner, serial)) return
     this.remembered.add(owner)
@@ -102,6 +161,7 @@ export class MobileRelayResume {
       // Once enabled, the transport's own reconnect path owns recovery.
       this.retryable = false
       this.deps.diagnostic?.('RELAY_RESUMED')
+      void this.restoreComputer(owner, serial)
     } catch (error) {
       if (!this.current(owner, serial) || !this.remembered.has(owner)) return
       this.retryable = !FINAL.has(error instanceof Error ? error.message : '')
@@ -136,8 +196,8 @@ export class MobileRelayResume {
     await this.deps.preference.forget(owner).catch(() => this.deps.diagnostic?.('RELAY_PREFERENCE_FAILED'))
   }
   private cancel() {
-    ++this.serial
-    this.retryable = false
+    ++this.serial; ++this.computerSerial
+    this.retryable = false; this.computerRetry = undefined
     clearTimeout(this.timer)
     this.timer = undefined
   }

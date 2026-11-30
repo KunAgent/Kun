@@ -36,6 +36,13 @@ test('reads both transaction versions from the installed app archive', () => {
   assert.doesNotMatch(support, /\.\.\\package\.json/)
 })
 
+test('requires the installed desktop self-version to match the separately supplied release target', () => {
+  assert.match(driver, /\[string\]\$ExpectedVersion/)
+  assert.match(driver, /\$ExpectedVersion = Resolve-SmokeExpectedVersion \$ExpectedVersion/)
+  assert.match(support, /\$Value = \$env:KUN_APP_VERSION/)
+  assert.match(support, /Assert-True \(\$version\.Trim\(\) -eq \$script:ExpectedVersion\)/)
+})
+
 async function createInstalledArchive(t, packageContents) {
   const root = mkdtempSync(join(tmpdir(), 'kun installer version '))
   t.after(() => rmSync(root, { recursive: true, force: true }))

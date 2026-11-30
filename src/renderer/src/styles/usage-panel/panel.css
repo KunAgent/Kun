@@ -60,11 +60,26 @@
 
 .usage-quota-refreshed-at {
   min-width: 0;
+  flex-shrink: 8;
   overflow: hidden;
-  color: var(--ds-text-faint);
+  color: var(--kq-muted);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.usage-quota-refreshing {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-quota-refresh[data-refreshing='true'] {
+  color: var(--kq-accent);
+  opacity: 1;
 }
 
 .usage-quota-body {

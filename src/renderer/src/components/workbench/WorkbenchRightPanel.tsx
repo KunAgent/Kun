@@ -34,6 +34,7 @@ import {
   type WorkbenchFileTreeSidePanelProps
 } from './WorkbenchFileTreeSidePanel'
 import { WorkbenchRightSidebar } from './WorkbenchRightSidebar'
+import { UsageQuotaPanel } from './UsageQuotaPanel'
 import { workbenchDividerClassName } from './workbench-divider'
 import { useRemoteMobileLayout } from '../../lib/remote-mobile'
 import { X } from 'lucide-react'
@@ -84,9 +85,6 @@ const SideConversationPanel = lazy(() =>
 )
 const McpSkillsPanel = lazy(() =>
   import('./McpSkillsPanel').then((module) => ({ default: module.McpSkillsPanel }))
-)
-const UsageQuotaPanel = lazy(() =>
-  import('./UsageQuotaPanel').then((module) => ({ default: module.UsageQuotaPanel }))
 )
 const RoomWardrobePanel = lazy(() =>
   import('../rooms/RoomWardrobePanel').then((module) => ({ default: module.RoomWardrobePanel }))

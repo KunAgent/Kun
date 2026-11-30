@@ -12,7 +12,8 @@ if (!Number.isInteger(duration) || durationIndex >= 0 && (duration < 10 || durat
 const dropConnection = process.argv.includes('--privacy-drop')
 const privacy = dropConnection || process.argv.includes('--privacy')
 const windowsPrivacy = privacy && process.platform === 'win32'
-if (windowsPrivacy) assert.ok(process.argv.includes('--disposable-windows-desktop'), 'The Windows display smoke needs a dedicated disposable desktop')
+const windowsGuard = process.platform === 'win32' && process.argv.includes('--disposable-windows-desktop')
+if (windowsPrivacy) assert.ok(windowsGuard, 'The Windows display smoke needs a dedicated disposable desktop')
 const requireGameTarget = process.argv.includes('--require-game-target')
 const testFullscreen = process.argv.includes('--viewer-fullscreen')
 const testRelay = process.argv.includes('--viewer-relay')
@@ -28,11 +29,11 @@ async function main() {
     mkdirSync(join(temporary, 'out/preload'), { recursive: true })
     mkdirSync(join(temporary, 'out/renderer'), { recursive: true })
     mkdirSync(join(temporary, 'resources/native'), { recursive: true })
-    if (windowsPrivacy && !existsSync(join(root, 'out/preload/remote-desktop-capture.cjs'))) {
+    if (windowsGuard && !existsSync(join(root, 'out/preload/remote-desktop-capture.cjs'))) {
       await build({ entryPoints: [join(root, 'src/preload/remote-desktop-capture.ts')], bundle: true, platform: 'node',
         format: 'cjs', external: ['electron'], outfile: join(temporary, 'out/preload/remote-desktop-capture.cjs') })
     } else {
-      const preloads = windowsPrivacy ? ['remote-desktop-capture'] : ['remote-desktop-capture', 'remote-desktop-indicator']
+      const preloads = windowsGuard ? ['remote-desktop-capture'] : ['remote-desktop-capture', 'remote-desktop-indicator']
       for (const name of preloads) copyFileSync(join(root,'out/preload',name+'.cjs'),join(temporary,'out/preload',name+'.cjs'))
     }
     const control = controlIndex < 0 ? join(root,'node_modules/@kun/control-runtime/baselines',process.platform+'-'+process.arch) : resolve(process.argv[controlIndex + 1])
@@ -66,12 +67,12 @@ async function main() {
     } else writeFileSync(join(temporary,'receiver-preload.cjs'), `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('fixture',{
       invoke:(method,params)=>ipcRenderer.invoke('fixture:invoke',method,params),
       events:listener=>{const f=(_,value)=>listener(value);ipcRenderer.on('fixture:event',f);return()=>ipcRenderer.removeListener('fixture:event',f)},
-      privacy:${privacy},dropConnection:${dropConnection},localColor:value=>ipcRenderer.invoke('fixture:local-color',value),
+      privacy:${privacy},windowsGuard:${windowsGuard},dropConnection:${dropConnection},localColor:value=>ipcRenderer.invoke('fixture:local-color',value),
       measureSeconds:${duration},gaming:${Boolean(duration || process.argv.includes('--game'))},senderStats:()=>ipcRenderer.invoke('fixture:sender-stats'),stats:()=>ipcRenderer.invoke('fixture:stats'),complete:value=>ipcRenderer.send('fixture:complete',value),fail:value=>ipcRenderer.send('fixture:fail',value)
     })`)
     await build({entryPoints:[join(__dirname,'fixtures/computer-desktop-main.ts')],bundle:true,platform:'node',format:'cjs',external:['electron'],outfile:join(temporary,'main.cjs')})
     await build({entryPoints:[join(__dirname,'fixtures/computer-desktop-receiver.ts')],bundle:true,platform:'browser',format:'iife',target:'chrome128',outfile:join(temporary,'receiver.js')})
-    const env={...process.env,KUN_FIXTURE_DISPOSABLE_WINDOWS:windowsPrivacy?'1':'0',KUN_FIXTURE_PRIVACY:privacy?'1':'0',KUN_FIXTURE_SECONDS:String(duration),KUN_FIXTURE_VIEWER:testViewer?'1':'0',KUN_FIXTURE_FULLSCREEN:testFullscreen?'1':'0',KUN_FIXTURE_RELAY:testRelay?'1':'0',KUN_FIXTURE_GAME:(duration||testViewer||process.argv.includes('--game'))?'1':'0',KUN_FIXTURE_PORTAL:process.argv.includes('--portal')?'1':'0'};delete env.ELECTRON_RUN_AS_NODE;delete env.ELECTRON_RENDERER_URL
+    const env={...process.env,KUN_FIXTURE_DISPOSABLE_WINDOWS:windowsGuard?'1':'0',KUN_FIXTURE_PRIVACY:privacy?'1':'0',KUN_FIXTURE_SECONDS:String(duration),KUN_FIXTURE_VIEWER:testViewer?'1':'0',KUN_FIXTURE_FULLSCREEN:testFullscreen?'1':'0',KUN_FIXTURE_RELAY:testRelay?'1':'0',KUN_FIXTURE_GAME:(duration||testViewer||process.argv.includes('--game'))?'1':'0',KUN_FIXTURE_PORTAL:process.argv.includes('--portal')?'1':'0'};delete env.ELECTRON_RUN_AS_NODE;delete env.ELECTRON_RENDERER_URL
     const result=spawnSync(require('electron'),[temporary],{env,encoding:'utf8',timeout:duration*1000+(testViewer?60000:40000)})
     process.stdout.write(result.stdout||'');process.stderr.write(result.stderr||'')
     if(result.error)throw result.error

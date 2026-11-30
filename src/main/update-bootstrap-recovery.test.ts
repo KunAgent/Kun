@@ -139,6 +139,33 @@ describe('recoverUpdateBeforeRuntimeStart', () => {
     expect(deps.scheduleRollback).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['recent handoff', 30_000, false, false, '0.1.0', true],
+    ['deadline reached', 60_000, false, false, '0.1.0', false],
+    ['future timestamp', -1, false, false, '0.1.0', false],
+    ['invalid timestamp', NaN, false, false, '0.1.0', false],
+    ['existing aborted result', 30_000, true, false, '0.1.0', false],
+    ['dead installer in visible journal', 30_000, false, true, '0.1.0', false],
+    ['new version', 30_000, false, false, '0.2.0', false]
+  ] as const)('honors the launch-to-journal gap: %s', async (_name, ageMs, hasResult, hasJournal, version, deferred) => {
+    const now = Date.parse('2026-11-29T00:05:00.000Z')
+    const writtenAt = Number.isFinite(ageMs) ? new Date(now - ageMs).toISOString() : 'invalid'
+    pending = { ...pending, writtenAt }
+    const originalPending = pending
+    result = hasResult ? { outcome: 'aborted' } : null
+    transaction = hasJournal ? { phase: 'prepared', installerPid: 123,
+      installerProcessIdentity: 'win32-v1:2026-10-27T00:00:00.0000000Z' } : null
+    const { recoverUpdateBeforeRuntimeStart } = await import('./update-bootstrap-recovery')
+    const deps = { platform: 'win32' as const, version: () => version, scheduleRollback: vi.fn(),
+      relaunch: vi.fn(), exit: vi.fn(), now: () => now, installerIsAlive: vi.fn().mockReturnValue(false) }
+
+    await expect(recoverUpdateBeforeRuntimeStart(deps)).resolves.toBe(deferred)
+    expect(deps.exit).toHaveBeenCalledTimes(deferred ? 1 : 0)
+    expect(deps.relaunch).not.toHaveBeenCalled()
+    expect(deps.scheduleRollback).not.toHaveBeenCalled()
+    expect(pending).toBe(originalPending)
+  })
+
   it('allows startup after the exact installer exits or its PID is reused', async () => {
     result = null
     transaction = { phase: 'prepared', installerPid: 123, installerProcessIdentity: 'win32-v1:2026-10-27T00:00:00.0000000Z' }

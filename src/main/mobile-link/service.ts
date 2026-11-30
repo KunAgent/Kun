@@ -16,11 +16,6 @@ import {
   RemoteApi,
   RequestBudget,
   RemoteClient,
-  validateCall,
-  hasRemoteOperationScope,
-  READ_METHODS,
-  HISTORY_LIVE_CAPABILITY,
-  READ_CONDITIONAL_CAPABILITY,
   type RelayNotice,
   type DeviceIdentity,
   type Frame
@@ -448,7 +443,7 @@ export class MobileLinkService {
     }
     this.enabled = true
     this.phoneAccess = phoneAccess
-    // Phone access alone is not consent for unattended computer connections.
+    // Computer hosting is reconciled separately, after its own opt-out and Max checks.
     if (this.deps.computerAccess) await this.computers.advertise(api, false)
     if (generation !== this.generation) throw Error('ACCOUNT_CHANGED')
     if (this.phoneAccess) this.shared.start({ api, ownerAccountId: owner, hostDeviceId: identity.id,
@@ -656,7 +651,7 @@ export class MobileLinkService {
       else this.deps.desktop?.authorityChanged(peer)
     }
   }
-  async enableComputerAccess(enabled: boolean) {
+  async enableComputerAccess(enabled: boolean, automatic = false) {
     if (!this.deps.computerAccess || !this.deps.desktop) throw Error('DESKTOP_UNSUPPORTED')
     let operation = ++this.computerAccessOperation
     const initialGeneration = this.generation
@@ -679,7 +674,8 @@ export class MobileLinkService {
     current()
     if (!this.api) return this.status()
     const api = this.api, generation = this.generation
-    if (enabled) await this.deps.desktop.configureRemoteAccess(true, () => generation === this.generation && operation === this.computerAccessOperation)
+    if (enabled) await this.deps.desktop.configureRemoteAccess(true, () => generation === this.generation && operation === this.computerAccessOperation,
+      automatic ? 'computer-auto' : 'computer')
     current()
     if (generation !== this.generation) throw Error('ACCOUNT_CHANGED')
     await this.computers.advertise(api, enabled, true, this.owner)

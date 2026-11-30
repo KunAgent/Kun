@@ -39,7 +39,7 @@ export function useDesktopAccess(link: MobileLink) {
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [owner, refresh, invalidate])
-  useEffect(() => { void refresh() }, [link.enabled, link.state?.desktopAccess, refresh])
+  useEffect(() => { void refresh() }, [link.enabled, link.state?.desktopAccess, link.state?.computerAccess, refresh])
 
   async function action(run: () => Promise<DesktopAccessStatus | void>) {
     if (pending.current) return
