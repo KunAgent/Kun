@@ -1,3 +1,4 @@
+import { withRemoteNoteDirectory } from '../adapters/file/account-note-directory.js'
 import { registerWorkboardRoutes } from './workboard/routes.js'
 import { registerSharedTaskRoutes } from './sharing/routes.js'
 import { registerRemoteDirectoryRoutes } from './directory/routes.js'
@@ -142,7 +143,7 @@ export function registerRemoteRoutes(router: Router, runtime: ServerRuntime) {
     const body = await readJsonBody(request, 262144)
     if (!body.ok) return body.response
     try {
-      return jsonResponse(await facade.execute(body.value))
+      return jsonResponse(await withRemoteNoteDirectory(request, body.value, () => facade.execute(body.value)))
     } catch (error) {
       return jsonResponse(
         {

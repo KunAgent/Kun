@@ -22,8 +22,9 @@ async function main() {
     await mkdir(renderer, { recursive: true })
     await mkdir(notes, { recursive: true })
     await symlink(join(root, 'out', 'preload'), join(fixture, 'out', 'preload'), 'junction')
-    await symlink(join(root, 'out', 'renderer', 'assets'), join(renderer, 'assets'), 'junction')
-    await copyFile(join(root, 'out', 'renderer', 'daily-notes.html'), join(renderer, 'daily-notes.html'))
+    const builtRenderer = process.env.KUN_DAILY_NOTES_RENDERER_DIR ?? join(root, 'out', 'renderer')
+    await symlink(join(builtRenderer, 'assets'), join(renderer, 'assets'), 'junction')
+    await copyFile(join(builtRenderer, 'daily-notes.html'), join(renderer, 'daily-notes.html'))
     await writeFile(join(renderer, 'index.html'), `<!doctype html><title>Test workbench</title><script>
       window.__kunReceived = []
       window.__kunStartedThreads = []
@@ -93,7 +94,7 @@ async function main() {
       await owner.evaluate(() => window.kunGui.openDailyNotes())
       const page = await waiting
       page.setDefaultTimeout(8_000)
-      await page.getByRole('textbox', { name: '每日待办与笔记' }).waitFor()
+      await page.locator('.note-overview .note-list-head button:enabled, .dnt-add input:enabled').first().waitFor()
       return page
     }
     const close = async page => {
@@ -104,8 +105,18 @@ async function main() {
       await closed
     }
     const selectedDay = page => page.locator('.daily-notes').getAttribute('data-selected-day')
+    const openOriginal = async page => {
+      await page.getByRole('button', { name: '查看日记原文', exact: true }).click()
+      await page.getByRole('textbox', { name: '每日待办与笔记' }).waitFor()
+    }
+    const taskTitle = (page, title) => page.getByRole('button', { name: `${title}: 查看待办详情`, exact: true })
+    const resizeNotes = (width, height) => application.evaluate(({ BrowserWindow }, [w, h]) => {
+      const win = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/daily-notes.html'))
+      win.setSize(w, h)
+      return win.getBounds()
+    }, [width, height])
     const pickQuickDate = async (page, targetDay) => {
-      await page.locator('.note-title-button').click()
+      await page.getByRole('button', { name: /^选择笔记日期:/ }).click()
       await page.getByRole('dialog', { name: '选择笔记日期' }).waitFor()
       await page.locator(`[data-quick-day="${targetDay}"]`).click()
       await page.waitForFunction(expected => document.querySelector('.daily-notes')?.dataset.selectedDay === expected, targetDay)
@@ -119,9 +130,10 @@ async function main() {
     assert.equal(await page.evaluate(() => typeof window.kunGui), 'undefined')
     const pinSupported = await page.evaluate(async () => (await window.kunDailyNotes.context()).canPin)
     if (pinSupported) {
-      await page.getByRole('button', { name: '取消窗口置顶' }).click()
+      await page.getByRole('button', { name: '取消置顶' }).click()
       await page.getByRole('button', { name: '窗口置顶', exact: true }).waitFor()
     }
+    await openOriginal(page)
     await page.getByRole('textbox').focus()
     const input = await application.context().newCDPSession(page)
     await input.send('Input.imeSetComposition', { text: '用户', selectionStart: 2, selectionEnd: 2 })
@@ -130,7 +142,11 @@ async function main() {
     await input.detach()
     await page.getByRole('button', { name: '添加待办' }).click()
     await page.keyboard.insertText('跟进反馈')
+    await page.getByRole('button', { name: '返回清单' }).click()
+    assert.equal(await page.getByRole('textbox').count(), 0)
+    assert.doesNotMatch(await page.locator('.note-overview').innerText(), /用户反馈/)
     await page.getByRole('checkbox', { name: '跟进反馈' }).check()
+    assert.equal(await page.locator('.note-task-detail').count(), 0)
 
     // Date-picker popover: jump to saved historical date and back to today.
     await pickQuickDate(page, '2020-02-29')
@@ -140,25 +156,61 @@ async function main() {
     assert.equal(await readFile(todayFile, 'utf8'), '用户反馈\n- [x] 跟进反馈')
     assert.equal(await readFile(join(notes, '2020-02-29.md'), 'utf8'), '- [x] Earlier task\n')
 
-    // Four-quadrant view: classify, drag, inline-add, and hand a task to Xiao Kun.
+    // Four-quadrant view: open uncategorized title, classify in detail, and drag between quadrants.
+    await resizeNotes(540, 620)
     await page.getByRole('button', { name: '四象限' }).click()
-    await page.getByRole('button', { name: '跟进反馈 → 重要且紧急' }).click()
-    await page.locator('[data-quadrant="1"] [data-task-line="1"]').dragTo(page.locator('[data-quadrant="3"]'))
+    await taskTitle(page, '跟进反馈').click()
+    await page.getByLabel('更改象限').selectOption('1')
+    await page.getByRole('button', { name: '返回四象限' }).click()
+    await page.locator('[data-quadrant="1"] .note-task-open').dragTo(page.locator('[data-quadrant="3"]'))
+    await page.locator('[data-quadrant="3"] .note-task-open').waitFor()
     await page.getByRole('button', { name: '重要不紧急: 添加', exact: true }).click()
-    await page.getByRole('textbox', { name: '重要不紧急: 添加待办', exact: true }).fill('整理设计稿')
+    const longTitle = '整理设计稿并验证 CodingWorkspaceConfigurationDefaults 下的窄窗交互'
+    await page.getByRole('textbox', { name: '重要不紧急: 添加待办', exact: true }).fill(longTitle)
     await page.keyboard.press('Enter')
     await page.keyboard.press('Escape')
 
-    // Hand task over to Xiao Kun -> upgrades to kun://dispatch -> live completion -> 1-click check.
-    await page.getByRole('button', { name: '整理设计稿: 交给小Kun' }).click()
+    const checkBoardLayout = async columns => {
+      await page.waitForFunction(count => {
+        const board = document.querySelector('.note-quadrants-grid')
+        return board && getComputedStyle(board).gridTemplateColumns.split(' ').length === count
+      }, columns)
+      const boxes = await taskTitle(page, longTitle).evaluate(button => {
+        const rect = element => element.getBoundingClientRect().toJSON()
+        return {
+          title: rect(button.querySelector('.note-task-title')),
+          chevron: rect(button.querySelector('.note-task-chevron')),
+          check: rect(button.previousElementSibling),
+          row: rect(button.parentElement)
+        }
+      })
+      assert.ok(boxes.check.right <= boxes.title.left && boxes.title.right <= boxes.chevron.left)
+      assert.ok(boxes.chevron.right <= boxes.row.right && boxes.row.width > 0 && boxes.title.height <= 36)
+      assert.equal(await page.locator('.note-overview .note-task-actions, .note-overview .note-link-group').count(), 0)
+    }
+    await checkBoardLayout(2)
+    await resizeNotes(300, 300)
+    await checkBoardLayout(1)
+    await taskTitle(page, longTitle).scrollIntoViewIfNeeded()
+    const beforeDetail = await page.locator('.note-overview').evaluate(el => el.scrollTop)
+    assert.ok(beforeDetail > 0)
+    await taskTitle(page, longTitle).locator('.note-task-title').click()
+    assert.equal(await page.locator('.note-task-detail h1').innerText(), longTitle)
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('.note-overview').evaluate(el => el.scrollTop), beforeDetail)
+    assert.equal(await taskTitle(page, longTitle).evaluate(el => el === document.activeElement), true)
+
+    // Hand task over from detail -> upgrades to kun://dispatch -> live completion -> 1-click check.
+    await taskTitle(page, longTitle).click()
+    await page.getByRole('button', { name: `${longTitle}: 交给小Kun` }).click()
     await page.getByRole('button', { name: /小Kun处理中/ }).waitFor()
     const sentItems = await owner.evaluate(() => window.__kunReceived)
     assert.equal(sentItems.length, 1)
-    assert.equal(sentItems[0].items[0].text, '整理设计稿')
-    await owner.evaluate(async targetDay => {
+    assert.equal(sentItems[0].items[0].text, longTitle)
+    await owner.evaluate(async ({ targetDay, title }) => {
       await window.kunGui.dailyNotes.bindDispatchLink({
         day: targetDay,
-        taskText: '整理设计稿',
+        taskText: title,
         previousUrl: 'kun://room/room-kun?message=msg-1',
         roomId: 'room-kun',
         linkId: 'wbl-42',
@@ -175,11 +227,12 @@ async function main() {
       window.kunGui.dailyNotes.publishLinkSummaries({
         [completedSummary.url]: completedSummary
       })
-    }, day)
+    }, { targetDay: day, title: longTitle })
     await page.getByRole('button', { name: /已完成 — 回归测试全部通过/ }).click()
     assert.deepEqual(await owner.evaluate(() => window.__kunOpenedLinks), ['kun://dispatch/room-kun/wbl-42'])
-    await page.getByRole('button', { name: '整理设计稿: 勾选待办完成' }).click()
-    await page.getByRole('checkbox', { name: '整理设计稿', checked: true }).waitFor()
+    await page.getByRole('button', { name: `${longTitle}: 勾选待办完成` }).click()
+    await page.getByRole('checkbox', { name: longTitle, checked: true }).waitFor()
+    await page.getByRole('button', { name: '返回四象限' }).click()
 
     // Workbench reverse appendTask hot-syncs into the open Daily Notes window.
     await owner.evaluate(async targetDay => {
@@ -193,27 +246,23 @@ async function main() {
     }, day)
     await page.getByRole('checkbox', { name: '来自会话的待办' }).waitFor()
 
-    // Calendar month view: inspect bars, check task in day pane, and jump back to page editor.
-    await page.getByRole('button', { name: '月历' }).click()
+    // Calendar month view: inspect bars, check task in day pane, and jump back to the list.
+    await page.getByRole('button', { name: '日历' }).click()
     assert.equal(await page.locator('.note-month-cell').count(), 42)
     await page.getByRole('checkbox', { name: '来自会话的待办' }).check()
-    await page.getByRole('button', { name: '打开页面' }).click()
-    await page.getByRole('textbox', { name: '每日待办与笔记' }).waitFor()
-    await page.getByRole('button', { name: '紧急不重要', exact: true }).waitFor()
-    await page.getByRole('button', { name: '重要不紧急', exact: true }).waitFor()
+    await page.getByRole('button', { name: '打开清单' }).click()
+    assert.equal(await taskTitle(page, '跟进反馈').locator('.note-quadrant').innerText(), 'III')
+    assert.equal(await taskTitle(page, longTitle).locator('.note-quadrant').innerText(), 'II')
 
-    const geometry = await application.evaluate(({ BrowserWindow }) => {
-      const win = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/daily-notes.html'))
-      win.setSize(392, 512)
-      return win.getBounds()
-    })
+    const geometry = await resizeNotes(392, 512)
+    await openOriginal(page)
     await page.getByRole('textbox').press('ControlOrMeta+End')
     await page.keyboard.insertText('\n备注！')
     await close(page)
     assert.equal(await readFile(todayFile, 'utf8'), [
       '用户反馈',
       '- [x] 跟进反馈 !3',
-      '- [x] 整理设计稿 [小Kun](kun://dispatch/room-kun/wbl-42) !2',
+      `- [x] ${longTitle} [小Kun](kun://dispatch/room-kun/wbl-42) !2`,
       '- [x] 来自会话的待办 [会话](kun://thread/thr-99) !1',
       '备注！'
     ].join('\n'))
@@ -228,7 +277,7 @@ async function main() {
       assert.deepEqual(restored.bounds, geometry)
       assert.equal(restored.pinned, false)
       await page.getByRole('button', { name: '窗口置顶', exact: true }).click()
-      await page.getByRole('button', { name: '取消窗口置顶' }).waitFor()
+      await page.getByRole('button', { name: '取消置顶' }).waitFor()
     }
     await application.evaluate(({ BrowserWindow }) => {
       const workbench = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/index.html'))
@@ -253,6 +302,7 @@ async function main() {
     }, day)
     const nextDay = await selectedDay(page)
     assert.notEqual(nextDay, day)
+    await openOriginal(page)
     await page.getByRole('textbox').fill('- [ ] 跨日顺延待办 !1')
     const following = new Date(tomorrow)
     following.setDate(following.getDate() + 1)
@@ -262,18 +312,21 @@ async function main() {
     assert.equal(await readFile(join(notes, nextDay + '.md'), 'utf8'), '- [ ] 跨日顺延待办 !1')
 
     // Rollover banner carries unfinished tasks from nextDay into following day.
+    await page.getByRole('button', { name: '返回清单' }).click()
     await page.getByRole('button', { name: '顺延到今天' }).click()
-    await page.getByRole('checkbox', { name: '跨日顺延待办' }).waitFor()
+    await page.locator('[aria-labelledby="note-list-label"]').getByRole('checkbox', { name: '跨日顺延待办' }).waitFor()
     assert.equal(await readFile(join(notes, nextDay + '.md'), 'utf8'), '')
 
     // Continuous day stream renders non-empty historical day (`day`) right below today.
     await page.locator(`[data-stream-day="${day}"]`).waitFor()
 
-    // Focus View (drill-down): zoom into task, write sub-notes, start direct session, and return via breadcrumb.
-    await page.getByRole('button', { name: '跨日顺延待办: 下钻聚焦此待办' }).click()
-    await page.locator('.note-page.is-focus-view').waitFor()
-    await page.getByRole('textbox', { name: '每日待办与笔记' }).focus()
+    // Detail: write task notes, start a direct session, and return to the same title.
+    await taskTitle(page, '跨日顺延待办').click()
+    await page.getByRole('button', { name: '编辑详情' }).click()
+    await page.getByRole('textbox', { name: '任务说明' }).focus()
     await page.keyboard.insertText('- 根源分析说明')
+    await page.getByRole('button', { name: '完成编辑' }).click()
+    assert.match(await page.locator('.note-detail-description').innerText(), /根源分析说明/)
     await page.getByRole('button', { name: '跨日顺延待办: 直接启动会话' }).click()
     await page.getByRole('dialog', { name: '从待办直接启动会话' }).waitFor()
     await page.getByRole('button', { name: '启动会话', exact: true }).click()
@@ -281,13 +334,13 @@ async function main() {
     const started = await owner.evaluate(() => window.__kunStartedThreads)
     assert.equal(started.length, 1)
     assert.match(started[0].prompt, /根源分析说明/)
-    await page.locator('.note-crumb-back').click()
-    await page.locator('.note-bullet-dot.is-ringed').first().waitFor()
+    await page.getByRole('button', { name: '返回清单' }).click()
+    assert.equal(await taskTitle(page, '跨日顺延待办').evaluate(el => el === document.activeElement), true)
 
     // Dock-to-workbench closes the floating window and forwards the active day to the main workbench.
     const followingDay = await selectedDay(page)
     const closedOnDock = page.waitForEvent('close')
-    await page.getByRole('button', { name: '停靠到主窗口侧边' }).click()
+    await page.getByRole('button', { name: '停靠到工作台' }).click()
     await closedOnDock
     const dockedPayloads = await owner.evaluate(() => window.__kunDockedPayloads)
     assert.equal(dockedPayloads[0]?.day, followingDay)
@@ -295,10 +348,109 @@ async function main() {
     assert.match(wbRead.markdown, /kun:\/\/thread\/thr-direct-1/)
     assert.match(wbRead.markdown, / {2}- 根源分析说明/)
 
+    // The narrow toolbar must expose the real signed-out state without enabling sync.
+    const legacyDay = '2020-02-28'
+    const legacyFile = join(notes, legacyDay + '.md')
+    const legacyTitle = '待归类的历史任务'
+    const legacyText = `- [ ] ${legacyTitle}\n  - [ ] 保留原子任务\n`
+    await writeFile(legacyFile, legacyText)
+    page = await open()
+    await resizeNotes(300, 280)
+    const syncTrigger = page.locator('.ct-sync[data-phase="signed-out"]')
+    const syncDialog = page.getByRole('dialog', { name: '当前未登录', exact: true })
+    await syncTrigger.click()
+    await syncDialog.getByText('当前未登录', { exact: true }).waitFor()
+    const menu = await syncDialog.boundingBox()
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+    assert.ok(menu && menu.x >= 0 && menu.x + menu.width <= viewport.width + 1)
+    assert.ok(menu.y >= 0 && menu.y + menu.height <= viewport.height + 1)
+    await page.keyboard.press('Escape')
+    await syncDialog.waitFor({ state: 'hidden' })
+    assert.equal(await syncTrigger.evaluate(el => el === document.activeElement), true)
+
+    const compactBounds = await resizeNotes(416, 600)
+    const displayWidth = await application.evaluate(({ BrowserWindow, screen }) => {
+      const win = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/daily-notes.html'))
+      return screen.getDisplayMatching(win.getNormalBounds()).workArea.width
+    })
+    await page.getByRole('button', { name: '展开桌面待办' }).click()
+    if (displayWidth >= 720) {
+      const layout = displayWidth >= 1024 ? 'wide' : 'medium'
+      await page.locator(`.dnt-shell[data-layout="${layout}"]`).waitFor()
+      assert.equal(application.windows().length, 2)
+      assert.equal(await page.locator('.dnt-side:visible').count(), 1)
+      if (layout === 'wide') assert.equal(await page.locator('.dnt-inspector:visible').count(), 1)
+      await page.locator('.ct-sync[data-phase="signed-out"]').click()
+      await page.getByRole('dialog', { name: '当前未登录', exact: true }).getByText('当前未登录', { exact: true }).waitFor()
+      await page.keyboard.press('Escape')
+
+      await page.getByRole('button', { name: '管理清单和分组' }).click()
+      let dialog = page.getByRole('dialog', { name: '管理清单和分组' })
+      await dialog.getByRole('button', { name: '新建分组' }).click()
+      dialog = page.getByRole('dialog', { name: '新建分组' })
+      await dialog.getByLabel('名称').fill('项目')
+      await dialog.getByRole('button', { name: '保存', exact: true }).click()
+      dialog = page.getByRole('dialog', { name: '管理清单和分组' })
+      await dialog.getByRole('button', { name: '新建清单' }).click()
+      dialog = page.getByRole('dialog', { name: '新建清单' })
+      await dialog.getByLabel('名称').fill('验收清单')
+      await dialog.getByRole('combobox', { name: /^分组/ }).selectOption({ label: '项目' })
+      await dialog.getByRole('button', { name: '保存', exact: true }).click()
+      dialog = page.getByRole('dialog', { name: '管理清单和分组' })
+      await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+      await page.locator('.dnt-side').getByRole('button', { name: '所有清单' }).click()
+      await page.locator('.dnt-task-button').filter({ hasText: legacyTitle }).click()
+      assert.equal(await readFile(legacyFile, 'utf8'), legacyText)
+      await page.getByRole('button', { name: '移动到清单', exact: true }).click()
+      await page.getByRole('dialog', { name: '移动到清单' }).getByRole('button', { name: '验收清单', exact: true }).click()
+      await page.locator('.dnt-field').filter({ hasText: '验收清单' }).waitFor()
+
+      await page.getByRole('button', { name: '编辑标签', exact: true }).click()
+      const tags = page.getByRole('dialog', { name: '编辑标签' })
+      for (const label of ['重点', '需跟进']) {
+        await tags.getByRole('searchbox', { name: '搜索任务标签' }).fill(label)
+        await tags.getByRole('button', { name: `新建并选中「${label}」`, exact: true }).click()
+        await tags.getByRole('checkbox', { name: label, exact: true, checked: true }).waitFor()
+      }
+      await page.keyboard.press('Escape')
+
+      const metadata = JSON.parse(await readFile(join(notes, 'daily-notes-organization.json'), 'utf8'))
+      const list = metadata.lists.find(item => item.name === '验收清单')
+      assert.ok(list?.groupId && metadata.groups.some(group => group.id === list.groupId && group.name === '项目'))
+      const filed = await readFile(legacyFile, 'utf8')
+      const id = filed.match(/<!--kun:todo=([0-9a-f-]+)-->/)?.[1]
+      assert.ok(id)
+      assert.equal(filed.replace(` <!--kun:todo=${id}-->`, ''), legacyText)
+      assert.equal(metadata.tasks[id].listId, list.id)
+      const tagNames = metadata.tags.filter(tag => metadata.tasks[id].tagIds.includes(tag.id)).map(tag => tag.name).sort()
+      assert.deepEqual(tagNames, ['重点', '需跟进'].sort())
+
+      await close(page)
+      page = await open()
+      await page.locator(`.dnt-shell[data-layout="${layout}"]`).waitFor()
+      await page.locator('.dnt-side').getByRole('button', { name: /^验收清单/ }).click()
+      const task = page.locator('.dnt-task-button').filter({ hasText: legacyTitle })
+      await task.getByText('重点', { exact: true }).waitFor()
+      await task.getByText('需跟进', { exact: true }).waitFor()
+      await page.getByRole('button', { name: '收起为速记' }).click()
+      await page.locator('.note-overview').waitFor()
+      const collapsed = await application.evaluate(({ BrowserWindow }) => {
+        return BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/daily-notes.html')).getNormalBounds()
+      })
+      assert.deepEqual(collapsed, compactBounds)
+      console.log(`Daily notes ${layout} window passed: signed-out sync menu, group/list, legacy adoption, multiple tags, reopen, collapse.`)
+    } else {
+      await page.getByRole('alert').filter({ hasText: /屏幕|显示器/ }).waitFor()
+      console.log('Daily notes desktop expansion unavailable on this narrow display; classification UI not exercised.')
+    }
+    await close(page)
+
     // Reopen standalone window for final flush-on-quit check.
     page = await open()
     await pickQuickDate(page, day)
     await page.getByRole('checkbox', { name: '跟进反馈' }).waitFor()
+    await openOriginal(page)
 
     // Pause the desktop autosave while the real Kun remote service writes in another process.
     await application.evaluate(() => {
@@ -307,7 +459,7 @@ async function main() {
     const stale = await page.evaluate(targetDay => window.kunDailyNotes.read(targetDay), day)
     await page.getByRole('textbox').press('ControlOrMeta+End')
     await page.keyboard.insertText('\n本地草稿')
-    await page.getByText('正在保存…', { exact: true }).waitFor()
+    await page.getByText('保存中…', { exact: true }).waitFor()
     const remoteWriter = pathToFileURL(join(root, 'kun', 'dist', 'remote', 'daily-notes', 'service.js')).href
     await promisify(execFile)(process.execPath, ['--input-type=module', '--eval', `
       const [moduleUrl, dailyNotesDir, day, revision] = process.argv.slice(1)

@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
-import type { DailyNoteLinkSummary, DailyNoteSnapshot, DailyNotesApi } from '@shared/daily-notes'
+import type { DailyNoteSnapshot, DailyNotesApi } from '@shared/daily-notes'
 import { noteDate, shiftDay } from './calendar'
 import type { DailyNotesCopy } from './copy'
-import {
-  applyNoteChange, parseTasks, QUADRANT_NUMERALS, toggleChange, type NoteTask
-} from './tasks'
+import { TaskTitleRow } from './task-list'
+import { applyNoteChange, parseTasks, toggleChange, type NoteTask } from './tasks'
 
 type Props = {
   api: DailyNotesApi
@@ -12,29 +11,16 @@ type Props = {
   today: string
   selected: string
   days: readonly string[]
-  summaries: Readonly<Record<string, DailyNoteLinkSummary>>
   copy: DailyNotesCopy
   disabled: boolean
   externalTick: number
-  onOpenDay: (day: string, focusTaskLine?: number) => void
-  onOpenLink: (url: string) => void
+  onOpenDay: (day: string) => void
+  onOpenTask: (day: string, task: NoteTask, trigger: HTMLButtonElement) => void
 }
 
 const INITIAL_LIMIT = 4
 
-export function EarlierDayStream({
-  api,
-  locale,
-  today,
-  selected,
-  days,
-  summaries,
-  copy,
-  disabled,
-  externalTick,
-  onOpenDay,
-  onOpenLink
-}: Props) {
+export function EarlierDayStream({ api, locale, today, selected, days, copy, disabled, externalTick, onOpenDay, onOpenTask }: Props) {
   const [limit, setLimit] = useState(INITIAL_LIMIT)
   const [contents, setContents] = useState<Record<string, DailyNoteSnapshot>>({})
   const [savingDays, setSavingDays] = useState<Record<string, boolean>>({})
@@ -44,9 +30,7 @@ export function EarlierDayStream({
   const visibleCandidates = candidateDays.slice(0, limit)
   const candidatesKey = visibleCandidates.join(',')
 
-  useEffect(() => {
-    setLimit(INITIAL_LIMIT)
-  }, [selected])
+  useEffect(() => { setLimit(INITIAL_LIMIT) }, [selected])
 
   useEffect(() => {
     if (!candidatesKey) return
@@ -67,26 +51,15 @@ export function EarlierDayStream({
   const streamDays = visibleCandidates.filter(day => contents[day]?.markdown.trim() || issues[day])
   if (streamDays.length === 0 && candidateDays.length <= limit) return null
 
-  const formatDayHeader = (day: string): { main: string; tag?: string } => {
-    const d = noteDate(day)
-    const sameYear = day.slice(0, 4) === today.slice(0, 4)
-    const datePart = d.toLocaleDateString(locale, sameYear ? { month: 'long', day: 'numeric' } : { dateStyle: 'medium' })
-    const weekday = d.toLocaleDateString(locale, { weekday: 'short' })
-    return {
-      main: `${datePart} ${weekday}`,
-      tag: day === yesterday ? copy.yesterday : undefined
-    }
-  }
-
-  const toggleStreamTask = async (day: string, task: NoteTask): Promise<void> => {
+  const toggleStreamTask = async (day: string, task: NoteTask, done: boolean): Promise<void> => {
     const current = contents[day]
     if (!current || disabled || savingDays[day]) return
-    const markdown = applyNoteChange(current.markdown, toggleChange(task))
+    const markdown = applyNoteChange(current.markdown, toggleChange(task, done))
     setSavingDays(prev => ({ ...prev, [day]: true }))
     setIssues(prev => ({ ...prev, [day]: undefined }))
     try {
       const result = await api.save(day, markdown, current.revision)
-      const next = result.status === 'saved' ? { markdown, revision: result.revision } : result.current
+      const next = result.status === 'saved' ? { markdown: result.markdown ?? markdown, revision: result.revision } : result.current
       setContents(prev => prev[day]?.revision === current.revision ? { ...prev, [day]: next } : prev)
       if (result.status === 'conflict') setIssues(prev => ({ ...prev, [day]: 'conflict' }))
     } catch {
@@ -99,24 +72,17 @@ export function EarlierDayStream({
   return (
     <section className="note-day-stream" aria-label={copy.loadMoreDays}>
       {streamDays.map(day => {
-        const markdown = contents[day]?.markdown ?? ''
-        const tasks = parseTasks(markdown)
-        const header = formatDayHeader(day)
-        const proseLines = tasks.length === 0
-          ? markdown.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 4)
-          : []
-
+        const date = noteDate(day)
+        const sameYear = day.slice(0, 4) === today.slice(0, 4)
+        const datePart = date.toLocaleDateString(locale, sameYear ? { month: 'long', day: 'numeric' } : { dateStyle: 'medium' })
+        const weekday = date.toLocaleDateString(locale, { weekday: 'short' })
+        const tasks = parseTasks(contents[day]?.markdown ?? '').filter(task => task.parentLine === null)
         return (
           <article key={day} className="note-stream-day" data-stream-day={day}>
             <header className="note-stream-head">
-              <button
-                type="button"
-                className="note-stream-date-btn"
-                disabled={disabled}
-                onClick={() => onOpenDay(day)}
-              >
-                <strong>{header.main}</strong>
-                {header.tag && <span className="note-stream-tag">{header.tag}</span>}
+              <button type="button" className="note-stream-date-btn" disabled={disabled} onClick={() => onOpenDay(day)}>
+                <strong>{datePart} {weekday}</strong>
+                {day === yesterday && <span className="note-stream-tag">{copy.yesterday}</span>}
               </button>
             </header>
             {issues[day] && (
@@ -124,92 +90,16 @@ export function EarlierDayStream({
                 {issues[day] === 'conflict' ? copy.streamConflict : copy.saveFailed}
               </div>
             )}
-
-            {tasks.length > 0 ? (
-              <div className="note-stream-tasks">
-                {tasks.map(task => {
-                  const linkSummary = task.link ? summaries[task.link.url] : undefined
-                  const linkText = task.link ? (linkSummary?.statusText || task.link.label) : ''
-                  const linkTone = linkSummary?.tone ?? 'idle'
-                  return (
-                    <div
-                      key={task.line}
-                      className="note-stream-row"
-                      style={task.indent > 0 ? { paddingLeft: `${Math.min(task.indent, 8) * 8}px` } : undefined}
-                    >
-                      <button
-                        type="button"
-                        className={'note-bullet-dot' + (task.subLineCount > 0 ? ' is-ringed' : '')}
-                        disabled={disabled}
-                        title={copy.zoomIn}
-                        aria-label={`${day} ${task.text || copy.task}: ${copy.zoomIn}`}
-                        onClick={() => onOpenDay(day, task.line)}
-                      >
-                        <i aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        className={'note-stream-check' + (task.done ? ' is-checked' : '')}
-                        disabled={disabled || savingDays[day]}
-                        aria-pressed={task.done}
-                        aria-label={`${day}: ${task.text || copy.task}`}
-                        onClick={() => void toggleStreamTask(day, task)}
-                      />
-                      <button
-                        type="button"
-                        className={'note-stream-task-text' + (task.done ? ' note-completed' : '')}
-                        disabled={disabled}
-                        onClick={() => onOpenDay(day, task.subLineCount > 0 ? task.line : undefined)}
-                      >
-                        {task.text || copy.task}
-                      </button>
-                      {task.subLineCount > 0 && (
-                        <button
-                          type="button"
-                          className="note-subnote-badge"
-                          disabled={disabled}
-                          title={copy.subnoteCount.replace('{{count}}', String(task.subLineCount))}
-                          onClick={() => onOpenDay(day, task.line)}
-                        >
-                          {task.subLineCount}
-                        </button>
-                      )}
-                      {task.link && (
-                        <button
-                          type="button"
-                          className={`note-link-pill is-${linkTone}`}
-                          disabled={disabled}
-                          onClick={() => onOpenLink(task.link!.url)}
-                        >
-                          <i aria-hidden />
-                          <span>{linkText}</span>
-                        </button>
-                      )}
-                      {task.quadrant && (
-                        <span className={`note-quadrant note-q${task.quadrant}`} aria-hidden>
-                          {QUADRANT_NUMERALS[task.quadrant]}
-                        </span>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            ) : (
-              <div className="note-stream-prose" onClick={() => { if (!disabled) onOpenDay(day) }}>
-                {proseLines.map((line, idx) => <p key={idx}>{line}</p>)}
-              </div>
-            )}
+            {tasks.map(task => (
+              <TaskTitleRow key={task.taskId ?? task.line} task={task} copy={copy} disabled={disabled} showQuadrant
+                toggleDisabled={Boolean(savingDays[day])} onOpen={(task, trigger) => onOpenTask(day, task, trigger)}
+                onToggle={done => void toggleStreamTask(day, task, done)} />
+            ))}
           </article>
         )
       })}
-
       {candidateDays.length > limit && (
-        <button
-          type="button"
-          className="note-stream-more"
-          disabled={disabled}
-          onClick={() => setLimit(current => current + 6)}
-        >
+        <button type="button" className="note-stream-more" disabled={disabled} onClick={() => setLimit(current => current + 6)}>
           {copy.loadMoreDays}
         </button>
       )}

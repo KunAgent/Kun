@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, nativeTheme, screen, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { activeNotebook, notebookRecentlyVisible, verifyNotebookScope, cloudStatus, configureTodoSync, onNotebookChange, syncAccountNotes } from './account-sync'
 import { randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
@@ -22,6 +23,11 @@ import { isTrustedRendererUrl, isTrustedRendererSurfaceUrl } from '../renderer-t
 import { fitWindowToWorkArea } from '../window-mini-mode'
 import { setDailyNotesToggleHandler, syncDailyNotesGlobalShortcut } from './shortcut'
 import { DailyNotesStore } from './store'
+import { registerDailyNotesOrganizationIpc } from './organization-ipc'
+import {
+  canExpandDailyNotesWindow, dailyNotesWindowModeState,
+  registerDailyNotesWindowModeIpc, seedDailyNotesWindowMode
+} from './window-mode'
 
 type Options = {
   getMainWindow: () => BrowserWindow | null
@@ -40,9 +46,13 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
   const workbenchUrl = developmentUrl ?? pathToFileURL(join(rendererPath, 'index.html')).href
   const noteUrl = new URL('daily-notes.html', workbenchUrl).href
   const store = new DailyNotesStore(join(app.getPath('userData'), 'daily-notes'))
+  const currentStore = () => activeNotebook() ?? store
+  const currentDirectory = () => activeNotebook()?.directory ?? store.getDirectory()
+  const listDays = () => activeNotebook()?.files.listDays() ?? store.listDays()
   const canPin = !isNativeWaylandSession(process.platform, app.commandLine.getSwitchValue('ozone-platform'), process.env)
   const watchTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const pendingCommands = new Map<string, PendingCommand>()
+  let watcherGeneration = 0
   let dirWatcher: FSWatcher | null = null
   let startingWatcher: Promise<void> | null = null
   let note: BrowserWindow | null = null
@@ -76,7 +86,9 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     const hasNote = Boolean(note && !note.isDestroyed() && !note.webContents.isDestroyed())
     const hasOwner = Boolean(owner && !owner.isDestroyed() && !owner.webContents.isDestroyed())
     if (!hasNote && !hasOwner) return
-    const payload: DailyNoteChangedEvent = { day, days: await store.listDays() }
+    const generation = watcherGeneration
+    const payload: DailyNoteChangedEvent = { day, days: await listDays() }
+    if (generation !== watcherGeneration) return
     if (note && !note.isDestroyed() && !note.webContents.isDestroyed()) {
       note.webContents.send(channels.externalChange, payload)
     }
@@ -91,27 +103,34 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     watchTimers.set(day, setTimeout(() => {
       watchTimers.delete(day)
       void pushExternalChange(day).catch(() => undefined)
+      void syncAccountNotes().catch(() => undefined)
     }, 80))
   }
 
   async function ensureDirWatcher(): Promise<void> {
     if (dirWatcher) return
+    const generation = watcherGeneration
+    const directory = currentDirectory()
     startingWatcher ??= (async () => {
       // Watch an empty notes directory too, so the first remote write is visible.
-      await mkdir(store.getDirectory(), { recursive: true, mode: 0o700 })
+      await mkdir(directory, { recursive: true, mode: 0o700 })
+      if (generation !== watcherGeneration) return
       const owner = getMainWindow()
       if ((!note || note.isDestroyed()) && (!owner || owner.isDestroyed())) return
-      dirWatcher = watch(store.getDirectory(), (_eventType, filename) => {
+      dirWatcher = watch(directory, (_eventType, filename) => {
+        if (generation !== watcherGeneration) return
         if (typeof filename !== 'string' || !filename.endsWith('.md')) return
         const day = filename.slice(0, -3)
         if (isNoteDay(day)) scheduleExternalChange(day)
       })
-      dirWatcher.on('error', () => { stopDirWatcher() })
-    })().catch(() => undefined).finally(() => { startingWatcher = null })
+      dirWatcher.on('error', () => { if (generation === watcherGeneration) stopDirWatcher() })
+    })().catch(() => undefined).finally(() => { if (generation === watcherGeneration) startingWatcher = null })
     await startingWatcher
   }
 
   function stopDirWatcher(): void {
+    watcherGeneration++
+    startingWatcher = null
     for (const timer of watchTimers.values()) clearTimeout(timer)
     watchTimers.clear()
     if (dirWatcher) {
@@ -152,10 +171,18 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     }
     await store.flush()
     if (window.isDestroyed()) return
-    await store.saveWindowState({ bounds: window.getNormalBounds(), pinned: canPin && window.isAlwaysOnTop() })
+    await saveWindowState(window)
       .catch(error => console.warn('[daily-notes] Could not save window position', error))
     if (!window.isDestroyed()) window.destroy()
     if (quitting) app.quit()
+  }
+
+  function saveWindowState(window: BrowserWindow): Promise<void> {
+    const { mode, noteBounds } = dailyNotesWindowModeState(window)
+    return store.saveWindowState({
+      bounds: window.getNormalBounds(), pinned: canPin && window.isAlwaysOnTop(), mode,
+      ...(noteBounds ? { noteBounds } : {})
+    })
   }
 
   async function create(): Promise<void> {
@@ -164,7 +191,8 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     const display = saved ? screen.getDisplayMatching(saved.bounds) :
       owner && !owner.isDestroyed() ? screen.getDisplayMatching(owner.getBounds()) : screen.getPrimaryDisplay()
     const area = display.workArea
-    const bounds = fitWindowToWorkArea(saved?.bounds ?? {
+    const restoreCompact = saved?.mode === 'expanded' && !canExpandDailyNotesWindow(area)
+    const bounds = fitWindowToWorkArea((restoreCompact ? saved.noteBounds : saved?.bounds) ?? {
       width: 416, height: 600, x: area.x + area.width - 440, y: area.y + 32
     }, area)
     const window = new BrowserWindow({
@@ -179,6 +207,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
         contextIsolation: true, sandbox: true, nodeIntegration: false
       }
     })
+    seedDailyNotesWindowMode(window, restoreCompact ? null : saved)
     note = window
     editorReady = false
     void ensureDirWatcher()
@@ -258,12 +287,13 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
   }
 
   async function readDay(day: string) {
+    const source=currentStore()
     await ensureDirWatcher()
-    return store.read(day)
+    return source.read(day)
   }
 
-  async function saveDay(day: string, text: string, expectedRevision: string) {
-    const result = await store.save(day, text, expectedRevision)
+  async function saveDay(day: string, text: string, expectedRevision: string, source = currentStore()) {
+    const result = await source.save(day, text, expectedRevision)
     if (result.status === 'saved') {
       void ensureDirWatcher()
       scheduleExternalChange(day)
@@ -272,7 +302,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
   }
 
   async function rollover(fromDay: string, toDay: string) {
-    const result = await store.rollover(fromDay, toDay)
+    const result = await currentStore().rollover(fromDay, toDay)
     if (result.movedCount > 0) {
       void ensureDirWatcher()
       scheduleExternalChange(fromDay)
@@ -284,6 +314,46 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
   setDailyNotesToggleHandler(toggle)
   syncDailyNotesGlobalShortcut()
 
+  const scopeOff=onNotebookChange(()=>{
+    stopDirWatcher()
+    for(const window of [note,getMainWindow()])if(window && !window.isDestroyed())window.webContents.send(channels.cloudScope)
+    void ensureDirWatcher().catch(()=>{})
+  })
+  const poll=setInterval(()=>{
+    if(note?.isFocused() || (getMainWindow()?.isFocused() && notebookRecentlyVisible()))void syncAccountNotes().catch(()=>{})
+  },15000)
+  app.once('will-quit',()=>{clearInterval(poll);scopeOff()})
+  function requireSurface(e:IpcMainInvokeEvent){if(note && e.sender===note.webContents)requireNote(e);else requireWorkbench(e)}
+  registerDailyNotesOrganizationIpc(ipcMain, {
+    surface: {
+      requireSurface: event => requireSurface(event as IpcMainInvokeEvent),
+      verifyScope: verifyNotebookScope,
+      notebook: () => {
+        const book = activeNotebook()
+        const source = book ?? store
+        return {
+          directory: book?.directory ?? store.getDirectory(),
+          notes: { read: day => source.read(day), save: (day, text, revision) => saveDay(day, text, revision, source) },
+          runExclusive: book ? run => book.files.mutate(run) : undefined
+        }
+      },
+      notifyChanged: scope => {
+        for (const window of [note, getMainWindow()]) {
+          if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+            window.webContents.send(channels.organizationChanged, { scope })
+          }
+        }
+      }
+    }
+  })
+  registerDailyNotesWindowModeIpc(ipcMain, {
+    requireNote: event => requireNote(event as IpcMainInvokeEvent),
+    window: () => note,
+    workArea: window => screen.getDisplayMatching(window.getNormalBounds()).workArea,
+    saveState: window => saveWindowState(window as BrowserWindow)
+  })
+  ipcMain.handle(channels.cloudStatus, e=>{requireSurface(e);return cloudStatus()})
+  ipcMain.handle(channels.configureCloud,(e,action,identity)=>{requireSurface(e);return configureTodoSync(action,identity)})
   ipcMain.handle(channels.open, event => { requireWorkbench(event); return open() })
   ipcMain.handle(channels.context, event => {
     const window = requireNote(event)
@@ -296,17 +366,18 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     if (canPin) window.setAlwaysOnTop(enabled, 'floating')
     return canPin && window.isAlwaysOnTop()
   })
-  ipcMain.handle(channels.listDays, event => { requireNote(event); return store.listDays() })
-  ipcMain.handle(channels.read, (event, day: string) => {
-    requireNote(event)
+  ipcMain.handle(channels.listDays, (event, scope?: string) => {
+    requireNote(event); verifyNotebookScope(scope); return listDays() })
+  ipcMain.handle(channels.read, (event, day: string, scope?: string) => {
+    requireNote(event); verifyNotebookScope(scope);
     return readDay(day)
   })
-  ipcMain.handle(channels.save, (event, day: string, text: string, expectedRevision: string) => {
-    requireNote(event)
+  ipcMain.handle(channels.save, (event, day: string, text: string, expectedRevision: string, scope?: string) => {
+    requireNote(event); verifyNotebookScope(scope);
     return saveDay(day, text, expectedRevision)
   })
-  ipcMain.handle(channels.rollover, (event, fromDay: string, toDay: string) => {
-    requireNote(event)
+  ipcMain.handle(channels.rollover, (event, fromDay: string, toDay: string, scope?: string) => {
+    requireNote(event); verifyNotebookScope(scope);
     return rollover(fromDay, toDay)
   })
   ipcMain.handle(channels.sendToKun, (event, request: DailyNoteSendRequest) => {
@@ -369,7 +440,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
   // Workbench-side handlers for bidirectional task <-> conversation coordination.
   ipcMain.handle(channels.workbenchDirectory, event => {
     requireWorkbench(event)
-    return store.getDirectory()
+    return currentDirectory()
   })
   ipcMain.handle(channels.workbenchToggleWindow, event => {
     requireWorkbench(event)
@@ -379,20 +450,20 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     requireWorkbench(event)
     return closeOpenWindow()
   })
-  ipcMain.handle(channels.workbenchListDays, event => {
-    requireWorkbench(event)
-    return store.listDays()
+  ipcMain.handle(channels.workbenchListDays, (event, scope?: string) => {
+    requireWorkbench(event); verifyNotebookScope(scope);
+    return listDays()
   })
-  ipcMain.handle(channels.workbenchRead, (event, day: string) => {
-    requireWorkbench(event)
+  ipcMain.handle(channels.workbenchRead, (event, day: string, scope?: string) => {
+    requireWorkbench(event); verifyNotebookScope(scope);
     return readDay(day)
   })
-  ipcMain.handle(channels.workbenchSave, (event, day: string, text: string, expectedRevision: string) => {
-    requireWorkbench(event)
+  ipcMain.handle(channels.workbenchSave, (event, day: string, text: string, expectedRevision: string, scope?: string) => {
+    requireWorkbench(event); verifyNotebookScope(scope);
     return saveDay(day, text, expectedRevision)
   })
-  ipcMain.handle(channels.workbenchRollover, (event, fromDay: string, toDay: string) => {
-    requireWorkbench(event)
+  ipcMain.handle(channels.workbenchRollover, (event, fromDay: string, toDay: string, scope?: string) => {
+    requireWorkbench(event); verifyNotebookScope(scope);
     return rollover(fromDay, toDay)
   })
   ipcMain.handle(channels.workbenchAppendTask, async (event, input: {
@@ -404,7 +475,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     if (!body) throw new Error('Task text required')
     const link = input.linkUrl ? { label: input.linkLabel || 'Kun', url: input.linkUrl } : null
     const quadrant = input.quadrant && [1, 2, 3, 4].includes(input.quadrant) ? input.quadrant : null
-    const changed = await store.mutateDay(day, current =>
+    const changed = await currentStore().mutateDay(day, current =>
       applyDailyNoteChange(current, appendDailyNoteTaskChange(current, body, quadrant, link)))
     if (changed) {
       void ensureDirWatcher()
@@ -417,7 +488,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
   }) => {
     requireWorkbench(event)
     if (!isNoteDay(input?.day)) return false
-    const changed = await store.mutateDay(input.day, current => {
+    const changed = await currentStore().mutateDay(input.day, current => {
       const target = findMatchingDailyNoteTask(parseDailyNoteTasks(current), {
         linkId: input.linkId,
         taskText: input.taskText
@@ -433,7 +504,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
   }) => {
     requireWorkbench(event)
     if (!isNoteDay(input?.day)) return { found: false, done: false }
-    const { markdown } = await store.read(input.day)
+    const { markdown } = await currentStore().read(input.day)
     const target = findMatchingDailyNoteTask(parseDailyNoteTasks(markdown), {
       linkId: input.linkId,
       taskText: input.taskText
@@ -446,7 +517,7 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     requireWorkbench(event)
     if (!isNoteDay(input?.day) || !input.roomId || !input.linkId) return false
     const url = formatKunDispatchUrl(input.roomId, input.linkId)
-    const changed = await store.mutateDay(input.day, current => {
+    const changed = await currentStore().mutateDay(input.day, current => {
       const target = findMatchingDailyNoteTask(parseDailyNoteTasks(current), {
         linkUrl: input.previousUrl,
         linkId: input.linkId,

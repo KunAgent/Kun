@@ -7,7 +7,27 @@ import { rolloverIncompleteDailyNoteTasks } from '../../../kun/src/contracts/dai
 import type { DailyNoteRolloverResult, DailyNoteSaveResult, DailyNoteSnapshot } from '../../shared/daily-notes'
 import { atomicWriteFile } from '../atomic-json-file'
 
-export type NoteWindowState = { bounds: Rectangle; pinned: boolean }
+export type NoteWindowState = {
+  bounds: Rectangle
+  pinned: boolean
+  /** Last quick-note layout; absent in state files written by older builds. */
+  mode?: 'note' | 'expanded'
+  /** Manual quick-note size restored when an expanded window is collapsed. */
+  noteBounds?: Rectangle
+}
+
+function isSavedRect(value: unknown): value is Rectangle {
+  if (!value || typeof value !== 'object') return false
+  const rect = value as Record<string, unknown>
+  return (
+    Number.isSafeInteger(rect.x) &&
+    Number.isSafeInteger(rect.y) &&
+    Number.isSafeInteger(rect.width) &&
+    Number.isSafeInteger(rect.height) &&
+    (rect.width as number) > 0 &&
+    (rect.height as number) > 0
+  )
+}
 
 export class DailyNotesStore {
   private readonly pending = new Map<string, Promise<DailyNoteSaveResult>>()
@@ -83,7 +103,12 @@ export class DailyNotesStore {
       if (typeof state?.pinned === 'boolean' && bounds &&
           [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger) &&
           bounds.width > 0 && bounds.height > 0) {
-        return { bounds, pinned: state.pinned }
+        return {
+          bounds,
+          pinned: state.pinned,
+          ...(state.mode === 'note' || state.mode === 'expanded' ? { mode: state.mode } : {}),
+          ...(isSavedRect(state.noteBounds) ? { noteBounds: state.noteBounds } : {})
+        }
       }
       return null
     } catch (error) {

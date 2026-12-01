@@ -8,6 +8,7 @@ type Props = {
   locale: string
   copy: DailyNotesCopy
   title: string
+  compact?: boolean
   selected: string
   today: string
   days: readonly string[]
@@ -20,7 +21,7 @@ type Props = {
 
 /** Page title that opens a Notion-style month popover for choosing the note day. */
 export function DatePicker({
-  locale, copy, title, selected, today, days, noteDays, summaries, disabled, onInspectMonth, onPick
+  locale, copy, title, compact = false, selected, today, days, noteDays, summaries, disabled, onInspectMonth, onPick
 }: Props) {
   const [open, setOpen] = useState(false)
   const [month, setMonth] = useState(() => monthOf(selected))
@@ -65,15 +66,16 @@ export function DatePicker({
     return noteDate(day).toLocaleDateString(locale, sameYear ? { month: 'short', day: 'numeric' } : { dateStyle: 'short' })
   }
 
+  const DateLabel = compact ? 'div' : 'h1'
   return (
-    <div className="note-date-picker" ref={root}>
-      <h1>
+    <div className={'note-date-picker' + (compact ? ' is-compact' : '')} ref={root}>
+      <DateLabel>
         <button type="button" ref={trigger} className="note-title-button" disabled={disabled}
           aria-haspopup="dialog" aria-expanded={open} aria-label={copy.chooseDate + ': ' + title}
           data-selected-day={selected} onClick={toggle}>
           <span>{title}</span><ChevronDown size={20} aria-hidden />
         </button>
-      </h1>
+      </DateLabel>
       {open && <div className="note-popover" role="dialog" aria-label={copy.chooseDate} data-month={month}>
         <div className="note-popover-head">
           <span>{monthLabel(locale, month)}</span>

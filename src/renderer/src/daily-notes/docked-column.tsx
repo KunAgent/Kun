@@ -43,18 +43,20 @@ export function DailyNotesDockedColumn() {
   const api = useMemo<DailyNotesApi | null>(() => {
     if (!bridge) return null
     return {
+      organization: bridge.organization,
+      cloudStatus: bridge.cloudStatus, configureCloud: bridge.configureCloud, onCloudScopeChanged: bridge.onCloudScopeChanged,
       context: async () => ({
         locale,
         theme,
         pinned: false,
         canPin: false
       }),
-      listDays: () => bridge.listDays(),
-      read: day => bridge.read(day),
-      save: (day, markdown, expectedRevision) => bridge.save(day, markdown, expectedRevision),
+      listDays: scope => bridge.listDays(scope),
+      read: (day,scope) => bridge.read(day,scope),
+      save: (day, markdown, expectedRevision,scope) => bridge.save(day, markdown, expectedRevision,scope),
       setPinned: async () => false,
       onCloseRequest: () => () => undefined,
-      rollover: (fromDay, toDay) => bridge.rollover(fromDay, toDay),
+      rollover: (fromDay, toDay,scope) => bridge.rollover(fromDay, toDay,scope),
       sendToKun: async request => {
         const handlers = getDailyNotesInProcessHandlers()
         return handlers ? handlers.sendToKun(request) : { ok: false, error: 'Workbench unavailable' }

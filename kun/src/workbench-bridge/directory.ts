@@ -1,3 +1,4 @@
+import { accountNoteDirectory } from '../adapters/file/account-note-directory.js'
 import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { WorkbenchDirectorySchema, type WorkbenchDirectory } from '../contracts/workbench-links.js'
@@ -97,6 +98,7 @@ export class WorkbenchDirectoryService {
   /** Personal daily-notes folder; hidden from repository-restricted Agents. */
   async dailyNotesDirectory(allowedRoots?: readonly string[]): Promise<string | undefined> {
     if (allowedRoots !== undefined) return undefined
+    if (process.env.KUN_TODO_BINDING) return (await accountNoteDirectory()) ?? process.env.KUN_DAILY_NOTES_DIR
     return (await this.get()).dailyNotesRoot
   }
 }

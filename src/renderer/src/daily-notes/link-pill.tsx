@@ -11,6 +11,7 @@ type Props = {
   disabled: boolean
   canSend: boolean
   canStartSession?: boolean
+  showLabels?: boolean
   onSendToKun: (task: NoteTask, draftOnly: boolean) => void
   onStartSession?: (task: NoteTask) => void
   onOpenLink: (url: string) => void
@@ -25,6 +26,7 @@ export function TaskLinkControls({
   disabled,
   canSend,
   canStartSession = false,
+  showLabels = false,
   onSendToKun,
   onStartSession,
   onOpenLink,
@@ -145,7 +147,8 @@ export function TaskLinkControls({
           aria-label={`${task.text}: ${copy.startSession}`}
           onClick={event => { event.stopPropagation(); onStartSession(task) }}
         >
-          <Play size={10} aria-hidden />
+          <Play size={showLabels ? 14 : 10} aria-hidden />
+          {showLabels && <span>{copy.startSession}</span>}
         </button>
       )}
       {canSend && (
@@ -157,7 +160,7 @@ export function TaskLinkControls({
           aria-label={`${task.text}: ${copy.sendToKun}`}
           onClick={event => { event.stopPropagation(); onSendToKun(task, event.altKey) }}
         >
-          <Bot size={11} aria-hidden />
+          <Bot size={showLabels ? 14 : 11} aria-hidden />
           <span>{copy.sendToKun}</span>
         </button>
       )}

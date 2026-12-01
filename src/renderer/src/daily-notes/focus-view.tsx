@@ -1,260 +1,202 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { ChevronRight, CornerLeftUp, Plus } from 'lucide-react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { ChevronRight, Plus } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
 import type { DailyNoteLinkSummary, DailyNotesApi } from '@shared/daily-notes'
 import type { DailyNotesCopy } from './copy'
 import { insertDailyTask, NoteEditor } from './editor'
 import { TaskLinkControls } from './link-pill'
+import { NoteBackButton } from './note-overview'
+import { TaskTitleRow } from './task-list'
 import {
-  applyNoteChange, extractDailyNoteTaskSubtree, linkChange, parseTasks,
-  quadrantChange, QUADRANT_NUMERALS, replaceDailyNoteTaskSubtreeChange,
-  setDailyNoteTaskTitleChange, toggleChange,
-  type NoteChange, type NoteTask, type Quadrant
+  extractDailyNoteTaskSubtree, linkChange, quadrantChange, QUADRANT_NUMERALS, QUADRANTS,
+  replaceDailyNoteTaskSubtreeChange, setDailyNoteTaskTitleChange, toggleChange,
+  type NoteTask, type Quadrant, type TaskEdit
 } from './tasks'
 
 type Props = {
   day: string
   dayTitle: string
+  backLabel: string
   markdown: string
-  focusedLine: number
+  task: NoteTask
+  tasks: readonly NoteTask[]
   copy: DailyNotesCopy
   summaries: Readonly<Record<string, DailyNoteLinkSummary>>
   canSend: boolean
   canStartSession: boolean
   disabled: boolean
   api: DailyNotesApi
-  onChange: (change: NoteChange) => void
-  onEditFull: (day: string, nextMarkdown: string) => void
-  onFocusLine: (line: number | null) => void
+  onEditTask: TaskEdit
+  onOpenTask: (task: NoteTask) => void
+  onBack: () => void
   onSendTask: (task: NoteTask, draftOnly: boolean) => void
   onStartSession: (task: NoteTask) => void
   onOpenLink: (url: string) => void
 }
 
+function ownDescription(markdown: string, task: NoteTask, children: readonly NoteTask[]): string {
+  const lines = extractDailyNoteTaskSubtree(markdown, task).split('\n')
+  const parts: string[] = []
+  let from = 0
+  for (const child of children) {
+    const offset = child.line - task.line - 1
+    parts.push(...lines.slice(from, offset))
+    from = offset + 1 + (child.subRange ? extractDailyNoteTaskSubtree(markdown, child).split('\n').length : 0)
+  }
+  return parts.concat(lines.slice(from)).map(line => line.replace(/^<!--kun:note-->/, '')).join('\n').trim()
+}
+
 export function FocusTaskView({
-  day,
-  dayTitle,
-  markdown,
-  focusedLine,
-  copy,
-  summaries,
-  canSend,
-  canStartSession,
-  disabled,
-  api,
-  onChange,
-  onEditFull,
-  onFocusLine,
-  onSendTask,
-  onStartSession,
-  onOpenLink
+  day, dayTitle, backLabel, markdown, task, tasks, copy, summaries, canSend, canStartSession, disabled, api,
+  onEditTask, onOpenTask, onBack, onSendTask, onStartSession, onOpenLink
 }: Props) {
-  const allTasks = useMemo(() => parseTasks(markdown), [markdown])
-  const tasksByLine = useMemo(() => new Map(allTasks.map(item => [item.line, item])), [allTasks])
-  const task = tasksByLine.get(focusedLine)
-  const subEditorRef = useRef<EditorView | null>(null)
-  const [titleDraft, setTitleDraft] = useState(task?.text ?? '')
+  const [editing, setEditing] = useState(false)
+  const subEditor = useRef<EditorView | null>(null)
+  const scroll = useRef<HTMLElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const titleInput = useRef<HTMLTextAreaElement>(null)
+  const label = task.text || copy.task
+  const subtree = useMemo(() => extractDailyNoteTaskSubtree(markdown, task), [markdown, task])
+  const children = useMemo(() => tasks.filter(item => item.parentLine === task.line), [tasks, task.line])
+  const tasksByLine = useMemo(() => new Map(tasks.map(item => [item.line, item])), [tasks])
+  const description = useMemo(() => ownDescription(markdown, task, children), [markdown, task, children])
+  const ancestors: NoteTask[] = []
+  for (let ancestor = task.parentLine; ancestor !== null;) {
+    const parent = tasksByLine.get(ancestor)
+    if (!parent) break
+    ancestors.unshift(parent)
+    ancestor = parent.parentLine
+  }
 
-  const taskLine = task?.line
-  const taskText = task?.text
+  useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }) }, [])
   useLayoutEffect(() => {
-    if (taskText !== undefined) setTitleDraft(taskText)
-  }, [taskLine, taskText])
+    if (titleInput.current && titleInput.current !== document.activeElement) titleInput.current.value = task.text
+  }, [task.text])
 
-  // If the focused task was deleted externally, step back to day view cleanly.
-  useEffect(() => {
-    if (!task) onFocusLine(null)
-  }, [onFocusLine, task])
+  const openNested = (target: NoteTask): void => {
+    setEditing(false)
+    onOpenTask(target)
+    if (scroll.current) scroll.current.scrollTop = 0
+  }
 
-  const ancestors = useMemo(() => {
-    if (!task) return []
-    const chain: NoteTask[] = []
-    let cursor = task.parentLine
-    while (cursor !== null) {
-      const parent = tasksByLine.get(cursor)
-      if (!parent) break
-      chain.unshift(parent)
-      cursor = parent.parentLine
+  const editSubtree = useCallback((_day: string, nextSubtree: string) => {
+    onEditTask(task, (fresh, text) => replaceDailyNoteTaskSubtreeChange(text, fresh, nextSubtree))
+  }, [onEditTask, task])
+  const childAt = (line: number): NoteTask | undefined => tasksByLine.get(task.line + 1 + line)
+  const goUp = (): void => {
+    const parent = task.parentLine === null ? undefined : tasksByLine.get(task.parentLine)
+    if (parent) openNested(parent)
+    else onBack()
+  }
+  const finishEditing = (): void => {
+    titleInput.current?.blur()
+    setEditing(false)
+    requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }))
+  }
+  const returnToOverview = (): void => { titleInput.current?.blur(); onBack() }
+  const handleKey = (event: KeyboardEvent<HTMLElement>): void => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.target instanceof HTMLSelectElement) return
+    if (event.key === 'Escape' && !event.currentTarget.querySelector('.note-link-more[aria-expanded="true"]')) {
+      event.preventDefault()
+      if (editing) finishEditing()
+      else goUp()
     }
-    return chain
-  }, [task, tasksByLine])
-
-  const subtreeText = useMemo(
-    () => (task ? extractDailyNoteTaskSubtree(markdown, task) : ''),
-    [markdown, task]
-  )
-
-  const handleSubtreeEdit = useCallback((_dayKey: string, nextSubtree: string) => {
-    const latestTasks = parseTasks(markdown)
-    const current = latestTasks.find(item => item.line === focusedLine)
-    if (!current) return
-    const nextMarkdown = applyNoteChange(markdown, replaceDailyNoteTaskSubtreeChange(markdown, current, nextSubtree))
-    if (nextMarkdown !== markdown) onEditFull(day, nextMarkdown)
-  }, [day, focusedLine, markdown, onEditFull])
-
-  const commitTitle = useCallback((nextTitle: string) => {
-    if (!task) return
-    const trimmed = nextTitle.trim()
-    if (trimmed === task.text) return
-    onChange(setDailyNoteTaskTitleChange(task, trimmed))
-  }, [onChange, task])
-
-  const cycleQuadrant = (): void => {
-    if (!task || disabled) return
-    const next: Quadrant | null = task.quadrant === null
-      ? 1
-      : task.quadrant < 4
-        ? (task.quadrant + 1) as Quadrant
-        : null
-    onChange(quadrantChange(task, next))
   }
-
-  const sendSubtreeLine = useCallback((subLine: number, draftOnly: boolean) => {
-    if (!task) return
-    const absLine = task.line + 1 + subLine
-    const subTask = tasksByLine.get(absLine)
-    if (subTask) onSendTask(subTask, draftOnly)
-  }, [onSendTask, task, tasksByLine])
-
-  const startSubtreeSession = useCallback((subLine: number) => {
-    if (!task) return
-    const absLine = task.line + 1 + subLine
-    const subTask = tasksByLine.get(absLine)
-    if (subTask) onStartSession(subTask)
-  }, [onStartSession, task, tasksByLine])
-
-  const zoomIntoChild = useCallback((subLine: number) => {
-    if (!task) return
-    const absLine = task.line + 1 + subLine
-    if (tasksByLine.has(absLine)) onFocusLine(absLine)
-  }, [onFocusLine, task, tasksByLine])
-
-  const zoomUpOneLevel = useCallback(() => {
-    onFocusLine(task?.parentLine ?? null)
-  }, [onFocusLine, task?.parentLine])
-
-  const focusSubEditorEnd = (event: MouseEvent<HTMLElement>): void => {
-    const view = subEditorRef.current
-    if (event.target !== event.currentTarget || !view) return
-    event.preventDefault()
-    view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true })
-    view.focus()
-  }
-
-  if (!task) return null
 
   return (
-    <main className="note-page is-focus-view" inert={disabled} aria-busy={disabled} onMouseDown={focusSubEditorEnd}>
-      <nav className="note-breadcrumbs" aria-label={copy.zoomOut}>
-        <button type="button" className="note-crumb-back" onClick={() => onFocusLine(null)} title={copy.zoomOut}>
-          <CornerLeftUp size={13} aria-hidden />
-          <span>{dayTitle}</span>
-        </button>
-        {ancestors.map(ancestor => (
-          <span key={ancestor.line} className="note-crumb-step">
-            <ChevronRight size={12} aria-hidden />
-            <button type="button" onClick={() => onFocusLine(ancestor.line)}>
-              {ancestor.text || copy.task}
-            </button>
-          </span>
-        ))}
-        <span className="note-crumb-step is-current">
-          <ChevronRight size={12} aria-hidden />
-          <span>{task.text || copy.task}</span>
-        </span>
-      </nav>
-
-      <div className="note-focus-head">
-        <div className="note-focus-title-row">
-          <input
-            type="checkbox"
-            className="note-checkbox is-large"
-            checked={task.done}
-            disabled={disabled}
-            aria-label={task.text || copy.task}
-            onChange={() => onChange(toggleChange(task))}
-          />
-          <input
-            type="text"
-            className={'note-focus-title-input' + (task.done ? ' note-completed' : '')}
-            value={titleDraft}
-            disabled={disabled}
-            placeholder={copy.task}
-            aria-label={copy.task}
-            onChange={event => {
-              setTitleDraft(event.target.value)
-              commitTitle(event.target.value)
-            }}
-            onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                subEditorRef.current?.focus()
-              } else if (event.key === 'Escape' || (event.altKey && event.key === 'ArrowLeft')) {
-                event.preventDefault()
-                zoomUpOneLevel()
-              }
-            }}
-          />
-        </div>
-
-        <div className="note-focus-meta">
-          <button
-            type="button"
-            className={task.quadrant ? `note-quadrant note-q${task.quadrant}` : 'note-quadrant is-unset'}
-            disabled={disabled}
-            title={task.quadrant ? copy[`q${task.quadrant}` as const] : copy.unsorted}
-            onClick={cycleQuadrant}
-          >
-            {task.quadrant ? `${QUADRANT_NUMERALS[task.quadrant]} · ${copy[`q${task.quadrant}` as const]}` : '+ I–IV'}
-          </button>
-
-          <TaskLinkControls
-            task={task}
-            summary={task.link ? summaries[task.link.url] : undefined}
-            copy={copy}
-            disabled={disabled}
-            canSend={canSend}
-            canStartSession={canStartSession}
-            onSendToKun={onSendTask}
-            onStartSession={onStartSession}
-            onOpenLink={onOpenLink}
-            onMarkDone={(target, done) => onChange(toggleChange(target, done))}
-            onUnlink={target => onChange(linkChange(target, null))}
-          />
-        </div>
+    <main className="note-task-detail" inert={disabled} aria-busy={disabled} onKeyDown={handleKey}>
+      <div className="note-detail-bar">
+        <NoteBackButton label={backLabel} disabled={disabled} onBack={returnToOverview} />
+        <span>{dayTitle} · {copy.taskDetails}</span>
       </div>
-
-      <NoteEditor
-        key={`${day}:focus:${task.line}`}
-        day={`${day}:focus:${task.line}`}
-        value={subtreeText}
-        copy={copy}
-        summaries={summaries}
-        canSend={canSend}
-        canStartSession={canStartSession}
-        canZoom
-        placeholderText={copy.subnotesPlaceholder}
-        ariaLabel={copy.title}
-        api={api}
-        viewRef={subEditorRef}
-        onEdit={handleSubtreeEdit}
-        onSendLine={sendSubtreeLine}
-        onStartSessionLine={startSubtreeSession}
-        onZoomLine={zoomIntoChild}
-        onZoomOut={zoomUpOneLevel}
-        onOpenLink={onOpenLink}
-      />
-
-      <button
-        type="button"
-        className="note-add"
-        disabled={disabled}
-        onClick={() => { if (subEditorRef.current) insertDailyTask(subEditorRef.current) }}
-      >
-        <Plus size={15} />
-        {copy.addTask}
-      </button>
+      <article className="note-detail-scroll" ref={scroll}>
+        {ancestors.length > 0 && (
+          <nav className="note-breadcrumbs" aria-label={copy.zoomOut}>
+            {ancestors.map(ancestor => (
+              <span className="note-crumb-step" key={ancestor.line}>
+                <button type="button" onClick={() => openNested(ancestor)}>{ancestor.text || copy.task}</button>
+                <ChevronRight size={12} aria-hidden />
+              </span>
+            ))}
+          </nav>
+        )}
+        <div className="note-detail-title-row">
+          <label className="note-task-check-target">
+            <input type="checkbox" className="note-checkbox" checked={task.done} disabled={disabled}
+              aria-label={label} onChange={event => {
+                const done = event.target.checked
+                onEditTask(task, fresh => toggleChange(fresh, done))
+              }} />
+          </label>
+          {editing ? (
+            <textarea className="note-focus-title-input" ref={titleInput} rows={1} defaultValue={task.text} aria-label={copy.task}
+              placeholder={copy.task} disabled={disabled} onBlur={event => {
+                const value = event.target.value.replace(/[\r\n]+/g, ' ').trim()
+                event.target.value = value
+                if (value && value !== task.text) onEditTask(task, fresh => setDailyNoteTaskTitleChange(fresh, value))
+                else event.target.value = task.text
+              }} onKeyDown={event => {
+                if (event.nativeEvent.isComposing || event.key !== 'Enter') return
+                event.preventDefault()
+                subEditor.current?.focus()
+              }} />
+          ) : <h1 ref={heading} tabIndex={-1}>{label}</h1>}
+        </div>
+        <div className="note-detail-meta">
+          <select className={'note-detail-quadrant' + (task.quadrant ? ` note-q${task.quadrant}` : '')}
+            aria-label={copy.changeQuadrant} disabled={disabled} value={task.quadrant ?? ''} onChange={event => {
+              const next = event.target.value ? Number(event.target.value) as Quadrant : null
+              onEditTask(task, fresh => quadrantChange(fresh, next))
+            }}>
+            <option value="">{copy.unsorted}</option>
+            {QUADRANTS.map(q => <option key={q} value={q}>{QUADRANT_NUMERALS[q]} · {copy[`q${q}`]}</option>)}
+          </select>
+          <span>{task.done ? copy.todoCompleted : copy.todoIncomplete}</span>
+          <button type="button" className="note-quiet-button" disabled={disabled} onClick={() => {
+            if (editing) finishEditing()
+            else {
+              setEditing(true)
+              requestAnimationFrame(() => titleInput.current?.focus())
+            }
+          }}>{editing ? copy.finishTaskEdit : copy.editTask}</button>
+        </div>
+        <section className="note-detail-section" aria-label={copy.taskDescription}>
+          <h2>{copy.taskDescription}</h2>
+          {editing ? (
+            <>
+              <NoteEditor key={`${day}:${task.line}`} day={day} value={subtree} copy={copy} summaries={summaries}
+                canSend={canSend} canStartSession={canStartSession} canZoom autoFocus={false} api={api} viewRef={subEditor}
+                placeholderText={copy.subnotesPlaceholder} ariaLabel={copy.taskDescription} onEdit={editSubtree}
+                onSendLine={(line, draftOnly) => { const child = childAt(line); if (child) onSendTask(child, draftOnly) }}
+                onStartSessionLine={line => { const child = childAt(line); if (child) onStartSession(child) }}
+                onZoomLine={line => { const child = childAt(line); if (child) openNested(child) }}
+                onZoomOut={goUp} onOpenLink={onOpenLink} />
+              <button type="button" className="note-task-add" disabled={disabled}
+                onClick={() => { if (subEditor.current) insertDailyTask(subEditor.current) }}>
+                <Plus size={16} aria-hidden />{copy.addTask}
+              </button>
+            </>
+          ) : <p className={'note-detail-description' + (description ? '' : ' is-empty')}>{description || copy.noDescription}</p>}
+        </section>
+        {!editing && children.length > 0 && (
+          <section className="note-detail-section" aria-label={copy.taskSubtasks}>
+            <h2>{copy.taskSubtasks}</h2>
+            {children.map(child => (
+              <TaskTitleRow key={child.taskId ?? child.line} task={child} copy={copy} disabled={disabled}
+                onOpen={openNested} onToggle={done => onEditTask(child, fresh => toggleChange(fresh, done))} />
+            ))}
+          </section>
+        )}
+      </article>
+      {(task.link || (!task.done && task.text && (canSend || canStartSession))) && (
+        <footer className="note-detail-actions">
+          <TaskLinkControls task={task} summary={task.link ? summaries[task.link.url] : undefined} copy={copy}
+            disabled={disabled} canSend={canSend} canStartSession={canStartSession} showLabels
+            onSendToKun={onSendTask} onStartSession={onStartSession} onOpenLink={onOpenLink}
+            onMarkDone={(target, done) => onEditTask(target, fresh => toggleChange(fresh, done))}
+            onUnlink={target => onEditTask(target, fresh => linkChange(fresh, null))} />
+        </footer>
+      )}
     </main>
   )
 }

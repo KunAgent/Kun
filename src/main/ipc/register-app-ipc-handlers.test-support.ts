@@ -123,6 +123,11 @@ vi.mock('electron', () => ({
 vi.mock('./register-kun-art-ipc', () => ({ registerKunArtIpc: vi.fn() }))
 // Mobile transport/power hooks are covered by their own lifecycle suites.
 vi.mock('../mobile-link/register', () => ({ registerMobileLink: vi.fn() }))
+// Keep the account notebook lifecycle out of tests that exercise other IPC handlers.
+vi.mock('../daily-notes/account-sync', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../daily-notes/account-sync')>()),
+  attachTodoAccount: vi.fn()
+}))
 vi.mock('../protected-room-dialog', () => ({ showProtectedRoomDialog: electronMock.showProtectedDialog }))
 
 vi.mock('../services/ui-plugin-service', () => ({

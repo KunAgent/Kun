@@ -4,6 +4,9 @@ import type { DailyNoteSaveResult, DailyNoteSnapshot } from '../../kun/src/contr
 export { isNoteDay, localNoteDay } from '../../kun/src/contracts/daily-notes'
 export type { DailyNoteSaveResult, DailyNoteSnapshot }
 
+import type { DailyNotesOrganizationBridge } from './daily-notes-organization-ipc'
+import type { DailyNotesWindowModeBridge } from './daily-notes-window-mode'
+
 export type DailyNotesAppearance = { locale: AppLocale; theme: 'light' | 'dark' | 'system' }
 
 export type DailyNotesContext = DailyNotesAppearance & { pinned: boolean; canPin: boolean }
@@ -89,14 +92,28 @@ export type DailyNoteStartThreadResult = {
   error?: string
 }
 
-export interface DailyNotesApi {
+export type DailyCloudAction = 'enable' | 'pause' | 'privacy' | 'recovery' | {opId:string; keepLocal:boolean}
+export type DailyCloudStatus = {
+  scope:string; removedDraftScopes:string[]; identity:string; signedIn:boolean; bound:boolean; enabled:boolean; pending:number
+  conflicts:{opId:string; local:string; cloud:string; keep:boolean}[]
+  recovery:number; omitted:number; pause:string|null; lastSync:number|null
+}
+interface DailyCloudBridge {
+  cloudStatus?(): Promise<DailyCloudStatus>
+  configureCloud?(action:DailyCloudAction,identity:string):Promise<void>
+  onCloudScopeChanged?(handler:()=>void):()=>void
+}
+
+export interface DailyNotesApi extends DailyCloudBridge {
+  organization?: DailyNotesOrganizationBridge
+  windowMode?: DailyNotesWindowModeBridge
   context(): Promise<DailyNotesContext>
-  listDays(): Promise<string[]>
-  read(day: string): Promise<DailyNoteSnapshot>
-  save(day: string, markdown: string, expectedRevision: string): Promise<DailyNoteSaveResult>
+  listDays(scope?:string): Promise<string[]>
+  read(day: string,scope?:string): Promise<DailyNoteSnapshot>
+  save(day: string, markdown: string, expectedRevision: string,scope?:string): Promise<DailyNoteSaveResult>
   setPinned(enabled: boolean): Promise<boolean>
   onCloseRequest(finishEditing: () => Promise<boolean>): () => void
-  rollover?(fromDay: string, toDay: string): Promise<DailyNoteRolloverResult>
+  rollover?(fromDay: string, toDay: string,scope?:string): Promise<DailyNoteRolloverResult>
   sendToKun?(request: DailyNoteSendRequest): Promise<DailyNoteSendResult>
   startThread?(request: DailyNoteStartThreadRequest): Promise<DailyNoteStartThreadResult>
   listTargets?(): Promise<DailyNoteTargetsSnapshot>
@@ -115,14 +132,15 @@ export type DailyNotesWorkbenchCommand =
   | { requestId: string; kind: 'open-link'; url: string }
   | { requestId: string; kind: 'watch-links'; urls: string[] }
 
-export interface DailyNotesWorkbenchBridge {
+export interface DailyNotesWorkbenchBridge extends DailyCloudBridge {
+  organization?: DailyNotesOrganizationBridge
   getDirectory(): Promise<string>
   toggleWindow(): Promise<{ open: boolean }>
   closeWindow(): Promise<void>
-  listDays(): Promise<string[]>
-  read(day: string): Promise<DailyNoteSnapshot>
-  save(day: string, markdown: string, expectedRevision: string): Promise<DailyNoteSaveResult>
-  rollover(fromDay: string, toDay: string): Promise<DailyNoteRolloverResult>
+  listDays(scope?:string): Promise<string[]>
+  read(day: string,scope?:string): Promise<DailyNoteSnapshot>
+  save(day: string, markdown: string, expectedRevision: string,scope?:string): Promise<DailyNoteSaveResult>
+  rollover(fromDay: string, toDay: string,scope?:string): Promise<DailyNoteRolloverResult>
   appendTask(input: {
     day?: string
     text: string
@@ -155,6 +173,14 @@ export interface DailyNotesWorkbenchBridge {
 }
 
 export const DAILY_NOTES_CHANNELS = {
+  organizationRead: 'daily-notes:org-read',
+  organizationMutate: 'daily-notes:org-mutate',
+  organizationAdoptTask: 'daily-notes:org-adopt-task',
+  organizationChanged: 'daily-notes:org-changed',
+  windowMode: 'daily-notes:window-mode',
+  cloudStatus: 'daily-notes:cloud-status',
+  configureCloud: 'daily-notes:cloud-configure',
+  cloudScope: 'daily-notes:cloud-scope',
   open: 'daily-notes:open',
   context: 'daily-notes:context',
   listDays: 'daily-notes:list-days',

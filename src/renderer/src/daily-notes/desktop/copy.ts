@@ -1,0 +1,67 @@
+const en = {
+  title: 'Tasks', views: 'Task views', navigation: 'Task navigation', listView: 'List', quadrants: 'Quadrants', calendar: 'Calendar',
+  today: 'Today', week: 'Next 7 days', inbox: 'Inbox', all: 'All lists', completed: 'Completed',
+  lists: 'Lists', list: 'List', groups: 'Groups', group: 'Group', tags: 'Tags', ungrouped: 'Ungrouped',
+  local: 'On this device', localOrganization: 'Groups, lists, and tags are stored only on this device.',
+  pin: 'Keep on top', collapse: 'Collapse to Quick Note', byDate: 'By date', oldestFirst: 'Oldest first', newestFirst: 'Newest first',
+  filter: 'Filter', filterTitle: 'Tag filters', scope: 'Show tasks from', matchAll: 'Match all selected tags',
+  clearTags: 'Clear tags', removeTag: (name: string) => `Remove filter: ${name}`, nothing: 'No tasks here',
+  noResults: 'No tasks match these filters', noResultsHint: 'Try removing a tag or choosing another list.',
+  emptyHint: 'Tasks from your daily notes will appear here.', add: 'Add task', addTo: (name: string) => `Add task to ${name}`,
+  details: 'Task details', pickTask: 'Select a task to see its details.', untitled: 'Untitled task', noTags: 'No tags',
+  editTags: 'Edit task tags', searchTags: 'Search task tags', searchOrCreateTags: 'Search or create tags', noMatchingTags: 'No matching tags',
+  tagsHint: 'Select multiple tags. Changes are saved immediately.',
+  createAndSelect: (name: string) => `Create and select “${name}”`, createTagFailed: 'Could not create the tag. Try again.',
+  moveTask: 'Move to list', searchLists: 'Search lists or groups', current: 'Current list', noDestinations: 'No matching lists',
+  moveHint: 'Choose a list to move immediately. You can undo. Dates, tags, and subtasks stay the same.',
+  moved: (path: string) => `Moved to ${path}.`, undo: 'Undo',
+  close: 'Close', cancel: 'Cancel', save: 'Save', loading: 'Loading tasks…', saving: 'Saving…',
+  manageLists: 'Manage lists and groups', manageTags: 'Manage tags', addList: 'New list', addGroup: 'New group', addTag: 'New tag',
+  rename: 'Rename', edit: 'Edit', delete: 'Delete', dissolve: 'Dissolve group', name: 'Name',
+  deleteTitle: (name: string) => `Delete “${name}”?`, dissolveTitle: (name: string) => `Dissolve “${name}”?`,
+  deleteGroupInfo: 'Its lists will move to Ungrouped. No lists or tasks will be deleted.',
+  deleteListInfo: 'Its tasks will move to Inbox. No tasks will be deleted.',
+  deleteTagInfo: 'This tag will be removed from tasks. No tasks will be deleted.',
+  failure: 'Could not save the change. Try again.', duplicate: 'That name is already in use here.',
+  markDone: (name: string) => `Complete: ${name}`, markOpen: (name: string) => `Reopen: ${name}`,
+  count: (open: number, done: number) => `${open} open · ${done} completed`,
+  quadrant: 'Quadrant', unassigned: 'Unassigned', q1: 'Urgent & important', q2: 'Important, not urgent',
+  q3: 'Urgent, not important', q4: 'Neither urgent nor important',
+  quadrantHint: 'Changing a quadrant does not change the list or day.'
+}
+
+const zh: typeof en = {
+  title: '待办', views: '待办视图', navigation: '待办导航', listView: '列表', quadrants: '四象限', calendar: '日历',
+  today: '今天', week: '未来 7 天', inbox: '收集箱', all: '所有清单', completed: '已完成',
+  lists: '清单', list: '清单', groups: '分组', group: '分组', tags: '标签', ungrouped: '未分组',
+  local: '仅本机', localOrganization: '清单分组、归属和标签仅保存在本机。',
+  pin: '置顶', collapse: '收起为速记', byDate: '按日期', oldestFirst: '从早到晚', newestFirst: '从晚到早',
+  filter: '筛选', filterTitle: '标签筛选', scope: '清单范围', matchAll: '同时包含所有所选标签',
+  clearTags: '清除标签', removeTag: name => `移除「${name}」筛选`, nothing: '这里还没有任务',
+  noResults: '没有符合条件的任务', noResultsHint: '试试移除一个标签，或切换到其他清单。',
+  emptyHint: '日记里的任务会显示在这里。', add: '添加任务', addTo: name => `添加任务到「${name}」`,
+  details: '任务详情', pickTask: '选择任务以查看详情。', untitled: '未命名任务', noTags: '无标签',
+  editTags: '编辑标签', searchTags: '搜索任务标签', searchOrCreateTags: '搜索或新建标签', noMatchingTags: '没有匹配的标签',
+  tagsHint: '可选多个，勾选即时更新。',
+  createAndSelect: name => `新建并选中「${name}」`, createTagFailed: '未能新建标签，请重试。',
+  moveTask: '移动到清单', searchLists: '搜索清单或分组', current: '当前清单', noDestinations: '没有匹配的清单',
+  moveHint: '选择后立即移动，可撤销。日期、标签和子任务不变。',
+  moved: path => `已移动到「${path}」。`, undo: '撤销',
+  close: '关闭', cancel: '取消', save: '保存', loading: '正在加载任务…', saving: '正在保存…',
+  manageLists: '管理清单和分组', manageTags: '管理标签', addList: '新建清单', addGroup: '新建分组', addTag: '新建标签',
+  rename: '改名', edit: '编辑', delete: '删除', dissolve: '解散分组', name: '名称',
+  deleteTitle: name => `删除「${name}」？`, dissolveTitle: name => `解散「${name}」？`,
+  deleteGroupInfo: '其中的清单将移到「未分组」，不会删除清单或任务。',
+  deleteListInfo: '其中的任务将移到「收集箱」，不会删除任务。',
+  deleteTagInfo: '仅解除任务与该标签的关联，不会删除任务。',
+  failure: '无法保存更改，请重试。', duplicate: '这里已有同名项目。',
+  markDone: name => `完成：${name}`, markOpen: name => `恢复未完成：${name}`,
+  count: (open, done) => `${open} 项未完成 · ${done} 项已完成`,
+  quadrant: '象限', unassigned: '未分配', q1: '重要且紧急', q2: '重要不紧急', q3: '紧急不重要', q4: '不重要不紧急',
+  quadrantHint: '切换象限不会改变任务所属清单或日期。'
+}
+
+export type DesktopCopy = typeof en
+export function desktopCopy(locale: string): DesktopCopy {
+  return locale.toLowerCase().startsWith('zh') ? zh : en
+}

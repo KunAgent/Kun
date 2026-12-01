@@ -1,3 +1,4 @@
+import { bindingEnvironment } from './daily-notes/account-sync'
 import { nativeAgentNetworkLaunchEnvironment } from './runtime/native-agent-network'
 import { rememberManagerStartupInput } from './runtime/kun-startup-manager-recovery'
 import { desktopProcessStack } from './runtime/desktop-process-stack'
@@ -504,6 +505,7 @@ async function prepareKunLaunch(
     KUN_OPENALEX_MAILTO: paperSearch.search.openAlexMailto || paperSearch.scholar.crossrefMailto || '',
     KUN_UNPAYWALL_EMAIL: paperSearch.search.unpaywallEmail || '',
     KUN_PPT_TOOLCHAIN_DIR: pptToolchainDirectory,
+    ...bindingEnvironment(),
     KUN_DAILY_NOTES_DIR: join(app.getPath('userData'), 'daily-notes'),
     ...(activeProviderKind ? { KUN_RUNTIME_PROVIDER_KIND: activeProviderKind } : {}),
     ...(claudeBinary ? { KUN_CLAUDE_BINARY: claudeBinary } : {}),

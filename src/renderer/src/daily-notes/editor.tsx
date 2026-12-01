@@ -1,3 +1,4 @@
+import { stripDailyTodoIds } from '../../../../kun/src/contracts/daily-notes-markdown'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { foldedRanges, syntaxTree } from '@codemirror/language'
@@ -302,6 +303,9 @@ function decorateLineTask(
       decoration: Decoration.replace({ widget: chip })
     })
   }
+  if (parsed.idRange) {
+    metaDecorations.push({ from: rel(parsed.idRange.from), to: rel(parsed.idRange.to), decoration: Decoration.replace({}) })
+  }
   metaDecorations.sort((a, b) => a.from - b.from)
   for (const item of metaDecorations) {
     ranges.push(item.decoration.range(item.from, item.to))
@@ -324,6 +328,18 @@ function decorateLineTask(
 function taskDecorations(view: EditorView, callbacks: RefObject<EditorCallbacks>): DecorationSet {
   const ranges: Range<Decoration>[] = []
   const tasksByLine = new Map(parseTasks(view.state.doc.toString()).map(task => [task.line, task]))
+  for (const task of tasksByLine.values()) {
+    if (!task.taskId) continue
+    const title=view.state.doc.sliceString(task.bodyFrom,task.metaFrom)
+    const token=' <!--kun:literal-->'
+    if(title.endsWith(token))ranges.push(Decoration.replace({}).range(task.metaFrom-token.length,task.metaFrom))
+    for(let line=task.line+2;line<=view.state.doc.lines;line++){
+      const note=view.state.doc.line(line)
+      if(note.from>task.blockEnd)break
+      const prefix=/^(\s*)<!--kun:note-->/.exec(note.text)
+      if(prefix)ranges.push(Decoration.replace({}).range(note.from+prefix[1].length,note.from+prefix[0].length))
+    }
+  }
   for (const visible of view.visibleRanges) {
     syntaxTree(view.state).iterate({
       ...visible,
@@ -441,6 +457,7 @@ type EditorProps = {
   canSend: boolean
   canStartSession?: boolean
   canZoom?: boolean
+  autoFocus?: boolean
   placeholderText?: string
   ariaLabel?: string
   api?: DailyNotesApi
@@ -461,6 +478,7 @@ export function NoteEditor({
   canSend,
   canStartSession = false,
   canZoom = true,
+  autoFocus = true,
   placeholderText,
   ariaLabel,
   api,
@@ -476,6 +494,8 @@ export function NoteEditor({
   const startDoc = useRef(value)
   startDoc.current = value
   const syncingExternal = useRef(false)
+  const editRef = useRef(onEdit)
+  editRef.current = onEdit
   const [mention, setMention] = useState<MentionTriggerState | null>(null)
   const [threads, setThreads] = useState<DailyNoteTargetThread[]>([])
 
@@ -573,6 +593,8 @@ export function NoteEditor({
       state: EditorState.create({
         doc: startDoc.current,
         extensions: [
+          EditorView.clipboardOutputFilter.of(stripDailyTodoIds),
+          EditorView.clipboardInputFilter.of(stripDailyTodoIds),
           cmMarkdown({ base: cmMarkdownLang }),
           dailyNoteFoldingExtension(foldCallbacks),
           markdownTasks(callbacks),
@@ -590,7 +612,7 @@ export function NoteEditor({
           }),
           EditorView.updateListener.of(update => {
             if (update.docChanged && !syncingExternal.current) {
-              onEdit(day, update.state.doc.toString())
+              editRef.current(day, update.state.doc.toString())
             }
             if (api?.listTargets && (update.docChanged || update.selectionSet || update.focusChanged)) {
               setMention(detectMention(update.view, host.current))
@@ -600,9 +622,9 @@ export function NoteEditor({
       })
     })
     viewRef.current = view
-    view.focus()
+    if (autoFocus) view.focus()
     return () => { viewRef.current = null; view.destroy() }
-  }, [api, ariaLabel, copy, day, onEdit, placeholderText, viewRef])
+  }, [api, ariaLabel, autoFocus, copy, day, placeholderText, viewRef])
 
   // Apply external mutations (e.g. Xiao Kun binding a link or adding a task) without resetting the editor.
   useLayoutEffect(() => {

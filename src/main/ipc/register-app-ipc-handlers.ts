@@ -1,3 +1,4 @@
+import { attachTodoAccount } from '../daily-notes/account-sync'
 import { registerProductAnalytics } from '../product-analytics/register'
 import { registerMobileLink } from '../mobile-link/register'
 import { registerAssistantMailbox } from '../assistant-mailbox/register'
@@ -35,6 +36,7 @@ import { registerAppColabIpcHandlers } from './register-app-colab-ipc-handlers'
 export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): void {
   const accountAccess = registerKunAccountIpc(options.getMainWindow, (path, method, body) =>
     options.runtimeRequest(path, method, body, undefined, { priority: 'background' }))
+  attachTodoAccount(accountAccess)
   registerProductAnalytics(options, accountAccess)
   registerMobileLink(options, accountAccess)
   registerAssistantMailbox(options, accountAccess)

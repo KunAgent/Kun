@@ -1,3 +1,4 @@
+import {officialTodoHeaders} from '../daily-notes/account-sync'
 import { admitControlOperation } from '../control-host/admission'
 import { randomUUID } from 'node:crypto'
 import { validateCall, hasRemoteOperationScope, DESKTOP_METHODS, READ_METHODS, HISTORY_LIVE_CAPABILITY, READ_CONDITIONAL_CAPABILITY, ATTACHMENT_PREVIEW_CAPABILITY, requestControlLane, type Frame, type RemoteApi, type RequestBudget } from '@kun/remote-protocol'
@@ -102,7 +103,8 @@ export async function dispatchMobileInvoke(frame: Frame, src: string, authority:
             authorizationId: authority.id,
             scopes: authority.scopes,
             call
-          })
+          }),
+          officialTodoHeaders(deps.link.origin,deps.owner,call.method,authority.scopes)
         )
         const value = JSON.parse(response.body)
         if (!response.ok)

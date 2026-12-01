@@ -52,6 +52,15 @@ export function taskAt(markdown: string, line: number): NoteTask | undefined {
   return parseDailyNoteTasks(markdown).find(task => task.line === line)
 }
 
+export type TaskTarget = Pick<NoteTask, 'taskId' | 'line' | 'text' | 'indent'>
+export type TaskEdit = (task: NoteTask, change: (current: NoteTask, markdown: string) => NoteChange) => void
+
+export function findTaskTarget(tasks: readonly NoteTask[], target: TaskTarget): NoteTask | undefined {
+  if (target.taskId) return tasks.find(task => task.taskId === target.taskId)
+  // Legacy notes have no stable ID. Do not reuse a line now occupied by a different task.
+  return tasks.find(task => task.line === target.line && task.text === target.text && task.indent === target.indent)
+}
+
 export function toggleChange(task: NoteTask, done = !task.done): NoteChange {
   return toggleDailyNoteTaskChange(task, done)
 }

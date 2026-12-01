@@ -1,5 +1,9 @@
 {
   "dailyNotes": {
+    "cloudMembershipRequired": "ToDo のクラウド同期は、有効な Plus、Pro、Max 会員向けの機能です。この端末では引き続き ToDo を利用できます。",
+    "cloudMembershipExpired": "会員期間が終了しました。クラウドの ToDo は保存されています。更新すると同期を再開できます。",
+    "cloudSyncUnavailable": "現在、ToDo のクラウド同期は利用できません。この端末では引き続き ToDo を利用できます。",
+    "cloudClientNotAllowed": "このクライアントは ToDo のクラウド同期に対応していません。公式のデスクトップまたはモバイルアプリをご利用ください。",
     "title": "デイリーノートとタスク",
     "pin": "常に手前に表示",
     "unpin": "最前面表示を解除",

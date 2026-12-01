@@ -51,6 +51,30 @@ describe('daily notes on disk', () => {
     await expect(notes.save('2024-02-29', 'invalid revision', '')).rejects.toThrow('Invalid note revision')
   })
 
+  it('round-trips the expanded layout and ignores an unreadable one', async () => {
+    const layout = {
+      bounds: { x: 440, y: 32, width: 1120, height: 600 },
+      pinned: true,
+      mode: 'expanded' as const,
+      noteBounds: { x: 1144, y: 32, width: 416, height: 600 }
+    }
+    await notes.saveWindowState(layout)
+    expect(await notes.readWindowState()).toEqual(layout)
+
+    // A state file written by another build may carry an unknown mode or an
+    // unusable rectangle; opening must ignore both instead of failing.
+    await writeFile(
+      join(directory, 'window.json'),
+      JSON.stringify({
+        bounds: layout.bounds,
+        pinned: true,
+        mode: 'collapsed',
+        noteBounds: { x: 0, y: 0, width: 0, height: 0 }
+      })
+    )
+    expect(await notes.readWindowState()).toEqual({ bounds: layout.bounds, pinned: true })
+  })
+
   it('reports a failed save and accepts a retry with the complete draft', async () => {
     const day = '2026-11-25'
     const path = join(directory, day + '.md')

@@ -1,7 +1,7 @@
 export type DailyNoteSnapshot = { markdown: string; revision: string }
 
 export type DailyNoteSaveResult =
-  | { status: 'saved'; revision: string }
+  | { status: 'saved'; revision: string; markdown?: string }
   | { status: 'conflict'; current: DailyNoteSnapshot }
 
 export function localNoteDay(date = new Date()): string {
