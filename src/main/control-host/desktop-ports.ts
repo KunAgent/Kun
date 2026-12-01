@@ -4,7 +4,7 @@ import type { DesktopCapturePort } from '../remote-desktop/capture-host'
 import type { CaptureEvent } from '../../shared/remote-desktop'
 import { validateDesktopViewport } from '@kun/remote-protocol'
 
-type Resource = { kind: 'capture' | 'input' | 'virtual'; port: any; authority: DesktopAuthority; capture?: string; displayId?: number; gaming?: boolean }
+type Resource = { kind: 'capture' | 'input' | 'virtual'; port: any; authority: DesktopAuthority; capture?: string; displayId?: number; gaming?: boolean; stopping?: boolean }
 export class DesktopPorts {
   private resources = new Map<string, Resource>()
   private authority?: DesktopAuthority
@@ -34,6 +34,8 @@ export class DesktopPorts {
     return !capture || capture.displayId === id
   }
   private emit(id: string, event: CaptureEvent) {
+    const source = this.resources.get(id)
+    if (this.closing || source?.kind !== 'capture' || source.stopping) return
     if (event.event === 'health') {
       const value = event.value as any
       if (value?.trackState === 'live' && value.muted === false && Number.isSafeInteger(value.sampleId) && value.sampleId > this.healthSequence &&
@@ -55,6 +57,11 @@ export class DesktopPorts {
     const rpc = this.rpc()
     if (rpc && !rpc.closed) rpc.notify('desktop.resource', { id, event })
   }
+  private clearMediaLease() {
+    this.media = this.hello = undefined
+    this.healthAt = this.healthSequence = this.foregroundUntil = this.setupUntil = 0
+    this.challenges.clear()
+  }
   private require(authority = this.authority, control = false) {
     if (this.closing || !authority?.current() || (authority.validForMs?.() ?? 1) <= 0 ||
         !authority.scopes.includes(control ? 'desktop.control' : 'desktop.view')) throw Error('DESKTOP_AUTHORITY_CHANGED')
@@ -64,10 +71,15 @@ export class DesktopPorts {
     const { operation, resourceId, args = [] } = value
     if (operation === 'permissions') return this.deps.permissions()
     if (operation === 'authorizeOrigin' || operation === 'ice') {
-      const authority = this.require(this.context(value.authorityId))
+      const context = this.context(value.authorityId)
+      if (!context) throw Error('DESKTOP_AUTHORITY_CHANGED')
+      const authority = this.require(context)
       if (operation === 'ice') return this.deps.ice(authority)
       await this.deps.authorizeOrigin(authority, value.origin)
-      this.require(authority); this.authority = authority
+      this.require(authority)
+      if (this.resources.size || this.session) throw Error('DESKTOP_BUSY')
+      this.clearMediaLease()
+      this.authority = authority
       this.setupUntil = performance.now() + 15000
       return
     }
@@ -121,7 +133,7 @@ export class DesktopPorts {
         const displayId = value.fields?.displayId
         if (!this.admittedDisplay(displayId, authority)) throw Error('DESKTOP_SOURCE_CHANGED')
         resource = { kind, authority, displayId, port: this.deps.capture(displayId, event => this.emit(resourceId, event)) }
-        this.healthSequence = 0; this.healthAt = 0
+        this.healthSequence = 0; this.healthAt = 0; this.hello = undefined; this.challenges.clear()
       } else if (kind === 'input' && method === 'start') {
         if (!this.admittedDisplay(args[0], authority)) throw Error('DESKTOP_SOURCE_CHANGED')
         const capture = [...this.resources.entries()].find(([, entry]) => entry.kind === 'capture')
@@ -129,11 +141,18 @@ export class DesktopPorts {
         const identity = await (capture[1].port as DesktopCapturePort).identity()
         if (identity.pid !== args[1] || identity.birth !== args[2]) throw Error('DESKTOP_CAPTURE_NOT_ISOLATED')
         this.require(authority)
-        resource = { kind, authority, capture: capture[0], port: this.deps.input(() => { this.end('input_helper_lost') }) }
+        if (this.resources.get(capture[0]) !== capture[1] || capture[1].stopping || this.authority !== authority) throw Error('DESKTOP_START_CANCELLED')
+        resource = { kind, authority, capture: capture[0], port: this.deps.input(() => {
+          const active = this.resources.get(resourceId)
+          if (!this.closing && active && active === resource && !active.stopping &&
+            this.resources.get(capture[0]) === capture[1] && !capture[1].stopping) this.end('input_helper_lost')
+        }) }
       } else throw Error('CONTROL_RPC_REJECTED')
       this.resources.set(resourceId, resource)
     }
     if (resource.kind !== kind) throw Error('CONTROL_RPC_REJECTED')
+    if (resource.stopping && !cleanup) throw Error('DESKTOP_SESSION_EXPIRED')
+    if (method === 'stop') resource.stopping = true
     if (kind === 'capture' && method === 'privacy') {
       const source = resource, media = this.media
       const authorized = () => {
@@ -201,7 +220,6 @@ export class DesktopPorts {
     if (results.some(result => result.status === 'rejected')) throw Error('DESKTOP_CLEANUP_UNCONFIRMED')
     for (const [id, resource] of this.resources) if (resource.kind === 'virtual') { await resource.port.stop(); this.resources.delete(id) }
     if (this.session) await this.deps.arbiter.release(this.session)
-    this.session = undefined; this.authority = undefined; this.healthAt = 0; this.media = this.hello = undefined
-    this.foregroundUntil = 0; this.challenges.clear(); this.deps.indicator?.hide()
+    this.session = undefined; this.authority = undefined; this.clearMediaLease(); this.deps.indicator?.hide()
   }
 }

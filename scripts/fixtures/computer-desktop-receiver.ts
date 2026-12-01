@@ -14,8 +14,21 @@ const frame=()=>{frames++;if(manager.snapshot().phase==='negotiating')void manag
 video.requestVideoFrameCallback(frame)
 async function until(check:()=>boolean|Promise<boolean>,message:string){const deadline=performance.now()+12000;while(!await check()){if(performance.now()>deadline)throw Error(message+': '+JSON.stringify(manager.snapshot()));await new Promise(resolve=>setTimeout(resolve,50))}}
 void(async()=>{
+  let previousSession: string | undefined
+  if (fixture.reconnect) {
+    const [first] = await manager.displays()
+    await manager.open(first)
+    await until(() => manager.snapshot().phase === 'viewing' && manager.snapshot().mediaStatus === 'healthy' && frames >= 3, 'first session did not deliver video')
+    const session = manager.snapshot().session!
+    previousSession = session.sessionId
+    await manager.close('user_ended')
+    await until(() => manager.snapshot().phase === 'ended', 'first session cleanup was not confirmed')
+    await new Promise(resolve => setTimeout(resolve, session.expiresInMs + 1500))
+  }
+  const initialFrames = frames
   const displays=await manager.displays();await manager.open(displays[0],fixture.gaming?'game60':'balanced')
-  await until(()=>manager.snapshot().phase==='viewing'&&manager.snapshot().mediaStatus==='healthy'&&frames>=3,'video not ready')
+  await until(()=>manager.snapshot().phase==='viewing'&&manager.snapshot().mediaStatus==='healthy'&&frames-initialFrames>=3,'video not ready')
+  if (previousSession && manager.snapshot().session?.sessionId === previousSession) throw Error('reconnect reused a closed session')
   let gameAudio = false
   if (fixture.gaming) {
     const media = video.srcObject as MediaStream

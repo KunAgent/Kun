@@ -57,7 +57,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run ensure:electron
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/smoke-computer-desktop.cjs --disposable-windows-desktop
+          node scripts/smoke-computer-desktop.cjs --disposable-windows-desktop --reconnect
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/smoke-computer-desktop.cjs --privacy --disposable-windows-desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

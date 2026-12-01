@@ -24,6 +24,8 @@ let inputCount=0,releases=0
 const states: unknown[]=[]
 const privacy = process.env.KUN_FIXTURE_PRIVACY === '1'
 const windowsGuard = process.platform === 'win32' && process.env.KUN_FIXTURE_DISPOSABLE_WINDOWS === '1'
+const reconnect = process.env.KUN_FIXTURE_RECONNECT === '1'
+const nativeGuard = windowsGuard || (reconnect && process.platform === 'darwin')
 let leaseRenewals = 0
 let privacyDisplay: Awaited<ReturnType<typeof createPrivacyDisplay>> | undefined
 const gaming=process.env.KUN_FIXTURE_GAME==='1'
@@ -37,7 +39,7 @@ const authority={accountId:'fixture-owner',deviceId:'fixture-controller',hostId:
     if(privacy && (value as any).event !== 'desktop.signal.ice') states.push(value)
     if(receiver&&!receiver.isDestroyed()) receiver.webContents.send(testViewer ? viewer.event : 'fixture:event', testViewer ? {type:'desktop',value} : value)
   }}
-const timeout=setTimeout(()=>finish(Error('computer smoke timed out')),measureSeconds*1000+(process.env.KUN_FIXTURE_VIEWER==='1'?55000:30000))
+const timeout=setTimeout(()=>finish(Error('computer smoke timed out')),measureSeconds*1000+(testViewer||reconnect?55000:30000))
 async function finish(error?:unknown) {
   clearTimeout(timeout)
   await service?.stopAll('fixture_ended').catch(()=>{})
@@ -50,12 +52,12 @@ async function finish(error?:unknown) {
 app.whenReady().then(async()=>{
   if (privacy) privacyDisplay = process.platform === 'win32' ? await createWindowsPrivacyDisplay() : await createPrivacyDisplay()
   const deps:DesktopEngineDependencies={supported:()=>true, privacySupported:()=>privacy, gameSupported:()=>gaming, systemAudioAllowed:()=>gaming, permissions:async()=>({screenRecording:'granted',accessibility:'granted'}),
-    displays:()=>[{id:privacyDisplay?.id ?? (windowsGuard ? screen.getPrimaryDisplay().id : 1),primary:true,fingerprint:'synthetic',label:'Synthetic display',pixelWidth:measureSeconds?1920:320,pixelHeight:measureSeconds?1080:200,rotation:0}],
+    displays:()=>[{id:privacyDisplay?.id ?? (nativeGuard ? screen.getPrimaryDisplay().id : 1),primary:true,fingerprint:'synthetic',label:'Synthetic display',pixelWidth:measureSeconds?1920:320,pixelHeight:measureSeconds?1080:200,rotation:0}],
     id:randomUUID,now:()=>performance.now(),ice:async()=>iceServers,arbiter:new DesktopInputArbiter(),diagnostic:value=>states.push(value),
     authorizeOrigin:async(actor,origin)=>{assert.equal(actor.purpose,privacy ? undefined : 'desktop');assert.deepEqual(origin,privacy ? {kind:'code',id:'fixture-thread'} : {kind:'device',id:'fixture-host'})},
     input: lost => {
       // Exercise the Windows helper's lease decoder. Test keystrokes only update the fixture window.
-      const guard = windowsGuard ? new NativeDesktopInput(lost) : undefined
+      const guard = nativeGuard ? new NativeDesktopInput(lost) : undefined
       return {
         start: async (displayId, pid, birth) => { await guard?.start(displayId, pid, birth) },
         ready: async () => { await guard?.ready() },
@@ -102,6 +104,13 @@ app.whenReady().then(async()=>{
         assert.ok(captureWindow)
         const scale = screen.getDisplayMatching(captureWindow.getBounds()).scaleFactor
         captureWindow.setContentSize(measureSeconds ? Math.round(1920 / scale) : 320, measureSeconds ? Math.round(1080 / scale) : 200)
+        if (reconnect) await captureWindow.webContents.executeJavaScript(`(() => {
+          const replace = RTCRtpSender.prototype.replaceTrack
+          RTCRtpSender.prototype.replaceTrack = async function(track) {
+            if (track?.kind === 'video' && !this.track) await new Promise(resolve => setTimeout(resolve, 2850))
+            return replace.call(this, track)
+          }
+        })()`)
         if (privacy) return // Exercise the production approved-screen selector on the synthetic display.
         captureWindow.webContents.session.setDisplayMediaRequestHandler((request,callback)=>{
           assert.equal(request.frame,captureWindow!.webContents.mainFrame);callback({video:request.frame!, ...(request.audioRequested ? { audio:request.frame! } : {})})
@@ -141,7 +150,7 @@ app.whenReady().then(async()=>{
       return capture
     }
   }
-  if (privacy || windowsGuard) {
+  if (privacy || windowsGuard || reconnect) {
     const directory = join(app.getAppPath(), 'control')
     const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'))
     const host = new ControlDesktop(deps, async () => controlProcess!.rpc)
