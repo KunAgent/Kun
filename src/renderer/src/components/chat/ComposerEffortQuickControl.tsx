@@ -14,7 +14,7 @@ import type { ComposerReasoningOption } from './floating-composer-model-panel'
 import {
   calculateFloatingReasoningPopoverPlacement, composerReasoningEffortForRailKey, currentBodyZoom,
   FLOATING_REASONING_POPOVER_ESTIMATED_HEIGHT, FLOATING_REASONING_POPOVER_WIDTH,
-  orderComposerReasoningRailEfforts, reasoningLabelKey, type ComposerReasoningEffort
+  reasoningLabelKey, type ComposerReasoningEffort
 } from './floating-composer-model-picker-logic'
 
 type Props = {
@@ -58,8 +58,8 @@ export function ComposerEffortQuickControl({
   const [scrub, setScrub] = useState<ComposerReasoningEffort | null>(null)
   const [hud, setHud] = useState<Floating | null>(null)
   const rail = useMemo(() => composerReasoningRail(options), [options])
-  // Auto is the neutral stop at the far end of the slider, not a stronger budget.
-  const sliderStops = useMemo(() => orderComposerReasoningRailEfforts(rail), [rail])
+  // Keep Auto leading so the slider matches scrub direction and increases left-to-right.
+  const sliderStops = rail
   const sliderIndex = Math.max(0, sliderStops.indexOf(current))
   const lastStop = Math.max(0, sliderStops.length - 1)
   const showFill = lastStop > 0 && current !== 'auto' && current !== 'off'
@@ -234,16 +234,14 @@ export function ComposerEffortQuickControl({
           style={floating ?? { left: 0, top: 0, width: FLOATING_REASONING_POPOVER_WIDTH, visibility: 'hidden' }}
         >
           <div className="ds-composer-effort-heading">
-            {fastState === 'hidden' ? (
-              <span className="ds-composer-effort-action" aria-hidden="true"><Zap size={14} strokeWidth={1.6} /></span>
-            ) : (
+            {fastState !== 'hidden' ? (
               <button type="button" className="ds-composer-effort-action" data-effort-fast
                 aria-label={t('composerFastModeLabel')} aria-pressed={fastSupported && fastEnabled}
                 aria-disabled={!fastSupported || locked} title={fastTitle}
                 onClick={() => { if (fastSupported && !locked) onFastToggle?.() }}>
                 <Zap size={14} strokeWidth={1.6} aria-hidden="true" />
               </button>
-            )}
+            ) : null}
             <div className="ds-composer-effort-context">
               <div className="ds-composer-effort-value" data-effort-value>
                 {current === 'max' ? 'Max' : currentLabel}

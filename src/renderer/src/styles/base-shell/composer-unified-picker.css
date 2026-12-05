@@ -204,6 +204,9 @@
   border-radius: 8px;
 }
 
+.ds-composer-effort-action[data-effort-fast] { grid-column: 1; }
+.ds-composer-effort-action[data-effort-reset] { grid-column: 3; }
+
 .ds-composer-effort-action[aria-pressed='true'] {
   color: var(--effort-violet);
   background: color-mix(in srgb, var(--effort-violet) 12%, transparent);
