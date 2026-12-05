@@ -410,6 +410,8 @@ describe('compat composer context projection', () => {
       model: 'gpt-6.2-sol',
       stream: true,
       isCodex: true,
+      isCodexLite: false,
+      codexNativeImageGeneration: false,
       messages: [
         { role: 'user', content: 'hi' },
         {
@@ -431,6 +433,8 @@ describe('compat composer context projection', () => {
       model: 'claude-sonnet-4-5',
       stream: true,
       isCodex: false,
+      isCodexLite: false,
+      codexNativeImageGeneration: false,
       messages: [
         { role: 'user', content: 'hi' },
         {

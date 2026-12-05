@@ -677,10 +677,11 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     )
 
     expect(html).toContain('role="alert"')
-    expect(html).toContain('Cursor SDK authentication failed')
+    expect(html).toContain('Check the Cursor account’s User API Key in the Agent Center and verify the network connection.')
     expect(html).toContain('cursor_sdk_authentication_failed')
     expect(html).toContain('<details')
     expect(html).toContain('Invalid API key')
+    expect(html).toContain('data-testid="timeline-runtime-error-agent-settings"')
   })
 
 })

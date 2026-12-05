@@ -613,8 +613,8 @@ export class HarnessReadinessService {
       }
     }
     if (route.credentialMode === 'native-login' && route.providerId && route.providerId !== 'default' &&
-      (!module?.nativeAccount || !provider || provider.kind !== module.nativeAccount.kind)) { configured = false; detail = definition.id === 'claude-code'
-        ? 'Select a connected Claude Code account or the system login in the Agent Center'
+      (!module?.nativeAccount || !provider || provider.kind !== module.nativeAccount.kind)) { configured = false; detail = harnessAccountKind(definition.id, route.credentialMode)
+        ? `Select a connected ${definition.displayName} account or the system login in the Agent Center`
         : 'Native login cannot use an unrelated provider profile; choose the system account for native login or switch the connection to a provider profile' }
     if (nativeAgentNetworkStatus(definition).networkSource === 'explicit-required') {
       configured = false; detail = 'Configure an explicit proxy for this Agent'
