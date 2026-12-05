@@ -1,4 +1,6 @@
 import { lazy, Suspense, useMemo, type ReactElement, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { KunLoader } from '../KunLoader'
 import { WorkbenchConversationStage, type WorkbenchConversationStageProps } from './WorkbenchConversationStage'
 import { normalizeWorkbenchRoute } from './workbench-route'
 import { PaperNoticeToast } from '../paper/PaperNoticeToast'
@@ -10,6 +12,7 @@ import { closeAddAssistantDialog, openAssistantConversation, useAssistantNavigat
 import { closeWardrobePage } from '../wardrobe/wardrobe-route'
 import { useArtifactLibraryStore } from '../../artifacts/artifact-library-store'
 import { WorkTabStrip } from '../write/WorkTabStrip'
+import { useComposerDraftText } from '../../store/composer-draft-store'
 import '../write/work-tabs.css'
 
 const PluginMarketplaceView = lazy(() =>
@@ -80,7 +83,7 @@ export type WorkbenchStageRouterProps = {
   onOpenThread: (threadId: string, turnId?: string) => Promise<void> | void
   onConnectWeixin?: () => void
   onOpenPlugins?: () => void
-  write: WriteStageProps
+  write: Omit<WriteStageProps, 'input'>
   conversation: WorkbenchConversationStageProps
   imageAnnotationHost: ReactNode
   planOverlay: ReactNode
@@ -92,13 +95,29 @@ export type WorkbenchStageRouterProps = {
 }
 
 function WorkbenchPaneFallback(): ReactElement {
-  return <div className="h-full min-h-0 w-full bg-ds-main" aria-hidden />
+  const { t } = useTranslation('common')
+  return <KunLoader fill label={t('loading')} />
 }
 
 /**
  * Work stage: sessions, documents and the two libraries share one tab strip.
  * Paper and artifact data keep their own scopes while the shell stays in Work.
  */
+function WriteStageWithDraft({
+  write,
+  route,
+  chat
+}: {
+  write: Omit<WriteStageProps, 'input'>
+  route: 'write' | 'papers' | 'artifacts'
+  chat: WorkbenchConversationStageProps['chat']
+}): ReactElement {
+  // The composer draft lives in the shared draft store; subscribing here keeps
+  // the workbench shell out of the per-keystroke render path.
+  const input = useComposerDraftText()
+  return <WriteStage write={{ ...write, input }} route={route} chat={chat} />
+}
+
 function WriteStage({ write, route, chat }: {
   write: WriteStageProps
   route: 'write' | 'papers' | 'artifacts'
@@ -175,7 +194,7 @@ export function WorkbenchStageRouter({
   const addingAssistant = useAssistantNavigationStore((state) => state.connecting)
   return (
     <main
-      className={`ds-drag ds-stage-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
+      className={`ds-stage-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
         normalizedRoute === 'plugins' ? 'px-0' : ''
       }`}
     >
@@ -189,7 +208,7 @@ export function WorkbenchStageRouter({
             </div>
           </Suspense>
         ) : normalizedRoute === 'extensions' ? (
-          <Suspense fallback={<div className="h-full bg-ds-main" />}>
+          <Suspense fallback={<WorkbenchPaneFallback />}>
             <ExtensionManagementCenter
               key={extensions.workspaceRoot || '__global__'}
               leftSidebarCollapsed={leftSidebarCollapsed}
@@ -200,14 +219,14 @@ export function WorkbenchStageRouter({
             />
           </Suspense>
         ) : normalizedRoute === 'plugins' ? (
-          <Suspense fallback={<div className="h-full bg-ds-main" />}>
+          <Suspense fallback={<WorkbenchPaneFallback />}>
             <PluginMarketplaceView
               leftSidebarCollapsed={leftSidebarCollapsed}
               onToggleLeftSidebar={onToggleLeftSidebar}
             />
           </Suspense>
         ) : normalizedRoute === 'schedule' ? (
-          <Suspense fallback={<div className="h-full bg-ds-main" />}>
+          <Suspense fallback={<WorkbenchPaneFallback />}>
             <ScheduleTasksView
               leftSidebarCollapsed={leftSidebarCollapsed}
               onToggleLeftSidebar={onToggleLeftSidebar}
@@ -223,7 +242,7 @@ export function WorkbenchStageRouter({
             />
           </Suspense>
         ) : normalizedRoute === 'workflow' ? (
-          <Suspense fallback={<div className="h-full bg-ds-main" />}>
+          <Suspense fallback={<WorkbenchPaneFallback />}>
             <WorkflowView
               leftSidebarCollapsed={leftSidebarCollapsed}
               onToggleLeftSidebar={onToggleLeftSidebar}
@@ -236,7 +255,7 @@ export function WorkbenchStageRouter({
           </Suspense>
         ) : normalizedRoute === 'write' || normalizedRoute === 'papers' || (normalizedRoute === 'artifacts' && artifactsFromWork && !remoteMobile) ? (
           <Suspense fallback={<WorkbenchPaneFallback />}>
-            <WriteStage write={write} route={normalizedRoute} chat={conversation.chat} />
+            <WriteStageWithDraft write={write} route={normalizedRoute} chat={conversation.chat} />
           </Suspense>
         ) : normalizedRoute === 'artifacts' ? (
           <Suspense fallback={<WorkbenchPaneFallback />}>

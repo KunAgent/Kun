@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,7 +21,10 @@ vi.mock('node:fs', async () => {
   const actual = await vi.importActual<typeof import('node:fs')>('node:fs')
   return {
     ...actual,
-    existsSync: existsSyncMock
+    existsSync: (path: Parameters<typeof actual.existsSync>[0]) =>
+      typeof path === 'string' && basename(path) === 'package.json'
+        ? actual.existsSync(path)
+        : existsSyncMock(path)
   }
 })
 

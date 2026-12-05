@@ -21,8 +21,12 @@ import {
   type AgentCategory,
   type CatalogAgent
 } from './subagent-settings-support'
+import { ListExitRow } from '../sidebar/ListExitRow'
+import type { ListExitEntry } from '../sidebar/use-list-exit-motion'
 
 type Context = Record<string, any>
+
+import { useAccountModelGroups } from '../../hooks/use-account-model-groups'
 
 /** The roles tab of the right-panel subagent editor (the Settings page uses its own layout). */
 export function SubagentPanelContent({ context }: { context: Context }): ReactElement {
@@ -39,6 +43,7 @@ export function SubagentPanelContent({ context }: { context: Context }): ReactEl
     setExtensionAgentsEnabled, panelSurface, configuredCount, extensionAgentIds, systemRolesOpen,
     setSystemRolesOpen
   } = context
+  const selectedGroups = useAccountModelGroups(selectedCatalogAgent?.profile, composerModelGroups)
   return (
     <div className={`ds-no-drag flex h-full min-h-0 flex-col overflow-hidden bg-ds-sidebar ${className ?? ''}`}>
       <div className="shrink-0 border-b border-ds-border-muted px-3 py-3">
@@ -101,7 +106,8 @@ export function SubagentPanelContent({ context }: { context: Context }): ReactEl
       </div>
 
       <div className="h-0 min-h-0 flex-1 touch-pan-y overscroll-contain overflow-y-auto overflow-x-hidden px-2 py-2 [scrollbar-gutter:stable]">
-        {groupedCatalogAgents.length > 0 ? groupedCatalogAgents.map(({ category, agents }: { category: AgentCategory; agents: CatalogAgent[] }) => {
+        {groupedCatalogAgents.length > 0 ? groupedCatalogAgents.map(({ category, agents, entries }: { category: AgentCategory; agents: CatalogAgent[]; entries?: ListExitEntry<CatalogAgent>[] }) => {
+          const rowEntries = entries ?? agents.map((item) => ({ item, exiting: false }))
           const expanded = normalizedQuery.length > 0
             || categoryFilter !== 'all'
             || !collapsedCategories.has(category)
@@ -128,63 +134,64 @@ export function SubagentPanelContent({ context }: { context: Context }): ReactEl
                 />
               )}
             >
-              <div className="space-y-1">
-                {agents.map((agent: CatalogAgent) => {
-                  const selected = selectedCatalogAgent?.profile.id === agent.profile.id
+              <div className="flex flex-col gap-1">
+                {rowEntries.map(({ item: agent, exiting }) => {
+                  const selected = !exiting && selectedCatalogAgent?.profile.id === agent.profile.id
                   const workspaceLocked = agent.source === 'workspace'
                   return (
-                    <CatalogAgentRow
-                      key={agent.profile.id}
-                      agent={agent}
-                      selected={selected}
-                      variant="panel"
-                      onSelect={() => selectCatalogAgent(agent)}
-                      t={t}
-                    >
-                      {selected ? (
-                        <div className="space-y-2 border-t border-ds-border-muted px-3 py-2.5">
-                          {workspaceLocked ? (
-                            <div className="rounded-lg border border-ds-border-muted bg-ds-card-muted px-2.5 py-2 text-[10.5px] leading-4 text-ds-muted">
-                              {t('subagentsPanel.workspaceReadOnly', 'Edit this role in .kun/agents/*.md')}
-                              {agent.filePath ? (
-                                <div className="mt-1 truncate text-[9.5px] text-ds-faint" title={agent.filePath}>
-                                  {agent.filePath}
-                                </div>
-                              ) : null}
-                            </div>
-                          ) : (
-                            <>
-                              <div className="flex items-center gap-2">
-                                <ModelSelect
-                                  value={agent.profile.model ?? ''}
-                                  providerId={agent.profile.providerId ?? ''}
-                                  groups={composerModelGroups}
-                                  stretch
-                                  onChange={(model, providerId) => setProfileModel(agent.profile.id, model, providerId)}
-                                />
-                                <RowActions
-                                  enabled={agent.profile.enabled}
-                                  builtin={agent.builtin}
-                                  t={t}
-                                  onToggle={() => toggleEnabled(agent.profile.id)}
-                                  onEdit={() => setDialog({ profile: { ...agent.profile }, isNew: false })}
-                                  onDelete={() => void removeProfile(agent.profile.id)}
-                                />
+                    <ListExitRow key={agent.profile.id} exiting={exiting} gap={4}>
+                      <CatalogAgentRow
+                        agent={agent}
+                        selected={selected}
+                        variant="panel"
+                        onSelect={() => selectCatalogAgent(agent)}
+                        t={t}
+                      >
+                        {selected ? (
+                          <div className="space-y-2 border-t border-ds-border-muted px-3 py-2.5">
+                            {workspaceLocked ? (
+                              <div className="rounded-lg border border-ds-border-muted bg-ds-card-muted px-2.5 py-2 text-[10.5px] leading-4 text-ds-muted">
+                                {t('subagentsPanel.workspaceReadOnly', 'Edit this role in .kun/agents/*.md')}
+                                {agent.filePath ? (
+                                  <div className="mt-1 truncate text-[9.5px] text-ds-faint" title={agent.filePath}>
+                                    {agent.filePath}
+                                  </div>
+                                ) : null}
                               </div>
-                              <ReasoningEffortPicker
-                                value={normalizeStoredReasoning(agent.profile.reasoningEffort)}
-                                options={resolveReasoningOptions(
-                                  composerModelGroups,
-                                  agent.profile.model ?? '',
-                                  agent.profile.providerId ?? ''
-                                )}
-                                onChange={(effort) => setProfileReasoning(agent.profile.id, effort)}
-                              />
-                            </>
-                          )}
-                        </div>
-                      ) : null}
-                    </CatalogAgentRow>
+                            ) : (
+                              <>
+                                <div className="flex items-center gap-2">
+                                  <ModelSelect
+                                    value={agent.profile.model ?? ''}
+                                    providerId={agent.profile.providerId ?? ''}
+                                    groups={selectedGroups}
+                                    stretch
+                                    onChange={(model, providerId) => setProfileModel(agent.profile.id, model, providerId)}
+                                  />
+                                  <RowActions
+                                    enabled={agent.profile.enabled}
+                                    builtin={agent.builtin}
+                                    t={t}
+                                    onToggle={() => toggleEnabled(agent.profile.id)}
+                                    onEdit={() => setDialog({ profile: { ...agent.profile }, isNew: false })}
+                                    onDelete={() => void removeProfile(agent.profile.id)}
+                                  />
+                                </div>
+                                <ReasoningEffortPicker
+                                  value={normalizeStoredReasoning(agent.profile.reasoningEffort)}
+                                  options={resolveReasoningOptions(
+                                    selectedGroups,
+                                    agent.profile.model ?? '',
+                                    agent.profile.providerId ?? ''
+                                  )}
+                                  onChange={(effort) => setProfileReasoning(agent.profile.id, effort)}
+                                />
+                              </>
+                            )}
+                          </div>
+                        ) : null}
+                      </CatalogAgentRow>
+                    </ListExitRow>
                   )
                 })}
               </div>

@@ -117,6 +117,29 @@ describe('FileSession live checkpoint coordination', () => {
     await store.close()
     expect(representedSeq(await readFile(path, 'utf8'))).toBe(2)
   })
+
+  it('exposes buffered in-memory live checkpoints to loadItemPage before disk flush', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kun-live-checkpoint-page-'))
+    roots.push(root)
+    const store = new FileSessionStore({ dataDir: root })
+    const item = (text: string) => makeAssistantReasoningItem({
+      id: 'reasoning', threadId: 'thread-page', turnId: 'turn-page', status: 'running', text
+    })
+    await store.checkpointLiveItem('thread-page', item('first'), 1)
+    await store.checkpointLiveItem('thread-page', item('first + buffered'), 2)
+
+    // Disk still holds seq 1, while loadItemPage must immediately see seq 2.
+    const onDisk = await readLiveItems(join(root, 'threads', 'thread-page', 'live-items.json'))
+    expect(onDisk[0]).toMatchObject({ representedSeq: 1, item: { text: 'first' } })
+
+    const page = await store.loadItemPage('thread-page', { maxItems: 20, maxBytes: 64 * 1024 })
+    expect(page.items).toContainEqual(expect.objectContaining({
+      id: 'reasoning',
+      text: 'first + buffered'
+    }))
+    expect(page.replayAfterSeq).toBe(2)
+    await store.close()
+  })
 })
 
 describe('FileSession live checkpoint generation barrier', () => {

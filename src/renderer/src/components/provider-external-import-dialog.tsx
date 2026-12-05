@@ -1,3 +1,4 @@
+import { useDialogFocus } from './use-dialog-focus'
 import type { ExternalProviderDraft } from '@shared/kun-gui-api'
 import { CheckCircle2, Loader2, X } from 'lucide-react'
 import { useEffect, useState, type ReactElement } from 'react'
@@ -73,13 +74,7 @@ export function ProviderExternalImportDialog({
     return () => { cancelled = true }
   }, [])
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+  const focus = useDialogFocus(onClose)
 
   const keyOf = (draft: ExternalProviderDraft): string => `${draft.source}:${draft.ref}`
   const drafts = scanState.status === 'ready' ? scanState.drafts : []
@@ -111,7 +106,8 @@ export function ProviderExternalImportDialog({
 
   return (
     <div
-      className="ds-no-drag fixed inset-0 z-50 grid place-items-center overscroll-none bg-slate-950/40 p-4 backdrop-blur-md dark:bg-black/65"
+      className="ds-no-drag fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center overscroll-none bg-slate-950/40 p-4 backdrop-blur-md dark:bg-black/65"
+      {...focus}
       role="dialog"
       aria-modal="true"
       aria-labelledby="provider-import-dialog-title"
@@ -120,7 +116,7 @@ export function ProviderExternalImportDialog({
       }}
     >
       <section
-        className="flex max-h-[min(640px,calc(100dvh-2rem))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-panel"
+        className="flex max-h-[min(100%,640px,calc(100dvh-2rem))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-panel"
       >
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-ds-border px-5 py-4">
           <div>

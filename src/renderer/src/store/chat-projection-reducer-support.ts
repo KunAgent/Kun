@@ -34,10 +34,13 @@ export function isStaleChildAttempt(
   return currentCount > incomingCount
 }
 
+const CUMULATIVE_SNAPSHOT_MIN_CHARS = 4
+
 /**
  * Returns only text that is not already present in the projected assistant /
- * reasoning buffer. Content-aware rules catch cumulative snapshots and full
- * final-text redelivery (new seq, same body) that seq floors alone cannot.
+ * reasoning buffer. Offset overlap handles replayed chunks inside the existing
+ * prefix; content-aware rules catch cumulative snapshots and full final-text
+ * redelivery without swallowing legitimate repeated tokens (e.g. `#`, `- `, `\n`).
  */
 export function unseenDeltaText(
   delta: ThreadDeltaEvent,
@@ -48,57 +51,55 @@ export function unseenDeltaText(
   if (!delta.text) return ''
 
   const blockKind = delta.kind === 'agent_message' ? 'assistant' : 'reasoning'
-  const hydrated = delta.itemId
-    ? blocks.find((block) => block.kind === blockKind && block.id === delta.itemId)
-    : undefined
+  let hydrated: ChatBlock | undefined
+  if (delta.itemId) {
+    for (let index = blocks.length - 1; index >= 0; index -= 1) {
+      const candidate = blocks[index]
+      if (candidate?.kind === blockKind && candidate.id === delta.itemId) {
+        hydrated = candidate
+        break
+      }
+    }
+  }
   const hydratedText = hydrated && (
     hydrated.kind === 'assistant' || hydrated.kind === 'reasoning'
   ) ? hydrated.text : ''
-  const projectedText = hydratedText + (
-    delta.itemId && liveItemId === delta.itemId ? liveText : ''
+  const liveContribution = delta.itemId && liveItemId === delta.itemId ? liveText : ''
+  const projectedLength = hydratedText.length + liveContribution.length
+  const offset = delta.deltaOffset
+  const hasValidOffset = Boolean(
+    delta.itemId &&
+    typeof offset === 'number' &&
+    Number.isSafeInteger(offset) &&
+    offset >= 0
   )
+  // An append at the projected end carries a shorter fragment: skip the O(L) trim.
+  if (hasValidOffset && offset === projectedLength && delta.text.length < projectedLength) return delta.text
+  const projectedText = hydratedText + liveContribution
+  if (hasValidOffset && offset! < projectedText.length) {
+    const overlapLength = Math.min(delta.text.length, projectedText.length - offset!)
+    if (projectedText.slice(offset!, offset! + overlapLength) !== delta.text.slice(0, overlapLength)) {
+      // Offset is only a dedup hint. Prefer dropping a mismatched fragment over
+      // fail-open appending the full body (Answer×N in one bubble).
+      return ''
+    }
+    return delta.text.slice(overlapLength)
+  }
 
   const contentAware = unseenAssistantFragment(projectedText, delta.text)
-  if (contentAware !== null) return contentAware
-
-  const offset = delta.deltaOffset
-  if (
-    !delta.itemId ||
-    typeof offset !== 'number' ||
-    !Number.isSafeInteger(offset) ||
-    offset < 0
-  ) {
-    // Legacy events have no stable item-relative position and retain the
-    // original append-only projection semantics for genuinely new text.
-    return delta.text
-  }
-
-  if (offset > projectedText.length) return delta.text
-
-  const overlapLength = Math.min(
-    delta.text.length,
-    Math.max(0, projectedText.length - offset)
-  )
-  if (
-    overlapLength > 0 &&
-    projectedText.slice(offset, offset + overlapLength) !== delta.text.slice(0, overlapLength)
-  ) {
-    // Offset is only a dedup hint. Prefer dropping a mismatched fragment over
-    // fail-open appending the full body (Answer×N in one bubble).
-    if (projectedText.includes(delta.text)) return ''
-    return offset === projectedText.length ? delta.text : ''
-  }
-  return delta.text.slice(overlapLength)
+  return contentAware !== null ? contentAware : delta.text
 }
 
-/** Shared content-idempotent merge for assistant/reasoning stream fragments. */
+/** Shared content-idempotent merge for cumulative assistant/reasoning snapshots. */
 export function unseenAssistantFragment(
   projectedText: string,
   fragment: string
 ): string | null {
   if (!fragment) return ''
-  if (projectedText === fragment || projectedText.startsWith(fragment)) return ''
-  if (fragment.startsWith(projectedText)) return fragment.slice(projectedText.length)
+  if (projectedText.trim().length >= CUMULATIVE_SNAPSHOT_MIN_CHARS) {
+    if (projectedText === fragment) return ''
+    if (fragment.startsWith(projectedText)) return fragment.slice(projectedText.length)
+  }
   return null
 }
 
@@ -154,14 +155,15 @@ export function updateProjectedThreadStatus(
   threads: ChatState['threads'],
   threadId: string,
   status: string,
-  latestTurnStatus?: string,
+  latestTurnStatus?: string | null,
   latestTurnId?: string
 ): ChatState['threads'] {
   let changed = false
   const next = threads.map((thread) => {
     if (thread.id !== threadId) return thread
+    const nextLatestTurnStatus = latestTurnStatus === null ? undefined : latestTurnStatus
     if (thread.status === status && (
-      latestTurnStatus === undefined || thread.latestTurnStatus === latestTurnStatus
+      latestTurnStatus === undefined || thread.latestTurnStatus === nextLatestTurnStatus
     ) && (
       latestTurnId === undefined || thread.latestTurnId === latestTurnId
     )) {
@@ -171,7 +173,11 @@ export function updateProjectedThreadStatus(
     return {
       ...thread,
       status,
-      ...(latestTurnStatus ? { latestTurnStatus } : {}),
+      ...(latestTurnStatus === null
+        ? { latestTurnStatus: undefined }
+        : latestTurnStatus
+          ? { latestTurnStatus }
+          : {}),
       ...(latestTurnId ? { latestTurnId } : {})
     }
   })
@@ -272,13 +278,11 @@ function childToolProjectionScope(
   const childRecord = child && typeof child === 'object' && !Array.isArray(child)
     ? child as Record<string, unknown>
     : undefined
-  const detail = detailRecord(value.detail)
+  const detail = !childRecord && (!value.detail || !value.detail.includes('childId'))
+    ? null
+    : detailRecord(value.detail)
   const childIds = uniqueProjectionStrings(childRecord?.childId, detail?.childId)
-  const parentTurnIds = uniqueProjectionStrings(
-    childRecord?.parentTurnId,
-    detail?.parentTurnId,
-    value.turnId
-  )
+  const parentTurnIds = uniqueProjectionStrings(childRecord?.parentTurnId, detail?.parentTurnId, value.turnId)
   if (childIds.length !== 1 || parentTurnIds.length !== 1) return undefined
   return { childId: childIds[0]!, parentTurnId: parentTurnIds[0]! }
 }
@@ -295,16 +299,19 @@ export function toolEventChildProjectionKey(event: ToolEventPayload): string | u
 }
 
 export function toolBlockMatchesToolEvent(block: ToolBlock, event: ToolEventPayload): boolean {
-  const blockScope = childToolProjectionScope(block)
   const eventScope = childToolProjectionScope(event)
   if (block.id === event.itemId) {
-    return !blockScope || !eventScope || (
+    if (!eventScope) return true
+    const blockScope = childToolProjectionScope(block)
+    return !blockScope || (
       blockScope.childId === eventScope.childId &&
       blockScope.parentTurnId === eventScope.parentTurnId
     )
   }
+  if (!eventScope) return false
+  const blockScope = childToolProjectionScope(block)
   return Boolean(
-    blockScope && eventScope &&
+    blockScope &&
     blockScope.childId === eventScope.childId &&
     blockScope.parentTurnId === eventScope.parentTurnId
   )
@@ -314,13 +321,23 @@ export function findMatchingToolBlockIndex(
   blocks: readonly ChatBlock[],
   event: ToolEventPayload
 ): number {
-  const exactIndex = blocks.findIndex((block) =>
-    block.kind === 'tool' && block.id === event.itemId && toolBlockMatchesToolEvent(block, event)
-  )
-  if (exactIndex >= 0) return exactIndex
-  return blocks.findIndex((block) =>
-    block.kind === 'tool' && toolBlockMatchesToolEvent(block, event)
-  )
+  const eventScope = childToolProjectionScope(event)
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    const block = blocks[index]
+    if (block?.kind === 'tool' && block.id === event.itemId) {
+      const blockScope = eventScope ? childToolProjectionScope(block) : undefined
+      if (!blockScope || !eventScope || (blockScope.childId === eventScope.childId && blockScope.parentTurnId === eventScope.parentTurnId)) return index
+    }
+  }
+  if (!eventScope) return -1
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    const block = blocks[index]
+    if (block?.kind === 'tool') {
+      const blockScope = childToolProjectionScope(block)
+      if (blockScope && blockScope.childId === eventScope.childId && blockScope.parentTurnId === eventScope.parentTurnId) return index
+    }
+  }
+  return -1
 }
 
 export function mergeToolProjectionEvents(
@@ -511,14 +528,29 @@ function childIdFromDetail(detail: string | undefined): string | undefined {
   return typeof id === 'string' && id.trim() ? id.trim() : undefined
 }
 
+const DETAIL_RECORD_CACHE_LIMIT = 256
+const detailRecordCache = new Map<string, Record<string, unknown> | null>()
+
 function detailRecord(detail: string | undefined): Record<string, unknown> | undefined {
   if (!detail?.trim()) return undefined
+  if (detail.length <= 65_536 && detailRecordCache.has(detail)) {
+    return detailRecordCache.get(detail) ?? undefined
+  }
   try {
     const parsed = JSON.parse(detail) as unknown
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    const record = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? parsed as Record<string, unknown>
-      : undefined
+      : null
+    if (detail.length <= 65_536) {
+      detailRecordCache.set(detail, record)
+      if (detailRecordCache.size > DETAIL_RECORD_CACHE_LIMIT) {
+        const oldest = detailRecordCache.keys().next().value
+        if (oldest !== undefined) detailRecordCache.delete(oldest)
+      }
+    }
+    return record ?? undefined
   } catch {
+    if (detail.length <= 65_536) detailRecordCache.set(detail, null)
     return undefined
   }
 }

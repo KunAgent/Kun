@@ -326,9 +326,7 @@
 }
 
 .ds-settings-nav-indicator[data-animate='true'] {
-  transition:
-    transform var(--st-med) var(--st-ease),
-    height var(--st-med) var(--st-ease);
+  transition: transform var(--st-med) var(--st-ease);
 }
 
 .ds-settings-nav[data-indicator='true'] .ds-settings-nav-item[aria-current='page'],
@@ -614,7 +612,7 @@
     animation-duration: 1ms !important;
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
+    transition-duration: 0s !important;
     transition-delay: 0s !important;
   }
 

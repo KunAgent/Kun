@@ -209,6 +209,8 @@ export function selectBackgroundActivityByThread(
     const summary = selectSessionExecutionSummary(list, { now })
     if (summary.kind === 'waiting-user') activity[threadId] = 'waiting'
     else if (
+      summary.counts.running > 0 ||
+      summary.counts.starting > 0 ||
       summary.kind === 'running' ||
       summary.kind === 'starting' ||
       summary.kind === 'continuing'

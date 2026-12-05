@@ -1,0 +1,298 @@
+/* Daily Notes inline and detail attachments, plus full-resolution lightbox. */
+.note-inline-attachment {
+  margin: 6px 0 6px calc(var(--note-att-indent, 0) * 8px);
+  user-select: none;
+}
+
+.note-inline-attachment-card {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  max-width: min(100%, 340px);
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+}
+
+.note-inline-attachment-thumb {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  line-height: 0;
+}
+
+.note-inline-attachment-thumb img {
+  display: block;
+  max-width: min(100%, 340px);
+  max-height: 220px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  background: var(--card);
+}
+
+.note-inline-attachment-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: light-dark(rgba(255, 255, 255, .92), rgba(28, 28, 28, .88));
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .12);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.note-inline-attachment-card:hover .note-inline-attachment-actions,
+.note-inline-attachment-card:focus-within .note-inline-attachment-actions {
+  opacity: 1;
+}
+
+.note-inline-attachment-actions button,
+.note-inline-attachment-pill button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--ink);
+}
+
+.note-inline-attachment-actions button:hover,
+.note-inline-attachment-pill button:hover {
+  background: var(--hover);
+}
+
+.note-inline-attachment-caption {
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-inline-attachment-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(100%, 340px);
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.note-inline-attachment-pill.is-muted {
+  color: var(--muted);
+}
+
+.note-inline-attachment-name {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Original note footer actions & inline feedback */
+.note-original-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.note-attachment-feedback {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.note-attachment-feedback.is-error {
+  color: var(--danger);
+}
+
+/* Task detail attachment panel */
+.note-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.note-attachments-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.note-attachments-scope {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.note-attachment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  gap: 8px;
+}
+
+.note-attachment {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+}
+
+.note-attachment-thumb {
+  display: block;
+  width: 100%;
+  padding: 0;
+  background: var(--card);
+  cursor: zoom-in;
+  line-height: 0;
+}
+
+.note-attachment-thumb img {
+  display: block;
+  width: 100%;
+  height: 112px;
+  object-fit: cover;
+}
+
+.note-attachment-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+}
+
+.note-attachment:not(.has-preview) .note-attachment-file {
+  border-top: 0;
+}
+
+.note-attachment-file > span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-attachment-file button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.note-attachment-file button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* Task list subtle attachment badge */
+.note-task-att-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-right: 4px;
+}
+
+/* Lightbox modal */
+.note-attachment-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  background: rgba(12, 12, 14, .82);
+  backdrop-filter: blur(6px);
+  color: #f5f5f5;
+}
+
+.note-attachment-lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: rgba(0, 0, 0, .35);
+}
+
+.note-attachment-lightbox-name {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-attachment-lightbox-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.note-attachment-lightbox-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #f5f5f5;
+  background: rgba(255, 255, 255, .12);
+}
+
+.note-attachment-lightbox-actions button:hover {
+  background: rgba(255, 255, 255, .22);
+}
+
+.note-attachment-lightbox-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 24px 24px;
+}
+
+.note-attachment-lightbox-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 8px;
+  object-fit: contain;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .45);
+}

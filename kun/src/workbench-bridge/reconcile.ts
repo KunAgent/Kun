@@ -19,9 +19,11 @@ import { admitBuildPhase, finishPlanPhase } from './reconcile-phases.js'
 import { reconcileSchedules } from './schedule.js'
 import { projectWorkbenchDispatches } from './dispatch.js'
 import { replaceFailedWorkbenchDispatch } from './dispatch-replacement.js'
+import { redactSecretText } from '../config/secret-redaction.js'
 import { agentStableId } from '../agents/agent-identity-service.js'
 import type { RoomRequestState } from '../rooms/room-runtime-types.js'
 import { reconcileWorkbenchCancellation } from './task-admission.js'
+import { enterUsageLimitWait, reconcileWaitingAndSnoozedLinks } from './usage-limit-wait.js'
 
 type Attention = z.infer<typeof WorkbenchAttentionSchema>
 const BOT_STEER_PREFIX = 'workbench-steer-'
@@ -125,12 +127,14 @@ async function reconcileTarget(bridge: WorkbenchBridge, row: RoomStoredDocument<
   }
   const result = summarizeTurnResult(await bridge.deps.sessions.loadItems(thread.id), turn, finishedAt)
   const status: WorkbenchLinkStatus = turn.status === 'completed' ? 'completed' : turn.status === 'aborted' ? 'cancelled' : 'failed'
+  const cleanError = status === 'failed' ? clip(redactSecretText(turn.error ?? 'The task failed.'), 2000) : undefined
   const wakes = status !== 'cancelled' && !took && !link.cancelRequested && (link.request.report === 'final' || status === 'failed' && link.request.report === 'failure') &&
     (link.origin.kind === 'tool' || link.origin.kind === 'series' || link.kind === 'watch')
   const settled = await updateWorkbenchLink(bridge.store, link.roomId, link.id, () => ({ status, result, turnId: turn.id, userTookOver: took,
-    attention: undefined, ...(status === 'failed' ? { error: clip(turn.error ?? 'The task failed.', 2000) } : {}),
+    attention: undefined, snoozedUntil: undefined, ...(cleanError ? { error: cleanError } : {}),
     ...(wakes ? { reported: false } : {}) }))
   if (status === 'failed' && await replaceFailedWorkbenchDispatch(bridge, settled)) return
+  if (status === 'failed' && await enterUsageLimitWait(bridge, settled, turn.error, turn.terminalCode)) return
   if (wakes) bridge.reportPending.add(link.id)
 }
 
@@ -204,7 +208,10 @@ async function flushReports(bridge: WorkbenchBridge): Promise<void> {
 /** One reconciliation pass; true while any link still needs a look on the fast cadence. */
 export async function reconcileWorkbench(bridge: WorkbenchBridge): Promise<boolean> {
   const dispatchPending = await projectWorkbenchDispatches(bridge)
-  bridge.nextWakeAt = await reconcileSchedules(bridge)
+  const scheduleWake = await reconcileSchedules(bridge)
+  const waitWake = await reconcileWaitingAndSnoozedLinks(bridge)
+  const wakes = [scheduleWake, waitWake.nextWakeAt].filter((value): value is number => value !== undefined)
+  bridge.nextWakeAt = wakes.length ? Math.min(...wakes) : undefined
   const rows = await bridge.store.list<WorkbenchLink>('workbench_link', {
     status: [...WORKBENCH_ACTIVE_STATUSES], limit: 200, order: 'asc' })
   for (const row of rows) {
@@ -213,5 +220,5 @@ export async function reconcileWorkbench(bridge: WorkbenchBridge): Promise<boole
     }
   }
   await flushReports(bridge)
-  return dispatchPending || rows.some((row) => row.value.status !== 'recovery_required' || row.value.cancelRequested) || bridge.reportPending.size > 0
+  return dispatchPending || waitWake.active || rows.some((row) => row.value.status !== 'recovery_required' || row.value.cancelRequested) || bridge.reportPending.size > 0
 }

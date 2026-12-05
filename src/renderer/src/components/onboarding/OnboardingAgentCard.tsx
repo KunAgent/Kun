@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { Check, Copy, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
+import { managedHarnessAccountId, type ManagedHarnessAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 import type { KunHarnessSettingsV1 } from '@shared/app-settings'
 import { AgentIcon } from '../agent-icon'
 import { setupLoginCommand } from '../ade/agent-center-actions'
@@ -10,7 +11,7 @@ import { shortAgentVersion, type OnboardingAgentStatus } from './onboarding-agen
 
 const PHASE_PROGRESS = { preparing: '18%', checking: '62%', activating: '92%' } as const
 
-export function OnboardingAgentCard({ row, settings, status, platform, active, queued, index, patch, beforeCheck, onConnect, onCancel, onSettled }: {
+export function OnboardingAgentCard({ row, settings, status, platform, active, queued, index, patch, beforeCheck, onConnect, onCancel, onSettled, onManageAccount }: {
   row: AdeHarnessRow
   settings: KunHarnessSettingsV1
   status: OnboardingAgentStatus
@@ -24,10 +25,12 @@ export function OnboardingAgentCard({ row, settings, status, platform, active, q
   onConnect: () => void
   onCancel: () => void
   onSettled: () => void
+  onManageAccount: (id: ManagedHarnessAccountId) => void
 }): ReactElement {
   const { t } = useTranslation('settings')
   const { t: tc } = useTranslation('common')
   const gate = useAgentEnablement({ row, settings, patch, beforeCheck })
+  const owner = managedHarnessAccountId(row.definition.id)
   const startedRef = useRef(false)
   const settledRef = useRef(onSettled)
   settledRef.current = onSettled
@@ -135,6 +138,11 @@ export function OnboardingAgentCard({ row, settings, status, platform, active, q
         <button type="button" className="kun-onb-btn" onClick={copyLogin}>
           {copied ? <Check size={13} strokeWidth={2.2} aria-hidden="true" /> : <Copy size={13} strokeWidth={2} aria-hidden="true" />}
           {t(copied ? 'onboarding.agents.copied' : 'onboarding.agents.copyCommand')}
+        </button>
+      ) : null}
+      {owner && (state === 'login' || state === 'failed') ? (
+        <button type="button" className="kun-onb-btn" onClick={() => onManageAccount(owner)}>
+          {tc('planBuildAgentSetupAction', { agent: name })}
         </button>
       ) : null}
     </div>

@@ -89,6 +89,19 @@ test('independent packaging and platform safety tests remain required but do not
   assert.equal(workflow('daily-dev-prerelease-schedule.yml').concurrency['cancel-in-progress'], false)
 })
 
+test('checks the shipped desktop capture path before uploading macOS packages', () => {
+  const steps = pr.jobs['package-macos'].steps
+  const permissions = steps.findIndex(step => step.run === 'npm run smoke:desktop-capture-permissions')
+  const packageBuild = steps.findIndex(step => step.run === 'npm run dist:mac')
+  const capture = steps.findIndex(step =>
+    step.run?.startsWith('npm run smoke:packaged-desktop-capture -- --app dist/mac-arm64/Kun.app '))
+  const upload = steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'))
+  assert.ok(permissions >= 0 && permissions < packageBuild)
+  assert.ok(packageBuild < capture && capture < upload)
+  assert.equal(steps[capture].if, "runner.arch == 'ARM64'")
+  assert.match(steps[capture].run, /--control-directory node_modules\/@kun\/control-runtime\/baselines\/darwin-arm64 --control-process$/u)
+})
+
 test('settings smoke retains failure evidence but releases runners on superseding cancellation', () => {
   const job = workflow('settings-ui-smoke.yml').jobs['native-settings']
   assert.deepEqual(job.strategy.matrix.os, ['windows-latest', 'macos-latest'])

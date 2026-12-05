@@ -21,7 +21,7 @@ export type OnboardingRegionFilter = 'all' | 'china' | 'united-states'
 /** How the configure page collects the credential. */
 export type OnboardingConnectKind = 'key' | 'login' | 'local' | 'custom'
 /** Subscription logins reuse the Settings login sections. */
-export type OnboardingLoginFlow = 'codex' | 'grok' | 'claude' | 'antigravity' | 'gemini-cli'
+export type OnboardingLoginFlow = 'codex' | 'grok' | 'antigravity' | 'gemini-cli'
 
 export type OnboardingProviderEntry = {
   /** Unique entry id: the preset id, `<preset>:token-plan`, or `deepseek`. */
@@ -50,7 +50,6 @@ export const ONBOARDING_FEATURED_IDS = [
   'volcengine',
   'openrouter',
   'codex',
-  'claude-subscription',
   'ollama-local',
   'siliconflow'
 ] as const
@@ -58,7 +57,6 @@ export const ONBOARDING_FEATURED_IDS = [
 const LOGIN_FLOWS: Readonly<Record<string, OnboardingLoginFlow>> = {
   codex: 'codex',
   'grok-subscription': 'grok',
-  'claude-subscription': 'claude',
   'gemini-subscription': 'antigravity',
   'gemini-cli-subscription': 'gemini-cli'
 }
@@ -76,7 +74,7 @@ function hostOf(url: string): string {
 function presetEntry(preset: ModelProviderPreset): OnboardingProviderEntry {
   const loginFlow = LOGIN_FLOWS[preset.id]
   const capability = initialSetupProfileCapability(preset.id)
-  const login = Boolean(loginFlow) || preset.kind === 'cursor-sdk'
+  const login = Boolean(loginFlow)
   const local = preset.origin === 'local'
   return {
     id: preset.id,

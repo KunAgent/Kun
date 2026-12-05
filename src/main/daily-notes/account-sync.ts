@@ -3,13 +3,22 @@ import { app, dialog, net, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { writeFileSync, renameSync, existsSync, readFileSync, mkdirSync } from 'node:fs'
-import { AccountTodoApi, localTodoItems, resolveTodoConflict, synchronizeTodos } from '@kun/remote-protocol'
+import {
+  AccountTodoApi,
+  localTodoItems,
+  resolveTodoConflict,
+  synchronizeTodos,
+  type TodoOperation
+} from '@kun/remote-protocol'
 import type { ArtAccountAccess } from '../art-assets/account-access'
 import { readAccountEntitlements } from '../account-entitlements'
 import { DailyNoteFiles } from '../../../kun/src/adapters/file/daily-note-files'
+import { dailyNoteAttachmentIds } from '../../../kun/src/contracts/daily-notes-attachments'
 import { AccountNotebook } from './account-notebook'
 import { projectMarkdown, type PageText } from './account-markdown'
+import { DailyNoteAttachmentStore } from './attachments'
 import type { DailyCloudStatus, DailyCloudAction } from '../../shared/daily-notes'
+import type { DailyNoteAttachment } from '../../shared/daily-notes-attachments'
 
 const origin = 'https://api-kun-server.com'
 const nonce = randomUUID()
@@ -20,6 +29,7 @@ let account: ArtAccountAccess | undefined,
   bound = false
 let draftScope = 'local'
 let notebook: AccountNotebook | undefined, flight: Promise<void> | undefined, abort: AbortController | undefined
+const attachmentDownloads = new Map<string, Promise<DailyNoteAttachment | null>>()
 let choiceVersion = 0
 let lastVisibleAt = 0
 export const notebookRecentlyVisible = () => Date.now() - lastVisibleAt < 18000
@@ -74,6 +84,7 @@ function publishBinding() {
 function invalidate() {
   generation++
   abort?.abort()
+  attachmentDownloads.clear()
   bound = false
   owner = null
   retryAt = 0
@@ -100,7 +111,12 @@ async function select(id: string | null) {
   draftScope = selection.scope
   bound = chosen
   publishBinding()
-  if (chosen) void syncAccountNotes().catch(() => {})
+  // Let the previous account's aborted request settle before starting this account's import.
+  const previous = flight
+  void (async () => {
+    await previous?.catch(() => {})
+    if (g === generation) await syncAccountNotes()
+  })().catch(() => {})
 }
 export function attachTodoAccount(access: ArtAccountAccess) {
   account = access
@@ -250,6 +266,7 @@ export async function configureTodoSync(action: DailyCloudAction, expected: stri
     await book.store.transaction((s) => {
       check()
       s.enabled = false
+      s.imports.syncPaused = 'yes'
       s.pause = null
     })
     return
@@ -263,9 +280,14 @@ export async function configureTodoSync(action: DailyCloudAction, expected: stri
     return
   }
   if (action !== 'enable') throw Error('invalid_action')
+  await enableTodoSync(book, check, false)
+  await syncAccountNotes()
+}
+
+async function enableTodoSync(book: AccountNotebook, check: () => void, automatic: boolean) {
   await rights(book)
   check()
-  if (bound) {
+  if (bound && !automatic) {
     const pending = await book.store.transaction((s) => s.queue.length)
     if (pending) {
       const { response } = await dialog.showMessageBox({
@@ -279,9 +301,8 @@ export async function configureTodoSync(action: DailyCloudAction, expected: stri
     }
   }
   if (!bound) {
-    const display = await account!.getState()
-    check()
-    const legacy = new DailyNoteFiles(join(app.getPath('userData'), 'daily-notes'))
+    const legacyDir = join(app.getPath('userData'), 'daily-notes')
+    const legacy = new DailyNoteFiles(legacyDir)
     const claim = join(root(), 'legacy-owner')
     const allowed = !existsSync(claim) || readFileSync(claim, 'utf8') === book.owner
     const content: PageText = {}
@@ -292,27 +313,45 @@ export async function configureTodoSync(action: DailyCloudAction, expected: stri
     const preview = projectMarkdown(content)
     const count = Object.keys(preview.rows).length
     const buttons = count ? ['只加载云清单', '导入本机待办', '取消'] : ['只加载云清单', '取消']
-    const { response } = await dialog.showMessageBox({
+    const display = automatic ? undefined : await account!.getState()
+    check()
+    const response = automatic ? (count > 0 ? 1 : 0) : (await dialog.showMessageBox({
       message: '开启个人待办云同步',
       detail:
         '账号 ' +
-        (display.user?.email || book.owner) +
+        (display?.user?.email || book.owner) +
         '。本机旧笔记本有 ' +
         count +
         ' 项可导入，另有 ' +
         preview.omitted +
-        ' 项仅本机保留。同步标题、完成状态、日期、象限、备注、层级与顺序。会员到期后云端待办继续保留。',
+        ' 项仅本机保留。同步标题、完成状态、日期、象限、备注、附件、层级与顺序。会员到期后云端待办继续保留。',
       buttons,
       cancelId: buttons.length - 1
-    })
+    })).response
     check()
     if (response === buttons.length - 1) return
     if (response === 1 && count) {
       if (!existsSync(claim)) writeFileSync(claim, book.owner, { flag: 'wx', mode: 0o600 })
       if (readFileSync(claim, 'utf8') !== book.owner) throw Error('ACCOUNT_CHANGED')
+      const importAttachmentIds = [...new Set(Object.values(content).flatMap(dailyNoteAttachmentIds))]
+      if (importAttachmentIds.length) {
+        await new DailyNoteAttachmentStore(legacyDir).copyTo(
+          new DailyNoteAttachmentStore(book.directory),
+          importAttachmentIds
+        )
+        check()
+      }
       await book.reconcile((p) => {
         check()
-        for (const [day, text] of Object.entries(content)) if (!Object.hasOwn(p, day)) p[day] = text
+        for (const [day, text] of Object.entries(content)) {
+          if (!text.trim()) continue
+          const current = p[day] ?? ''
+          // The marker is local Markdown, journaled together with the import for restart safety.
+          const marker = '<!--kun:legacy-todos-imported-->'
+          if (current.split(/\r?\n/).includes(marker)) continue
+          const eol = (current || text).includes('\r\n') ? '\r\n' : '\n'
+          p[day] = (current ? current + (current.endsWith('\n') ? eol : eol + eol) : '') + marker + eol + eol + text
+        }
       }, true)
     }
   }
@@ -320,21 +359,43 @@ export async function configureTodoSync(action: DailyCloudAction, expected: stri
     check()
     s.imports.bound = 'yes'
     s.enabled = true
+    delete s.imports.syncPaused
     s.pause = null
   })
   check()
   bound = true
   retryAt = 0
   publishBinding()
-  await syncAccountNotes()
 }
 export function syncAccountNotes(): Promise<void> {
   if (flight) return flight
-  const book = activeNotebook(),
-    g = generation
+  const book = notebook, g = generation, choice = choiceVersion
   if (!book) return Promise.resolve()
   const current = () => generation === g && activeNotebook() === book
   const run = async () => {
+    if (!bound) {
+      if (Date.now() < retryAt) return
+      const check = () => {
+        if (generation !== g || notebook !== book || choice !== choiceVersion || bound) throw Error('ACCOUNT_CHANGED')
+      }
+      try {
+        const eligible = await book.store.transaction(s => !s.imports.bound && s.imports.syncPaused !== 'yes')
+        if (!eligible) return
+        check()
+        await enableTodoSync(book, check, true)
+      } catch (error) {
+        if (generation === g && choice === choiceVersion) {
+          retryAt = Date.now() + 60_000
+          await book.store.transaction(s => {
+            if (generation === g && choice === choiceVersion) {
+              s.pause = error instanceof Error ? error.message : 'todo_unavailable'
+            }
+          })
+        }
+        return
+      }
+    }
+    if (!current()) return
     await book.reconcile()
     if (!current() || Date.now() < retryAt || !(await book.store.transaction((s) => s.enabled))) return
     const control = new AbortController()
@@ -351,7 +412,49 @@ export function syncAccountNotes(): Promise<void> {
     })
     try {
       await rights(book)
-      await synchronizeTodos(book.store, api, { uuid: randomUUID, current, signal: control.signal })
+      await book.store.transaction((s) => {
+        if (s.imports.attachmentsVersion !== '1') {
+          if (s.cursor) {
+            s.cursor = null
+            s.rebuilding = true
+            s.incoming = {}
+          }
+          s.imports.attachmentsVersion = '1'
+        }
+      })
+      const attachmentStore = new DailyNoteAttachmentStore(book.directory)
+      const beforePush = async (operation: TodoOperation, signal?: AbortSignal) => {
+        const ids = new Set<string>()
+        for (const change of operation.changes) {
+          if (change.kind !== 'delete') {
+            for (const id of change.patch.attachments ?? []) ids.add(id)
+          }
+        }
+        for (const id of ids) {
+          if (!current() || signal?.aborted) throw Error('todo_sync_cancelled')
+          const local = await attachmentStore.readForUpload(id)
+          if (local) {
+            if (await book.store.isAttachmentUploaded(id, local.sha256)) continue
+            await api.uploadAttachment(
+              { attachmentId: id, name: local.name, mimeType: local.mimeType, sha256: local.sha256 },
+              local.bytes,
+              signal
+            )
+            await book.store.markAttachmentUploaded(id, local.sha256)
+          } else {
+            const remote = await api.getAttachmentMeta(id, signal)
+            if (remote.status !== 'ready') throw Error('todo_attachment_not_ready')
+            await book.store.markAttachmentUploaded(id, remote.sha256)
+          }
+        }
+      }
+      await synchronizeTodos(book.store, api, {
+        uuid: randomUUID,
+        current,
+        signal: control.signal,
+        attachments: true,
+        beforePush
+      })
       if (current()) await book.reconcile()
       retryAt = 0
       failures = 0
@@ -382,4 +485,52 @@ export function syncAccountNotes(): Promise<void> {
       flight = undefined
     })
   return flight
+}
+export function ensureCloudAttachment(id: string): Promise<DailyNoteAttachment | null> {
+  const book = activeNotebook()
+  const g = generation
+  if (!book || !account) return Promise.resolve(null)
+  const key = `${book.owner}:${g}:${id}`
+  const existing = attachmentDownloads.get(key)
+  if (existing) return existing
+  const current = () => generation === g && activeNotebook() === book
+  const attachmentStore = new DailyNoteAttachmentStore(book.directory)
+  const api = new AccountTodoApi({
+    origin,
+    fetch: net.fetch as typeof fetch,
+    token: async () => {
+      if (!current()) throw Error('ACCOUNT_CHANGED')
+      const token = await account!.accessToken()
+      if (!current()) throw Error('ACCOUNT_CHANGED')
+      return token
+    }
+  })
+  const run = (async () => {
+    try {
+      const local = await attachmentStore.read(id)
+      if (local) return local
+      const downloaded = await api.downloadAttachment(id)
+      if (!current()) return null
+      await attachmentStore.putFromCloud(
+        id,
+        {
+          name: downloaded.name,
+          mimeType: downloaded.mimeType,
+          bytes: downloaded.bytes,
+          sha256: downloaded.sha256
+        },
+        () => {
+          if (!current()) throw Error('ACCOUNT_CHANGED')
+        }
+      )
+      await book.store.markAttachmentUploaded(id, downloaded.sha256)
+      return current() ? await attachmentStore.read(id) : null
+    } catch {
+      return null
+    }
+  })().finally(() => {
+    attachmentDownloads.delete(key)
+  })
+  attachmentDownloads.set(key, run)
+  return run
 }

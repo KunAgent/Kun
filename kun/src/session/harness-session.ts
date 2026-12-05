@@ -103,12 +103,18 @@ export type HarnessSessionStartInput = {
   signal: AbortSignal
 }
 
+/** Inline image payload forwarded to image-capable session transports. */
+export type HarnessTurnImage = {
+  mediaType: string
+  base64: string
+}
+
 /** Prompt payload assembled by the shared context builder. */
 export type HarnessTurnInput = {
   instructionBlocks: readonly string[]
   userText: string
   /** Inline image payloads (capability-gated upstream). */
-  images: readonly { mediaType: string; base64: string }[]
+  images: readonly HarnessTurnImage[]
   /** Attachment paths appended when the protocol cannot inline them. */
   attachmentPaths: readonly string[]
   fileReferences: readonly UserFileReference[]
@@ -202,7 +208,7 @@ export interface HarnessSession {
    * still starting and rejects when none is running, so a late guidance is
    * never queued on an idle engine. Absent when the engine cannot take it.
    */
-  steer?(text: string): Promise<void>
+  steer?(text: string, images?: readonly HarnessTurnImage[]): Promise<void>
   /** Detach per-turn resources; the pooled connection stays alive. */
   detach(): void
 }

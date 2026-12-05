@@ -225,7 +225,8 @@ test('removes only regenerable or on-demand payload from packaged applications',
   writeFixture(join(claudePlatformRoot, 'claude'), 'large on-demand binary')
 
   const sqliteRoot = join(modules, 'better-sqlite3')
-  writeFixture(join(sqliteRoot, 'build', 'Release', 'better_sqlite3.node'))
+  writeFixture(join(sqliteRoot, 'prebuilds', 'darwin-arm64.node'))
+  writeFixture(join(sqliteRoot, 'prebuilds', 'win32-x64.node'))
   writeFixture(join(sqliteRoot, 'lib', 'index.js'))
   for (const relativePath of BETTER_SQLITE_BUILD_PATHS) {
     writeFixture(join(sqliteRoot, relativePath))
@@ -307,7 +308,8 @@ test('removes only regenerable or on-demand payload from packaged applications',
   for (const [entry, target] of TESSERACT_NODE_LSTM_ALIASES) {
     assert.match(readFileSync(join(coreRoot, entry), 'utf8'), new RegExp(`require\\('${target}'\\)`))
   }
-  assert.equal(existsSync(join(sqliteRoot, 'build', 'Release', 'better_sqlite3.node')), true)
+  assert.equal(existsSync(join(sqliteRoot, 'prebuilds', 'darwin-arm64.node')), true)
+  assert.equal(existsSync(join(sqliteRoot, 'prebuilds', 'win32-x64.node')), false)
   for (const relativePath of KUN_ROOT_HOISTED_DEPENDENCY_PATHS) {
     assert.equal(existsSync(join(modules, relativePath)), true)
     assert.equal(existsSync(join(kunModules, relativePath)), false)

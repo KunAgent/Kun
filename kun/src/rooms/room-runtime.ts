@@ -47,6 +47,7 @@ import { fireDueRoomReminders } from './room-reminders.js'
 import { bindRoomReminderWake } from './room-reminder-tools.js'
 import { WorkbenchBridge, bindWorkbenchBridge } from '../workbench-bridge/bridge.js'
 import { reconcileWorkbench } from '../workbench-bridge/reconcile.js'
+import { reconcileDirectMailHolds } from '../agents/agent-direct-mail-hold.js'
 import { withRoomTickReads } from './room-tick-reads.js'
 import { recoverAbandonedRoomRuns, settleTerminalRoomRuns } from './room-run-recording.js'
 
@@ -378,6 +379,14 @@ export class RoomRuntime {
     } catch (error) {
       // A transient store failure retries at the active cadence like before.
       console.warn('[kun] room reminders:', error instanceof Error ? error.message : String(error))
+      outcome.active = true
+    }
+    try {
+      const holds = await this.exclusive(() => reconcileDirectMailHolds(this.deps.store))
+      if (holds.released) outcome.active = true
+      if (holds.nextWakeAt !== undefined) outcome.nextWakeAt = Math.min(outcome.nextWakeAt ?? Infinity, holds.nextWakeAt)
+    } catch (error) {
+      console.warn('[kun] direct mail holds:', error instanceof Error ? error.message : String(error))
       outcome.active = true
     }
     try {

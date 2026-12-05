@@ -149,6 +149,7 @@ describe('chat-store app actions composer model loading', () => {
     expect(state.composerProviderId).toBe('')
     expect(state.composerHarnessId).toBe('codex')
     expect(state.composerReasoningEffort).toBe('low')
+    expect(state.composerDefaultModel).toEqual({ providerId: 'stepfun', modelId: 'step-5-preview' })
   })
 
   it('keeps the saved selection while loading and publishes catalog readiness with the groups', async () => {
@@ -171,7 +172,7 @@ describe('chat-store app actions composer model loading', () => {
   it('distinguishes a confirmed empty catalog from a failed lookup', async () => {
     const { state, actions, fetchUpstreamModels } = buildHarness({ ok: false, message: 'No configured providers' })
     await actions.loadComposerModels()
-    expect(state).toMatchObject({ composerModelCatalogStatus: 'ready', composerModelGroups: [] })
+    expect(state).toMatchObject({ composerModelCatalogStatus: 'ready', composerModelGroups: [], composerDefaultModel: null })
     state.composerProviderId = 'saved-provider'
     state.composerModel = 'saved-model'
     state.composerModelGroups = [{ providerId: 'saved-provider', label: 'Saved', modelIds: ['saved-model'] }]

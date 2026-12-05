@@ -314,14 +314,23 @@ async function readLargeTextPage(input: {
   let binary = false
   let firstLineExceedsLimit = false
   let collecting = true
+  if (input.context.abortSignal.aborted) throw new Error('command aborted')
   const stream = createReadStream(input.absolutePath, { encoding: 'utf8' })
-  const onAbort = () => stream.destroy(new Error('command aborted'))
+  let reader: ReturnType<typeof createInterface> | undefined
+  const onAbort = () => {
+    reader?.close()
+    stream.destroy(new Error('command aborted'))
+  }
   input.context.abortSignal.addEventListener('abort', onAbort, { once: true })
   try {
-    const reader = createInterface({ input: stream, crlfDelay: Infinity })
+    reader = createInterface({ input: stream, crlfDelay: Infinity })
     for await (const line of reader) {
+      if (input.context.abortSignal.aborted) throw new Error('command aborted')
       totalLines += 1
-      if (line.includes('\u0000')) binary = true
+      if (line.includes('\u0000')) {
+        binary = true
+        break
+      }
       if (totalLines < offset || !collecting) continue
       if (lines.length >= lineLimit) {
         collecting = false
@@ -338,6 +347,8 @@ async function readLargeTextPage(input: {
     }
   } finally {
     input.context.abortSignal.removeEventListener('abort', onAbort)
+    reader?.close()
+    if (!stream.destroyed) stream.destroy()
   }
   if (binary) return { output: { error: 'read only supports text files in Kun serve mode', path: input.absolutePath }, isError: true }
   const endLine = lines.length > 0 ? offset + lines.length - 1 : firstLineExceedsLimit ? offset : offset - 1

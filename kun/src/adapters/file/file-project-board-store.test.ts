@@ -34,6 +34,22 @@ describe('FileProjectBoardStore', () => {
       .rejects.toBeInstanceOf(ProjectBoardRevisionConflictError)
   })
 
+  it('reads a board document written before dispatch overlays existed', async () => {
+    const { workspace, dataDir, store } = await setup()
+    await store.mutate(workspace, 0, (document) => document)
+    const hash = createHash('sha256').update(workspace).digest('hex').slice(0, 24)
+    const path = join(dataDir, 'project-boards', `${hash}.json`)
+    const legacy = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+    delete legacy.dispatchOverlays
+    await writeFile(path, JSON.stringify(legacy), 'utf8')
+
+    const read = await store.read(workspace)
+
+    expect(read.warning).toBeUndefined()
+    expect(read.document.revision).toBe(1)
+    expect(read.document.dispatchOverlays).toBeUndefined()
+  })
+
   it('preserves a corrupt document and returns a visible empty-board warning', async () => {
     const { workspace, dataDir, store } = await setup()
     await store.mutate(workspace, 0, (document) => document)

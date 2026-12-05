@@ -82,6 +82,54 @@ describe('CodeRightPanelTabs', () => {
     expect(onActivate).toHaveBeenLastCalledWith(BUILTIN_RIGHT_PANEL_IDS.file)
   })
 
+  it('starts a new selection at the painted pill before scrolling the destination into view', () => {
+    const rect = (left: number, width: number) => ({ left, width })
+    let scroll = 0
+    let reduced = false
+    const chip = (left: number, width: number) => ({
+      isConnected: true,
+      scrollIntoView: () => { scroll = Math.max(0, left - 60) },
+      getBoundingClientRect: () => rect(left - scroll, width),
+      setAttribute: vi.fn(), removeAttribute: vi.fn()
+    })
+    const source = chip(10, 60)
+    const destination = chip(200, 180)
+    const cancel = vi.fn()
+    const pill = { getBoundingClientRect: () => rect(30 - scroll, 80), animate: vi.fn(() => ({ cancel })) }
+    vi.stubGlobal('CSS', { supports: () => true })
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: reduced }) })
+    const state = openCodeRightTab(openCodeRightTab(emptyCodeRightTabsState(), BUILTIN_RIGHT_PANEL_IDS.file), BUILTIN_RIGHT_PANEL_IDS.browser)
+    const props = {
+      state, domIdPrefix: 'test-movement', titles: { [BUILTIN_RIGHT_PANEL_IDS.browser]: 'Browser', [BUILTIN_RIGHT_PANEL_IDS.file]: 'very-long-filename.md' },
+      sideConversationCount: 0, sideConversationRunningCount: 0, extensionItems: [],
+      onActivate: vi.fn(), onClose: vi.fn(), onCollapse: vi.fn()
+    }
+    let renderer: ReactTestRenderer | undefined
+    try {
+      act(() => {
+        renderer = create(createElement(CodeRightPanelTabs, props), { createNodeMock: (element) => {
+          const attributes = element.props as Record<string, unknown>
+          if (attributes.className === 'ds-right-tab-highlight') return pill
+          if (attributes.role === 'tab') return { parentElement: attributes['aria-label'] === 'Browser' ? source : destination }
+          return {}
+        } })
+      })
+      expect(pill.animate).not.toHaveBeenCalled()
+      act(() => renderer!.update(createElement(CodeRightPanelTabs, { ...props, state: { ...state, activeId: BUILTIN_RIGHT_PANEL_IDS.file } })))
+      expect(scroll).toBe(140)
+      expect(pill.animate).toHaveBeenCalledWith([
+        { transform: `translateX(-30px) scaleX(${80 / 180})` }, { transform: 'none' }
+      ], expect.any(Object))
+      reduced = true
+      act(() => renderer!.update(createElement(CodeRightPanelTabs, props)))
+      expect(cancel).toHaveBeenCalled()
+      expect(pill.animate).toHaveBeenCalledTimes(1)
+    } finally {
+      if (renderer) act(() => renderer!.unmount())
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('draws one tab per open file and routes select, close and the context menu to the preview', () => {
     let state = openCodeRightTab(emptyCodeRightTabsState(), BUILTIN_RIGHT_PANEL_IDS.changes)
     state = openCodeRightTab(state, BUILTIN_RIGHT_PANEL_IDS.file)

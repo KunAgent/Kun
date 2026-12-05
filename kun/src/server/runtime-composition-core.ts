@@ -1,5 +1,7 @@
 import { modelContextProfilesForProvider } from '../loop/model-context-profile.js'
 import { GenUiStore } from '../gen-ui/gen-ui-store.js'
+import { FileTopicBriefStore } from '../adapters/file/file-topic-brief-store.js'
+import { TopicBriefService } from '../services/topic-brief-service.js'
 import {
   mkdir,
   join,
@@ -276,7 +278,9 @@ export async function createRuntimeCore(
     ]
   })
   let abortThreadExecution: ((threadId: string) => number) | undefined
-  let stopThreadAuxiliaryWork: ((threadId: string) => Promise<void>) | undefined
+  let stopThreadAuxiliaryWork:
+    ((threadId: string, metadata?: import('../contracts/threads.js').ThreadRecord | null) => Promise<void>) |
+    undefined
   let handleGraphThreadStatus:
     ((threadId: string, status: import('../contracts/threads.js').ThreadStatus) => Promise<void>) |
     undefined
@@ -322,9 +326,9 @@ export async function createRuntimeCore(
     defaultApprovalReviewer: activeOptions.approvalReviewer ?? DEFAULT_APPROVAL_REVIEWER,
     defaultModelRequestCaptureEnabled: modelRequestCaptureDefaultEnabled(activeOptions),
     lifecycleFence,
-    onDeleting: async (threadId) => {
+    onDeleting: async (threadId, metadata) => {
       abortThreadExecution?.(threadId)
-      await stopThreadAuxiliaryWork?.(threadId)
+      await stopThreadAuxiliaryWork?.(threadId, metadata)
     },
     recoverHistoryReference: (threadId) => historyReferences.recoverBinding(threadId),
     withHistoryReferenceMutation: (operation) => historyReferences.store.withLifecycleMutation(operation),
@@ -366,6 +370,17 @@ export async function createRuntimeCore(
   })
   const projectBoardService = new ProjectBoardService({
     store: projectBoardStore,
+    threadStore,
+    threadService,
+    ids,
+    nowIso
+  })
+  const topicBriefStore = new FileTopicBriefStore({
+    dataDir: options.dataDir,
+    nowIso
+  })
+  const topicBriefService = new TopicBriefService({
+    store: topicBriefStore,
     threadStore,
     threadService,
     ids,
@@ -527,6 +542,8 @@ export async function createRuntimeCore(
     projectBoardStore,
     historyReferences,
     projectBoardService,
+    topicBriefStore,
+    topicBriefService,
     genUiStore,
     artifactStore,
     graphConfig,

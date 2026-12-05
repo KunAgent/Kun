@@ -1,3 +1,4 @@
+import '../../../kun/tests/support/disk-space-test-support'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'

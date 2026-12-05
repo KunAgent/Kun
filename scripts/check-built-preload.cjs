@@ -45,12 +45,12 @@ function executeSandboxedPreload(source, { filename = 'preload.cjs', platform = 
     webFrame: { executeJavaScriptInIsolatedWorld: async () => undefined },
     webUtils: { getPathForFile: () => '/sandbox-smoke/file' }
   }
+  // Electron 45 removed the events/timers/url Node shims and Buffer,
+  // setImmediate, clearImmediate globals from sandboxed preload scripts.
   const allowed = new Map([
     ['electron', electron],
-    ...['events', 'timers', 'url'].flatMap((name) => [
-      [name, require(`node:${name}`)],
-      [`node:${name}`, require(`node:${name}`)]
-    ])
+    ['electron/renderer', electron],
+    ['electron/common', electron]
   ])
   const context = {
     require: (specifier) => {
@@ -68,7 +68,6 @@ function executeSandboxedPreload(source, { filename = 'preload.cjs', platform = 
       sandboxed: true,
       contextIsolated: true
     },
-    Buffer,
     URL,
     URLSearchParams,
     TextEncoder,
@@ -80,8 +79,7 @@ function executeSandboxedPreload(source, { filename = 'preload.cjs', platform = 
     clearTimeout,
     setInterval,
     clearInterval,
-    setImmediate,
-    clearImmediate,
+    queueMicrotask,
     window: { addEventListener: () => {}, removeEventListener: () => {} },
     document: { readyState: 'loading', getElementById: () => null }
   }

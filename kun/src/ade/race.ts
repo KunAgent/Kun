@@ -9,7 +9,7 @@ import {
   type WorkerNotice
 } from '../contracts/ade.js'
 import { adeRacesFile, adeTeamsDir } from './ade-paths.js'
-import { readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
+import { pruneBoundedAdeRecords, readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
 import type { FileDispatchStore } from './dispatch-store.js'
 import type { FileTeamStore } from './team-store.js'
 import type { WorkerNoticeSink } from './worker-notice-store.js'
@@ -97,7 +97,21 @@ export class FileRaceStore {
   }
 
   private writeFile(teamId: string, races: RaceRecord[]): Promise<void> {
-    return writeAdeJson(adeRacesFile(this.dataDir, teamId), { version: 1, races })
+    let bounded = pruneBoundedAdeRecords(
+      races,
+      256,
+      (race) => race.state === 'decided',
+      (race) => race.updatedAt ?? race.createdAt
+    )
+    if (bounded.length > 256) {
+      bounded = pruneBoundedAdeRecords(
+        bounded,
+        256,
+        (race) => race.state === 'ready',
+        (race) => race.updatedAt ?? race.createdAt
+      )
+    }
+    return writeAdeJson(adeRacesFile(this.dataDir, teamId), { version: 1, races: bounded })
   }
 }
 

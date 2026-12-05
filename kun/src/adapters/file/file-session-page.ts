@@ -1,12 +1,12 @@
 import { open, type FileHandle } from 'node:fs/promises'
 import type { TurnItem } from '../../contracts/items.js'
-import type { ItemHistoryPage, ItemHistoryPageOptions } from '../../ports/session-store.js'
+import type { ItemHistoryPage, ItemHistoryPageOptions, LiveItemCheckpoint } from '../../ports/session-store.js'
 import { buildPublicItemHistoryPage } from '../../services/item-history-page.js'
 import { buildItemContentPage } from '../../services/item-history-content.js'
 import { readItemPageFromJsonl } from './file-session-jsonl.js'
 import type { JsonlFileAccessCoordinator } from './jsonl-file-access.js'
 import type { FileSessionItemIndex } from './file-session-item-index.js'
-import { liveReplayAfterSeq, overlayLiveItems, readLiveItems } from './file-session-live-items.js'
+import { liveReplayAfterSeq, mergeLiveCheckpoints, overlayLiveItems, readLiveItems } from './file-session-live-items.js'
 
 type PageSource =
   | { kind: 'cached'; items: TurnItem[] }
@@ -21,6 +21,7 @@ export async function loadIndexedLiveItemPageFromStore(input: Parameters<
   threadId: string
   evidencePath: string
   liveItemsPath: string
+  pendingLiveItems?: () => readonly LiveItemCheckpoint[]
 }): Promise<ItemHistoryPage> {
   const indexed = await input.fileAccess.withRead(input.path, () => input.itemIndex.loadPage({
     sourcePath: input.path,
@@ -48,7 +49,10 @@ export async function loadIndexedLiveItemPageFromStore(input: Parameters<
   }
   const page = indexed ?? await loadItemPageFromStore(input)
   if (input.options.before) return page
-  const live = await readLiveItems(input.liveItemsPath)
+  const live = mergeLiveCheckpoints(
+    await readLiveItems(input.liveItemsPath),
+    input.pendingLiveItems?.() ?? []
+  )
   if (input.options.itemId) {
     const match = live.find((entry) => entry.item.id === input.options.itemId && entry.item.turnId === input.options.turnId)
     return match ? buildItemContentPage(match.item, input.options) : page

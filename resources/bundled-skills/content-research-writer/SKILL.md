@@ -1,8 +1,3 @@
----
-name: content-research-writer
-description: "Research, outline, draft, cite, and revise evidence-based articles, briefs, and reports."
----
-
 # Research Writer
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

@@ -175,6 +175,7 @@
   "workflowEnvVars": "変数",
   "workflowEnvVarsHint": "この作成ループ全体で共有されます。 $env.key を持つ任意のノードからの参照。シークレット型の値は実行履歴から編集されます。",
   "workflowEnvEmpty": "まだ変数はありません。 $env.key を介してノードから参照するために 1 つ追加します。",
+  "workflowEnvType": "変数の型",
   "workflowEnvKey": "キー",
   "workflowEnvValue": "値",
   "workflowEnvAdd": "変数の追加",

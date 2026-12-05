@@ -379,4 +379,44 @@ describe('AcpEventMapper', () => {
     expect(drafts).toHaveLength(0)
     expect(debug.some((line) => line.includes('brand_new_update'))).toBe(true)
   })
+
+  test('terminal tool_call omits duplicate result diffs while tool_result retains full presentation diffs', () => {
+    const { applyAll } = makeMapper()
+    const drafts = applyAll([
+      {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-edit-1',
+        title: 'Edit file',
+        kind: 'edit',
+        status: 'in_progress'
+      },
+      {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-edit-1',
+        status: 'completed',
+        content: [
+          {
+            type: 'diff',
+            path: 'src/app.ts',
+            oldText: 'const a = 1\n',
+            newText: 'const a = 2\n'
+          }
+        ]
+      }
+    ])
+    const terminalCallUpdate = drafts.find((draft) => draft.kind === 'item_updated')
+    const finishedResult = drafts.find((draft) => draft.kind === 'tool_call_finished')
+    expect(terminalCallUpdate).toBeDefined()
+    expect(finishedResult).toBeDefined()
+
+    const callPres = (itemOf(terminalCallUpdate!) as { meta?: { toolPresentation?: Record<string, unknown> } }).meta?.toolPresentation
+    expect(callPres?.filePath).toBe('src/app.ts')
+    expect(callPres?.locations).toEqual([{ path: 'src/app.ts' }])
+    expect(callPres?.diffs).toBeUndefined()
+
+    const resultPres = (itemOf(finishedResult!) as { meta?: { toolPresentation?: Record<string, unknown> } }).meta?.toolPresentation
+    expect(resultPres?.diffs).toEqual([
+      { path: 'src/app.ts', oldText: 'const a = 1\n', newText: 'const a = 2\n' }
+    ])
+  })
 })

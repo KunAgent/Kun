@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
@@ -105,8 +105,6 @@ function productionRendererFiles(): string[] {
     .split('\n')
     .filter(Boolean)
     .filter((file) => !file.includes('.test.') && !file.includes('/testing/'))
-    // git ls-files still lists tracked files deleted from the working tree.
-    .filter((file) => existsSync(resolve(REPOSITORY_ROOT, file)))
 }
 
 function stringLiteral(node: ts.Node | undefined): string | null {
@@ -128,13 +126,20 @@ const I18N_CALL_HINT =
 
 function inspectFile(file: string): string[] {
   const absolute = resolve(REPOSITORY_ROOT, file)
-  const text = readFileSync(absolute, 'utf8')
+  let text: string
+  try {
+    text = readFileSync(absolute, 'utf8')
+  } catch (error) {
+    // git ls-files includes tracked files deleted from the working tree.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
   if (!I18N_CALL_HINT.test(text)) return []
   const source = ts.createSourceFile(
     file,
     text,
     ts.ScriptTarget.Latest,
-    true,
+    false,
     file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   )
   const findings: string[] = []

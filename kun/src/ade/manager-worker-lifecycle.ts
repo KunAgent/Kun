@@ -4,10 +4,12 @@ import { backfillDispatchTiming } from './dispatch-turn-timing.js'
 import { workerResultSummary, clipWorkerResult } from './worker-result-summary.js'
 import type {
   DispatchRecord,
+  QualityCheck,
   TurnRunOutcome,
   WorkerNotice,
   WorkerRecord
 } from '../contracts/ade.js'
+import { syncResearchArtifact } from './research-artifact-sync.js'
 import type { ManagerRuntimeDeps } from './manager-runtime.js'
 import { reconcileRaces } from './race.js'
 import type { TeamControls } from './team-controls.js'
@@ -88,7 +90,9 @@ export class ManagerWorkerLifecycle {
    * A turn without a dispatch is a user message: implicit take-over.
    */
   private async backfillDispatchTurnId(workerThreadId: string, turnId: string): Promise<void> {
-    const thread = await this.deps.threads.get(workerThreadId).catch(() => null)
+    const thread = await (
+      this.deps.threads.getMetadata?.(workerThreadId) ?? this.deps.threads.get(workerThreadId)
+    ).catch(() => null)
     const unit = thread?.executionUnit
     if (!thread || unit?.kind !== 'worker') return
     const turn = await this.deps.turns.getTurn(workerThreadId, turnId).catch(() => null)
@@ -156,7 +160,9 @@ export class ManagerWorkerLifecycle {
     outcome: TurnRunOutcome
   ): Promise<void> {
     if (outcome !== 'completed' && outcome !== 'failed' && outcome !== 'aborted') return
-    const thread = await this.deps.threads.get(workerThreadId).catch(() => null)
+    const thread = await (
+      this.deps.threads.getMetadata?.(workerThreadId) ?? this.deps.threads.get(workerThreadId)
+    ).catch(() => null)
     const unit = thread?.executionUnit
     if (!thread || unit?.kind !== 'worker') return
     const team = await this.deps.teams.get(unit.teamId)
@@ -194,6 +200,51 @@ export class ManagerWorkerLifecycle {
     const resultExcerpt = dispatch.workerReport
       ? undefined
       : await this.lastAssistantExcerpt(workerThreadId, turnId)
+    const isResearch = dispatch.taskKind === 'research' || worker.taskKind === 'research'
+    const currentDispatchId = dispatch.dispatchId
+    const researchSync = isResearch && outcome === 'completed'
+      ? await syncResearchArtifact({
+          worktreePath: workspace?.path,
+          sourceRoot: workspace?.sourceRoot ?? thread.workspace,
+          artifactPath: dispatch.artifactPath,
+          changedFiles: workspace?.changedFiles ?? [],
+          title: dispatch.title,
+          summary: dispatch.workerReport?.summary ?? resultExcerpt
+        }).catch((error) => {
+          console.warn(`[kun] research artifact sync failed for ${currentDispatchId}:`, error)
+          return undefined
+        })
+      : undefined
+    const researchChecks: QualityCheck[] = []
+    if (researchSync) {
+      if (researchSync.unexpectedSourceFiles.length > 0) {
+        researchChecks.push({
+          name: 'research-source-clean',
+          status: 'failed',
+          source: 'host',
+          detail: `Research task modified files outside .kun/research/: ${researchSync.unexpectedSourceFiles.slice(0, 8).join(', ')}`.slice(0, 2_000)
+        })
+      }
+      if (researchSync.error) {
+        researchChecks.push({
+          name: 'research-artifact-synced',
+          status: 'failed',
+          source: 'host',
+          detail: researchSync.error.slice(0, 2_000)
+        })
+      } else if (researchSync.synced) {
+        researchChecks.push({
+          name: 'research-artifact-synced',
+          status: 'passed',
+          source: 'host',
+          detail: researchSync.artifactPath
+        })
+      }
+    }
+    const existingVerdict = dispatch.verdict ?? { status: 'pending' as const, checks: [] }
+    const updatedVerdict = researchChecks.length > 0
+      ? { ...existingVerdict, checks: [...existingVerdict.checks, ...researchChecks].slice(-64) }
+      : undefined
     // A step/time budget stop is otherwise reported only as the last sentence.
     const failureReason = outcome === 'failed' && !dispatch.failureReason
       ? await this.turnFailureCause(workerThreadId, turnId)
@@ -219,6 +270,8 @@ export class ManagerWorkerLifecycle {
         ...(revision && dispatch.workerReport
           ? { workerReport: { ...dispatch.workerReport, revision } }
           : {}),
+        ...(researchSync?.artifactPath ? { artifactPath: researchSync.artifactPath } : {}),
+        ...(updatedVerdict ? { verdict: updatedVerdict } : {}),
         ...(resultExcerpt ? { resultExcerpt } : {}),
         ...(failureReason ? { failureReason: failureReason.slice(0, 4_000) } : {})
       },
@@ -274,7 +327,10 @@ export class ManagerWorkerLifecycle {
     await this.deps.deliverer.tryDeliverNext(team.teamId, worker.workerId).catch((error) => {
       console.warn(`[kun] ade next-dispatch delivery failed for ${worker.workerId}:`, error)
     })
-    if (worker.lifecycle === 'ephemeral' && outcome === 'completed') {
+    if (
+      worker.lifecycle === 'ephemeral' &&
+      (outcome === 'completed' || outcome === 'failed' || outcome === 'aborted')
+    ) {
       this.scheduleRelease(team.teamId, worker.workerId)
     }
   }
@@ -344,7 +400,11 @@ export class ManagerWorkerLifecycle {
   }
 
   private noticeForDispatch(dispatch: DispatchRecord, worker: WorkerRecord): WorkerNotice {
-    const detail = workerResultSummary(dispatch)
+    const baseDetail = workerResultSummary(dispatch)
+    const artifactNote = dispatch.taskKind === 'research' && dispatch.artifactPath && !baseDetail?.includes(dispatch.artifactPath)
+      ? `Research report: ${dispatch.artifactPath}`
+      : undefined
+    const detail = [artifactNote, baseDetail].filter(Boolean).join('\n\n').slice(0, 4_000) || undefined
     return {
       noticeId: `ntc_${dispatch.dispatchId}`,
       teamId: dispatch.teamId,

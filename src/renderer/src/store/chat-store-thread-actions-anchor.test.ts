@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NormalizedThread, ThreadEventSink } from '../agent/types'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
-import { clearThreadSnapshotCache, getThreadSnapshot } from './thread-snapshot-cache'
+import { clearThreadSnapshotCache, getThreadSnapshot, THREAD_EXPANDED_HISTORY_PARK_MAX_BYTES } from './thread-snapshot-cache'
 
 const registryMock = vi.hoisted(() => ({ getProvider: vi.fn() }))
 
@@ -188,6 +188,34 @@ describe('chat-store-thread-actions timeline user anchor', () => {
       'user-current': 8_000,
       'user-older': 101_000
     })
+
+    state.threads = [thread('thr_existing'), thread('thr_other')]
+    await actions.selectThread('thr_other')
+    // Small expanded history stays parked across switches so the user does not
+    // lose loaded earlier turns on switch-back.
+    expect(getThreadSnapshot('thr_existing')?.blocks.map((block) => block.id)).toContain('user-older')
+  })
+
+  it('drops the snapshot on switch-away when expanded history exceeds the park byte budget', async () => {
+    const hugeText = 'x'.repeat(THREAD_EXPANDED_HISTORY_PARK_MAX_BYTES + 1024)
+    const getThreadDetail = vi.fn(async () => ({
+      blocks: [
+        { kind: 'user' as const, id: 'user-huge', text: hugeText }
+      ],
+      latestSeq: 60,
+      historyCursor: 'item_older_cursor',
+      hasMoreHistory: false
+    }))
+    registryMock.getProvider.mockReturnValue({ getThreadDetail })
+    const { actions, state } = buildHarness()
+    state.busy = false
+    state.activeThreadId = 'thr_existing'
+    state.blocks = [{ kind: 'assistant', id: 'assistant-current', text: 'current answer' }]
+    state.threadHistoryCursor = 'item_current_cursor'
+    state.threadHasMoreHistory = true
+    state.threadHistoryLoading = false
+
+    await actions.loadEarlierThreadHistory()
 
     state.threads = [thread('thr_existing'), thread('thr_other')]
     await actions.selectThread('thr_other')

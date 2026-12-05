@@ -1,3 +1,4 @@
+import { harnessAccountKind } from '../contracts/harness-accounts.js'
 import {
   AGENT_ROSTER_LANES,
   AGENT_ROSTER_LANE_USAGE,
@@ -91,7 +92,9 @@ export async function evaluateRosterProfile(input: {
   const definition = engines.catalog.get(engineId)
   // Probing engines publish no static model table: an unpinned role runs on
   // the engine's last probed default, exactly as a manual worker pin would.
-  const probedDefault = !profile.model?.trim() && definition?.modelSource === 'probe'
+  const namedAccount = profile.providerId && profile.providerId !== 'default' &&
+    definition && harnessAccountKind(engineId, profile.credentialMode ?? definition.credentialModes[0])
+  const probedDefault = !namedAccount && !profile.model?.trim() && definition?.modelSource === 'probe'
     ? engines.probedModels?.(definition)?.[0]
     : undefined
   const resolved = resolveHarnessRoute({
@@ -131,6 +134,7 @@ export async function evaluateRosterProfile(input: {
     const admission = checkHarnessAdmission({
       usage: AGENT_ROSTER_LANE_USAGE[lane],
       credentialMode: resolved.route.credentialMode,
+      providerId: resolved.route.providerId,
       harness: definition,
       effective: caps,
       status,

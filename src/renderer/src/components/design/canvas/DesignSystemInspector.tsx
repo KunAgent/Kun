@@ -1,3 +1,6 @@
+import { selectTabByKey } from '../../../lib/tab-list-navigation'
+import { copyTextWithFeedback } from '../../../lib/copy-text-with-feedback'
+import { useTranslation } from 'react-i18next'
 import { useMemo, useRef, useState, type ReactElement } from 'react'
 import { parseProjectDesignMd, patchProjectDesignMd, type DesignMdStructuredPatch } from '../../../design/design-md/design-md-adapter'
 import { applyProjectDesignMdToNativeCanvas } from '../../../design/design-md/design-md-apply'
@@ -14,6 +17,7 @@ function SmallInput(props: React.InputHTMLAttributes<HTMLInputElement>): ReactEl
 }
 
 export function DesignSystemInspector({ workspaceRoot }: { workspaceRoot: string }): ReactElement | null {
+  const { t } = useTranslation('common')
   const open = useProjectDesignSystemStore((state) => state.inspectorOpen)
   const setOpen = useProjectDesignSystemStore((state) => state.setInspectorOpen)
   const document = useProjectDesignSystemStore((state) => state.document)
@@ -67,9 +71,9 @@ export function DesignSystemInspector({ workspaceRoot }: { workspaceRoot: string
   return (
     <aside className="absolute bottom-4 right-16 top-4 z-[70] flex w-[min(440px,calc(100%-32px))] flex-col overflow-hidden rounded-[28px] border border-black/10 bg-white/95 shadow-2xl backdrop-blur dark:bg-[#242528]/95" aria-label="DESIGN.md inspector">
       <header className="flex items-center justify-between px-6 py-5"><h2 className="truncate text-lg font-semibold">{document.name}</h2><button type="button" className="rounded-full px-3 py-1 hover:bg-black/5" onClick={close} aria-label="Close design system inspector">×</button></header>
-      <div className="grid grid-cols-2 border-b px-5" role="tablist" aria-label="Design system inspector sections">
-        <button type="button" role="tab" aria-selected={tab === 'theme'} className={`py-3 ${tab === 'theme' ? 'border-b-2 border-black font-semibold dark:border-white' : 'opacity-50'}`} onClick={() => setTab('theme')}>Theme</button>
-        <button type="button" role="tab" aria-selected={tab === 'raw'} className={`py-3 ${tab === 'raw' ? 'border-b-2 border-black font-semibold dark:border-white' : 'opacity-50'}`} onClick={() => setTab('raw')}>DESIGN.md</button>
+      <div className="grid grid-cols-2 border-b px-5" role="tablist" onKeyDown={selectTabByKey} aria-label="Design system inspector sections">
+        <button type="button" role="tab" aria-selected={tab === 'theme'} tabIndex={tab === 'theme' ? 0 : -1} className={`py-3 ${tab === 'theme' ? 'border-b-2 border-black font-semibold dark:border-white' : 'opacity-50'}`} onClick={() => setTab('theme')}>Theme</button>
+        <button type="button" role="tab" aria-selected={tab === 'raw'} tabIndex={tab === 'raw' ? 0 : -1} className={`py-3 ${tab === 'raw' ? 'border-b-2 border-black font-semibold dark:border-white' : 'opacity-50'}`} onClick={() => setTab('raw')}>DESIGN.md</button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-6">
         {tab === 'theme' ? (
@@ -88,7 +92,7 @@ export function DesignSystemInspector({ workspaceRoot }: { workspaceRoot: string
           </div>
         ) : (
           <div className="flex h-full min-h-[480px] flex-col gap-3">
-            <div className="flex items-center justify-between text-xs opacity-60"><span>YAML + Markdown</span><button type="button" onClick={() => void navigator.clipboard.writeText(content)}>Copy</button></div>
+            <div className="flex items-center justify-between text-xs text-ds-muted"><span>YAML + Markdown</span><button type="button" onClick={() => void copyTextWithFeedback(content, t)}>{t('canvasCodeCopy')}</button></div>
             <div className="relative min-h-[420px] flex-1 overflow-hidden rounded-xl border bg-black/[.03] focus-within:border-blue-500 dark:bg-white/[.04]">
               <pre ref={highlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre p-4 font-mono text-xs leading-5">{content.split('\n').map((line, lineIndex) => <span key={lineIndex}>{highlightDesignMdLine(line).map((token, tokenIndex) => <span key={tokenIndex} className={DESIGN_MD_HIGHLIGHT_CLASS[token.kind]}>{token.text}</span>)}{'\n'}</span>)}</pre>
               <textarea

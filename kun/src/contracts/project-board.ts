@@ -10,11 +10,29 @@ export const PROJECT_BOARD_MAX_DESCRIPTION_CHARS = 2_000
 export const ProjectBoardStatusSchema = z.enum(['pending', 'in_progress', 'completed'])
 export type ProjectBoardStatus = z.infer<typeof ProjectBoardStatusSchema>
 
+export const ProjectBoardKanbanPhaseSchema = z.enum([
+  'pending',
+  'in_progress',
+  'needs_confirmation',
+  'completed'
+])
+export type ProjectBoardKanbanPhase = z.infer<typeof ProjectBoardKanbanPhaseSchema>
+
+export const ProjectBoardGateReasonSchema = z.enum([
+  'approval',
+  'question',
+  'review',
+  'failed',
+  'unmerged'
+])
+export type ProjectBoardGateReason = z.infer<typeof ProjectBoardGateReasonSchema>
+
 export const ProjectBoardPrioritySchema = z.enum(['P0', 'P1', 'P2']).nullable()
 export type ProjectBoardPriority = z.infer<typeof ProjectBoardPrioritySchema>
 
 export const ProjectBoardCategorySchema = z.enum([
   'feature',
+  'research',
   'bug',
   'refactor',
   'tech_debt',
@@ -56,12 +74,22 @@ export const ProjectBoardTodoOverlaySchema = z.object({
 }).strict()
 export type ProjectBoardTodoOverlay = z.infer<typeof ProjectBoardTodoOverlaySchema>
 
+/** Board-local state for dispatch cards; the dispatch record itself is never rewritten. */
+export const ProjectBoardDispatchOverlaySchema = z.object({
+  archived: z.boolean(),
+  updatedAt: z.string()
+}).strict()
+export type ProjectBoardDispatchOverlay = z.infer<typeof ProjectBoardDispatchOverlaySchema>
+
 export const ProjectBoardDocumentV1Schema = z.object({
   version: z.literal(PROJECT_BOARD_DOCUMENT_VERSION),
   workspaceRoot: z.string().min(1),
   revision: z.number().int().nonnegative(),
   manualCards: z.record(z.string(), ManualProjectBoardCardSchema),
   todoOverlays: z.record(z.string(), ProjectBoardTodoOverlaySchema),
+  dispatchOverlays: z.record(z.string(), ProjectBoardDispatchOverlaySchema).optional(),
+  nextTaskSeq: z.number().int().positive().optional(),
+  dispatchSeqs: z.record(z.string(), z.number().int().positive()).optional(),
   createdAt: z.string(),
   updatedAt: z.string()
 }).strict()
@@ -69,24 +97,35 @@ export type ProjectBoardDocumentV1 = z.infer<typeof ProjectBoardDocumentV1Schema
 
 export const ProjectBoardCardSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['manual', 'thread_todo']),
+  kind: z.enum(['manual', 'thread_todo', 'agent_dispatch']),
   workspaceRoot: z.string().min(1),
   title: z.string(),
   description: z.string(),
   status: ProjectBoardStatusSchema,
+  phase: ProjectBoardKanbanPhaseSchema.optional(),
   category: z.union([ProjectBoardCategorySchema, z.literal('plan')]),
   priority: ProjectBoardPrioritySchema,
   archived: z.boolean(),
   updatedAt: z.string(),
   source: z.object({
-    label: z.enum(['Manual', 'Plan']),
+    label: z.enum(['Manual', 'Plan', 'Dispatch']),
+    seq: z.number().int().positive().optional(),
     threadId: z.string().optional(),
     todoId: z.string().optional(),
     threadTitle: z.string().optional(),
     planId: z.string().optional(),
     planRelativePath: z.string().optional(),
     sectionTitle: z.string().optional(),
-    ordinal: z.number().int().nonnegative().optional()
+    ordinal: z.number().int().nonnegative().optional(),
+    dispatchIntentId: z.string().optional(),
+    workerIds: z.array(z.string()).optional(),
+    agentName: z.string().optional(),
+    taskKind: z.enum(['research', 'implement']).optional(),
+    artifactPath: z.string().optional(),
+    parentSeq: z.number().int().positive().optional(),
+    waitingOnYou: z.boolean().optional(),
+    gateReason: ProjectBoardGateReasonSchema.optional(),
+    integrated: z.boolean().optional()
   }).strict()
 }).strict()
 export type ProjectBoardCard = z.infer<typeof ProjectBoardCardSchema>
@@ -94,6 +133,7 @@ export type ProjectBoardCard = z.infer<typeof ProjectBoardCardSchema>
 export const ProjectBoardCountsSchema = z.object({
   pending: z.number().int().nonnegative(),
   inProgress: z.number().int().nonnegative(),
+  needsConfirmation: z.number().int().nonnegative().optional(),
   completed: z.number().int().nonnegative(),
   archived: z.number().int().nonnegative(),
   total: z.number().int().nonnegative()
@@ -230,6 +270,13 @@ export const PatchProjectBoardTodoOverlayRequestSchema = BoardMutationBaseSchema
   value.archived
 ].some((field) => field !== undefined), { message: 'todo overlay patch must change at least one field' })
 export type PatchProjectBoardTodoOverlayRequest = z.infer<typeof PatchProjectBoardTodoOverlayRequestSchema>
+
+export const PatchProjectBoardDispatchOverlayRequestSchema = BoardMutationBaseSchema.extend({
+  archived: z.boolean()
+}).strict()
+export type PatchProjectBoardDispatchOverlayRequest = z.infer<
+  typeof PatchProjectBoardDispatchOverlayRequestSchema
+>
 
 export const ProjectBoardMutationResponseSchema = ProjectBoardSnapshotResponseSchema
 

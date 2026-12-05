@@ -4,7 +4,10 @@ import {
   type DispatchState
 } from '../contracts/ade.js'
 import { adeDispatchesFile } from './ade-paths.js'
-import { readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
+import { pruneBoundedAdeRecords, readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
+
+const MAX_PERSISTED_DISPATCHES = 1_024
+const TERMINAL_DISPATCH_STATES: ReadonlySet<DispatchState> = new Set(['completed', 'failed', 'cancelled'])
 
 /** — terminal states have no outgoing transitions. */
 export const ALLOWED_DISPATCH_TRANSITIONS: Record<DispatchState, readonly DispatchState[]> = {
@@ -162,6 +165,12 @@ export class FileDispatchStore {
   }
 
   private async writeFile(teamId: string, dispatches: DispatchRecord[]): Promise<void> {
-    await writeAdeJson(adeDispatchesFile(this.dataDir, teamId), { version: 1, dispatches })
+    const bounded = pruneBoundedAdeRecords(
+      dispatches,
+      MAX_PERSISTED_DISPATCHES,
+      (dispatch) => TERMINAL_DISPATCH_STATES.has(dispatch.state),
+      (dispatch) => dispatch.updatedAt ?? dispatch.createdAt
+    )
+    await writeAdeJson(adeDispatchesFile(this.dataDir, teamId), { version: 1, dispatches: bounded })
   }
 }

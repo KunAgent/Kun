@@ -398,7 +398,7 @@ async update(this: ThreadService, threadId: string, patch: {
         // Restoring an archived thread must not lie about a concurrently
         // active turn. The per-thread mutation queue serializes this with
         // TurnService transitions, so the current turns are authoritative.
-        merged.status = threadStatusFromTurns(current.turns)
+        merged.status = threadStatusFromTurns(current.turns, current)
       }
       if (costBudgetUsd === null) {
         delete (merged as { costBudgetUsd?: number }).costBudgetUsd

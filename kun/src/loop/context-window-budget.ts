@@ -8,6 +8,7 @@ import { ordinaryOutputReserveTokens } from './model-request-composer.js'
 export const CONTEXT_WINDOW_USAGE_THRESHOLDS = [0.25, 0.5, 0.75] as const
 const OUTPUT_RESERVE_CAP_RATIO = 0.85
 const CHARS_PER_TOKEN = 4
+export const MAX_WINDOW_BUDGET_STATES = 256
 
 export type WindowBudgetState = {
   threadId: string
@@ -71,7 +72,7 @@ export class ContextWindowBudget {
   }
 
   private key(threadId: string, windowId: string): string {
-    return `${threadId}${windowId}`
+    return `${threadId}\u0000${windowId}`
   }
 
   capacityFor(model: string): number {
@@ -111,7 +112,14 @@ export class ContextWindowBudget {
       lastActualInputTokens: null,
       updatedAt: this.nowIso()
     }
-    this.states.set(this.key(input.threadId, input.windowId), state)
+    const stateKey = this.key(input.threadId, input.windowId)
+    this.states.delete(stateKey)
+    this.states.set(stateKey, state)
+    while (this.states.size > MAX_WINDOW_BUDGET_STATES) {
+      const oldest = this.states.keys().next().value
+      if (oldest === undefined) break
+      this.states.delete(oldest)
+    }
     return state
   }
 
@@ -121,7 +129,13 @@ export class ContextWindowBudget {
    * per-window dedup marks stay authoritative.
    */
   stateFor(threadId: string, windowId: string): WindowBudgetState | undefined {
-    return this.states.get(this.key(threadId, windowId))
+    const stateKey = this.key(threadId, windowId)
+    const state = this.states.get(stateKey)
+    if (state) {
+      this.states.delete(stateKey)
+      this.states.set(stateKey, state)
+    }
+    return state
   }
 
   /**

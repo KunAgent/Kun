@@ -14,13 +14,11 @@ import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import { FloatingComposer } from '../chat/FloatingComposer'
 import { ChatFindBar } from '../chat/ChatFindBar'
 import { ConversationFileDropZone } from '../chat/ConversationFileDropZone'
-import { LazyMessageTimeline } from '../chat/LazyMessageTimeline'
 import { MessageEditAssistProvider } from '../chat/UserMessageEditField'
 import { EMPTY_SKILL_COMMANDS } from '../chat/floating-composer-policy'
 import { ThreadHydrationLoading } from '../chat/ThreadHydrationLoading'
 import { TaskSessionBar } from '../chat/TaskSessionBar'
 import { PlanBuildSessionCard, useIsPlanBuildSession } from '../plan/PlanBuildSessionCard'
-import { useTaskReportSlot } from '../chat/TaskReportCards'
 import {
   GraphChildSessionBar,
   SubagentReturnBar,
@@ -29,7 +27,6 @@ import {
 import { WorkbenchTopActions } from '../chat/WorkbenchTopBar'
 import { IkunCameoLayer, KunCelebrationLayer } from '../chat/AnimatedWorkLogo'
 import { ActiveUiPluginStagePresentation } from '../chat/UiPluginStagePresentation'
-import { DevPreviewLaunchCard } from '../DevPreviewLaunchCard'
 import { AgentBrowserFloatingPreview } from '../AgentBrowserFloatingPreview'
 import { SessionHeader } from '../SessionHeader'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
@@ -55,12 +52,16 @@ import { useComposerDockHandoff } from './use-composer-dock-handoff'
 import { prefetchSharedDefaultModelSelection } from '../../agent/kun-runtime-shared-default'
 import { useTerminalDockStore } from '../terminal/terminal-dock-store'
 import { TerminalChatCollapsedStrip } from '../terminal/TerminalDrawer'
+import { setComposerDraft, useComposerDraftStarted } from '../../store/composer-draft-store'
+import { useWorkbenchHasLiveText } from './workbench-live-text'
+import { ChatComposerSurface, ChatTimelineSurface } from './workbench-chat-live-surface'
 
 const TerminalDrawer = lazy(() =>
   import('../terminal/TerminalDrawer').then((module) => ({ default: module.TerminalDrawer }))
 )
 
 type FloatingComposerProps = ComponentProps<typeof FloatingComposer>
+type LiveComposerProps = Omit<FloatingComposerProps, 'input' | 'setInput'>
 
 export type WorkbenchChatStageProps = {
   stageInsetClass: string
@@ -69,15 +70,12 @@ export type WorkbenchChatStageProps = {
   focusModeEnabled: boolean
   uiModeCameosEnabled: boolean
   blocks: ChatBlock[]
-  liveReasoning: string
-  liveAssistant: string
   activeThreadId: string | null
   runtimeConnection: RuntimeConnectionStatus
   runtimeError?: string | null
   planActionsBusy: boolean
   graphEnabled: boolean
-  devPreviewVisible: boolean
-  devPreviewUrl: string | null
+  devPreviewEnabled: boolean
   devPreviewOpened: boolean
   returnParentTitle: string
   showReturnBar: boolean
@@ -85,7 +83,7 @@ export type WorkbenchChatStageProps = {
   /** Agent that ran an external subagent session (variant `external`). */
   returnBarAgentName?: string
   graphChildContext?: GraphChildSessionContext
-  composerProps: FloatingComposerProps
+  composerProps: LiveComposerProps
   conversationDropWorkspaceRoot: string
   terminalOpen: boolean
   terminalWorkspaceRoot: string
@@ -143,15 +141,12 @@ export function WorkbenchChatStage({
   focusModeEnabled,
   uiModeCameosEnabled,
   blocks,
-  liveReasoning,
-  liveAssistant,
   activeThreadId,
   runtimeConnection,
   runtimeError,
   planActionsBusy,
   graphEnabled,
-  devPreviewVisible,
-  devPreviewUrl,
+  devPreviewEnabled,
   devPreviewOpened,
   returnParentTitle,
   showReturnBar,
@@ -202,10 +197,7 @@ export function WorkbenchChatStage({
   const updateTrajectoryUi = useTrajectoryUiStore((state) => state.update)
   const trajectoryUi = trajectoryUiState(trajectoryByThread, activeThreadId)
   const trajectoryOpen = trajectoryUi.view === 'trajectory' && Boolean(activeThreadId)
-  const devPreviewTrailing = useMemo(() => devPreviewVisible && devPreviewUrl
-    ? <DevPreviewLaunchCard url={devPreviewUrl} opened={devPreviewOpened} onOpen={onOpenDevPreview} />
-    : null, [devPreviewVisible, devPreviewUrl, devPreviewOpened, onOpenDevPreview])
-  const trailingTimelineCard = useTaskReportSlot(activeThreadId, devPreviewTrailing)
+  const hasLiveText = useWorkbenchHasLiveText()
   const trajectoryData = useTrajectoryData({
     threadId: activeThreadId,
     visible: trajectoryOpen,
@@ -233,7 +225,7 @@ export function WorkbenchChatStage({
     (composerProps.hasActiveThread || Boolean(effectiveConversationDropWorkspaceRoot))
   // A handed-off plan build shows its build card, never the new-task page.
   const planBuildSession = useIsPlanBuildSession()
-  const hasConversationContent = Boolean(blocks.length || liveAssistant || liveReasoning || planBuildSession)
+  const hasConversationContent = Boolean(blocks.length || hasLiveText || planBuildSession)
   const emptyTaskLayout = shouldUseEmptyTaskLayout({
     activeThreadId,
     threadLoadingId,
@@ -244,11 +236,11 @@ export function WorkbenchChatStage({
   useComposerDockHandoff(composerDockRef, emptyTaskLayout)
   // Warm the new-thread model defaults while a first message is being typed,
   // so Enter does not wait on that runtime read before creating the task.
-  const homeDraftStarted = emptyTaskLayout && !activeThreadId && composerProps.input.trim().length > 0
-  const homeDraftLength = homeDraftStarted ? composerProps.input.length : 0
+  const draftStarted = useComposerDraftStarted()
+  const homeDraftStarted = emptyTaskLayout && !activeThreadId && draftStarted
   useEffect(() => {
-    if (homeDraftLength > 0 && runtimeConnection === 'ready') prefetchSharedDefaultModelSelection()
-  }, [homeDraftLength, runtimeConnection])
+    if (homeDraftStarted && runtimeConnection === 'ready') prefetchSharedDefaultModelSelection()
+  }, [homeDraftStarted, runtimeConnection])
   const conversationFileDropOptions = {
     canPickAttachment:
       canComposeForConversationDrop &&
@@ -283,7 +275,7 @@ export function WorkbenchChatStage({
 
   return (
     <section
-      className="ds-chat-stage ds-drag relative isolate flex min-h-0 min-w-0 flex-1 flex-col"
+      className="ds-chat-stage relative isolate flex min-h-0 min-w-0 flex-1 flex-col"
       data-terminal-open={terminalOpen ? 'true' : 'false'}
       data-empty-task-layout={emptyTaskLayout ? 'true' : 'false'}
     >
@@ -396,11 +388,12 @@ export function WorkbenchChatStage({
               skillCommands={composerProps.skillCommands ?? EMPTY_SKILL_COMMANDS}
               disabledSkillIds={composerProps.disabledSkillIds}
             >
-              <LazyMessageTimeline
+              <ChatTimelineSurface
                 fallback={activeThreadId ? <ThreadHydrationLoading /> : <WorkbenchPaneFallback />}
                 blocks={blocks}
-                liveReasoning={liveReasoning}
-                live={liveAssistant}
+                devPreviewEnabled={devPreviewEnabled}
+                devPreviewOpened={devPreviewOpened}
+                onOpenDevPreview={onOpenDevPreview}
                 activeThreadId={activeThreadId}
                 runtimeConnection={runtimeConnection}
                 runtimeError={runtimeError}
@@ -418,8 +411,7 @@ export function WorkbenchChatStage({
                 reviewChangesDisabled={reviewChangesDisabled}
                 onPreviewGeneratedDocument={onPreviewGeneratedDocument}
                 onOpenGeneratedDocuments={onOpenGeneratedDocuments}
-                onComponentPrototypePrompt={composerProps.setInput}
-                devPreviewCard={trailingTimelineCard}
+                onComponentPrototypePrompt={setComposerDraft}
                 extensionMessageActions={extensionMessageActions}
                 extensionContextMenus={extensionContextMenus}
                 extensionAttachmentContextMenus={extensionAttachmentContextMenus}
@@ -463,8 +455,8 @@ export function WorkbenchChatStage({
                     onCommand={onExtensionCommand}
                   />
                 ) : null}
-                <FloatingComposer
-                  {...composerProps}
+                <ChatComposerSurface
+                  composerProps={composerProps}
                   emptyTaskLayout={emptyTaskLayout}
                 />
                 {emptyTaskLayout && onOpenThread ? (

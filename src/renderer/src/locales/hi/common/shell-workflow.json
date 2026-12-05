@@ -1,4 +1,5 @@
 {
+  "workbenchRetryLoad": "फिर कोशिश करें",
   "appName": "कुं",
   "runtimeStatusRestarting": "कुन स्वचालित रूप से पुनः प्रारंभ हो रहा है...",
   "runtimeStatusRestartingAttempt": "Kun is restarting automatically (attempt {{attempt}}/{{max}})…",

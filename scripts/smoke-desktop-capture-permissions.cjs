@@ -16,22 +16,22 @@ buildSync({ entryPoints: [join(__dirname, '../src/main/remote-desktop/capture-pe
   bundle: true, platform: 'node', format: 'cjs', outfile: join(temporary, 'policy.cjs') })
 const { permitsDesktopCapture } = require(join(temporary, 'policy.cjs'))
 
-async function scenario(mode, camera = false, microphone = false) {
+async function scenario(mode, camera = false, microphone = false, displayAudio = false) {
   const window = new BrowserWindow({ show: false, width: 320, height: 200,
-    webPreferences: { partition: `capture-permission-${mode}-${camera}-${microphone}`, sandbox: true, contextIsolation: true,
+    webPreferences: { partition: `capture-permission-${mode}-${camera}-${microphone}-${displayAudio}`, sandbox: true, contextIsolation: true,
       nodeIntegration: false, backgroundThrottling: false } })
   const requests = [], checks = []
   let selectedOwnFrame = false
   const session = window.webContents.session
   session.setPermissionRequestHandler((contents, permission, callback, details) => {
     requests.push({ permission, mediaTypes: details.mediaTypes })
-    callback(contents === window.webContents && (mode === 'old'
-      ? permission === 'display-capture' : permitsDesktopCapture(permission, details, 'request', mode === 'game')))
+    callback(contents === window.webContents && (mode === 'media-only'
+      ? permission === 'media' : permitsDesktopCapture(permission, details, 'request', mode === 'game')))
   })
   session.setPermissionCheckHandler((contents, permission, _origin, details) => {
     checks.push({ permission, mediaType: details.mediaType })
-    return contents === window.webContents && (mode === 'old'
-      ? permission === 'display-capture' : permitsDesktopCapture(permission, details, 'check', mode === 'game'))
+    return contents === window.webContents && (mode === 'media-only'
+      ? permission === 'media' : permitsDesktopCapture(permission, details, 'check', mode === 'game'))
   })
   session.setDisplayMediaRequestHandler((request, callback) => {
     if (request.frame !== window.webContents.mainFrame || request.audioRequested || !request.videoRequested) return callback({})
@@ -42,27 +42,32 @@ async function scenario(mode, camera = false, microphone = false) {
     await window.loadFile(join(temporary, 'capture.html'))
     const result = await window.webContents.executeJavaScript(`(async () => {
       try {
-        const stream = await navigator.mediaDevices.${camera || microphone ? 'getUserMedia' : 'getDisplayMedia'}({video:${!microphone},audio:${microphone}});
+        const stream = await navigator.mediaDevices.${camera || microphone ? 'getUserMedia' : 'getDisplayMedia'}({video:${!microphone},audio:${microphone || displayAudio}});
         const track=stream.getTracks()[0]; const live=track.readyState==='live';
         for(const t of stream.getTracks())t.stop();
         return {live,ended:track.readyState==='ended'};
       } catch(error) {return {error:error.name};}
     })()`)
-    return { mode, camera, microphone, requests, checks, selectedOwnFrame, ...result }
+    return { mode, camera, microphone, displayAudio, requests, checks, selectedOwnFrame, ...result }
   } finally { window.destroy() }
 }
 
 const timeout = setTimeout(() => { console.error('Capture permission smoke timed out'); app.exit(1) }, 20000)
 app.whenReady().then(async () => {
   try {
-    const old = await scenario('old')
-    assert.equal(old.error, 'NotAllowedError')
-    assert.equal(old.selectedOwnFrame, false)
-    assert.ok(old.requests.some(request => request.permission === 'media' && request.mediaTypes?.length === 0))
+    const mediaOnly = await scenario('media-only')
+    assert.equal(mediaOnly.error, 'NotAllowedError')
+    assert.equal(mediaOnly.selectedOwnFrame, false)
+    assert.ok(mediaOnly.requests.some(request => request.permission === 'display-capture'))
     const fixed = await scenario('fixed')
     assert.equal(fixed.live, true, JSON.stringify(fixed))
     assert.equal(fixed.ended, true)
     assert.equal(fixed.selectedOwnFrame, true)
+    assert.ok(fixed.requests.some(request => request.permission === 'display-capture'))
+    const displayAudioDenied = await scenario('fixed', false, false, true)
+    assert.equal(displayAudioDenied.error, 'NotAllowedError')
+    assert.equal(displayAudioDenied.selectedOwnFrame, false)
+    assert.ok(displayAudioDenied.requests.some(request => request.permission === 'display-capture' && request.mediaTypes?.includes('audio')))
     const camera = await scenario('fixed', true)
     assert.equal(camera.error, 'NotAllowedError')
     assert.equal(camera.selectedOwnFrame, false)
@@ -70,7 +75,7 @@ app.whenReady().then(async () => {
     assert.equal(microphone.error, 'NotAllowedError')
     assert.equal(microphone.selectedOwnFrame, false)
     assert.ok(microphone.requests.some(request => request.mediaTypes?.includes('audio')))
-    const evidence = { electron: process.versions.electron, old, fixed, camera, microphone }
+    const evidence = { electron: process.versions.electron, mediaOnly, fixed, displayAudioDenied, camera, microphone }
     if (process.env.KUN_CAPTURE_PERMISSION_EVIDENCE) writeFileSync(process.env.KUN_CAPTURE_PERMISSION_EVIDENCE, JSON.stringify(evidence, null, 2))
     console.log(JSON.stringify(evidence))
     clearTimeout(timeout); rmSync(temporary, { recursive: true, force: true }); app.exit(0)

@@ -55,6 +55,7 @@ import { useWorkspaceFilePreviewTextActions } from './useWorkspaceFilePreviewTex
 import { WorkspaceFilePreviewChrome, type PreviewViewMode } from './WorkspaceFilePreviewChrome'
 import { WorkspaceFilePreviewBody } from './WorkspaceFilePreviewBody'
 import { WorkspaceFilePreviewDialogs } from './WorkspaceFilePreviewDialogs'
+import { HtmlFileSyncDialog } from './HtmlFileSyncDialog'
 import type { PreviewMenuItem } from './WorkspaceFilePreviewMenus'
 import {
   WorkspaceFilePreviewStatusBar,
@@ -107,6 +108,7 @@ export function WorkspaceFilePreviewPanel({
   const [markdownRendered, setMarkdownRendered] = useState(true)
   const [svgRendered, setSvgRendered] = useState(true)
   const [htmlRendered, setHtmlRendered] = useState(false)
+  const [htmlSyncKey, setHtmlSyncKey] = useState<string>()
   const [tableRendered, setTableRendered] = useState(true)
   const [textDraft, setTextDraft] = useState('')
   const [textSaveError, setTextSaveError] = useState<string | null>(null)
@@ -447,7 +449,13 @@ export function WorkspaceFilePreviewPanel({
     { kind: 'item', label: t('filePreviewOpenSystem', { defaultValue: 'Open with system app' }), disabled: !target, onSelect: openInSystem },
     { kind: 'item', label: t('filePreviewRevealInFolder', { defaultValue: 'Show in file manager' }), disabled: !target, onSelect: revealInFileManager }
   ]
+  const htmlSync = window.kunGui?.mobileLink?.htmlSync
+  const syncSelection = isHtmlFile && root && target && result?.ok &&
+    resolvedPreviewPathMatchesTarget(result.path, target, workspaceRoot) ? { root, path: result.path } : undefined
+  const syncKey = syncSelection ? JSON.stringify([syncSelection.root, syncSelection.path]) : undefined
+  useEffect(() => setHtmlSyncKey(undefined), [syncKey])
   const moreItems: PreviewMenuItem[] = [
+    ...(htmlSync && syncKey ? [{ kind: 'item' as const, label: t('htmlSyncTitle'), disabled: textDirty, onSelect: () => setHtmlSyncKey(syncKey) }] : []),
     { kind: 'item', label: t('filePreviewCopyPath'), disabled: !resolvedPath, onSelect: () => copyText(resolvedPath) },
     { kind: 'item', label: t('fileTreeCopyRelativePath'), disabled: !resolvedPath, onSelect: () => copyText(relativeWorkspacePath(resolvedPath, root)) },
     {
@@ -607,6 +615,8 @@ export function WorkspaceFilePreviewPanel({
           />
         ) : null}
       </aside>
+      {htmlSync && syncSelection && htmlSyncKey === syncKey ? <HtmlFileSyncDialog key={syncKey} api={htmlSync}
+        selection={syncSelection} onClose={() => setHtmlSyncKey(undefined)} /> : null}
       <WorkspaceFilePreviewDialogs
         t={t}
         tabMenu={tabMenu}

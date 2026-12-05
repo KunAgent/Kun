@@ -34,3 +34,20 @@ export function redactSecretText(value: string): string {
         : `${key}=${REDACTED_SECRET}`
     ), value)
 }
+
+/**
+ * Scrub known raw secret values (e.g. provider tokens, MCP headers/env values)
+ * longest-first so shorter substrings cannot leave fragments of longer secrets,
+ * then apply pattern-based redaction for unknown credentials.
+ */
+export function redactKnownSecrets(value: string, knownSecrets: Iterable<string> = []): string {
+  if (!value) return value
+  const literals = [...new Set(
+    Array.from(knownSecrets, (entry) => entry.trim()).filter((entry) => entry.length >= 8)
+  )].sort((a, b) => b.length - a.length)
+  let current = value
+  for (const secret of literals) {
+    if (current.includes(secret)) current = current.replaceAll(secret, REDACTED_SECRET)
+  }
+  return redactSecretText(current)
+}

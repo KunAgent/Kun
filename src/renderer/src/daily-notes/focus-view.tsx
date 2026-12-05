@@ -2,6 +2,15 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardE
 import { ChevronRight, Plus } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
 import type { DailyNoteLinkSummary, DailyNotesApi } from '@shared/daily-notes'
+import { MAX_DAILY_NOTE_TASK_ATTACHMENTS } from '@shared/daily-notes-attachments'
+import { readDailyNoteAttachmentId } from '../../../../kun/src/contracts/daily-notes-attachments'
+import {
+  appendTaskAttachments,
+  findEnclosingTaskAtCursor,
+  insertAttachmentsAtCursor,
+  removeTaskAttachment
+} from './attachment-editor'
+import { NoteAttachments, useNoteAttachmentInput, type NoteAttachmentSession } from './attachments'
 import type { DailyNotesCopy } from './copy'
 import { insertDailyTask, NoteEditor } from './editor'
 import { TaskLinkControls } from './link-pill'
@@ -26,6 +35,7 @@ type Props = {
   canStartSession: boolean
   disabled: boolean
   api: DailyNotesApi
+  attachmentSession?: NoteAttachmentSession
   onEditTask: TaskEdit
   onOpenTask: (task: NoteTask) => void
   onBack: () => void
@@ -34,7 +44,7 @@ type Props = {
   onOpenLink: (url: string) => void
 }
 
-function ownDescription(markdown: string, task: NoteTask, children: readonly NoteTask[]): string {
+export function ownDescription(markdown: string, task: NoteTask, children: readonly NoteTask[]): string {
   const lines = extractDailyNoteTaskSubtree(markdown, task).split('\n')
   const parts: string[] = []
   let from = 0
@@ -43,12 +53,17 @@ function ownDescription(markdown: string, task: NoteTask, children: readonly Not
     parts.push(...lines.slice(from, offset))
     from = offset + 1 + (child.subRange ? extractDailyNoteTaskSubtree(markdown, child).split('\n').length : 0)
   }
-  return parts.concat(lines.slice(from)).map(line => line.replace(/^<!--kun:note-->/, '')).join('\n').trim()
+  return parts
+    .concat(lines.slice(from))
+    .filter(line => readDailyNoteAttachmentId(line) === null)
+    .map(line => line.replace(/^<!--kun:note-->/, ''))
+    .join('\n')
+    .trim()
 }
 
 export function FocusTaskView({
   day, dayTitle, backLabel, markdown, task, tasks, copy, summaries, canSend, canStartSession, disabled, api,
-  onEditTask, onOpenTask, onBack, onSendTask, onStartSession, onOpenLink
+  attachmentSession, onEditTask, onOpenTask, onBack, onSendTask, onStartSession, onOpenLink
 }: Props) {
   const [editing, setEditing] = useState(false)
   const subEditor = useRef<EditorView | null>(null)
@@ -60,6 +75,28 @@ export function FocusTaskView({
   const children = useMemo(() => tasks.filter(item => item.parentLine === task.line), [tasks, task.line])
   const tasksByLine = useMemo(() => new Map(tasks.map(item => [item.line, item])), [tasks])
   const description = useMemo(() => ownDescription(markdown, task, children), [markdown, task, children])
+  const attachmentIds = useMemo(() => [...new Set(task.attachmentIds ?? [])], [task.attachmentIds])
+  const detailAttachmentInput = useNoteAttachmentInput(
+    attachmentSession,
+    disabled,
+    ids => {
+      onEditTask(task, (fresh, text) => appendTaskAttachments(fresh, text, ids))
+      return true
+    },
+    count => attachmentIds.length + count <= MAX_DAILY_NOTE_TASK_ATTACHMENTS
+  )
+  const editorAttachmentInput = useNoteAttachmentInput(
+    attachmentSession,
+    disabled,
+    ids => (subEditor.current ? insertAttachmentsAtCursor(subEditor.current, ids) : false),
+    count => {
+      const view = subEditor.current
+      if (!view) return true
+      const enclosing = findEnclosingTaskAtCursor(view.state.doc, view.state.selection.main.head)
+      const existing = enclosing ? new Set(enclosing.attachmentIds ?? []).size : attachmentIds.length
+      return existing + count <= MAX_DAILY_NOTE_TASK_ATTACHMENTS
+    }
+  )
   const ancestors: NoteTask[] = []
   for (let ancestor = task.parentLine; ancestor !== null;) {
     const parent = tasksByLine.get(ancestor)
@@ -104,7 +141,8 @@ export function FocusTaskView({
   }
 
   return (
-    <main className="note-task-detail" inert={disabled} aria-busy={disabled} onKeyDown={handleKey}>
+    <main className="note-task-detail" inert={disabled} aria-busy={disabled} onKeyDown={handleKey}
+      {...(!editing ? detailAttachmentInput.events : {})}>
       <div className="note-detail-bar">
         <NoteBackButton label={backLabel} disabled={disabled} onBack={returnToOverview} />
         <span>{dayTitle} · {copy.taskDetails}</span>
@@ -165,19 +203,35 @@ export function FocusTaskView({
           {editing ? (
             <>
               <NoteEditor key={`${day}:${task.line}`} day={day} value={subtree} copy={copy} summaries={summaries}
-                canSend={canSend} canStartSession={canStartSession} canZoom autoFocus={false} api={api} viewRef={subEditor}
+                canSend={canSend} canStartSession={canStartSession} canZoom autoFocus={false} api={api}
+                attachmentSession={attachmentSession} attachmentInput={editorAttachmentInput} viewRef={subEditor}
                 placeholderText={copy.subnotesPlaceholder} ariaLabel={copy.taskDescription} onEdit={editSubtree}
                 onSendLine={(line, draftOnly) => { const child = childAt(line); if (child) onSendTask(child, draftOnly) }}
                 onStartSessionLine={line => { const child = childAt(line); if (child) onStartSession(child) }}
                 onZoomLine={line => { const child = childAt(line); if (child) openNested(child) }}
                 onZoomOut={goUp} onOpenLink={onOpenLink} />
-              <button type="button" className="note-task-add" disabled={disabled}
-                onClick={() => { if (subEditor.current) insertDailyTask(subEditor.current) }}>
-                <Plus size={16} aria-hidden />{copy.addTask}
-              </button>
+              <div className="note-original-actions">
+                <button type="button" className="note-task-add" disabled={disabled}
+                  onClick={() => { if (subEditor.current) insertDailyTask(subEditor.current) }}>
+                  <Plus size={16} aria-hidden />{copy.addTask}
+                </button>
+                {editorAttachmentInput.importing && attachmentSession && (
+                  <span className="note-attachment-feedback" role="status">{attachmentSession.copy.working}</span>
+                )}
+                {editorAttachmentInput.error && (
+                  <span className="note-attachment-feedback is-error" role="alert">{editorAttachmentInput.error}</span>
+                )}
+              </div>
             </>
           ) : <p className={'note-detail-description' + (description ? '' : ' is-empty')}>{description || copy.noDescription}</p>}
         </section>
+        {!editing && attachmentSession && (
+          <section className="note-detail-section" aria-label={attachmentSession.copy.heading}>
+            <h2>{attachmentSession.copy.heading}</h2>
+            <NoteAttachments session={attachmentSession} ids={attachmentIds} input={detailAttachmentInput}
+              disabled={disabled} remove={id => onEditTask(task, (fresh, text) => removeTaskAttachment(fresh, text, id))} />
+          </section>
+        )}
         {!editing && children.length > 0 && (
           <section className="note-detail-section" aria-label={copy.taskSubtasks}>
             <h2>{copy.taskSubtasks}</h2>

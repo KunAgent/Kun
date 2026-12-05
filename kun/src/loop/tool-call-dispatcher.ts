@@ -115,6 +115,9 @@ export class ToolCallDispatcher {
         }
       })
       if (!parallelCandidates) {
+        if (input.context.abortSignal.aborted) {
+          throw input.context.abortSignal.reason ?? new Error('Tool execution aborted')
+        }
         const context = contextForSourceCalls(input.context, [call])
         const result = await executeWithFastContextSlot(this.toolExecution, {
           threadId: dispatch.threadId,
@@ -122,6 +125,9 @@ export class ToolCallDispatcher {
           call,
           context
         })
+        if (input.context.abortSignal.aborted) {
+          throw input.context.abortSignal.reason ?? new Error('Tool execution aborted')
+        }
         executedAny = true
         await this.toolExecution.persistResult(dispatch.threadId, dispatch.turnId, call, result)
         input.stormBreaker?.recordResult(call, result)
@@ -162,6 +168,9 @@ export class ToolCallDispatcher {
       )
       executedAny = true
       for (let batchIndex = 0; batchIndex < batch.length; batchIndex += 1) {
+        if (input.context.abortSignal.aborted) {
+          throw input.context.abortSignal.reason ?? new Error('Tool execution aborted')
+        }
         const result = settled[batchIndex]
         const batchCall = batch[batchIndex]
         if (!result || !batchCall) continue
@@ -172,6 +181,9 @@ export class ToolCallDispatcher {
       }
 
       if (suppressedAfterBatch) {
+        if (input.context.abortSignal.aborted) {
+          throw input.context.abortSignal.reason ?? new Error('Tool execution aborted')
+        }
         suppressedAny = true
         await this.toolExecution.persistSuppressed({
           threadId: dispatch.threadId,

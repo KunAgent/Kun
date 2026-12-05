@@ -1,4 +1,5 @@
-import { BrowserWindow, clipboard, dialog } from 'electron'
+import { BrowserWindow, dialog } from 'electron'
+import { writeClipboardRichText } from '../electron-clipboard'
 import { createRequire } from 'node:module'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -428,7 +429,7 @@ export async function copyWriteDocumentAsRichText(
       content: payload.content
     })
 
-    clipboard.write({
+    await writeClipboardRichText({
       html,
       text: payload.content
     })

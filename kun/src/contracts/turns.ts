@@ -651,6 +651,8 @@ export type QueuedTurnSummary = z.infer<typeof QueuedTurnSummarySchema>
 
 export const QueuedTurnsResponseSchema = z.object({
   queuedTurns: z.array(QueuedTurnSummarySchema),
+  queueBlocked: z.boolean().optional(),
+  queuePauseReason: z.enum(['user_stop', 'restart_recovery']).optional(),
   pendingAdmissions: z.array(QueuedTurnSummarySchema.omit({ position: true })).optional(),
   settledTurns: z.array(z.object({
     turnId: z.string(), clientRequestId: z.string().optional(), status: TurnStatus,

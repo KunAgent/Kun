@@ -1,0 +1,181 @@
+/* The standalone list shares these tokens between its toolbar and scroll pane.
+   The native window owns the traffic lights, corners, shadow and outer bounds. */
+.daily-notes :is(.is-list-layout, .is-compact-list) {
+  --list-chrome: light-dark(#f5f7fa, #141414);
+  --paper: light-dark(#fbfcfe, #181818);
+  --list-surface: light-dark(#fff, #202020);
+  --list-subtle: light-dark(#eef2f7, #202020);
+  --ink: light-dark(#222, #fff);
+  --muted: light-dark(#5f6878, #c7c7c7);
+  --list-node: light-dark(#7d8797, #858585);
+  --line: light-dark(rgb(15 23 42 / 12%), rgb(255 255 255 / 10%));
+  --list-hair: light-dark(rgb(15 23 42 / 8%), rgb(255 255 255 / 10%));
+  --hover: light-dark(rgb(15 23 42 / 5.5%), rgb(255 255 255 / 10%));
+  --accent: light-dark(#0088ff, #339cff);
+  --task-accent: light-dark(#0069c4, #339cff);
+  --task-primary: var(--task-accent);
+  --task-muted: var(--muted);
+  --list-on-action: light-dark(#fff, #101010);
+  --accent-soft: light-dark(rgb(0 136 255 / 10%), rgb(51 156 255 / 18%));
+  --list-gutter: 20px;
+  color-scheme: inherit;
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Noto Sans SC', sans-serif;
+  color: var(--ink);
+}
+
+.daily-notes .is-list-layout {
+  --ct-paper: var(--list-surface);
+  --ct-ink: var(--ink);
+  --ct-muted: var(--muted);
+  --ct-accent: var(--task-accent);
+  --ct-accent-soft: var(--accent-soft);
+  --ct-soft: var(--list-subtle);
+  --ct-success: light-dark(#16683c, #40c977);
+  --ct-success-soft: light-dark(rgb(17 185 129 / 12%), rgb(64 201 119 / 18%));
+  background: var(--list-chrome);
+  border-color: var(--list-hair);
+}
+.is-list-layout .ct-chrome { padding-inline-end: 12px; }
+.is-list-layout .ct-caption {
+  position: absolute;
+  inset-inline-start: 50%; transform: translateX(-50%);
+  font-size: 12px; font-weight: 600; color: var(--ct-muted); pointer-events: none;
+}
+/* Size against the full toolbar, not the chrome's content box after the macOS traffic-light inset. */
+.is-list-layout .ct-actions { max-width: calc(50cqi - 32px); }
+.is-list-layout .ct-icon { width: 30px; height: 30px; border-radius: 8px; }
+.is-list-layout .ct-sync-wrap { margin-inline-start: 4px; }
+.is-list-layout .ct-sync { height: 28px; min-width: 0; max-width: 100%; padding-inline: 8px; border-radius: 999px; font-size: 12px; }
+.is-list-layout .ct-date-row { min-height: 44px; padding: 8px var(--list-gutter) 0; gap: 8px; }
+.is-list-layout .note-date-picker.is-compact .note-title-button {
+  gap: 6px; padding: 0; min-height: 36px; font-size: 24px; line-height: 1.25; letter-spacing: -.03em;
+}
+.is-list-layout .note-title-button .ct-date-week { flex: none; font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--ct-muted); }
+.is-list-layout .note-title-button svg { width: 14px; height: 14px; }
+.is-list-layout .ct-day-nav { flex: none; display: flex; align-items: center; gap: 2px; }
+.is-list-layout .ct-today { height: 28px; padding-inline: 10px; border-radius: 8px; font-size: 12px; }
+.is-list-layout .ct-footer {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px;
+  padding: 8px var(--list-gutter) 12px; border: 0;
+}
+.is-list-layout .ct-modes {
+  justify-self: start; min-width: 0; max-width: 100%; gap: 2px;
+  border: 1px solid var(--list-hair); border-radius: 10px;
+}
+.is-list-layout .ct-modes button {
+  width: auto; min-width: 0; height: 26px; padding-inline: 8px; display: inline-flex;
+  align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 500;
+}
+.is-list-layout .ct-mode-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-list-layout .ct-modes button[aria-pressed='true'] { font-weight: 600; box-shadow: 0 1px 3px rgb(15 23 42 / 10%); }
+.is-list-layout .ct-modes button[aria-pressed='true'] svg { color: var(--ct-accent); }
+.is-list-layout .ct-modes button:hover:not(:disabled, [aria-pressed='true']) { background: var(--hover); }
+.is-list-layout .ct-expand { gap: 6px; min-height: 30px; padding-inline: 8px; font-size: 12px; color: var(--ct-muted); }
+.is-list-layout .ct-expand-short, .is-compact-list .note-source-short { display: none; }
+.is-list-layout .ct-local { grid-column: 1 / -1; white-space: normal; overflow-wrap: anywhere; }
+/* An idle/successful local save needs no extra toolbar row. Failures remain visible and independent of cloud status. */
+.is-list-layout .ct-local:is([data-local-save='idle'], [data-local-save='saved']) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+
+.daily-notes .note-overview.is-compact-list { padding: 16px var(--list-gutter) 24px; background: var(--paper); }
+.is-compact-list .note-list-head { min-height: 34px; border: 0; padding: 0; flex-wrap: wrap; }
+.is-compact-list .note-list-head h1 { margin: 0 auto 0 0; font-size: 16px; line-height: 24px; font-weight: 700; }
+.is-compact-list .note-open-original { gap: 6px; min-height: 30px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+.is-compact-list .note-task-add {
+  flex: none; min-height: 34px; margin: 0; padding: 0 12px; border-radius: 999px;
+  background: var(--task-primary); color: var(--list-on-action); font-weight: 600;
+}
+.is-compact-list .note-task-add:not(:disabled):hover { background: var(--task-primary); filter: brightness(.92); }
+.is-compact-list .note-hero-actions { margin-top: 12px; min-height: 30px; }
+.is-compact-list .note-inline-progress { gap: 8px; }
+.is-compact-list .note-track { width: 56px; }
+.is-compact-list .note-plan-kun { min-height: 30px; padding: 0 6px; font-size: 12px; font-weight: 600; background: transparent; }
+.is-compact-list .note-plan-kun:not(:disabled):hover { background: var(--hover); filter: none; }
+.note-compact-empty, .note-current-rows {
+  padding: 12px; border: 1px solid var(--list-hair); border-radius: 12px; background: var(--list-surface);
+}
+.note-compact-empty { display: flex; align-items: center; min-height: 78px; gap: 12px; margin-top: 12px; }
+.note-compact-empty-icon {
+  flex: none; display: grid; place-items: center; width: 44px; height: 44px;
+  border-radius: 10px; color: var(--task-accent); background: var(--accent-soft);
+}
+.note-compact-empty strong { font-size: 14px; font-weight: 600; }
+.note-compact-empty p { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.is-compact-list .note-rollover-banner {
+  gap: 8px; min-height: 40px; margin-top: 12px; padding: 4px 8px 4px 10px; border-radius: 8px;
+  background: light-dark(rgb(245 158 11 / 10%), rgb(245 158 11 / 12%)); box-shadow: none; font-size: 12px;
+}
+.is-compact-list .note-rollover-banner span { white-space: normal; overflow-wrap: anywhere; }
+.is-compact-list .note-rollover-banner button {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding-inline: 6px;
+  font-size: 12px; font-weight: 600; color: var(--task-accent); background: transparent;
+}
+.is-compact-list .note-rollover-banner button:not(:disabled):hover { background: var(--hover); }
+
+.note-compact-composer { margin-top: 12px; }
+.note-compact-field {
+  display: flex; align-items: center; gap: 8px; padding: 0 10px; min-height: 44px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--list-surface); color: var(--task-accent);
+}
+.note-compact-field:focus-within { border-color: var(--task-accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.is-compact-list .note-compact-field input {
+  flex: 1; min-width: 0; height: 40px; margin: 0; padding: 0; border: 0; outline: none;
+  font-size: 14px; color: var(--ink); background: transparent;
+}
+.note-compact-field input::placeholder { color: var(--muted); }
+.note-compact-composer kbd {
+  display: inline-flex; align-items: center; justify-content: center; padding: 1px 4px; border: 1px solid var(--list-hair);
+  border-radius: 4px; background: var(--list-subtle); color: var(--muted); font: 11px/1.2 ui-monospace, monospace;
+}
+.note-compact-field kbd { width: 24px; height: 22px; }
+.note-compact-key-hint { display: flex; align-items: center; min-height: 22px; gap: 6px; margin: 6px 0 0 2px; font-size: 11px; color: var(--muted); }
+
+.note-current-rows { margin-top: 8px; padding: 0 8px; }
+.is-compact-list .note-task-row { grid-template-columns: 30px minmax(0, 1fr); border: 0; }
+.is-compact-list .note-current-rows .note-task-row { min-height: 44px; }
+.note-current-rows .note-task-row + .note-task-row { box-shadow: 0 -1px var(--list-hair); }
+.is-compact-list .note-task-open {
+  display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 4px 0 6px;
+}
+.is-compact-list .note-task-title {
+  flex: 1; font-weight: 400;
+}
+.is-compact-list .note-task-chevron { width: 14px; height: 14px; opacity: 1; transform: none; }
+.is-compact-list .note-task-check-target .note-checkbox {
+  width: 17px; height: 17px; border-color: var(--list-node); border-radius: 5px; background: var(--list-surface); opacity: 1;
+}
+.is-compact-list .note-task-check-target .note-checkbox:checked { background: var(--task-primary); }
+.is-compact-list .note-checkbox:checked::after { left: 4.5px; top: 1px; border-color: var(--list-on-action); }
+.is-compact-list .note-day-stream { margin-top: 20px; padding-top: 12px; gap: 8px; border-color: var(--list-hair); }
+.note-compact-sync {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-block: 8px; padding: 4px 8px; border-radius: 8px;
+  background: var(--list-subtle); color: var(--muted); font-size: 12px;
+}
+.note-compact-sync button { flex: none; }
+.note-compact-empty-line { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.note-stream-title { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
+.is-compact-list .note-stream-day { position: relative; gap: 0; padding-inline-start: 18px; }
+.is-compact-list .note-stream-day::before {
+  position: absolute; z-index: 1; inset-inline-start: 2px; top: 11px; width: 7px; height: 7px;
+  border-radius: 50%; border: 1.5px solid var(--list-node); background: var(--paper); content: '';
+}
+.is-compact-list .note-stream-day:has(+ .note-stream-day)::after {
+  position: absolute; inset-inline-start: 5px; top: 14px; height: calc(100% + 8px); width: 1px;
+  background: var(--line); content: '';
+}
+.is-compact-list .note-stream-date-btn { min-height: 28px; padding: 0 4px; margin-inline-start: -4px; font-size: 12px; }
+.is-compact-list .note-stream-date-btn strong { font-weight: 600; }
+.is-compact-list .note-stream-tag { border-radius: 999px; padding-inline: 6px; background: var(--list-subtle); }
+
+@container daily-note (max-width: 350px) {
+  .daily-notes :is(.is-list-layout, .is-compact-list) { --list-gutter: 16px; }
+  .is-list-layout .ct-caption, .is-list-layout .ct-expand .ct-text-label, .is-compact-list .note-source-label { display: none; }
+  .is-list-layout .ct-expand-short, .is-compact-list .note-source-short { display: inline; }
+  .is-list-layout .ct-actions { max-width: 100%; }
+  .is-list-layout .ct-mode-label { display: none; }
+  .is-list-layout .ct-modes button { width: 32px; min-height: 32px; justify-content: center; padding: 0; }
+  .is-list-layout .ct-expand, .is-compact-list .note-open-original { padding-inline: 6px; }
+  .is-compact-list .note-list-head { gap: 6px; }
+}

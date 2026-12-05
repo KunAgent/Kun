@@ -1,20 +1,16 @@
 import type { ReactElement } from 'react'
 import { ArrowUpFromLine, CircleAlert, GripVertical, Loader2, Pencil, RotateCw, Trash2 } from 'lucide-react'
 import type { QueuedComposerMessage } from './FloatingComposerQueuedMessages'
-import {
-  QueuedMessageAttachments,
-  QueuedMessageDeliveryStatus,
-  QueuedMessageSnapshotBadges
-} from './FloatingComposerQueuedMessageBadges'
+import { QueuedMessageSummary } from './QueuedMessageSummary'
 import { QueueRowMoreMenu, type QueueRowMenuItem } from './FloatingComposerQueueParts'
 import {
-  isQueuedSlashCommand,
   queuedComposerMessageDisplayText,
   queuedMessageStatus,
   queuedMessageSummary,
   type QueuedMessageRowState
 } from './composer-queue-row-state'
 import type { QueuedMessageReorder } from './composer-queue-reorder'
+import { copyTextWithFeedback } from '../../lib/copy-text-with-feedback'
 import css from './FloatingComposerQueuedMessages.module.css'
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
@@ -40,6 +36,7 @@ export function QueuedMessageRow({
   busy,
   hasGuide,
   hasRestore,
+  exiting = false,
   onAction,
   t
 }: {
@@ -56,6 +53,8 @@ export function QueuedMessageRow({
   busy: { id: string; kind: QueueRowActionKind } | null
   hasGuide: boolean
   hasRestore: boolean
+  /** When exiting inside a <ListExitRow as="li">, render a <div> to keep <ul> > <li> valid. */
+  exiting?: boolean
   onAction: (id: string, kind: QueueRowActionKind) => void
   t: Translate
 }): ReactElement {
@@ -77,23 +76,12 @@ export function QueuedMessageRow({
     {
       key: 'copy' as const,
       label: t('queuedMessageCopy'),
-      onSelect: () => void navigator.clipboard?.writeText(text).catch(() => undefined)
+      onSelect: () => void copyTextWithFeedback(text, t)
     }
   ]
 
-  return (
-    <li
-      className={css.row}
-      data-queued-message-id={message.id}
-      data-delivery-state={message.deliveryState ?? 'pending'}
-      data-first={first || undefined}
-      data-plain={!reorderEnabled && count === 1 && !state.failed ? 'true' : undefined}
-      data-queue-dragging={dragState?.sourceId === message.id || undefined}
-      data-drop-position={dragState?.targetId === message.id ? dragState.position : undefined}
-      onDragOver={(event) => reorder.onRowDragOver(event, message.id)}
-      onDragLeave={(event) => reorder.onRowDragLeave(event, message.id)}
-      onDrop={(event) => reorder.onRowDrop(event, message.id)}
-    >
+  const rowBody = (
+    <>
       {reorderEnabled ? (
         <button
           type="button"
@@ -121,18 +109,8 @@ export function QueuedMessageRow({
         </span>
       ) : null}
 
-      <span
-        className={`${css.text} ${isQueuedSlashCommand(text) ? css.mono : ''}`.trim()}
-        title={text}
-      >
-        {text}
-      </span>
-
-      <span className={css.meta}>
-        <QueuedMessageSnapshotBadges message={message} />
-        <QueuedMessageAttachments message={message} />
-        <QueuedMessageDeliveryStatus status={queuedMessageStatus(message, pausedCaptionShown, t)} />
-      </span>
+      <QueuedMessageSummary index={index} text={text} message={message}
+        status={queuedMessageStatus(message, pausedCaptionShown, t)} />
 
       <span className={css.actions}>
         {hasGuide ? (
@@ -184,10 +162,41 @@ export function QueuedMessageRow({
         </button>
         <QueueRowMoreMenu
           label={t('queuedMessageMoreActions')}
-          disabled={interlocked}
+          disabled={interlocked || exiting}
           items={menuItems}
         />
       </span>
+    </>
+  )
+
+  if (exiting) {
+    return (
+      <div
+        className={css.row}
+        data-queued-message-id={message.id}
+        data-delivery-state={message.deliveryState ?? 'pending'}
+        data-first={first || undefined}
+        data-plain={!reorderEnabled && count === 1 && !state.failed ? 'true' : undefined}
+      >
+        {rowBody}
+      </div>
+    )
+  }
+
+  return (
+    <li
+      className={css.row}
+      data-queued-message-id={message.id}
+      data-delivery-state={message.deliveryState ?? 'pending'}
+      data-first={first || undefined}
+      data-plain={!reorderEnabled && count === 1 && !state.failed ? 'true' : undefined}
+      data-queue-dragging={dragState?.sourceId === message.id || undefined}
+      data-drop-position={dragState?.targetId === message.id ? dragState.position : undefined}
+      onDragOver={(event) => reorder.onRowDragOver(event, message.id)}
+      onDragLeave={(event) => reorder.onRowDragLeave(event, message.id)}
+      onDrop={(event) => reorder.onRowDrop(event, message.id)}
+    >
+      {rowBody}
     </li>
   )
 }

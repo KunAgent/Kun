@@ -9,7 +9,7 @@ import {
 } from '../contracts/activity.js'
 import { HarnessIdSchema, type HarnessId } from '../contracts/harness.js'
 import { adeRootDir } from '../ade/ade-paths.js'
-import { readAdeJson, writeAdeJson } from '../ade/ade-file.js'
+import { pruneBoundedAdeRecords, readAdeJson, writeAdeJson } from '../ade/ade-file.js'
 import { withManagerDataMutex } from '../manager/data-mutex.js'
 import { cleanupHookConfig } from '../harness/hook-config-writer.js'
 
@@ -263,7 +263,27 @@ export class TerminalAgentRegistry {
   ): Promise<void> {
     return withManagerDataMutex('ade-terminal-agents', async () => {
       const file = await this.read()
-      await writeAdeJson(filePath(this.deps.dataDir), operation(file))
+      const updated = operation(file)
+      const prunedUnits = pruneBoundedAdeRecords(
+        updated.units,
+        256,
+        (unit) =>
+          unit.mainState === 'closed' ||
+          unit.mainState === 'done' ||
+          unit.mainState === 'failed' ||
+          unit.mainState === 'idle',
+        (unit) => unit.updatedAt
+      )
+      if (prunedUnits.length !== updated.units.length) {
+        const keptIds = new Set(prunedUnits.map((unit) => unit.unitId))
+        for (const unitId of this.lastProgressAt.keys()) {
+          if (!keptIds.has(unitId)) this.lastProgressAt.delete(unitId)
+        }
+      }
+      await writeAdeJson(filePath(this.deps.dataDir), {
+        ...updated,
+        units: prunedUnits
+      })
     })
   }
 }

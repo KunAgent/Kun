@@ -379,7 +379,7 @@ export function shouldUpgradeProviderReasoning(
 
 export function agentSdkProviderIdsForOptions(options: KunServeRuntimeOptions): Set<string> {
   const out = new Set<string>()
-  for (const [providerId, provider] of Object.entries(options.providers ?? {})) {
+  for (const [providerId, provider] of Object.entries(options.harnessAccounts ?? options.providers ?? {})) {
     const trimmedId = providerId.trim()
     if (trimmedId && (provider.kind ?? 'http') === 'agent-sdk') out.add(trimmedId)
   }
@@ -397,7 +397,7 @@ export function antigravityProviderIdsForOptions(options: KunServeRuntimeOptions
 
 export function cursorSdkProviderIdsForOptions(options: KunServeRuntimeOptions): Set<string> {
   const out = new Set<string>()
-  for (const [providerId, provider] of Object.entries(options.providers ?? {})) {
+  for (const [providerId, provider] of Object.entries(options.harnessAccounts ?? options.providers ?? {})) {
     const trimmedId = providerId.trim()
     if (trimmedId && (provider.kind ?? 'http') === 'cursor-sdk') out.add(trimmedId)
   }
@@ -417,7 +417,7 @@ export function providerKindsForOptions(
   defaultKind: NonNullable<ServeProviderConfig['kind']>
 } {
   const byId: Record<string, ServeProviderConfig['kind'] | undefined> = {}
-  for (const [providerId, provider] of Object.entries(options.providers ?? {})) {
+  for (const [providerId, provider] of Object.entries({ ...options.providers, ...options.harnessAccounts })) {
     byId[providerId] = provider.kind ?? 'http'
   }
   const defaultKind: NonNullable<ServeProviderConfig['kind']> = defaults.defaultIsAgentSdk
@@ -498,7 +498,7 @@ export function modelConnectionSeedsForOptions(
 ): ModelConnectionSeed[] {
   const activeConnectionId = activeModelConnectionProviderId(options)
   const activeProvider = options.providers?.[activeConnectionId]
-  const activeKind = activeProvider?.kind ?? 'http'
+  const activeKind = activeProvider?.kind ?? (!activeProvider ? approvalReviewNativeProviderKind(process.env.KUN_RUNTIME_PROVIDER_KIND) : undefined) ?? 'http'
   const activeModels = uniqueModelCatalog([
     ...(activeProvider?.models ?? []),
     activeProvider?.selectedModel,

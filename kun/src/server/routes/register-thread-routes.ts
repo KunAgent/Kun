@@ -30,6 +30,11 @@ import { deleteThreadsByWorkspace } from './threads-bulk-delete.js'
 import { contentSearchThreads } from './thread-content-search.js'
 import { summarizeThread } from './threads-summarize.js'
 import {
+  answerThreadTopicBrief,
+  getThreadTopicBrief,
+  patchThreadTopicBrief
+} from './topic-brief.js'
+import {
   compactTurn,
   pruneThread,
   previewThreadPrune,
@@ -210,7 +215,21 @@ export function registerThreadRoutes(
   })
   router.add('DELETE', '/v1/threads/:id', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
-    return deleteThread(runtime.threadService, ctx.params.id)
+    const response = await deleteThread(runtime.threadService, ctx.params.id)
+    await runtime.topicBriefService?.delete(ctx.params.id).catch(() => undefined)
+    return response
+  })
+  router.add('GET', '/v1/threads/:id/topic-brief', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    return getThreadTopicBrief(runtime, ctx.params.id)
+  })
+  router.add('PATCH', '/v1/threads/:id/topic-brief', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    return patchThreadTopicBrief(runtime, ctx.params.id, request)
+  })
+  router.add('POST', '/v1/threads/:id/topic-brief', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    return answerThreadTopicBrief(runtime, ctx.params.id, request)
   })
   router.add('POST', '/v1/threads/:id/fork', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()

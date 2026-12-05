@@ -80,7 +80,7 @@
 }
 
 .kun-account-panel:hover .kun-account-close,
-.kun-account-close:focus-visible {
+.kun-account-close:focus {
   opacity: 1;
 }
 
@@ -334,7 +334,7 @@
   animation: kun-account-drain 2.4s linear both;
 }
 
-.kun-account-panel:hover .kun-account-drain i {
+.kun-account-panel:is(:hover, :focus-within) .kun-account-drain i {
   animation-play-state: paused;
 }
 
@@ -466,6 +466,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .kun-account-panel,
+  .kun-account-drain i,
   .kun-account-art,
   .kun-account-live,
   .kun-account-steps li[data-step='current'] .kun-account-step-dot {

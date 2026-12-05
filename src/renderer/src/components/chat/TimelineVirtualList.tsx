@@ -8,6 +8,16 @@ export const TIMELINE_VIRTUAL_THRESHOLD = 40
 const OVERSCAN = 5
 const VirtualParentContext = createContext(false)
 
+/** Run once on the next frame; returns the teardown cancel. */
+function scheduleAnimationFrame(callback: () => void): () => void {
+  if (typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function') {
+    const id = requestAnimationFrame(callback)
+    return () => cancelAnimationFrame(id)
+  }
+  const id = setTimeout(callback, 16)
+  return () => clearTimeout(id)
+}
+
 type Props<T> = {
   items: readonly T[]
   viewportRef: RefObject<HTMLDivElement | null>
@@ -77,8 +87,19 @@ export function TimelineVirtualList<T>({
         + viewport.scrollTop - viewport.clientTop
       setScrollMargin((previous) => Math.abs(previous - margin) < 0.5 ? previous : margin)
     }
+    let cancelScheduled: (() => void) | null = null
+    // Scroll fires many times per frame. Measuring on every event reads two
+    // rectangles right after rows were transformed, so the browser is forced
+    // to lay out again; coalescing keeps one read per frame instead.
+    const scheduleOffset = (): void => {
+      if (cancelScheduled) return
+      cancelScheduled = scheduleAnimationFrame(() => {
+        cancelScheduled = null
+        measureOffset()
+      })
+    }
     measureOffset()
-    viewport.addEventListener('scroll', measureOffset, { passive: true })
+    viewport.addEventListener('scroll', scheduleOffset, { passive: true })
     window.addEventListener('resize', measureOffset)
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureOffset)
     // Earlier turns, media, and sibling virtual lists can move this list even
@@ -88,8 +109,9 @@ export function TimelineVirtualList<T>({
     }
     observer?.observe(viewport)
     return () => {
+      cancelScheduled?.()
       observer?.disconnect()
-      viewport.removeEventListener('scroll', measureOffset)
+      viewport.removeEventListener('scroll', scheduleOffset)
       window.removeEventListener('resize', measureOffset)
     }
   }, [enabled, viewport])

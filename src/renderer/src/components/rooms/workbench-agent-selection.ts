@@ -3,8 +3,9 @@ import { harnessProfileReady, readyHarnessProfiles } from '@shared/harness-enabl
 import type { WorkbenchExecution } from '@shared/rooms-api'
 import type { AdeHarnessRow, AdeHarnessProviderModelGroup } from '@shared/ade-harnesses'
 import type { KunHarnessDefaultsEntryV1 } from '@shared/app-settings-types-kun-runtime'
-import { credentialGroupFromKey, credentialGroupKey } from '../../lib/ade-composer-harness'
+import { credentialGroupFromKey, harnessModelGroupKey } from '../../lib/ade-composer-harness'
 import { selectHarnessProvider } from '../../lib/harness-provider-selection'
+import { namedClaudeAccountId, type HarnessAccount } from '../../../../../kun/src/contracts/harness-accounts'
 
 export type WorkbenchModel = NonNullable<WorkbenchExecution['model']>
 export const workbenchHarnessId = (model?: WorkbenchModel): string => model?.harnessId || 'kun'
@@ -15,6 +16,7 @@ export function selectWorkbenchAgent(input: {
   row: AdeHarnessRow
   defaults?: KunHarnessDefaultsEntryV1
   nativeModels: string[]
+  claudeAccounts?: readonly HarnessAccount[]
   nativeDefault?: string
   providerGroups: AdeHarnessProviderModelGroup[]
   previous?: WorkbenchModel
@@ -25,6 +27,13 @@ export function selectWorkbenchAgent(input: {
   const profile = profiles.find((entry) => entry.credentialMode === defaults?.credentialMode && entry.providerId === defaults?.providerId) ?? profiles[0]
   const credentialMode = profile?.credentialMode ?? (defaults?.credentialMode && row.definition.credentialModes.includes(defaults.credentialMode)
     ? defaults.credentialMode : row.definition.credentialModes[0])
+  const named = namedClaudeAccountId(harnessId, credentialMode, profile?.providerId)
+  if (named) {
+    const models = input.claudeAccounts?.find((account) => account.id === named && account.enabled !== false &&
+      (account.credentialStatus === 'ready' || account.credentialStatus === 'not-required'))?.models ?? []
+    return { harnessId, credentialMode, providerId: named,
+      model: defaults?.model && models.includes(defaults.model) ? defaults.model : models[0] ?? '' }
+  }
   if (credentialMode === 'native-login') return {
     harnessId, credentialMode, ...(profile?.providerId ? { providerId: profile.providerId } : {}), model: defaults?.model || input.nativeDefault || input.nativeModels[0] || ''
   }
@@ -38,8 +47,7 @@ export function selectWorkbenchAgent(input: {
 export function workbenchModelGroup(model?: WorkbenchModel): string {
   if (!model || !workbenchExternalAgent(model)) return model?.providerId ?? ''
   const mode = model.credentialMode ?? 'native-login'
-  return mode === 'native-login' && !model.providerId ? credentialGroupKey(mode)
-    : `${credentialGroupKey(mode)}:${model.providerId ?? ''}`
+  return harnessModelGroupKey(mode, model.providerId) ?? ''
 }
 
 /** Decode the same credential-qualified model groups used in Code. */

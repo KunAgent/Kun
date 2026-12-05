@@ -2,6 +2,10 @@
 // cannot require shared Rollup chunks, so index.ts must not share a runtime
 // import of src/shared/daily-notes.ts with src/preload/daily-notes.ts.
 export const DAILY_NOTES_WORKBENCH_IPC = {
+  attachmentAdd: 'daily-notes:attachment-add',
+  attachmentRead: 'daily-notes:attachment-read',
+  attachmentReadFull: 'daily-notes:attachment-read-full',
+  attachmentSaveAs: 'daily-notes:attachment-save-as',
   organizationRead: 'daily-notes:org-read',
   organizationMutate: 'daily-notes:org-mutate',
   organizationAdoptTask: 'daily-notes:org-adopt-task',

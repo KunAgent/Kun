@@ -3,6 +3,7 @@
 'use strict'
 
 const { assertPackagedPresetMode } = require('./smoke-packaged-manager-preset.cjs')
+const { assertPackagedNativeRuntime } = require('./smoke-packaged-native-runtime.cjs')
 const {
   assertPackagedPreloadBridge
 } = require('./smoke-packaged-preload.cjs')
@@ -83,6 +84,7 @@ async function main() {
   if (!candidateRuntimeExecutable) {
     throw new Error(`Candidate package is not executable on ${process.platform}/${process.arch}`)
   }
+  assertPackagedNativeRuntime(candidateRuntimeExecutable, resourcesDir)
   const desktop = resolveDesktopLaunchSelection({
     resourcesDir,
     runtimeExecutable: candidateRuntimeExecutable,

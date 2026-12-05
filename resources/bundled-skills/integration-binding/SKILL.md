@@ -1,8 +1,3 @@
----
-name: integration-binding
-description: "Connect a task to MCP tools, workflows, resources, files, or visual outputs through explicit validated interfaces."
----
-
 # Integration Binding
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

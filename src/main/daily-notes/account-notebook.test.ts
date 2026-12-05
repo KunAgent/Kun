@@ -84,4 +84,63 @@ describe('account-scoped markdown', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it('projects, diffs, renders, and tracks cloud upload receipts for task attachments', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'account-note-att-'))
+    const owner = randomUUID()
+    const book = new AccountNotebook(dir, owner)
+    const day = '2026-12-01'
+    const att1 = randomUUID()
+    const att2 = randomUUID()
+    try {
+      const initial = [
+        '- [ ] hub ui优化',
+        '  1. 双击标签可以立正',
+        '  2. 会话首页提示做工单，师师提供图',
+        `  <!--kun:attachment=${att1}-->`,
+        '  3. 待补充',
+        '- [ ] 纯文本待办',
+        ''
+      ].join('\n')
+      const saved = await book.save(day, initial, (await book.read(day)).revision)
+      expect(saved.status).toBe('saved')
+      if (saved.status !== 'saved' || saved.markdown === undefined) throw new Error('expected saved')
+      const savedMd = saved.markdown
+      // Local inline position of the attachment between lines 2 and 3 is preserved.
+      expect(savedMd).toContain(`2. 会话首页提示做工单，师师提供图\n  <!--kun:attachment=${att1}-->\n  3. 待补充`)
+
+      const state = await book.store.transaction((s) => ({ rows: localTodoItems(s), queue: s.queue }))
+      const withAtt = Object.values(state.rows).find((t) => t.title === 'hub ui优化')!
+      const plain = Object.values(state.rows).find((t) => t.title === '纯文本待办')!
+      expect(withAtt.attachments).toEqual([att1])
+      expect(plain.attachments).toBeUndefined()
+
+      // Remote attachment addition renders cleanly into markdown.
+      const projected = projectMarkdown({ [day]: savedMd }, state.rows)
+      const remoteRendered = renderMarkdown(projected, {
+        ...state.rows,
+        [withAtt.taskId]: { ...withAtt, attachments: [att1, att2] }
+      })[day]
+      expect(remoteRendered).toContain(`  <!--kun:attachment=${att1}-->`)
+      expect(remoteRendered).toContain(`  <!--kun:attachment=${att2}-->`)
+
+      // Removing the last attachment stages patch.attachments = [].
+      const clearedMd = savedMd.replace(`  <!--kun:attachment=${att1}-->\n`, '')
+      const cleared = await book.save(day, clearedMd, saved.revision)
+      expect(cleared.status).toBe('saved')
+      const afterClear = await book.store.transaction((s) => s.queue.at(-1))
+      const clearedChange = afterClear?.changes[0]
+      expect(clearedChange?.kind === 'update' ? clearedChange.patch.attachments : undefined).toEqual([])
+
+      // Upload receipt cache in AccountNoteStore.
+      const sha = 'a'.repeat(64)
+      expect(await book.store.isAttachmentUploaded(att1, sha)).toBe(false)
+      await book.store.markAttachmentUploaded(att1, sha)
+      expect(await book.store.isAttachmentUploaded(att1, sha)).toBe(true)
+      expect(await book.store.isAttachmentUploaded(att1, 'b'.repeat(64))).toBe(false)
+    } finally {
+      await book.store.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

@@ -157,7 +157,6 @@ describe('legacy Design workbench navigation', () => {
         runtimeBanner: null,
         leftSidebarCollapsed: false,
         onToggleLeftSidebar: noop,
-        input: '',
         setInput: noop,
         rightPanel: null
       },

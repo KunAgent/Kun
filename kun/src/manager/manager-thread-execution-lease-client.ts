@@ -22,6 +22,8 @@ type ActiveRenewal = {
   retryTimer?: ReturnType<typeof setTimeout>
   deadlineTimer?: ReturnType<typeof setTimeout>
   renewing: boolean
+  renewAbort?: AbortController
+  pendingGraceRenew?: boolean
   transientFailures: number
   deadlineGraceUsed: boolean
 }
@@ -96,7 +98,12 @@ export class ManagerThreadExecutionLeaseClient implements ThreadExecutionLeasePo
           this.setAuthority(current.lease.threadId, 'grace')
         }
         if (state === 'holder' && this.authorityState(current.lease.threadId) === 'grace') {
-          void this.renew(current.lease.threadId)
+          if (current.renewing) {
+            current.pendingGraceRenew = true
+            current.renewAbort?.abort()
+          } else {
+            void this.renew(current.lease.threadId)
+          }
         }
       }
     }
@@ -283,6 +290,7 @@ export class ManagerThreadExecutionLeaseClient implements ThreadExecutionLeasePo
       clearInterval(renewal.timer)
       if (renewal.retryTimer) clearTimeout(renewal.retryTimer)
       if (renewal.deadlineTimer) clearTimeout(renewal.deadlineTimer)
+      renewal.renewAbort?.abort()
     }
     this.renewals.clear()
   }
@@ -312,12 +320,16 @@ export class ManagerThreadExecutionLeaseClient implements ThreadExecutionLeasePo
       current.retryTimer = undefined
     }
     current.renewing = true
+    const attemptAbort = new AbortController()
+    current.renewAbort = attemptAbort
     try {
       const response = await requestManagerResponse(
         this.manager,
         `/v1/leases/threads/${encodeURIComponent(threadId)}/renew`,
         {
           method: 'POST',
+          retrySafe: true,
+          signal: attemptAbort.signal,
           body: {
             turnId: current.lease.turnId,
             ownerFlavor: this.flavor,
@@ -336,10 +348,19 @@ export class ManagerThreadExecutionLeaseClient implements ThreadExecutionLeasePo
       )
       this.recordRenewal(current, parsed.lease)
     } catch (error) {
-      this.recordTransientFailure(current, error)
+      if (!attemptAbort.signal.aborted) {
+        this.recordTransientFailure(current, error)
+      }
     } finally {
       const latest = this.renewals.get(threadId)
-      if (latest && sameLeaseGeneration(latest.lease, current.lease)) latest.renewing = false
+      if (latest && sameLeaseGeneration(latest.lease, current.lease)) {
+        if (latest.renewAbort === attemptAbort) latest.renewAbort = undefined
+        latest.renewing = false
+        if (latest.pendingGraceRenew) {
+          latest.pendingGraceRenew = false
+          void this.renew(threadId)
+        }
+      }
     }
   }
 
@@ -416,7 +437,14 @@ export class ManagerThreadExecutionLeaseClient implements ThreadExecutionLeasePo
         expiresAt: new Date(Date.now() + HOST_RESUME_RENEWAL_GRACE_MS).toISOString()
       }
       this.armDeadline(current)
-      void this.renew(threadId)
+      if (current.renewing) {
+        // An earlier pre-wake/stalled renewal is still in flight; abort it and
+        // immediately fire a fresh grace attempt once it unwinds.
+        current.pendingGraceRenew = true
+        current.renewAbort?.abort()
+      } else {
+        void this.renew(threadId)
+      }
       return
     }
     console.warn(
@@ -450,6 +478,7 @@ export class ManagerThreadExecutionLeaseClient implements ThreadExecutionLeasePo
     clearInterval(current.timer)
     if (current.retryTimer) clearTimeout(current.retryTimer)
     if (current.deadlineTimer) clearTimeout(current.deadlineTimer)
+    current.renewAbort?.abort()
     this.renewals.delete(threadId)
   }
 }

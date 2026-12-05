@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { act, create as createRenderer } from 'react-test-renderer'
-import { Bot, UserRound } from 'lucide-react'
+import { Bot, UserRound, Zap } from 'lucide-react'
 import {
   FloatingComposerActionMenu,
   calculateActionMenuPlacement,
@@ -301,6 +301,52 @@ describe('FloatingComposerActionMenu icons', () => {
     item = renderer!.root.findByProps({ 'data-composer-persona-menu-item': true })
     expect(item.findAllByType(UserRound)).toHaveLength(1)
 
+    await act(async () => renderer!.unmount())
+  })
+
+  it('renders Autopilot in the mode section, closes the menu on click, and honors disabled state', async () => {
+    installMenuGlobals()
+    const handleAutopilotToolbarClick = vi.fn()
+    const setComposerMenuOpen = vi.fn()
+    let renderer: ReturnType<typeof createRenderer>
+
+    await act(async () => {
+      renderer = createRenderer(createElement(FloatingComposerActionMenu, {
+        context: menuContext({
+          showAutopilotMenuOption: true,
+          autopilotEnabled: true,
+          autopilotDisabled: false,
+          autopilotLabel: 'Autopilot',
+          autopilotTooltip: 'Autopilot is ON',
+          handleAutopilotToolbarClick,
+          setComposerMenuOpen
+        })
+      }))
+    })
+    const item = renderer!.root.findByProps({ 'data-composer-autopilot-menu-item': true })
+    expect(item.findAllByType(Zap)).toHaveLength(1)
+    expect(item.findByProps({ role: 'switch' }).props['aria-checked']).toBe(true)
+    expect(item.props.title).toBe('Autopilot is ON')
+    await act(async () => item.props.onClick())
+    expect(setComposerMenuOpen).toHaveBeenCalledWith(false)
+    expect(handleAutopilotToolbarClick).toHaveBeenCalledOnce()
+
+    await act(async () => {
+      renderer!.update(createElement(FloatingComposerActionMenu, {
+        context: menuContext({
+          showAutopilotMenuOption: true,
+          autopilotEnabled: false,
+          autopilotDisabled: true,
+          autopilotLabel: 'Autopilot',
+          autopilotTooltip: 'Unsupported Chief agent',
+          handleAutopilotToolbarClick,
+          setComposerMenuOpen
+        })
+      }))
+    })
+    const disabledItem = renderer!.root.findByProps({ 'data-composer-autopilot-menu-item': true })
+    expect(disabledItem.props.disabled).toBe(true)
+    expect(disabledItem.findByProps({ role: 'switch' }).props['aria-checked']).toBe(false)
     await act(async () => renderer!.unmount())
   })
 })

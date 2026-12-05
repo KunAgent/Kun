@@ -4,6 +4,7 @@ import type { TurnItem } from '../../contracts/items.js'
 import type { RuntimeEvent } from '../../contracts/events.js'
 import type { EventBus } from '../../ports/event-bus.js'
 import type { KunToolBridgeHost } from '../../harness/kun-tool-bridge-host.js'
+import { projectKunToolsMcpList } from '../../harness/providers/mcp-tool-list.js'
 import { resolveTurnClientSurface } from '../../loop/turn-context-resolver.js'
 import { DESIGN_OPEN_TOOL_NAME } from '../../adapters/tool/design-open-tool.js'
 import { AcpError } from './acp-schema.js'
@@ -110,7 +111,7 @@ function deniedDesignApproval(event: RuntimeEvent, threadId: string, turnId: str
  * other tools, and prior turns never satisfy the gate.
  */
 export function acpDesignDelivery(host: AcpDesignDeliveryHost | undefined, thread: ThreadRecord, turn: Turn,
-  descriptorDelivered: boolean, items: readonly TurnItem[]) {
+  descriptorDelivered: boolean, items: readonly TurnItem[], harnessId?: string) {
   if (!host || resolveTurnClientSurface(turn) !== 'gui' ||
       (turn.agentSurface ?? thread.agentSurface ?? 'code') !== 'code' ||
       turn.imContext || thread.roomContext || thread.executionUnit || thread.relation === 'side' ||
@@ -139,11 +140,13 @@ export function acpDesignDelivery(host: AcpDesignDeliveryHost | undefined, threa
       if (event.kind === 'turn_aborted') cancelled = true
     })
   }
+  const effectiveHarnessId = harnessId ?? turn.harnessId ?? thread.harnessId
   const toolAvailable = async (): Promise<boolean> => {
     if (!descriptorDelivered) return false
     if (availability === undefined) {
-      availability = (await host.bridge.listTools(thread.id, turn.id))
-        .some(tool => tool.name === DESIGN_OPEN_TOOL_NAME)
+      const bridged = await host.bridge.listTools(thread.id, turn.id)
+      const listed = effectiveHarnessId ? projectKunToolsMcpList(bridged, effectiveHarnessId).tools : bridged
+      availability = listed.some(tool => tool.name === DESIGN_OPEN_TOOL_NAME)
     }
     return availability === true
   }

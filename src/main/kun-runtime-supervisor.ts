@@ -87,6 +87,11 @@ export class RestartBudget {
   reset(): void {
     this.attempts = []
   }
+
+  /** Refund the latest attempt when restart was intentionally deferred for live tasks. */
+  refundLatest(): void {
+    this.attempts.pop()
+  }
 }
 
 export type KunRuntimeSupervisorDeps<Settings> = {
@@ -94,6 +99,7 @@ export type KunRuntimeSupervisorDeps<Settings> = {
   canAutoRestart: (settings: Settings) => boolean
   ensureRuntime: (settings: Settings) => Promise<unknown>
   restartRuntime: (settings: Settings) => Promise<void>
+  restartUnresponsiveRuntime?: (settings: Settings) => Promise<void>
   checkHealth: (settings: Settings, timeoutMs: number) => Promise<boolean>
   isChildRunning: () => boolean
   isStopped: () => boolean
@@ -309,7 +315,7 @@ export class KunRuntimeSupervisor<Settings> {
     }
   }
 
-  private isHostLivenessPaused(): boolean {
+  isHostLivenessPaused(): boolean {
     return Date.now() < this.hostLivenessPausedUntil
   }
 
@@ -393,7 +399,7 @@ export class KunRuntimeSupervisor<Settings> {
 
       if (childRunning) {
         if (!this.isHostEpochActive(hostEpoch)) return
-        await this.deps.restartRuntime(currentSettings)
+        await (this.deps.restartUnresponsiveRuntime ?? this.deps.restartRuntime)(currentSettings)
       } else {
         if (!this.isHostEpochActive(hostEpoch)) return
         await this.deps.ensureRuntime(currentSettings)
@@ -402,6 +408,10 @@ export class KunRuntimeSupervisor<Settings> {
       if (!this.managedRuntimeExpected || this.deps.isStopped()) return
       this.noteHealthy('watchdog')
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (message.includes('restart was deferred')) {
+        this.restartBudget.refundLatest()
+      }
       if (!this.isHostEpochActive(hostEpoch) ||
           !this.managedRuntimeExpected || this.deps.isStopped()) return
       this.publish({
@@ -409,9 +419,7 @@ export class KunRuntimeSupervisor<Settings> {
         source: 'watchdog',
         attempt: recoveryAttempt,
         maxAttempts: this.restartBudget.limit,
-        message: `Kun automatic recovery failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`
+        message: `Kun automatic recovery failed: ${message}`
       })
     }
   }

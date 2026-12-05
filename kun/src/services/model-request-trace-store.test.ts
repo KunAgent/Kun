@@ -258,6 +258,56 @@ describe('ModelRequestTraceStore', () => {
     const second = await store.list('thread-1')
     expect(second.warnings).toHaveLength(initialWarningCount)
   })
+
+  it('deletes an idle thread without waiting for an unrelated thread write queue', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-model-traces-'))
+    cleanup.push(dataDir)
+    const store = new ModelRequestTraceStore(dataDir, { retention: false })
+    await store.append(record('trace-1', '2026-01-01T00:00:01.000Z', 'thread-1'))
+    await store.append(record('trace-2', '2026-01-01T00:00:02.000Z', 'thread-2'))
+
+    let releaseOtherThread!: () => void
+    const blockedOtherThread = new Promise<void>((resolve) => {
+      releaseOtherThread = resolve
+    })
+    const writes = (store as unknown as { writes: Map<string, Promise<void>> }).writes
+    writes.set('thread-1', blockedOtherThread)
+
+    let deleted = false
+    const deletePromise = store.deleteThread('thread-2').then(() => {
+      deleted = true
+    })
+    await deletePromise
+    expect(deleted).toBe(true)
+    expect((await store.list('thread-2')).records).toEqual([])
+
+    writes.delete('thread-1')
+    releaseOtherThread()
+    await store.shutdown()
+  })
+
+  it('deletes a thread without stalling behind an in-flight global maintenance sweep', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-model-traces-'))
+    cleanup.push(dataDir)
+    const store = new ModelRequestTraceStore(dataDir, {
+      maintenanceIntervalMs: 0,
+      startupMaintenanceDelayMs: 60_000
+    })
+
+    let releaseMaintenance!: () => void
+    const blockedMaintenance = new Promise<void>((resolve) => {
+      releaseMaintenance = resolve
+    })
+    ;(store as unknown as { maintenanceTail: Promise<void> }).maintenanceTail = blockedMaintenance
+
+    const pendingAppend = store.append(record('trace-1', '2026-01-01T00:00:01.000Z', 'thread-1'))
+    await store.deleteThread('thread-1')
+    expect((await store.list('thread-1')).records).toEqual([])
+
+    releaseMaintenance()
+    await pendingAppend
+    await store.shutdown()
+  })
 })
 
 function record(

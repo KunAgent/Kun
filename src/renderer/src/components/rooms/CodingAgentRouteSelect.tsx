@@ -16,11 +16,12 @@ function ModelName({ model, gateway }: { model: string; gateway: boolean }): Rea
 }
 
 /** A coding Agent's model as a compact chip; the list opens in the room popover layer. */
-export function CodingAgentRouteSelect({ label, routes, value, disabled = false, onChange }: {
+export function CodingAgentRouteSelect({ label, routes, value, disabled = false, accountName, onChange }: {
   label: string
   routes: readonly CodingAgentRoute[]
   value: CodingAgentRoute
   disabled?: boolean
+  accountName?: (route: CodingAgentRoute) => string | undefined
   onChange: (key: string) => void
 }): ReactElement {
   const gateway = value.credentialMode === 'kun-gateway'
@@ -32,15 +33,16 @@ export function CodingAgentRouteSelect({ label, routes, value, disabled = false,
       <ModelName model={value.model} gateway={gateway} />
       <ChevronDown className="coding-route-chevron" size={14} strokeWidth={2} aria-hidden="true" />
     </>}>
-    {(close) => <CodingRouteList label={label} routes={routes} selected={codingRouteKey(value)}
+    {(close) => <CodingRouteList label={label} routes={routes} selected={codingRouteKey(value)} accountName={accountName}
       onPick={(key) => { close(); if (key !== codingRouteKey(value)) onChange(key) }} />}
   </RoomPopover>
 }
 
-function CodingRouteList({ label, routes, selected, onPick }: {
+function CodingRouteList({ label, routes, selected, onPick, accountName }: {
   label: string
   routes: readonly CodingAgentRoute[]
   selected: string
+  accountName?: (route: CodingAgentRoute) => string | undefined
   onPick: (key: string) => void
 }): ReactElement {
   const { t } = useTranslation('common')
@@ -98,10 +100,12 @@ function CodingRouteList({ label, routes, selected, onPick }: {
         </div> : null}
         {group.rows.map((row) => {
           const active = row.key === selected
+          const name = accountName?.(row.route)
           return <button key={row.key} type="button" role="option" aria-selected={active} data-route-option={row.key}
             className={`coding-route-option${active ? ' is-selected' : ''}`} title={row.route.model} onClick={() => onPick(row.key)}>
             <span className="coding-route-check" aria-hidden="true">{active ? <Check size={14} strokeWidth={2.4} /> : null}</span>
             <span className="coding-route-name">{headed ? row.name : row.route.model}</span>
+            {name ? <span className="coding-route-tag">{name}</span> : null}
           </button>
         })}
       </div>)}

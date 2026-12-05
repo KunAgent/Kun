@@ -8,9 +8,10 @@ import { withHarnessReadiness } from '@shared/test-support/harness-readiness'
 const fixture = vi.hoisted(() => ({
   providerId: undefined as string | undefined,
   rows: [] as AdeHarnessRow[], rowsLoadedAt: 1, rowsLoading: false,
-  models: { 'claude-code': { models: ['sonnet'] } }, providerGroups: {}
+  models: { 'claude-code': { models: ['sonnet'] } }, providerGroups: {},
+  claudeAccounts: [{ id: 'named-account', name: 'Work', models: ['work-model'], credentialStatus: 'ready' }]
 }))
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', async (original) => ({ ...await original<typeof import('react-i18next')>(), useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('../../agent/registry', () => ({ getProvider: () => ({}) }))
 vi.mock('../../store/harness-store', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../store/harness-store')>(),
@@ -48,6 +49,17 @@ describe('one-on-one native account selection', () => {
     const onConfirm = vi.fn()
     await act(async () => root.render(createElement(AdeOneOnOneDialog, { onConfirm, onClose: vi.fn(), onOpenSettings: vi.fn() })))
     await act(async () => document.querySelector<HTMLButtonElement>('[data-ade-one-on-one-start]')!.click())
-    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ harnessId: 'claude-code', credentialMode: 'native-login', providerId }))
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ harnessId: 'claude-code', credentialMode: 'native-login', providerId,
+      model: providerId ? 'work-model' : 'sonnet' }))
+  })
+  it('switches account and model together before starting a new session', async () => {
+    const onConfirm = vi.fn()
+    await act(async () => root.render(createElement(AdeOneOnOneDialog, { onConfirm, onClose: vi.fn(), onOpenSettings: vi.fn() })))
+    const account = document.querySelector<HTMLSelectElement>('[data-ade-one-on-one-provider]')!
+    expect([...account.options].map((option) => option.text)).toContain('Work')
+    await act(async () => { account.value = 'named-account'; account.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect([...document.querySelector<HTMLSelectElement>('[data-ade-one-on-one-model]')!.options].map((option) => option.value)).toEqual(['work-model'])
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-ade-one-on-one-start]')!.click())
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ providerId: 'named-account', model: 'work-model' }))
   })
 })

@@ -62,6 +62,12 @@ import {
 import { type TurnService, type TurnServiceDeps, TurnConflictError, TurnCapacityError, type TerminalTurnStatus, type TurnSettlement, type GraphLeadSuspensionResult, type GraphLeadResumeResult, HOST_SHUTDOWN_TURN_SUSPENSION_CODE, hostShutdownTurnSuspensionReason, isHostShutdownTurnSuspension, DEFAULT_MAX_CONCURRENT_TURNS, fingerprintStartTurnRequest, canonicalizeFingerprintValue, isActiveTurn, terminalStatus, threadStatusFromTurns, threadStatusAfterTurnTransition, normalizeMaxConcurrentTurns, firstNonBlank, modelForManualCompaction } from './turn-service-core.js'
 
 export const turnServiceSteeringOperations = {
+async steerQueuedTurn(this: TurnService, input: import('./durable-steering.js').QueuedSteerInput): Promise<void> {
+    const finishAdmission = this['beginExecutionAdmission']()
+    try { await admitDurableSteering(this, input) }
+    finally { finishAdmission() }
+  },
+
 async steerTurn(this: TurnService, input: {
     requiredClientSurface?: 'api'
     operationId?: string
@@ -330,29 +336,36 @@ async interruptTurn(this: TurnService, input: { threadId: string; turnId: string
             : candidate
         )
         const activityAt = this['deps'].nowIso()
+        const nextQueueControl = turn.status === 'running' && !input.preserveQueue
+          ? { reason: 'user_stop' as const, sourceTurnId: turn.id, pausedAt: this['deps'].nowIso() }
+          : current.queueControl
         await this['deps'].threadStore.upsert({
           ...touchThread(current, activityAt),
           ...(turn.status === 'running' ? { activityAt } : {}),
           turns,
-          ...(turn.status === 'running' && !input.preserveQueue ? { queueControl: { reason: 'user_stop' as const, sourceTurnId: turn.id, pausedAt: this['deps'].nowIso() } } : {}),
-          status: threadStatusAfterTurnTransition(current.status, turns),
+          ...(nextQueueControl ? { queueControl: nextQueueControl } : {}),
+          status: threadStatusAfterTurnTransition(current.status, turns, {
+            queueControl: nextQueueControl,
+            queueResumeSourceTurnId: current.queueResumeSourceTurnId
+          }),
           updatedAt: this['deps'].nowIso()
         })
+        this['localInterruptions'].add(input.turnId)
         return true
       })
     } catch (error) {
       // If persistence is unavailable, the caller still asked to interrupt
       // execution. Abort and free its admission slot; restart reconciliation
       // can settle the durable running record later.
-      this['clearRuntimeTurnState'](input.threadId, input.turnId, { abort: true })
+      this['clearRuntimeTurnState'](input.threadId, input.turnId, { abort: true, settlementStatus: 'aborted' })
       throw error
     }
     if (!transition) return { status: 'aborted' }
 
     // Wake the local loop before publishing the terminal event. Event
     // persistence may be queued behind the in-flight operation being aborted.
-    this.abortTurnExecution(input.turnId)
     try {
+      this.abortTurnExecution(input.turnId)
       await this['deps'].events.record({
         kind: 'turn_aborted',
         threadId: input.threadId,
@@ -365,7 +378,8 @@ async interruptTurn(this: TurnService, input: { threadId: string; turnId: string
       }
       return { status: 'aborted' }
     } finally {
-      this['clearRuntimeTurnState'](input.threadId, input.turnId, { abort: true })
+      this['localInterruptions'].delete(input.turnId)
+      this['clearRuntimeTurnState'](input.threadId, input.turnId, { abort: true, settlementStatus: 'aborted' })
     }
   },
 

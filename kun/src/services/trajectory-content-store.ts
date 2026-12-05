@@ -24,19 +24,33 @@ export const TRAJECTORY_MAX_BLOB_BYTES = 8 * 1024 * 1024
 export const TRAJECTORY_BLOB_HEAD_BYTES = 512 * 1024
 export const TRAJECTORY_BLOB_TAIL_BYTES = 64 * 1024
 
+const DEFAULT_BLOB_GC_DELAY_MS = 500
+const TRAJECTORY_IO_CONCURRENCY = 16
+
 type StoredPromptPart = { kind: PromptBlobRef['kind']; value: unknown }
+
+export type TrajectoryContentStoreOptions = {
+  blobGcDelayMs?: number
+}
 
 /** Filesystem-authoritative, immutable prompt detail shared across threads. */
 export class TrajectoryContentStore {
   private readonly root: string
   private readonly manifestsRoot: string
   private readonly blobsRoot: string
+  private readonly blobGcDelayMs: number
   private maintenanceAt = 0
+  private blobGcTimer: ReturnType<typeof setTimeout> | null = null
+  private blobGcInFlight: Promise<void> | null = null
+  private blobGcPending = false
+  private readonly pinnedBlobs = new Map<string, number>()
+  private gcProtectedBlobs: Set<string> | null = null
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, options: TrajectoryContentStoreOptions = {}) {
     this.root = join(dataDir, 'observability', 'trajectory')
     this.manifestsRoot = join(this.root, 'manifests')
     this.blobsRoot = join(this.root, 'blobs')
+    this.blobGcDelayMs = Math.max(0, Math.floor(options.blobGcDelayMs ?? DEFAULT_BLOB_GC_DELAY_MS))
   }
 
   async captureRequest(input: {
@@ -51,23 +65,29 @@ export class TrajectoryContentStore {
       input.secretValues
     )))
     const refs: PromptBlobRef[] = []
-    for (const part of promptParts(sanitized)) refs.push(await this.putBlob(part))
-    const manifest: PromptManifest = {
-      schemaVersion: PROMPT_MANIFEST_SCHEMA_VERSION,
-      manifestId: input.requestId,
-      threadId: input.threadId,
-      requestId: input.requestId,
-      createdAt: new Date().toISOString(),
-      blobs: refs,
-      messageItemIds: collectStringIds(sanitized, ['itemId', 'item_id', 'messageId', 'message_id']),
-      attachmentIds: collectStringIds(sanitized, ['attachmentId', 'attachment_id']),
-      retainedBytes: refs.reduce((total, ref) => total + ref.compressedSize, 0)
+    const pinnedIds: string[] = []
+    let manifest: PromptManifest
+    try {
+      for (const part of promptParts(sanitized)) refs.push(await this.putBlob(part, pinnedIds))
+      manifest = {
+        schemaVersion: PROMPT_MANIFEST_SCHEMA_VERSION,
+        manifestId: input.requestId,
+        threadId: input.threadId,
+        requestId: input.requestId,
+        createdAt: new Date().toISOString(),
+        blobs: refs,
+        messageItemIds: collectStringIds(sanitized, ['itemId', 'item_id', 'messageId', 'message_id']),
+        attachmentIds: collectStringIds(sanitized, ['attachmentId', 'attachment_id']),
+        retainedBytes: refs.reduce((total, ref) => total + ref.compressedSize, 0)
+      }
+      const dir = this.threadManifestDir(input.threadId)
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      await applyPosixMode(dir, 0o700)
+      const path = this.manifestPath(input.threadId, input.requestId)
+      await privateAtomicWrite(path, `${JSON.stringify(manifest)}\n`)
+    } finally {
+      for (const id of pinnedIds) this.unpinBlob(id)
     }
-    const dir = this.threadManifestDir(input.threadId)
-    await mkdir(dir, { recursive: true, mode: 0o700 })
-    await applyPosixMode(dir, 0o700)
-    const path = this.manifestPath(input.threadId, input.requestId)
-    await privateAtomicWrite(path, `${JSON.stringify(manifest)}\n`)
     await this.enforceThreadBudget(input.threadId)
     if (Date.now() >= this.maintenanceAt) {
       this.maintenanceAt = Date.now() + 5 * 60 * 1_000
@@ -101,15 +121,47 @@ export class TrajectoryContentStore {
     return { manifest, parts }
   }
 
-  async deleteThread(threadId: string): Promise<void> {
-    await rm(this.threadManifestDir(threadId), { recursive: true, force: true })
+  async deleteThread(
+    threadId: string,
+    options: { deferBlobGc?: boolean } = {}
+  ): Promise<void> {
+    const dir = this.threadManifestDir(threadId)
+    if (!(await pathExists(dir))) return
+    await rm(dir, { recursive: true, force: true })
+    if (options.deferBlobGc) {
+      this.scheduleBlobGc()
+      return
+    }
     await this.collectUnreferencedBlobs()
   }
 
-  private async putBlob(part: StoredPromptPart): Promise<PromptBlobRef> {
+  async flushBlobGc(): Promise<void> {
+    if (this.blobGcTimer) {
+      clearTimeout(this.blobGcTimer)
+      this.blobGcTimer = null
+      this.blobGcPending = true
+    }
+    if (!this.blobGcPending && !this.blobGcInFlight) return
+    await this.collectUnreferencedBlobs()
+  }
+
+  async shutdown(): Promise<void> {
+    if (this.blobGcTimer) {
+      clearTimeout(this.blobGcTimer)
+      this.blobGcTimer = null
+    }
+    this.blobGcPending = false
+    await this.blobGcInFlight?.catch(() => undefined)
+  }
+
+  private async putBlob(part: StoredPromptPart, pinnedIds?: string[]): Promise<PromptBlobRef> {
     const text = typeof part.value === 'string' ? part.value : JSON.stringify(part.value)
     const full = Buffer.from(text ?? '', 'utf8')
     const blobId = createHash('sha256').update(full).digest('hex')
+    if (pinnedIds) {
+      this.pinBlob(blobId)
+      pinnedIds.push(blobId)
+    }
     const truncated = full.byteLength > TRAJECTORY_MAX_BLOB_BYTES
     const retained = truncated
       ? Buffer.concat([
@@ -184,15 +236,72 @@ export class TrajectoryContentStore {
     await this.collectUnreferencedBlobs()
   }
 
+  private scheduleBlobGc(): void {
+    this.blobGcPending = true
+    if (this.blobGcInFlight) return
+    if (this.blobGcTimer) clearTimeout(this.blobGcTimer)
+    this.blobGcTimer = setTimeout(() => {
+      this.blobGcTimer = null
+      void this.collectUnreferencedBlobs().catch(() => undefined)
+    }, this.blobGcDelayMs)
+    this.blobGcTimer.unref?.()
+  }
+
   private async collectUnreferencedBlobs(): Promise<void> {
-    const threadDirs = await safeReadDir(this.manifestsRoot)
-    const manifests = (await Promise.all(threadDirs.map((name) =>
-      this.listManifests(join(this.manifestsRoot, name))))).flat()
-    const referenced = new Set(manifests.flatMap((entry) =>
-      entry.manifest.blobs.map((blob) => blob.blobId)))
-    for (const name of await safeReadDir(this.blobsRoot)) {
-      if (!name.endsWith('.br') || referenced.has(name.slice(0, -3))) continue
-      await rm(join(this.blobsRoot, name), { force: true })
+    if (this.blobGcTimer) {
+      clearTimeout(this.blobGcTimer)
+      this.blobGcTimer = null
+    }
+    if (this.blobGcInFlight) {
+      this.blobGcPending = true
+      await this.blobGcInFlight
+      return
+    }
+    const run = (async () => {
+      do {
+        this.blobGcPending = false
+        await this.collectUnreferencedBlobsOnce()
+      } while (this.blobGcPending)
+    })()
+    this.blobGcInFlight = run
+    try {
+      await run
+    } finally {
+      if (this.blobGcInFlight === run) this.blobGcInFlight = null
+    }
+  }
+
+  private pinBlob(blobId: string): void {
+    this.pinnedBlobs.set(blobId, (this.pinnedBlobs.get(blobId) ?? 0) + 1)
+    this.gcProtectedBlobs?.add(blobId)
+  }
+
+  private unpinBlob(blobId: string): void {
+    const next = (this.pinnedBlobs.get(blobId) ?? 0) - 1
+    if (next <= 0) this.pinnedBlobs.delete(blobId)
+    else this.pinnedBlobs.set(blobId, next)
+  }
+
+  private async collectUnreferencedBlobsOnce(): Promise<void> {
+    const protectedDuringGc = new Set<string>(this.pinnedBlobs.keys())
+    this.gcProtectedBlobs = protectedDuringGc
+    try {
+      const blobNames = (await safeReadDir(this.blobsRoot)).filter((name) => name.endsWith('.br'))
+      if (blobNames.length === 0) return
+      const threadDirs = await safeReadDir(this.manifestsRoot)
+      const referenced = new Set<string>()
+      await runBounded(threadDirs, TRAJECTORY_IO_CONCURRENCY, async (name) => {
+        await collectReferencedBlobIds(join(this.manifestsRoot, name), referenced)
+      })
+      const stale = blobNames.filter((name) => {
+        const id = name.slice(0, -3)
+        return !referenced.has(id) && !protectedDuringGc.has(id)
+      })
+      await runBounded(stale, TRAJECTORY_IO_CONCURRENCY, async (name) => {
+        await rm(join(this.blobsRoot, name), { force: true })
+      })
+    } finally {
+      if (this.gcProtectedBlobs === protectedDuringGc) this.gcProtectedBlobs = null
     }
   }
 
@@ -290,6 +399,50 @@ async function privateAtomicWrite(path: string, content: string): Promise<void> 
   await writeFile(temporary, content, { mode: 0o600 })
   await rename(temporary, path)
   await applyPosixMode(path, 0o600)
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path)
+    return true
+  } catch (error) {
+    if (isMissing(error)) return false
+    throw error
+  }
+}
+
+async function collectReferencedBlobIds(dir: string, referenced: Set<string>): Promise<void> {
+  const names = (await safeReadDir(dir)).filter((name) => name.endsWith('.json'))
+  await runBounded(names, TRAJECTORY_IO_CONCURRENCY, async (name) => {
+    try {
+      const parsed = JSON.parse(await readFile(join(dir, name), 'utf8')) as { blobs?: unknown }
+      if (!Array.isArray(parsed?.blobs)) return
+      for (const blob of parsed.blobs) {
+        if (isRecord(blob) && typeof blob.blobId === 'string' && blob.blobId) {
+          referenced.add(blob.blobId)
+        }
+      }
+    } catch {
+      // Corrupt or concurrently removed manifests are ignored.
+    }
+  })
+}
+
+async function runBounded<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return
+  let nextIndex = 0
+  const workers = Math.min(concurrency, items.length)
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex
+      nextIndex += 1
+      await worker(items[index]!)
+    }
+  }))
 }
 
 async function safeReadDir(path: string): Promise<string[]> {

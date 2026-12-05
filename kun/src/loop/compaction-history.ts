@@ -64,10 +64,12 @@ export function insertCompactionIntoVisibleHistory(input: {
   // immediately after the new summary, but the public transcript insertion
   // path otherwise preserves folded items before that summary. Do not let
   // internal records choose the insertion point: doing so would leave folded
-  // visible items after the summary and replay them again.
+  // visible items after the summary and replay them again. Keep visibleItems
+  // first so historical `model_context` deltas precede active-turn capsules
+  // when squashing and interruption notes retain only the newest checkpoint.
   let internalRecords = uniqueInternalRecords([
-    ...input.compactedItems,
-    ...input.visibleItems
+    ...input.visibleItems,
+    ...input.compactedItems
   ])
   if (input.threadId && input.nowIso) {
     const squash = squashModelContextHistory({
@@ -99,14 +101,34 @@ export function insertCompactionIntoVisibleHistory(input: {
   )
   if (tailIds.size === 0) return [...withoutSummary, input.summaryItem, ...internalRecords]
 
-  const insertIndex = withoutSummary.findIndex((item) => tailIds.has(item.id))
-  if (insertIndex < 0) return [...withoutSummary, input.summaryItem, ...internalRecords]
-
+  // Active-turn compaction can lift the active user instruction ahead of
+  // folded earlier batches of the same turn. Partition around the LAST folded
+  // item so lifted tail items move after the summary instead of pulling folded
+  // items back into the post-compaction tail.
+  let lastFoldedIndex = -1
+  for (let index = withoutSummary.length - 1; index >= 0; index -= 1) {
+    if (!tailIds.has(withoutSummary[index]!.id)) {
+      lastFoldedIndex = index
+      break
+    }
+  }
+  if (lastFoldedIndex < 0) {
+    return [input.summaryItem, ...internalRecords, ...withoutSummary]
+  }
+  const foldedHead: TurnItem[] = []
+  const liftedItems: TurnItem[] = []
+  for (let index = 0; index <= lastFoldedIndex; index += 1) {
+    const item = withoutSummary[index]!
+    if (tailIds.has(item.id)) liftedItems.push(item)
+    else foldedHead.push(item)
+  }
+  const contiguousTail = withoutSummary.slice(lastFoldedIndex + 1)
   return [
-    ...withoutSummary.slice(0, insertIndex),
+    ...foldedHead,
     input.summaryItem,
     ...internalRecords,
-    ...withoutSummary.slice(insertIndex)
+    ...liftedItems,
+    ...contiguousTail
   ]
 }
 
@@ -118,12 +140,19 @@ function isInternalRecord(item: TurnItem): boolean {
 function uniqueInternalRecords(items: readonly TurnItem[]): TurnItem[] {
   const seen = new Set<string>()
   const contexts: TurnItem[] = []
+  let latestInterruptionIndex = -1
   for (const item of items) {
     if (!isInternalRecord(item) || seen.has(item.id)) continue
     seen.add(item.id)
+    if (item.kind === 'interruption_note') {
+      latestInterruptionIndex = contexts.length
+    }
     contexts.push(item)
   }
-  return contexts
+  if (latestInterruptionIndex < 0) return contexts
+  return contexts.filter(
+    (item, index) => item.kind !== 'interruption_note' || index === latestInterruptionIndex
+  )
 }
 
 function replaceOrAppendItem(items: readonly TurnItem[], item: TurnItem): TurnItem[] {

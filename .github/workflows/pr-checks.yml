@@ -241,8 +241,17 @@ jobs:
       - name: Test local speech downloads and worker paths
         run: npx vitest run src/main/services/local-sanotts src/shared/local-sanotts
 
+      - name: Smoke desktop capture permissions (Electron)
+        run: npm run smoke:desktop-capture-permissions
+
       - name: Build ad-hoc macOS packages (x64 and arm64)
         run: npm run dist:mac
+
+      - name: Smoke packaged desktop capture (Apple Silicon)
+        if: runner.arch == 'ARM64'
+        run: >-
+          npm run smoke:packaged-desktop-capture -- --app dist/mac-arm64/Kun.app
+          --control-directory node_modules/@kun/control-runtime/baselines/darwin-arm64 --control-process
 
       - name: Smoke packaged update handoff (host-native macOS)
         timeout-minutes: 20
@@ -306,7 +315,7 @@ jobs:
 
       - name: Test Windows process identity and owned startup
         working-directory: kun
-        run: node node_modules/vitest/vitest.mjs run src/server/runtime-process-identity.test.ts src/server/runtime-process-identity.windows.test.ts src/server/runtime-process-identity.windows-native.test.ts src/manager/app-session-reservation.test.ts src/manager/owned-service-manager-session.admission.test.ts src/manager/owned-service-manager-session.test.ts src/process/owned-process-windows.test.ts src/manager/manager-start-lock.test.ts src/manager/manager-start-lock-windows.test.ts src/manager/manager-start-lock.windows-native.test.ts src/process/windows-startup-native.test.ts
+        run: node node_modules/vitest/vitest.mjs run src/server/runtime-process-identity.test.ts src/server/runtime-process-identity.windows.test.ts src/server/runtime-process-identity.windows-native.test.ts src/manager/app-session-reservation.test.ts src/manager/owned-service-manager-session.admission.test.ts src/manager/owned-service-manager-session.test.ts src/process/owned-process-windows.test.ts src/manager/manager-start-lock.test.ts src/manager/manager-start-lock.windows-native.test.ts src/process/windows-startup-native.test.ts
 
       - name: Test Windows startup lock candidate and deadline
         working-directory: kun

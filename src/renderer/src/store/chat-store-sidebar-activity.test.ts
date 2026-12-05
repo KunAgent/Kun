@@ -130,6 +130,25 @@ describe('sidebar activity observer', () => {
     expect(h.get().watchTurnCompletion).toEqual({ 'thread-1': true })
   })
 
+  it('ignores an older state response (including its input flag) for a running background turn', async () => {
+    const listed = thread({ status: 'running', latestSeq: 120, turnCount: 2 })
+    const current = { ...listed, latestTurnId: 'turn-B', latestTurnStatus: 'running' }
+    provider = {
+      listThreads: vi.fn(async () => [listed]),
+      getThreadState: vi.fn(async () => ({
+        status: 'idle', updatedAt: listed.updatedAt, latestSeq: 100,
+        latestTurnId: 'turn-A', latestTurnStatus: 'completed', pendingUserInputIds: ['old-question']
+      }))
+    }
+    const h = harness(current)
+    h.get().watchTurnCompletion[current.id] = true
+    await h.action()
+    expect(h.get().threads[0]).toMatchObject(current)
+    expect(h.get().watchTurnCompletion[current.id]).toBe(true)
+    expect(h.get().awaitingUserInputThreadIds).toEqual({})
+    expect(h.get().unreadThreadIds).toEqual({})
+  })
+
   it('baselines old history, then notices a fast background completion by latestSeq', async () => {
     let listed = thread()
     provider = {

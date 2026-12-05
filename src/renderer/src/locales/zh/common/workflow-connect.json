@@ -175,6 +175,7 @@
   "workflowEnvVars": "环境变量",
   "workflowEnvVarsHint": "整个创建loop共享的变量，任意节点用 $env.键名 引用；密钥类型会从运行历史中脱敏。",
   "workflowEnvEmpty": "暂无变量。添加后即可在节点里用 $env.键名 引用。",
+  "workflowEnvType": "变量类型",
   "workflowEnvKey": "键名",
   "workflowEnvValue": "值",
   "workflowEnvAdd": "添加变量",

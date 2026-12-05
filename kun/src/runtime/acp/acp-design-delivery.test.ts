@@ -500,6 +500,44 @@ describe('scope', () => {
     const h = makeHost()
     expect(acpDesignDelivery(h.host, makeThread(), makeTurn({ guiDesignCanvas: true }), true, [])).toBeDefined()
   })
+
+  test('Antigravity preflight checks the wire-projected tools/list rather than the raw bridge catalog', async () => {
+    const externalTools = Array.from({ length: 60 }, (_, idx) => ({
+      name: `mcp_playwright_action_${idx}`,
+      description: 'x'.repeat(400),
+      providerId: 'mcp:playwright',
+      providerKind: 'mcp',
+      inputSchema: { type: 'object', properties: {} }
+    }))
+    const listTools = vi.fn(async () => [
+      ...externalTools,
+      {
+        name: DESIGN_OPEN_TOOL_NAME,
+        description: 'd'.repeat(3_000),
+        providerKind: 'built-in',
+        inputSchema: { type: 'object', properties: {} }
+      }
+    ])
+    const h = makeHost()
+    h.host.bridge.listTools = listTools as unknown as AcpDesignDeliveryHost['bridge']['listTools']
+    const d = acpDesignDelivery(h.host, makeThread({ harnessId: 'antigravity' }), makeTurn({ harnessId: 'antigravity' }), true, [], 'antigravity')!
+
+    const instruction = await d.instructions(NOTEBOOK_PROMPT)
+    expect(instruction).toContain('design_open')
+
+    // If design_open itself exceeds Antigravity's eager budget and is omitted from the wire list,
+    // preflight rejects immediately instead of assuming raw catalog availability.
+    const oversizedList = vi.fn(async () => [{
+      name: DESIGN_OPEN_TOOL_NAME,
+      description: 'd'.repeat(50_000),
+      providerKind: 'built-in',
+      inputSchema: { type: 'object', properties: {} }
+    }])
+    const h2 = makeHost()
+    h2.host.bridge.listTools = oversizedList as unknown as AcpDesignDeliveryHost['bridge']['listTools']
+    const d2 = acpDesignDelivery(h2.host, makeThread({ harnessId: 'antigravity' }), makeTurn({ harnessId: 'antigravity' }), true, [], 'antigravity')!
+    await expect(d2.instructions(NOTEBOOK_PROMPT)).rejects.toThrow('design_open is unavailable')
+  })
 })
 
 

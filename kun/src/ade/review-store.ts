@@ -10,7 +10,7 @@ import {
   type UpdateReviewCommentRequest
 } from '../contracts/review.js'
 import { adeReviewFile } from './ade-paths.js'
-import { writeAdeJson } from './ade-file.js'
+import { pruneBoundedAdeRecords, writeAdeJson } from './ade-file.js'
 import { withManagerDataMutex } from '../manager/data-mutex.js'
 import type { ReviewRevision } from '../contracts/review-revision.js'
 import { renderRevisionRequest } from './revision-request.js'
@@ -42,12 +42,41 @@ export class FileReviewStore {
       throw error
     }
     // This store controls exactly-once review dispatch. A damaged existing
-    // file must never masquerade as empty and admit a duplicate worker.
-    return ReviewCommentFileSchema.parse(JSON.parse(content) as unknown)
+    // file must never masquerade as empty and admit a duplicate worker, while
+    // historical oversized comment arrays are bounded cleanly.
+    const raw = JSON.parse(content) as unknown
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const candidate = raw as Record<string, unknown>
+      if (Array.isArray(candidate.comments) && candidate.comments.length > 2_000) {
+        return ReviewCommentFileSchema.parse({
+          ...candidate,
+          comments: candidate.comments.slice(-2_000)
+        })
+      }
+    }
+    return ReviewCommentFileSchema.parse(raw)
   }
 
   private writeFile(workspaceId: string, file: ReviewCommentFile): Promise<void> {
-    return writeAdeJson(adeReviewFile(this.dataDir, workspaceId), file)
+    const resolvedPruned = pruneBoundedAdeRecords(
+      file.comments,
+      2_000,
+      (comment) => comment.state === 'resolved',
+      (comment) => comment.updatedAt,
+      { enforceHardCap: false }
+    )
+    const comments = resolvedPruned.length <= 2_000
+      ? resolvedPruned
+      : pruneBoundedAdeRecords(
+          resolvedPruned,
+          2_000,
+          (comment) => comment.state === 'sent',
+          (comment) => comment.updatedAt
+        )
+    return writeAdeJson(
+      adeReviewFile(this.dataDir, workspaceId),
+      comments.length === file.comments.length ? file : { ...file, comments }
+    )
   }
 
   private mutex<T>(workspaceId: string, operation: () => Promise<T>): Promise<T> {

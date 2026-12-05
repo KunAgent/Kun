@@ -11,6 +11,113 @@ const { build } = require('esbuild')
 const { _electron } = require('playwright-core')
 const { scrubDesktopEnvironment } = require('./smoke-packaged-extension-desktop-runtime.cjs')
 
+async function checkCompactListLayout(page, narrow) {
+  await page.waitForFunction(small => (innerWidth <= 350) === small, narrow)
+  const source = page.getByRole('button', { name: '查看日记原文', exact: true })
+  assert.equal(await source.count(), 1)
+  assert.equal(await source.innerText(), narrow ? '原文' : '日记原文')
+  assert.equal(await page.getByRole('button', { name: '展开桌面待办', exact: true }).innerText(), narrow ? '展开' : '展开桌面待办')
+  assert.deepEqual(await page.locator('.ct-modes button').allInnerTexts(), ['清单', '四象限', '日历'])
+  const issues = await page.evaluate(() => {
+    const issues = []
+    for (const selectors of [
+      ['.ct-date-slot', '.ct-day-nav'], ['.ct-modes', '.ct-expand'],
+      ['.note-list-head h1', '.note-open-original', '.note-list-head .note-task-add']
+    ]) {
+      let previous
+      for (const selector of selectors) {
+        const box = document.querySelector(selector).getBoundingClientRect()
+        if (!box.width || box.left < 0 || box.right > innerWidth + 1 ||
+            (previous && (box.left < previous.right - 1 || box.top >= previous.bottom))) issues.push(selector)
+        previous = box
+      }
+    }
+    for (const label of document.querySelectorAll('.ct-mode-label, .ct-sync-label')) {
+      if (label.scrollWidth > label.clientWidth + 1) issues.push(label.textContent)
+    }
+    return issues
+  })
+  assert.deepEqual(issues, [], 'Compact controls must fit on their rows without clipped labels')
+}
+
+async function checkCompactComposer(page) {
+  const list = page.locator('.is-compact-list')
+  const add = list.getByRole('button', { name: '添加待办', exact: true })
+  await add.click()
+  const input = list.getByRole('textbox', { name: '添加待办', exact: true })
+  assert.ok(await input.evaluate(el => el === document.activeElement))
+  assert.equal(await list.locator('.note-compact-empty').count(), 0)
+  await input.fill('  ')
+  await input.press('Enter')
+  await input.fill('整理发布清单')
+  await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  assert.equal(await input.inputValue(), '整理发布清单')
+  for (const title of ['整理发布清单', '核对发布说明']) {
+    await input.fill(title)
+    await input.press('Enter')
+    await list.locator('.note-current-rows').getByRole('checkbox', { name: title }).waitFor()
+    assert.equal(await input.inputValue(), '')
+    assert.ok(await input.evaluate(el => el === document.activeElement))
+  }
+  await input.fill('不要保存这行')
+  await input.press('Escape')
+  await page.waitForFunction(() => document.activeElement?.matches('.note-list-head .note-task-add'))
+  await list.getByRole('checkbox', { name: '整理发布清单' }).check()
+  await list.getByText('已完成 1/2 项待办', { exact: true }).waitFor()
+}
+
+const listPaper = page => page.locator('.is-compact-list').evaluate(el => getComputedStyle(el).backgroundColor)
+
+async function checkDesktopOutline(page, { day, parent, child, grandchild }) {
+  const list = page.locator('.dnt-main')
+  const row = title => list.locator('.dnt-task-button').filter({ hasText: title })
+  const nestedTask = row(grandchild)
+  const expand = title => list.getByRole('button', { name: `展开「${title}」的子任务`, exact: true })
+  const dateHeading = list.locator('.dnt-section-toggle').filter({ has: page.locator(`time[datetime="${day}"]`) })
+  await row(parent).waitFor()
+  await row(child).waitFor({ state: 'hidden' })
+  await expand(parent).press('Enter')
+  await expand(child).click()
+  await nestedTask.waitFor()
+
+  await dateHeading.press('Space')
+  assert.equal(await dateHeading.getAttribute('aria-expanded'), 'false')
+  await nestedTask.waitFor({ state: 'hidden' })
+  assert.equal(await list.getByRole('button', { name: grandchild, exact: true }).count(), 0)
+  await dateHeading.press('Enter')
+  assert.equal(await dateHeading.getAttribute('aria-expanded'), 'true')
+  await nestedTask.waitFor()
+  const nestedRow = nestedTask.locator('..')
+  await nestedRow.getByRole('checkbox', { checked: false }).click()
+  await nestedRow.getByRole('checkbox', { checked: true }).click()
+  await nestedRow.getByRole('checkbox', { checked: false }).waitFor()
+  await nestedTask.evaluate(el => {
+    el.addEventListener('click', () => { el.dataset.scrollBeforeDetail = String(el.closest('.dnt-main').scrollTop) }, { once: true })
+  })
+  await nestedTask.click()
+  const scrollTop = Number(await nestedTask.getAttribute('data-scroll-before-detail'))
+  assert.ok(scrollTop > 0)
+  const inspector = page.locator('.dnt-inspector')
+  await inspector.getByRole('heading', { name: grandchild, exact: true }).waitFor()
+  assert.equal(await inspector.getByRole('button', { name: '移动到清单', exact: true }).count(), 0)
+  await inspector.locator('.note-breadcrumbs').getByRole('button', { name: parent, exact: true }).click()
+  await inspector.getByRole('heading', { name: parent, exact: true }).waitFor()
+  await inspector.getByRole('button', { name: '移动到清单', exact: true }).waitFor()
+  await inspector.getByRole('button', { name: '返回清单', exact: true }).click()
+  await inspector.waitFor({ state: 'hidden' })
+  const restored = await list.evaluate(el => ({ top: el.scrollTop, focus: document.activeElement.textContent }))
+  assert.equal(restored.focus, grandchild)
+  assert.ok(Math.abs(restored.top - scrollTop) <= 1, `Expected list scroll offset ${scrollTop}, got ${restored.top}`)
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await dateHeading.press('Space')
+  await nestedTask.waitFor({ state: 'hidden' })
+  assert.equal(await dateHeading.evaluate(el => getComputedStyle(document.getElementById(el.getAttribute('aria-controls'))).transitionProperty), 'none')
+  await dateHeading.press('Enter')
+  await nestedTask.waitFor()
+  await page.emulateMedia({ reducedMotion: null })
+}
+
 async function main() {
   const root = resolve(__dirname, '..')
   const fixture = await mkdtemp(join(tmpdir(), 'kun-note-window-'))
@@ -81,7 +188,7 @@ async function main() {
         const owner = new BrowserWindow({ show: false, webPreferences: {
           preload: join(out, 'preload', 'index.cjs'), sandbox: true, contextIsolation: true
         } })
-        registerDailyNotesIpc({ getMainWindow: () => owner, getAppearance: () => ({ locale: 'zh', theme: 'light' }) })
+        registerDailyNotesIpc({ getMainWindow: () => owner, getAppearance: () => ({ locale: 'zh', theme: globalThis.noteTestTheme ?? 'light' }) })
         await owner.loadFile(join(out, 'renderer', 'index.html'))
       })
     ` }, platform: 'node', format: 'cjs', bundle: true, external: ['electron'], outfile: join(fixture, 'main.cjs') })
@@ -125,6 +232,20 @@ async function main() {
     let page = await open()
     const day = await selectedDay(page)
     const todayFile = join(notes, day + '.md')
+    await page.getByText('今日暂无待办', { exact: true }).waitFor()
+    await page.getByRole('heading', { name: '历史待办' }).waitFor()
+    const lightPaper = await listPaper(page)
+    await resizeNotes(300, 600)
+    await checkCompactListLayout(page, true)
+    await resizeNotes(416, 600)
+    await checkCompactListLayout(page, false)
+    await page.getByRole('button', { name: '前一天', exact: true }).click()
+    await page.getByText('这一天还没有待办', { exact: true }).waitFor()
+    const inlineDay = await selectedDay(page)
+    await checkCompactComposer(page)
+    await page.getByRole('button', { name: '回到今天' }).click()
+    await page.getByText('今日暂无待办', { exact: true }).waitFor()
+    assert.equal(await readFile(join(notes, inlineDay + '.md'), 'utf8'), '- [x] 整理发布清单\n- [ ] 核对发布说明')
     await owner.evaluate(() => window.kunGui.openDailyNotes())
     assert.equal(application.windows().length, 2)
     assert.equal(await page.evaluate(() => typeof window.kunGui), 'undefined')
@@ -191,13 +312,19 @@ async function main() {
     await checkBoardLayout(2)
     await resizeNotes(300, 300)
     await checkBoardLayout(1)
-    await taskTitle(page, longTitle).scrollIntoViewIfNeeded()
-    const beforeDetail = await page.locator('.note-overview').evaluate(el => el.scrollTop)
-    assert.ok(beforeDetail > 0)
-    await taskTitle(page, longTitle).locator('.note-task-title').click()
+    const longTask = taskTitle(page, longTitle)
+    // Clicking a title can scroll it again after a native window resize. Compare with the actual activation point.
+    await longTask.evaluate(el => el.addEventListener('click', () => {
+      el.dataset.scrollBeforeDetail = String(el.closest('.note-overview').scrollTop)
+    }, { once: true }))
+    await longTask.locator('.note-task-title').click()
     assert.equal(await page.locator('.note-task-detail h1').innerText(), longTitle)
     await page.keyboard.press('Escape')
-    assert.equal(await page.locator('.note-overview').evaluate(el => el.scrollTop), beforeDetail)
+    await longTask.waitFor()
+    const beforeDetail = Number(await longTask.getAttribute('data-scroll-before-detail'))
+    assert.ok(beforeDetail > 0)
+    const restoredTop = await page.locator('.note-overview').evaluate(el => el.scrollTop)
+    assert.ok(Math.abs(restoredTop - beforeDetail) <= 1, `Expected list scroll offset ${beforeDetail}, got ${restoredTop}`)
     assert.equal(await taskTitle(page, longTitle).evaluate(el => el === document.activeElement), true)
 
     // Hand task over from detail -> upgrades to kun://dispatch -> live completion -> 1-click check.
@@ -352,9 +479,17 @@ async function main() {
     const legacyDay = '2020-02-28'
     const legacyFile = join(notes, legacyDay + '.md')
     const legacyTitle = '待归类的历史任务'
-    const legacyText = `- [ ] ${legacyTitle}\n  - [ ] 保留原子任务\n`
+    const legacyChild = '保留原子任务'
+    const legacyGrandchild = '保留二级子任务'
+    const legacyText = [
+      ...Array.from({ length: 24 }, (_, index) => `- [ ] 历史验收任务 ${index + 1}`),
+      `- [ ] ${legacyTitle}`, `  - [ ] ${legacyChild}`, `    - [ ] ${legacyGrandchild}`, ''
+    ].join('\n')
     await writeFile(legacyFile, legacyText)
+    await application.evaluate(() => { globalThis.noteTestTheme = 'dark' })
     page = await open()
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+    assert.notEqual(await listPaper(page), lightPaper)
     await resizeNotes(300, 280)
     const syncTrigger = page.locator('.ct-sync[data-phase="signed-out"]')
     const syncDialog = page.getByRole('dialog', { name: '当前未登录', exact: true })
@@ -379,7 +514,7 @@ async function main() {
       await page.locator(`.dnt-shell[data-layout="${layout}"]`).waitFor()
       assert.equal(application.windows().length, 2)
       assert.equal(await page.locator('.dnt-side:visible').count(), 1)
-      if (layout === 'wide') assert.equal(await page.locator('.dnt-inspector:visible').count(), 1)
+      assert.equal(await page.locator('.dnt-inspector:visible').count(), 0)
       await page.locator('.ct-sync[data-phase="signed-out"]').click()
       await page.getByRole('dialog', { name: '当前未登录', exact: true }).getByText('当前未登录', { exact: true }).waitFor()
       await page.keyboard.press('Escape')
@@ -400,6 +535,7 @@ async function main() {
       await dialog.getByRole('button', { name: '关闭', exact: true }).click()
 
       await page.locator('.dnt-side').getByRole('button', { name: '所有清单' }).click()
+      await checkDesktopOutline(page, { day: legacyDay, parent: legacyTitle, child: legacyChild, grandchild: legacyGrandchild })
       await page.locator('.dnt-task-button').filter({ hasText: legacyTitle }).click()
       assert.equal(await readFile(legacyFile, 'utf8'), legacyText)
       await page.getByRole('button', { name: '移动到清单', exact: true }).click()
@@ -439,7 +575,7 @@ async function main() {
         return BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/daily-notes.html')).getNormalBounds()
       })
       assert.deepEqual(collapsed, compactBounds)
-      console.log(`Daily notes ${layout} window passed: signed-out sync menu, group/list, legacy adoption, multiple tags, reopen, collapse.`)
+      console.log(`Daily notes ${layout} window passed: outline disclosure, return focus, signed-out sync, lists, legacy adoption, tags, reopen and collapse.`)
     } else {
       await page.getByRole('alert').filter({ hasText: /屏幕|显示器/ }).waitFor()
       console.log('Daily notes desktop expansion unavailable on this narrow display; classification UI not exercised.')
@@ -493,7 +629,7 @@ async function main() {
     await application.close()
     application = null
     assert.match(await readFile(todayFile, 'utf8'), /保存$/)
-    console.log('Daily notes passed: singleton, IME, checkbox, date-picker, stream, focus-drilldown, direct-session, dock-bridge, quadrants, calendar, Kun handoff, live link sync, reverse append, rollover, midnight, close, geometry, pin, cross-process save conflicts, draft recovery and quit.')
+    console.log('Daily notes passed: compact list at 300/416px, light/dark, inline entry and focus, singleton, IME, checkbox, date-picker, stream, focus-drilldown, direct-session, dock-bridge, quadrants, calendar, Kun handoff, live link sync, reverse append, rollover, midnight, close, geometry, pin, cross-process save conflicts, draft recovery and quit.')
   } finally {
     if (application) {
       await application.evaluate(({ app }) => app.exit()).catch(() => undefined)

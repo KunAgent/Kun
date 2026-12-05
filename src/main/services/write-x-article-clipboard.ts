@@ -1,4 +1,5 @@
-import { clipboard, nativeImage } from 'electron'
+import { nativeImage } from 'electron'
+import { writeClipboardNativeImage, writeClipboardRichText } from '../electron-clipboard'
 import { basename, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadSharp } from './lazy-sharp'
@@ -112,7 +113,7 @@ export async function writeXArticleImageToClipboard(filePath: string): Promise<v
   if (image.isEmpty()) {
     throw new Error(`Unable to copy image ${basename(filePath)}`)
   }
-  clipboard.writeImage(image)
+  await writeClipboardNativeImage(image)
 }
 
 export async function copyWriteXArticleToSystemClipboard(
@@ -136,7 +137,7 @@ export async function copyWriteXArticleToSystemClipboard(
       imageCount: selected.imageCount
     }
   }
-  clipboard.write({
+  await writeClipboardRichText({
     html: fragment.html,
     text: fragment.text
   })

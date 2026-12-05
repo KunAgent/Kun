@@ -8,6 +8,8 @@ describe('Rooms desktop HTTP boundary', () => {
     ['/v1/rooms/events?latest=true', ['GET']],
     ['/v1/rooms/attention', ['GET']],
     ['/v1/rooms/room-1', ['GET', 'PATCH']],
+    ['/v1/rooms/room-1/agents/agent-1/memories?limit=20&cursor=fixture', ['GET']],
+    ['/v1/rooms/room-1/agents/agent-1/memories/mem-1', ['PATCH']],
     ['/v1/rooms/room-1/messages?limit=50&cursor=100', ['GET', 'POST']],
     ['/v1/rooms/room-1/tasks', ['GET']],
     ['/v1/rooms/room-1/topics?limit=50&cursor=topic-50', ['GET']],

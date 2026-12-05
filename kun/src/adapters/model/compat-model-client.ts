@@ -305,7 +305,11 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       // Read the body once: the failure classifier and any terminal error
       // report share it, so a consumed response never gets read twice.
       const status = result.response.status
-      const errorBody = await readLimitedResponseText(result.response, maxErrorBodyBytes)
+      const errorBody = await readLimitedResponseText(result.response, maxErrorBodyBytes, {
+        signal: request.abortSignal,
+        idleTimeoutMs: 30_000
+      })
+      if (request.abortSignal.aborted) return
       const { classification, budget } = httpFailureRetryDecision({
         status,
         body: errorBody.exceeded ? '' : errorBody.text,
@@ -360,7 +364,11 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
     }
     let response = result.response
     if (!response.ok) {
-      const errorBody = terminalErrorBody ?? await readLimitedResponseText(response, maxErrorBodyBytes)
+      const errorBody = terminalErrorBody ?? await readLimitedResponseText(response, maxErrorBodyBytes, {
+        signal: request.abortSignal,
+        idleTimeoutMs: 30_000
+      })
+      if (request.abortSignal.aborted) return
       if (errorBody.exceeded) {
         yield {
           kind: 'error',
@@ -417,7 +425,11 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
             (this.config.nonStreaming && !forcedStream) ||
             response.headers.get('content-type')?.includes('application/json')
           ) {
-            const json = await readLimitedResponseJson(response, modelStreamLimits.maxTotalBytes)
+            const json = await readLimitedResponseJson(response, modelStreamLimits.maxTotalBytes, {
+              signal: request.abortSignal,
+              idleTimeoutMs: 60_000
+            })
+            if (request.abortSignal.aborted) return
             if (json.kind === 'limit') {
               yield {
                 kind: 'error',
@@ -462,7 +474,11 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
           })
           return
         }
-        const retryErrorBody = await readLimitedResponseText(response, maxErrorBodyBytes)
+        const retryErrorBody = await readLimitedResponseText(response, maxErrorBodyBytes, {
+          signal: request.abortSignal,
+          idleTimeoutMs: 30_000
+        })
+        if (request.abortSignal.aborted) return
         if (retryErrorBody.exceeded) {
           yield {
             kind: 'error',
@@ -507,7 +523,11 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       return
     }
     if (this.config.nonStreaming || response.headers.get('content-type')?.includes('application/json')) {
-      const json = await readLimitedResponseJson(response, modelStreamLimits.maxTotalBytes)
+      const json = await readLimitedResponseJson(response, modelStreamLimits.maxTotalBytes, {
+        signal: request.abortSignal,
+        idleTimeoutMs: 60_000
+      })
+      if (request.abortSignal.aborted) return
       if (json.kind === 'limit') {
         yield {
           kind: 'error',

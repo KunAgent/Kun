@@ -5,6 +5,7 @@ import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runtimeFileUrl } from '../runtime/runtime-file-paths.js'
 import {
   CompatibilityReportSchema,
   type CompatibilityReport,
@@ -201,7 +202,9 @@ export class ExtensionHostProcess {
     this.stopRequested = false
     await this.log.write('lifecycle', `starting ${this.principal.extensionId}@${this.principal.version}`)
 
-    const runnerPath = this.options.runnerPath ?? fileURLToPath(new URL('./host-runner.js', import.meta.url))
+    const runnerPath = this.options.runnerPath ?? fileURLToPath(
+      runtimeFileUrl(import.meta.url, 'extensions/host-runner.js')
+    )
     const extensionRoot = await realpath(this.options.extension.packagePath)
     const memoryMb = Math.max(16, Math.floor(this.limits.maxMemoryBytes / (1024 * 1024)))
     const child = await spawnOwnedProcess(process.execPath, [`--max-old-space-size=${memoryMb}`, runnerPath], {

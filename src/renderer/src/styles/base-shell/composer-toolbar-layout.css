@@ -134,8 +134,18 @@
   display: none;
 }
 
-/* Level 2: the Agent keeps its icon. */
+/* Level 2: the Agent and mode badges keep their icons. */
 .ds-composer-toolbar[data-fit-2] .ds-composer-task-surface-label {
+  display: none;
+}
+
+.ds-composer-toolbar[data-fit-2] .ds-composer-mode-badge {
+  gap: 0;
+  padding-inline: 0;
+  width: 2rem;
+}
+
+.ds-composer-toolbar[data-fit-2] .ds-composer-mode-label {
   display: none;
 }
 
@@ -149,9 +159,10 @@
   display: inline-block;
 }
 
-/* Level 4. */
+/* Level 4: the reasoning level keeps its signal bars (or Fast bolt) but drops the word. */
 .ds-composer-toolbar[data-fit-4] .ds-composer-model-trigger-dot,
-.ds-composer-toolbar[data-fit-4] .ds-composer-model-trigger-effort {
+.ds-composer-toolbar[data-fit-4] .ds-composer-model-trigger-effort,
+.ds-composer-toolbar[data-fit-4] .ds-composer-effort-label {
   display: none;
 }
 

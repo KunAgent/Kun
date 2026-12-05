@@ -6,6 +6,7 @@ import { useChatStore } from '../../../store/chat-store'
 import { useWriteWorkspaceStore } from '../../../write/write-workspace-store'
 import { rendererRuntimeClient } from '../../../agent/runtime-client'
 import { Toggle } from '../../settings-controls'
+import { useDialogFocus } from '../../use-dialog-focus'
 
 const fieldClass =
   'w-full min-w-0 rounded-lg border border-ds-border-muted bg-ds-main px-2.5 py-1.5 text-[13px] text-ds-ink outline-none focus:border-accent-tint/50'
@@ -36,6 +37,8 @@ export function PaperTranslateSettingsDialog({
   const [providerId, setProviderId] = useState(initial.providerId)
   const [model, setModel] = useState(initial.model)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const focus = useDialogFocus<HTMLFormElement>(() => { if (!busy) onClose() })
 
   const composerModel = useChatStore((s) => s.composerModel)
   const composerProviderId = useChatStore((s) => s.composerProviderId)
@@ -69,6 +72,7 @@ export function PaperTranslateSettingsDialog({
     event.preventDefault()
     if (busy) return
     setBusy(true)
+    setError('')
     const next = {
       targetLanguage,
       inheritModel,
@@ -76,17 +80,18 @@ export function PaperTranslateSettingsDialog({
       model: model.trim()
     }
     try {
-      useWriteWorkspaceStore.setState((state) => ({
-        paperMode: { ...state.paperMode, translate: { ...state.paperMode.translate, ...next } }
-      }))
-      await rendererRuntimeClient
-        .setSettings({ write: { paperMode: { translate: next } } })
-        .catch(() => undefined)
-      onSaved()
-      onClose()
+      await rendererRuntimeClient.setSettings({ write: { paperMode: { translate: next } } })
+    } catch (cause) {
+      setError(t('writePaperErrorGeneric', { message: cause instanceof Error ? cause.message : String(cause) }))
+      return
     } finally {
       setBusy(false)
     }
+    useWriteWorkspaceStore.setState((state) => ({
+      paperMode: { ...state.paperMode, translate: { ...state.paperMode.translate, ...next } }
+    }))
+    onSaved()
+    onClose()
   }
 
   return (
@@ -97,11 +102,13 @@ export function PaperTranslateSettingsDialog({
       }}
     >
       <form
+        {...focus}
         role="dialog"
+        aria-modal="true"
         aria-label={t('writePaperTranslateSettingsTitle')}
         onMouseDown={(event) => event.stopPropagation()}
         onSubmit={(event) => void submit(event)}
-        className="w-full max-w-sm rounded-[24px] border border-ds-border bg-ds-card p-5 shadow-[0_24px_72px_rgba(20,47,95,0.22)]"
+        className="max-h-[calc(100%-32px)] w-full max-w-sm overflow-y-auto overscroll-contain rounded-[24px] border border-ds-border bg-ds-card p-5 shadow-[0_24px_72px_rgba(20,47,95,0.22)]"
       >
         <h2 className="mb-1 flex items-center gap-2 text-[15px] font-semibold text-ds-ink">
           <Languages className="h-4 w-4 text-accent" strokeWidth={1.9} />
@@ -112,6 +119,8 @@ export function PaperTranslateSettingsDialog({
           {t('writePaperTranslateTarget')}
         </label>
         <select
+          aria-label={t('writePaperTranslateTarget')}
+          disabled={busy}
           className={fieldClass}
           value={targetLanguage}
           onChange={(event) =>
@@ -145,6 +154,7 @@ export function PaperTranslateSettingsDialog({
             ) : null}
           </div>
           <Toggle
+            disabled={busy}
             checked={inheritModel}
             onChange={setInheritModel}
             ariaLabel={t('writePaperTranslateInherit')}
@@ -159,6 +169,8 @@ export function PaperTranslateSettingsDialog({
             <div className="flex gap-2">
               {providerOptions.length ? (
                 <select
+                  aria-label={t('writePaperTranslateProviderSettings')}
+                  disabled={busy}
                   className={`${fieldClass} w-36 shrink-0`}
                   value={providerId}
                   onChange={(event) => {
@@ -175,6 +187,8 @@ export function PaperTranslateSettingsDialog({
                 </select>
               ) : (
                 <input
+                  aria-label={t('writePaperTranslateProviderSettings')}
+                  disabled={busy}
                   className={`${fieldClass} w-36 shrink-0`}
                   value={providerId}
                   placeholder="provider"
@@ -183,6 +197,8 @@ export function PaperTranslateSettingsDialog({
                 />
               )}
               <input
+                aria-label={t('writePaperTranslateModel')}
+                disabled={busy}
                 className={fieldClass}
                 list="paper-translate-model-options"
                 value={model}
@@ -202,10 +218,12 @@ export function PaperTranslateSettingsDialog({
           </div>
         ) : null}
 
-        <div className="mt-4 flex items-center gap-2">
+        {error ? <p role="alert" className="mt-3 text-[13px] text-ds-status-danger [overflow-wrap:anywhere]">{error}</p> : null}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
           <button
             type="button"
             className={`${linkButtonClass} mr-auto`}
+            disabled={busy}
             onClick={() => useChatStore.getState().openSettings('providers')}
           >
             <Settings2 className="h-3.5 w-3.5" strokeWidth={1.9} />
@@ -214,6 +232,7 @@ export function PaperTranslateSettingsDialog({
           <button
             type="button"
             onClick={onClose}
+            disabled={busy}
             className="h-8 rounded-full px-4 text-[12.5px] text-ds-muted hover:bg-ds-hover"
           >
             {t('cancel')}
@@ -223,7 +242,7 @@ export function PaperTranslateSettingsDialog({
             disabled={busy}
             className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent px-4 text-[12.5px] font-semibold text-white hover:brightness-110 disabled:opacity-60"
           >
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} /> : null}
+            {busy ? <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={2} /> : null}
             {t('writePaperTranslateSaveRetry')}
           </button>
         </div>

@@ -109,3 +109,49 @@ it('includes live exact-turn content without leaking another live turn', async (
   expect(page.content).toMatchObject({ text: 'live response', field: 'text' })
   expect((await store.loadItemPage(threadId, { turnId: 'turn_b', itemId: 'live', maxItems: 1, maxBytes: 4096 })).content).toBeUndefined()
 })
+
+it('loadItemSnapshot overlays buffered in-memory live checkpoints before disk flush', async () => {
+  const { root, threadId } = await fixture('indexed')
+  const store = new FileSessionStore({ dataDir: root })
+  await store.checkpointLiveItem(threadId, makeAssistantTextItem({
+    id: 'live_unflushed', turnId: 'turn_a', threadId, text: 'buffered live reply', status: 'running'
+  }), 42)
+  const snapshot = await store.loadItemSnapshot(threadId)
+  expect(snapshot.replayAfterSeq).toBe(42)
+  expect(snapshot.items.find((item) => item.id === 'live_unflushed')).toMatchObject({
+    kind: 'assistant_text',
+    text: 'buffered live reply'
+  })
+})
+
+it.each(['indexed', 'scan'] as const)('pins multi-stage assistant_text items on %s page loads when tools flood the window', async (mode) => {
+  const { root, threadId } = await fixture('indexed')
+  const store = new FileSessionStore({ dataDir: root })
+  const turnId = 'turn_multi_stage'
+  await store.appendItem(threadId, makeUserItem({ id: 'u_stage', turnId, threadId, text: 'Run batches' }))
+  await store.appendItem(threadId, makeAssistantTextItem({ id: 'stage_1', turnId, threadId, text: 'Stage 1 done', status: 'completed' }))
+  for (let i = 0; i < 8; i += 1) {
+    await store.appendItem(threadId, makeToolResultItem({ id: `t_s1_${i}`, turnId, threadId, callId: `c1_${i}`, toolName: 'acp:edit', output: 'ok', status: 'completed' }))
+  }
+  await store.appendItem(threadId, makeAssistantTextItem({ id: 'stage_2', turnId, threadId, text: 'Stage 2 done', status: 'completed' }))
+  for (let i = 0; i < 12; i += 1) {
+    await store.appendItem(threadId, makeToolResultItem({ id: `t_s2_${i}`, turnId, threadId, callId: `c2_${i}`, toolName: 'acp:edit', output: 'ok', status: 'completed' }))
+  }
+  if (mode === 'scan') {
+    const directory = join(root, 'threads', threadId)
+    for (const file of await readdir(directory)) {
+      if (file.includes('index')) await rm(join(directory, file))
+    }
+    store.clearThreadMemory(threadId)
+  }
+  const page = await store.loadItemPage(threadId, { anchorTurnId: turnId, maxItems: 10, maxBytes: 128 * 1024 })
+  const ids = page.items.map((item) => item.id)
+  expect(ids.slice(0, 3)).toEqual(['u_stage', 'stage_1', 'stage_2'])
+  expect(ids.at(-1)).toBe('t_s2_11')
+  expect(page.hasMore).toBe(true)
+  const unanchored = await store.loadItemPage(threadId, { maxItems: 1, maxBytes: 4096 })
+  expect(unanchored).toMatchObject({ items: [{ id: 't_s2_11' }], nextCursor: 't_s2_11', hasMore: true })
+  // Wait for any background index rebuild scheduled on scan miss before tempdir cleanup.
+  if (mode === 'scan') await new Promise((resolve) => setTimeout(resolve, 30))
+  await store.resetMemory()
+})

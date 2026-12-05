@@ -31,6 +31,7 @@
 }
 .rooms-workbench-card[data-status='running'] .rooms-workbench-status,
 .rooms-workbench-card[data-status='queued'] .rooms-workbench-status { color: var(--ds-accent); }
+.rooms-workbench-card[data-status='waiting'] .rooms-workbench-status { color: #2563eb; background: color-mix(in srgb, #3b82f6 14%, transparent); }
 .rooms-workbench-card[data-status='needs_attention'] .rooms-workbench-status { color: #b45309; background: color-mix(in srgb, #f59e0b 16%, transparent); }
 .rooms-workbench-card[data-status='completed'] .rooms-workbench-status { color: var(--rooms-success-text); background: color-mix(in srgb, #22c55e 14%, transparent); }
 .rooms-workbench-card[data-status='failed'] .rooms-workbench-status,
@@ -105,6 +106,38 @@
   line-height: 1.45;
 }
 .rooms-workbench-attention svg { flex: none; margin-top: 2px; color: #b45309; }
+.rooms-workbench-waiting, .rooms-workbench-snoozed {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #3b82f6 12%, transparent);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ds-text);
+}
+.rooms-workbench-snoozed {
+  align-items: center;
+  background: var(--ds-surface-subtle);
+  color: var(--ds-text-muted);
+}
+.rooms-workbench-waiting svg { flex: none; margin-top: 2px; color: #2563eb; }
+.rooms-workbench-snoozed svg { flex: none; color: var(--ds-text-muted); }
+.rooms-workbench-snooze-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  color: var(--ds-text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.rooms-workbench-snooze-trigger:hover { color: var(--ds-text); background: var(--ds-surface-subtle); }
 .rooms-workbench-result { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ds-border); }
 .rooms-workbench-files { font-size: 12px !important; }
 .rooms-workbench-error { margin: 8px 0 0; font-size: 12.5px; color: #dc2626; overflow-wrap: anywhere; }

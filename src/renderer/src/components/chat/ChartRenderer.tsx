@@ -185,8 +185,8 @@ export function ChartRenderer({ spec, embedded = false }: {
         ) : null}
       </div>
       {expanded ? (
-        <div role="dialog" aria-modal="true" aria-label={spec.title} className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" onClick={() => setExpanded(false)}>
-          <div className="max-h-[90vh] w-full max-w-5xl overflow-auto rounded-2xl border border-ds-border bg-ds-card p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
+        <div role="dialog" aria-modal="true" aria-label={spec.title} className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center bg-black/50 p-4" onClick={() => setExpanded(false)}>
+          <div className="max-h-[min(100%,90vh)] w-full max-w-5xl overflow-auto rounded-2xl border border-ds-border bg-ds-card p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
             <button type="button" autoFocus aria-label="Close expanded chart" onClick={() => setExpanded(false)} className={`${CHART_ACTION_CLASS} ml-auto`}>
               <X className="h-4 w-4" />Close
             </button>

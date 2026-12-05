@@ -102,7 +102,7 @@ export const SessionStoreOperationSchema = z.enum([
   'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestUsageSnapshots', 'resetMemory', 'clearThreadMemory'
 ])
 export const ArtifactStoreOperationSchema = z.enum([
-  'put', 'releaseOwner', 'delete', 'list', 'get', 'readRange', 'stat'
+  'put', 'releaseOwner', 'releaseOwners', 'delete', 'list', 'get', 'readRange', 'stat'
 ])
 export const MemoryStoreOperationSchema = z.enum([
   'relationContext',

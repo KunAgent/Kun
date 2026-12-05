@@ -495,13 +495,25 @@ async finishTurn(this: TurnService, input: {
           }
         })
         const activityAt = this['deps'].nowIso()
+        const hasQueuedTurns = turns.some((candidate) => candidate.status === 'queued')
+        const recoverableInterruption = input.status === 'failed' &&
+          (input.code === 'owner_lease_expired' || input.code === 'orphaned_after_restart')
+        const nextQueueControl = input.status === 'aborted' && turn.status === 'running'
+          ? { reason: 'user_stop' as const, sourceTurnId: turn.id, pausedAt: activityAt }
+          : recoverableInterruption && turn.status === 'running' && hasQueuedTurns && current.queueControl?.reason !== 'user_stop'
+            ? { reason: 'restart_recovery' as const, sourceTurnId: turn.id, pausedAt: activityAt }
+            : input.status === 'completed' && !hasQueuedTurns
+              ? undefined
+              : current.queueControl
         await this['deps'].threadStore.upsert({
           ...touchThread(current, activityAt),
           activityAt,
           turns,
-          ...(input.status === 'aborted' && turn.status === 'running'
-            ? { queueControl: { reason: 'user_stop' as const, sourceTurnId: turn.id, pausedAt: this['deps'].nowIso() } } : {}),
-          status: threadStatusAfterTurnTransition(current.status, turns),
+          queueControl: nextQueueControl,
+          status: threadStatusAfterTurnTransition(current.status, turns, {
+            queueControl: nextQueueControl,
+            queueResumeSourceTurnId: current.queueResumeSourceTurnId
+          }),
           updatedAt: this['deps'].nowIso()
         })
         return {
@@ -513,13 +525,30 @@ async finishTurn(this: TurnService, input: {
     } catch (error) {
       // The model loop has already settled. Do not keep its in-process slot
       // forever just because its terminal status could not be persisted.
-      this['clearRuntimeTurnState'](input.threadId, input.turnId)
+      this['deps'].usage?.endTurn(input.threadId, input.turnId)
+      clearAppliedTurnErrors(input.threadId, input.turnId)
+      this['clearRuntimeTurnState'](input.threadId, input.turnId, { settlementStatus: input.status })
+      await this['deps'].events.syncExternalEvents?.(input.threadId).catch(() => undefined)
+      this.notifyTurnSettled(input.threadId, input.status)
       throw error
     }
     if (settlement.kind !== 'applied') {
-      // A thread can disappear while a loop is unwinding. It no longer has a
-      // durable turn to update, but its in-process admission must not leak.
-      this['clearRuntimeTurnState'](input.threadId, input.turnId)
+      // A thread can disappear or be settled externally by Manager (e.g.,
+      // owner_lease_expired) while a loop is unwinding. Release per-turn usage
+      // and in-process admission, and notify local subscribers of settlement.
+      this['deps'].usage?.endTurn(input.threadId, input.turnId)
+      clearAppliedTurnErrors(input.threadId, input.turnId)
+      this['clearRuntimeTurnState'](input.threadId, input.turnId, {
+        settlementStatus: settlement.kind === 'already_terminal' ? settlement.status : input.status
+      })
+      // A local interrupt owns publication of its terminal event. Replaying
+      // here would make cancellation wait behind a blocked gate write.
+      if (!this['localInterruptions'].has(input.turnId)) {
+        await this['deps'].events.syncExternalEvents?.(input.threadId).catch(() => undefined)
+      }
+      if (settlement.kind === 'already_terminal') {
+        this.notifyTurnSettled(input.threadId, settlement.status)
+      }
       return settlement
     }
 

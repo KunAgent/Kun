@@ -53,7 +53,7 @@ export function taskAt(markdown: string, line: number): NoteTask | undefined {
 }
 
 export type TaskTarget = Pick<NoteTask, 'taskId' | 'line' | 'text' | 'indent'>
-export type TaskEdit = (task: NoteTask, change: (current: NoteTask, markdown: string) => NoteChange) => void
+export type TaskEdit = (task: NoteTask, change: (current: NoteTask, markdown: string) => NoteChange, day?: string) => boolean
 
 export function findTaskTarget(tasks: readonly NoteTask[], target: TaskTarget): NoteTask | undefined {
   if (target.taskId) return tasks.find(task => task.taskId === target.taskId)

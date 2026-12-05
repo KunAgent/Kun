@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { TurnService } from '../services/turn-service.js'
 import { dispatchRoomContinuation } from '../rooms/room-continuation-dispatch.js'
+import { hasRunningTurn, isQueueExecutionBlocked } from '../domain/queue-execution-state.js'
 import {
   formatDetachedChildNotice,
   proactiveRetryStatus
@@ -119,7 +120,15 @@ export class DetachedChildHandoffCoordinator {
         await Promise.all(handoffs.map((handoff) => this.options.store.ack(handoff.id)))
         return
       }
-      if (thread.status === 'running') throw new Error('parent thread is still running')
+      const hasQueued = thread.turns.some((turn) => turn.status === 'queued')
+      const queueBlocked = isQueueExecutionBlocked(thread)
+      if ((hasQueued && queueBlocked) || thread.queueControl?.reason === 'user_stop') {
+        this.scheduleRetry(parentThreadId, 5)
+        return
+      }
+      if (hasRunningTurn(thread) || hasQueued || thread.status === 'running') {
+        throw new Error('parent thread is still running')
+      }
       if (thread.roomContext) {
         // Room continuations are keyed per obligation by the room's own queue.
         for (const handoff of handoffs) {

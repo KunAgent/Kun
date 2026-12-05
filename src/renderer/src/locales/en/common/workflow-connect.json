@@ -175,6 +175,7 @@
   "workflowEnvVars": "Variables",
   "workflowEnvVarsHint": "Shared across this Create Loop; reference from any node with $env.key. Secret-typed values are redacted from run history.",
   "workflowEnvEmpty": "No variables yet. Add one to reference it from nodes via $env.key.",
+  "workflowEnvType": "Variable type",
   "workflowEnvKey": "Key",
   "workflowEnvValue": "Value",
   "workflowEnvAdd": "Add variable",

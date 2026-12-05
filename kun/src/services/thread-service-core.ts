@@ -89,7 +89,7 @@ export type ThreadServiceOptions = {
   defaultModelRequestCaptureEnabled?: boolean
   lifecycleFence?: ThreadLifecycleFence
   /** Abort in-process work after the fence starts rejecting new writes. */
-  onDeleting?: (threadId: string) => Promise<void> | void
+  onDeleting?: (threadId: string, metadata?: ThreadRecord | null) => Promise<void> | void
   onDeleted?: (threadId: string, historyRefId?: string) => Promise<void> | void
   recoverHistoryReference?: (threadId: string) => Promise<{ historyRefId: string; workspace: string } | null>
   withHistoryReferenceMutation?: <T>(operation: () => Promise<T>) => Promise<T>
@@ -159,7 +159,7 @@ export class ThreadService {
   private defaultApprovalReviewer: ApprovalReviewer | undefined
   private defaultModelRequestCaptureEnabled: boolean
   private readonly lifecycleFence?: ThreadLifecycleFence
-  private readonly onDeleting?: (threadId: string) => Promise<void> | void
+  private readonly onDeleting?: (threadId: string, metadata?: ThreadRecord | null) => Promise<void> | void
   private readonly onDeleted?: (threadId: string, historyRefId?: string) => Promise<void> | void
   private readonly recoverHistoryReference?: ThreadServiceOptions['recoverHistoryReference']
   private readonly withHistoryReferenceMutation?: ThreadServiceOptions['withHistoryReferenceMutation']

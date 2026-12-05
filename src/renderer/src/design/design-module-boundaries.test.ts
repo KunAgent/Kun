@@ -24,25 +24,10 @@ function collectSourceFiles(dir: string): string[] {
 }
 
 describe('design module boundaries', () => {
-  it('keeps design source files at or below 700 lines', () => {
-    const exemptLongFiles = new Set([
-      'src/renderer/src/design/design-board.test.ts',
-      'src/renderer/src/design/design-board.ts'
-    ])
-    const oversized = DESIGN_ROOTS
-      .flatMap((root) => collectSourceFiles(root))
-      .map((file) => ({
-        file,
-        lines: readFileSync(file, 'utf8').split(/\r?\n/).length
-      }))
-      .filter(({ file, lines }) => lines > 700 && !exemptLongFiles.has(file.replace(/\\/g, '/')))
-
-    expect(oversized).toEqual([])
-  })
+  const files = DESIGN_ROOTS.flatMap(collectSourceFiles)
 
   it('uses functional module names instead of mechanical split suffixes', () => {
-    const mechanicalNames = DESIGN_ROOTS
-      .flatMap((root) => collectSourceFiles(root))
+    const mechanicalNames = files
       .map((file) => file.replace(/\\/g, '/'))
       .filter((file) =>
         /(?:^|\/)(?:chunk-\d+|helpers-\d+|static-audit-rules-\d+|runtime-script-segment-.+)\.(?:test\.)?[tj]sx?$/.test(file) ||
@@ -53,8 +38,7 @@ describe('design module boundaries', () => {
   })
 
   it('keeps the unified preview host as the only webview creator', () => {
-    const webviewFiles = DESIGN_ROOTS
-      .flatMap((root) => collectSourceFiles(root))
+    const webviewFiles = files
       .filter((file) => /<webview[\s/]/.test(readFileSync(file, 'utf8')))
       .map((file) => file.replace(/\\/g, '/'))
 

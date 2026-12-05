@@ -1,9 +1,10 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
   MarketInstallSkillRequest,
-  MarketInstallSkillResult
+  MarketInstallSkillResult,
+  MarketSkillEntry
 } from '../../../shared/market/market-types'
 import { expandHomePath, normalizeSkillFolderName } from '../workspace-paths'
 import { readCappedBody } from './market-body'
@@ -39,7 +40,15 @@ export async function installMarketSkill(
   if (!catalog.ok) return failure(catalog.message)
   const entry = catalog.catalog.skills.find((skill) => skill.id === request.skillId)
   if (!entry) return failure(`"${request.skillId}" is not in the ${source.info.label.en ?? source.info.id} catalog.`)
-  if (!isAllowedDownloadUrl(entry.downloadUrl, source.allowedDownloadHosts)) {
+  return installMarketSkillEntry(request, entry, { ...deps, allowedDownloadHosts: source.allowedDownloadHosts })
+}
+
+export async function installMarketSkillEntry(
+  request: MarketInstallSkillRequest,
+  entry: MarketSkillEntry,
+  deps: { fetcher: MarketFetch; allowedDownloadHosts: readonly string[]; now?: () => Date; assertCurrent?: () => void }
+): Promise<MarketInstallSkillResult> {
+  if (!isAllowedDownloadUrl(entry.downloadUrl, deps.allowedDownloadHosts)) {
     return failure(`Refusing to download "${entry.id}" from an untrusted address.`)
   }
   const rootPath = expandHomePath(request.rootPath)
@@ -61,6 +70,9 @@ export async function installMarketSkill(
     if (provenance?.sourceId !== request.sourceId) {
       return failure(`"${folderName}" was not installed from this market, so it is left untouched.`)
     }
+    if (entry.release && entry.release.itemId !== provenance.release?.itemId) {
+      return failure(`"${folderName}" belongs to another Kun Hub listing.`, 'exists')
+    }
   }
 
   const staging = join(rootPath, STAGING_DIR, `${folderName}-${randomBytes(4).toString('hex')}`)
@@ -70,21 +82,28 @@ export async function installMarketSkill(
       signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
     })
     if (!response.ok) return failure(`Download failed (HTTP ${response.status}).`)
-    if (response.url && !isAllowedDownloadUrl(response.url, source.allowedDownloadHosts)) {
+    if (response.url && !isAllowedDownloadUrl(response.url, deps.allowedDownloadHosts)) {
       return failure(`Refusing a download that was redirected to an untrusted address.`)
     }
     const archive = await readCappedBody(response, MAX_ARCHIVE_BYTES)
+    deps.assertCurrent?.()
+    if (entry.sha256 && createHash('sha256').update(archive).digest('hex') !== entry.sha256) {
+      return failure('Kun Hub skill integrity check failed.')
+    }
     await mkdir(staging, { recursive: true })
     await extractSkillArchive(archive, staging)
     await writeSkillProvenance(staging, {
       sourceId: request.sourceId,
       skillId: entry.id,
       ...(entry.version ? { version: entry.version } : {}),
+      ...(entry.release ? { release: entry.release } : {}),
       installedAt: (deps.now?.() ?? new Date()).toISOString(),
       downloadUrl: entry.downloadUrl
     })
+    deps.assertCurrent?.()
     if (replacing) await rename(target, previous)
     try {
+      deps.assertCurrent?.()
       await rename(staging, target)
     } catch (error) {
       if (replacing) await rename(previous, target).catch(() => undefined)

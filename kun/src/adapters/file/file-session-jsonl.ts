@@ -281,7 +281,7 @@ export async function trimEventsWithGuards(options: {
   withRead: <T>(operation: () => Promise<T>) => Promise<T>
   withReplacement: <T>(operation: () => Promise<T>) => Promise<T>
   scheduleRetry: () => void
-}): Promise<{ afterBytes: number }> {
+}): Promise<{ afterBytes: number; trimmed: boolean }> {
   const trimmed = await trimEventsJsonlFromSeq(options.path, options.fromSeqInclusive, {
     maxRecordBytes: options.maxRecordBytes,
     withSourceRead: options.withRead,
@@ -303,7 +303,7 @@ export async function trimEventsWithGuards(options: {
   })
   if (!trimmed.trimmed) options.scheduleRetry()
   const after = await stat(options.path).catch(() => null)
-  return { afterBytes: after?.size ?? 0 }
+  return { afterBytes: after?.size ?? 0, trimmed: trimmed.trimmed }
 }
 
 function withSourceRead<T>(

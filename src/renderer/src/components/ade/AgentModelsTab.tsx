@@ -7,6 +7,8 @@ import { AgentSection } from './AgentCenterParts'
 import { settingsButtonClass } from '../settings-button'
 import { AgentDraftBar } from './AgentDraftBar'
 import { agentModelGroupSections } from '../chat/composer-provider-model-sections'
+import { useClaudeAccountModels } from '../../hooks/use-claude-accounts'
+import { namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 
 type T = (key: string, options?: Record<string, unknown>) => string
 
@@ -28,25 +30,33 @@ export function AgentModelsTab({ row, entry, profile, dirty, busy, onChange, onD
 }): ReactElement {
   const id = row.definition.id
   const native = profile.credentialMode === 'native-login'
+  const accountId = namedClaudeAccountId(id, profile.credentialMode, profile.providerId)
+  const account = useClaudeAccountModels(accountId)
+  const fromAgent = native || id === 'cursor'
   const nativeModels = useHarnessStore((state) => state.models[id])
   const groups = useHarnessStore((state) => state.providerGroups[id])
   const [query, setQuery] = useState('')
   const [custom, setCustom] = useState('')
   const group = groups?.groups.find((candidate) => candidate.providerId === profile.providerId)
   const alias = groups?.aliasGroups?.find((candidate) => candidate.routeId === profile.gatewayBinding?.main.routeId)
-  const modelIds = native ? nativeModels?.models ?? row.definition.staticModels : alias ? [alias.modelId] : group?.models ?? []
-  const info = useMemo(() => Object.fromEntries((native ? nativeModels?.modelInfo : group?.modelInfo ?? alias?.modelInfo ?? [])?.map((model) => [model.id, model]) ?? []), [native, nativeModels?.modelInfo, group?.modelInfo, alias?.modelInfo])
-  const loading = native ? nativeModels?.loading : groups?.loading
-  const failed = native ? nativeModels?.error : groups?.error
+  const modelIds = accountId ? account.models : native ? nativeModels?.models ?? row.definition.staticModels : alias ? [alias.modelId] : group?.models ?? []
+  const details = accountId ? undefined : native ? nativeModels?.modelInfo : group?.modelInfo ?? alias?.modelInfo
+  const info = useMemo(() => Object.fromEntries((details ?? []).map((model) => [model.id, model])), [details])
+  const loading = accountId ? account.loading : native ? nativeModels?.loading : groups?.loading
+  const failed = accountId ? account.error : native ? nativeModels?.error : groups?.error
   const reload = (force = true): void => {
-    if (native) void loadHarnessModels(id, force)
+    if (accountId) void account.refresh()
+    else if (native) void loadHarnessModels(id, force)
     else void loadHarnessProviderGroups(id, force)
   }
-  useEffect(() => { if (native && !nativeModels) void loadHarnessModels(id) }, [id, native, nativeModels])
+  useEffect(() => {
+    if (!accountId && native && !nativeModels) void loadHarnessModels(id)
+    if (!native && !groups) void loadHarnessProviderGroups(id)
+  }, [id, accountId, native, nativeModels, groups])
   const current = entry.model ?? ''
   const needle = query.trim().toLocaleLowerCase()
   const visible = modelIds.filter((model) => `${info[model]?.displayName ?? ''} ${model}`.toLocaleLowerCase().includes(needle))
-  const loadedAt = native ? nativeModels?.catalogStatus?.fetchedAt : undefined
+  const loadedAt = native && !accountId ? nativeModels?.catalogStatus?.fetchedAt : undefined
 
   // Whether the list is grouped is decided on the full catalog so a filter never drops the headings.
   const sections = agentModelGroupSections(modelIds, info)
@@ -66,8 +76,8 @@ export function AgentModelsTab({ row, entry, profile, dirty, busy, onChange, onD
     </div>
   }
   return <AgentSection title={t('agentCenter.models.title')}
-    description={loadedAt ? t('agentCenter.models.updated', { source: t(native ? 'agentCenter.models.fromAgent' : 'agentCenter.models.fromProvider'), time: new Date(loadedAt).toLocaleTimeString() })
-      : t(native ? 'agentCenter.models.fromAgent' : 'agentCenter.models.fromProvider')}
+    description={loadedAt ? t('agentCenter.models.updated', { source: t('agentCenter.models.fromAgent'), time: new Date(loadedAt).toLocaleTimeString() })
+      : t(fromAgent ? 'agentCenter.models.fromAgent' : 'agentCenter.models.fromProvider')}
     action={<div className="flex shrink-0 items-center gap-2">
       <label className="relative block">
         <Search aria-hidden size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ds-faint" />
@@ -95,7 +105,7 @@ export function AgentModelsTab({ row, entry, profile, dirty, busy, onChange, onD
         </div> : null
       }) : visible.map(renderModel)}
       {loading ? <div role="status" className="flex items-center gap-2 px-3 py-3 text-[12px] text-ds-faint"><LoaderCircle aria-hidden size={13} className="animate-spin" />{t('loading')}</div> : null}
-      {failed && !modelIds.length ? <p role="alert" className="px-3 py-3 text-[12px] text-ds-status-danger">{t('agentEnablement.modelsUnavailable')}</p> : null}
+      {failed && (accountId || !modelIds.length) ? <p role="alert" className="px-3 py-3 text-[12px] text-ds-status-danger">{t('agentEnablement.modelsUnavailable')}</p> : null}
       {!loading && !failed && !visible.length ? <p className="px-3 py-3 text-[12px] text-ds-faint">{t(needle ? 'composerNoMatchingModels' : 'agentEnablement.noModels')}</p> : null}
     </div>
     <form className="flex flex-wrap items-center justify-between gap-3 px-3 py-3" onSubmit={(event) => {

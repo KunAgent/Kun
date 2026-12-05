@@ -102,7 +102,9 @@ cd Kun && npm ci && npm run dev
 | `npm run dev:tui` | 构建运行时并启动终端 TUI |
 | `npm run typecheck` | TypeScript 类型检查 |
 | `npm run lint` | ESLint 与文件大小检查 |
-| `npm run test` | 运行测试 |
+| `npm run test` | 运行完整测试 |
+| `npm run test:gui -- <测试文件路径>` | 只跑指定的 GUI 测试 |
+| `npm run test:kun -- <测试文件路径>` | 只跑指定的 Kun 运行时测试，路径相对于 `kun/` |
 | `npm run build` | 生产构建 |
 | `npm run dist:mac` / `dist:win` / `dist:linux` | 构建对应平台安装包 |
 

@@ -24,7 +24,7 @@ export function useMobileLink() {
     owner = useRef<string | null>(null),
     accountId = signedIn ? account.state.user?.id ?? null : null
   owner.current = accountId
-  const membership = useAccountEntitlements(accountId)
+  const membership = useAccountEntitlements(accountId, true)
   const mobileAllowed = membership.value?.features.mobileRemote === true
   const computerAllowed = computerRemoteAllowed(membership.value)
   const computerMembershipState = !signedIn ? 'signedOut' : !membership.value

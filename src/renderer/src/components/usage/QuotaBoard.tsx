@@ -55,8 +55,7 @@ function useMinuteClock(): number {
 /**
  * Every provider's allowance on one page, as the user reads it: the
  * subscriptions' windows first (the fullest on top), then plain balances,
- * then what needs the user, and last only the names of providers that have
- * no quota to read.
+ * then providers with an action or local costs, then other unavailable providers.
  */
 export function QuotaBoard({
   result,
@@ -133,6 +132,7 @@ export function QuotaBoard({
             locale={locale}
             retrying={retrying}
             onRetry={onRetry}
+            onOpenDashboard={onOpenDashboard}
             onFix={onFix}
             fixLabel={fixLabel}
           />

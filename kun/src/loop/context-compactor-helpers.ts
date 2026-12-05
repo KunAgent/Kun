@@ -70,7 +70,10 @@ export function repairTailStartForToolResults(history: TurnItem[], start: number
     if (orphanCallIds.length === 0) return tailStart
 
     const latestUserStart = findLatestUserMessageBefore(history, tailStart)
-    if (latestUserStart > 0) return latestUserStart
+    if (latestUserStart > 0 && latestUserStart < tailStart) {
+      tailStart = latestUserStart
+      continue
+    }
 
     let expandedStart = tailStart
     for (const callId of orphanCallIds) {

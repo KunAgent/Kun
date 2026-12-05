@@ -175,6 +175,7 @@
   "workflowEnvVars": "ตัวแปร",
   "workflowEnvVarsHint": "แชร์ข้าม Create Loop นี้ อ้างอิงจากโหนดใด ๆ ด้วย $env.key ค่าที่พิมพ์เป็นความลับจะถูกแก้ไขจากประวัติการรัน",
   "workflowEnvEmpty": "ยังไม่มีตัวแปร เพิ่มหนึ่งรายการเพื่ออ้างอิงจากโหนดผ่าน $env.key",
+  "workflowEnvType": "ประเภทตัวแปร",
   "workflowEnvKey": "คีย์",
   "workflowEnvValue": "ความคุ้มค่า",
   "workflowEnvAdd": "เพิ่มตัวแปร",

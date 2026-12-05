@@ -35,6 +35,18 @@ export const GraphRunStatusSchema = z.enum([
 ])
 export type GraphRunStatus = z.infer<typeof GraphRunStatusSchema>
 
+export const NONTERMINAL_GRAPH_RUN_STATUSES: readonly GraphRunStatus[] = [
+  'draft',
+  'validating',
+  'ready',
+  'running',
+  'pausing',
+  'paused',
+  'awaiting_supervision',
+  'awaiting_human',
+  'completing'
+]
+
 export const GraphControlIntentSchema = z.enum(['pause', 'cancel'])
 export type GraphControlIntent = z.infer<typeof GraphControlIntentSchema>
 

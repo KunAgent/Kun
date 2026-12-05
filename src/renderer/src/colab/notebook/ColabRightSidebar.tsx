@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { useCallback, useMemo, useRef, useState, type PointerEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ExternalLink, History, PanelRightClose, Sparkles, SquarePen } from 'lucide-react'
@@ -143,7 +144,7 @@ export function ColabRightSidebar({
         className="flex h-11 shrink-0 items-center gap-1 border-b border-ds-border-muted pl-2.5 pr-2"
       >
         <div
-          role="tablist"
+          role="tablist" aria-label={t('colabNb.kunPanelTitle')} onKeyDown={selectTabByKey}
           className="inline-flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-[9px] bg-ds-surface-subtle p-[2px] [scrollbar-width:none]"
         >
           {tabs.map((item) => {
@@ -153,7 +154,7 @@ export function ColabRightSidebar({
                 key={item.id}
                 type="button"
                 role="tab"
-                aria-selected={active}
+                aria-selected={active} tabIndex={active ? 0 : -1}
                 onClick={() => setTab(item.id)}
                 className={`inline-flex h-[26px] shrink-0 items-center gap-1 rounded-[7px] text-[12px] transition ${
                   tabs.length >= 5 ? 'px-1.5' : 'px-2'

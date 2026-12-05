@@ -24,6 +24,7 @@ const en = {
   deleteTagInfo: 'This tag will be removed from tasks. No tasks will be deleted.',
   failure: 'Could not save the change. Try again.', duplicate: 'That name is already in use here.',
   markDone: (name: string) => `Complete: ${name}`, markOpen: (name: string) => `Reopen: ${name}`,
+  expandSubtasks: (name: string) => `Expand subtasks for ${name}`, collapseSubtasks: (name: string) => `Collapse subtasks for ${name}`,
   count: (open: number, done: number) => `${open} open · ${done} completed`,
   quadrant: 'Quadrant', unassigned: 'Unassigned', q1: 'Urgent & important', q2: 'Important, not urgent',
   q3: 'Urgent, not important', q4: 'Neither urgent nor important',
@@ -56,6 +57,7 @@ const zh: typeof en = {
   deleteTagInfo: '仅解除任务与该标签的关联，不会删除任务。',
   failure: '无法保存更改，请重试。', duplicate: '这里已有同名项目。',
   markDone: name => `完成：${name}`, markOpen: name => `恢复未完成：${name}`,
+  expandSubtasks: name => `展开「${name}」的子任务`, collapseSubtasks: name => `收起「${name}」的子任务`,
   count: (open, done) => `${open} 项未完成 · ${done} 项已完成`,
   quadrant: '象限', unassigned: '未分配', q1: '重要且紧急', q2: '重要不紧急', q3: '紧急不重要', q4: '不重要不紧急',
   quadrantHint: '切换象限不会改变任务所属清单或日期。'

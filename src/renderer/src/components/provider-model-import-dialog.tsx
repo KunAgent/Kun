@@ -1,3 +1,4 @@
+import { useDialogFocus } from './use-dialog-focus'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { AlertTriangle, Check, Info, Loader2, Search, X } from 'lucide-react'
 import type { ModelProviderProfileV1 } from '@shared/app-settings'
@@ -61,6 +62,7 @@ export function ProviderModelImportDialog({
     () => buildProviderModelImportEntries(provider, providerModelIds, catalogResult),
     [provider, providerModelIds, catalogResult]
   )
+  const focus = useDialogFocus(onCancel)
   const [page, setPage] = useState(0)
   const [query, setQuery] = useState('')
   const [kindFilter, setKindFilter] = useState<ProviderModelKind | 'all'>('all')
@@ -180,12 +182,13 @@ export function ProviderModelImportDialog({
 
   return (
     <div
-      className="ds-no-drag fixed inset-0 z-50 grid place-items-center bg-slate-950/40 p-4 backdrop-blur-md dark:bg-black/65"
+      className="ds-no-drag fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center bg-slate-950/40 p-4 backdrop-blur-md dark:bg-black/65"
+      {...focus}
       role="dialog"
       aria-modal="true"
       aria-label={t('providerModelImportTitle')}
     >
-      <section className="grid max-h-[calc(100vh-2rem)] w-full max-w-3xl grid-rows-[auto_auto_minmax(0,1fr)_auto_auto] overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-panel">
+      <section className="grid max-h-[min(100%,calc(100vh-2rem))] w-full max-w-3xl grid-rows-[auto_auto_minmax(0,1fr)_auto_auto] overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-panel">
         <header className="flex items-start justify-between gap-3 border-b border-ds-border px-5 py-4">
           <div className="grid gap-1">
             <h2 className="text-[15px] font-semibold text-ds-ink">{t('providerModelImportTitle')}</h2>
@@ -248,6 +251,7 @@ export function ProviderModelImportDialog({
               className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-card py-2 pl-9 pr-3 text-[13px] font-normal text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
               value={query}
               placeholder={t('providerModelImportSearchPlaceholder')}
+              data-dialog-initial
               aria-label={t('providerModelImportSearchPlaceholder')}
               spellCheck={false}
               onChange={(event) => setQuery(event.target.value)}

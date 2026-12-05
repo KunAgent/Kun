@@ -76,6 +76,10 @@ export function filterDiscoverItems(items: readonly MarketplaceItem[], input: {
   )
 }
 
+export function discoverCardKey(item: MarketplaceItem): string {
+  return `${item.market?.sourceId ?? 'kun'}:${item.kind}:${item.market?.release?.itemId ?? item.id}`
+}
+
 export function buildDiscoverCard(item: MarketplaceItem, input: {
   t: Translate
   state: DiscoverState
@@ -83,19 +87,19 @@ export function buildDiscoverCard(item: MarketplaceItem, input: {
 }): DiscoverCardModel {
   const { t } = input
   const category = item.categories?.[0] ? input.categoryLabels.get(item.categories[0]) ?? item.categories[0] : ''
-  const meta = item.kind === 'skill'
-    ? [item.market?.originLabel, item.market?.version ? `v${item.market.version}` : ''].filter(Boolean).join(' · ') || category
+  const meta = item.kind === 'skill' || item.market?.release
+    ? [item.market?.originLabel ?? item.market?.author, item.market?.version ? `v${item.market.version}` : ''].filter(Boolean).join(' · ') || category
     : category
   const tags = (item.categories ?? []).slice(0, 2).map((id) => input.categoryLabels.get(id) ?? id)
   const action = ACTION[item.kind === 'skill' && input.state === 'new' ? 'new' : input.state]
   return {
-    key: `${item.market?.sourceId ?? 'kun'}:${item.kind}:${item.id}`,
+    key: discoverCardKey(item),
     item,
     title: itemTitle(item, t),
     description: itemDescription(item, t),
     sourceBadge: item.market ? { tone: 'market', label: item.market.sourceLabel } : { tone: 'kun', label: t('pluginsSourceKun') },
     meta,
-    keyCount: item.kind === 'mcp' ? requiredKeysOf(item).length : 0,
+    keyCount: item.kind === 'mcp' ? (requiredKeysOf(item).length + (item.market?.requiredHeaderNames?.length ?? 0)) : 0,
     footer: item.kind === 'skill' ? [tags.join(' · '), permissionLine(t, item)].filter(Boolean).join(' · ') : permissionLine(t, item),
     action: {
       label: item.kind === 'skill' && input.state === 'new' ? t('pluginsActionInstall') : t(action.key),
@@ -110,7 +114,7 @@ export function buildPluginDetail(item: MarketplaceItem, input: {
   categoryLabels: ReadonlyMap<string, string>
 }): PluginDetail {
   const { t, state } = input
-  const required = item.kind === 'mcp' ? requiredKeysOf(item) : []
+  const required = item.kind === 'mcp' ? [...requiredKeysOf(item), ...(item.market?.requiredHeaderNames ?? [])] : []
   const optional = item.kind === 'mcp' ? (item.market?.optionalEnvKeys ?? []).filter((key) => !required.includes(key)) : []
   const statusKey = state === 'new' ? 'pluginsStateNotAdded'
     : state === 'needs-config' ? 'pluginsStatusNeedsConfig'
@@ -135,7 +139,7 @@ export function buildPluginDetail(item: MarketplaceItem, input: {
     remote: isRemote(item),
     permissions: permissionsOf(item),
     ...(item.market?.version ? { version: item.market.version } : {}),
-    ...(item.market?.originLabel ? { originLabel: item.market.originLabel } : {}),
+    ...(item.market?.originLabel || item.market?.author ? { originLabel: item.market.originLabel ?? item.market.author } : {}),
     ...(item.market?.originUrl ? { originUrl: item.market.originUrl } : {}),
     statusLabel: t(statusKey),
     primaryLabel: t(primaryKey),

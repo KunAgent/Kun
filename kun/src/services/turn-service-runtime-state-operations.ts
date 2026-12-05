@@ -1,4 +1,4 @@
-import { latestExecutedTurn } from '../domain/queue-execution-state.js'
+import { latestExecutedTurn, threadStatusForRecord } from '../domain/queue-execution-state.js'
 import { flushDurableSteering } from './durable-steering.js'
 import { createHash } from 'node:crypto'
 import type { ThreadRecord, ThreadStatus } from '../contracts/threads.js'
@@ -92,9 +92,16 @@ getAbortController(this: TurnService, turnId: string): AbortSignal | undefined {
 /** Abort active turn work without changing its persisted lifecycle state. */
 abortTurnExecution(this: TurnService, turnId: string, reason?: unknown): boolean {
     const controller = this['inflightTurns'].get(turnId)
-    if (!controller || controller.signal.aborted) return false
-    controller.abort(reason)
-    return true
+    if (controller) {
+      if (controller.signal.aborted) return false
+      controller.abort(reason)
+      return true
+    }
+    if (this['admittedTurnThreads'].has(turnId) && !this['pendingTurnAborts'].has(turnId)) {
+      this['pendingTurnAborts'].set(turnId, reason)
+      return true
+    }
+    return false
   },
 
 /**
@@ -137,6 +144,19 @@ async reconcileOrphanedTurns(this: TurnService, input: {
       const metadata = await scannedThreadMetadata(this['deps'].threadStore, scan, summary.id)
       if (!metadata?.turns.some((turn) => turn.status === 'running' || turn.status === 'queued' ||
         turn.steeringDeliveries?.some((entry) => !entry.delivered))) {
+        continue
+      }
+      if (
+        metadata.status === 'running' &&
+        !metadata.turns.some((turn) => turn.status === 'running' || turn.admissionPending ||
+          turn.steeringDeliveries?.some((entry) => !entry.delivered)) &&
+        threadStatusForRecord(metadata) === 'idle'
+      ) {
+        await this['upsertThread'](summary.id, (current) => ({
+          ...current,
+          status: threadStatusForRecord(current),
+          updatedAt: this['deps'].nowIso()
+        })).catch(() => undefined)
         continue
       }
       if (this['deps'].executionLeases) {
@@ -253,7 +273,9 @@ async reconcileOrphanedTurns(this: TurnService, input: {
           }
         }
         try {
-          await this.pauseQueuedTurns(thread.id, 'restart_recovery', turn.id)
+          if (thread.turns.some((candidate) => candidate.status === 'queued')) {
+            await this.pauseQueuedTurns(thread.id, 'restart_recovery', turn.id)
+          }
           await this.finishTurn({
             threadId: thread.id,
             turnId: turn.id,
@@ -340,7 +362,9 @@ async reconcileManagerSettledInterruptions(this: TurnService, input: {
             )
         }
         if (!recoverable) continue
-        await this.pauseQueuedTurns(thread.id, 'restart_recovery', latest.id)
+        if (thread.turns.some((candidate) => candidate.status === 'queued')) {
+          await this.pauseQueuedTurns(thread.id, 'restart_recovery', latest.id)
+        }
         sessionItems ??= await this['deps'].sessionStore.loadItems(thread.id)
         const checkpointed = await recordInterruptionCheckpoint(this, {
           threadId: thread.id,

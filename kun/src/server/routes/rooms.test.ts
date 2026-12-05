@@ -6,6 +6,9 @@ import { makeFakeModel, makeHarness } from '../../../tests/loop-test-harness.js'
 import type { Room } from '../../contracts/rooms.js'
 import type { RoomTask } from '../../contracts/room-tasks.js'
 import { SqliteRoomStore } from '../../rooms/room-store-sqlite.js'
+import { HybridMemoryStore } from '../../adapters/hybrid/hybrid-memory-store.js'
+import { MemoryCapabilityConfig } from '../../contracts/capabilities.js'
+import { AgentMemoryOwnershipSchema } from '../../memory/agent-memory-scope.js'
 import { RoomRuntime } from '../../rooms/room-runtime.js'
 import { Router } from '../router.js'
 import { dispatchRequest } from '../http-server.js'
@@ -20,9 +23,10 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'kun-room-http-'))
   const store = new SqliteRoomStore({ path: join(root, 'rooms.sqlite') })
   const h = makeHarness(makeFakeModel([]))
+  const memoryStore = new HybridMemoryStore({ dataDir: root, config: MemoryCapabilityConfig.parse({ enabled: true }) })
   const rooms = new RoomRuntime({ store, threads: h.threads, threadStore: h.threadStore,
     turns: h.turns, sessions: h.sessionStore, approvals: h.approvalGate, inputs: h.userInputGate,
-    dataDir: root, model: () => ({ model: 'fake' }), profiles: () => ({}),
+    dataDir: root, memoryStore, model: () => ({ model: 'fake' }), profiles: () => ({}),
     assertOwnership: () => store.assertOwnership(), runTurn: (id, turnId) => h.loop.runTurn(id, turnId) })
   const streams = new ThreadEventStreamRegistry()
   const runtime = { rooms, runtimeToken: 'room-token', insecure: false, eventStreamRegistry: streams } as ServerRuntime
@@ -40,6 +44,7 @@ async function fixture() {
   cleanups.push(async () => {
     streams.closeAll()
     await rooms.close()
+    await memoryStore.shutdown()
     await store.close()
     await rm(root, { recursive: true, force: true })
   })
@@ -47,6 +52,63 @@ async function fixture() {
 }
 
 describe('Rooms HTTP routes and durable storage', () => {
+  it('manages only the current private chat’s stored memories and verified sources', async () => {
+    const f = await fixture()
+    const ada = (await f.rooms.agents.create({ clientRequestId: 'ada', name: 'Fixture Ada' })).agent
+    const bea = (await f.rooms.agents.create({ clientRequestId: 'bea', name: 'Fixture Bea' })).agent
+    const dm = (await f.call(`/v1/agents/${ada.id}/conversation`, 'POST')).body.room as Room
+    const otherAgent = (await f.call(`/v1/agents/${bea.id}/conversation`, 'POST')).body.room as Room
+    const otherChat = (await f.rooms.service.create({ clientRequestId: 'other-ada', name: 'Other Ada',
+      collaborationMode: 'peer', members: [f.rooms.agents.asMember(ada)] }, { id: 'other-ada', conversationKind: 'user_agent' })).room
+    const message = (await f.rooms.service.send(dm.id, { clientRequestId: 'memory-message', body: 'Please use an amber cover.' })).message
+    const pathFor = (roomId: string, agentId = ada.id) => `/v1/rooms/${roomId}/agents/${agentId}/memories`
+    const path = pathFor(dm.id)
+    const { memory, fingerprint } = await f.rooms.agentMemory.create(ada.id, { clientRequestId: 'memory-example',
+      conversationId: dm.id, sourceMessageIds: [message.id], content: 'Use an amber cover.', type: 'preference' })
+    const storage = f.rooms.agentMemory.store()
+    const owner = (agentId: string, sourceConversationId: string, shared = false) =>
+      AgentMemoryOwnershipSchema.parse({ schemaVersion: 1, agentId, sourceConversationId, shared })
+    const foreign = await storage.create({ scope: 'user', content: 'Other chat fixture',
+      agentContext: owner(ada.id, otherChat.id, true), consolidation: { sourceMemoryIds: [memory.id],
+        sourceSessionIds: [], reason: 'synthetic derivative', evidenceStatus: 'unverified' } })
+    const wrongAgent = await storage.create({ scope: 'user', content: 'Other agent fixture', agentContext: owner(bea.id, dm.id) })
+    const unverified = await storage.create({ scope: 'user', content: 'Local handoff fixture', agentContext: owner(ada.id, dm.id),
+      sources: [{ kind: 'user', trust: 'explicit-user', locator: `room:${otherChat.id}/message:foreign`, excerpt: 'private excerpt' },
+        { kind: 'user', trust: 'explicit-user', locator: `room:${dm.id}/message:missing`, excerpt: 'missing excerpt' }] })
+
+    const initial = await f.call(path)
+    expect(initial.status, JSON.stringify(initial.body)).toBe(200)
+    expect(initial.body.entries).toHaveLength(2)
+    expect(initial.body.entries).toContainEqual(expect.objectContaining({ id: memory.id, content: memory.content,
+      sources: [{ locator: `room:${dm.id}/message:${message.id}`, excerpt: message.body }] }))
+    expect(initial.body.entries).toContainEqual(expect.objectContaining({ id: unverified.id, sources: [null, null] }))
+    expect((await f.call(path, 'GET', undefined, { authorization: 'Bearer invalid' })).status).toBe(401)
+    expect((await f.call(pathFor(dm.id, bea.id))).status).toBe(404)
+    expect((await f.call(pathFor(f.room.id))).status).toBe(404)
+    const first = (await f.call(path + '?limit=1')).body
+    expect(first.entries).toHaveLength(1)
+    expect(first.nextCursor).toBeTruthy()
+    expect((await f.call(path + '?cursor=' + first.nextCursor)).body.entries).toHaveLength(1)
+    expect((await f.call(pathFor(otherChat.id) + '?cursor=' + first.nextCursor)).status).toBe(409)
+    expect((await f.call(pathFor(otherAgent.id, bea.id))).body.entries).toEqual([])
+
+    const patch = { clientRequestId: 'correct', expectedFingerprint: fingerprint, content: 'Use a cobalt cover.' }
+    expect((await f.call(`${path}/${foreign.id}`, 'PATCH', patch)).status).toBe(404)
+    expect((await f.call(`${path}/${wrongAgent.id}`, 'PATCH', patch)).status).toBe(404)
+    expect((await f.call(`${path}/${memory.id}`, 'PATCH', { ...patch, forget: true })).status).toBe(400)
+    expect((await f.call(`${path}/${memory.id}`, 'PATCH', patch)).body).toEqual({ ok: true })
+    const corrected = (await f.call(path)).body.entries.find((entry: { id: string }) => entry.id === memory.id)
+    expect(corrected.content).toBe(patch.content)
+    expect((await f.call(`${path}/${memory.id}`, 'PATCH', { ...patch, clientRequestId: 'stale' })).status).toBe(409)
+    expect((await f.rooms.agentMemory.context(ada.id, dm.id, 'cobalt cover')).records.map((record) => record.id)).toContain(memory.id)
+    expect((await f.call(`${path}/${memory.id}`, 'PATCH', { clientRequestId: 'forget',
+      expectedFingerprint: corrected.fingerprint, forget: true })).body).toEqual({ ok: true })
+    expect((await f.call(path)).body.entries.map((entry: { id: string }) => entry.id)).toEqual([unverified.id])
+    expect((await f.rooms.agentMemory.context(ada.id, dm.id, 'cobalt cover')).records.map((record) => record.id)).not.toContain(memory.id)
+    expect((await f.call(pathFor(otherChat.id))).body.entries.map((entry: { id: string }) => entry.id)).toEqual([foreign.id])
+    expect(await f.store.get('message', message.id)).not.toBeNull()
+  })
+
   it('projects reply counts for exact loaded roots in bounded batches without crossing rooms or publishing events', async () => {
     const f = await fixture(), path = `/v1/rooms/${f.room.id}`
     const root = (await f.call(path + '/messages', 'POST', { body: 'Old root', clientRequestId: 'root', executionIntent: 'discussion' })).body.message

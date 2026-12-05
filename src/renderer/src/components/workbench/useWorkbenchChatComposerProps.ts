@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 import type { QueuedUserMessage } from '../../store/chat-store-types'
+import { setComposerDraft } from '../../store/composer-draft-store'
 import {
   canGuideQueuedMessage,
   queuedMessageMatchesRunningTurn
@@ -12,8 +14,6 @@ import type { WorkbenchChatStageProps } from './WorkbenchChatStage'
 type ComposerProps = WorkbenchChatStageProps['composerProps']
 
 type UseWorkbenchChatComposerPropsInput = {
-  input: string
-  setInput: Dispatch<SetStateAction<string>>
   composerMode: ComposerProps['mode']
   autoPlanBuildEnabled: boolean
   setComposerMode: ComposerProps['setMode']
@@ -103,8 +103,6 @@ type UseWorkbenchChatComposerPropsInput = {
 }
 
 export function useWorkbenchChatComposerProps({
-  input,
-  setInput,
   composerMode,
   autoPlanBuildEnabled,
   setComposerMode,
@@ -203,8 +201,6 @@ export function useWorkbenchChatComposerProps({
   return useMemo(() => {
     const designTaskActive = route === 'chat' && !activeSddDraft && taskSurface === 'design'
     return ({
-    input,
-    setInput,
     mode: designTaskActive ? 'agent' : composerMode,
     autoPlanBuildEnabled: route === 'chat' && !activeSddDraft && taskSurface === 'code'
       ? autoPlanBuildEnabled
@@ -339,7 +335,7 @@ export function useWorkbenchChatComposerProps({
         if (!inScope()) return false
         assertQueueEditAccount(message, useChatStore.getState)
         const text = queuedMessageComposerRestoreText(message)
-        setInput((current) => !text || current === text || current.endsWith(`\n${text}`)
+        setComposerDraft((current) => !text || current === text || current.endsWith(`\n${text}`)
           ? current : current.trim() ? `${current.replace(/\s+$/, '')}\n${text}` : text)
         return true
       })
@@ -351,7 +347,7 @@ export function useWorkbenchChatComposerProps({
     useWorktreePool,
     worktreeBranch,
     onWorktreeBranchChange: setWorktreeBranch,
-    onToggleWorktreeMode: () => setUseWorktreePool((value) => !value),
+    onToggleWorktreeMode: () => setUseWorktreePool((value: boolean) => !value),
     // `/new` is the keyboard form of New session: it lands on a reusable empty
     // thread instead of stacking another empty row beside it.
     onNewCommand: () => void createThread({
@@ -435,7 +431,6 @@ export function useWorkbenchChatComposerProps({
     restoreComposerAttachments,
     restoreQueuedMessage,
     graphEnabled,
-    input,
     interrupt,
     openDesignFileTreeSidePanel,
     openFileTreeSidePanel,
@@ -460,7 +455,6 @@ export function useWorkbenchChatComposerProps({
     setComposerModel,
     setComposerReasoningEffort,
     setComposerFastMode,
-    setInput,
     setUseWorktreePool,
     setWorktreeBranch,
     spawnSideConversation,

@@ -53,6 +53,8 @@ export type TerminalServiceDependencies = {
   spawn: TerminalHost['spawn']
   screens?: TerminalScreenFactory
   supported?: () => boolean
+  /** Resolves once the lazily loaded PTY/emulator backend is ready or has failed. */
+  whenReady?: () => Promise<void>
   now?: () => number
   id?: () => string
   activity?: TerminalActivity
@@ -186,6 +188,14 @@ export class RemoteTerminalService {
   }
 
   supported() { return this.deps.supported ? this.deps.supported() : true }
+
+  /**
+   * Capability negotiation awaits this so a lazily probed backend is not
+   * advertised as missing on the first catalog after a phone connects.
+   */
+  whenReady(): Promise<void> {
+    return this.deps.whenReady ? this.deps.whenReady() : Promise.resolve()
+  }
 
   descriptors(scopes: readonly MobileLinkScope[]) {
     const supported = this.supported()

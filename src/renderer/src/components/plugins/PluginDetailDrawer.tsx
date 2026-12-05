@@ -1,4 +1,5 @@
-import { useEffect, type ReactElement } from 'react'
+import { useDialogFocus } from '../use-dialog-focus'
+import type { ReactElement } from 'react'
 import { ExternalLink, FileText, Globe, KeyRound, Loader2, Lock, SquareTerminal, X } from 'lucide-react'
 import type { SupplyChainPermission } from '../plugin-marketplace-config'
 import { PluginAvatar, PluginBadge, pluginButton, type BadgeTone } from './PluginPrimitives'
@@ -41,13 +42,7 @@ export function PluginDetailDrawer({ t, detail, busy, onPrimary, onClose }: {
   onPrimary: () => void
   onClose: () => void
 }): ReactElement {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const focus = useDialogFocus<HTMLElement>(onClose)
 
   const openOrigin = (): void => {
     if (!detail.originUrl?.startsWith('https://') || typeof window.kunGui?.openExternal !== 'function') return
@@ -71,7 +66,7 @@ export function PluginDetailDrawer({ t, detail, busy, onPrimary, onClose }: {
   return (
     <div className="ds-no-drag fixed inset-0 z-50" role="presentation">
       <div className="absolute inset-0 bg-black/20" onMouseDown={onClose} />
-      <aside role="dialog" aria-modal="true" aria-label={detail.title} className="absolute inset-y-0 right-0 flex w-[460px] max-w-full flex-col border-l border-ds-border bg-ds-card shadow-[0_18px_48px_rgba(32,55,90,0.14)]">
+      <aside {...focus} role="dialog" aria-modal="true" aria-label={detail.title} className="absolute inset-y-0 right-0 flex w-[460px] max-w-full flex-col border-l border-ds-border bg-ds-card shadow-[0_18px_48px_rgba(32,55,90,0.14)]">
         <div className="flex items-start gap-3.5 border-b border-ds-border-muted px-6 pb-4 pt-[22px]">
           <PluginAvatar id={detail.id} title={detail.title} size={48} />
           <div className="min-w-0 flex-1">

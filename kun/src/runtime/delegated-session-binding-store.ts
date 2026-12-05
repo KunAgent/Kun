@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename, rm } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AtomicJsonFile } from '../extensions/atomic-json.js'
 import { withManagerDataMutex } from '../manager/data-mutex.js'
@@ -50,6 +50,11 @@ export class FileDelegatedSessionBindingStore implements DelegatedSessionBinding
   }
 
   async delete(threadId: string): Promise<void> {
+    const [bindingExists, stateExists] = await Promise.all([
+      pathExists(this.bindingPath(threadId)),
+      pathExists(this.providerStateRoot(threadId))
+    ])
+    if (!bindingExists && !stateExists) return
     await withManagerDataMutex(this.resourceKey(threadId), async (context) => {
       await context.withCommit(async () => {
         await context.assertCurrent()
@@ -148,6 +153,13 @@ export class FileDelegatedSessionBindingStore implements DelegatedSessionBinding
   private providerStateRoot(threadId: string): string {
     return join(this.stateDir, threadKey(threadId))
   }
+}
+
+function pathExists(path: string): Promise<boolean> {
+  return stat(path).then(() => true, (error) => {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false
+    throw error
+  })
 }
 
 function parseBinding(value: unknown): DelegatedSessionBinding | null {

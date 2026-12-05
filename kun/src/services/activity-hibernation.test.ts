@@ -283,4 +283,13 @@ describe('ActivityHibernation dormancy', () => {
     expect(h.store.get('w2')?.residency).toBe('dormant')
     expect(h.releaseResident).toHaveBeenCalledTimes(2)
   })
+
+  it('hibernates an idle failed worker after the dormant threshold', async () => {
+    const h = harness()
+    registerWorker(h.store, 'w-failed', { mainState: 'failed' })
+    h.advance(60 * MIN)
+    await h.hibernation.scanOnce()
+    expect(h.store.get('w-failed')?.residency).toBe('dormant')
+    expect(h.releaseResident).toHaveBeenCalledWith(expect.objectContaining({ unitId: 'w-failed' }))
+  })
 })

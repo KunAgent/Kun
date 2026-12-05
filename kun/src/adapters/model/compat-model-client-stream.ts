@@ -215,7 +215,10 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         yield { ...recoverableError, failure: interruptedFailure }
         return
       }
-      if (usedRetryAttempts >= maxRetryAttempts) {
+      const streamRetryCap = input.request.history.length >= 64
+        ? Math.min(2, maxRetryAttempts)
+        : maxRetryAttempts
+      if (usedRetryAttempts >= streamRetryCap) {
         yield {
           ...recoverableError,
           failure: interruptedFailure,
@@ -302,7 +305,10 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
 
         let errorBody: { text: string; exceeded: boolean } | undefined
         if (input.retry.httpStatusCodes.includes(response.status)) {
-          errorBody = await readLimitedResponseText(response, input.maxErrorBodyBytes)
+          errorBody = await readLimitedResponseText(response, input.maxErrorBodyBytes, {
+            signal: input.request.abortSignal,
+            idleTimeoutMs: 30_000
+          })
           if (input.request.abortSignal.aborted) return
           const { classification, budget } = httpFailureRetryDecision({
             status: response.status,
@@ -343,7 +349,10 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           }
         }
 
-        errorBody ??= await readLimitedResponseText(response, input.maxErrorBodyBytes)
+        errorBody ??= await readLimitedResponseText(response, input.maxErrorBodyBytes, {
+          signal: input.request.abortSignal,
+          idleTimeoutMs: 30_000
+        })
         if (input.request.abortSignal.aborted) return
         if (errorBody.exceeded) {
           yield withFirstStreamFailure({
@@ -381,7 +390,10 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         this.config.nonStreaming ||
         response.headers.get('content-type')?.includes('application/json')
       ) {
-        const json = await readLimitedResponseJson(response, input.streamLimits.maxTotalBytes)
+        const json = await readLimitedResponseJson(response, input.streamLimits.maxTotalBytes, {
+          signal: input.request.abortSignal,
+          idleTimeoutMs: 60_000
+        })
         if (input.request.abortSignal.aborted) return
         if (json.kind === 'limit') {
           yield withFirstStreamFailure({

@@ -133,7 +133,7 @@ export function ScheduleDefaultsDialog({
     >
       <div
         onMouseDown={(event) => event.stopPropagation()}
-        className="max-h-[calc(100vh-4rem)] w-full max-w-[620px] overflow-y-auto rounded-[24px] bg-ds-card p-6 shadow-[0_28px_90px_rgba(0,0,0,0.28)]"
+        className="max-h-[min(100%,calc(100vh-4rem))] w-full max-w-[620px] overflow-y-auto rounded-[24px] bg-ds-card p-6 shadow-[0_28px_90px_rgba(0,0,0,0.28)]"
       >
         <div className="flex items-start justify-between gap-4">
           <h2 className="text-[16px] font-semibold text-ds-ink">

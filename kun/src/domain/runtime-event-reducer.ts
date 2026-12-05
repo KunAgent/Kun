@@ -493,21 +493,30 @@ function appendDelta(existing: TurnItem, delta: TurnItem, deltaOffset?: number):
   return delta
 }
 
+const CUMULATIVE_SNAPSHOT_MIN_CHARS = 4
+
 function mergeAssistantDelta(existing: string, fragment: string, offset?: number): string {
   if (!fragment) return existing
+  if (
+    offset !== undefined &&
+    Number.isSafeInteger(offset) &&
+    offset >= 0 &&
+    offset < existing.length
+  ) {
+    const overlapLength = Math.min(existing.length - offset, fragment.length)
+    if (existing.slice(offset, offset + overlapLength) !== fragment.slice(0, overlapLength)) {
+      return existing
+    }
+    return `${existing}${fragment.slice(overlapLength)}`
+  }
   // Cumulative snapshots and exact full-text redelivery must replace/extend,
-  // never fail-open into Answer×N persistence.
-  if (existing === fragment || existing.startsWith(fragment)) return existing
-  if (fragment.startsWith(existing)) return fragment
-  if (offset === undefined || !Number.isSafeInteger(offset) || offset < 0 || offset > existing.length) {
-    return `${existing}${fragment}`
+  // never fail-open into Answer×N persistence, while short incremental tokens
+  // matching an earlier prefix must still append normally.
+  if (existing.trim().length >= CUMULATIVE_SNAPSHOT_MIN_CHARS) {
+    if (existing === fragment) return existing
+    if (fragment.startsWith(existing)) return fragment
   }
-  const overlapLength = Math.min(existing.length - offset, fragment.length)
-  if (existing.slice(offset, offset + overlapLength) !== fragment.slice(0, overlapLength)) {
-    if (existing.includes(fragment)) return existing
-    return offset === existing.length ? `${existing}${fragment}` : existing
-  }
-  return `${existing}${fragment.slice(overlapLength)}`
+  return `${existing}${fragment}`
 }
 
 function ensureTurn(

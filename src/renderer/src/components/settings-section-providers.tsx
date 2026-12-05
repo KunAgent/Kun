@@ -1,4 +1,5 @@
 import { sharedModelProfiles } from './settings-section-providers-shared-reconcile'
+import { harnessOwnsAccountKind } from '../../../../kun/src/contracts/harness-accounts'
 import type {
   ModelProviderModelProfileV1,
   ModelProviderPresetMode,
@@ -258,6 +259,7 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
   }, [draftProvider, modelProviders])
   const displayProviders = useMemo(() => {
     const providersWithCredentialDrafts = modelProviders
+      .filter((item) => !harnessOwnsAccountKind(item.kind))
       .filter((item) => pendingSharedProviderDeletions.current.get(item.id)?.committedRevision === null ||
         pendingSharedProviderDeletions.current.get(item.id) === undefined)
       .map((item) => {
@@ -280,7 +282,8 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
             : {})
         }
       })
-    return mergeProviderDraftForDisplay(providersWithCredentialDrafts, draftProvider)
+    return mergeProviderDraftForDisplay(providersWithCredentialDrafts,
+      draftProvider && !harnessOwnsAccountKind(draftProvider.kind) ? draftProvider : null)
   }, [credentialDrafts, draftProvider, modelProviders, sharedConnections])
   const activeProvider =
     displayProviders.find((item) => item.id === selectedProviderId) ??

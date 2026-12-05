@@ -1,4 +1,5 @@
 import { restoredThreadContextSnapshot } from './thread-context-snapshot'
+import { mergePaginatedHistoryBlocks } from './chat-projection-history-merge'
 import type {
   RequestContextSnapshot,
   ChatBlock,
@@ -29,6 +30,7 @@ import {
 
 export const THREAD_SNAPSHOT_CACHE_MAX_ENTRIES = 6
 export const THREAD_SNAPSHOT_CACHE_MAX_BYTES = 32 * 1024 * 1024
+export const THREAD_EXPANDED_HISTORY_PARK_MAX_BYTES = 8 * 1024 * 1024
 // A snapshot normally gets the actual HTTP payload size on hydration. The
 // conservative fallback still makes a locally-created thread bounded if it is
 // switched away before a durable detail response has been observed.
@@ -226,6 +228,8 @@ function normalizedPayloadBytes(value: number | undefined): number {
     : UNKNOWN_SNAPSHOT_BYTES
 }
 
+const snapshotTextEncoder = new TextEncoder()
+
 /** Estimate retained bytes without allocating a full serialized projection. */
 function estimateSnapshotBytes(value: unknown): number {
   let bytes = 0
@@ -236,22 +240,29 @@ function estimateSnapshotBytes(value: unknown): number {
   }
   const addString = (text: string): boolean => {
     if (!add(2)) return false
-    for (let index = 0; index < text.length; index += 1) {
-      const code = text.charCodeAt(index)
-      let amount = 1
-      if (code === 0x22 || code === 0x5c || code < 0x20) amount = code < 0x20 ? 6 : 2
-      else if (code < 0x80) amount = 1
-      else if (code < 0x800) amount = 2
-      else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
-        const next = text.charCodeAt(index + 1)
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          amount = 4
-          index += 1
-        } else amount = 3
-      } else amount = 3
-      if (!add(amount)) return false
+    if (text.length > THREAD_SNAPSHOT_CACHE_MAX_BYTES - bytes) {
+      bytes = SNAPSHOT_ESTIMATE_OVERFLOW
+      return false
     }
-    return true
+    if (text.length <= 128) {
+      for (let index = 0; index < text.length; index += 1) {
+        const code = text.charCodeAt(index)
+        let amount = 1
+        if (code === 0x22 || code === 0x5c || code < 0x20) amount = code < 0x20 ? 6 : 2
+        else if (code < 0x80) amount = 1
+        else if (code < 0x800) amount = 2
+        else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+          const next = text.charCodeAt(index + 1)
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            amount = 4
+            index += 1
+          } else amount = 3
+        } else amount = 3
+        if (!add(amount)) return false
+      }
+      return true
+    }
+    return add(snapshotTextEncoder.encode(text).byteLength)
   }
   const visit = (candidate: unknown): boolean => {
     if (candidate === null) return add(4)
@@ -381,6 +392,10 @@ export function snapshotThreadProjection(state: ChatState, payloadBytes?: number
   })
 }
 
+export function peekThreadSnapshot(threadId: string): ThreadSnapshot | null {
+  return snapshots.get(threadId) ?? null
+}
+
 export function getThreadSnapshot(
   threadId: string,
   expectedFingerprint?: string
@@ -436,10 +451,20 @@ export function getThreadSnapshotForSelection(thread: NormalizedThread): ThreadS
   return refreshed
 }
 
+export function canParkExpandedHistoryBlocks(blocks: readonly ChatBlock[]): boolean {
+  return estimateSnapshotBytes(blocks) <= THREAD_EXPANDED_HISTORY_PARK_MAX_BYTES
+}
+
 export function buildPrefetchedThreadSnapshot(
   thread: NormalizedThread,
   detail: ThreadDetail,
-  options: { allowRunning?: boolean } = {}
+  options: {
+    allowRunning?: boolean
+    previous?: Pick<
+      ThreadSnapshot,
+      'blocks' | 'threadHasMoreHistory' | 'threadHistoryCursor' | 'turnDurationByUserId'
+    > | null
+  } = {}
 ): ThreadSnapshot | null {
   const labeledBlocks =
     detail.relation === 'side' && detail.model
@@ -453,7 +478,23 @@ export function buildPrefetchedThreadSnapshot(
   const busy = detail.activeTurn !== undefined ? Boolean(detail.activeTurn) :
     threadSnapshotLooksRunning(loaded, detail.threadStatus, detail.latestTurnStatus)
   if (busy && !options.allowRunning) return null
-  const blocks = busy ? loaded : settlePendingRuntimeWorkAfterInterrupt(loaded)
+  const rawBlocks = busy ? loaded : settlePendingRuntimeWorkAfterInterrupt(loaded)
+  const mergedHistory = detail.hasMoreHistory === true && options.previous?.blocks.length
+    ? mergePaginatedHistoryBlocks({
+        current: options.previous.blocks,
+        currentHasMore: options.previous.threadHasMoreHistory,
+        currentCursor: options.previous.threadHistoryCursor,
+        incoming: rawBlocks,
+        incomingHasMore: true,
+        incomingCursor: detail.historyCursor
+      })
+    : {
+        blocks: rawBlocks,
+        threadHasMoreHistory: detail.hasMoreHistory === true,
+        threadHistoryCursor: detail.historyCursor ?? null,
+        preservedPrefix: false
+      }
+  const blocks = mergedHistory.blocks
   const turnId = detail.activeTurn !== undefined ? detail.activeTurn?.id : detail.latestTurnId
   const queuedMessages = reconcileQueuedMessages(queuedMessagesForThread(thread.id), {
     busy,
@@ -466,8 +507,8 @@ export function buildPrefetchedThreadSnapshot(
     fingerprint: threadSnapshotFingerprint(thread),
     blocks,
     lastSeq: detail.latestSeq,
-    threadHistoryCursor: detail.historyCursor ?? null,
-    threadHasMoreHistory: detail.hasMoreHistory === true,
+    threadHistoryCursor: mergedHistory.threadHistoryCursor,
+    threadHasMoreHistory: mergedHistory.threadHasMoreHistory,
     ...restoredLiveProjection(detail.latestSeq, busy ? detail.liveProjection : undefined),
     busy,
     busyUnconfirmed: busy,
@@ -478,7 +519,9 @@ export function buildPrefetchedThreadSnapshot(
         ? detail.activeTurn?.orchestration : detail.latestTurnOrchestration,
       currentTurnUserId: busy ? detail.latestUserMessageId ?? findLatestUserBlockId(blocks) : null,
       latestTurnStartedAtMs: detail.latestTurnStartedAtMs,
-      turnDurationByUserId: detail.turnDurationByUserId ?? {}
+      turnDurationByUserId: mergedHistory.preservedPrefix
+        ? { ...options.previous!.turnDurationByUserId, ...(detail.turnDurationByUserId ?? {}) }
+        : (detail.turnDurationByUserId ?? {})
     }),
     activeThreadRelation: detail.relation ?? thread.relation ?? 'primary',
     activeThreadParentId: detail.parentThreadId ?? thread.parentThreadId ?? null,

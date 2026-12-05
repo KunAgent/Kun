@@ -43,7 +43,12 @@ export function hydrateThreadItems(
   }
   const itemsByTurn = new Map<string, TurnItem[]>()
   for (const item of publicItems) {
-    itemsByTurn.set(item.turnId, [...(itemsByTurn.get(item.turnId) ?? []), item])
+    let bucket = itemsByTurn.get(item.turnId)
+    if (!bucket) {
+      bucket = []
+      itemsByTurn.set(item.turnId, bucket)
+    }
+    bucket.push(item)
   }
   const knownTurnIds = new Set(thread.turns.map((turn) => turn.id))
   const turns = thread.turns.map((turn): Turn => {

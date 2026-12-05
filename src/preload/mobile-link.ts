@@ -2,11 +2,21 @@ import { CONTROL_PACKAGE_CHANNELS as control } from '../shared/control-package'
 import { ipcRenderer } from 'electron'
 import { COMPUTER_ACCESS_CHANNELS as computers } from '../shared/computer-access'
 import { DIRECT_LINK_CHANNELS as direct } from '../shared/direct-link'
+import { HTML_SYNC_CHANNELS as htmlSync } from '../shared/html-file-sync'
 import {
   MOBILE_LINK_CHANNELS as channels,
   type MobileLinkApi
 } from '../shared/mobile-link'
 export const mobileLink: MobileLinkApi = {
+  htmlSync: {
+    targets: () => ipcRenderer.invoke(htmlSync.targets),
+    prepare: (target, selection) => ipcRenderer.invoke(htmlSync.command, { target, command: { ...selection, action: 'prepare' } }),
+    send: (target, selection, version) => navigator.userActivation.isActive
+      ? ipcRenderer.invoke(htmlSync.command, { target, command: { ...selection, version, action: 'send' } })
+      : Promise.reject(Error('DESKTOP_WINDOW_INACTIVE')),
+    status: (target, offerId) => ipcRenderer.invoke(htmlSync.command, { target, command: { action: 'status', offerId } }),
+    cancel: (target, offerId) => ipcRenderer.invoke(htmlSync.command, { target, command: { action: 'cancel', offerId } })
+  },
   computers: {
     status: () => ipcRenderer.invoke(computers.status), refresh: () => ipcRenderer.invoke(computers.refresh),
     pair: id => ipcRenderer.invoke(computers.pair, id), open: id => ipcRenderer.invoke(computers.open, id),
@@ -33,7 +43,7 @@ export const mobileLink: MobileLinkApi = {
     revoke: id => ipcRenderer.invoke(direct.revoke, id)
   },
   reconnect: () => ipcRenderer.invoke(channels.reconnect),
-  entitlements: () => ipcRenderer.invoke(channels.entitlements),
+  entitlements: mode => ipcRenderer.invoke(channels.entitlements, mode),
   status: (passive?: boolean) => ipcRenderer.invoke(channels.status, passive),
   enable: (value) => ipcRenderer.invoke(channels.enable, value),
   resetIdentity: () => ipcRenderer.invoke(channels.resetIdentity),

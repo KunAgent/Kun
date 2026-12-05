@@ -524,6 +524,7 @@
   "thoughtStep": "Thought ({{count}} step)",
   "thoughtSteps": "Thought ({{count}} steps)",
   "timelineShowEarlierTurns": "Show {{count}} earlier turns",
+  "timelineShowEarlierHistory": "पहले का इतिहास दिखाएँ",
   "timelineCollapseEarlierTurns": "केवल हाल के मोड़ दिखाएँ",
   "timelineJumpRailLabel": "एक प्रश्न पर जाएं",
   "timelineJumpTurn": "Jump to question {{index}}",

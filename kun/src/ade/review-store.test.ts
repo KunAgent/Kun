@@ -138,6 +138,28 @@ describe('FileReviewStore', () => {
     expect(file.requests).toHaveLength(200)
     expect(file.requests.at(-1)?.round).toBe(200)
     expect(file.reservations).toHaveLength(0)
+  }, 15_000)
+
+  it('prunes resolved then sent comments before draft comments when exceeding 2000', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kun-reviews-prune-'))
+    dirs.push(dir)
+    const store = new FileReviewStore(dir, () => NOW, nextId)
+    const seed = await store.create('tws_p1', commentInput)
+    const comments = Array.from({ length: 2_000 }, (_, index) => ({
+      ...seed,
+      commentId: `rvc_p${String(index).padStart(8, '0')}`,
+      line: index + 1,
+      state: index === 0 ? 'draft' as const : index === 1 ? 'resolved' as const : 'sent' as const,
+      updatedAt: `2026-09-01T12:${String(Math.floor(index / 60) % 60).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`
+    }))
+    await writeAdeJson(adeReviewFile(dir, 'tws_p1'), { comments, requests: [] })
+    await store.create('tws_p1', { ...commentInput, body: 'new draft 1' })
+    await store.create('tws_p1', { ...commentInput, body: 'new draft 2' })
+    const saved = await store.list('tws_p1')
+    expect(saved.comments).toHaveLength(2_000)
+    expect(saved.comments.some((c) => c.commentId === 'rvc_p00000000')).toBe(true)
+    expect(saved.comments.some((c) => c.commentId === 'rvc_p00000001')).toBe(false)
+    expect(saved.comments.some((c) => c.commentId === 'rvc_p00000002')).toBe(false)
   })
 
   it('reads a legacy file with 201 sent rounds without discarding its history', async () => {

@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../use-dialog-focus'
 import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Play, X } from 'lucide-react'
@@ -64,6 +65,7 @@ export function RunInputDialog({
   onRun: (input: Record<string, unknown>) => void
   onClose: () => void
 }): ReactElement {
+  const focus = useDialogFocus(onClose)
   const { t } = useTranslation('common')
   const trigger = workflow.nodes.find((node) => node.type === 'manual-trigger')
   const schema: WorkflowInputFieldV1[] = trigger && trigger.type === 'manual-trigger' ? trigger.config.inputSchema ?? [] : []
@@ -82,15 +84,20 @@ export function RunInputDialog({
   return (
     <div className="ds-no-drag fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-6" onClick={onClose}>
       <div
-        className="flex max-h-[80vh] w-[460px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-xl"
+        className="flex max-h-[min(100%,80vh)] w-[460px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-xl"
+        {...focus}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('workflowRunWithInputs')}
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex shrink-0 items-center justify-between border-b border-ds-border px-5 py-3.5">
           <span className="text-[14px] font-semibold text-ds-ink">{t('workflowRunWithInputs')}</span>
           <button
             type="button"
+            aria-label={t('close')}
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
           >
             <X className="h-4 w-4" strokeWidth={1.8} />
           </button>

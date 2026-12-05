@@ -1,0 +1,591 @@
+/*
+ * Unified composer capsule: the model trigger and the reasoning quick control
+ * share one pill. At rest nothing is outlined; hovering the pill (or opening a
+ * part of it) reveals the shape. The Agent rail lives inside the model panel.
+ */
+.ds-composer-model-picker.is-split {
+  gap: 0;
+  border-radius: 999px;
+  transition: box-shadow 140ms ease;
+}
+
+.ds-composer-model-picker.is-split:hover,
+.ds-composer-model-picker.is-split:focus-within {
+  box-shadow: inset 0 0 0 1px var(--ds-border-muted);
+}
+
+.ds-composer-model-picker.is-split .ds-composer-model-trigger {
+  min-width: 0;
+  border-radius: 999px 0 0 999px;
+  padding-right: 6px;
+}
+
+.ds-composer-model-split-divider {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--ds-border);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.ds-composer-model-picker.is-split:hover .ds-composer-model-split-divider,
+.ds-composer-model-picker.is-split:focus-within .ds-composer-model-split-divider {
+  opacity: 1;
+}
+
+/* The engine badge: the Agent that executes the model, shown on the model icon. */
+.ds-composer-model-trigger-avatar {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.ds-composer-model-trigger-engine {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  border-radius: 50%;
+  background: var(--ds-surface-card);
+  box-shadow: 0 0 0 1.5px var(--ds-surface-card);
+}
+
+/* Reasoning hot zone: tap for the popover, press and drag sideways to scrub. */
+.ds-composer-effort-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px 0 7px;
+  border-radius: 0 999px 999px 0;
+  color: var(--ds-text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  outline: none;
+  touch-action: pan-y;
+  user-select: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ds-composer-effort-trigger.is-scrubbable {
+  cursor: ew-resize;
+}
+
+.ds-composer-effort-trigger:not(:disabled):hover,
+.ds-composer-effort-trigger.is-open,
+.ds-composer-effort-trigger[data-scrubbing] {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+
+.ds-composer-effort-trigger:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-accent) 30%, transparent);
+}
+
+.ds-composer-effort-label.is-maximum {
+  color: var(--ds-accent);
+  font-weight: 600;
+}
+
+.ds-composer-effort-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.ds-composer-effort-bars i {
+  width: 3px;
+  border-radius: 1px;
+  background: var(--ds-border-strong, var(--ds-border));
+  transition: background-color 140ms ease;
+}
+
+.ds-composer-effort-bars i:nth-child(1) { height: 4px; }
+.ds-composer-effort-bars i:nth-child(2) { height: 6px; }
+.ds-composer-effort-bars i:nth-child(3) { height: 9px; }
+.ds-composer-effort-bars i:nth-child(4) { height: 12px; }
+
+.ds-composer-effort-bars i.is-on {
+  background: var(--ds-text-muted);
+}
+
+.ds-composer-effort-trigger[data-effort-level='max'] .ds-composer-effort-bars i.is-on {
+  background: var(--ds-accent);
+}
+
+.ds-composer-effort-bars.is-auto i {
+  opacity: 0.55;
+}
+
+.ds-composer-effort-hud {
+  position: fixed;
+  z-index: 1001;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--ds-text);
+  color: var(--ds-surface-card);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.ds-composer-effort-popover {
+  --effort-violet: #7c3aed;
+  --effort-fill: color-mix(in srgb, var(--effort-violet) 69%, var(--ds-surface-elevated));
+  --effort-thumb: 28px;
+  --effort-thumb-radius: calc(var(--effort-thumb) / 2);
+  --effort-thumb-border: color-mix(in srgb, var(--ds-text-muted) 86%, var(--ds-border));
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 16px;
+  background: var(--ds-surface-elevated);
+  color: var(--ds-text-muted);
+  box-shadow: 0 4px 10px rgb(15 23 42 / 8%);
+  animation: ds-composer-model-panel-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-theme='dark'] .ds-composer-effort-popover {
+  --effort-violet: #ad7bf9;
+  box-shadow: var(--ds-shadow-overlay);
+}
+
+.ds-composer-effort-heading {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 24px;
+  align-items: start;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.ds-composer-effort-context {
+  grid-column: 2;
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+  text-align: center;
+}
+
+.ds-composer-effort-value {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--effort-violet);
+}
+
+.ds-composer-effort-model {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 16px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.ds-composer-effort-model span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-composer-effort-model svg { flex: none; }
+
+.ds-composer-effort-action {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+}
+
+.ds-composer-effort-action[aria-pressed='true'] {
+  color: var(--effort-violet);
+  background: color-mix(in srgb, var(--effort-violet) 12%, transparent);
+}
+
+.ds-composer-effort-action[aria-pressed='true'] svg { fill: currentColor; }
+
+button.ds-composer-effort-action:not(:disabled, [aria-disabled='true']):hover {
+  background: var(--ds-surface-hover);
+}
+
+button.ds-composer-effort-action:is(:disabled, [aria-disabled='true']) { opacity: 0.55; }
+.ds-composer-effort-model:enabled:hover { color: var(--ds-text); }
+
+.ds-composer-effort-popover :is(button, input):focus-visible {
+  outline: 2px solid var(--effort-violet);
+  outline-offset: 2px;
+}
+
+.ds-composer-effort-slider {
+  position: relative;
+  height: var(--effort-thumb);
+  border-radius: var(--ds-radius-pill);
+}
+
+.ds-composer-effort-track {
+  position: absolute;
+  inset: 2px 0;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--ds-border);
+  pointer-events: none;
+}
+
+.ds-composer-effort-scale {
+  position: absolute;
+  inset: 0 var(--effort-thumb-radius);
+}
+
+.ds-composer-effort-fill {
+  position: absolute;
+  inset: 0 calc(100% - var(--effort-progress)) 0 calc(0px - var(--effort-thumb-radius));
+  background: var(--effort-fill);
+}
+
+.ds-composer-effort-fill[data-at-end] { right: calc(0px - var(--effort-thumb-radius)); }
+
+.ds-composer-effort-stop {
+  position: absolute;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ds-text-muted) 46%, var(--ds-border));
+}
+
+.ds-composer-effort-stop[data-reached] { background: rgb(255 255 255 / 46%); }
+
+.ds-composer-effort-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ds-composer-effort-range:disabled { cursor: default; }
+
+/* Chromium aligns the thumb center with the inset scale at every step. */
+.ds-composer-effort-range::-webkit-slider-runnable-track {
+  height: var(--effort-thumb);
+  background: transparent;
+}
+
+.ds-composer-effort-range::-webkit-slider-thumb {
+  width: var(--effort-thumb);
+  height: var(--effort-thumb);
+  border: 1px solid var(--effort-thumb-border);
+  border-radius: 50%;
+  appearance: none;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 10%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-composer-effort-popover { animation: none; }
+}
+
+@media (forced-colors: active) {
+  .ds-composer-effort-track { display: none; }
+  .ds-composer-effort-range,
+  .ds-composer-effort-range::-webkit-slider-thumb { appearance: auto; }
+}
+
+/* Agent rail: one cell per Agent, a thin accent bar marks the executing one. */
+.ds-composer-agent-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 52px;
+  padding: 8px 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--ds-border-muted);
+  background: var(--ds-surface-subtle);
+  scrollbar-width: none;
+}
+
+.ds-composer-agent-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-composer-agent-rail-item {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  outline: none;
+  transition: background-color 120ms ease;
+}
+
+.ds-composer-agent-rail-item:not(:disabled):hover {
+  background: var(--ds-surface-hover);
+}
+
+.ds-composer-agent-rail-item:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-accent) 35%, transparent);
+}
+
+.ds-composer-agent-rail-item.is-selected {
+  background: var(--ds-accent-soft);
+}
+
+.ds-composer-agent-rail-item.is-selected::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--ds-accent);
+}
+
+.ds-composer-agent-rail-item.is-unavailable {
+  opacity: 0.5;
+}
+
+.ds-composer-agent-rail-busy {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  color: var(--ds-text-faint);
+}
+
+/* Remaining subscription allowance of the Agent's own sign-in, under its icon. */
+.ds-composer-agent-rail-quota {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 2px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--ds-border);
+}
+
+.ds-composer-agent-rail-quota::after {
+  content: '';
+  display: block;
+  width: var(--ds-rail-quota, 0%);
+  height: 100%;
+  border-radius: inherit;
+  background: #22a06b;
+}
+
+.ds-composer-agent-rail-quota[data-quota-level='low']::after {
+  background: #d97706;
+}
+
+.ds-composer-agent-rail-quota[data-quota-level='critical']::after {
+  background: #dc2626;
+}
+
+/* A model row that offers other engines or the inline level wraps its button. */
+.ds-model-row-main {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ds-model-row-main > button {
+  min-width: 0;
+  flex: 1;
+}
+
+.ds-model-row-engines {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.ds-model-row:hover .ds-model-row-engines,
+.ds-model-row:focus-within .ds-model-row-engines {
+  opacity: 1;
+}
+
+.ds-model-row-engine {
+  display: flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  outline: none;
+  transition: background-color 120ms ease;
+}
+
+.ds-model-row-engine:hover,
+.ds-model-row-engine:focus-visible {
+  background: var(--ds-surface-hover);
+}
+
+.ds-model-row-engine:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-accent) 35%, transparent);
+}
+
+.ds-model-row-effort {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  padding: 2px 12px 8px;
+}
+
+.ds-model-row-effort-step {
+  display: flex;
+  width: 18px;
+  height: 18px;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 4px;
+  outline: none;
+}
+
+.ds-model-row-effort-step:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-accent) 35%, transparent);
+}
+
+.ds-model-row-effort-step i {
+  display: block;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--ds-border-strong, var(--ds-border));
+  transition: background-color 120ms ease;
+}
+
+.ds-model-row-effort-step.is-filled i {
+  background: var(--ds-accent);
+}
+
+.ds-model-row-effort-label {
+  margin-left: 6px;
+  align-self: center;
+  color: var(--ds-text-muted);
+  font-size: 11.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-model-row-engines {
+    transition: none;
+  }
+}
+
+.ds-composer-agent-rail-divider {
+  flex: none;
+  width: 20px;
+  height: 1px;
+  background: var(--ds-border);
+}
+
+.ds-composer-agent-rail-manage {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-top: auto;
+  border-radius: 9px;
+  color: var(--ds-text-faint);
+  outline: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ds-composer-agent-rail-manage:hover,
+.ds-composer-agent-rail-manage:focus-visible {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+
+/* Only an Agent that cannot host the thread's workspace scope is refused; the notice covers the whole panel, not the narrow rail. */
+.ds-composer-agent-confirm {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 16px;
+  background: var(--ds-surface-card);
+}
+
+/* Handoff notice above the card: the next message moves to another Agent. */
+.ds-composer-handoff {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 14px 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--ds-accent-soft);
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  animation: ds-composer-handoff-in 160ms ease-out;
+}
+
+.ds-composer-handoff-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-composer-handoff-undo {
+  flex: none;
+  border-radius: 6px;
+  padding: 1px 6px;
+  color: var(--ds-accent);
+  font-weight: 500;
+  outline: none;
+  transition: background-color 120ms ease;
+}
+
+.ds-composer-handoff-undo:hover,
+.ds-composer-handoff-undo:focus-visible {
+  background: var(--ds-surface-hover);
+}
+
+@keyframes ds-composer-handoff-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-composer-handoff {
+    animation: none;
+  }
+
+  .ds-composer-effort-popover {
+    animation: none !important;
+  }
+
+  .ds-composer-model-picker.is-split,
+  .ds-composer-model-split-divider,
+  .ds-composer-effort-bars i {
+    transition-duration: 0ms !important;
+  }
+}

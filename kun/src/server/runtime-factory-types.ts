@@ -55,6 +55,9 @@ export type KunServeRuntimeOptions = {
   retry?: ModelRequestRetryConfig
   headers?: Record<string, string>
   providers?: Record<string, ServeProviderConfig>
+  /** Agent-owned SDK accounts. Historical turns address these by their original connection ID. */
+  harnessAccounts?: Record<string, ServeProviderConfig>
+  legacyHarnessAccountId?: string
   routePools?: ModelRoutePoolConfig[]
   providerFailover?: ModelFailoverGroup[]
   localModelGateway?: LocalModelGatewayConfig

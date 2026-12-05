@@ -7,6 +7,7 @@ import {
   type QueuedComposerMessage
 } from './FloatingComposerQueuedMessages'
 import css from './FloatingComposerQueuedMessages.module.css'
+import { resetToasts, useToastStore } from '../../toast/toast-store'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -44,6 +45,8 @@ describe('FloatingComposerQueuedMessages paused queue and row menu', () => {
 
   afterEach(async () => {
     await act(async () => root.unmount())
+    resetToasts()
+    vi.unstubAllGlobals()
     container.remove()
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false
   })
@@ -120,11 +123,54 @@ describe('FloatingComposerQueuedMessages paused queue and row menu', () => {
     )!
     await act(async () => moveTop.click())
     expect(onReorder).toHaveBeenCalledWith('q-3', 'q-1', 'before')
+    expect(document.activeElement).toBe(thirdRow.querySelector('[data-queued-message-drag-handle]'))
     expect(document.body.querySelector('[data-queued-message-menu]')).toBeNull()
 
     const firstMore = container.querySelector('[data-queued-message-id="q-1"]')!
       .querySelector<HTMLButtonElement>('[data-queued-message-action="more"]')!
     await act(async () => firstMore.click())
     expect(document.body.querySelector('[data-queued-message-action="move-top"]')).toBeNull()
+  })
+
+  it('copies the displayed text, announces the outcome and returns focus to the menu trigger', async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'))
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    await render({ messages: [message('q', { displayText: 'Visible text' })] })
+    const more = container.querySelector<HTMLButtonElement>('[data-queued-message-action="more"]')!
+    const copy = async (): Promise<void> => {
+      await act(async () => more.click())
+      const item = document.querySelector<HTMLButtonElement>('[data-queued-message-action="copy"]')!
+      expect(document.activeElement).toBe(item)
+      await act(async () => item.click())
+      expect(document.activeElement).toBe(more)
+      expect(more.getAttribute('aria-expanded')).toBe('false')
+    }
+    await copy()
+    expect(writeText).toHaveBeenCalledWith('Visible text')
+    expect(useToastStore.getState().items).toMatchObject([{ tone: 'success', title: 'copySuccess' }])
+    await copy()
+    expect(useToastStore.getState().items).toMatchObject([{ tone: 'error', title: 'copyFailed' }])
+    vi.stubGlobal('navigator', {})
+    resetToasts()
+    await copy()
+    expect(useToastStore.getState().items).toMatchObject([{ tone: 'error', title: 'copyFailed' }])
+  })
+
+  it('opens at the last action with ArrowUp, navigates in the portal and exits on Escape', async () => {
+    await render({ messages: [message('first'), message('second')], onReorder: vi.fn() })
+    const more = container.querySelector<HTMLButtonElement>('[data-queued-message-id="second"] [aria-haspopup="menu"]')!
+    const press = async (key: string): Promise<void> => {
+      await act(async () => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      })
+    }
+    more.focus()
+    await press('ArrowUp')
+    expect(document.activeElement?.getAttribute('data-queued-message-action')).toBe('copy')
+    await press('Home')
+    expect(document.activeElement?.getAttribute('data-queued-message-action')).toBe('move-top')
+    await press('Escape')
+    expect(document.activeElement).toBe(more)
+    expect(more.getAttribute('aria-expanded')).toBe('false')
   })
 })

@@ -296,8 +296,10 @@ export class FileMemoryStore implements MemoryStore {
       deletedAt: current.deletedAt ?? now,
       updatedAt: now
     })
-    const affected = memoryDescendants((await readCanonicalMemoryDirectory(this.options.rootDir)).records, id)
-    await recordMemoryForgetting(this.options.rootDir, affected, false, now)
+    const records = (await readCanonicalMemoryDirectory(this.options.rootDir)).records
+    const conversationOnly = access?.agent?.manage === true && access.agent.conversationId !== undefined
+    const affected = memoryDescendants(conversationOnly ? records.filter((record) => agentMemoryVisible(record, access)) : records, id)
+    await recordMemoryForgetting(this.options.rootDir, affected, false, now, undefined, conversationOnly)
     const revised = reviseMemory(current, next, 'forget')
     for (const record of affected) {
       await this.write(record.id === id ? revised : reviseMemory(record,

@@ -58,12 +58,13 @@ export function completionProjectionEffects(input: {
 
 export function terminalFailureProjectionEffects(
   threadId: string | null,
-  releaseWorktree: boolean
+  releaseWorktree: boolean,
+  drainQueue = true
 ): ChatProjectionEffect[] {
   return [
     { type: 'sync_completion_poll' },
     { type: 'refresh_threads' },
     ...(releaseWorktree ? [{ type: 'release_worktree' as const, threadId }] : []),
-    { type: 'drain_queued_messages' }
+    ...(drainQueue ? [{ type: 'drain_queued_messages' as const }] : [])
   ]
 }

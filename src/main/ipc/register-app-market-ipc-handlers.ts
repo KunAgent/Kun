@@ -1,5 +1,9 @@
 import { app, ipcMain } from 'electron'
 import { join } from 'node:path'
+import { KUN_HUB_SOURCE_ID } from '../../shared/market/market-types'
+import type { ArtAccountAccess } from '../art-assets/account-access'
+import { KUN_HUB_SOURCE } from '../services/market/kun-hub-catalog'
+import { KunHubMarket } from '../services/market/kun-hub-market'
 import { MarketService } from '../services/market/market-service'
 import { marketFetch } from '../services/market/market-http'
 import { planMarketMcpInstallFromCatalog } from '../services/market/market-mcp-plan'
@@ -17,7 +21,7 @@ import { parseIpcPayload } from './app-ipc-handler-utils'
  * catalog cache, install flow and marketplace UI are source-agnostic.
  */
 export function registerAppMarketIpcHandlers(
-  options: { service?: MarketService } = {}
+  options: { service?: MarketService; account?: ArtAccountAccess } = {}
 ): MarketService {
   const service = options.service ?? new MarketService({
     sources: [youdaoMarketSource],
@@ -25,21 +29,32 @@ export function registerAppMarketIpcHandlers(
     fetcher: marketFetch
   })
 
-  ipcMain.handle('market:list-sources', () => service.listSources())
+  const hub = options.account ? new KunHubMarket(options.account, marketFetch) : undefined
+  ipcMain.handle('market:list-sources', () => [
+    ...(hub ? [KUN_HUB_SOURCE] : []),
+    ...service.listSources()
+  ])
 
   ipcMain.handle('market:get-catalog', async (_, payload: unknown) => {
     const request = parseIpcPayload('market:get-catalog', marketCatalogPayloadSchema, payload)
-    return service.getCatalog(request.sourceId, request.mode ?? 'auto')
+    const mode = request.mode ?? 'auto'
+    return hub && request.sourceId === KUN_HUB_SOURCE_ID
+      ? hub.getCatalog(mode)
+      : service.getCatalog(request.sourceId, mode)
   })
 
   ipcMain.handle('market:install-skill', async (_, payload: unknown) => {
     const request = parseIpcPayload('market:install-skill', marketInstallSkillPayloadSchema, payload)
-    return installMarketSkill(request, { service, fetcher: marketFetch })
+    return hub && request.sourceId === KUN_HUB_SOURCE_ID
+      ? hub.installSkill(request)
+      : installMarketSkill(request, { service, fetcher: marketFetch })
   })
 
   ipcMain.handle('market:plan-mcp-install', async (_, payload: unknown) => {
     const request = parseIpcPayload('market:plan-mcp-install', marketMcpInstallPayloadSchema, payload)
-    return planMarketMcpInstallFromCatalog(request, { service, fetcher: marketFetch })
+    return hub && request.sourceId === KUN_HUB_SOURCE_ID
+      ? hub.planMcp(request)
+      : planMarketMcpInstallFromCatalog(request, { service, fetcher: marketFetch })
   })
 
   return service

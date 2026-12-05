@@ -17,5 +17,6 @@ export const RoomThreadContextSchema = z.object({
   blockedToolNames: z.array(z.string()).default([]),
   blockedProviderIds: z.array(z.string()).default([]),
   blockedSkillIds: z.array(z.string()).default([]),
-  skillsEnabled: z.boolean().optional()
+  skillsEnabled: z.boolean().optional(),
+  lookAround: z.boolean().optional()
 }).strict()

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderQuotaListResult } from '@shared/provider-quota'
 import i18n from '../../i18n'
 import { clearProviderQuotaListCache, providerQuotaListCache } from '../../hooks/provider-quota-list-cache'
-import { QUOTA_FRESH_MS } from '../../lib/quota-cache'
+import { QUOTA_FRESH_MS, QUOTA_MAX_STALE_MS } from '../../lib/quota-cache'
 import { ProviderQuotaPanel, type ProviderQuotaPanelProps } from './ProviderQuotaPanel'
 
 const NOW = Date.parse('2027-01-15T08:00:00.000Z')
@@ -66,7 +66,7 @@ const result: ProviderQuotaListResult = {
   }]
 }
 
-function stubWindow(listProviderQuotas: ReturnType<typeof vi.fn>, openExternal = vi.fn()): void {
+function stubWindow(listProviderQuotas: ReturnType<typeof vi.fn>, openExternal = vi.fn()) {
   const store = new Map<string, string>()
   vi.stubGlobal('window', {
     kunGui: { listProviderQuotas, openExternal },
@@ -80,7 +80,9 @@ function stubWindow(listProviderQuotas: ReturnType<typeof vi.fn>, openExternal =
     setInterval: vi.fn(() => 1),
     clearInterval: vi.fn()
   })
-  vi.stubGlobal('document', { visibilityState: 'visible' })
+  const viewDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' as DocumentVisibilityState })
+  vi.stubGlobal('document', viewDocument)
+  return viewDocument
 }
 
 function text(renderer: ReactTestRenderer): string {
@@ -223,6 +225,35 @@ describe('ProviderQuotaPanel', () => {
     act(() => renderer.unmount())
   })
 
+  it('shows the Antigravity quota guide with a single official help action', async () => {
+    await i18n.changeLanguage('zh')
+    const guideUrl = 'https://antigravity.google/docs/cli/commands/usage'
+    const openExternal = vi.fn()
+    stubWindow(vi.fn(async () => ({ ...result, entries: [{
+      providerId: 'native:antigravity',
+      providerName: 'Antigravity',
+      presetId: 'gemini-subscription',
+      status: 'unsupported',
+      dashboardUrl: guideUrl,
+      metrics: []
+    }] })), openExternal)
+
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = createRenderer(createElement(ProviderQuotaPanel))
+    })
+
+    const row = renderer.root.findByProps({ 'data-quota-provider': 'native:antigravity' })
+    expect(text(renderer)).toContain('在官方 CLI 中输入 /usage')
+    expect(row.findAllByProps({ className: 'kq-problem-status' })).toHaveLength(0)
+    expect(row.findAllByType('button')).toHaveLength(1)
+    const guide = row.findByType('button')
+    expect(guide.children).toContain('查看方法')
+    act(() => guide.props.onClick())
+    expect(openExternal).toHaveBeenCalledWith(guideUrl)
+    act(() => renderer.unmount())
+  })
+
   it('retries a failed provider by asking the vendors again', async () => {
     const listProviderQuotas = vi.fn(async () => result)
     stubWindow(listProviderQuotas)
@@ -356,6 +387,50 @@ describe('ProviderQuotaPanel', () => {
     expect(listProviderQuotas).toHaveBeenCalledTimes(2)
     expect(listProviderQuotas).toHaveBeenLastCalledWith(undefined)
     expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(2)
+    act(() => renderer.unmount())
+  })
+
+  it('reloads a kept-mounted panel when reopening it after its cached data expired', async () => {
+    const next = deferredQuota()
+    const listProviderQuotas = vi.fn().mockResolvedValueOnce(result).mockReturnValueOnce(next.promise)
+    stubWindow(listProviderQuotas)
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = createRenderer(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { active: true }))
+    })
+    expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(2)
+
+    act(() => renderer.update(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { active: false })))
+    vi.setSystemTime(NOW + QUOTA_MAX_STALE_MS + 1)
+    await act(async () => renderer.update(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { active: true })))
+
+    expect(renderer.root.findAllByProps({ 'data-provider-quota-loading': true })).toHaveLength(1)
+    expect(listProviderQuotas.mock.calls).toEqual([[undefined], [undefined]])
+    await act(async () => next.resolve(result))
+    expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(2)
+    act(() => renderer.unmount())
+  })
+
+  it('revalidates when the window becomes visible again while keeping displayable data', async () => {
+    const next = deferredQuota()
+    const listProviderQuotas = vi.fn().mockResolvedValueOnce(result).mockReturnValueOnce(next.promise)
+    const viewDocument = stubWindow(listProviderQuotas)
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = createRenderer(createElement(ProviderQuotaPanel))
+    })
+
+    vi.setSystemTime(NOW + QUOTA_FRESH_MS + 1)
+    viewDocument.visibilityState = 'hidden'
+    await act(async () => { viewDocument.dispatchEvent(new Event('visibilitychange')) })
+    expect(listProviderQuotas).toHaveBeenCalledTimes(1)
+
+    viewDocument.visibilityState = 'visible'
+    await act(async () => { viewDocument.dispatchEvent(new Event('visibilitychange')) })
+    expect(listProviderQuotas.mock.calls).toEqual([[undefined], [undefined]])
+    expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(2)
+    expect(renderer.root.findAllByProps({ 'data-provider-quota-loading': true })).toHaveLength(0)
+    await act(async () => next.resolve(result))
     act(() => renderer.unmount())
   })
 

@@ -9,6 +9,7 @@ vi.mock('../ade/use-ade-enabled', () => ({ useAdeEnabled: () => ({ enabled: cont
 vi.mock('../../agent/registry', () => ({ getProvider: () => ({ updateThreadCollaboration: controls.update }) }))
 import { useCodeCollaboration } from './use-code-collaboration'
 import { useChatStore } from '../../store/chat-store'
+import { useTopicBriefStore } from '../../topic-brief/topic-brief-store'
 
 let rendered: ReactTestRenderer | undefined
 let result: ReturnType<typeof useCodeCollaboration>
@@ -74,5 +75,48 @@ describe('Code collaboration intent', () => {
     expect(useChatStore.getState().composerCollaborationEnabled).toBe(true)
     expect(useChatStore.getState().openSettings).not.toHaveBeenCalled()
     expect(useChatStore.getState().composerHarnessId).toBe('')
+  })
+
+  it('disables draft and persisted Autopilot when turning collaboration off', async () => {
+    useChatStore.setState({ composerCollaborationEnabled: true })
+    useTopicBriefStore.setState({ draftAutopilot: true })
+    await mount(null)
+    await act(async () => result.toggleCollaboration())
+    expect(useChatStore.getState().composerCollaborationEnabled).toBe(false)
+    expect(useTopicBriefStore.getState().draftAutopilot).toBe(false)
+    await act(async () => rendered?.unmount())
+
+    const patchBrief = vi.fn(async () => null)
+    const originalPatchBrief = useTopicBriefStore.getState().patchBrief
+    const collabThread = { ...thread, collaboration: { enabled: true } } as NormalizedThread
+    useChatStore.setState({ activeThreadId: 'task', threads: [collabThread] })
+    useTopicBriefStore.setState({
+      briefByThreadId: {
+        task: {
+          version: 1,
+          threadId: 'task',
+          revision: 1,
+          autopilot: true,
+          goal: '',
+          progress: '',
+          next: '',
+          waitingOnYou: [],
+          recentCompleted: [],
+          compactionCount: 0,
+          createdAt: '',
+          updatedAt: ''
+        }
+      },
+      patchBrief
+    })
+    controls.update.mockResolvedValue({ ...collabThread, collaboration: { enabled: false } })
+    try {
+      await mount(collabThread)
+      await act(async () => result.toggleCollaboration())
+      expect(controls.update).toHaveBeenCalledWith('task', false)
+      expect(patchBrief).toHaveBeenCalledWith('task', { autopilot: false })
+    } finally {
+      useTopicBriefStore.setState({ briefByThreadId: {}, draftAutopilot: false, patchBrief: originalPatchBrief })
+    }
   })
 })

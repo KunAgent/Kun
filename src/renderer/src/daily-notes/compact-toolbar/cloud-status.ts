@@ -300,7 +300,8 @@ export function buildCloudView(input: CompactCloudInput, capabilities: CloudCapa
   const states = copy.cloud.states
   if (failure) {
     const detail = copy.cloud.failures[failure]
-    return viewFor(failure, { ...base, title: detail.title, summary: detail.detail, failure })
+    const summary = !input.status?.identity || identityFailure ? states.reading.summary : detail.detail
+    return viewFor(failure, { ...base, title: detail.title, summary, failure })
   }
   if (!input.status) {
     return capabilities.retry === true

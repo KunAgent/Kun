@@ -1,8 +1,3 @@
----
-name: slides
-description: "Create, revise, review, and export native, editable PowerPoint decks from PPTD source in the main conversation."
----
-
 # Kun Slides
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

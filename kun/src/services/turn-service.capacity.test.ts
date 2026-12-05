@@ -50,12 +50,12 @@ function threadWithTurns(
 }
 
 describe('TurnService.capacitySnapshot', () => {
-  it('counts persisted turns on every surface, rooms, and archived side threads', async () => {
+  it('counts runnable persisted work on every surface, rooms, and archived side threads', async () => {
     const h = createHarness(19)
     const surfaces: TurnClientSurface[] = ['gui', 'tui', 'cli', 'api', 'im', 'extension']
     for (const surface of surfaces) {
       await h.threadStore.upsert(threadWithTurns(`thr_${surface}`, surface,
-        ['running', 'queued', 'queued', 'completed', 'failed', 'aborted'],
+        ['completed', 'failed', 'aborted', 'running', 'queued', 'queued'],
         surface === 'extension'
           ? { ownerExtensionId: 'com.example.foreign', ownerExtensionVersion: '1.0.0' }
           : {}
@@ -71,6 +71,7 @@ describe('TurnService.capacitySnapshot', () => {
     await h.threadStore.upsert(threadWithTurns('thr_archived_side', 'api', ['running', 'queued'], {
       relation: 'side', status: 'archived'
     }))
+    await h.threadStore.upsert(threadWithTurns('thr_paused', 'gui', ['aborted', 'queued', 'queued']))
     const list = vi.spyOn(h.threadStore, 'list')
     const loadItems = vi.spyOn(h.sessionStore, 'loadItems')
 

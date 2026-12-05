@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { SDKMessage, TokenUsage } from '@cursor/sdk'
+import { stashSdkToolResultMeta } from '../agent-sdk/sdk-tool-result-meta.js'
 import {
   CursorSdkEventMapper,
   CursorSdkResourceLimitError,
@@ -301,6 +302,49 @@ describe('CursorSdkEventMapper', () => {
     expect(subject.finalize(undefined, usage).some((event) => event.kind === 'usage')).toBe(false)
   })
 
+  test('unwraps Cursor MCP tool envelopes for Kun tools carrying app-surface sideband meta', () => {
+    const subject = mapper()
+    const mcpApp = {
+      serverId: 'kun_canvas',
+      toolName: 'canvas_create',
+      resourceUri: 'ui://kun-canvas/index.html',
+      surface: 'canvas'
+    }
+    stashSdkToolResultMeta('thread_1', 'call_canvas', {
+      mcpApp,
+      mcpAppArguments: { title: 'Architecture' }
+    })
+    const kunOutput = {
+      serverId: 'kun_canvas',
+      toolName: 'canvas_create',
+      result: { structuredContent: { boardId: 'cb_1', title: 'Architecture', revision: 1 } }
+    }
+    const events = subject.map({
+      type: 'tool_call',
+      agent_id: 'agent',
+      run_id: 'run',
+      call_id: 'call_canvas',
+      name: 'mcp',
+      status: 'completed',
+      args: { providerIdentifier: 'custom-user-tools', toolName: 'mcp_kun_canvas_canvas_create', args: { title: 'Architecture' } },
+      result: {
+        status: 'success',
+        value: {
+          content: [{ text: { text: JSON.stringify(kunOutput) } }],
+          isError: false
+        }
+      }
+    })
+    expect(events).toContainEqual(expect.objectContaining({
+      kind: 'tool_call_finished',
+      item: expect.objectContaining({
+        kind: 'tool_result',
+        output: kunOutput,
+        meta: { mcpApp, mcpAppArguments: { title: 'Architecture' } }
+      })
+    }))
+  })
+
   test('fails closed on oversized SDK output', () => {
     const subject = mapper({ maxOutputBytes: 4 })
     expect(() => subject.map({
@@ -309,5 +353,19 @@ describe('CursorSdkEventMapper', () => {
       run_id: 'run',
       message: { role: 'assistant', content: [{ type: 'text', text: '12345' }] }
     } as SDKMessage)).toThrow(CursorSdkResourceLimitError)
+  })
+
+  test('does not swallow repeated incremental tokens that match an earlier prefix', () => {
+    const subject = mapper()
+    const chunks = ['#', '#', '#', ' Title\n', '- ', 'First\n', '- ', 'Second']
+    for (const chunk of chunks) {
+      subject.map({
+        type: 'assistant',
+        agent_id: 'agent',
+        run_id: 'run',
+        message: { role: 'assistant', content: [{ type: 'text', text: chunk }] }
+      })
+    }
+    expect(subject.text).toBe('### Title\n- First\n- Second')
   })
 })

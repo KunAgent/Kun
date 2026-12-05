@@ -254,6 +254,7 @@ export function createRuntimeConfigController(
 	  const applyConfigOnce = async (
 	    request: RuntimeConfigApplyRequest
 	  ): Promise<RuntimeConfigApplyResponse> => {
+	    activeOptions = core.activeOptions
 	    if (isNativeNetworkOnlyApply(request)) {
 	      if (isUnchangedNativeNetworkApply(request, activeOptions)) return { ok: true }
 	      activeOptions = { ...activeOptions, nativeAgentNetwork: request.nativeAgentNetwork }
@@ -427,7 +428,8 @@ export function createRuntimeConfigController(
 	    // Keeping this path read-only guarantees failed preflight cannot leave a
 	    // partially applied provider catalog/default behind.
 	    const materializedConnections = await modelConnections.materializeReadOnly()
-	    if (materializedConnections.providers.size > 0 || (materializedConnections.registryRevision ?? 0) > 0) {
+	    if (materializedConnections.providers.size > 0 || (materializedConnections.registryRevision ?? 0) > 0 ||
+	      Object.keys(core.activeOptions.harnessAccounts ?? {}).length > 0) {
 	      const selected = materializedConnections.selected
 	      nextOptions = {
 	        ...nextOptions,
@@ -520,7 +522,7 @@ export function createRuntimeConfigController(
 	    // This is the final throwing preflight. No await occurs between this
 	    // snapshot and publication, so live extension registrations cannot drift.
 	    const stagedExtensionRegistry = extensionTools.stageRegistry(nextRegistry)
-	    activeOptions = nextOptions
+	    activeOptions = { ...nextOptions, harnessAccounts: core.activeOptions.harnessAccounts }
     core.activeOptions = activeOptions
 	    modelProfiles = nextModelProfiles
 	    providerModelProfiles = nextProviderModelProfiles

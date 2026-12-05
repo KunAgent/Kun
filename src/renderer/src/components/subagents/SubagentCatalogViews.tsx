@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
+import { useAccountModelGroups } from '../../hooks/use-account-model-groups'
 import { SubagentRosterStatus } from './SubagentRosterStatus'
 import type { TFunction } from 'i18next'
 import { ChevronDown, ChevronRight, Pencil, Power, Search, Trash2 } from 'lucide-react'
@@ -207,6 +208,7 @@ export function AgentDetailsPanel({
   t: TFunction<'common'>
 }): ReactElement {
   const { profile, builtin, name, desc, category, source, filePath } = agent
+  const modelGroups = useAccountModelGroups(profile, groups)
   const surfaces = profileSurfaces(profile)
   const inherited = selectedSurface !== 'shared' && surfaces.includes('shared')
   const assigned = inherited || surfaces.includes(selectedSurface)
@@ -277,7 +279,7 @@ export function AgentDetailsPanel({
             <ModelSelect
               value={profile.model ?? ''}
               providerId={profile.providerId ?? ''}
-              groups={groups}
+              groups={modelGroups}
               stretch
               onChange={onModelChange}
             />
@@ -294,7 +296,7 @@ export function AgentDetailsPanel({
           ) : (
             <ReasoningEffortPicker
               value={normalizeStoredReasoning(profile.reasoningEffort)}
-              options={resolveReasoningOptions(groups, profile.model ?? '', profile.providerId ?? '')}
+              options={resolveReasoningOptions(modelGroups, profile.model ?? '', profile.providerId ?? '')}
               onChange={onReasoningChange}
             />
           )}

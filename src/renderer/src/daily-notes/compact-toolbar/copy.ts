@@ -8,6 +8,9 @@ export type CompactToolbarCopy = {
     today: string
     chooseDate: string
     viewGroup: string
+    dateNavigation: string
+    listCaption: string
+    listLabel: string
     viewList: string
     viewQuadrants: string
     viewCalendar: string
@@ -15,6 +18,7 @@ export type CompactToolbarCopy = {
     unpin: string
     dock: string
     openDesktop: string
+    expandShort: string
     collapse: string
     original: string
     originalAria: string
@@ -85,6 +89,9 @@ const zh: CompactToolbarCopy = {
     today: '今天',
     chooseDate: '选择日期',
     viewGroup: '切换视图',
+    dateNavigation: '日期导航',
+    listCaption: '待办',
+    listLabel: '清单',
     viewList: '列表',
     viewQuadrants: '四象限',
     viewCalendar: '日历',
@@ -92,6 +99,7 @@ const zh: CompactToolbarCopy = {
     unpin: '取消置顶',
     dock: '停靠到工作台',
     openDesktop: '展开桌面待办',
+    expandShort: '展开',
     collapse: '收起速记',
     original: '日记原文',
     originalAria: '查看日记原文',
@@ -148,7 +156,7 @@ const zh: CompactToolbarCopy = {
       unknown: '待确认'
     },
     states: {
-      reading: { title: '正在读取同步状态', summary: '本机待办仍可编辑。' },
+      reading: { title: '正在读取同步状态', summary: '确认待办归属后才能打开清单。' },
       signedOut: {
         title: '当前未登录',
         summary: '本机待办和分类仍只保存在这台设备。'
@@ -198,6 +206,9 @@ const en: CompactToolbarCopy = {
     today: 'Today',
     chooseDate: 'Choose a date',
     viewGroup: 'Switch view',
+    dateNavigation: 'Date navigation',
+    listCaption: 'To-dos',
+    listLabel: 'List',
     viewList: 'List',
     viewQuadrants: 'Quadrants',
     viewCalendar: 'Calendar',
@@ -205,6 +216,7 @@ const en: CompactToolbarCopy = {
     unpin: 'Stop keeping window on top',
     dock: 'Dock beside the sidebar',
     openDesktop: 'Open desktop to-dos',
+    expandShort: 'Expand',
     collapse: 'Collapse quick notes',
     original: 'Note source',
     originalAria: 'Open the note source',
@@ -261,7 +273,7 @@ const en: CompactToolbarCopy = {
       unknown: 'Unconfirmed'
     },
     states: {
-      reading: { title: 'Reading sync status', summary: 'Local to-dos stay editable.' },
+      reading: { title: 'Reading sync status', summary: 'Your list opens once the notebook is confirmed.' },
       signedOut: { title: 'Signed out', summary: 'Local to-dos and categories stay on this device.' },
       enabling: {
         title: 'Waiting for your confirmation', summary: 'Sync starts only after you confirm; nothing uploads automatically.'

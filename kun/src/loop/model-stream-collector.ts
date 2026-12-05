@@ -94,6 +94,9 @@ export class ModelStreamCollector {
         // provider supplies a complete, parseable call.
         return { intents: [] }
       case 'retrying':
+        if (this.textAccumulator.value.length === 0 && this.toolCalls.length === 0) {
+          this.reasoningAccumulator.clear()
+        }
         return {
           intents: [{
             kind: 'retrying',
@@ -106,6 +109,9 @@ export class ModelStreamCollector {
           }]
         }
       case 'route_switching':
+        if (this.textAccumulator.value.length === 0 && this.toolCalls.length === 0) {
+          this.reasoningAccumulator.clear()
+        }
         return {
           intents: [{
             kind: 'route_switching',
@@ -238,6 +244,11 @@ class StreamTextAccumulator {
     if (!text) return
     this.parts.push(text)
     this.joined = undefined
+  }
+
+  clear(): void {
+    this.parts.length = 0
+    this.joined = ''
   }
 
   get value(): string {

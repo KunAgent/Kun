@@ -1,8 +1,3 @@
----
-name: open-data
-description: "Retrieve official statistics from public international organizations and economic-data providers."
----
-
 # Official Open Data
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

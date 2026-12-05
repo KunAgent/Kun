@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { Info, Lock, MoreHorizontal, RefreshCw, Search } from 'lucide-react'
-import { PluginAvatar, PluginBadge, PluginPager, PluginSwitch, StatusPill, pluginButton, type BadgeTone, type PillTone } from './PluginPrimitives'
+import { PluginAvatar, PluginBadge, PluginFilterEmpty, PluginPager, PluginSwitch, StatusPill, pluginButton, type BadgeTone, type PillTone } from './PluginPrimitives'
 import { paginate } from './plugin-pagination'
 import { matchesQuery } from './plugin-taxonomy'
 import type { InstalledGroup, InstalledMcpRow } from './plugin-installed'
@@ -71,6 +71,7 @@ export function PluginsInstalledMcp({
   onManageBuiltin: (row: InstalledMcpRow) => void
   onDiscover: () => void
 }): ReactElement {
+  const search = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<StatusFilter>('all')
   const [pageNumber, setPageNumber] = useState(1)
@@ -122,7 +123,7 @@ export function PluginsInstalledMcp({
       <div className="flex flex-wrap items-center gap-2.5">
         <label className="flex h-9 min-w-0 flex-[1_1_220px] items-center gap-2 rounded-[11px] border border-ds-border bg-ds-card px-3 text-ds-muted focus-within:border-[#6f8bff]">
           <Search className="h-4 w-4 shrink-0" />
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('pluginsSearchInstalledMcp')} aria-label={t('pluginsSearchInstalledMcp')} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-ds-ink outline-none focus-visible:outline-none" />
+          <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('pluginsSearchInstalledMcp')} aria-label={t('pluginsSearchInstalledMcp')} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-ds-ink outline-none focus-visible:outline-none" />
         </label>
         <div className="inline-flex flex-wrap rounded-[10px] bg-ds-subtle p-[3px]" role="group" aria-label={t('pluginsStatusFilter')}>
           {(['all', ...GROUPS] as StatusFilter[]).map((value) => (
@@ -133,13 +134,19 @@ export function PluginsInstalledMcp({
         </div>
       </div>
 
-      {rows.length === 0 ? (
+      {rows.length === 0 && summary.loading ? (
+        <div role="status" className="px-6 py-10 text-center text-[13px] text-ds-muted">{t('loading')}</div>
+      ) : rows.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-2xl bg-ds-subtle px-6 py-12 text-center">
           <div className="text-[14px] font-semibold text-ds-ink">{t('pluginsInstalledEmpty')}</div>
           <button type="button" className={pluginButton.dark} onClick={onDiscover}>{t('pluginsGoDiscover')}</button>
         </div>
       ) : page.total === 0 ? (
-        <div className="rounded-2xl bg-ds-subtle px-6 py-10 text-center text-[13px] text-ds-muted">{t('pluginsEmptyFilterTitle')}</div>
+        <PluginFilterEmpty t={t} onReset={() => {
+          setQuery('')
+          setStatus('all')
+          search.current?.focus()
+        }} />
       ) : (
         GROUPS.map((group) => {
           const groupRows = page.items.filter((row) => row.group === group)

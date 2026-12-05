@@ -26,6 +26,8 @@ import type {
 import { confirmDialog } from '../../lib/confirm-dialog'
 import { compactHomePathForSettingsDisplay } from '../../lib/settings-home-paths'
 import { useChatStore } from '../../store/chat-store'
+import { ListExitRow } from '../sidebar/ListExitRow'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import { DaemonLogDrawer } from './DaemonLogDrawer'
 import { SessionDaemonDialog } from './SessionDaemonDialog'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
@@ -107,6 +109,7 @@ const [guardianMessage, setGuardianMessage] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DaemonDialogState | null>(null)
   const [dialogError, setDialogError] = useState<string | null>(null)
   const [logDrawer, setLogDrawer] = useState<{ id: string; name: string; logPath: string } | null>(null)
+  const daemonExits = useListExitMotion<SessionDaemonV1>((daemon) => daemon.id)
 
   const weixinChannels = useMemo(
     () => clawChannels.filter((channel) => channel.enabled && channel.provider === 'weixin'),
@@ -136,6 +139,7 @@ const [guardianMessage, setGuardianMessage] = useState<string | null>(null)
   }, [])
 
   const daemons = schedule.daemons.items
+  const renderedDaemons = daemonExits.merge('session-daemons', daemons)
   const globalEnabled = schedule.daemons.enabled
   const statusByDaemonId = useMemo(() => {
     const map = new Map<string, DaemonRuntimeItemStatus>()
@@ -214,8 +218,15 @@ const [guardianMessage, setGuardianMessage] = useState<string | null>(null)
 
   const deleteDaemon = async (daemon: SessionDaemonV1): Promise<void> => {
     if (!(await confirmDialog(t('daemonDeleteConfirm')))) return
-    await persistDaemons(daemons.filter((item) => item.id !== daemon.id))
-    setDialog(null)
+    daemonExits.hold(daemon.id)
+    try {
+      await persistDaemons(daemons.filter((item) => item.id !== daemon.id))
+      daemonExits.commit(daemon.id)
+      setDialog(null)
+    } catch (error) {
+      daemonExits.cancel(daemon.id)
+      throw error
+    }
   }
 
   const openCreateDialog = (): void => {
@@ -351,13 +362,13 @@ const [guardianMessage, setGuardianMessage] = useState<string | null>(null)
         <p role="status" className="-mt-4 text-[12px] text-ds-muted">{guardianMessage}</p>
       ) : null}
 
-      {daemons.length === 0 ? (
+      {renderedDaemons.length === 0 ? (
         <div className="flex min-h-[240px] items-center justify-center text-[13px] text-ds-faint">
           {t('daemonEmpty')}
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          {daemons.map((daemon) => {
+          {renderedDaemons.map(({ item: daemon, exiting }) => {
             const item = statusByDaemonId.get(daemon.id)
             const effectiveState: DaemonProcessState =
               !globalEnabled || !daemon.enabled ? 'paused' : item?.state ?? 'paused'
@@ -365,7 +376,8 @@ const [guardianMessage, setGuardianMessage] = useState<string | null>(null)
               ? weixinChannels.find((channel) => channel.id === daemon.push.channelId)
               : undefined
             return (
-              <div key={daemon.id} className="rounded-xl border border-ds-border bg-ds-card px-4 py-4 shadow-sm">
+              <ListExitRow key={daemon.id} exiting={exiting} gap={12}>
+                <div className="rounded-xl border border-ds-border bg-ds-card px-4 py-4 shadow-sm">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-2">
@@ -469,7 +481,8 @@ const [guardianMessage, setGuardianMessage] = useState<string | null>(null)
                     {t('daemonViewLogs')}
                   </button>
                 </div>
-              </div>
+                </div>
+              </ListExitRow>
             )
           })}
         </div>

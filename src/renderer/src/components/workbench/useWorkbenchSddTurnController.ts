@@ -7,6 +7,7 @@ import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import type { AttachmentReference, ChatBlock, RuntimeConnectionStatus } from '../../agent/types'
 import type { CoreRuntimeInfoJson } from '../../agent/kun-contract'
 import { useChatStore } from '../../store/chat-store'
+import { readComposerDraft } from '../../store/composer-draft-store'
 import type { ChatState, SendMessageOverrides } from '../../store/chat-store-types'
 import { providerIdForComposerModel } from '../../store/chat-store-helpers'
 import { threadHasPendingRuntimeWork } from '../../store/chat-store-runtime-helpers'
@@ -77,7 +78,6 @@ type UseWorkbenchSddTurnControllerParams = {
   composerModelGroups: ModelProviderModelGroup[]
   composerReasoningEffort: ComposerReasoningEffort
   composerFastMode: boolean
-  input: string
   resolvedWriteAssistantProviderId: string
   runtimeConnection: RuntimeConnectionStatus
   runtimeInfo: CoreRuntimeInfoJson | null
@@ -213,7 +213,6 @@ export function useWorkbenchSddTurnController({
   composerModelGroups,
   composerReasoningEffort,
   composerFastMode,
-  input,
   resolvedWriteAssistantProviderId,
   runtimeConnection,
   runtimeInfo,
@@ -285,10 +284,11 @@ export function useWorkbenchSddTurnController({
     const framework = frameworkById(frameworkId)
     if (!framework?.promptKey) return
     const promptText = t(framework.promptKey)
-    setInput(input.trim() ? `${input.trim()}\n\n${promptText}` : promptText)
+    const draft = readComposerDraft()
+    setInput(draft.trim() ? `${draft.trim()}\n\n${promptText}` : promptText)
     pendingSddFrameworkRef.current = framework.guidance ? framework.id : null
     pendingSddFrameworkPromptRef.current = framework.guidance ? promptText : null
-  }, [input, setInput, t])
+  }, [setInput, t])
 
   const uploadSddImagesAsAttachments = useCallback(async (
     images: SddDraftImageReference[],

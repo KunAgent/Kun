@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactElement } from 'react'
 import type { SettingsRouteSection } from '../../store/chat-store'
+import { readComposerDraft } from '../../store/composer-draft-store'
 import { WorkbenchPlanPanel, type WorkbenchPlanPanelProps } from './WorkbenchPlanPanelHost'
 import { WorkbenchRightPanelHost } from './WorkbenchRightPanelHost'
 
@@ -52,7 +53,7 @@ type WorkbenchRightPanelElementOptions = Pick<
     implementationComposer: ComposerModelProps<DesignImplementProps>
     assistantComposer: DesignAssistantComposerProps
     contextChips: DesignAssistantProps['contextChips']
-    input: string
+    input?: string
     onRemoveContextChip: DesignAssistantProps['onRemoveContextChip']
     onSendPrompt: (prompt: string) => void
     drawingTitle: DesignAssistantProps['drawingTitle']
@@ -205,7 +206,7 @@ export function useWorkbenchRightPanelElement({
           ...design.assistantComposer,
           contextChips: design.contextChips,
           onRemoveContextChip: design.onRemoveContextChip,
-          onSend: () => design.onSendPrompt(design.input),
+          onSend: () => design.onSendPrompt(readComposerDraft()),
           onOpenSettings: (section) => openSettings((section ?? 'design') as SettingsRouteSection),
           drawingTitle: design.drawingTitle,
           onClearHistory: design.onClearHistory,

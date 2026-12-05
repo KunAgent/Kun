@@ -63,7 +63,10 @@ export function useTaskReportSlot(threadId: string | null | undefined, trailing:
   const key = reports.map(({ card, task }) => `${card.intentId}:${task.id}:${card.revision}`).join('|')
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stack = useMemo(() => (reports.length ? <TaskReportStack reports={reports} /> : null), [key])
-  if (!stack) return trailing
-  if (!trailing) return stack
-  return <div className="space-y-3">{trailing}{stack}</div>
+  // Keep one element identity per (stack, trailing) pair so the timeline's
+  // memoised turns are not invalidated on every render.
+  return useMemo(
+    () => (stack && trailing ? <div className="space-y-3">{trailing}{stack}</div> : stack ?? trailing),
+    [stack, trailing]
+  )
 }

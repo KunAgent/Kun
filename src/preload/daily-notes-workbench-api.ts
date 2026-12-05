@@ -8,6 +8,12 @@ import type {
 import { DAILY_NOTES_WORKBENCH_IPC as channels } from './daily-notes-workbench-channels'
 
 export const dailyNotesWorkbenchApi: DailyNotesWorkbenchBridge = {
+  attachments: {
+    add: (scope, files) => ipcRenderer.invoke(channels.attachmentAdd, scope, files),
+    read: (scope, id) => ipcRenderer.invoke(channels.attachmentRead, scope, id),
+    readFull: (scope, id) => ipcRenderer.invoke(channels.attachmentReadFull, scope, id),
+    saveAs: (scope, id) => ipcRenderer.invoke(channels.attachmentSaveAs, scope, id)
+  },
   organization: {
     readOrganization: request => ipcRenderer.invoke(channels.organizationRead, request),
     mutateOrganization: request => ipcRenderer.invoke(channels.organizationMutate, request),

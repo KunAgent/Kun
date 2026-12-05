@@ -21,14 +21,14 @@ export async function resolveAcpDocuments(
   attachmentStore: AttachmentStore | undefined,
   threadId: string,
   workspace: string,
-  attachmentIds: readonly string[]
+  attachmentIds: readonly string[],
+  options?: { imageCapable?: boolean }
 ): Promise<{ documents: AcpInlineDocument[]; unreadable: string[] }> {
   const documents: AcpInlineDocument[] = []
   const unreadable: string[] = []
   if (!attachmentStore || !attachmentIds.length) return { documents, unreadable }
   let remainingChars = ACP_INLINE_DOCUMENT_MAX_CHARS
-  for (const id of attachmentIds) {
-    if (remainingChars <= 0) break
+  for (const id of [...new Set(attachmentIds)]) {
     let attachment: Awaited<ReturnType<AttachmentStore['resolveContent']>>
     try {
       attachment = await attachmentStore.resolveContent(id, { threadId, workspace })
@@ -37,7 +37,13 @@ export async function resolveAcpDocuments(
       unreadable.push(id)
       continue
     }
-    if (attachment.kind === 'image') continue
+    if (attachment.kind === 'image') {
+      if (options?.imageCapable === false) {
+        unreadable.push(`${attachment.name} (image input is not supported by this agent)`)
+      }
+      continue
+    }
+    if (remainingChars <= 0) continue
     const fullText = attachment.documentText ?? ''
     if (!fullText.trim()) {
       unreadable.push(attachment.name)

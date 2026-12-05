@@ -71,7 +71,7 @@ export function AgentAddDialog({ settings, updateKun, onSelectAgent, onClose, se
     <div role="dialog" aria-modal="true" aria-label={t('agentAdd.title')} data-agent-add-wizard
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}
       className={`${settingsSurface ? 'ds-settings-surface ' : ''}fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-3 md:p-6`}>
-      <div className="flex max-h-[min(90vh,820px)] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-2xl">
+      <div className="flex max-h-[min(100%,90vh,820px)] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-2xl">
         <div className="flex shrink-0 items-center gap-2 border-b border-ds-border px-4 py-3">
           {state.step === 'form' ? (
             <button data-settings-action="ghost" data-settings-size="icon" type="button" onClick={() => setState({ ...state, step: 'choose' })}

@@ -407,7 +407,7 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
       if (!response.ok || typeof parsed.key !== 'string') {
         return { ok: false, status: response.status, credential: { configured: false } }
       }
-      clipboard.writeText(parsed.key)
+      await clipboard.writeText(parsed.key)
       return { ok: true, status: response.status, copied: true, credential: { configured: true } }
     }
     const credential = parsed.credential ?? { configured: false }

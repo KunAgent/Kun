@@ -15,13 +15,13 @@ import './rooms-timeline.css'
 import './rooms-timeline-navigation.css'
 
 export function RoomTimeline({ room, messages, tasks, cursor, moreBusy, loadEarlier, onPin, onTask,
-  jumpMessageId, onJumped, searchOpen = false, onSearchClose, onMember, onRun, onHandoff, onReply,
+  jumpMessageId, onJumped, searchOpen = false, onSearchClose, onMember, onRun, openRunId, onHandoff, onReply,
   onReplyThread, onOpenContent, afterMessages, renderChoice, hideEmpty = false
 }: {
   room: Room; messages: RoomMessage[]; tasks: RoomTask[]; cursor: string | null; moreBusy: boolean
   loadEarlier: () => Promise<void>; onPin: (message: RoomMessage) => void | Promise<boolean>; onTask: (id: string) => void
   jumpMessageId: string | null; onJumped: () => void; searchOpen?: boolean; onSearchClose?: () => void
-  onMember?: (id: string, rootRequestId?: string) => void; onRun?: (id: string) => void; onHandoff?: (id: string) => void
+  onMember?: (id: string, rootRequestId?: string) => void; onRun?: (id: string) => void; openRunId?: string; onHandoff?: (id: string) => void
   onReply?: (message: RoomMessage) => void; onReplyThread?: (message: RoomMessage) => void
   onOpenContent?: (reference: RoomContentReference, messageId?: string) => void
   afterMessages?: ReactNode; renderChoice?: (message: RoomMessage) => ReactNode; hideEmpty?: boolean
@@ -191,7 +191,7 @@ export function RoomTimeline({ room, messages, tasks, cursor, moreBusy, loadEarl
     ? renderChoice(message) : <StableMessageRow room={room} message={message} continuation={continuation} turn={turn}
       member={room.members.find((member) => member.id === message.authorMemberId)} task={tasks.find((task) => task.id === message.taskId)}
       referencedMessage={message.replyToMessageId ? messageById.get(message.replyToMessageId) : undefined}
-      onOpenContent={onOpenContent} onHandoff={onHandoff} onRun={onRun ? stableActions.run : undefined}
+      onOpenContent={onOpenContent} onHandoff={onHandoff} onRun={onRun ? stableActions.run : undefined} openRunId={openRunId}
       onReply={stableActions.reply} onThread={onReplyThread ? stableActions.thread : undefined} onPin={onPin}
       onTask={stableActions.task} onViewReply={stableActions.viewReply} onMember={onMember ? stableActions.member : undefined} />
   return <div className="rooms-timeline-layout">
@@ -214,7 +214,7 @@ export function RoomTimeline({ room, messages, tasks, cursor, moreBusy, loadEarl
           void loadEarlier().catch((cause) => { prepend.current = null; setError(String(cause)) })
         }}>{t(moreBusy ? 'roomsLoading' : 'roomsOlder')}</button></div> : null}
         {!rows.length && !hideEmpty ? <p className="rooms-timeline-empty">{t('roomsNoMessages')}</p> : null}
-        <div ref={rowsRef}><div style={virtual ? { paddingTop: rendered[0]?.start ?? 0,
+        <div ref={rowsRef} className="rooms-timeline-column"><div style={virtual ? { paddingTop: rendered[0]?.start ?? 0,
           paddingBottom: Math.max(0, totalSize - (rendered.at(-1)?.end ?? 0)) } : undefined}>
           {rendered.map((row) => {
             const message = rows[row.index], layout = roomMessageLayout(rows[row.index - 1], message)
@@ -251,4 +251,4 @@ const StableMessageRow = memo(function StableMessageRow(props: Parameters<typeof
   a.referencedMessage === b.referencedMessage && a.continuation === b.continuation && a.onPin === b.onPin && a.onTask === b.onTask &&
   a.turn?.runId === b.turn?.runId && a.turn?.first === b.turn?.first && a.turn?.last === b.turn?.last && a.turn?.since === b.turn?.since &&
   a.onMember === b.onMember && a.onOpenContent === b.onOpenContent && a.onHandoff === b.onHandoff &&
-  a.onReply === b.onReply && a.onThread === b.onThread && a.onRun === b.onRun && a.onViewReply === b.onViewReply)
+  a.onReply === b.onReply && a.onThread === b.onThread && a.onRun === b.onRun && a.openRunId === b.openRunId && a.onViewReply === b.onViewReply)

@@ -1,5 +1,11 @@
 import type { McpServerConfig } from './capabilities.js'
 
+export const KUN_CANVAS_MCP_SERVER_ID = 'kun_canvas' as const
+
+export function isAlwaysDirectMcpServer(serverId: string): boolean {
+  return serverId === KUN_CANVAS_MCP_SERVER_ID
+}
+
 export const KUN_MANAGED_GITHUB_MCP_MARKER = 'kun:github' as const
 export const KUN_MANAGED_GITHUB_MCP_URL = 'https://api.githubcopilot.com/mcp/readonly' as const
 export const KUN_GITHUB_PAT_ENV_VAR = 'GITHUB_PAT_TOKEN' as const

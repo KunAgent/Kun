@@ -17,7 +17,8 @@ if (windowsPrivacy) assert.ok(windowsGuard, 'The Windows display smoke needs a d
 const requireGameTarget = process.argv.includes('--require-game-target')
 const testFullscreen = process.argv.includes('--viewer-fullscreen')
 const testRelay = process.argv.includes('--viewer-relay')
-const testViewer = testFullscreen || testRelay || process.argv.includes('--viewer')
+const testRecovery = process.argv.includes('--viewer-recovery')
+const testViewer = testFullscreen || testRelay || testRecovery || process.argv.includes('--viewer')
 const testReconnect = process.argv.includes('--reconnect')
 const controlIndex = process.argv.indexOf('--control-dir')
 const turnPort = Number(process.env.KUN_FIXTURE_TURN_PORT || 0)
@@ -73,9 +74,24 @@ async function main() {
     })`)
     await build({entryPoints:[join(__dirname,'fixtures/computer-desktop-main.ts')],bundle:true,platform:'node',format:'cjs',external:['electron'],outfile:join(temporary,'main.cjs')})
     await build({entryPoints:[join(__dirname,'fixtures/computer-desktop-receiver.ts')],bundle:true,platform:'browser',format:'iife',target:'chrome128',outfile:join(temporary,'receiver.js')})
-    const env={...process.env,KUN_FIXTURE_DISPOSABLE_WINDOWS:windowsGuard?'1':'0',KUN_FIXTURE_PRIVACY:privacy?'1':'0',KUN_FIXTURE_SECONDS:String(duration),KUN_FIXTURE_VIEWER:testViewer?'1':'0',KUN_FIXTURE_FULLSCREEN:testFullscreen?'1':'0',KUN_FIXTURE_RELAY:testRelay?'1':'0',KUN_FIXTURE_GAME:(duration||testViewer||process.argv.includes('--game'))?'1':'0',KUN_FIXTURE_PORTAL:process.argv.includes('--portal')?'1':'0'};delete env.ELECTRON_RUN_AS_NODE;delete env.ELECTRON_RENDERER_URL
-    env.KUN_FIXTURE_RECONNECT = testReconnect ? '1' : '0'
-    const result=spawnSync(require('electron'),[temporary],{env,encoding:'utf8',timeout:duration*1000+(testViewer||testReconnect?60000:40000)})
+    const env = {
+      ...process.env,
+      KUN_FIXTURE_DISPOSABLE_WINDOWS: windowsGuard ? '1' : '0',
+      KUN_FIXTURE_PRIVACY: privacy ? '1' : '0',
+      KUN_FIXTURE_SECONDS: String(duration),
+      KUN_FIXTURE_VIEWER: testViewer ? '1' : '0',
+      KUN_FIXTURE_RECOVERY: testRecovery ? '1' : '0',
+      KUN_FIXTURE_RECONNECT: testReconnect ? '1' : '0',
+      KUN_FIXTURE_FULLSCREEN: testFullscreen ? '1' : '0',
+      KUN_FIXTURE_RELAY: testRelay ? '1' : '0',
+      KUN_FIXTURE_GAME: duration || testViewer || process.argv.includes('--game') ? '1' : '0',
+      KUN_FIXTURE_PORTAL: process.argv.includes('--portal') ? '1' : '0'
+    }
+    delete env.ELECTRON_RUN_AS_NODE
+    delete env.ELECTRON_RENDERER_URL
+    const result = spawnSync(require('electron'), [temporary], {
+      env, encoding: 'utf8', timeout: duration * 1000 + (testViewer || testReconnect ? 60000 : 40000)
+    })
     process.stdout.write(result.stdout||'');process.stderr.write(result.stderr||'')
     if(result.error)throw result.error
     assert.equal(result.status,0,'Computer desktop media/control smoke failed')

@@ -62,7 +62,7 @@ import {
 
 const CLAUDE_KUN_TOOL_INSTRUCTION = [
   'Kun-managed capabilities are available through the mcp__kun__ tools.',
-  'Use these tools for Kun capabilities such as MCP, extensions, skills, memory, media, GUI input, and delegation.',
+  'Use these tools for Kun capabilities such as the built-in editable Kun canvas (mcp__kun__mcp_kun_canvas_*), interactive widgets, MCP, extensions, skills, memory, media, GUI input, and delegation when advertised.',
   'Their execution remains governed by Kun ToolHost approval and sandbox policy.'
 ].join(' ')
 
@@ -118,7 +118,8 @@ export function createAgentSdkTurnRuntimeDeps(
       )
 
       const requestedProviderId = turn?.providerId?.trim()
-      const requestedRouteProviderId = requestedProviderId || thread.providerId?.trim()
+      const requestedRouteProviderId = (turn.credentialMode !== 'kun-gateway' && turn.actingModelRoute?.providerId?.trim()) ||
+        requestedProviderId || thread.providerId?.trim()
       const explicitRouteProviderId =
         requestedRouteProviderId && requestedRouteProviderId !== 'default'
           ? requestedRouteProviderId
@@ -194,7 +195,7 @@ export function createAgentSdkTurnRuntimeDeps(
       }
       const selectedModel = gatewayMode
         ? gatewayModelId
-        : rawModel === 'default' ? undefined : resolveSdkModel(rawModel, deps.defaultModel)
+        : rawModel === 'default' ? undefined : resolveSdkModel(rawModel, deps.defaultIsAgentSdk ? deps.defaultModel : undefined)
       const actingModelRoute: ActingTurnModelRoute = aliasActingRoute ?? turn.actingModelRoute ?? {
         model: selectedModel ?? 'default',
         ...(gatewayProviderId
@@ -235,6 +236,7 @@ export function createAgentSdkTurnRuntimeDeps(
       // Gateway turns skip this entirely — the gateway token is the credential.
       let token: string | undefined
       if (!gatewayEnv) {
+        if (explicitRouteProviderId && providerCfg?.kind !== 'agent-sdk') throw new AgentSdkCredentialUnavailableError()
         // The apiKey/credentialSource fallback belongs to the single-engine
         // deployment where `default` IS the agent-sdk subscription route. On a
         // mixed runtime it holds an unrelated HTTP provider key — a harness-
@@ -335,7 +337,7 @@ export function createAgentSdkTurnRuntimeDeps(
           : undefined
       const contextInstructions = [
         ...historyReferenceInstructions(thread),
-        ...dispatchGuidanceForTools(bridgedTools),
+        ...dispatchGuidanceForTools(bridgedTools, thread.id),
         buildClientSurfaceInstruction(clientSurface),
         ...(additionalWorkspacesInstruction ? [additionalWorkspacesInstruction] : []),
         ...(graphPolicy ? [graphPolicy.instruction] : []),

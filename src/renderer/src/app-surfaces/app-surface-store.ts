@@ -22,6 +22,7 @@ export type AppSurfacePanel =
 
 type AppSurfaceState = {
   panel: AppSurfacePanel | null
+  openSeq: number
   /** Tool calls whose preferred fullscreen display was already honored once. */
   consumedFullscreenKeys: Record<string, true>
   openPanel: (panel: AppSurfacePanel) => void
@@ -31,8 +32,9 @@ type AppSurfaceState = {
 
 export const useAppSurfaceStore = create<AppSurfaceState>((set, get) => ({
   panel: null,
+  openSeq: 0,
   consumedFullscreenKeys: {},
-  openPanel: (panel) => set({ panel }),
+  openPanel: (panel) => set((state) => ({ panel, openSeq: state.openSeq + 1 })),
   closePanel: () => set({ panel: null }),
   consumeFullscreen: (key) => {
     if (get().consumedFullscreenKeys[key]) return false

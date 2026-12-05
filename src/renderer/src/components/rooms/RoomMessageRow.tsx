@@ -42,6 +42,7 @@ export function RoomMessageRow({
   onViewReply,
   onMember,
   onRun,
+  openRunId,
   onHandoff,
   onOpenContent,
   continuation = false,
@@ -60,6 +61,7 @@ export function RoomMessageRow({
   onViewReply: (id: string) => void
   onMember?: (id: string, rootRequestId?: string) => void
   onRun?: (id: string) => void
+  openRunId?: string
   onHandoff?: (id: string) => void
   onOpenContent?: (reference: RoomContentReference, messageId?: string) => void
   continuation?: boolean
@@ -256,7 +258,7 @@ export function RoomMessageRow({
         </div>
         {turn?.last ? <>
           <RoomTurnTrail roomId={message.roomId} runId={turn.runId} since={message.createdAt} />
-          <RoomTurnResult roomId={message.roomId} runId={turn.runId} onRun={onRun} />
+          <RoomTurnResult roomId={message.roomId} runId={turn.runId} openRunId={openRunId} onRun={onRun} />
         </> : null}
         {pinned ? <p role="status" className="rooms-message-feedback">{t('roomsPinnedAsRule')}</p> : null}
         {copyError ? (

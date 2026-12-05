@@ -25,7 +25,9 @@ export function agentMemoryVisible(record: Pick<MemoryRecord, 'agentContext'>, a
   const owner = record.agentContext, agent = access.agent
   if (!owner) return !agent
   if (!agent || owner.agentId !== agent.agentId) return false
-  if (agent.manage || owner.shared) return true
+  // Conversation management does not inherit recall sharing.
+  if (agent.manage) return agent.conversationId === undefined || owner.sourceConversationId === agent.conversationId
+  if (owner.shared) return true
   if (owner.sharedConversationIds.includes(agent.conversationId ?? '') ||
     owner.sharedProjectRoots.includes(access.project ?? access.workspace ?? '')) return true
   if (owner.sourceTaskId) return owner.sourceTaskId === agent.taskId
@@ -40,7 +42,13 @@ export function agentMemoryScopeSql(where: string[], params: Record<string, unkn
   if (!access.agent) { where.push(field('agentId') + ' IS NULL'); return }
   params.agentOwnerId = access.agent.agentId
   where.push(field('agentId') + '=@agentOwnerId')
-  if (access.agent.manage) return
+  if (access.agent.manage) {
+    if (access.agent.conversationId !== undefined) {
+      params.agentConversationId = access.agent.conversationId
+      where.push(field('sourceConversationId') + '=@agentConversationId')
+    }
+    return
+  }
   params.agentConversationId = access.agent.conversationId ?? ''
   params.agentHandoffId = access.agent.handoffId ?? ''
   params.agentTaskId = access.agent.taskId ?? ''

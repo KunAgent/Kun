@@ -1,3 +1,4 @@
+import '../../../tests/support/disk-space-test-support.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'

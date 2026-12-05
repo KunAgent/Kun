@@ -9,9 +9,11 @@ import {
   Mail
 } from 'lucide-react'
 import type { NormalizedThread } from '../../agent/types'
-import { selectAttentionItems, type AttentionItemKind } from '../../store/attention-items'
+import { selectAttentionItems, type AttentionItem, type AttentionItemKind } from '../../store/attention-items'
 import type { AttentionReadUndo } from '../../store/attention-read-actions'
 import { useToastStore } from '../../toast/toast-store'
+import { ListExitRow } from '../sidebar/ListExitRow'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import type { SidebarThreadActivityContext } from './sidebar-project-selectors'
 import './sidebar-attention-panel.css'
 
@@ -66,27 +68,42 @@ export function SidebarAttentionPanel({
   const [collapsed, setCollapsed] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const tooltipId = useId()
+  const itemExits = useListExitMotion<AttentionItem>((item) => item.threadId)
   const items = useMemo(
     () => selectAttentionItems({ threads, activityContext }),
     [threads, activityContext]
   )
 
-  if (items.length === 0) return null
+  const visible = showAll ? items : items.slice(0, MAX_ROWS)
+  const renderedVisible = itemExits.merge('attention', visible)
+
+  if (renderedVisible.length === 0) return null
 
   const unreadIds = items.filter((item) => item.kind === 'unread').map((item) => item.threadId)
-  const visible = showAll ? items : items.slice(0, MAX_ROWS)
   const overflow = items.length - visible.length
   const urgent = items.some((item) => item.kind === 'awaiting-input' || item.kind === 'failed')
   const toggleCollapsed = (): void => setCollapsed((value) => !value)
   const markRead = (): void => {
-    const batch = onMarkRead(unreadIds)
-    if (!batch) return
+    const targetIds = [...unreadIds]
+    for (const id of targetIds) itemExits.hold(id)
+    const batch = onMarkRead(targetIds)
+    if (!batch) {
+      for (const id of targetIds) itemExits.cancel(id)
+      return
+    }
+    for (const id of targetIds) itemExits.commit(id)
     useToastStore.getState().publish({
       id: `attention-read:${++nextReadNoticeId}`,
       tone: 'success',
       title: t('attentionMarkReadDone', { count: batch.count }),
       durationMs: UNDO_DURATION_MS,
-      actions: [{ label: t('attentionMarkReadUndo'), run: batch.undo }],
+      actions: [{
+        label: t('attentionMarkReadUndo'),
+        run: () => {
+          for (const id of targetIds) itemExits.cancel(id)
+          batch.undo()
+        }
+      }],
       onDismiss: batch.dispose
     })
   }
@@ -151,11 +168,15 @@ export function SidebarAttentionPanel({
       </div>
       {!collapsed ? (
         <ul className="flex flex-col border-t border-ds-border-muted/60 px-1 py-1">
-          {visible.map((item) => (
-            <li key={item.threadId}>
+          {renderedVisible.map(({ item, exiting }) => {
+            const button = (
               <button
                 type="button"
-                onClick={() => onSelectThread(item.threadId)}
+                disabled={exiting}
+                onClick={() => {
+                  itemExits.begin(item.threadId)
+                  onSelectThread(item.threadId)
+                }}
                 className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-ds-hover"
                 title={item.title}
               >
@@ -167,8 +188,14 @@ export function SidebarAttentionPanel({
                   {t(statusLabelKey(item.kind))}
                 </span>
               </button>
-            </li>
-          ))}
+            )
+            if (!exiting) return <li key={item.threadId}>{button}</li>
+            return (
+              <ListExitRow key={item.threadId} as="li" exiting>
+                {button}
+              </ListExitRow>
+            )
+          })}
           {overflow > 0 || showAll ? (
             <li className="px-1 pt-0.5">
               <button

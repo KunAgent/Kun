@@ -209,7 +209,7 @@ describe('harness routes', () => {
     expect(JSON.parse(kunModels.body).models).toEqual([])
   })
 
-  it('lists provider-sourced models from configured providers', async () => {
+  it('lists Cursor models from configured Agent accounts', async () => {
     const catalog = new HarnessCatalog()
     const detector = new HarnessDetector({
       definitions: () => catalog.list(),
@@ -224,20 +224,17 @@ describe('harness routes', () => {
       insecure: false,
       nowIso: () => '2026-01-01T00:00:00.000Z',
       harnesses: { catalog, detector },
+      harnessAccounts: { snapshot: async () => ({ providers: [
+        { kind: 'cursor-sdk', configured: true, models: ['composer-2'], selectedModel: 'auto' },
+        { kind: 'cursor-sdk', configured: true, enabled: false, models: ['disabled-model'] }
+      ] }) },
       providerConfigs: () => ({
-        cursorMain: {
-          kind: 'cursor-sdk',
-          models: ['composer-2'],
-          selectedModel: 'auto'
-        },
         deepseek: { kind: 'http', models: ['deepseek-chat'] }
       })
     } as unknown as ServerRuntime)
     const response = await dispatch(router, 'GET', '/v1/harnesses/cursor/models', authed)
     const models = JSON.parse(response.body).models as string[]
-    expect(models).toContain('composer-2')
-    expect(models).toContain('auto')
-    expect(models).not.toContain('deepseek-chat')
+    expect(models.sort()).toEqual(['auto', 'composer-2'])
   })
 
   it('groups gateway-exposable providers for credential_mode=kun-gateway', async () => {
@@ -295,11 +292,13 @@ describe('harness routes', () => {
     const catalog = new HarnessCatalog()
     const router = buildRouter({ runtimeToken: TOKEN, insecure: false,
       nowIso: () => '2026-01-01T00:00:00.000Z', harnesses: { catalog },
-      modelConnections: { snapshot: async () => ({ providers: [
+      harnessAccounts: { snapshot: async () => ({ providers: [
         { id: 'cursor-account', name: 'Cursor account', kind: 'cursor-sdk', authType: 'subscription',
           configured: true, credentialStatus: 'ready', models: ['composer-2'] },
         { id: 'missing-cursor', name: 'Missing', kind: 'cursor-sdk', authType: 'subscription',
-          configured: true, credentialStatus: 'missing', models: ['auto'] },
+          configured: true, credentialStatus: 'missing', models: ['auto'] }
+      ] }) },
+      modelConnections: { snapshot: async () => ({ providers: [
         { id: 'http', name: 'HTTP', kind: 'http', authType: 'api-key',
           configured: true, credentialStatus: 'ready', models: ['deepseek-chat'] }
       ] }) }

@@ -1,5 +1,5 @@
 import { settingsButtonClass } from './settings-button'
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import type { KunRuntimeSettingsV1, ModelProviderProfileV1 } from '@shared/app-settings'
 import { defaultKunAdeSettings } from '@shared/app-settings-kun-harness'
 import {
@@ -10,10 +10,13 @@ import {
   type AdeProjectDefaultsMutationResult,
   type AdeProjectDefaultsSnapshot
 } from '@shared/ade-project-defaults'
-import { useHarnessStore } from '../store/harness-store'
+import { loadHarnesses, useHarnessStore } from '../store/harness-store'
 import { SettingsCard } from './settings-controls'
 import type { SettingsDraftController } from './settings-draft-navigation'
 import { isKunModelProviderGroup } from '../lib/kun-model-provider-groups'
+import { managedAccountForRoute } from '../../../../kun/src/contracts/harness-accounts'
+import { readyHarnessProfiles } from '@shared/harness-enablement'
+import { useAccountModelGroups } from '../hooks/use-account-model-groups'
 
 type T = (key: string, options?: Record<string, unknown>) => string
 
@@ -23,6 +26,7 @@ type FormDraft = {
   model: string
   providerId: string
   credentialMode: '' | 'native-login' | 'provider' | 'kun-gateway'
+  gatewayBinding?: NonNullable<AdeProjectDefaults['route']>['gatewayBinding']
   collaborationOverride: boolean
   collaborationEnabled: boolean
   managerOverride: boolean
@@ -40,12 +44,15 @@ type FormDraft = {
 
 function fromValue(value: AdeProjectDefaults, kun: KunRuntimeSettingsV1): FormDraft {
   const global = kun.ade ?? defaultKunAdeSettings()
+  const harnessId = value.route?.harnessId ?? kun.harnesses?.defaultHarnessId ?? 'kun'
+  const defaults = !value.route && harnessId !== 'kun' ? kun.harnesses?.defaults[harnessId] : undefined
   return {
     routeEnabled: Boolean(value.route),
-    harnessId: value.route?.harnessId ?? kun.harnesses?.defaultHarnessId ?? 'kun',
-    model: value.route?.model ?? kun.model,
-    providerId: value.route?.providerId ?? '',
-    credentialMode: value.route?.credentialMode ?? '',
+    harnessId,
+    model: value.route?.model ?? defaults?.model ?? (harnessId === 'kun' ? kun.model : 'default'),
+    providerId: value.route?.providerId ?? defaults?.providerId ?? '',
+    credentialMode: value.route?.credentialMode ?? defaults?.credentialMode ?? '',
+    gatewayBinding: value.route?.gatewayBinding ?? defaults?.gatewayBinding,
     collaborationOverride: value.collaborationEnabled !== undefined,
     collaborationEnabled: value.collaborationEnabled ?? false,
     managerOverride: Boolean(value.managerModel),
@@ -74,8 +81,8 @@ function toValue(draft: FormDraft): AdeProjectDefaults | null {
     value.route = {
       harnessId: draft.harnessId.trim(),
       model: draft.model.trim(),
-      ...(draft.credentialMode !== 'native-login' && draft.providerId.trim()
-        ? { providerId: draft.providerId.trim() } : {}),
+      ...(draft.gatewayBinding ? { gatewayBinding: draft.gatewayBinding } :
+        draft.providerId.trim() ? { providerId: draft.providerId.trim() } : {}),
       ...(draft.credentialMode ? { credentialMode: draft.credentialMode } : {})
     }
   }
@@ -129,6 +136,13 @@ export function AdeProjectDefaultsPanel({
   const kunProviders = providers.filter(isKunModelProviderGroup)
   const [snapshot, setSnapshot] = useState<AdeProjectDefaultsSnapshot | null>(null)
   const [draft, setDraft] = useState<FormDraft | null>(null)
+  const modelListId = useId()
+  const selectedRow = harnessRows.find((row) => row.definition.id === draft?.harnessId)
+  const mode = draft?.credentialMode || selectedRow?.definition.credentialModes[0]
+  const owner = managedAccountForRoute(draft?.harnessId, mode)
+  const sourceGroups = useAccountModelGroups({ harnessId: draft?.harnessId, credentialMode: mode },
+    (draft?.harnessId === 'kun' || mode === 'kun-gateway' ? kunProviders : providers).map((p) => ({ providerId: p.id, label: p.name || p.id, modelIds: p.models })))
+  const sources = sourceGroups.filter((group) => group.providerId)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -139,6 +153,7 @@ export function AdeProjectDefaultsPanel({
     setSnapshot(null)
     setDraft(null)
     if (!projectPath) return
+    void loadHarnesses(false, { waitMs: 3_000 })
     let cancelled = false
     setLoading(true)
     setError(null)
@@ -154,14 +169,24 @@ export function AdeProjectDefaultsPanel({
     return () => { cancelled = true }
   }, [projectPath, load])
 
-  const edit = <K extends keyof FormDraft>(key: K, next: FormDraft[K]): void => {
+  const editFields = (patch: Partial<FormDraft>): void => {
     setDraft((current) => {
       if (!current) return current
-      const updated = { ...current, [key]: next }
+      const updated = { ...current, ...patch }
       if (snapshot) pendingProjectDrafts.set(projectPath, { draft: updated, snapshot })
       return updated
     })
     setError(null)
+  }
+  const edit = <K extends keyof FormDraft>(key: K, next: FormDraft[K]): void => editFields({ [key]: next })
+  const chooseRoute = (harnessId: string, credentialMode: FormDraft['credentialMode']): void => {
+    const row = harnessRows.find((entry) => entry.definition.id === harnessId)
+    const nextMode = credentialMode || row?.definition.credentialModes[0]
+    const defaults = kun.harnesses?.defaults[harnessId]
+    const ready = row ? readyHarnessProfiles(row).filter((profile) => profile.credentialMode === nextMode) : []
+    const profile = ready.find((entry) => entry.providerId === defaults?.providerId && !entry.gatewayBinding) ?? ready.find((entry) => !entry.gatewayBinding)
+    editFields({ harnessId, credentialMode, gatewayBinding: undefined, providerId: profile?.providerId ?? '',
+      model: harnessId === 'kun' ? kun.model : (profile && profile.providerId === defaults?.providerId && nextMode === defaults?.credentialMode ? defaults.model : undefined) || 'default' })
   }
   const refresh = (): void => {
     if (!projectPath) return
@@ -180,6 +205,11 @@ export function AdeProjectDefaultsPanel({
     const next = toValue(draft)
     if (!next) {
       setError(t('adeSettings.projectInvalid'))
+      return false
+    }
+    if (next.route?.harnessId === 'cursor' && !next.route.providerId &&
+      (snapshot.value.route?.harnessId !== 'cursor' || snapshot.value.route.providerId)) {
+      setError(t('common:agentEnablement.chooseAccount'))
       return false
     }
     if ((next.route?.harnessId === 'kun' && next.route.providerId &&
@@ -216,8 +246,6 @@ export function AdeProjectDefaultsPanel({
     }
   }
   const parsedDraftValue = draft ? toValue(draft) : null
-  const collaborationNeedsKun = Boolean(draft?.collaborationOverride && draft.collaborationEnabled &&
-    (!draft.routeEnabled || draft.harnessId !== 'kun'))
   const changed = Boolean(snapshot && draft &&
     (!parsedDraftValue || !valuesEqual(parsedDraftValue, snapshot.value)))
   const discard = (): void => {
@@ -268,39 +296,39 @@ export function AdeProjectDefaultsPanel({
           <div className="grid min-w-0 gap-2 sm:grid-cols-2">
             <select className={inputClass} value={draft.harnessId}
               aria-label={t('adeSettings.projectHarness')}
-              onChange={(event) => edit('harnessId', event.target.value)}>
+              onChange={(event) => chooseRoute(event.target.value, '')}>
               {!harnessRows.some((entry) => entry.definition.id === draft.harnessId)
                 ? <option value={draft.harnessId}>{draft.harnessId}</option> : null}
               {harnessRows.filter((entry) => entry.definition.transport !== 'terminal')
                 .map((entry) => <option key={entry.definition.id} value={entry.definition.id}>
                   {entry.definition.displayName}</option>)}
             </select>
-            <input className={inputClass} value={draft.model} aria-label={t('adeSettings.projectModel')}
+            <input className={inputClass} value={draft.model} list={owner ? modelListId : undefined} aria-label={t('adeSettings.projectModel')}
               placeholder={t('adeSettings.projectModel')} onChange={(event) => edit('model', event.target.value)} />
+            {owner ? <datalist id={modelListId}>{sourceGroups.find((group) => group.providerId === draft.providerId)?.modelIds
+              .map((model) => <option key={model} value={model} />)}</datalist> : null}
             <select className={inputClass} value={draft.credentialMode}
               aria-label={t('adeSettings.projectCredentialMode')}
-              onChange={(event) => {
-                const credentialMode = event.target.value as FormDraft['credentialMode']
-                setDraft((current) => current ? {
-                  ...current, credentialMode,
-                  providerId: credentialMode === 'native-login' ? '' : current.providerId
-                } : current)
-              }}>
+              onChange={(event) => chooseRoute(draft.harnessId, event.target.value as FormDraft['credentialMode'])}>
               <option value="">{t('adeSettings.projectAgentDefault')}</option>
-              <option value="native-login">{t('adeSettings.projectNativeLogin')}</option>
-              <option value="provider">{t('adeSettings.projectProvider')}</option>
-              <option value="kun-gateway">{t('adeSettings.projectGateway')}</option>
+              {(selectedRow?.definition.credentialModes ?? (draft.harnessId === 'kun' ? ['provider'] : draft.credentialMode ? [draft.credentialMode] : [])).map((item) =>
+                <option key={item} value={item}>{t(item === 'native-login' ? 'adeSettings.projectNativeLogin' : item === 'kun-gateway'
+                  ? 'adeSettings.projectGateway' : draft.harnessId === 'cursor' ? 'common:agentCenter.accounts.cursorMode' : 'adeSettings.projectProvider')}</option>)}
             </select>
-            <select className={inputClass} value={draft.providerId}
-              aria-label={t('adeSettings.projectModelSource')}
-              onChange={(event) => edit('providerId', event.target.value)}>
-              <option value="">{t('adeSettings.projectAgentDefault')}</option>
-              {draft.providerId && !(draft.harnessId === 'kun' ? kunProviders : providers)
-                .some((provider) => provider.id === draft.providerId)
+            <select className={inputClass} value={draft.gatewayBinding ? '@alias' : draft.providerId}
+              aria-label={t(owner ? 'common:agentCenter.accounts.label' : 'adeSettings.projectModelSource')}
+              onChange={(event) => {
+                const providerId = event.target.value
+                editFields({ providerId, gatewayBinding: undefined,
+                  model: sourceGroups.find((group) => group.providerId === providerId)?.modelIds[0] ?? 'default' })
+              }}>
+              {draft.gatewayBinding ? <option value="@alias">{draft.gatewayBinding.main.routeId}</option> : null}
+              <option value="">{t(owner === 'claude-code' ? 'common:agentEnablement.systemAccount' : owner === 'cursor'
+                ? 'common:agentEnablement.chooseAccount' : 'adeSettings.projectAgentDefault')}</option>
+              {draft.providerId && !sources.some((group) => group.providerId === draft.providerId)
                 ? <option value={draft.providerId}>{draft.providerId} · {t('adeSettings.projectUnsupportedSource')}</option>
                 : null}
-              {(draft.harnessId === 'kun' ? kunProviders : providers).map((provider) => <option key={provider.id} value={provider.id}>
-                {provider.name || provider.id}</option>)}
+              {sources.map((group) => <option key={group.providerId} value={group.providerId}>{group.label}</option>)}
             </select>
           </div>)}
         {row(t('adeSettings.projectCollaboration'), draft.collaborationOverride,
@@ -310,9 +338,6 @@ export function AdeProjectDefaultsPanel({
               onChange={(event) => edit('collaborationEnabled', event.target.checked)} />
             {t('adeSettings.enabled')}
           </label>)}
-        {collaborationNeedsKun ? <p role="alert" className="text-[12px] text-amber-700 dark:text-amber-200">
-          {t('adeSettings.projectCollaborationRequiresKun')}
-        </p> : null}
         {row(t('adeSettings.managerModel'), draft.managerOverride,
           (value) => edit('managerOverride', value), t('adeSettings.managerModelDefault'),
           <div className="flex min-w-0 flex-wrap gap-2">

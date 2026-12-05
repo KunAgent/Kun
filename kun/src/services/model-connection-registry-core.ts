@@ -1,17 +1,14 @@
 import { modelCatalogRevisionFile } from './model-catalog-revision.js'
 import { migrateModelMetadata, resolveModelMetadata, withModelObservation } from './model-metadata-resolver.js'
 import { metadataEvidence } from '../contracts/model-metadata-evidence.js'
-import { assertProviderConfigurationUrls } from '../contracts/provider-safe-url.js'
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
 import { z } from 'zod'
 import { ProviderConfigurationStateSchema } from '../contracts/provider-configuration.js'
-import { PROVIDER_REGISTRY_FILE, upgradeProviderRegistry } from './provider-registry-migration.js'
+import { HarnessAccountStorage, type ConnectionFile } from './harness-account-storage.js'
 import { effectiveProviderConfiguration } from './provider-effective-configuration.js'
 import { providerConfigurationSecretOperations } from './provider-configuration-secret-operations.js'
 import type { ProviderSecretBinding } from './provider-configuration-backup.js'
 import { providerConfigurationOperations, type ConfigurationPreview } from './provider-configuration-operations.js'
-import { assertManagerAtomicJsonPath, AtomicJsonFile } from '../extensions/atomic-json.js'
 import type { ServeProviderConfig } from '../config/kun-config.js'
 import type { ModelCapabilityMetadata } from '../contracts/capabilities.js'
 import { normalizeModelCapabilityMetadata, enforceProviderModelSafety } from './model-capability-limits.js'
@@ -40,7 +37,6 @@ import { modelConnectionRegistryCredentialMutationOperations } from './model-con
 import { modelConnectionRegistrySelectionOperations } from './model-connection-registry-selection-operations.js'
 import { modelConnectionRegistryMaterializationOperations } from './model-connection-registry-materialization-operations.js'
 import { modelConnectionRegistryCredentialRecoveryOperations } from './model-connection-registry-credential-recovery-operations.js'
-import { upgradeRegistryProxyRouting } from './model-connection-registry-proxy.js'
 import { reconciledSeedIdentity } from './model-connection-registry-seed-support.js'
 import type { ModelConnectionRegistryOperations } from './model-connection-registry-operations-contract.js'
 import { RegistrySnapshotCache } from './model-connection-registry-snapshot-cache.js'
@@ -248,7 +244,15 @@ export class ModelConnectionRegistry {
   declare private inspectCredentialHealth: (document: RegistryDocument) => Promise<ReadonlyMap<string, ProjectedCredentialHealth>>
 
   private readonly metadataRevisionFile: ReturnType<typeof modelCatalogRevisionFile>
-  private readonly file: AtomicJsonFile<RegistryDocument>
+  private readonly file: ConnectionFile
+  private accounts?: ModelConnectionRegistry
+  get harnessAccounts(): ModelConnectionRegistry {
+    return this.accounts ??= new ModelConnectionRegistry({ ...this.options, onChanged: this.options.onHarnessAccountsChanged,
+      referenceSources: undefined, historyReferenceSources: undefined,
+      resolveCredentialSource: async (id) => isModelConnectionCredentialSourceId(id)
+        ? await this.harnessAccounts.resolveApiKey(id) ?? { apiKey: '' }
+        : await this.options.resolveCredentialSource?.(id) ?? { apiKey: '' } }, this.storage, true)
+  }
   private readonly configurationImportSecrets = new Map<string, ProviderSecretBinding[]>()
   private readonly configurationPreviews = new Map<string, ConfigurationPreview>()
   private listeners = new Set<(snapshot: ModelConnectionSnapshot) => void>()
@@ -273,6 +277,7 @@ export class ModelConnectionRegistry {
       profile?: Pick<ModelConnectionProfile, 'id' | 'presetSource' | 'baseUrl' | 'kind' | 'endpointFormat' | 'endpoints'>
     ) => ModelCapabilityMetadata
     onChanged?: (connections: MaterializedModelConnections) => Promise<void> | void
+    onHarnessAccountsChanged?: (connections: MaterializedModelConnections) => Promise<void> | void
     retireLegacyCredentialSource?: (sourceId: string) => Promise<void>
     inspectCredentialSource?: (sourceId: string) => Promise<ModelConnectionCredentialStatus>
     credentialFenceTtlMs?: number
@@ -288,21 +293,9 @@ export class ModelConnectionRegistry {
       apiKey: string
       headers?: Record<string, string>
     }>
-  }) {
+  }, private readonly storage = new HarnessAccountStorage(options.dataDir), private readonly accountScope = false) {
     this.metadataRevisionFile = modelCatalogRevisionFile(options.dataDir)
-    const registryPath = join(options.dataDir, PROVIDER_REGISTRY_FILE)
-    assertManagerAtomicJsonPath(registryPath)
-    this.file = new AtomicJsonFile(
-      registryPath,
-      (value) => {
-        const upgraded = upgradeProviderRegistry(upgradeRegistryProxyRouting(value))
-        assertProviderConfigurationUrls(upgraded)
-        return RegistryDocumentSchema.parse(upgraded)
-      },
-      false,
-      // Every credential read, apply, and snapshot starts from this document.
-      { cacheManagerReads: true }
-    )
+    this.file = storage.records(accountScope)
   }
 }
 

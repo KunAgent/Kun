@@ -32,7 +32,7 @@ export function ProviderQuotaPanel({
   // once when held, and only read again when it is no longer fresh.
   const entry = useQuotaCacheEntry(providerQuotaListCache, PROVIDER_QUOTA_LIST_KEY)
   const result = entry?.value ?? null
-  const [loading, setLoading] = useState(!entry)
+  const [loading, setLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
   const inFlight = useRef<{ manual: boolean } | null>(null)
@@ -67,28 +67,35 @@ export function ProviderQuotaPanel({
     }
   }, [])
 
-  // The header's refresh asks the vendors again; mounting reads what Kun has.
+  // Visited workbench tabs stay mounted, so reopening must revalidate the cache.
   useEffect(() => {
+    if (!active) return
     const manual = firstRefreshKey.current !== refreshKey
     firstRefreshKey.current = refreshKey
     void refresh(manual)
-  }, [refresh, refreshKey])
+  }, [active, refresh, refreshKey])
 
-  // Another surface refreshed the vendors: what is held is older than Kun's now.
-  const stale = entry?.stale ?? false
+  // Expiry can remove the snapshot between polls. Other quota surfaces can also mark it stale.
+  const needsRead = !entry || entry.stale
   useEffect(() => {
-    if (active && stale) void refresh()
-  }, [active, refresh, stale])
+    if (active && needsRead) void refresh()
+  }, [active, needsRead, refresh])
 
   useEffect(() => {
-    if (!active) return
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refresh()
-    }, AUTO_REFRESH_MS)
-    return () => window.clearInterval(timer)
+    if (!active || typeof document === 'undefined') return
+    const ownerDocument = document
+    const refreshIfVisible = (): void => {
+      if (ownerDocument.visibilityState === 'visible') void refresh()
+    }
+    const timer = window.setInterval(refreshIfVisible, AUTO_REFRESH_MS)
+    ownerDocument.addEventListener('visibilitychange', refreshIfVisible)
+    return () => {
+      window.clearInterval(timer)
+      ownerDocument.removeEventListener('visibilitychange', refreshIfVisible)
+    }
   }, [active, refresh])
 
-  const pending = loading || refreshing
+  const pending = loading || refreshing || (!result && !error)
   const refreshingHeld = refreshing && result !== null
   const refreshedAt = result?.refreshedAt
   useEffect(() => {
@@ -115,25 +122,7 @@ export function ProviderQuotaPanel({
         className="usage-panel-scroller"
         onWheel={(event) => event.stopPropagation()}
       >
-        {pending && !result ? (
-          <ProviderQuotaLoading />
-        ) : error && !result ? (
-          <div className="kq-card provider-quota-load-error">
-            <span className="provider-quota-load-error-icon">
-              <AlertCircle aria-hidden="true" size={16} strokeWidth={1.8} />
-            </span>
-            <div>
-              <div role="alert" title={error}>
-                <strong>{t('usagePanelQuotaLoadFailed')}</strong>
-                <p>{t('usagePanelQuotaRetryHint')}</p>
-              </div>
-              <button type="button" className="kq-chip-button provider-quota-retry"
-                onClick={() => void refresh(true)}>
-                {t('usagePanelRetry')}
-              </button>
-            </div>
-          </div>
-        ) : result ? (
+        {result ? (
           <>
             {error ? (
               <div role="alert" className="usage-panel-alert is-inline" title={error}>
@@ -152,7 +141,25 @@ export function ProviderQuotaPanel({
               onAddProvider={openProviders}
             />
           </>
-        ) : null}
+        ) : pending ? (
+          <ProviderQuotaLoading waitingForData={loading || refreshing} />
+        ) : (
+          <div className="kq-card provider-quota-load-error">
+            <span className="provider-quota-load-error-icon">
+              <AlertCircle aria-hidden="true" size={16} strokeWidth={1.8} />
+            </span>
+            <div>
+              <div role="alert" title={error}>
+                <strong>{t('usagePanelQuotaLoadFailed')}</strong>
+                <p>{t('usagePanelQuotaRetryHint')}</p>
+              </div>
+              <button type="button" className="kq-chip-button provider-quota-retry"
+                onClick={() => void refresh(true)}>
+                {t('usagePanelRetry')}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   )

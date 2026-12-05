@@ -1,4 +1,6 @@
 {
+  "composerReasoningDefault": "डिफ़ॉल्ट",
+  "composerReasoningCodexDefaultHint": "Codex की डिफ़ॉल्ट तर्क सेटिंग का उपयोग करें",
   "composerFastModeOn": "फ़ास्ट मोड चालू",
   "composerFastModeOff": "फ़ास्ट मोड बंद",
   "composerFastModeHint": "Codex के जवाब तेज़ होंगे, लेकिन सदस्यता उपयोग बढ़ेगा।",

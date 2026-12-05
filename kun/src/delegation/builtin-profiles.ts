@@ -230,6 +230,52 @@ export function mergeBuiltinSubagentProfiles(
   return { ...config, profiles, defaultProfile }
 }
 
+/**
+ * Built-in `delegate_task` profiles block recursive delegation and skill loading
+ * so subagent children stay one level deep. Room/private Agents reuse the same
+ * catalog ids as role presets, where those subagent-only defaults are not user
+ * restrictions — leaking them into Room Agents disables Skills and marks every
+ * default Agent (including 小 Kun) as capability-restricted, blocking external
+ * Code Agents on task handoff.
+ *
+ * Explicit user overrides in `config.profiles[id]`, non-boilerplate built-in
+ * restrictions (`toolPolicy: 'readOnly'`, `allowedTools`, extra `blockedTools`
+ * like `paper_report`), and custom profiles are preserved verbatim.
+ */
+const BUILTIN_SUBAGENT_BOILERPLATE_BLOCKED_TOOLS = new Set([
+  'delegate_task',
+  'generate_subagent',
+  'load_skill'
+])
+
+export function mergeRoomSubagentProfiles(
+  config: SubagentsCapabilityConfig
+): Record<string, SubagentProfileConfig> {
+  const merged = mergeBuiltinSubagentProfiles(config).profiles
+  const result: Record<string, SubagentProfileConfig> = {}
+  for (const [id, profile] of Object.entries(merged)) {
+    const builtin = BUILTIN_SUBAGENT_PROFILES[id]
+    if (!builtin) {
+      result[id] = profile
+      continue
+    }
+    const override = config.profiles[id]
+    const next: SubagentProfileConfig = { ...profile }
+    if (override?.blockedTools === undefined && builtin.blockedTools !== undefined) {
+      const remaining = builtin.blockedTools.filter(
+        (tool) => !BUILTIN_SUBAGENT_BOILERPLATE_BLOCKED_TOOLS.has(tool)
+      )
+      if (remaining.length > 0) next.blockedTools = remaining
+      else delete next.blockedTools
+    }
+    if (override?.skillsEnabled === undefined && builtin.skillsEnabled === false) {
+      delete next.skillsEnabled
+    }
+    result[id] = next
+  }
+  return result
+}
+
 function canonicalSurfaceProfile(profile: SubagentProfileConfig): SubagentProfileConfig {
   const surfaces = profile.surfaces ?? ['shared']
   return {

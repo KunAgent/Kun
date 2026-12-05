@@ -39,6 +39,7 @@ export class ModelRequestTraceStore {
   private readonly root: string
   private readonly legacyRoot: string
   private readonly writes = new Map<string, Promise<void>>()
+  private readonly pathLocks = new Map<string, Promise<void>>()
   private readonly recent = new Map<string, { records: ModelRequestTraceRecord[]; hasMore: boolean }>()
   private readonly recentLoads = new Map<string, Promise<void>>()
   private readonly pendingRecent = new Map<string, ModelRequestTraceRecord[]>()
@@ -46,7 +47,8 @@ export class ModelRequestTraceStore {
   private readonly warningSet = new Set<string>()
   private readonly retention?: ModelRequestTraceRetention
   private readonly maxCachedThreads: number
-  private writeTail: Promise<void> = Promise.resolve()
+  private maintenanceTail: Promise<void> = Promise.resolve()
+  private startupTimer: ReturnType<typeof setTimeout> | null = null
   private ready: Promise<void> | undefined
 
   constructor(dataDir: string, options: ModelRequestTraceStoreOptions = {}) {
@@ -56,54 +58,62 @@ export class ModelRequestTraceStore {
     // the directory several GB). Retention now applies by default to both the
     // current and the legacy directory.
     if (options.retention !== false) {
-      this.retention = new ModelRequestTraceRetention(this.root, options, [this.legacyRoot])
+      this.retention = new ModelRequestTraceRetention(
+        this.root,
+        options,
+        [this.legacyRoot],
+        (path, operation) => this.withPathLock(path, operation)
+      )
       const delay = options.startupMaintenanceDelayMs ?? DEFAULT_STARTUP_MAINTENANCE_DELAY_MS
-      const timer = setTimeout(() => { void this.runMaintenance() }, delay)
-      timer.unref?.()
+      this.startupTimer = setTimeout(() => {
+        this.startupTimer = null
+        void this.runMaintenance()
+      }, delay)
+      this.startupTimer.unref?.()
     }
     this.maxCachedThreads = normalizeCachedThreadLimit(options.maxCachedThreads)
   }
 
-  /** Bounded maintenance pass on the write queue (never concurrent with appends). */
+  /** Bounded maintenance pass serialized with other sweeps via per-file locks. */
   runMaintenance(): Promise<void> {
     const retention = this.retention
     if (!retention) return Promise.resolve()
-    const queued = this.writeTail
-      .catch(() => undefined)
-      .then(async () => {
-        try {
-          if (await retention.sweepNow()) this.invalidateRecentCaches()
-        } catch (error) {
-          this.rememberWarning(`trace retention failed: ${safeError(error)}`)
-        }
-      })
-    this.writeTail = queued
-    return queued
+    return this.enqueueMaintenance(() => retention.sweepNow())
   }
 
   append(record: ModelRequestTraceRecord): Promise<void> {
     const threadId = record.threadId
-    const previous = this.writeTail
-    const queued = previous
+    const previous = this.writes.get(threadId) ?? Promise.resolve()
+    const writeDone = previous
       .catch(() => undefined)
       .then(async () => {
         try {
           await this.ensureReady()
           const path = this.pathForThread(threadId)
-          await appendFile(path, `${JSON.stringify(record)}\n`, { encoding: 'utf8', mode: 0o600 })
-          await applyPosixMode(path, 0o600)
-          this.rememberRecent(threadId, record)
-          if (await this.retention?.afterAppend(path)) this.invalidateRecentCaches()
+          const trimmed = await this.withPathLock(path, async () => {
+            await appendFile(path, `${JSON.stringify(record)}\n`, { encoding: 'utf8', mode: 0o600 })
+            await applyPosixMode(path, 0o600)
+            this.rememberRecent(threadId, record)
+            return Boolean(await this.retention?.trimPathUnlocked(path))
+          })
+          if (trimmed) this.invalidateThreadRecentCache(threadId)
         } catch (error) {
           this.rememberWarning(classifyTracePersistenceError(error))
         }
       })
-    this.writeTail = queued
-    this.writes.set(threadId, queued)
-    void queued.finally(() => {
-      if (this.writes.get(threadId) === queued) this.writes.delete(threadId)
+    this.writes.set(threadId, writeDone)
+    void writeDone.finally(() => {
+      if (this.writes.get(threadId) === writeDone) this.writes.delete(threadId)
     })
-    return queued
+    const retention = this.retention
+    if (!retention) return writeDone
+    // Keep global maintenance outside per-thread `writes` so deleting this
+    // thread never stalls behind an active global retention sweep.
+    return writeDone.then(() =>
+      retention.shouldSweepNow()
+        ? this.enqueueMaintenance(() => retention.sweepIfDue())
+        : undefined
+    )
   }
 
   async list(
@@ -171,19 +181,28 @@ export class ModelRequestTraceStore {
 
   async deleteThread(threadId: string): Promise<void> {
     await this.flushThread(threadId)
-    this.recent.delete(threadId)
-    this.recentLoads.delete(threadId)
-    this.pendingRecent.delete(threadId)
-    this.cacheLru.delete(threadId)
+    this.invalidateThreadRecentCache(threadId)
     try {
-      await Promise.all(this.pathsForThread(threadId).map((path) => rm(path, { force: true })))
+      await Promise.all(
+        this.pathsForThread(threadId).map((path) =>
+          this.withPathLock(path, () => rm(path, { force: true }))
+        )
+      )
     } catch (error) {
       this.rememberWarning(`trace deletion failed: ${safeError(error)}`)
     }
   }
 
   async shutdown(): Promise<void> {
-    await Promise.all([...this.writes.values()].map((write) => write.catch(() => undefined)))
+    if (this.startupTimer) {
+      clearTimeout(this.startupTimer)
+      this.startupTimer = null
+    }
+    await Promise.all([
+      ...[...this.writes.values()].map((write) => write.catch(() => undefined)),
+      this.maintenanceTail.catch(() => undefined),
+      ...[...this.pathLocks.values()].map((lock) => lock.catch(() => undefined))
+    ])
   }
 
   warnings(): string[] {
@@ -197,7 +216,40 @@ export class ModelRequestTraceStore {
   }
 
   private async flushThread(threadId: string): Promise<void> {
-    await this.writeTail.catch(() => undefined)
+    await this.writes.get(threadId)?.catch(() => undefined)
+  }
+
+  private enqueueMaintenance(sweep: () => Promise<boolean>): Promise<void> {
+    const queued = this.maintenanceTail
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          if (await sweep()) this.invalidateRecentCaches()
+        } catch (error) {
+          this.rememberWarning(`trace retention failed: ${safeError(error)}`)
+        }
+      })
+    this.maintenanceTail = queued
+    return queued
+  }
+
+  private async withPathLock<T>(path: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.pathLocks.get(path) ?? Promise.resolve()
+    const run = previous.catch(() => undefined).then(operation)
+    const guard = run.then(() => undefined, () => undefined)
+    this.pathLocks.set(path, guard)
+    try {
+      return await run
+    } finally {
+      if (this.pathLocks.get(path) === guard) this.pathLocks.delete(path)
+    }
+  }
+
+  private invalidateThreadRecentCache(threadId: string): void {
+    this.recent.delete(threadId)
+    this.recentLoads.delete(threadId)
+    this.pendingRecent.delete(threadId)
+    this.cacheLru.delete(threadId)
   }
 
   private async ensureRecent(threadId: string): Promise<void> {

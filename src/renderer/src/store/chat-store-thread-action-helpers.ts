@@ -60,6 +60,11 @@ export function subscribeThreadEventsWithRecovery(
       resetSseRecovery(threadId, subscription)
       sink.onSeq(seq)
     },
+    onHeartbeat: (seq) => {
+      resetSseRecovery(threadId, subscription)
+      if (sink.onHeartbeat) sink.onHeartbeat(seq)
+      else sink.onSeq(seq)
+    },
     onReplaySynchronized: (cursor) => {
       noteThreadRecoveryEvidence(threadId, generation)
       resetSseRecovery(threadId, subscription)
@@ -75,12 +80,21 @@ export function subscribeThreadEventsWithRecovery(
     onError: (error, options) => {
       terminalError = error
       releaseThreadRecoveryCatchup(threadId, generation)
-      if (isReplayReset(error, threadId)) requireThreadTimelineHydration(threadId)
+      if (isReplayReset(error, threadId) || isReplayStreamError(error)) {
+        requireThreadTimelineHydration(threadId)
+      }
       // Transport-level terminals (Remote sender expiry / hub overflow / ACK
-      // timeout) say nothing about the turn itself — it keeps running on the
-      // runtime. Surfacing them as turn_failed would flash a raw "sse error"
-      // banner and freeze the turn timer; the recovery below resubscribes.
-      if (!isReplayReset(error, threadId) && !isTransportTerminal(error)) sink.onError(error, options)
+      // timeout / replay stream frame errors) say nothing about the turn itself
+      // — it keeps running on the runtime. Surfacing them as turn_failed would
+      // flash a raw "sse error" banner and freeze the turn timer; the recovery
+      // below resubscribes (forcing timeline hydration for replay errors).
+      if (
+        !isReplayReset(error, threadId) &&
+        !isReplayStreamError(error) &&
+        !isTransportTerminal(error)
+      ) {
+        sink.onError(error, options)
+      }
     }
   }
   void provider.subscribeThreadEvents(threadId, sinceSeq, recoverySink, signal)
@@ -131,9 +145,10 @@ function scheduleSseRecovery(
     const current = get()
     if (current.activeThreadId !== threadId) return
     const reset = isReplayReset(error, threadId)
+    const forceTimeline = reset || isReplayStreamError(error)
     void current.recoverActiveTurn({
       reason: reset ? 'replay_reset' : 'sse_disconnect',
-      forceTimeline: reset
+      forceTimeline
     })
   }, delay)
   sseRecoveries.set(threadId, next)
@@ -153,6 +168,13 @@ const TRANSPORT_TERMINAL_CODES = new Set([
 function isTransportTerminal(error: Error | undefined): boolean {
   const code = (error as (Error & { code?: unknown }) | undefined)?.code
   return typeof code === 'string' && TRANSPORT_TERMINAL_CODES.has(code)
+}
+
+function isReplayStreamError(error: Error | undefined): boolean {
+  if (!error) return false
+  const code = (error as Error & { code?: unknown }).code
+  if (code === 'replay_stream_error') return true
+  return /SSE frame exceeds|event replay record exceeds|SSE server replay error/i.test(error.message)
 }
 
 function isReplayReset(error: Error | undefined, threadId: string): boolean {

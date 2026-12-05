@@ -64,8 +64,8 @@ describe('settings save barrier', () => {
     const first = deferred<any>(); mocks.set.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ theme: 'dark', locale: 'zh' })
     api.scheduleSave({ theme: 'dark', locale: 'en' }); await vi.advanceTimersByTimeAsync(450)
     api.scheduleSave({ theme: 'dark', locale: 'zh' })
-    clearTimeout(scope.saveTimer.current)
-    scope.flushOnUnmountRef.current()
+    act(() => tree!.unmount())
+    tree = undefined
     expect(mocks.set).toHaveBeenCalledTimes(1)
     first.resolve({ theme: 'dark', locale: 'en' })
     await api.flushPendingSave(); await Promise.resolve()

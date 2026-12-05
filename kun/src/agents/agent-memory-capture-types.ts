@@ -14,6 +14,8 @@ export type AgentMemoryCapture = {
 }
 export type AgentMemoryCaptureSnapshot = {
   sources: MemorySourceEvidence[]; comparisonRecords: MemoryRecord[]; input: string;
+  /** Host-verified, complete passages keyed by current user source ID; empty means no eligible evidence. */
+  privatePreferenceSources?: Record<string, string[]>;
   messageIds: string[]; taskIds: string[]; reviewIds?: string[]; model: string; providerId?: string; accountId?: string; observedAt: string; sourceSeq: number
 }
 export type AgentMemoryCandidate = {

@@ -637,7 +637,7 @@ export function ClawAddImDialog({
 
   const dialogContent = (
     <div className="ds-no-drag fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[min(860px,calc(100vh-32px))] w-full max-w-[1080px] flex-col overflow-hidden rounded-[28px] border border-ds-border bg-ds-elevated shadow-2xl">
+      <div className="flex max-h-[min(100%,860px,calc(100vh-32px))] w-full max-w-[1080px] flex-col overflow-hidden rounded-[28px] border border-ds-border bg-ds-elevated shadow-2xl">
         <div className="flex items-start justify-between gap-4 border-b border-ds-border-muted/60 px-5 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">

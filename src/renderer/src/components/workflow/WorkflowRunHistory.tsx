@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../use-dialog-focus'
 import { useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RotateCcw, X } from 'lucide-react'
@@ -49,6 +50,7 @@ export function WorkflowRunHistory({
   nodes: WorkflowNodeV1[]
   onClose: () => void
 }): ReactElement {
+  const focus = useDialogFocus(onClose)
   const { t } = useTranslation('common')
   const ordered = useMemo(() => [...runs].reverse(), [runs])
   const nodeName = useMemo(() => {
@@ -62,7 +64,11 @@ export function WorkflowRunHistory({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6" onClick={onClose}>
       <div
-        className="flex h-[80vh] w-[860px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-xl"
+        className="flex h-[80vh] max-h-full w-[860px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-xl"
+        {...focus}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('workflowRunHistory')}
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex items-center justify-between border-b border-ds-border px-5 py-3.5">
@@ -72,8 +78,9 @@ export function WorkflowRunHistory({
           </div>
           <button
             type="button"
+            aria-label={t('close')}
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
           >
             <X className="h-4 w-4" strokeWidth={1.8} />
           </button>

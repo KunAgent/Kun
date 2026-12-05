@@ -6,6 +6,7 @@ import { imListTime } from '../../lib/im-time'
 import { RoomAvatar, RoomAvatarGroup } from '../rooms/RoomAvatar'
 import { useRoomDraftPreview } from '../rooms/useRoomDraftPreview'
 import { conversationHasUnread } from './sidebar-agent-chats'
+import { SidebarAgentChatTree } from './SidebarAgentChatTree'
 
 /**
  * One Code conversation row. Kun Agents keep their round portraits; groups use
@@ -63,5 +64,13 @@ export function SidebarAgentChatRow({ entry, selected, disabled, onOpen, menu }:
       </span>
     </button>
     {menu}
+    {!entry.archived && !entry.deleted && entry.roomId && entry.workbenchTasks?.length ? (
+      <SidebarAgentChatTree
+        roomId={entry.roomId}
+        tasks={entry.workbenchTasks}
+        parentSelected={selected}
+        disabled={disabled}
+      />
+    ) : null}
   </div>
 }

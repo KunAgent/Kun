@@ -14,15 +14,16 @@ export function AnchorPopover({ id, title, anchor, busy, onDismiss, children }: 
     const popup = ref.current!
     const trigger = anchor.current!
     const shell = trigger.closest('.dnt-shell')!
-    const inspector = trigger.closest('.dnt-inspector')!
+    const container = trigger.closest('.dnt-inspector, .dnt-main') ?? shell
     const document = popup.ownerDocument
     const win = document.defaultView!
     if (typeof popup.showPopover === 'function') popup.showPopover()
 
     function position() {
+      if (!trigger.isConnected) return
       const field = trigger.getBoundingClientRect()
       const bounds = shell.getBoundingClientRect()
-      const rail = inspector.getBoundingClientRect()
+      const rail = container.getBoundingClientRect()
       const left = Math.max(0, bounds.left) + gap
       const right = Math.min(win.innerWidth, bounds.right || win.innerWidth) - gap
       const top = Math.max(0, rail.top, bounds.top) + gap
@@ -52,7 +53,7 @@ export function AnchorPopover({ id, title, anchor, busy, onDismiss, children }: 
     popup.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true })
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(position)
     observer?.observe(shell)
-    observer?.observe(inspector)
+    if (container !== shell) observer?.observe(container)
     observer?.observe(trigger)
     observer?.observe(popup.firstElementChild!)
     win.addEventListener('resize', position)

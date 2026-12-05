@@ -379,7 +379,7 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     expect(html.indexOf('ds-work-logo-phase-trail')).toBeGreaterThan(
       html.indexOf('Thinking… · Read 1 file')
     )
-    expect(html).not.toContain('current reasoning summary')
+    expect(html).toContain('current reasoning summary')
     expect(html).not.toContain('&lt;!-- --&gt;')
   })
 
@@ -414,6 +414,28 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
     const liveStatus = html.slice(html.indexOf('data-turn-live-status-owner="generic"'))
     expect(liveStatus).not.toContain('/tmp/project/src/current.ts')
     expect(liveStatus).toContain('ds-shiny-text')
+  })
+
+  it.each([
+    { status: 'running', liveReasoning: '', label: 'Running a command' },
+    { status: 'success', liveReasoning: '', label: 'Waiting for model response…' },
+    { status: 'error', liveReasoning: '', label: 'Waiting for model response…' },
+    { status: 'success', liveReasoning: 'Reviewing the result', label: 'Thinking…' }
+  ] as const)('shows $label after a $status command', ({ status, liveReasoning, label }) => {
+    const html = renderToStaticMarkup(createElement(ConversationTurn, {
+      turn: { blocks: [
+        toolBlock({ id: 'tool_bash', status, toolKind: 'command_execution', meta: { toolName: 'bash' } }),
+        { kind: 'system', id: 'tool_wait', text: 'Waiting for model after tool results' }
+      ] },
+      isProcessing: true,
+      liveReasoning,
+      live: '',
+      filePreviewWorkspaceRoot: '/tmp/project',
+      viewportRef: { current: null }
+    }))
+
+    const liveStatus = html.slice(html.indexOf('data-turn-live-status-owner="generic"'))
+    expect(liveStatus).toContain(label)
   })
 
   it('keeps same-batch tool calls collapsed by default', () => {

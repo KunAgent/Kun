@@ -3,6 +3,9 @@ import {
   makeAssistantTextItem,
   makeCompactionItem,
   makeGoalContextItem,
+  makeInterruptionNoteItem,
+  makeToolCallItem,
+  makeToolResultItem,
   makeUserItem
 } from '../domain/item.js'
 import {
@@ -338,6 +341,74 @@ describe('compaction history projection', () => {
     expect(placeCompactionsChronologically(items).map((item) => item.id)).toEqual([
       'item_user_1',
       'item_assistant_1'
+    ])
+  })
+
+  it('places lifted active-turn user instruction after the summary without resurrecting folded batches', () => {
+    const threadId = 'thread_lifted'
+    const turnId = 'turn_active'
+    const oldUser = makeUserItem({ id: 'u_old', threadId, turnId: 'turn_old', text: 'old task' })
+    const activeUser = makeUserItem({ id: 'u_active', threadId, turnId, text: 'current long turn task' })
+    const foldedCall = makeToolCallItem({
+      id: 'tc_1', threadId, turnId, callId: 'c1', toolName: 'read', arguments: { path: 'a.ts' }, status: 'completed'
+    })
+    const foldedResult = makeToolResultItem({
+      id: 'tr_1', threadId, turnId, callId: 'c1', toolName: 'read', output: 'huge folded output'
+    })
+    const keptCall = makeToolCallItem({
+      id: 'tc_2', threadId, turnId, callId: 'c2', toolName: 'read', arguments: { path: 'b.ts' }, status: 'completed'
+    })
+    const keptResult = makeToolResultItem({
+      id: 'tr_2', threadId, turnId, callId: 'c2', toolName: 'read', output: 'recent output'
+    })
+    const summary = makeCompactionItem({
+      id: 'compaction_active', threadId, turnId, summary: 'folded earlier batch', replacedTokens: 500, pinnedConstraints: []
+    })
+
+    const visible = insertCompactionIntoVisibleHistory({
+      visibleItems: [oldUser, activeUser, foldedCall, foldedResult, keptCall, keptResult],
+      compactedItems: [summary, activeUser, keptCall, keptResult],
+      summaryItem: summary
+    })
+
+    expect(visible.map((item) => item.id)).toEqual([
+      'u_old',
+      'tc_1',
+      'tr_1',
+      'compaction_active',
+      'u_active',
+      'tc_2',
+      'tr_2'
+    ])
+    expect(effectiveHistoryAfterLatestCompaction(visible).map((item) => item.id)).toEqual([
+      'compaction_active',
+      'u_active',
+      'tc_2',
+      'tr_2'
+    ])
+  })
+
+  it('retains only the latest interruption_note across repeated compactions', () => {
+    const threadId = 'thread_notes'
+    const turnId = 'turn_notes'
+    const note1 = makeInterruptionNoteItem({ id: 'note_1', threadId, turnId: 'turn_1', sourceTurnId: 'turn_1', text: 'first interruption' })
+    const note2 = makeInterruptionNoteItem({ id: 'note_2', threadId, turnId: 'turn_2', sourceTurnId: 'turn_2', text: 'second interruption' })
+    const head = makeUserItem({ id: 'head', threadId, turnId: 'turn_1', text: 'old' })
+    const tail = makeUserItem({ id: 'tail', threadId, turnId, text: 'recent' })
+    const summary = makeCompactionItem({
+      id: 'compaction_notes', threadId, turnId, summary: 'summary', replacedTokens: 100, pinnedConstraints: []
+    })
+
+    const visible = insertCompactionIntoVisibleHistory({
+      visibleItems: [head, note1, note2, tail],
+      compactedItems: [summary, note2, tail],
+      summaryItem: summary
+    })
+
+    expect(effectiveHistoryAfterLatestCompaction(visible).map((item) => item.id)).toEqual([
+      'compaction_notes',
+      'note_2',
+      'tail'
     ])
   })
 })

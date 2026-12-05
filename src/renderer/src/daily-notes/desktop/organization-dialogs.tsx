@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react'
+import { ListExitRow } from '../../components/sidebar/ListExitRow'
+import { useListExitMotion } from '../../components/sidebar/use-list-exit-motion'
 import type { DesktopCopy } from './copy'
 import { DesktopDialog, DesktopError, useOrganizationSave } from './dialog'
 import type { DesktopNamedItem, DesktopOrganizationChange, DesktopOrganizationSnapshot } from './model'
@@ -7,6 +9,7 @@ type Apply = (change: DesktopOrganizationChange) => Promise<boolean>
 type BaseProps = { snapshot: DesktopOrganizationSnapshot; copy: DesktopCopy; close: () => void; disabled: boolean }
 type Entity = 'group' | 'list' | 'tag'
 type ManagePage = { mode: 'browse' } | { mode: 'edit'; kind: Entity; id?: string } | { mode: 'delete'; kind: Entity; item: DesktopNamedItem }
+type ManagedRowItem = { key: string; kind: Entity; item: DesktopNamedItem; prefix?: string }
 
 export function ManageOrganizationDialog({ snapshot, copy, close, disabled, apply, section, initialCreate }: BaseProps & {
   apply: Apply; section: 'lists' | 'tags'; initialCreate?: Entity
@@ -15,6 +18,7 @@ export function ManageOrganizationDialog({ snapshot, copy, close, disabled, appl
   const [name, setName] = useState('')
   const [groupId, setGroupId] = useState<string | null>(null)
   const { busy, error, setError, save } = useOrganizationSave(copy.failure)
+  const rowExits = useListExitMotion<ManagedRowItem>(entry => entry.key)
   const title = section === 'tags' ? copy.manageTags : copy.manageLists
   const addLabel = { group: copy.addGroup, list: copy.addList, tag: copy.addTag }
   const entities = { group: snapshot.groups, list: snapshot.lists, tag: snapshot.tags }
@@ -44,18 +48,46 @@ export function ManageOrganizationDialog({ snapshot, copy, close, disabled, appl
       else toBrowse()
     }
   }
-  const row = (kind: Entity, item: DesktopNamedItem, prefix?: string) => (
-    <li key={item.id}>
-      <span className="dnt-name" title={item.name}>{prefix && <small>{prefix} / </small>}{item.name}</span>
-      <button type="button" className="dnt-button" onClick={() => startEdit(kind, item)} disabled={disabled}>
-        {kind === 'list' ? copy.edit : copy.rename}<span className="dnt-sr-only">: {item.name}</span>
-      </button>
-      <button type="button" className="dnt-button dnt-danger" disabled={disabled}
-        onClick={() => setPage({ mode: 'delete', kind, item })}>
-        {kind === 'group' ? copy.dissolve : copy.delete}<span className="dnt-sr-only">: {item.name}</span>
-      </button>
-    </li>
+  const groupRows = rowExits.merge(
+    'group',
+    snapshot.groups.map(group => ({ key: `group:${group.id}`, kind: 'group', item: group }))
   )
+  const listRows = rowExits.merge(
+    'list',
+    snapshot.lists.map(list => ({
+      key: `list:${list.id}`,
+      kind: 'list',
+      item: list,
+      prefix: snapshot.groups.find(group => group.id === list.groupId)?.name ?? copy.ungrouped
+    }))
+  )
+  const tagRows = rowExits.merge(
+    'tag',
+    snapshot.tags.map(tag => ({ key: `tag:${tag.id}`, kind: 'tag', item: tag }))
+  )
+  const renderRow = ({ item: entry, exiting }: { item: ManagedRowItem; exiting: boolean }) => {
+    const { kind, item, prefix } = entry
+    const content = (
+      <>
+        <span className="dnt-name" title={item.name}>{prefix && <small>{prefix} / </small>}{item.name}</span>
+        <span className="dnt-manage-actions">
+          <button type="button" className="dnt-button dnt-manage-action" onClick={() => startEdit(kind, item)} disabled={disabled || exiting}>
+            {kind === 'list' ? copy.edit : copy.rename}<span className="dnt-sr-only">: {item.name}</span>
+          </button>
+          <button type="button" className="dnt-button dnt-danger dnt-manage-action" disabled={disabled || exiting}
+            onClick={() => setPage({ mode: 'delete', kind, item })}>
+            {kind === 'group' ? copy.dissolve : copy.delete}<span className="dnt-sr-only">: {item.name}</span>
+          </button>
+        </span>
+      </>
+    )
+    if (!exiting) return <li key={entry.key}>{content}</li>
+    return (
+      <ListExitRow key={entry.key} as="li" exiting>
+        <div className="flex items-center gap-[6px]">{content}</div>
+      </ListExitRow>
+    )
+  }
   const heading = page.mode === 'browse' ? title
     : page.mode === 'edit' ? (page.id ? `${copy.edit}: ${entities[page.kind].find(item => item.id === page.id)?.name ?? ''}` : addLabel[page.kind])
       : page.kind === 'group' ? copy.dissolveTitle(page.item.name) : copy.deleteTitle(page.item.name)
@@ -68,17 +100,17 @@ export function ManageOrganizationDialog({ snapshot, copy, close, disabled, appl
           <section className="dnt-manage">
             <div className="dnt-manage-heading"><h3>{copy.groups}</h3>
               <button type="button" className="dnt-button" onClick={() => startEdit('group')} disabled={disabled}>{copy.addGroup}</button></div>
-            <ul>{snapshot.groups.map(group => row('group', group))}</ul>
+            <ul>{groupRows.map(renderRow)}</ul>
           </section>
           <section className="dnt-manage">
             <div className="dnt-manage-heading"><h3>{copy.lists}</h3>
               <button type="button" className="dnt-button" onClick={() => startEdit('list')} disabled={disabled}>{copy.addList}</button></div>
-            <ul>{snapshot.lists.map(list => row('list', list, snapshot.groups.find(group => group.id === list.groupId)?.name ?? copy.ungrouped))}</ul>
+            <ul>{listRows.map(renderRow)}</ul>
           </section>
         </> : <section className="dnt-manage">
           <div className="dnt-manage-heading"><h3>{copy.tags}</h3>
             <button type="button" className="dnt-button" onClick={() => startEdit('tag')} disabled={disabled}>{copy.addTag}</button></div>
-          <ul>{snapshot.tags.map(tag => row('tag', tag))}</ul>
+          <ul>{tagRows.map(renderRow)}</ul>
         </section>}
         <p className="dnt-muted">{copy.localOrganization}</p>
       </div>}
@@ -105,7 +137,14 @@ export function ManageOrganizationDialog({ snapshot, copy, close, disabled, appl
           <button type="button" className="dnt-button" data-desktop-initial-focus disabled={busy} onClick={toBrowse}>{copy.cancel}</button>
           <button type="button" className="dnt-button dnt-danger" disabled={busy || disabled} onClick={async () => {
             const { kind, item } = page
-            if (await save(() => apply({ type: `delete-${kind}`, id: item.id }))) toBrowse()
+            const rowKey = `${kind}:${item.id}`
+            rowExits.hold(rowKey)
+            if (await save(() => apply({ type: `delete-${kind}`, id: item.id }))) {
+              rowExits.commit(rowKey)
+              toBrowse()
+            } else {
+              rowExits.cancel(rowKey)
+            }
           }}>{page.kind === 'group' ? copy.dissolve : copy.delete}</button>
         </footer>
       </>}

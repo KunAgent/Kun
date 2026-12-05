@@ -12,6 +12,7 @@ import { reportLanguage } from './user-report.js'
 import type { ActivityStore } from '../services/activity-store.js'
 import { refreshWorkerReviewActivity } from './worker-review-activity.js'
 import type { TaskWorkspaceService } from '../workspace-tasks/task-workspace-service.js'
+import type { TopicBriefService } from '../services/topic-brief-service.js'
 import type { ReviewRevision } from '../contracts/review-revision.js'
 import { captureReviewRevision } from '../workspace-tasks/review-revision.js'
 
@@ -38,7 +39,9 @@ export type QualityVerdictDeps = {
   teams: Pick<FileTeamStore, 'list' | 'get'>
   dispatches: Pick<FileDispatchStore, 'get' | 'mutate' | 'listByWorker'>
   activity?: Pick<ActivityStore, 'apply'>
-  taskWorkspaces?: Pick<TaskWorkspaceService, 'get'>
+  taskWorkspaces?: Pick<TaskWorkspaceService, 'get'> & Partial<Pick<TaskWorkspaceService, 'discard'>>
+  topicBriefs?: Pick<TopicBriefService, 'recordCompleted'>
+  onVerdictChanged?: (workerId: string) => Promise<void> | void
   nowIso: () => string
   language?: () => string | undefined
 }
@@ -170,11 +173,40 @@ export class QualityVerdicts {
       }
     }
     if (!updated?.verdict) return this.notFound(input.dispatchId)
+    const isResearch = updated.taskKind === 'research' || worker?.taskKind === 'research'
+    const hasFailedChecks = updated.verdict.checks.some((check) => check.status === 'failed')
+    if (input.status === 'passed' && isResearch && !hasFailedChecks) {
+      const summary = (
+        input.notes ??
+        updated.workerReport?.summary ??
+        updated.resultExcerpt ??
+        (updated.artifactPath ? `Research report: ${updated.artifactPath}` : 'Research completed')
+      ).slice(0, 2_000)
+      await this.deps.topicBriefs?.recordCompleted(teamId, {
+        title: updated.title,
+        summary,
+        ...(worker?.dispatchIntentId
+          ? { dispatchIntentId: worker.dispatchIntentId, clearWaitingForIntentId: worker.dispatchIntentId }
+          : {}),
+        clearWaitingForWorkerId: updated.workerId,
+        integrated: false
+      }).catch((error) => {
+        console.warn(`[kun] research verdict topic brief completion failed for ${updated.dispatchId}:`, error)
+      })
+      if (worker?.taskWorkspaceId && this.deps.taskWorkspaces?.discard) {
+        await this.deps.taskWorkspaces.discard(worker.taskWorkspaceId, true).catch(() => undefined)
+      }
+    }
     await refreshWorkerReviewActivity(
       this.deps.dispatches, this.deps.activity, teamId, updated.workerId, workspace
     ).catch((error) => {
       console.warn(`[kun] ade review activity projection failed for ${updated.workerId}:`, error)
     })
+    if (this.deps.onVerdictChanged) {
+      await Promise.resolve(this.deps.onVerdictChanged(updated.workerId)).catch((error) => {
+        console.warn(`[kun] ade verdict dispatch refresh failed for ${updated.workerId}:`, error)
+      })
+    }
     return {
       ok: true,
       dispatchId: input.dispatchId,

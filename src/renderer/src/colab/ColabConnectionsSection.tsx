@@ -260,6 +260,7 @@ export function ColabConnectionsSection({ workspaceRoot, notebookActions }: Prop
       {!notebookActions && pendingSwitchTarget && activeConnection ? (
         <div
           role="alertdialog"
+          aria-label={t('colab.switchConfirmTitle')}
           className="mt-2 rounded-xl border border-amber-500/35 bg-ds-card p-3 text-[12px] shadow-md"
         >
           <div className="font-semibold text-ds-ink">
@@ -295,6 +296,7 @@ export function ColabConnectionsSection({ workspaceRoot, notebookActions }: Prop
       {signOutTarget ? (
         <div
           role="alertdialog"
+          aria-label={t('colab.signOutTitle', { name: signOutTarget.name, email: signOutTarget.email })}
           className="mt-2 rounded-xl border border-red-500/35 bg-ds-card p-3 text-[12px] shadow-md"
         >
           <div className="font-semibold text-ds-ink">

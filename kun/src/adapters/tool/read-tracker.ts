@@ -41,31 +41,68 @@ export class ReadTracker {
     output: unknown
     isError?: boolean
   }): void {
-    if (!this.options.enabled || input.isError || input.call.toolName !== 'read') return
+    if (!this.options.enabled || input.isError) return
     if (!input.output || typeof input.output !== 'object') return
     const output = input.output as Record<string, unknown>
-    const rawPath = typeof output.path === 'string' ? output.path : ''
+    const rawPath = typeof output.path === 'string'
+      ? output.path
+      : typeof input.call.arguments.path === 'string'
+        ? input.call.arguments.path
+        : ''
     if (!rawPath) return
     const absolutePath = normalizePath(rawPath, input.context.workspace)
-    const record: ReadRecord = {
-      absolutePath,
-      // A bounded read, an explicit line window, or a first line that is too
-      // large is not a complete snapshot. The edit tool still validates the
-      // requested oldText against current bytes before writing.
-      partial: isPartialRead(output),
-      turnId: input.context.turnId,
-      ...(typeof output.relative_path === 'string' ? { relativePath: output.relative_path } : {}),
-      ...(typeof output.content === 'string' ? { content: output.content } : {})
+
+    if (input.call.toolName === 'read') {
+      this.storeRecord(input.context.threadId, {
+        absolutePath,
+        // A bounded read, an explicit line window, or a first line that is too
+        // large is not a complete snapshot. The edit tool still validates the
+        // requested oldText against current bytes before writing.
+        partial: isPartialRead(output),
+        turnId: input.context.turnId,
+        ...(typeof output.relative_path === 'string' ? { relativePath: output.relative_path } : {}),
+        ...(typeof output.content === 'string' ? { content: output.content } : {})
+      })
+      return
     }
-    const threadRecords = this.records.get(input.context.threadId) ?? new Map<string, ReadRecord>()
-    threadRecords.delete(absolutePath)
-    threadRecords.set(absolutePath, record)
+
+    if (input.call.toolName === 'write' && typeof input.call.arguments.content === 'string') {
+      this.storeRecord(input.context.threadId, {
+        absolutePath,
+        partial: false,
+        turnId: input.context.turnId,
+        ...(typeof output.relative_path === 'string' ? { relativePath: output.relative_path } : {}),
+        content: input.call.arguments.content
+      })
+      return
+    }
+
+    if (isEditTool(input.call)) {
+      const existing = this.records.get(input.context.threadId)?.get(absolutePath)
+      if (!existing) return
+      const updated = !existing.partial && typeof existing.content === 'string'
+        ? applyEditPairsToSnapshot(existing.content, input.call.arguments)
+        : null
+      this.storeRecord(input.context.threadId, {
+        absolutePath,
+        partial: updated === null,
+        turnId: input.context.turnId,
+        ...(existing.relativePath ? { relativePath: existing.relativePath } : {}),
+        ...(updated !== null ? { content: updated } : {})
+      })
+    }
+  }
+
+  private storeRecord(threadId: string, record: ReadRecord): void {
+    const threadRecords = this.records.get(threadId) ?? new Map<string, ReadRecord>()
+    threadRecords.delete(record.absolutePath)
+    threadRecords.set(record.absolutePath, record)
     if (threadRecords.size > MAX_READ_TRACKER_FILES_PER_THREAD) {
       const oldest = threadRecords.keys().next().value
       if (oldest !== undefined) threadRecords.delete(oldest)
     }
-    this.records.delete(input.context.threadId)
-    this.records.set(input.context.threadId, threadRecords)
+    this.records.delete(threadId)
+    this.records.set(threadId, threadRecords)
     if (this.records.size > MAX_READ_TRACKER_THREADS) {
       const oldest = this.records.keys().next().value
       if (oldest !== undefined) this.records.delete(oldest)
@@ -148,6 +185,39 @@ export function normalizeReadTrackerOptions(input: boolean | ReadTrackerOptions 
 
 function isEditTool(call: ToolCallLike): boolean {
   return call.toolName === 'edit' || call.toolName === 'edit_file' || call.toolName === 'apply_patch'
+}
+
+function applyEditPairsToSnapshot(
+  content: string,
+  args: Record<string, unknown>
+): string | null {
+  const pairs: Array<{ oldText: string; newText: string }> = []
+  if (typeof args.oldText === 'string' && typeof args.newText === 'string') {
+    pairs.push({ oldText: args.oldText, newText: args.newText })
+  }
+  if (Array.isArray(args.edits)) {
+    for (const edit of args.edits) {
+      if (
+        edit &&
+        typeof edit === 'object' &&
+        typeof (edit as Record<string, unknown>).oldText === 'string' &&
+        typeof (edit as Record<string, unknown>).newText === 'string'
+      ) {
+        pairs.push({
+          oldText: (edit as Record<string, string>).oldText,
+          newText: (edit as Record<string, string>).newText
+        })
+      }
+    }
+  }
+  if (pairs.length === 0) return null
+  let next = content
+  for (const pair of pairs) {
+    const idx = next.indexOf(pair.oldText)
+    if (idx < 0) return null
+    next = next.slice(0, idx) + pair.newText + next.slice(idx + pair.oldText.length)
+  }
+  return next
 }
 
 function oldTextFragments(args: Record<string, unknown>): string[] {

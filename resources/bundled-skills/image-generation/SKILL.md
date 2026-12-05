@@ -1,8 +1,3 @@
----
-name: image-generation
-description: "Generate or refine one image with Kun's image tool using explicit composition and authorized references."
----
-
 # Image Generation
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

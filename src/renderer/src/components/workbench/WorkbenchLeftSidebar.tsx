@@ -199,7 +199,7 @@ export function WorkbenchLeftSidebar({
   )
   if (remoteMobile) {
     return (
-      <div className="ds-no-drag fixed inset-0 z-50" role="dialog" aria-modal="true">
+      <div className="ds-no-drag fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={t('paletteSectionNavigation')}>
         <button
           type="button"
           className="absolute inset-0 bg-black/45"

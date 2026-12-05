@@ -195,7 +195,13 @@ export class FileSessionEventIndex {
         return this.failRebuild(threadId, sourcePath)
       }
       // No indexed entry at or below `sinceSeq`: replay from the top is safe.
+      // If a non-empty index starts mid-file on a positive cursor, request a
+      // background rebuild so later seeks do not full-scan from byte 0 forever.
       if (candidate.offset === 0) {
+        const firstEntry = decodeEntry(bytes, 0)
+        if (sinceSeq > 0 && firstEntry && firstEntry.offset > 0) {
+          this.onFallback?.(threadId)
+        }
         this.seeks += 1
         this.lastStartOffset = 0
         return 0

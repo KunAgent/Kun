@@ -3,7 +3,7 @@ import { codexReferenceRevision } from '../history-reference/codex-reference-sta
 import { formatRuntimeError } from '../lib/format-runtime-error'
 import { hydrateBlockModelLabels } from './chat-store-helpers'
 import { prependOlderHistoryBlocks, threadActionSharedState } from './chat-store-thread-actions-support'
-import { invalidateThreadSnapshot } from './thread-snapshot-cache'
+import { canParkExpandedHistoryBlocks, invalidateThreadSnapshot } from './thread-snapshot-cache'
 import type { ChatStoreGet, ChatStoreSet } from './chat-store-types'
 
 export async function loadEarlierThreadHistory(set: ChatStoreSet, get: ChatStoreGet): Promise<boolean> {
@@ -41,9 +41,11 @@ export async function loadEarlierThreadHistory(set: ChatStoreSet, get: ChatStore
         }
       }
     })
-    threadActionSharedState.expandedHistoryThreadIds.add(threadId)
-    // Expanded history can outgrow the projection cache; a later switch
-    // safely rehydrates the latest bounded page instead.
+    if (!canParkExpandedHistoryBlocks(get().blocks)) {
+      threadActionSharedState.expandedHistoryThreadIds.add(threadId)
+    }
+    // Expanded history is parked across switches up to the per-thread byte cap;
+    // invalidate any stale pre-expansion snapshot now.
     invalidateThreadSnapshot(threadId)
     return true
   } catch (error) {

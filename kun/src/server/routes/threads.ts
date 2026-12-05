@@ -33,6 +33,7 @@ import { parseThreadTimelineQuery } from './thread-timeline-read-key.js'
 import { getExactTurnTimeline } from './thread-turn-timeline.js'
 import type { ForkThreadOptions, ThreadService } from '../../services/thread-service.js'
 import { ProjectDefaultsStaleError, ThreadExecutionConfigConflictError } from '../../domain/thread-execution-config.js'
+import { threadStatusForRecord } from '../../domain/queue-execution-state.js'
 import type { RuntimeError } from './runtime-error.js'
 import type { SessionStore } from '../../ports/session-store.js'
 import type { UserInputGate } from '../../ports/user-input-gate.js'
@@ -238,10 +239,11 @@ export async function loadThreadRuntimeState(
   }
   const latestTurn = thread.turns.at(-1)
   const activeTurn = thread.turns.find((turn) => turn.status === 'running' && !turn.admissionPending)
+  const effectiveStatus = thread.turns.length > 0 ? threadStatusForRecord(thread) : thread.status
   return ThreadRuntimeStateSchema.parse({
     schemaVersion: THREAD_RUNTIME_STATE_SCHEMA_VERSION,
     id: thread.id,
-    status: thread.status,
+    status: effectiveStatus,
     updatedAt: thread.updatedAt,
     latestSeq,
     replayFloorSeq,

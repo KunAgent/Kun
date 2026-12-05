@@ -6,6 +6,7 @@ import type { AdeHarnessModels, AdeHarnessRow } from '@shared/ade-harnesses'
 import type { KunHarnessDefaultsEntryV1, KunHarnessEnabledProfileV1 } from '@shared/app-settings'
 import { useHarnessStore } from '../../store/harness-store'
 import { AgentModelsTab } from './AgentModelsTab'
+import { rendererRuntimeClient } from '../../agent/runtime-client'
 
 const HARNESS_ID = 'deepseek-harness'
 const route = (name: string, model: string) => `["${name}","${model}"]`
@@ -22,7 +23,36 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   host = document.createElement('div'); document.body.append(host); rootNode = createRoot(host)
 })
-afterEach(async () => { await act(async () => rootNode.unmount()); host.remove(); vi.unstubAllGlobals() })
+afterEach(async () => {
+  await act(async () => rootNode.unmount())
+  useHarnessStore.setState({ claudeAccounts: undefined, claudeAccountsError: undefined, claudeAccountsRevision: undefined })
+  host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+})
+
+it('shows and refreshes the selected Claude account without reading the system model list', async () => {
+  const saved = { id: 'work', name: 'Work', models: ['work-model'], credentialStatus: 'ready' as const }
+  const home = { ...saved, id: 'home', models: ['home-model'] }
+  useHarnessStore.setState({ claudeAccounts: [home, saved], models: { 'claude-code': { loading: false, models: ['system-model'] } } })
+  const request = vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path, method) => {
+    const refresh = method === 'POST'
+    if (refresh) expect(path).toBe('/v1/harnesses/claude-code/accounts/work/models?expected_revision=7')
+    else expect(path).toBe('/v1/harnesses/claude-code/accounts')
+    return { ok: true, status: 200, body: JSON.stringify({ revision: refresh ? 8 : 7,
+      accounts: [home, refresh ? { ...saved, models: ['new-work-model'] } : saved] }) }
+  })
+  const props = { row: { ...row, definition: { ...row.definition, id: 'claude-code' } }, entry: {},
+    profile: { harnessId: 'claude-code', credentialMode: 'native-login' as const, providerId: 'work' },
+    dirty: false, busy: false, onChange: vi.fn(), onDiscard: vi.fn(), onRecheck: vi.fn(), t: (key: string) => key }
+  await act(async () => rootNode.render(createElement(AgentModelsTab, props)))
+  const rows = () => [...host.querySelectorAll<HTMLElement>('[data-agent-model-row]')].map((el) => el.dataset.agentModelRow)
+  expect(rows()).toEqual(['work-model'])
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-agent-models-refresh]')!.click())
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(rows()).toEqual(['new-work-model'])
+  await act(async () => rootNode.render(createElement(AgentModelsTab, { ...props, profile: { ...props.profile, providerId: 'home' } })))
+  expect(rows()).toEqual(['home-model'])
+  expect(useHarnessStore.getState().models['claude-code']?.models).toEqual(['system-model'])
+})
 
 async function mount(modelInfo: NonNullable<AdeHarnessModels['modelInfo']>, entry: KunHarnessDefaultsEntryV1 = {} as KunHarnessDefaultsEntryV1) {
   useHarnessStore.setState({ models: { [HARNESS_ID]: { loading: false, models: modelInfo.map((model) => model.id), modelInfo } }, providerGroups: {} })

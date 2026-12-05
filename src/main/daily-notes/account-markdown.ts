@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { orderedTodoItems, validateTodoFields, type LocalTodoItem, type TodoFields } from '@kun/remote-protocol'
+import { dailyNoteAttachmentLine } from '../../../kun/src/contracts/daily-notes-attachments'
 import {
   parseDailyNoteTasks,
   formatTaskMeta,
@@ -83,6 +84,8 @@ export function projectMarkdown(input: PageText, previous: Rows = {}, uuid = ran
         continue
       }
       const id = task.taskId
+      const attachmentIds = task.attachmentIds ? [...new Set(task.attachmentIds)] : []
+      const previousAttachments = previous[id]?.attachments
       const item: LocalTodoItem = {
         taskId: id,
         title: task.text,
@@ -91,7 +94,8 @@ export function projectMarkdown(input: PageText, previous: Rows = {}, uuid = ran
         day,
         parentId: parent,
         quadrant: task.quadrant,
-        orderKey: previous[id]?.orderKey ?? '1024'
+        orderKey: previous[id]?.orderKey ?? '1024',
+        ...(attachmentIds.length || previousAttachments?.length ? { attachments: attachmentIds } : {})
       }
       const { taskId: unused, ...fields } = item
       try {
@@ -146,6 +150,7 @@ export function projectMarkdown(input: PageText, previous: Rows = {}, uuid = ran
 function renderBlock(item: LocalTodoItem, depth: number, original: Block | undefined, eol: string) {
   const old = original?.fields,
     indent = depth * 2
+  const resolvedAttachments = item.attachments !== undefined ? item.attachments : (original?.task.attachmentIds ?? [])
   if (
     original &&
     old &&
@@ -153,7 +158,8 @@ function renderBlock(item: LocalTodoItem, depth: number, original: Block | undef
     old.title === item.title &&
     old.done === item.done &&
     old.quadrant === item.quadrant &&
-    JSON.stringify(old.notes) === JSON.stringify(item.notes)
+    JSON.stringify(old.notes) === JSON.stringify(item.notes) &&
+    JSON.stringify(old.attachments ?? []) === JSON.stringify(resolvedAttachments)
   )
     return original.raw
   const link = original?.task.link
@@ -170,7 +176,9 @@ function renderBlock(item: LocalTodoItem, depth: number, original: Block | undef
     title +
     formatTaskMeta(link ? { label: link.label, url: link.url } : null, item.quadrant)
   const ending = original ? (original.raw.match(/\r?\n$/)?.[0] ?? '') : eol
-  return [line, ...item.notes.map((n) => ' '.repeat(indent + 2) + protectedTodoNote(n))].join(eol) + ending
+  const pad = ' '.repeat(indent + 2)
+  const attachmentLines = resolvedAttachments.map(id => pad + dailyNoteAttachmentLine(id))
+  return [line, ...item.notes.map(n => pad + protectedTodoNote(n)), ...attachmentLines].join(eol) + ending
 }
 
 export function renderMarkdown(projection: Projection, desired: Rows): PageText {
@@ -207,5 +215,8 @@ export function patchBetween(old: LocalTodoItem, next: LocalTodoItem): Partial<T
   const patch: Record<string, unknown> = {}
   for (const key of ['title', 'done', 'day', 'notes', 'quadrant', 'parentId', 'orderKey'] as const)
     if (JSON.stringify(old[key]) !== JSON.stringify(next[key])) patch[key] = next[key]
+  const oldAttachments = old.attachments ?? []
+  const nextAttachments = next.attachments ?? []
+  if (JSON.stringify(oldAttachments) !== JSON.stringify(nextAttachments)) patch.attachments = nextAttachments
   return patch
 }

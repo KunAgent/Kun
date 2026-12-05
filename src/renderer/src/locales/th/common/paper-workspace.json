@@ -1,4 +1,5 @@
 {
+  "paperReferencesUnavailable": "หน้าต่างนี้โหลดเอกสารอ้างอิงหรือการอ้างถึงไม่ได้ โปรดเปิดบทความใน Kun อีกครั้งแล้วลองใหม่",
   "paperWorkspacePreparing": "กำลังเตรียมพื้นที่งานวิจัย",
   "paperWorkspacePreparingHint": "กำลังเตรียมพื้นที่ในเครื่องสำหรับบทความ บันทึก และงานวิจัยของคุณ",
   "paperWorkspaceUnavailable": "ไม่สามารถเปิดพื้นที่งานวิจัยได้",

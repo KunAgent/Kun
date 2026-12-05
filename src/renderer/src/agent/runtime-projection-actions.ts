@@ -1,6 +1,7 @@
 import type { CoreRuntimeEventJson } from './kun-contract'
 import type { AdeHarnessSessionState } from '@shared/ade-harnesses'
 import type { TaskWorkspaceThreadEvent } from '@shared/task-workspace'
+import type { ThreadLiveProjection } from './provider-types'
 import type {
   ApprovalStatusPayload,
   ApprovalReviewEventPayload,
@@ -68,6 +69,8 @@ type RuntimeProjectionActionPayload =
         threadId: string
         blocks: ChatBlock[]
         latestSeq: number
+        liveProjection?: ThreadLiveProjection
+        activeTurn?: { id: string; status: string; orchestration: 'direct' | 'graph' } | null
         contextSnapshot?: RequestContextSnapshot | null
         threadStatus?: string
         latestTurnId?: string
@@ -77,6 +80,8 @@ type RuntimeProjectionActionPayload =
         turnDurationByUserId?: Record<string, number>
         goal?: ThreadGoal | null
         todos?: ThreadTodoList | null
+        historyCursor?: string | null
+        hasMoreHistory?: boolean
         turnId?: string | null
         userBlockId?: string | null
       }

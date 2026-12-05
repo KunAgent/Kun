@@ -152,6 +152,41 @@ function runStoreContract(name: string, make: () => Promise<{ store: ArtifactSto
         await cleanup?.()
       }
     })
+
+    it('batches linked owner releases and keeps the owner index consistent across mutations', async () => {
+      const { store, cleanup } = await make()
+      try {
+        // Warm the owner index on an unknown owner before creating linked artifacts.
+        expect(await store.releaseOwners?.(['thread:empty', 'child:empty'])).toEqual({
+          released: 0,
+          deleted: 0
+        })
+
+        const shared = await store.put({
+          content: 'shared across parent and children',
+          linkedOwners: ['thread:parent', 'child:one', 'child:two']
+        })
+        const kept = await store.put({
+          content: 'owned by another thread',
+          linkedOwners: ['thread:other']
+        })
+
+        expect(await store.releaseOwners?.(['thread:parent', 'child:one'])).toEqual({
+          released: 2,
+          deleted: 0
+        })
+        expect((await store.stat(shared.meta.id))?.linkedOwners).toEqual(['child:two'])
+
+        expect(await store.releaseOwners?.(['child:two', 'child:two'])).toEqual({
+          released: 1,
+          deleted: 1
+        })
+        expect(await store.get(shared.meta.id)).toBeNull()
+        expect(await store.get(kept.meta.id)).toBe('owned by another thread')
+      } finally {
+        await cleanup?.()
+      }
+    })
   })
 }
 

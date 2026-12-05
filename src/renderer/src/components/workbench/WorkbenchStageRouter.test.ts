@@ -25,7 +25,7 @@ let renderer: ReactTestRenderer
 const noop = () => {}
 const write = {
   runtimeBanner: null, rightPanel: null, leftSidebarCollapsed: false, onToggleLeftSidebar: noop,
-  input: '', setInput: noop, onSubmitPrompt: noop, onAttachImage: async () => true, onOpenAgentSettings: noop
+  setInput: noop, onSubmitPrompt: noop, onAttachImage: async () => true, onOpenAgentSettings: noop
 }
 const conversation = { chat: {} } as unknown as WorkbenchConversationStageProps
 function stage(route: string) {

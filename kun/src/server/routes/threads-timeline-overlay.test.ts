@@ -316,6 +316,15 @@ describe('getThreadTimeline child-backed tool overlay', () => {
     const { body, item } = await timelineItem(setup)
     expect(item.output).toMatchObject({ status: 'failed', resumeCount: 0 })
     expect(body.latestSeq).toBe(0)
+
+    await setup.store.appendItem('thr_resume', {
+      ...delegateResult('thr_resume', 'thr_resume_turn', { status: 'queued', resumeCount: 1 }),
+      id: 'item_resumed_result'
+    })
+    const visibleResume = await timelineItem(setup)
+    expect(visibleResume.item.output).toMatchObject({ status: 'failed', resumeCount: 0 })
+    expect(visibleResume.body.turns[0].items[1].output).toMatchObject({ status: 'running', resumeCount: 1 })
+    expect(visibleResume.body.latestSeq).toBe(9)
   })
 
   it('updates only delegate results with a matching child id', async () => {

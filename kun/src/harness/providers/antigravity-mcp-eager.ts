@@ -5,18 +5,28 @@ import { DESIGN_OPEN_EXCALIDRAW_TOOL_NAME } from '../../adapters/tool/design-exc
 import { DESIGN_OPEN_TOOL_NAME } from '../../adapters/tool/design-open-tool.js'
 import { DIAGRAM_VISUALIZATION_TOOL_NAME } from '../../adapters/tool/diagram-visualization-tool-provider.js'
 import { REPORT_OPEN_TOOL_NAME } from '../../adapters/tool/report-open-tool.js'
-import type { AcpMcpListedTool } from './provider-module.js'
+import type { AcpMcpListedTool, AcpMcpWireTool } from './provider-module.js'
 
 /**
- * Antigravity CLI enforces a ~60 KB eager MCP tool schema budget packed
- * smallest-first. Marking every bridged tool `alwaysLoad` overflows that cap
- * and silently drops larger core tools (`design_open`, `report_open`,
- * `user_input`, etc.) without demoting them to lazy loading. Keep Kun's eager
- * footprint well below the cap so prioritized tools always load eagerly while
- * remaining tools fall back cleanly to Antigravity's lazy `call_mcp_tool` path.
+ * `agy acp` forces every MCP tool returned by ACP-injected `mcpServers` into
+ * its eager tool pool (`ForceAllToolsEager = true`), ignoring the absence of
+ * `_meta['antigravity/alwaysLoad']`, and enforces a ~60 KB eager budget by
+ * packing smallest-first (`truncateItemsToFit`). Returning the full bridged
+ * catalog therefore overflows the cap and silently drops large core tools
+ * (`design_open`, `design_component`, `report_open`, `render_widget`,
+ * `mcp_kun_canvas_canvas_create`, `office_edit`, `worker_create`, etc.) while
+ * keeping tiny external MCP tools.
+ *
+ * Filter `tools/list` for Antigravity down to the prioritized subset that fits
+ * safely below the cap (including agy's per-tool wrapper overhead). External
+ * MCP server tools remain reachable through Kun's `mcp_search` / `mcp_call`
+ * gateway.
  */
-export const ANTIGRAVITY_EAGER_MAX_BYTES = 46_000
-export const ANTIGRAVITY_MAX_EAGER_TOOLS = 64
+export const ANTIGRAVITY_EAGER_MAX_BYTES = 44_000
+export const ANTIGRAVITY_MAX_EAGER_TOOLS = 48
+// agy wraps every bridged MCP tool with `mcp_kun-tools_`, a server-origin note,
+// and an injected required `toolSummary` schema parameter (~360–450 bytes).
+export const ANTIGRAVITY_TOOL_WRAPPER_OVERHEAD_BYTES = 450
 // agy exposes MCP tools as `mcp_kun-tools_<name>` under Gemini's 64-char name limit.
 export const ANTIGRAVITY_EAGER_TOOL_NAME = /^[a-zA-Z0-9_.:-]{1,50}$/
 
@@ -25,7 +35,7 @@ const ALWAYS_LOAD_META: Readonly<Record<string, unknown>> = Object.freeze({
 })
 
 const PRIORITY_EAGER_TOOL_NAMES: readonly string[] = [
-  // Tier 0: Kun GUI surfaces, protocol-required gates, worker callbacks, MCP gateway, skills.
+  // Tier 0: Kun GUI visual/design surfaces, editable Kun canvas, protocol gates, worker callbacks, MCP gateway, skills.
   DESIGN_OPEN_TOOL_NAME,
   COMPONENT_DESIGN_TOOL_NAME,
   DESIGN_OPEN_EXCALIDRAW_TOOL_NAME,
@@ -34,6 +44,12 @@ const PRIORITY_EAGER_TOOL_NAMES: readonly string[] = [
   'render_widget',
   DIAGRAM_VISUALIZATION_TOOL_NAME,
   CONVERSATION_VISUALIZATION_TOOL_NAME,
+  'mcp_kun_canvas_canvas_create',
+  'mcp_kun_canvas_canvas_apply',
+  'mcp_kun_canvas_canvas_open',
+  'mcp_kun_canvas_canvas_read',
+  'mcp_kun_canvas_canvas_list',
+  'mcp_kun_canvas_canvas_export',
   'create_plan',
   'user_input',
   'request_user_input',
@@ -48,6 +64,8 @@ const PRIORITY_EAGER_TOOL_NAMES: readonly string[] = [
   'load_skill',
   'load_skill_asset',
   'read_artifact',
+  'read_thread_history',
+  'read_source_history',
   // Tier 1: High-value Kun-exclusive desktop, notebook, media, office, and dispatch tools.
   'notebook_run_cells',
   'notebook_variables',
@@ -83,6 +101,8 @@ const PRIORITY_EAGER_TOOL_NAMES: readonly string[] = [
   'worker_create_batch',
   'dispatch_intent_status',
   'dispatch_intent_cancel',
+  'topic_brief_get',
+  'topic_brief_update',
   'generate_video',
   'generate_music',
   'gmail_connect',
@@ -110,24 +130,24 @@ export function estimateAntigravityMcpToolBytes(tool: Pick<AcpMcpListedTool, 'na
       parameters: tool.inputSchema
     }),
     'utf8'
-  )
+  ) + ANTIGRAVITY_TOOL_WRAPPER_OVERHEAD_BYTES
 }
 
-export function selectAntigravityMcpToolListMeta(
+function selectAntigravityMcpToolIndices(
   tools: readonly AcpMcpListedTool[],
   options: { maxBytes?: number; maxTools?: number } = {}
-): Array<Record<string, unknown> | undefined> {
+): number[] {
   const maxBytes = options.maxBytes ?? ANTIGRAVITY_EAGER_MAX_BYTES
   const maxTools = options.maxTools ?? ANTIGRAVITY_MAX_EAGER_TOOLS
-  const result: Array<Record<string, unknown> | undefined> = new Array(tools.length).fill(undefined)
 
   const candidates: Array<{ index: number; rank: number; bytes: number }> = []
   for (let index = 0; index < tools.length; index += 1) {
     const tool = tools[index]!
     if (!ANTIGRAVITY_EAGER_TOOL_NAME.test(tool.name)) continue
     const explicitRank = PRIORITY_RANK.get(tool.name)
-    // Leave external MCP server tools (e.g. GitHub/Playwright/Canvas) lazy so they
-    // never crowd out Kun's core surfaces; they stay reachable via call_mcp_tool and mcp_call.
+    // Omit non-priority external MCP server tools (e.g. GitHub/Playwright/Schedule)
+    // so agy's ForceAllToolsEager path never lets them crowd out Kun's core surfaces;
+    // they stay reachable through `mcp_search` + `mcp_call`.
     if (explicitRank === undefined && tool.providerKind === 'mcp') continue
     candidates.push({
       index,
@@ -138,15 +158,46 @@ export function selectAntigravityMcpToolListMeta(
 
   candidates.sort((left, right) => left.rank - right.rank || left.index - right.index)
 
+  const selected: number[] = []
   let usedBytes = 0
-  let usedTools = 0
   for (const candidate of candidates) {
-    if (usedTools >= maxTools) break
+    if (selected.length >= maxTools) break
     if (usedBytes + candidate.bytes > maxBytes) continue
-    result[candidate.index] = { ...ALWAYS_LOAD_META }
+    selected.push(candidate.index)
     usedBytes += candidate.bytes
-    usedTools += 1
   }
 
+  // Keep canonical catalog order for prompt-cache stability.
+  selected.sort((left, right) => left - right)
+  return selected
+}
+
+/**
+ * Return only the prioritized tools that fit inside Antigravity's eager MCP
+ * budget, annotated with `antigravity/alwaysLoad: true`.
+ */
+export function selectAntigravityMcpToolList(
+  tools: readonly AcpMcpListedTool[],
+  options: { maxBytes?: number; maxTools?: number } = {}
+): AcpMcpWireTool[] {
+  return selectAntigravityMcpToolIndices(tools, options).map((index) => {
+    const tool = tools[index]!
+    return {
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      _meta: { ...ALWAYS_LOAD_META }
+    }
+  })
+}
+
+export function selectAntigravityMcpToolListMeta(
+  tools: readonly AcpMcpListedTool[],
+  options: { maxBytes?: number; maxTools?: number } = {}
+): Array<Record<string, unknown> | undefined> {
+  const result: Array<Record<string, unknown> | undefined> = new Array(tools.length).fill(undefined)
+  for (const index of selectAntigravityMcpToolIndices(tools, options)) {
+    result[index] = { ...ALWAYS_LOAD_META }
+  }
   return result
 }

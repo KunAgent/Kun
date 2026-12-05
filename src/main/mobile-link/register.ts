@@ -3,7 +3,7 @@ import { desktopPlatform } from '../remote-desktop/platform'
 import { controlRuntimeHost } from '../control-host/runtime-host'
 import { registerControlPackage } from '../control-package/register'
 import { registerComputerAccess } from '../computer-access/register'
-import { readAccountEntitlements, requireAccountFeature } from '../account-entitlements'
+import { readAccountEntitlements, readMembershipDisplay, requireAccountFeature } from '../account-entitlements'
 import { computerRemoteAllowed } from '../../shared/computer-membership'
 import { transferSharedFiles } from './share-file-services'
 import { MobileDesktopSchedules } from './desktop-schedules'
@@ -31,6 +31,7 @@ import { MobileRelayResume } from './relay-resume'
 import { logInfo, logWarn } from '../logger'
 import { MobileLinkSockets } from './socket'
 import { registerDirectLink } from './direct-register'
+import { registerDesktopHtmlFileSync } from './html-file-sync'
 import { createDesktopEngine } from '../remote-desktop/engine'
 import { DesktopIceClient } from './desktop-ice'
 import { createTerminalEngine } from '../remote-terminal/engine'
@@ -146,7 +147,8 @@ export function registerMobileLink(
       enable: (enabled, automatic) => service.enableComputerAccess(enabled, automatic)
     } : undefined })
   const computers = registerComputerAccess(options, account, enabled => resume.manualComputer(enabled))
-  registerDirectLink(options, serviceDependencies, links)
+  const direct = registerDirectLink(options, serviceDependencies, links)
+  registerDesktopHtmlFileSync(options, service, direct)
   let resettingIdentity = false
   const recovery = new MobileLinkRecovery({
     online: () => net.isOnline(), network: networkKey,
@@ -168,9 +170,13 @@ export function registerMobileLink(
     assertTrustedWorkbenchSender(event, options.getMainWindow)
     return resume.manual(true)
   })
-  ipcMain.handle(channels.entitlements, (event) => {
+  ipcMain.handle(channels.entitlements, (event, mode?: unknown) => {
     assertTrustedWorkbenchSender(event, options.getMainWindow)
-    return readAccountEntitlements(account, (input, init) => net.fetch(String(input), init)).then(value => {
+    const request: typeof fetch = (input, init) => net.fetch(String(input), init)
+    if (mode !== undefined && mode !== 'display') throw new Error('INVALID_VALUE')
+    const read = mode === 'display' ? readMembershipDisplay : readAccountEntitlements
+    return read(account, request).then(value => {
+      // A display result can wake a pending retry. enableComputerAccess verifies Max live.
       if (computerRemoteAllowed(value)) resume.computerMembershipAvailable(value.userId)
       return value
     })

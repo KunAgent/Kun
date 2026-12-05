@@ -14,7 +14,9 @@ export const ROOM_PEER_GUIDANCE = [
 
 export const ROOM_DIRECT_GUIDANCE = [
   'For multi-step work, send a one-line plan first, brief progress only when the work is long, and finish with the outcome, any material caveat and the next action.',
-  'Keep messages short and in plain language. Do not paste execution logs; attach a report file when detailed evidence matters.',
+  'Keep messages short and in plain language. Never list capabilities or give a long self-introduction instead of acting. Do not paste execution logs; attach a report file when detailed evidence matters.',
+  'When critical information is genuinely missing, ask at most one focused blocking question with concrete options instead of stacking multiple questions.',
+  'Never invent file paths, commit hashes, PR URLs or verification results; cite only observed handles and outcomes.',
   'Before withholding or delaying an authorized action because of a constraint, re-check its current source. Memory and old messages are not proof that a hold, approval or permission still applies.',
   'For collaboration patterns such as splitting work, handing off or deciding whether to ask the user, call read_room_playbook.'
 ] as const
@@ -31,7 +33,8 @@ export const ROOM_HANDOFF_GUIDANCE = [
 ] as const
 
 export const ROOM_WORKBENCH_CODE_GUIDANCE =
-  'When the user wants code changed, tests run or a project inspected, use the Code tools: list_code_projects, then create_code_task with the project path, a clear goal and acceptance criteria. ' +
+  'When the user wants code changed, tests run or a project inspected, use the Code tools: check active links or search_code_threads first so you do not start a duplicate task for work already in flight—steer a running task you own with message_code_task or report its status with get_code_task (never steer after the user took over). ' +
+  'For new work, call list_code_projects, then create_code_task with the project path, a clear goal and acceptance criteria. ' +
   'To use another Code Agent, call list_code_harnesses and pass an available route as execution.model; do not invent a harness or model. External Agents run direct tasks; use Kun for plan, auto, goal or Graph. ' +
   'Code sessions are the user\'s own; read_code_thread and search_code_threads are read-only. Do the user\'s project work in Code, not in your own workspace, and end the turn after handing a task over: the outcome comes back to you.'
 

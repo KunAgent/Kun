@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { ArrowRight, X } from 'lucide-react'
+import { Archive, ArrowRight, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ProjectBoardStatus } from '../../project-board/project-board-types'
 
@@ -8,6 +8,7 @@ type Props = {
   sourceStatus: ProjectBoardStatus
   disabled: boolean
   onMove: (status: ProjectBoardStatus) => void
+  onArchive: () => void
   onClear: () => void
 }
 
@@ -37,6 +38,15 @@ export function ProjectBoardSelectionToolbar(props: Props): ReactElement {
           <ArrowRight className="h-3 w-3" /> {label(status)}
         </button>
       ))}
+      <span className="h-5 w-px bg-ds-border-muted" />
+      <button
+        type="button"
+        disabled={props.disabled}
+        onClick={props.onArchive}
+        className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-ds-muted hover:bg-ds-main hover:text-ds-ink disabled:opacity-40"
+      >
+        <Archive className="h-3 w-3" /> {t('projectBoardArchive')}
+      </button>
       <button
         type="button"
         onClick={props.onClear}

@@ -175,6 +175,7 @@
   "workflowEnvVars": "चर",
   "workflowEnvVarsHint": "इस क्रिएट लूप में साझा किया गया; $env.key वाले किसी भी नोड से संदर्भ। गुप्त-टाइप किए गए मानों को रन इतिहास से हटा दिया जाता है।",
   "workflowEnvEmpty": "अभी तक कोई चर नहीं. इसे $env.key के माध्यम से नोड्स से संदर्भित करने के लिए एक जोड़ें।",
+  "workflowEnvType": "वेरिएबल का प्रकार",
   "workflowEnvKey": "कुंजी",
   "workflowEnvValue": "मूल्य",
   "workflowEnvAdd": "वेरिएबल जोड़ें",

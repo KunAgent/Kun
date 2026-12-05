@@ -97,7 +97,7 @@ export function formFromPlan(plan: MarketMcpInstallPlan): McpServerForm {
     args: plan.transport === 'stdio' ? [...plan.args] : [],
     env,
     url: plan.transport === 'remote' ? plan.url : '',
-    headers: [],
+    headers: plan.transport === 'remote' ? (plan.requiredHeaderNames ?? []).map((key) => ({ key, value: '' })) : [],
     timeoutSec: DEFAULT_TIMEOUT_SEC,
     enabled: true
   }
@@ -116,12 +116,15 @@ export function missingEnvKeys(env: readonly McpKeyValue[], required: readonly s
   return required.filter((key) => !env.some((row) => row.key === key && row.value.trim() !== ''))
 }
 
-/** Missing keys for an installed server (remote servers only track headers, so none). */
-export function missingEnvForServer(server: JsonRecord | undefined, declared: readonly string[]): string[] {
+export function missingMcpCredentials(form: McpServerForm, env: readonly string[], headers: readonly string[]): string[] {
+  return form.transport === 'stdio' ? missingEnvKeys(form.env, env)
+    : headers.filter((key) => !form.headers.some((row) => row.key.toLowerCase() === key.toLowerCase() && row.value.trim()))
+}
+
+export function missingEnvForServer(server: JsonRecord | undefined, declared: readonly string[], headers: readonly string[] = []): string[] {
   if (!server) return []
   const form = serverToForm('', server)
-  if (form.transport === 'remote') return []
-  return missingEnvKeys(form.env, requiredEnvKeys(server, declared))
+  return missingMcpCredentials(form, requiredEnvKeys(server, declared), headers)
 }
 
 export function validateMcpServerForm(form: McpServerForm): McpFormError[] {
@@ -181,7 +184,7 @@ function locateServers(config: JsonRecord): ServersLocation {
 export function applyMcpServerForm(
   configText: string,
   form: McpServerForm,
-  options: { requiredKeys?: readonly string[] } = {}
+  options: { requiredKeys?: readonly string[]; preserveArgs?: boolean } = {}
 ): string {
   const config = parseMcpJsonConfig(configText)
   const location = locateServers(config)
@@ -190,7 +193,8 @@ export function applyMcpServerForm(
   let next: JsonRecord
   if (form.transport === 'stdio') {
     const base = existing ?? buildStdioMcpServer(form.command.trim(), [])
-    next = { ...base, transport: 'stdio', command: form.command.trim(), args: form.args.map((arg) => arg.trim()).filter(Boolean), env: envRecord(form.env, keepEmpty) }
+    const args = options.preserveArgs ? [...form.args] : form.args.map((arg) => arg.trim()).filter(Boolean)
+    next = { ...base, transport: 'stdio', command: form.command.trim(), args, env: envRecord(form.env, keepEmpty) }
     delete next.url
     delete next.headers
   } else {

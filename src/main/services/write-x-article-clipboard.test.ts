@@ -6,13 +6,25 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { X_ARTICLE_IMAGE_MISSING } from '../../shared/write-export'
 
 vi.mock('electron', () => ({
+  ClipboardItem: class MockClipboardItem {
+    readonly items: Record<string, unknown>
+    readonly types: string[]
+
+    constructor(items: Record<string, unknown>) {
+      this.items = items
+      this.types = Object.keys(items)
+    }
+
+    async getType(type: string) {
+      return this.items[type]
+    }
+  },
   clipboard: {
-    write: vi.fn(),
-    writeImage: vi.fn()
+    write: vi.fn()
   },
   nativeImage: {
-    createFromPath: vi.fn(() => ({ isEmpty: () => false })),
-    createFromBuffer: vi.fn(() => ({ isEmpty: () => false }))
+    createFromPath: vi.fn(() => ({ isEmpty: () => false, toPNG: () => Buffer.from([0x89, 0x50, 0x4e, 0x47]) })),
+    createFromBuffer: vi.fn(() => ({ isEmpty: () => false, toPNG: () => Buffer.from([0x89, 0x50, 0x4e, 0x47]) }))
   }
 }))
 
@@ -221,24 +233,33 @@ describe('resolveXArticleImageClipboardWrite', () => {
 describe('writeXArticleImageToClipboard', () => {
   beforeEach(() => {
     vi.mocked(clipboard.write).mockReset()
-    vi.mocked(clipboard.writeImage).mockReset()
+    vi.mocked(clipboard.write).mockResolvedValue(undefined)
     vi.mocked(nativeImage.createFromPath).mockReset()
     vi.mocked(nativeImage.createFromBuffer).mockReset()
-    vi.mocked(nativeImage.createFromPath).mockReturnValue({ isEmpty: () => false } as never)
-    vi.mocked(nativeImage.createFromBuffer).mockReturnValue({ isEmpty: () => false } as never)
+    vi.mocked(nativeImage.createFromPath).mockReturnValue({
+      isEmpty: () => false,
+      toPNG: () => Buffer.from([0x89, 0x50, 0x4e, 0x47])
+    } as never)
+    vi.mocked(nativeImage.createFromBuffer).mockReturnValue({
+      isEmpty: () => false,
+      toPNG: () => Buffer.from([0x89, 0x50, 0x4e, 0x47])
+    } as never)
   })
 
   it('writes a native image and does not mix html onto the clipboard', async () => {
     await writeXArticleImageToClipboard('/tmp/cover.png')
     expect(nativeImage.createFromPath).toHaveBeenCalledWith('/tmp/cover.png')
-    expect(clipboard.writeImage).toHaveBeenCalledOnce()
-    expect(clipboard.write).not.toHaveBeenCalled()
+    expect(clipboard.write).toHaveBeenCalledOnce()
+    const [items] = vi.mocked(clipboard.write).mock.calls[0] ?? []
+    expect(items?.[0]?.types).toEqual(['image/png'])
   })
 
   it('falls back to sharp when nativeImage cannot read the file', async () => {
     vi.mocked(nativeImage.createFromPath).mockReturnValue({ isEmpty: () => true } as never)
     await writeXArticleImageToClipboard('/tmp/cover.webp')
     expect(nativeImage.createFromBuffer).toHaveBeenCalledOnce()
-    expect(clipboard.writeImage).toHaveBeenCalledOnce()
+    expect(clipboard.write).toHaveBeenCalledOnce()
+    const [items] = vi.mocked(clipboard.write).mock.calls[0] ?? []
+    expect(items?.[0]?.types).toEqual(['image/png'])
   })
 })

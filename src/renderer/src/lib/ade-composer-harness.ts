@@ -10,7 +10,21 @@ import { harnessProfileReady, readyHarnessProfiles } from '@shared/harness-enabl
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { MODEL_REASONING_EFFORTS, type ModelReasoningEffort, type ModelProviderModelProfileV1 } from '@shared/app-settings'
 import type { HarnessModelInfo } from '../../../../kun/src/contracts/harness-models'
+import { namedClaudeAccountId, type HarnessAccount } from '../../../../kun/src/contracts/harness-accounts'
 import { agentHarnessIdForProviderKind } from './kun-model-provider-groups'
+import type { KunHarnessEnabledProfileV1 } from '@shared/app-settings'
+import type { useHarnessStore } from '../store/harness-store'
+
+export function harnessProfileModelCount(profile: KunHarnessEnabledProfileV1,
+  catalogs: Pick<ReturnType<typeof useHarnessStore.getState>, 'models' | 'providerGroups' | 'claudeAccounts'>): number | undefined {
+  const { harnessId, credentialMode, providerId, gatewayBinding } = profile
+  const named = namedClaudeAccountId(harnessId, credentialMode, providerId)
+  if (named) return catalogs.claudeAccounts?.find((account) => account.id === named)?.models.length
+  if (credentialMode === 'native-login') return catalogs.models[harnessId]?.models.length
+  const groups = catalogs.providerGroups[harnessId]
+  if (gatewayBinding) return groups?.aliasGroups?.some((alias) => alias.routeId === gatewayBinding.main.routeId) ? 1 : undefined
+  return groups?.groups.find((group) => group.providerId === providerId)?.models.length
+}
 
 export function harnessModelProfiles(models: readonly HarnessModelInfo[] = [], nativeReasoning = false): Record<string, ModelProviderModelProfileV1> {
   return Object.fromEntries(models.flatMap((model) => {
@@ -40,6 +54,12 @@ export function aliasCredentialGroupKey(binding: HarnessGatewayBinding): string 
 
 export function credentialGroupKey(mode: AdeHarnessCredentialMode): string {
   return `${ADE_CREDENTIAL_GROUP_PREFIX}${mode}`
+}
+
+export function harnessModelGroupKey(mode: string, providerId?: string): string | undefined {
+  if (mode !== 'provider' && mode !== 'native-login' && mode !== 'kun-gateway') return undefined
+  const source = mode === 'native-login' && providerId === 'default' ? undefined : providerId
+  return source ? `${credentialGroupKey(mode)}:${source}` : credentialGroupKey(mode)
 }
 
 /**
@@ -77,6 +97,12 @@ export function harnessUsesProviderGroups(harnessId: string): boolean {
   return effectiveHarnessId(harnessId, undefined) === 'kun'
 }
 
+/** A named Claude account never needs the system CLI catalog to populate its picker. */
+export function offersSystemLoginModels(row: AdeHarnessRow): boolean {
+  return row.definition.credentialModes.includes('native-login') && (row.definition.id !== 'claude-code' ||
+    readyHarnessProfiles(row).some((profile) => profile.credentialMode === 'native-login' && (!profile.providerId || profile.providerId === 'default')))
+}
+
 export type AdeCredentialGroupLabels = {
   nativeLogin: string
   provider: string
@@ -99,6 +125,7 @@ export function adeHarnessModelGroups(input: {
   row: AdeHarnessRow | undefined
   models: readonly string[]
   modelInfo?: readonly HarnessModelInfo[]
+  claudeAccounts?: readonly HarnessAccount[]
   providerGroups?: readonly AdeHarnessProviderModelGroup[]
   aliasGroups?: readonly AdeHarnessAliasModelGroup[]
   labels: AdeCredentialGroupLabels
@@ -114,26 +141,39 @@ export function adeHarnessModelGroups(input: {
   const groups: ModelProviderModelGroup[] = []
   for (const mode of row.definition.credentialModes) {
     if (mode === 'native-login') {
-      for (const profile of readyHarnessProfiles(row).filter((entry) => entry.credentialMode === mode)) groups.push({
-        providerId: profile.providerId ? `${credentialGroupKey(mode)}:${profile.providerId}` : credentialGroupKey(mode),
-        ...nativeLoginGroupIdentity(row, profile.providerId, labels),
+      for (const profile of readyHarnessProfiles(row).filter((entry) => entry.credentialMode === mode)) {
+        const named = namedClaudeAccountId(row.definition.id, mode, profile.providerId)
+        if (named) {
+          const account = input.claudeAccounts?.find((entry) => entry.id === named)
+          if (account && account.enabled !== false && ['ready', 'not-required'].includes(account.credentialStatus)) {
+            groups.push({ providerId: `${credentialGroupKey(mode)}:${account.id}`, label: account.name,
+              agentIconId: row.definition.id, modelIds: [...account.models] })
+          }
+          continue
+        }
+        groups.push({
+        providerId: harnessModelGroupKey(mode, profile.providerId)!,
+        ...nativeLoginGroupIdentity(row, profile.providerId === 'default' ? undefined : profile.providerId, labels),
         modelIds: [...models],
         ...(input.modelInfo ? { modelProfiles: harnessModelProfiles(input.modelInfo, row.definition.id === 'devin') } : {}),
         ...(input.modelInfo || row.definition.id === 'antigravity' ? { nativeHarnessId: row.definition.id } : {}),
         ...(input.modelInfo ? { modelInfo: Object.fromEntries(input.modelInfo.map((entry) => [entry.id, entry])) } : {})
-      })
+        })
+      }
       continue
     }
     if (mode === 'kun-gateway') for (const profile of readyHarnessProfiles(row).filter((entry) => entry.credentialMode === mode && entry.gatewayBinding)) {
       const alias = input.aliasGroups?.find((entry) => entry.routeId === profile.gatewayBinding!.main.routeId)
       if (alias) groups.push({ providerId: aliasCredentialGroupKey(profile.gatewayBinding!), label: `${labels.kunGateway} · ${alias.label}`, modelIds: [alias.modelId] })
     }
-    if (!hasConfiguredProvider) continue
+    const cursor = row.definition.id === 'cursor' && mode === 'provider'
+    if (!hasConfiguredProvider && !cursor) continue
     for (const provider of providerGroups) {
       if (provider.models.length === 0 || !harnessProfileReady(row, { harnessId: row.definition.id, credentialMode: mode, providerId: provider.providerId })) continue
       groups.push({
         providerId: `${credentialGroupKey(mode)}:${provider.providerId}`,
-        label: `${labelFor[mode]} · ${provider.label}`,
+        label: cursor ? provider.label : `${labelFor[mode]} · ${provider.label}`,
+        ...(cursor ? { agentIconId: row.definition.id } : {}),
         modelIds: [...provider.models],
         ...(provider.modelInfo ? { modelProfiles: harnessModelProfiles(provider.modelInfo) } : {}),
         ...(row.definition.id === 'cursor' && provider.modelInfo ? {

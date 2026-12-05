@@ -1,4 +1,5 @@
 import { workerCapacity } from '../ade/team-execution-policy.js'
+import { configuredHarnessModel } from '../harness/harness-route-resolution.js'
 import { freezeHarnessGatewayAliases } from '../harness/gateway-alias-binding.js'
 import { QueuedTurnDispatcher } from './queued-turn-dispatcher.js'
 import { createExecutionTaskTurnSettledHook } from './execution-task-turn-settlement.js'
@@ -50,7 +51,7 @@ import {
 } from './runtime-composition-manager.js'
 import { createGraphHarnessSummary } from '../ade/graph-harness-summary.js'
 import { createAdeManagerContext } from '../ade/manager-context.js'
-import { setDispatchPreferenceSource } from '../ade/dispatch-guidance.js'
+import { setDispatchPreferenceSource, setTopicBriefGuidanceSource } from '../ade/dispatch-guidance.js'
 import { createTaskSuggestionContext } from '../delegation/task-suggestion-context.js'
 import { createTaskSuggestionToolProvider } from '../adapters/tool/task-suggestion-tool-provider.js'
 import { createRuntimeAgentRoster } from './runtime-composition-roster.js'
@@ -219,26 +220,31 @@ export async function createRuntimeAgentComposition(
   // The main turn abort signal already reaches foreground children; detached
   // children and background shells keep independent lifetimes, so a destructive
   // thread delete cancels them before the lifecycle fence drains the thread dir.
-  core.stopThreadAuxiliaryWork = async (threadId) => {
-    await graphRuntime.cancelThreadRuns(threadId)
-    await Promise.allSettled([
-      backgroundShellRuntime.stopThread(threadId),
-      Promise.resolve(delegationRuntime?.abortDetachedChildrenForThread(threadId) ?? 0)
+  core.stopThreadAuxiliaryWork = async (threadId, metadata) => {
+    delegationRuntime?.abortDetachedChildrenForThread(threadId)
+    await Promise.all([
+      graphRuntime.cancelThreadRuns(threadId),
+      backgroundShellRuntime.stopThread(threadId).catch(() => 0),
+      delegationRuntime?.cleanupThreadDeletion(
+        threadId,
+        (childId) => threadService.delete(childId)
+      ),
+      // ADE cascade: deleting a manager removes its team directory and
+      // worker grants; deleting a worker marks its team record released.
+      (async () => {
+        const deleted = metadata !== undefined
+          ? metadata
+          : await threadService.getMetadata(threadId).catch(() => null)
+        await handleAdeThreadDeleted({
+          thread: deleted,
+          teams: adeTeamStore,
+          revokeThreadGrants: (id) => services.harnesses.tokens.revokeThread(id),
+          nowIso,
+          onManagerDeleted: (id) => workerNoticeCoordinator.clearManager(id)
+        })
+      })(),
+      core.topicBriefService.delete(threadId).catch(() => undefined)
     ])
-    await delegationRuntime?.cleanupThreadDeletion(
-      threadId,
-      (childId) => threadService.delete(childId)
-    )
-    // ADE cascade: deleting a manager removes its team directory and
-    // worker grants; deleting a worker marks its team record released.
-    const deleted = await threadService.getMetadata(threadId).catch(() => null)
-    await handleAdeThreadDeleted({
-      thread: deleted,
-      teams: adeTeamStore,
-      revokeThreadGrants: (id) => services.harnesses.tokens.revokeThread(id),
-      nowIso,
-      onManagerDeleted: (id) => workerNoticeCoordinator.clearManager(id)
-    })
   }
   // Graph planning harness menu: shared by the native loop and the
   // delegated runtimes so the planner sees the same routing menu.
@@ -257,10 +263,18 @@ export async function createRuntimeAgentComposition(
     harnessSummary: graphHarnessSummary,
     canStartNewWork: () => core.activeOptions.capabilities?.subagents?.enabled !== false,
     dispatchIntents: services.agentDispatchService,
+    topicBriefs: core.topicBriefService,
     // Read per step: the Settings window and the Collaboration panel apply it without a restart.
     dispatchPreference: () => core.activeOptions.ade?.dispatch?.preferencePrompt
   })
   setDispatchPreferenceSource(() => core.activeOptions.ade?.dispatch?.preferencePrompt)
+  setTopicBriefGuidanceSource((threadId) => core.topicBriefService.peekCached(threadId))
+  core.projectBoardService.attachDispatchSources({
+    dispatchIntents: services.agentDispatchService,
+    dispatches: services.adeStores.dispatches,
+    questions: services.adeStores.questions,
+    taskWorkspaces: core.taskWorkspaces
+  })
   const harnessRuntimeMap = new HarnessRuntimeMap(
     buildHarnessRuntimes(
       buildMainDelegatedRuntime({
@@ -295,6 +309,7 @@ export async function createRuntimeAgentComposition(
     runtimes: () => harnessRuntimeMap.get(),
     providerKinds: services.providerKinds,
     defaultModel: () => core.activeOptions.model,
+    accountModel: (id, source, mode) => configuredHarnessModel(core.activeOptions, id, source, mode),
     status: (id) => {
       const cached = services.harnesses.detector.cachedStatus(id)
       if (!cached) void services.harnesses.detector.status(id).catch(() => undefined)
@@ -404,7 +419,9 @@ export async function createRuntimeAgentComposition(
 	          .then(() => 'suspended' as const)
 	      )
 	    }
-	    return trackRuntimeRun(loop.runTurn(threadId, turnId).then(async (outcome) => {
+	    return trackRuntimeRun((async () => {
+	      await core.topicBriefService.get(threadId).catch(() => undefined)
+	      const outcome = await loop.runTurn(threadId, turnId)
 	      if (
 	        outcome !== 'suspended' &&
 	        outcome !== 'suspended_pending_supervision' &&
@@ -416,7 +433,7 @@ export async function createRuntimeAgentComposition(
 	          .catch((error) => console.warn('[kun] ade worker terminal failed:', error))
 	      }
 	      return outcome
-	    }))
+	    })())
 	  }
 	  let loopOptions: AgentLoopOptions = {
     taskWorkspaces: core.taskWorkspaces,

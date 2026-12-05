@@ -11,7 +11,7 @@ import type { HarnessLoginProbeDeps } from '../harness-login-probes.js'
 import { antigravityCredentialEvidence } from '../antigravity-credentials.js'
 import { homeOf, nonempty, probeProviderCredential, readJsonFile, readJsonObject } from './support.js'
 import { projectAntigravityToolInputSchema } from '../../adapters/model/antigravity-tool-schema-projection.js'
-import { selectAntigravityMcpToolListMeta } from './antigravity-mcp-eager.js'
+import { selectAntigravityMcpToolList } from './antigravity-mcp-eager.js'
 
 const AGY_DETECT = { command: 'agy', aliases: [], versionArgs: ['--version'] }
 // Official `agy acp` first shipped in CLI 1.5.0; older builds open the TUI.
@@ -106,7 +106,7 @@ export const ANTIGRAVITY_MODULE: AgentProviderModule = {
   definition: ANTIGRAVITY_DEFINITION,
   acp: {
     projectToolInputSchema: projectAntigravityToolInputSchema,
-    mcpToolListMeta: selectAntigravityMcpToolListMeta,
+    selectMcpToolList: selectAntigravityMcpToolList,
     continuePendingTools: true,
     emptyEffortsWithoutThoughtLevel: true,
     probeAllModelEfforts: true,

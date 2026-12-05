@@ -1,8 +1,3 @@
----
-name: humanizer-zh
-description: "Revise Chinese text to sound specific, fluent, restrained, and human while preserving facts and author intent."
----
-
 # Chinese Natural Writing
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

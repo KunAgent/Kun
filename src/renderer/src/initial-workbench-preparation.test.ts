@@ -21,7 +21,7 @@ function createDeps(overrides: { route?: string; initialSetupOpen?: boolean } = 
 }
 
 describe('initial workbench preparation', () => {
-  it('boots once and shares a concurrent preparation', async () => {
+  it('boots once, preloads the route chunk in parallel, and shares the preparation', async () => {
     const pendingBoot = deferred()
     const deps = createDeps()
     deps.boot.mockReturnValueOnce(pendingBoot.promise)
@@ -31,12 +31,27 @@ describe('initial workbench preparation', () => {
     const second = prepare()
     expect(second).toBe(first)
     expect(deps.boot).toHaveBeenCalledTimes(1)
-    expect(deps.loadWorkbench).not.toHaveBeenCalled()
+    // The initial route chunk loads while boot() is still running.
+    expect(deps.loadWorkbench).toHaveBeenCalledTimes(1)
 
     pendingBoot.resolve()
     await first
     expect(deps.loadWorkbench).toHaveBeenCalledTimes(1)
     expect(deps.loadSettingsView).not.toHaveBeenCalled()
+  })
+
+  it('reports a parallel preload failure only after boot settles', async () => {
+    const pendingBoot = deferred()
+    const deps = createDeps()
+    deps.boot.mockReturnValueOnce(pendingBoot.promise)
+    deps.loadWorkbench.mockRejectedValueOnce(new Error('chunk unavailable'))
+    const prepare = createInitialWorkbenchPreparer(deps)
+
+    const outcome = prepare().then(() => 'ok', (error: unknown) => error)
+    expect(await Promise.race([outcome, Promise.resolve('pending')])).toBe('pending')
+
+    pendingBoot.resolve()
+    await expect(outcome).resolves.toMatchObject({ message: 'chunk unavailable' })
   })
 
   it('preloads settings and initial setup from the post-boot snapshot', async () => {
@@ -86,10 +101,7 @@ describe('initial workbench preparation', () => {
     const snapshots = [
       { route: 'chat', initialSetupOpen: false },
       { route: 'settings', initialSetupOpen: false },
-      { route: 'settings', initialSetupOpen: false },
-      { route: 'chat', initialSetupOpen: false },
-      { route: 'chat', initialSetupOpen: false },
-      { route: 'settings', initialSetupOpen: false }
+      { route: 'chat', initialSetupOpen: false }
     ]
     const deps = createDeps()
     deps.getSnapshot.mockImplementation(() => snapshots.shift()!)
@@ -97,7 +109,7 @@ describe('initial workbench preparation', () => {
 
     await prepare()
 
-    expect(deps.getSnapshot).toHaveBeenCalledTimes(6)
+    expect(deps.getSnapshot).toHaveBeenCalledTimes(3)
     expect(deps.loadWorkbench).toHaveBeenCalledTimes(2)
     expect(deps.loadSettingsView).toHaveBeenCalledTimes(1)
   })

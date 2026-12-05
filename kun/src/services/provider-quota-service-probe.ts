@@ -104,7 +104,6 @@ export function isSubscriptionQuotaProbe(
     kind === 'codex-subscription' ||
     kind === 'grok-subscription' ||
     kind === 'cursor-subscription' ||
-    kind === 'antigravity-subscription' ||
     kind === 'devin-subscription' ||
     kind === 'gemini-cli-subscription' ||
     kind === 'opencode-go-local'

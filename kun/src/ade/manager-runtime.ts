@@ -51,6 +51,7 @@ import {
 export type WorkerCreateResult = {
   capacity?: import('../contracts/ade.js').WorkerCapacity
   ok: boolean
+  taskSeq?: number
   dispatchIntentId?: string
   dispatchIntent?: import('../contracts/agent-dispatch-intents.js').AgentDispatchIntentPublic
   workerId?: string
@@ -96,9 +97,11 @@ export class ManagerRuntime {
     this.workerCreator = new ManagerWorkerCreator(deps, this.controls)
     this.workerDispatch = new ManagerWorkerDispatch(deps, this)
     this.teamControls = new TeamControls(deps, this.controls)
-    this.verdicts = new QualityVerdicts(deps)
+    const refreshWorker = (workerId: string): Promise<void> =>
+      runWithoutTurnMutationFence(() => this.workerDispatch.refreshForWorker(workerId))
+    this.verdicts = new QualityVerdicts({ ...deps, onVerdictChanged: refreshWorker })
     this.reviews = new ReviewRequests(deps)
-    this.workspaces = new WorkspaceIntegrations(deps)
+    this.workspaces = new WorkspaceIntegrations(deps, refreshWorker)
     this.lifecycle = new ManagerWorkerLifecycle(deps, this.teamControls, this.verdicts)
   }
 
@@ -323,7 +326,11 @@ export class ManagerRuntime {
       void this.workerDispatch.reportPrelaunchFailure(event.dispatchIntent.intentId).catch((error) =>
         console.warn('[kun] dispatch refusal delivery failed:', error))
     }
-    if (event.kind === 'turn_aborted' && event.turnId) {
+    if (
+      event.turnId &&
+      (event.kind === 'turn_aborted' ||
+        (event.kind === 'turn_failed' && event.code === 'owner_lease_expired'))
+    ) {
       void runWithoutTurnMutationFence(() => this.workerDispatch.cancelPendingSource(event.threadId, event.turnId!)).catch((error) => {
         console.warn('[kun] source-turn dispatch cancellation failed:', error)
       })

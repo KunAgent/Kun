@@ -40,8 +40,38 @@ function parseTodoCardId(cardId: string): { threadId: string; todoId: string } {
 }
 
 function formatCard(projectId: string, card: ProjectBoardCard): RemoteProjectBoardCard {
-  const { workspaceRoot: _workspaceRoot, ...rest } = card
-  return { ...rest, projectId }
+  const { workspaceRoot: _workspaceRoot, phase: _phase, kind, source, category, ...rest } = card
+  const remoteCategory: RemoteProjectBoardCard['category'] = category === 'research' ? 'docs' : category
+  if (kind === 'agent_dispatch') {
+    return {
+      ...rest,
+      category: remoteCategory,
+      projectId,
+      kind: 'thread_todo',
+      source: {
+        label: 'Plan',
+        ...(source.threadId ? { threadId: source.threadId } : {}),
+        ...(source.threadTitle ? { threadTitle: source.threadTitle } : {}),
+        ...(source.seq !== undefined ? { ordinal: source.seq } : {})
+      }
+    }
+  }
+  return {
+    ...rest,
+    category: remoteCategory,
+    projectId,
+    kind,
+    source: {
+      label: source.label === 'Manual' ? 'Manual' : 'Plan',
+      ...(source.threadId ? { threadId: source.threadId } : {}),
+      ...(source.todoId ? { todoId: source.todoId } : {}),
+      ...(source.threadTitle ? { threadTitle: source.threadTitle } : {}),
+      ...(source.planId ? { planId: source.planId } : {}),
+      ...(source.planRelativePath ? { planRelativePath: source.planRelativePath } : {}),
+      ...(source.sectionTitle ? { sectionTitle: source.sectionTitle } : {}),
+      ...(source.ordinal !== undefined ? { ordinal: source.ordinal } : {})
+    }
+  }
 }
 
 function formatSnapshot(projectId: string, snapshot: ProjectBoardSnapshotResponse): RemoteProjectBoardSnapshot {

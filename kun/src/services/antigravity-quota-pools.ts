@@ -1,12 +1,6 @@
 import type { ProviderQuotaMetric } from '../contracts/provider-quota.js'
 import { clampPercentage, isoDateValue, numberValue, optionalRecord, stringValue } from './provider-subscription-quota-support.js'
 
-type PoolDescriptor = {
-  id: string
-  label: string
-  order: number
-}
-
 type WindowDescriptor = {
   title: string
   windowSeconds?: number
@@ -15,10 +9,6 @@ type WindowDescriptor = {
 
 const FIVE_HOURS_SECONDS = 5 * 3_600
 const ONE_WEEK_SECONDS = 7 * 24 * 3_600
-
-function normalizeModelText(value: string): string {
-  return value.toLowerCase().replace(/[-_./]+/g, ' ').replace(/\s+/g, ' ').trim()
-}
 
 function classifyGroupOrder(groupTitle: string, index: number): number {
   if (/\bgemini\b/i.test(groupTitle)) return 1
@@ -64,9 +54,7 @@ function classifySummaryWindow(
 }
 
 /**
- * Parses Antigravity 2.0 grouped quota summaries (`aicode.googleapis.com/v1alpha:fetchQuotaStatus`
- * or `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`) into grouped
- * Weekly and 5h limit metrics (`<Group> · Weekly limit`, `<Group> · 5h limit`).
+ * Converts grouped Google quota summaries into weekly and five-hour window metrics.
  */
 export function parseAntigravityQuotaSummary(payload: unknown): ProviderQuotaMetric[] {
   const root = optionalRecord(payload)
@@ -131,133 +119,4 @@ export function parseAntigravityQuotaSummary(payload: unknown): ProviderQuotaMet
   return parsedGroups
     .sort((left, right) => left.order - right.order)
     .flatMap((group) => group.metrics)
-}
-
-export function mergeAntigravitySummaryWithBuckets(
-  summaryMetrics: readonly ProviderQuotaMetric[],
-  perModelMetrics: readonly ProviderQuotaMetric[]
-): ProviderQuotaMetric[] {
-  if (summaryMetrics.length === 0) {
-    return mergeAntigravityQuotaPools(perModelMetrics)
-  }
-  const hasGeminiGroup = summaryMetrics.some((metric) => /\bgemini\b/i.test(metric.label))
-  if (hasGeminiGroup || perModelMetrics.length === 0) {
-    return [...summaryMetrics]
-  }
-  const geminiBuckets = perModelMetrics.filter((metric) =>
-    /\bgemini\b/i.test(`${metric.label} ${metric.id}`) &&
-    !/\b(?:image|imagen)\b/i.test(`${metric.label} ${metric.id}`)
-  )
-  if (geminiBuckets.length === 0) {
-    return [...summaryMetrics]
-  }
-  let usedPercent = 0
-  let resetsAt: string | undefined
-  for (const metric of geminiBuckets) {
-    const incomingUsed = typeof metric.usedPercent === 'number' && Number.isFinite(metric.usedPercent)
-      ? metric.usedPercent
-      : 0
-    resetsAt = pickPoolReset({ usedPercent, resetsAt }, incomingUsed, metric.resetsAt)
-    usedPercent = Math.max(usedPercent, incomingUsed)
-  }
-  const geminiFiveHour: ProviderQuotaMetric = {
-    id: 'gemini-5h',
-    label: 'Gemini Models · 5h limit',
-    unit: 'percent',
-    usedPercent,
-    windowSeconds: FIVE_HOURS_SECONDS,
-    ...(usedPercent > 0 && resetsAt ? { resetsAt } : {})
-  }
-  return [geminiFiveHour, ...summaryMetrics]
-}
-
-function classifyAntigravityQuotaPool(metric: ProviderQuotaMetric): PoolDescriptor {
-  const normalized = normalizeModelText(`${metric.label} ${metric.id}`)
-  if (/\bclaude\b/.test(normalized)) {
-    return { id: 'pool-claude', label: 'Claude', order: 2 }
-  }
-  if (/\bgpt\s*oss\b/.test(normalized)) {
-    return { id: 'pool-gpt-oss', label: 'GPT-OSS', order: 5 }
-  }
-  if (/\b(?:gemini\b.*\bimage|imagen)\b/.test(normalized)) {
-    return { id: 'pool-gemini-image', label: 'Gemini Image', order: 6 }
-  }
-  if (/\bgemini\b.*\bflash\s*lite\b/.test(normalized)) {
-    return { id: 'pool-gemini-flash-lite', label: 'Gemini Flash-Lite', order: 4 }
-  }
-  if (/\bgemini\b.*\bflash\b/.test(normalized)) {
-    return { id: 'pool-gemini-flash', label: 'Gemini Flash', order: 3 }
-  }
-  if (/\bgemini\b.*\bpro\b/.test(normalized)) {
-    return { id: 'pool-gemini-pro', label: 'Gemini Pro', order: 1 }
-  }
-  const baseLabel = metric.label.trim() || metric.id.trim()
-  const slug = baseLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
-  return {
-    id: `pool-${slug || 'other'}`,
-    label: baseLabel,
-    order: 10
-  }
-}
-
-function pickPoolReset(
-  current: { usedPercent: number; resetsAt?: string },
-  incomingUsed: number,
-  incomingReset?: string
-): string | undefined {
-  if (!incomingReset) return current.resetsAt
-  if (!current.resetsAt) return incomingReset
-  if (incomingUsed > current.usedPercent) return incomingReset
-  if (incomingUsed < current.usedPercent) return current.resetsAt
-  return Date.parse(incomingReset) < Date.parse(current.resetsAt)
-    ? incomingReset
-    : current.resetsAt
-}
-
-/**
- * Collapses Antigravity per-model quota buckets into their shared model-family
- * pools so the quota card stays scannable and surfaces the tightest pool first.
- */
-export function mergeAntigravityQuotaPools(
-  metrics: readonly ProviderQuotaMetric[]
-): ProviderQuotaMetric[] {
-  const pools = new Map<string, {
-    descriptor: PoolDescriptor
-    usedPercent: number
-    resetsAt?: string
-  }>()
-  for (const metric of metrics) {
-    const descriptor = classifyAntigravityQuotaPool(metric)
-    const usedPercent = typeof metric.usedPercent === 'number' && Number.isFinite(metric.usedPercent)
-      ? metric.usedPercent
-      : 0
-    const existing = pools.get(descriptor.id)
-    if (!existing) {
-      pools.set(descriptor.id, {
-        descriptor,
-        usedPercent,
-        ...(metric.resetsAt ? { resetsAt: metric.resetsAt } : {})
-      })
-      continue
-    }
-    const nextReset = pickPoolReset(existing, usedPercent, metric.resetsAt)
-    pools.set(descriptor.id, {
-      descriptor,
-      usedPercent: Math.max(existing.usedPercent, usedPercent),
-      ...(nextReset ? { resetsAt: nextReset } : {})
-    })
-  }
-  return [...pools.values()]
-    .sort((left, right) =>
-      right.usedPercent - left.usedPercent ||
-      left.descriptor.order - right.descriptor.order ||
-      left.descriptor.label.localeCompare(right.descriptor.label)
-    )
-    .map((pool) => ({
-      id: pool.descriptor.id,
-      label: pool.descriptor.label,
-      unit: 'percent',
-      usedPercent: pool.usedPercent,
-      ...(pool.resetsAt ? { resetsAt: pool.resetsAt } : {})
-    }))
 }

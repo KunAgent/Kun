@@ -8,6 +8,7 @@ import { KUN_APP_SESSION_OWNER_ENV, KUN_APP_SESSION_RESERVATION_ENV, type AppSes
 import { spawnOwnedProcess } from '../process/owned-process.js'
 import { KUN_NODE_CHILD_V8_FLAGS } from '../process/node-child-v8-flags.js'
 import { hostNodeLaunch } from '../process/host-node.js'
+import { runtimeFileUrl } from '../runtime/runtime-file-paths.js'
 
 export type ManagerLaunchOverride = {
   command: string
@@ -31,7 +32,7 @@ export async function launchServiceManagerProcess(input: {
   const logFd = openSync(logPath, 'a', 0o600)
   const managerToken = randomBytes(32).toString('base64url')
   const instanceId = randomUUID()
-  const entry = fileURLToPath(new URL('./manager-entry.js', import.meta.url))
+  const entry = fileURLToPath(runtimeFileUrl(import.meta.url, 'manager/manager-entry.js'))
   const host = hostNodeLaunch()
   const command = input.launch?.command ?? host.command
   const args = input.launch?.args ?? [...KUN_NODE_CHILD_V8_FLAGS, entry]

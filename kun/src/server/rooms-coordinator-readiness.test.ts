@@ -90,4 +90,14 @@ describe('Rooms managed mutation readiness', () => {
     expect(await waiting).toMatchObject({ status: 503, body: { code: 'room_coordinator_unavailable' } })
     expect(await composition.rooms.deps.store.list('agent_identity')).toEqual([])
   })
+
+  it('exposes built-in room presets without delegate_task boilerplate restrictions', async () => {
+    const { composition } = await fixture()
+    const profiles = composition.rooms.deps.profiles()
+    expect(profiles.general).toMatchObject({ toolPolicy: 'inherit' })
+    expect(profiles.general.blockedTools).toBeUndefined()
+    expect(profiles.general.skillsEnabled).toBeUndefined()
+    expect(profiles['code-reviewer'].toolPolicy).toBe('readOnly')
+    expect(profiles['diagram-designer'].allowedTools).toEqual(['read', 'grep', 'glob', 'ls', 'write', 'edit'])
+  })
 })

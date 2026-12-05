@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { InMemoryArtifactStore } from '../artifacts/artifact-store.js'
 import { DelegationRuntime, FileDelegationStore } from './delegation-runtime.js'
 import { childResultOwnerIds } from './child-result-materializer.js'
@@ -108,12 +108,14 @@ describe('delegation result retention', () => {
         'thread:parent', 'child:child_1', 'child:child_2'
       ])
 
+      const releaseOwnersSpy = vi.spyOn(artifacts, 'releaseOwners')
       const deletedSideThreads: string[] = []
       await runtime.cleanupThreadDeletion('parent', async (childId) => {
         deletedSideThreads.push(childId)
         return true
       })
       expect(deletedSideThreads).toEqual(['child_1', 'child_2'])
+      expect(releaseOwnersSpy).toHaveBeenCalledTimes(1)
       expect(await artifacts.get(first.resultRef!.artifactId)).toBeNull()
       expect((await runtime.diagnostics('parent')).childRuns).toEqual([])
     } finally {

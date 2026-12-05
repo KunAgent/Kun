@@ -96,6 +96,34 @@ function toolKindFor(name: string): ToolState['kind'] {
   return 'tool_call'
 }
 
+function unwrapCursorKunToolResult(value: unknown): unknown {
+  if (typeof value === 'string') {
+    try { return JSON.parse(value) } catch { return value }
+  }
+  const envelope = recordOf(value)
+  const content = envelope.status === 'success'
+    ? recordOf(envelope.value).content
+    : envelope.content
+  if (!Array.isArray(content) || content.length === 0) return value
+  const texts: string[] = []
+  for (const entry of content) {
+    const item = recordOf(entry)
+    if (typeof item.text === 'string') {
+      texts.push(item.text)
+    } else if (typeof recordOf(item.text).text === 'string') {
+      texts.push(recordOf(item.text).text as string)
+    } else {
+      return value
+    }
+  }
+  const joined = texts.join('\n')
+  try {
+    return JSON.parse(joined)
+  } catch {
+    return joined
+  }
+}
+
 function boundedOutput(value: unknown, maxBytes: number): unknown {
   let serialized: string
   try {
@@ -192,14 +220,19 @@ export function mapCursorUsage(
   }
 }
 
+const CURSOR_CUMULATIVE_MIN_CHARS = 4
+
 /**
  * Cursor may redeliver cumulative assistant/thinking snapshots. Emit only the
- * unseen suffix so GUI append semantics never become Answer×N.
+ * unseen suffix so GUI append semantics never become Answer×N, without
+ * swallowing shorter incremental tokens that repeat an earlier prefix.
  */
 export function cursorUnseenFragment(accumulated: string, incoming: string): string {
   if (!incoming) return ''
-  if (accumulated === incoming || accumulated.startsWith(incoming)) return ''
-  if (incoming.startsWith(accumulated)) return incoming.slice(accumulated.length)
+  if (accumulated.trim().length >= CURSOR_CUMULATIVE_MIN_CHARS) {
+    if (accumulated === incoming) return ''
+    if (incoming.startsWith(accumulated)) return incoming.slice(accumulated.length)
+  }
   return incoming
 }
 
@@ -473,6 +506,7 @@ export class CursorSdkEventMapper {
     }
     const resultId = `item_cursor_result_${this.ctx.turnId}_${message.call_id}`
     const resultMeta = takeSdkToolResultMeta(this.ctx.threadId, message.call_id)
+    const rawOutput = resultMeta ? unwrapCursorKunToolResult(message.result) : message.result
     events.push({
       kind: 'tool_call_finished',
       threadId: this.ctx.threadId,
@@ -485,7 +519,7 @@ export class CursorSdkEventMapper {
         callId: message.call_id,
         toolName: state.name,
         toolKind: state.kind,
-        output: boundedOutput(message.result, this.limits.maxEventBytes),
+        output: boundedOutput(rawOutput, this.limits.maxEventBytes),
         isError: message.status === 'error',
         status: message.status === 'error' ? 'failed' : 'completed',
         ...(resultMeta ? { meta: resultMeta } : {})

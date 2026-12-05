@@ -205,6 +205,7 @@ export function shouldSendPromptToCodeCanvas(options: {
 export type CodeCanvasComposerRouteInput = {
   route: string
   composerMode: string
+  harnessId?: string
   userText: string
   preparedText: string
   preparedDisplayText?: string
@@ -223,6 +224,11 @@ export function resolveCodeCanvasComposerRoute(
   input: CodeCanvasComposerRouteInput
 ): CodeCanvasComposerRoute | null {
   if (input.route !== 'chat' || input.composerMode !== 'agent') return null
+  // Legacy Code whiteboard tools (`guiDesignCanvas` / `guiExcalidrawCanvas`) are
+  // Kun-only; external harnesses stay on the normal turn path so they can use
+  // the built-in `kun_canvas` MCP App instead of tripping the Kun workflow guard.
+  const harnessId = input.harnessId?.trim()
+  if (harnessId && harnessId !== 'kun') return null
   const codeCanvasPromptText = input.userText || input.preparedDisplayText || input.preparedText || ''
   if (!shouldSendPromptToCodeCanvas({
     text: codeCanvasPromptText,

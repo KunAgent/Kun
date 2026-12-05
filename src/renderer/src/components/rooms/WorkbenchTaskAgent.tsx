@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef } from 'react'
+import { useClaudeAccounts } from '../../hooks/use-claude-accounts'
+import { harnessCredentialLabelKey } from '../../lib/harness-connection-presentation'
+import { harnessAccountSettingsAction } from '../../lib/harness-account-settings'
 import { useTranslation } from 'react-i18next'
 import { AlertCircle, RefreshCw } from 'lucide-react'
 import type { WorkbenchExecution } from '@shared/rooms-api'
 import { useChatStore } from '../../store/chat-store'
 import { harnessModelFingerprint, harnessRowRunsTurns, harnessRowUnavailableCode, harnessUnavailableLabelKey,
   loadHarnesses, loadHarnessModels, loadHarnessProviderGroups, useHarnessStore } from '../../store/harness-store'
-import { adeHarnessModelGroups } from '../../lib/ade-composer-harness'
+import { adeHarnessModelGroups, offersSystemLoginModels } from '../../lib/ade-composer-harness'
 import { harnessDefaultsSnapshot } from '../../lib/harness-defaults'
 import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'
 import { AgentIcon } from '../agent-icon'
@@ -26,8 +29,7 @@ export function WorkbenchTaskAgentIdentity({ model }: { model?: WorkbenchModel }
     <span className="rooms-workbench-agent-icon"><AgentIcon harnessId={id} size={20} /></span>
     <span className="rooms-workbench-agent-copy"><strong>{label ?? (id === 'kun' ? 'Kun' : id)}</strong>
       <span title={model?.model}>{workbenchDisplayModel(model) || t('roomsWorkbenchRuntimeModel')}</span></span>
-    {model?.credentialMode ? <span className="rooms-workbench-agent-source">{t(model.credentialMode === 'native-login'
-      ? 'adeCredential.nativeLogin' : model.credentialMode === 'kun-gateway' ? 'adeCredential.kunGateway' : 'adeCredential.provider')}</span> : null}
+    {model?.credentialMode ? <span className="rooms-workbench-agent-source">{t(harnessCredentialLabelKey(id, model.credentialMode))}</span> : null}
   </div>
 }
 
@@ -44,6 +46,7 @@ export function WorkbenchTaskAgentPicker({ execution, onChange, code }: {
   const rowsError = useHarnessStore((state) => state.rowsError)
   const id = workbenchHarnessId(execution.model)
   const external = code && workbenchExternalAgent(execution.model)
+  const claudeAccounts = useClaudeAccounts(code && id === 'claude-code')
   const row = rows.find((entry) => entry.definition.id === id)
   const native = useHarnessStore((state) => state.models[id])
   const providers = useHarnessStore((state) => state.providerGroups[id])
@@ -55,35 +58,35 @@ export function WorkbenchTaskAgentPicker({ execution, onChange, code }: {
   executionRef.current = execution
   const labels = useMemo(() => ({ nativeLogin: t('adeCredential.nativeLogin'), provider: t('adeCredential.provider'),
     kunGateway: t('adeCredential.kunGateway') }), [t])
-  const groups = external ? adeHarnessModelGroups({ row, models: native?.models ?? [], modelInfo: native?.modelInfo,
+  const groups = external ? adeHarnessModelGroups({ row, claudeAccounts, models: native?.models ?? [], modelInfo: native?.modelInfo,
     providerGroups: providers?.groups ?? [], labels, hasConfiguredProvider: true }) : baseGroups.filter(isKunModelProviderGroup)
   const displayModel = workbenchDisplayModel(execution.model)
   const selectedGroup = groups.find((group) => group.providerId === workbenchModelGroup(execution.model))
   const reasoningOptions = reasoningOptionsForModel(modelProfileForModel(selectedGroup, displayModel))
   const fastMode = composerFastModeState(groups, displayModel, workbenchModelGroup(execution.model))
   const unavailable = row ? harnessRowUnavailableCode(row) : external && !loading ? 'unavailable' : null
-  const hasNative = row?.definition.credentialModes.includes('native-login') === true
+  const hasNative = Boolean(row && offersSystemLoginModels(row))
   const hasProviders = row?.definition.credentialModes.some((mode) => mode !== 'native-login') === true
   const error = rowsError || (external ? (hasNative ? native?.error : undefined) || (hasProviders ? providers?.error : undefined) : undefined)
 
   useEffect(() => { if (code) void loadHarnesses(false, { waitMs: 3_000 }) }, [code])
   useEffect(() => {
     if (!external || !row) return
-    if (row.definition.credentialModes.includes('native-login')) void loadHarnessModels(id)
+    if (hasNative) void loadHarnessModels(id)
     if (row.definition.credentialModes.some((mode) => mode !== 'native-login')) void loadHarnessProviderGroups(id)
-  }, [external, id, fingerprint, row])
+  }, [external, id, fingerprint, row, hasNative])
   useEffect(() => {
     if (pendingSelection.current !== id || !row) return
     const current = executionRef.current
     if (current.model?.model) { pendingSelection.current = null; return }
-    const candidate = selectWorkbenchAgent({ row, defaults: harnessDefaultsSnapshot()[id],
+    const candidate = selectWorkbenchAgent({ row, claudeAccounts, defaults: harnessDefaultsSnapshot()[id],
       nativeModels: native?.models ?? row.definition.staticModels,
       nativeDefault: native?.modelInfo?.find((entry) => entry.isDefault)?.id,
       providerGroups: providers?.groups ?? [], previous: current.model })
     if (!candidate.model) return
     pendingSelection.current = null
     onChangeRef.current({ ...current, model: candidate })
-  }, [id, row, native, providers])
+  }, [id, row, native, providers, claudeAccounts])
 
   const refresh = () => {
     void loadHarnesses(true, { waitMs: 3_000 })
@@ -94,7 +97,7 @@ export function WorkbenchTaskAgentPicker({ execution, onChange, code }: {
     const next = rows.find((entry) => entry.definition.id === nextId)
     if (!next || !harnessRowRunsTurns(next) || harnessRowUnavailableCode(next)) return
     const state = useHarnessStore.getState()
-    const model = selectWorkbenchAgent({ row: next, defaults: harnessDefaultsSnapshot()[nextId],
+    const model = selectWorkbenchAgent({ row: next, claudeAccounts, defaults: harnessDefaultsSnapshot()[nextId],
       nativeModels: state.models[nextId]?.models ?? next.definition.staticModels,
       nativeDefault: state.models[nextId]?.modelInfo?.find((entry) => entry.isDefault)?.id,
       providerGroups: nextId === 'kun' ? baseGroups.filter(isKunModelProviderGroup).map((group) => ({
@@ -118,6 +121,7 @@ export function WorkbenchTaskAgentPicker({ execution, onChange, code }: {
         onOpen={refresh} onSelect={selectAgent} /></div> : null}
     <div className="rooms-workbench-field"><span>{t('roomsWorkbenchModel')}</span>
       <div className="rooms-workbench-desktop-model"><FloatingComposerModelPicker compact mode="select"
+        accountSettings={external ? harnessAccountSettingsAction(id, execution.model?.credentialMode, t) : undefined}
         composerModel={displayModel} composerProviderId={workbenchModelGroup(execution.model)}
         composerPickList={groups.flatMap((group) => group.modelIds)} composerModelGroups={groups}
         canChangeModel onComposerModelChange={selectModel} composerReasoningEffort={execution.model?.reasoningEffort}

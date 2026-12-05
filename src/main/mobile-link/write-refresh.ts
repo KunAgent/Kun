@@ -1,7 +1,7 @@
 import type { LiveKind } from './live-history'
 
 /** Phone writes that add the sender's own message to a conversation the phone may be watching. */
-const CONVERSATION_WRITES = new Set(['code.turn.start', 'agent.message.send', 'execution.queue.enqueue', 'execution.steer'])
+const CONVERSATION_WRITES = new Set(['code.turn.start', 'agent.message.send', 'execution.queue.enqueue', 'execution.queue.sendNow', 'execution.steer'])
 
 export interface WrittenHistory { kind: LiveKind; id: string }
 

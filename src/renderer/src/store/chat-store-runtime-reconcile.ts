@@ -34,16 +34,20 @@ export async function reconcileCompletedTurnFromThreadDetail(input: {
 
   try {
     const {
+      activeTurn,
       contextSnapshot,
       blocks: rawBlocks,
       latestSeq,
+      liveProjection,
       threadStatus,
       latestTurnId,
       latestTurnStatus,
       latestTurnStartedAtMs,
       turnDurationByUserId,
       goal,
-      todos
+      todos,
+      historyCursor,
+      hasMoreHistory
     } = await input.loadThreadDetail(threadId)
     const loaded = hydrateBlockModelLabels(threadId, rawBlocks)
 
@@ -51,9 +55,11 @@ export async function reconcileCompletedTurnFromThreadDetail(input: {
       type: 'thread_snapshot_reconciled',
       payload: {
         threadId,
+        ...(activeTurn !== undefined ? { activeTurn } : {}),
         blocks: loaded,
         contextSnapshot,
         latestSeq,
+        ...(liveProjection !== undefined ? { liveProjection } : {}),
         threadStatus,
         latestTurnId,
         latestTurnStatus,
@@ -61,6 +67,8 @@ export async function reconcileCompletedTurnFromThreadDetail(input: {
         turnDurationByUserId,
         goal,
         todos,
+        ...(historyCursor !== undefined ? { historyCursor } : {}),
+        ...(hasMoreHistory !== undefined ? { hasMoreHistory } : {}),
         turnId: input.turnId,
         userBlockId: input.userBlockId
       }

@@ -2,6 +2,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { adeRootDir } from '../ade/ade-paths.js'
+import { runtimeFileUrl } from '../runtime/runtime-file-paths.js'
 
 /**
  * Managed hooks for terminal agents: per-launch config lives in
@@ -50,7 +51,7 @@ export function kunCommandParts(
 ): { command: string; args: string[] } {
   const packaged = env.KUN_PACKAGED_RUNTIME_EXECUTABLE?.trim()
   if (packaged) return { command: packaged, args: [] }
-  const entry = fileURLToPath(new URL('../cli/serve-entry.js', import.meta.url))
+  const entry = fileURLToPath(runtimeFileUrl(import.meta.url, 'cli/serve-entry.js'))
   return { command: process.execPath, args: [entry] }
 }
 

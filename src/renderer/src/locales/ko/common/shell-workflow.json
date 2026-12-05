@@ -1,4 +1,5 @@
 {
+  "workbenchRetryLoad": "다시 시도",
   "appName": "쿤",
   "runtimeStatusRestarting": "Kun이 자동으로 다시 시작됩니다…",
   "runtimeStatusRestartingAttempt": "Kun이 자동으로 다시 시작됩니다({{attempt}}/{{max}} 시도)…",

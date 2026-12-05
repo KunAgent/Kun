@@ -497,7 +497,7 @@ export class LlmDebugRecorder implements LlmDebugSink {
     }
     await Promise.all([
       this.store?.deleteThread(threadId),
-      this.contentStore?.deleteThread(threadId)
+      this.contentStore?.deleteThread(threadId, { deferBlobGc: true })
     ])
   }
 
@@ -513,7 +513,10 @@ export class LlmDebugRecorder implements LlmDebugSink {
   }
 
   async shutdown(): Promise<void> {
-    await this.store?.shutdown()
+    await Promise.all([
+      this.store?.shutdown(),
+      this.contentStore?.shutdown()
+    ])
   }
 
   clear(): void {

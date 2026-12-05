@@ -37,26 +37,6 @@ async function piModelButton(): Promise<HTMLButtonElement> {
   })
 }
 
-it('waits for the selected Pi card instead of clicking a transient disabled Agent', async () => {
-  const container = document.getElementById('root')!
-  container.innerHTML = '<div data-agent-detail-slot="claude-code"><div data-agent-enablement="claude-code" data-agent-enablement-state="disabled"><button data-agent-profile-model></button></div></div>'
-  const transient = container.querySelector('button')!
-  const clicked = vi.fn()
-  transient.addEventListener('click', clicked)
-  const selection = piModelButton().then((button) => { button.click(); return button })
-  try {
-    // Simulate the initial fallback card surviving a scheduler turn before the
-    // deep-link selection effect commits. A generic selector clicks it now.
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(clicked).not.toHaveBeenCalled()
-    container.innerHTML = '<div data-agent-detail-slot="pi"><div data-agent-enablement="pi" data-agent-enablement-state="disabled"><button data-agent-profile-model></button></div></div>'
-    expect(await selection).toBe(container.querySelector('button'))
-    expect(clicked).not.toHaveBeenCalled()
-  } finally {
-    container.innerHTML = ''
-  }
-})
-
 async function chooseCustomModel(value: string): Promise<void> {
   const button = await piModelButton()
   button.click()

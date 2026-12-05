@@ -118,7 +118,7 @@ export function CommandPaletteOverlay({
 
   useEffect(() => {
     optionRefs.current[activeIndex]?.scrollIntoView?.({ block: 'nearest' })
-  }, [activeIndex])
+  }, [activeIndex, allRows])
 
   const moveActive = (next: number): void => {
     if (allRows.length === 0) return
@@ -140,7 +140,7 @@ export function CommandPaletteOverlay({
   }
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault()
@@ -205,6 +205,7 @@ export function CommandPaletteOverlay({
         role="option"
         aria-selected={index === activeIndex}
         aria-disabled={entry.disabled === true}
+        title={[entry.title, entry.disabledReason || entry.subtitle].filter(Boolean).join('\n')}
         tabIndex={-1}
         data-palette-entry-id={entry.id}
         onPointerMove={(event) => onRowPointerMove(index, event.clientX, event.clientY)}
@@ -259,13 +260,13 @@ export function CommandPaletteOverlay({
       aria-modal="true"
       aria-label={t('paletteDialogLabel')}
       data-palette-scope={scope}
-      className="fixed inset-0 z-[200] flex items-start justify-center bg-black/35 px-4 pt-[12vh] backdrop-blur-[2px]"
+      className="fixed inset-0 z-[200] flex items-start justify-center bg-black/35 px-4 pb-4 pt-[12vh] backdrop-blur-[2px]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
     >
       <div
-        className="ds-card-strong w-full max-w-xl overflow-hidden rounded-[var(--ds-radius-card)] border border-ds-border-strong shadow-[var(--ds-shadow-overlay)]"
+        className="ds-card-strong flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-[var(--ds-radius-card)] border border-ds-border-strong shadow-[var(--ds-shadow-overlay)]"
         onKeyDown={onKeyDown}
       >
         <div className="flex items-center gap-2.5 border-b border-ds-border-muted px-3.5 py-3">
@@ -291,7 +292,7 @@ export function CommandPaletteOverlay({
             className="min-w-0 flex-1 bg-transparent text-[15px] text-ds-ink placeholder:text-ds-faint focus:outline-none"
           />
           {scopeLabel ? (
-            <span className="shrink-0 rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
+            <span title={scopeLabel} className="max-w-[36%] shrink-0 truncate rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
               {scopeLabel}
             </span>
           ) : null}
@@ -307,14 +308,14 @@ export function CommandPaletteOverlay({
           tabIndex={-1}
           // Sized for browsing: the empty-query view is the whole capability
           // catalog, not a short curated list.
-          className="max-h-[60vh] overflow-y-auto py-1.5"
+          className="min-h-0 max-h-[60vh] overflow-y-auto overscroll-contain py-1.5"
         >
           {allRows.length === 0 && contentSearchPending ? (
             <div
               className="flex items-center gap-2 px-4 py-8 text-center text-[13px] text-ds-faint"
               data-palette-searching="true"
             >
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={2} />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin" strokeWidth={2} />
               <span>{t('paletteSearchingConversations')}</span>
             </div>
           ) : null}
@@ -356,10 +357,10 @@ export function CommandPaletteOverlay({
           ) : null}
         </div>
 
-        <div className="flex items-center justify-between border-t border-ds-border-muted px-3.5 py-2 text-[11px] text-ds-faint">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-ds-border-muted px-3.5 py-2 text-[12px] text-ds-muted">
           {allRows.length > 0 && contentSearchPending ? (
             <span className="flex items-center gap-1.5" data-palette-searching="true">
-              <Loader2 className="h-3 w-3 shrink-0 animate-spin" strokeWidth={2} />
+              <Loader2 className="h-3 w-3 shrink-0 motion-safe:animate-spin" strokeWidth={2} />
               {t('paletteSearchingConversations')}
             </span>
           ) : (

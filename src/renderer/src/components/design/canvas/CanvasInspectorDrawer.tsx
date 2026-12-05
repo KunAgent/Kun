@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../../lib/tab-list-navigation'
 import { memo, useCallback, useEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -114,7 +115,7 @@ function CanvasInspectorDrawerInner({
       >
         <span className="h-1 w-9 rounded-full bg-ds-border opacity-0 transition group-hover:opacity-100" />
       </div>
-      <div className="flex h-11 shrink-0 items-center gap-0.5 px-2.5" role="tablist" aria-label={t('canvasInspectorLabel')}>
+      <div className="flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto px-2.5 [scrollbar-width:none]" role="tablist" onKeyDown={selectTabByKey} aria-label={t('canvasInspectorLabel')}>
         {tabs.map((item) => {
           const selected = item === tab
           return (
@@ -122,10 +123,10 @@ function CanvasInspectorDrawerInner({
               key={item}
               type="button"
               role="tab"
-              aria-selected={selected}
+              aria-selected={selected} tabIndex={selected ? 0 : -1}
               onClick={() => setTab(item)}
               data-canvas-inspector-tab={item}
-              className={`h-8 rounded-[8px] px-2.5 text-[13px] transition-colors ${
+              className={`h-8 shrink-0 whitespace-nowrap rounded-[8px] px-2.5 text-[13px] transition-colors motion-reduce:transition-none ${
                 selected ? 'font-semibold text-ds-ink' : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
               }`}
             >
@@ -136,7 +137,7 @@ function CanvasInspectorDrawerInner({
         <button
           type="button"
           onClick={() => setOpen(false)}
-          className="ml-auto inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+          className="ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
           title={t('canvasInspectorHide')}
           aria-label={t('canvasInspectorHide')}
         >

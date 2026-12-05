@@ -1,3 +1,4 @@
+import '../../../kun/tests/support/disk-space-test-support'
 import { createHash } from 'node:crypto'
 import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -76,12 +77,7 @@ describe('cross-platform migration import planning', () => {
     }
     const first = await buildDataMigrationImportPlan(input)
     const second = await buildDataMigrationImportPlan(input)
-    // Free space is live filesystem telemetry and can legitimately change between
-    // otherwise identical inspections. The logical plan must remain repeatable.
-    expect({ ...first, mappings: first.mappings.map(({ freeBytes: _freeBytes, ...mapping }) => mapping) }).toEqual({
-      ...second,
-      mappings: second.mappings.map(({ freeBytes: _freeBytes, ...mapping }) => mapping)
-    })
+    expect(first).toEqual(second)
     expect(first.mappings[0]).toMatchObject({ strategy: 'keep-both', requiredBytes: 5, compatible: true })
     expect(first.estimatedPeakBytes).toBeGreaterThan(5)
   })

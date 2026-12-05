@@ -208,7 +208,8 @@ export class AcpSubagentTracker {
 }
 
 function readWire(item: TurnItem): Wire {
-  const meta = 'meta' in item ? recordOf(recordOf(item.meta).delegatedTool) : {}
+  const itemMeta = 'meta' in item ? recordOf(item.meta) : {}
+  const meta = recordOf(itemMeta.toolPresentation ?? itemMeta.delegatedTool)
   const args = item.kind === 'tool_call' ? recordOf(item.arguments) : {}
   const input = recordOf(meta.input ?? args.rawInput)
   const output = recordOf(meta.output)

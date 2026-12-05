@@ -74,31 +74,32 @@ type InternalResumeSessionOptions = ResumeSessionOptions & {
 
 export const threadServiceLifecycleOperations = {
 async delete(this: ThreadService, threadId: string, options?: { expectedRevision: number }): Promise<boolean> {
-    if ((await this.getMetadata(threadId))?.roomContext) {
+    const initial = await this.getMetadata(threadId)
+    if (initial?.roomContext) {
       throw new Error('room execution history is retained; archive the room instead')
     }
     let rawDeleteCommitted = false
     try {
       return await withHistoryReferenceLifecycle(this, threadId, () => this['withThreadMutation'](threadId, async () => {
-        const current = await this.getMetadata(threadId)
+        // A concurrent delete that arrives after this service already removed
+        // the thread must not reopen its fence on a raw false result.
+        if (this['lifecycleFence']?.isDeleted(threadId)) return false
+        const current = initial && !options ? initial : await this.getMetadata(threadId)
         if (options && current && (current.revision ?? 0) !== options.expectedRevision)
           throw new ThreadRevisionConflict(current.revision ?? 0)
         if (current?.roomContext) {
           throw new Error('room execution history is retained; archive the room instead')
         }
-        // A concurrent delete that arrives after this service already removed
-        // the thread must not reopen its fence on a raw false result.
-        if (this['lifecycleFence']?.isDeleted(threadId)) return false
 
         this['lifecycleFence']?.beginClose(threadId)
         // Stop only this thread's live work. We intentionally do not settle
         // the turn record here: any late lifecycle writes are now fenced off
         // and the canonical record is about to be removed.
-        await this['onDeleting']?.(threadId)
+        await this['onDeleting']?.(threadId, current)
         await this['lifecycleFence']?.drain(threadId)
         // Never route deletion through the fenced facade: it is the terminal
         // raw operation after all old-generation writes have drained.
-        const historyRefId = await lifecycleHistoryReferenceId(this, threadId)
+        const historyRefId = await lifecycleHistoryReferenceId(this, threadId, current)
         const ok = await this['deleteThreadStore'].delete(threadId)
         if (!ok) {
           // A failed/no-op deletion must not leave a still-visible thread
@@ -112,7 +113,7 @@ async delete(this: ThreadService, threadId: string, options?: { expectedRevision
         this['sessionStore'].clearThreadMemory(threadId)
         await this['onDeleted']?.(threadId, historyRefId)
         return true
-      }))
+      }), initial)
     } catch (error) {
       if (error instanceof ThreadRevisionConflict) throw error
       // Once raw deletion succeeds, keep the fence closed even when a
@@ -634,16 +635,23 @@ function validateExistingDesignClone(
 
 /** Use the same lock order for create, clone and delete: history before thread. */
 async function withHistoryReferenceLifecycle<T>(
-  service: ThreadService, threadId: string, operation: () => Promise<T>
+  service: ThreadService,
+  threadId: string,
+  operation: () => Promise<T>,
+  cachedMetadata?: ThreadRecord | null
 ): Promise<T> {
   const mutate = service['withHistoryReferenceMutation']
-  if (mutate && await lifecycleHistoryReferenceId(service, threadId)) return mutate(operation)
+  if (mutate && await lifecycleHistoryReferenceId(service, threadId, cachedMetadata)) return mutate(operation)
   return operation()
 }
 
 /** Structured host metadata remains authoritative when the thread projection is lost. */
-async function lifecycleHistoryReferenceId(service: ThreadService, threadId: string): Promise<string | undefined> {
-  const thread = await service.getMetadata(threadId)
+async function lifecycleHistoryReferenceId(
+  service: ThreadService,
+  threadId: string,
+  cachedMetadata?: ThreadRecord | null
+): Promise<string | undefined> {
+  const thread = cachedMetadata !== undefined ? cachedMetadata : await service.getMetadata(threadId)
   if (thread) return thread.historyRefId
   const session = await service['sessionStore'].loadSession(threadId)
   if (session?.historyRefId) return session.historyRefId

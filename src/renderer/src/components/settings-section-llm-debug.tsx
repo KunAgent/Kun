@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../lib/tab-list-navigation'
 import { settingsButtonClass } from './settings-button'
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -338,13 +339,14 @@ function DetailPanel({
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col px-5 pb-4 pt-3">
-        <div className="flex gap-5 border-b border-ds-border-muted" role="tablist">
+        <div className="flex gap-5 border-b border-ds-border-muted" role="tablist" onKeyDown={selectTabByKey} aria-label={t('llmDebugViewDetails')}>
           {detailTabs.map((tab) => (
             <button
               key={tab}
               type="button"
               role="tab"
               aria-selected={activeTab === tab}
+              tabIndex={activeTab === tab ? 0 : -1}
               onClick={() => onTabChange(tab)}
               className={`relative px-1 pb-2.5 text-[12px] font-medium transition ${
                 activeTab === tab ? 'text-accent' : 'text-ds-faint hover:text-ds-ink'

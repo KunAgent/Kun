@@ -10,6 +10,7 @@ import { createServer } from 'vite'
 // Offline real-component regression; no app build, Kun runtime or credentials.
 //   CHROME_PATH=/usr/bin/chromium node scripts/smoke-composer-scaled-controls.mjs
 //   node scripts/smoke-composer-scaled-controls.mjs --electron
+// Add --reasoning-only to check just the model menu and quick reasoning picker.
 // KUN_COMPOSER_EVIDENCE retains screenshots and JSON measurements.
 // KUN_COMPOSER_BASELINE_CSS optionally names the entire pre-fix stylesheet. It is
 // served only with --expect-hidden to verify the old failure before the fixed run.
@@ -20,8 +21,10 @@ const temporary = await mkdtemp(join(tmpdir(), 'kun-scaled-composer-'))
 const evidence = process.env.KUN_COMPOSER_EVIDENCE
 const baselineCss = process.env.KUN_COMPOSER_BASELINE_CSS
 const electronMode = process.argv.includes('--electron')
+const reasoningOnly = process.argv.includes('--reasoning-only')
 const expectHidden = process.argv.includes('--expect-hidden')
 assert.ok(!expectHidden || baselineCss, '--expect-hidden requires KUN_COMPOSER_BASELINE_CSS')
+assert.ok(!expectHidden || !reasoningOnly, '--reasoning-only exercises the current picker')
 if (evidence) await mkdir(evidence, { recursive: true })
 let server
 let browser
@@ -70,6 +73,11 @@ app.on('window-all-closed', () => app.quit())
       console.log(url)
       await new Promise(() => {})
     }
+    if (phase === 'fixed') {
+      await exerciseReasoningSegments(url, 'zh', ['默认', '低', '中', '高', '超高'])
+      await exerciseReasoningSegments(url, 'en', ['Default', 'Low', 'Med', 'High', 'Ultra'])
+    }
+    if (reasoningOnly) break
     // Cold Windows Vite transforms need the same budget as renderer readiness.
     await page.goto(url, { timeout: 90_000 })
     await page.locator('.ds-composer-voice-action').waitFor({ state: 'attached', timeout: 90_000 })
@@ -104,7 +112,7 @@ app.on('window-all-closed', () => app.quit())
     server = undefined
   }
   assert.deepEqual(errors, [], 'the real composer must render without page errors')
-  console.log(expectHidden
+  console.log(reasoningOnly ? 'Codex reasoning picker layout and selection PASS' : expectHidden
     ? `Baseline: ${measurements.length} real-renderer layouts reproduce the CSS visibility policy PASS`
     : `Composer scaled controls: ${measurements.length} real-renderer layouts and settings/optimize/send/recording PASS`)
 } catch (error) {
@@ -125,6 +133,7 @@ app.on('window-all-closed', () => app.quit())
 async function fixtureServer(phase) {
   return createServer({ configFile: false, root: repository,
     esbuild: { jsx: 'automatic' },
+    optimizeDeps: { entries: ['src/renderer/src/components/chat/FloatingComposerScaledControlsSmokeFixture.tsx'] },
     cacheDir: join(temporary, `vite-${phase}`),
     resolve: { alias: { '@renderer': resolve(repository, 'src/renderer/src'), '@shared': resolve(repository, 'src/shared') } },
     server: { host: '127.0.0.1', port: 0 },
@@ -306,6 +315,66 @@ async function exerciseVariant(url, variant, widths) {
       }
     }
   }
+}
+
+async function exerciseReasoningSegments(url, language, labels) {
+  await resize(360, 720)
+  await page.goto(`${url}?variant=reasoning&language=${language}`, { timeout: 90_000 })
+  await page.locator('[data-composer-model-trigger]').click({ timeout: 90_000 })
+  const section = page.locator('[data-composer-model-panel] [data-composer-reasoning-section]')
+  const radios = section.locator('.ds-composer-reasoning-segments').getByRole('radio')
+  await radios.first().waitFor({ state: 'visible' })
+  const boxes = await radios.evaluateAll(buttons => buttons.map(button => {
+    const { x, y, width } = button.getBoundingClientRect()
+    return { label: button.textContent, x, y, width, fits: button.scrollWidth <= button.clientWidth }
+  }))
+  assert.deepEqual(await radios.allTextContents(), labels)
+  const gap = boxes[1].x - boxes[0].x - boxes[0].width
+  for (const [index, box] of boxes.entries()) {
+    assert.ok(box.fits && Math.abs(box.width - boxes[0].width) < 1 && Math.abs(box.y - boxes[0].y) < 1,
+      `${language} model menu should fit one row of equal-width buttons: ${JSON.stringify(boxes)}`)
+    if (index > 0) assert.ok(Math.abs(box.x - boxes[index - 1].x - boxes[index - 1].width - gap) < 1,
+      'all reasoning buttons have the same spacing')
+  }
+  assert.equal(await radios.last().getAttribute('aria-checked'), 'true')
+  if (evidence) await section.screenshot({ path: join(evidence, `reasoning-${language}-model.png`), animations: 'disabled' })
+  await radios.first().click()
+  assert.equal(await radios.first().getAttribute('aria-checked'), 'true')
+  if (evidence) await section.screenshot({ path: join(evidence, `reasoning-${language}-default.png`), animations: 'disabled' })
+  await radios.first().press('ArrowRight')
+  assert.equal(await radios.nth(1).getAttribute('aria-checked'), 'true')
+  await page.keyboard.press('Escape')
+
+  const trigger = page.locator('[data-composer-effort-trigger]')
+  await trigger.click()
+  const popover = page.locator('[data-composer-effort-popover]')
+  const slider = popover.getByRole('slider')
+  await slider.waitFor({ state: 'visible' })
+  await page.waitForFunction(() => document.activeElement?.matches('.ds-composer-effort-range'))
+  await slider.press('End')
+  assert.equal(await trigger.getAttribute('data-effort-level'), 'auto')
+  await slider.press('ArrowLeft')
+  assert.equal(await trigger.getAttribute('data-effort-level'), 'max')
+  assert.equal(await popover.locator('[data-effort-value]').textContent(), 'Max')
+  assert.equal(await popover.locator('[data-effort-stop="auto"]').getAttribute('data-reached'), null)
+  const panelBox = await popover.boundingBox()
+  assert.ok(panelBox && panelBox.x >= 0 && panelBox.x + panelBox.width <= 360 && panelBox.y >= 0,
+    `${language} quick slider must stay inside the viewport: ${JSON.stringify(panelBox)}`)
+  if (evidence) await popover.screenshot({ path: join(evidence, `reasoning-${language}-slider.png`), animations: 'disabled' })
+
+  const max = await popover.locator('[data-effort-stop="max"]').boundingBox()
+  const high = await popover.locator('[data-effort-stop="high"]').boundingBox()
+  assert.ok(max && high)
+  await page.mouse.move(max.x + max.width / 2, max.y + max.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(high.x + high.width / 2, high.y + high.height / 2, { steps: 5 })
+  await page.mouse.up()
+  assert.equal(await trigger.getAttribute('data-effort-level'), 'high')
+  await popover.locator('[data-effort-reset]').click()
+  assert.equal(await trigger.getAttribute('data-effort-level'), 'auto')
+  await page.keyboard.press('Escape')
+  await popover.waitFor({ state: 'hidden' })
+  assert.equal(await trigger.evaluate(button => document.activeElement === button), true)
 }
 
 async function workGeometry(page) {

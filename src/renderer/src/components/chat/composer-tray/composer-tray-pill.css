@@ -113,8 +113,113 @@
   white-space: nowrap;
 }
 
+/* Hover Reveal on Todo tray rows: calm at rest, tactile reference hint on hover/focus. */
+.ds-composer-tray-row-trailing:has(> .ds-composer-tray-todo-trailing) {
+  pointer-events: none;
+}
+
+.ds-composer-tray-row-trailing:has(> .ds-composer-tray-todo-trailing[data-has-rest='false']:not([data-referenced='true'])) {
+  position: absolute;
+  inset-inline-end: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.ds-composer-tray-todo-trailing {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-composer-tray-todo-rest {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.ds-composer-tray-todo-reveal {
+  display: inline-flex;
+  height: 22px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--ds-surface-card);
+  color: var(--ds-text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: var(--ds-composer-chip-shadow);
+  opacity: 0;
+  transform: translate3d(4px, 0, 0);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.ds-composer-tray-todo-trailing[data-has-rest='true'] .ds-composer-tray-todo-reveal {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 50%;
+  transform: translate3d(4px, -50%, 0);
+}
+
+.ds-composer-tray-row[data-interactive='true']:is(:hover, :focus-within)
+  .ds-composer-tray-todo-trailing[data-has-reveal='true']
+  .ds-composer-tray-todo-rest {
+  opacity: 0;
+  transform: translate3d(-4px, 0, 0);
+}
+
+.ds-composer-tray-row[data-interactive='true']:is(:hover, :focus-within)
+  .ds-composer-tray-todo-trailing[data-has-rest='true']
+  .ds-composer-tray-todo-reveal {
+  opacity: 1;
+  color: var(--ds-text);
+  transform: translate3d(0, -50%, 0);
+}
+
+.ds-composer-tray-row[data-interactive='true']:is(:hover, :focus-within)
+  .ds-composer-tray-todo-trailing[data-has-rest='false']
+  .ds-composer-tray-todo-reveal {
+  opacity: 1;
+  color: var(--ds-text);
+  transform: translate3d(0, 0, 0);
+}
+
+.ds-composer-tray-row[data-interactive='true']:is(:hover, :focus-within):has(.ds-composer-tray-todo-trailing[data-has-rest='false'][data-has-reveal='true'])
+  .ds-composer-tray-row-body {
+  mask-image: linear-gradient(to right, #000 calc(100% - 76px), transparent calc(100% - 8px));
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 76px), transparent calc(100% - 8px));
+}
+
+@media (hover: none) {
+  .ds-composer-tray-todo-reveal {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ds-composer-tray[data-docked='true'] {
     animation: none;
+  }
+
+  .ds-composer-tray-todo-rest,
+  .ds-composer-tray-todo-reveal {
+    transition: none;
+    transform: none;
+  }
+
+  .ds-composer-tray-todo-trailing[data-has-rest='true'] .ds-composer-tray-todo-reveal {
+    transform: translateY(-50%);
   }
 }

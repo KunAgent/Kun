@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentIdentity } from '@shared/rooms-api'
+import { harnessAccountKind } from '../../../../../kun/src/contracts/harness-accounts'
 import { RoomCodingAgentModelPicker } from './RoomCodingAgentModelPicker'
 import { agentPath } from './agent-client'
 import { roomRequestId, roomsRequest } from './rooms-client'
@@ -45,7 +46,8 @@ export function CodingAgentModelSettings({ agent, onSaved, onRefresh }: {
       <RoomCodingAgentModelPicker agent={current} disabled={busy || Boolean(current.archivedAt)} onChange={(model) => void apply(model)} />
       <div className="direct-model-effective">
         <strong>{t('directEffective', { model: current.executor?.model })}</strong>
-        <small>{t(current.executor?.credentialMode === 'native-login' ? 'agentCenter.models.fromAgent' : 'agentCenter.models.fromProvider')}</small>
+        <small>{t(current.executor && (current.executor.credentialMode === 'native-login' ||
+          harnessAccountKind(current.executor.harnessId, current.executor.credentialMode)) ? 'agentCenter.models.fromAgent' : 'agentCenter.models.fromProvider')}</small>
       </div>
       {busy || saved ? <small role="status">{t(busy ? 'directModelSaving' : 'directModelSaved')}</small> : null}
     </fieldset>

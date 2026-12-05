@@ -1,5 +1,14 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, screen, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
-import { activeNotebook, notebookRecentlyVisible, verifyNotebookScope, cloudStatus, configureTodoSync, onNotebookChange, syncAccountNotes } from './account-sync'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import {
+  activeNotebook,
+  cloudStatus,
+  configureTodoSync,
+  ensureCloudAttachment,
+  notebookRecentlyVisible,
+  onNotebookChange,
+  syncAccountNotes,
+  verifyNotebookScope
+} from './account-sync'
 import { randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
@@ -23,6 +32,7 @@ import { isTrustedRendererUrl, isTrustedRendererSurfaceUrl } from '../renderer-t
 import { fitWindowToWorkArea } from '../window-mini-mode'
 import { setDailyNotesToggleHandler, syncDailyNotesGlobalShortcut } from './shortcut'
 import { DailyNotesStore } from './store'
+import { registerDailyNoteAttachmentIpc } from './attachment-ipc'
 import { registerDailyNotesOrganizationIpc } from './organization-ipc'
 import {
   canExpandDailyNotesWindow, dailyNotesWindowModeState,
@@ -323,7 +333,22 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     if(note?.isFocused() || (getMainWindow()?.isFocused() && notebookRecentlyVisible()))void syncAccountNotes().catch(()=>{})
   },15000)
   app.once('will-quit',()=>{clearInterval(poll);scopeOff()})
-  function requireSurface(e:IpcMainInvokeEvent){if(note && e.sender===note.webContents)requireNote(e);else requireWorkbench(e)}
+  function requireSurface(event: IpcMainInvokeEvent): BrowserWindow {
+    return note && event.sender === note.webContents ? requireNote(event) : requireWorkbench(event)
+  }
+  registerDailyNoteAttachmentIpc(ipcMain, {
+    requireSurface: event => requireSurface(event as IpcMainInvokeEvent),
+    verifyScope: verifyNotebookScope,
+    notebook: () => {
+      const book = activeNotebook()
+      return { directory: book?.directory ?? store.getDirectory(), runExclusive: book ? run => book.files.mutate(run) : undefined }
+    },
+    chooseSavePath: async (event, defaultPath) => {
+      const choice = await dialog.showSaveDialog(requireSurface(event as IpcMainInvokeEvent), { defaultPath })
+      return choice.canceled ? undefined : choice.filePath
+    },
+    fetchFromCloud: ensureCloudAttachment
+  })
   registerDailyNotesOrganizationIpc(ipcMain, {
     surface: {
       requireSurface: event => requireSurface(event as IpcMainInvokeEvent),

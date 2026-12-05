@@ -26,7 +26,9 @@ import {
 import { openAgentChatDialog } from '../rooms/agent-chat-picker'
 import { loadCodingAgentCatalog } from '../rooms/coding-agent-client'
 import { publishLatestPrivateConversation, publishRoomActivityCounts } from '../rooms/room-activity-counts'
+import { ListExitRow } from '../sidebar/ListExitRow'
 import { SidebarIconButton, SidebarSearchField } from '../sidebar/SidebarPrimitives'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import { SidebarAgentChatRow } from './SidebarAgentChatRow'
 import { SidebarAgentChatMenu, type SidebarAgentChatAction } from './SidebarAgentChatMenu'
 import { SidebarConversationsSection } from './SidebarConversationsSection'
@@ -91,6 +93,10 @@ export function SidebarAgentChatsSection({ fill = false, ...props }: Props): Rea
   listScope.current = JSON.stringify([listState, filter, search])
   const [busyEntries, setBusyEntries] = useState<Set<string>>(() => new Set())
   const [hiddenEntries, setHiddenEntries] = useState<Set<string>>(() => new Set())
+  const itemExits = useListExitMotion<ReturnType<typeof mergeConversationItems>[number]>(
+    (item) => (item.type === 'room' ? item.entry.id : item.key)
+  )
+  const clearItemExits = itemExits.clear
   const [actionError, setActionError] = useState('')
   const [removal, setRemoval] = useState<{ entry: RoomSidebarEntry; target: ConversationRemovalTarget; kind: ConversationRemoval } | null>(null)
   const [initializationError, setInitializationError] = useState('')
@@ -133,7 +139,7 @@ export function SidebarAgentChatsSection({ fill = false, ...props }: Props): Rea
     initialize(true)
     return () => { active = false; clearTimeout(retry) }
   }, [props.runtimeReady, initializationVersion])
-  useEffect(() => { setHiddenEntries(new Set()); setActionError('') }, [listState, filter, search])
+  useEffect(() => { setHiddenEntries(new Set()); setActionError(''); clearItemExits() }, [clearItemExits, listState, filter, search])
   useEffect(() => {
     if (!hiddenEntries.size) return
     const listed = new Set(page.entries.map((entry) => entry.id))
@@ -149,12 +155,25 @@ export function SidebarAgentChatsSection({ fill = false, ...props }: Props): Rea
     collapsed: !browsingAll && !search.trim(), limit: AGENT_CHATS_COLLAPSED_COUNT,
     selectedKey: route !== 'agent-chat' ? null : assistantSelection ? `${assistantSelection.kind}:${assistantSelection.id}` : selectedRoomId ? `room:${selectedRoomId}` : null
   })
+  const renderedItems = itemExits.merge(listScope.current, items)
   const conversationCount = listed.filter(isListedConversation).length + assistantItems.length
   const unreadCount = listState === 'active' ? listed.filter((entry) => isListedConversation(entry) && conversationHasUnread(entry)).length
     + assistantItems.filter((item) => item.unread).length : 0
-  const removeAssistant = (item: AssistantSidebarItem): void => {
-    if (item.selection.kind === 'enrollment') void assistantMailbox.cancelEnrollment(item.selection.id)
-    else if (window.confirm(tc('assistantMailboxRemoveConfirm', { name: item.name }))) void assistantMailbox.revoke(item.selection.id)
+  const removeAssistant = (itemKey: string, item: AssistantSidebarItem): void => {
+    const runRemove = item.selection.kind === 'enrollment'
+      ? () => assistantMailbox.cancelEnrollment(item.selection.id)
+      : window.confirm(tc('assistantMailboxRemoveConfirm', { name: item.name }))
+        ? () => assistantMailbox.revoke(item.selection.id)
+        : null
+    if (!runRemove) return
+    itemExits.hold(itemKey)
+    void runRemove().then(
+      (status) => {
+        if (status) itemExits.commit(itemKey)
+        else itemExits.cancel(itemKey)
+      },
+      () => { itemExits.cancel(itemKey) }
+    )
     if (assistantSelection?.id === item.selection.id) closeAssistantConversation()
   }
   const hasHistory = props.threads.some((thread) =>
@@ -174,6 +193,7 @@ export function SidebarAgentChatsSection({ fill = false, ...props }: Props): Rea
     const scope = listScope.current
     setBusyEntries((current) => new Set([...current, entry.id]))
     setActionError('')
+    itemExits.hold(entry.id)
     try {
       if (action === 'archive') await toggleRoomSidebarEntryArchived(entry)
       else if (action === 'restore') await restoreConversation(entry)
@@ -182,11 +202,17 @@ export function SidebarAgentChatsSection({ fill = false, ...props }: Props): Rea
         if (!target) throw new Error('Conversation not found')
         await removeConversation(target, action)
       }
-      if (scope === listScope.current) setHiddenEntries((current) => new Set([...current, entry.id]))
+      if (scope === listScope.current) {
+        itemExits.commit(entry.id)
+        setHiddenEntries((current) => new Set([...current, entry.id]))
+      } else {
+        itemExits.cancel(entry.id)
+      }
       if (action !== 'restore' && !(action === 'archive' && entry.archived)) leaveAgentConversation(entry.roomId)
       setRemoval(null)
       page.refresh()
     } catch (cause) {
+      itemExits.cancel(entry.id)
       setActionError(conversationRemovalError(cause, t))
     } finally {
       setBusyEntries((current) => { const next = new Set(current); next.delete(entry.id); return next })
@@ -263,16 +289,24 @@ export function SidebarAgentChatsSection({ fill = false, ...props }: Props): Rea
             {!runtimeOffline ? <LoaderCircle size={14} className="animate-spin" /> : null}
             {t(runtimeOffline ? 'runtimeActionNeedsConnection' : 'waitingForKun')}
           </div> : <>
-          {items.map((item) => item.type === 'assistant' ? <SidebarAssistantRow key={item.key} item={item.item}
-            selected={route === 'agent-chat' && assistantSelection?.kind === item.item.selection.kind && assistantSelection.id === item.item.selection.id}
-            disabled={!props.runtimeReady} onOpen={() => openAssistantConversation(item.item.selection)}
-            onRemove={() => removeAssistant(item.item)} /> : ((entry) => <SidebarAgentChatRow key={entry.id} entry={entry}
-            selected={Boolean(selectedRoomId && entry.roomId === selectedRoomId)}
-            disabled={!props.runtimeReady || pending || entry.archived || entry.deleted || busyEntries.has(entry.id) || (!entry.roomId && !entry.agentId)}
-            onOpen={() => openEntry(entry)} menu={<SidebarAgentChatMenu entry={entry}
-              disabled={!props.runtimeReady || pending || busyEntries.has(entry.id)}
-              onAction={(action) => onRowAction(entry, action)} />} />)(item.entry))}
-          {!items.length && !page.error ? <button type="button" className="sidebar-agent-chats-empty"
+          {renderedItems.map(({ item, exiting }) => item.type === 'assistant' ? (
+            <ListExitRow key={item.key} exiting={exiting}>
+              <SidebarAssistantRow item={item.item}
+                selected={!exiting && route === 'agent-chat' && assistantSelection?.kind === item.item.selection.kind && assistantSelection.id === item.item.selection.id}
+                disabled={exiting || !props.runtimeReady} onOpen={() => openAssistantConversation(item.item.selection)}
+                onRemove={() => removeAssistant(item.key, item.item)} />
+            </ListExitRow>
+          ) : ((entry) => (
+            <ListExitRow key={entry.id} exiting={exiting}>
+              <SidebarAgentChatRow entry={entry}
+                selected={!exiting && Boolean(selectedRoomId && entry.roomId === selectedRoomId)}
+                disabled={exiting || !props.runtimeReady || pending || entry.archived || entry.deleted || busyEntries.has(entry.id) || (!entry.roomId && !entry.agentId)}
+                onOpen={() => openEntry(entry)} menu={<SidebarAgentChatMenu entry={entry}
+                  disabled={exiting || !props.runtimeReady || pending || busyEntries.has(entry.id)}
+                  onAction={(action) => onRowAction(entry, action)} />} />
+            </ListExitRow>
+          ))(item.entry))}
+          {!renderedItems.length && !page.error ? <button type="button" className="sidebar-agent-chats-empty"
             onClick={listState === 'active' ? openNewChat : undefined} disabled={listState !== 'active' || !props.runtimeReady || page.busy || pending}>
             <MessageCirclePlus size={20} strokeWidth={1.5} />
             <span>{t(page.busy ? 'roomsLoading' : search.trim() || listState !== 'active' || filter !== 'all' ? 'roomsSearchNoResults' : 'agentChatsEmptyHint')}</span>

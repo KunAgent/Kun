@@ -1,4 +1,5 @@
 {
+  "workbenchRetryLoad": "再試行",
   "appName": "クン",
   "runtimeStatusRestarting": "Kun が自動的に再起動しています…",
   "runtimeStatusRestartingAttempt": "Kun は自動的に再起動しています (試行 {{attempt}}/{{max}})…",

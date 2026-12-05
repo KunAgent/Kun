@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import { Check, RotateCw, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { KunHarnessSettingsV1 } from '@shared/app-settings'
+import type { ManagedHarnessAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 import { getProvider } from '../../agent/registry'
 import { loadHarnesses, useHarnessStore } from '../../store/harness-store'
 import { AgentIcon } from '../agent-icon'
@@ -13,10 +14,11 @@ import {
   settleOnboardingAgent
 } from './onboarding-agents'
 
-export function OnboardingAgentsStep({ settings, patch, beforeCheck }: {
+export function OnboardingAgentsStep({ settings, patch, beforeCheck, onManageAccount }: {
   settings: KunHarnessSettingsV1
   patch: (patch: Partial<KunHarnessSettingsV1>) => void
   beforeCheck: () => Promise<boolean>
+  onManageAccount: (id: ManagedHarnessAccountId) => void
 }): ReactElement {
   const { t } = useTranslation('settings')
   const rows = useHarnessStore((state) => state.rows)
@@ -117,6 +119,7 @@ export function OnboardingAgentsStep({ settings, patch, beforeCheck }: {
               queued={slot.queue.includes(row.definition.id)}
               patch={patch}
               beforeCheck={beforeCheck}
+              onManageAccount={onManageAccount}
               onConnect={() => connect(row.definition.id)}
               onCancel={() => settle(row.definition.id)}
               onSettled={() => settle(row.definition.id)}

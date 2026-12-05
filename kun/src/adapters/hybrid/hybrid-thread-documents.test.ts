@@ -97,6 +97,13 @@ describe('HybridThreadDocumentRepository cache budget', () => {
       bytes: 0,
       maxBytes: 1_024
     })
+    const readSpy = vi.spyOn(sessionJsonl, 'readJsonlTail')
+    expect(await documents.readThread(threadId)).toMatchObject({
+      id: threadId,
+      turns: [{ items: [{ id: item.id, text: 'x'.repeat(4_096) }] }]
+    })
+    // Oversized records skip the hydrated cache without wiping incremental mirrors.
+    expect(readSpy).not.toHaveBeenCalled()
   })
 
   it('sizes a record exactly while it fits and stops early once it cannot', () => {

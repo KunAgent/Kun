@@ -323,11 +323,13 @@
 .rooms-composer-recipient { max-width: 150px; border-color: transparent; }
 .room-permission-picker.is-compact { margin: 0; padding: 0; width: auto; min-width: 0; }
 .rooms-private-badge {
+  flex: none;
   padding: 3px 7px;
   border-radius: 7px;
   background: var(--ds-surface-hover);
   color: var(--ds-text-muted);
   font-size: 11px;
+  white-space: nowrap;
 }
 .direct-workspace-control {
   display: inline-flex;
@@ -341,16 +343,37 @@
   color: var(--ds-text-muted);
   font-size: 12px;
 }
+.direct-workspace-control > svg { flex: none; }
 .direct-workspace-control > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rooms-workspace[data-room-surface='agent-chat'] .rooms-composer { padding: 14px 24px 22px; }
+.rooms-workspace[data-room-surface='agent-chat'] .rooms-composer { padding: 12px 24px 20px; }
 .rooms-workspace[data-room-surface='agent-chat'] .rooms-composer-surface {
-  border-radius: 16px;
-  box-shadow: 0 5px 20px color-mix(in srgb, var(--ds-text) 6%, transparent);
+  border-radius: 18px;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--ds-text) 6%, transparent);
+}
+.rooms-composer-live-hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px 6px;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.rooms-composer-live-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ds-accent);
 }
 @media (max-width: 1100px) {
   .direct-workspace-control { max-width: 135px; }
   .rooms-composer-recipient { max-width: 100px; }
   .rooms-composer-model { max-width: 220px; }
+}
+@media (max-width: 520px) {
+  .rooms-private-badge { display: none; }
+  .direct-workspace-control { max-width: 112px; }
 }
 
 /* Voice is an essential control at every composer width, including high DPI. */

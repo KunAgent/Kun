@@ -3,12 +3,14 @@ import { useTranslation } from 'react-i18next'
 import { KeyRound, Network, UserRound } from 'lucide-react'
 import type { AdeHarnessCredentialMode, AdeHarnessRow } from '@shared/ade-harnesses'
 import type { KunHarnessDefaultsEntryV1, KunHarnessEnabledProfileV1 } from '@shared/app-settings'
+import { managedAccountForRoute, namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 import { loadHarnessModels, loadHarnessProviderGroups, useHarnessStore } from '../../store/harness-store'
 import { useChatStore } from '../../store/chat-store'
 import { SettingRow } from '../settings-controls'
 import { AgentAliasSettings } from './AgentAliasSettings'
 import { AgentSettingsModelPicker } from './AgentSettingsModelPicker'
 import { AgentSettingsSelect } from './AgentSettingsSelect'
+import { AgentSubscriptionAccounts, useAgentSubscriptionAccounts } from './AgentSubscriptionAccounts'
 
 const MODE_ICON: Record<AdeHarnessCredentialMode, ReactElement> = {
   'native-login': <UserRound size={15} aria-hidden="true" />,
@@ -38,9 +40,11 @@ export function AgentConnectionFields({ row, value, profile, modelsEnabled, onCh
   const id = row.definition.id
   const groups = useHarnessStore((state) => state.providerGroups[id])
   const models = useHarnessStore((state) => state.models[id])
-  const providerAccounts = useChatStore((state) => state.composerModelGroups)
-  const nativeAccounts = providerAccounts.filter((group) => row.definition.transport === 'agent-sdk' && group.kind === 'agent-sdk')
   const native = profile.credentialMode === 'native-login'
+  const accountScope = managedAccountForRoute(id, profile.credentialMode)
+  const named = namedClaudeAccountId(id, profile.credentialMode, profile.providerId)
+  const accounts = useAgentSubscriptionAccounts(accountScope)
+  const account = accounts.snapshot?.accounts.find((entry) => entry.id === profile.providerId)
   const terminal = row.definition.transport === 'terminal'
   useEffect(() => {
     if (!native) void loadHarnessProviderGroups(id)
@@ -48,21 +52,25 @@ export function AgentConnectionFields({ row, value, profile, modelsEnabled, onCh
   }, [id, native])
   const selectedGroup = groups?.groups.find((entry) => entry.providerId === profile.providerId)
   const selectedAlias = groups?.aliasGroups?.find((entry) => entry.routeId === profile.gatewayBinding?.main.routeId)
-  const modelOptions = native ? models?.models ?? row.definition.staticModels : selectedAlias ? [selectedAlias.modelId] : selectedGroup?.models ?? []
+  const systemModels = native && !named
+  const modelOptions = named ? account?.models ?? [] : systemModels ? models?.models ?? row.definition.staticModels
+    : selectedAlias ? [selectedAlias.modelId] : selectedGroup?.models ?? account?.models ?? []
   const selectMode = (mode: AdeHarnessCredentialMode): void => {
     if (mode !== profile.credentialMode) onChange({ credentialMode: mode, providerId: undefined, gatewayBinding: undefined, model: undefined })
   }
 
   const modes = row.definition.credentialModes
-  const modeLabel = (mode: AdeHarnessCredentialMode): ReactElement => <>{MODE_ICON[mode]}{t(`adeCredential.${MODE_KEY[mode]}`)}</>
+  const modeText = (mode: AdeHarnessCredentialMode): string => t(id === 'cursor' && mode === 'provider'
+    ? 'agentCenter.accounts.cursorMode' : `adeCredential.${MODE_KEY[mode]}`)
+  const modeLabel = (mode: AdeHarnessCredentialMode): ReactElement => <>{MODE_ICON[mode]}{modeText(mode)}</>
 
   return <>
     <div className="px-3 py-3.5" data-agent-mode-block>
       {modes.length === 1 ? <div role="radiogroup" aria-label={t('agentEnablement.profile')} data-agent-profile-mode
         className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
-        <div role="radio" aria-checked="true" aria-label={t(`adeCredential.${MODE_KEY[modes[0]!]}`)} data-agent-profile-mode-option={modes[0]} className="min-w-0">
+        <div role="radio" aria-checked="true" aria-label={modeText(modes[0]!)} data-agent-profile-mode-option={modes[0]} className="min-w-0">
           <div className="flex items-center gap-1.5 text-[13px] font-medium text-ds-ink">{modeLabel(modes[0]!)}</div>
-          <p className="mt-0.5 text-[12px] leading-[1.45] text-ds-muted">{t(`agentCenter.modeDesc.${MODE_KEY[modes[0]!]}`)}</p>
+          <p className="mt-0.5 text-[12px] leading-[1.45] text-ds-muted">{t(id === 'cursor' ? 'agentCenter.accounts.cursorModeDesc' : `agentCenter.modeDesc.${MODE_KEY[modes[0]!]}`)}</p>
         </div>
         <span className="text-[12px] text-ds-faint">{t('agentCenter.onlyMode', { name: row.definition.displayName })}</span>
       </div> : <>
@@ -81,12 +89,9 @@ export function AgentConnectionFields({ row, value, profile, modelsEnabled, onCh
         <p className="mt-2 text-[12px] leading-[1.45] text-ds-muted" data-agent-mode-desc>{t(`agentCenter.modeDesc.${MODE_KEY[profile.credentialMode]}`)}</p>
       </>}
     </div>
-    {native && nativeAccounts.length > 0 ? <SettingRow title={t('agentEnablement.nativeAccount')} control={<AgentSettingsSelect
-      marker="data-agent-profile-provider" label={t('agentEnablement.nativeAccount')} value={profile.providerId ?? ''}
-      onChange={(next) => onChange({ providerId: next || undefined, model: undefined })}
-      options={[{ value: '', label: t('agentEnablement.systemAccount'), icon: <UserRound size={15} /> },
-        ...nativeAccounts.map((account) => ({ value: account.providerId, label: account.label, icon: <UserRound size={15} /> }))]} />} /> : null}
-    {!native ? <SettingRow title={t('agentEnablement.provider')} control={<div className="flex w-full flex-col items-end gap-1.5"><AgentSettingsSelect
+    {accountScope ? <AgentSubscriptionAccounts id={accountScope} displayName={row.definition.displayName}
+      accountId={native ? named : profile.providerId} store={accounts} onSelect={(providerId) => onChange({ providerId, model: undefined })} /> : null}
+    {!native && !accountScope ? <SettingRow title={t('agentEnablement.provider')} control={<div className="flex w-full flex-col items-end gap-1.5"><AgentSettingsSelect
       marker="data-agent-profile-provider" label={t('agentEnablement.provider')}
       value={profile.gatewayBinding ? `@alias:${profile.gatewayBinding.main.routeId}` : profile.providerId ?? ''}
       onChange={(next) => {
@@ -105,10 +110,11 @@ export function AgentConnectionFields({ row, value, profile, modelsEnabled, onCh
       : <SettingRow title={t('agentEnablement.model')} description={t('agentEnablement.modelHint')}
         control={<AgentSettingsModelPicker key={`${id}:${profile.credentialMode}:${profile.providerId ?? ''}`}
           harnessId={id} native={native} value={value.model ?? ''} modelIds={modelOptions}
-          modelInfo={native ? models?.modelInfo : selectedGroup?.modelInfo}
-          loading={native ? models?.loading : groups?.loading} error={native ? models?.error : groups?.error}
+          modelInfo={named ? undefined : systemModels ? models?.modelInfo : selectedGroup?.modelInfo}
+          loading={named ? !accounts.snapshot && !accounts.error : systemModels ? models?.loading : groups?.loading}
+          error={named ? accounts.error : systemModels ? models?.error : groups?.error}
           onChange={(model) => onChange({ model: model || undefined })}
-          onLoad={native ? modelsEnabled ? (force) => { void loadHarnessModels(id, force) } : undefined
+          onLoad={native ? systemModels && modelsEnabled ? (force) => { void loadHarnessModels(id, force) } : undefined
             : (force) => { void loadHarnessProviderGroups(id, force) }} />} />}
   </>
 }

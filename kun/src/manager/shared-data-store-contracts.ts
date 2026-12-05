@@ -190,6 +190,7 @@ export const ManagerDataRequestEnvelopeSchema = z.object({
 export type ManagerArtifactStoreOperation =
   | 'put'
   | 'releaseOwner'
+  | 'releaseOwners'
   | 'delete'
   | 'list'
   | 'get'

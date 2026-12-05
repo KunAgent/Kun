@@ -1,3 +1,4 @@
+import './support/disk-space-test-support.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'

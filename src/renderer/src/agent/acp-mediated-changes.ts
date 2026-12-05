@@ -1,3 +1,4 @@
+import { acpDiffDigestFromDiffs } from '@shared/tool-presentation'
 import type { ChatBlock } from './types'
 
 /** Hide a host write echo only when a native tool reports the exact same diff. */
@@ -15,8 +16,13 @@ export function dedupeAcpMediatedChanges(blocks: ChatBlock[]): ChatBlock[] {
 }
 
 function diffKey(block: Extract<ChatBlock, { kind: 'tool' }>): string | undefined {
-  const diffs = block.meta?.acpDiffs
-  if (!Array.isArray(diffs) || !diffs.length || block.meta?.acpTruncated) return undefined
-  if (!diffs.every((diff) => diff && typeof diff.path === 'string' && typeof diff.newText === 'string')) return undefined
-  return JSON.stringify([block.turnId, diffs.map((diff) => [diff.path, diff.oldText ?? null, diff.newText])])
+  const explicit = typeof block.meta?.acpDiffDigest === 'string' && block.meta.acpDiffDigest.length > 0
+    ? block.meta.acpDiffDigest
+    : undefined
+  const digest = explicit ?? (
+    Array.isArray(block.meta?.acpDiffs)
+      ? acpDiffDigestFromDiffs(block.meta.acpDiffs, block.meta?.acpTruncated === true)
+      : undefined
+  )
+  return digest ? `${block.turnId ?? ''}\u0000${digest}` : undefined
 }

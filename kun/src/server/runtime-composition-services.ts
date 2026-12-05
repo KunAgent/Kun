@@ -196,6 +196,7 @@ export async function createRuntimeServices(
     readinessProofStorePath: join(core.activeOptions.dataDir, 'harness-readiness.json'),
     modelCatalogStorePath: join(core.activeOptions.dataDir, 'harness-model-catalogs.json'),
     resolveProviderCredential: model.resolveLegacyRequestCredentials,
+    resolveHarnessCredential: model.resolveHarnessCredential,
     resolveGatewayAliases: async (binding) => freezeHarnessGatewayAliases(await model.modelConnections.snapshot(), binding),
     resolveSecretEnv: harnessSecretRefResolver(model.extensionCredentials)
   })
@@ -264,6 +265,7 @@ export async function createRuntimeServices(
   })
   executionLeases?.setLeaseLostHandler((lease) => {
     turnService.abortTurnExecution(lease.turnId, ownerLeaseExpiredTurnAbortReason(lease))
+    void events.syncExternalEvents(lease.threadId).catch(() => undefined)
   })
   const forwardThreadControl = options.serviceManager
     ? (request: Request, threadId: string) => forwardRequestToExecutionOwner({
@@ -518,7 +520,7 @@ export async function createRuntimeServices(
     threadStore,
     sessionStore,
     ...adeStores,
-    activity: core.activityStore,
+    activity: core.activityStore, topicBriefs: core.topicBriefService,
     nowIso,
     idGenerator: () => ids.next('q')
   })

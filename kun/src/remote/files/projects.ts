@@ -1,4 +1,5 @@
 import { StringDecoder } from 'node:string_decoder'
+import { htmlFileMediaType } from '@kun/remote-protocol'
 import { randomUUID } from 'node:crypto'
 import { opendir, realpath, stat } from 'node:fs/promises'
 import type { Dir } from 'node:fs'
@@ -13,7 +14,7 @@ import { permittedProjectFile } from './project-file-permissions.js'
 const TTL = 10 * 60 * 1000
 const MIME: Record<string, string> = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.json': 'application/json', '.md': 'text/markdown',
-  '.txt': 'text/plain', '.html': 'text/html', '.csv': 'text/csv' }
+  '.txt': 'text/plain', '.html': 'text/html', '.htm': 'text/html', '.csv': 'text/csv' }
 type Entry = { fileRef: string; fileId: string; name: string; kind: 'file' | 'directory'; revision: string;
   available: boolean; size?: number; mimeType?: string; displayPath?: string; parentRef?: string; modifiedAt?: number; snippet?: string }
 type Handle = { scope: string; projectId: string; root: string; rootVersion: string; path: string; entry: Entry; expires: number }
@@ -78,7 +79,7 @@ export class RemoteProjectFiles {
       fileId: projectFileIdentity(this.runtime.rooms!.deps.dataDir, scan.projectId, scan.rootVersion, await realpath(path)),
       kind: info.isDirectory() ? 'directory' : 'file', revision: fileRevision(info), parentRef,
       displayPath: relative(scan.root, path), modifiedAt: Math.trunc(info.mtimeMs), available: info.isDirectory() || info.size > 0 && info.size <= FILE_MAX_BYTES,
-      ...(info.isFile() ? { size: info.size, mimeType: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream' } : {}) }
+      ...(info.isFile() ? { size: info.size, mimeType: htmlFileMediaType(path) ?? MIME[extname(path).toLowerCase()] ?? 'application/octet-stream' } : {}) }
     this.prune()
     const handle = { ...scan, path, entry, expires: Date.now() + TTL }
     this.handles.set(entry.fileRef, handle)

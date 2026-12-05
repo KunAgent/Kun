@@ -1,0 +1,127 @@
+.container {
+  container-type: inline-size;
+  margin-block: 8px;
+  min-inline-size: 0;
+}
+
+.card {
+  --canvas-card-action-bg: color-mix(in srgb, var(--ds-accent) 14%, transparent);
+  --canvas-card-action-ink: color-mix(in srgb, var(--ds-accent) 50%, var(--ds-text));
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  inline-size: 100%;
+  min-block-size: 80px;
+  padding: 12px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: 12px;
+  background: var(--ds-surface-card);
+  box-shadow: var(--ds-shadow-card-soft);
+  color: var(--ds-text);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--ds-duration-functional) ease;
+}
+
+.card:hover {
+  border-color: color-mix(in srgb, var(--ds-accent) 54%, var(--ds-border-strong));
+}
+
+.card:focus-visible {
+  outline: 2px solid var(--canvas-card-action-ink);
+  outline-offset: 3px;
+}
+
+.mark {
+  display: grid;
+  place-items: center;
+  block-size: 52px;
+  overflow: hidden;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background: radial-gradient(circle, var(--ds-border-strong) 0.75px, transparent 1px) 0 0 / 8px 8px var(--ds-bg-canvas);
+}
+
+.mark svg {
+  inline-size: 100%;
+  max-inline-size: 64px;
+  block-size: auto;
+}
+
+.meta {
+  min-inline-size: 0;
+}
+
+.kind {
+  display: block;
+  margin-block-end: 2px;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.title {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-block-size: 36px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  background: var(--canvas-card-action-bg);
+  color: var(--canvas-card-action-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  transition: background-color var(--ds-duration-functional) ease;
+}
+
+.action svg {
+  flex: none;
+}
+
+.card:hover .action {
+  background-color: color-mix(in srgb, var(--ds-accent) 20%, transparent);
+}
+
+@container (max-width: 488px) {
+  .card {
+    grid-template-columns: 52px minmax(0, 1fr);
+    row-gap: 8px;
+    padding: 12px;
+  }
+
+  .mark {
+    block-size: 48px;
+  }
+
+  .action {
+    grid-column: 2;
+    justify-self: start;
+    min-block-size: 32px;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .action {
+    transition: none;
+  }
+}

@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { useEffect, useRef, useState, type MouseEvent, type ReactElement } from 'react'
 import {
   ChevronDown,
@@ -98,7 +99,7 @@ export function TerminalDockHeader(props: TerminalDockHeaderProps): ReactElement
           </button>
         </div>
       ) : (
-        <div className="kun-terminal-tabs" role="tablist" aria-label={t('termDockSessions')}>
+        <div className="kun-terminal-tabs" role="tablist" onKeyDown={selectTabByKey} aria-label={t('termDockSessions')}>
           {workspace.tabs.map((tab) => (
             <TabButton key={tab.id} tab={tab} active={tab.id === workspace.activeTabId} {...props} />
           ))}
@@ -197,6 +198,7 @@ function TabButton({
           type="button"
           role="tab"
           aria-selected={active}
+          tabIndex={active ? 0 : -1}
           className="kun-terminal-tab-button"
           title={title}
           onClick={() => onSelectTab(tab.id)}

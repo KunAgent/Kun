@@ -281,6 +281,7 @@ export function QuotaProblemList({
   locale,
   retrying,
   onRetry,
+  onOpenDashboard,
   onFix,
   fixLabel
 }: {
@@ -288,6 +289,7 @@ export function QuotaProblemList({
   locale?: string
   retrying: boolean
   onRetry: () => void
+  onOpenDashboard?: (url: string) => void
   onFix?: () => void
   fixLabel?: string
 }): ReactElement {
@@ -296,8 +298,10 @@ export function QuotaProblemList({
     <div className="kq-problems">
       {entries.map((entry) => {
         const credentials = entry.status === 'missing_credentials'
-        const message = entry.message ||
-          (credentials ? t('providerQuotaMissingCredentialsHint')
+        const guideUrl = entry.status === 'unsupported' ? entry.dashboardUrl : undefined
+        const message = guideUrl && entry.presetId === 'gemini-subscription' && !entry.source
+          ? t('usagePanelAntigravityQuotaHint')
+          : entry.message || (credentials ? t('providerQuotaMissingCredentialsHint')
             : entry.status === 'available' ? t('providerQuotaNoMetrics') : t('providerQuotaLoadFailed'))
         return (
           <div key={entry.providerId} className="kq-problem" data-quota-provider={entry.providerId} data-status={entry.status}>
@@ -307,18 +311,24 @@ export function QuotaProblemList({
             <span className="kq-problem-copy">
               <span className="kq-problem-title">
                 <strong title={entry.providerName}>{entry.providerName}</strong>
-                <span className="kq-problem-status">
+                {guideUrl ? null : <span className="kq-problem-status">
                   {credentials ? <KeyRound aria-hidden="true" /> : <AlertCircle aria-hidden="true" />}
                   {t(credentials ? 'providerQuotaMissingCredentials'
                     : entry.status === 'available' ? 'usagePanelNoData' : 'providerQuotaError')}
-                </span>
+                </span>}
               </span>
               <small title={message}>{message}</small>
               {entry.localCost ? <LocalCostLine summary={entry.localCost} locale={locale} /> : null}
             </span>
+            {guideUrl && onOpenDashboard ? (
+              <button type="button" className="kq-chip-button" onClick={() => onOpenDashboard(guideUrl)}>
+                {t('usagePanelOpenQuotaGuide')}
+              </button>
+            ) : null}
             {credentials && onFix ? (
               <button type="button" className="kq-chip-button" onClick={onFix}>{fixLabel}</button>
-            ) : !credentials ? (
+            ) : null}
+            {!guideUrl && !credentials ? (
               <button
                 type="button"
                 className="kq-chip-button"

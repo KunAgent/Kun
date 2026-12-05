@@ -6,6 +6,7 @@ import {
   cacheThreadSnapshot,
   captureThreadSnapshotCacheToken,
   getThreadSnapshot,
+  peekThreadSnapshot,
   threadSnapshotCacheTokenIsCurrent,
   threadSnapshotFingerprint,
   type ThreadSnapshotCacheToken
@@ -141,7 +142,9 @@ function startBackgroundPrewarm(job: PrewarmJob): void {
         entry.managerGeneration !== managerGeneration ||
         inFlight.get(job.thread.id) !== entry
       ) return
-      const snapshot = buildPrefetchedThreadSnapshot(job.thread, detail)
+      const snapshot = buildPrefetchedThreadSnapshot(job.thread, detail, {
+        previous: peekThreadSnapshot(job.thread.id)
+      })
       const cached = snapshot ? cacheThreadSnapshot(snapshot, token) : false
       if (cached) {
         // Handles awaiting this exact request may still adopt its own commit;

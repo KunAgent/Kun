@@ -203,7 +203,7 @@
 }
 
 [data-theme='dark'] .kun-mode-thumb,
-[data-theme='dark'] .kun-mode-tab[data-thumb-pending='true'] {
+[data-theme='dark'] .kun-mode-thumb:not([data-ready]) ~ .kun-mode-tab[data-selected='true'] {
   background: var(--kun-sunken);
   box-shadow: 0 0 0 1px var(--kun-hair-2);
 }

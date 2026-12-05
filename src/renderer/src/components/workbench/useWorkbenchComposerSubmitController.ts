@@ -1,11 +1,13 @@
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
+import { readComposerDraft } from '../../store/composer-draft-store'
 import { parseClawCommand } from '@shared/claw-commands'
 import { resolveCodeAgentPersona } from '../chat/code-agent-presets'
 import { parseGuiPlanCommand } from '../../plan/plan-command'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import { buildComposerFileContextPrompt } from '../../lib/composer-file-references'
+import { effectiveHarnessId } from '../../lib/ade-composer-harness'
 import { resolveCodeCanvasComposerRoute, codeCanvasAdvertisesShapeOps, codeCanvasAdvertisesExcalidraw } from '../../design/canvas/code-canvas'
 import { useCanvasSelectionStore } from '../../design/canvas/canvas-selection-store'
 import { activePptReviewComposerContexts } from './workbench-ppt-review-context'
@@ -134,7 +136,7 @@ export function useWorkbenchComposerSubmitController({
   ])
   const handleSend = useCallback((): void => {
     void (async (): Promise<void> => {
-      const v = input.trim()
+      const v = (input ?? readComposerDraft()).trim()
       const attachmentScope = getAttachmentScope()
       const attachments = route === 'chat' || route === 'ade' || route === 'write' ? composerAttachments : []
       const documentAttachments = attachments.filter((attachment) => attachment.kind === 'document')
@@ -330,9 +332,20 @@ export function useWorkbenchComposerSubmitController({
       let outboundText = prepared.text
       let outboundDisplay = prepared.displayText
       let outboundGuiDesignCanvas = false, outboundGuiExcalidrawCanvas = false
+      const chatState = useChatStore.getState()
+      const activeThread = threads.find((thread) => thread.id === activeThreadId)
+      const composerProviderKind = composerModelGroups.find(
+        (group) => group.providerId === composerProviderId
+      )?.kind
+      const activeHarnessId = effectiveHarnessId(
+        chatState.composerHarnessId ?? '',
+        activeThread?.harnessId,
+        composerProviderKind
+      )
       const codeCanvasRoute = resolveCodeCanvasComposerRoute({
         route,
         composerMode,
+        harnessId: activeHarnessId,
         userText: v,
         preparedText: prepared.text,
         preparedDisplayText: prepared.displayText,
@@ -346,14 +359,13 @@ export function useWorkbenchComposerSubmitController({
           canvasBrief: codeCanvasRoute.canvasBrief
         })
         outboundDisplay = codeCanvasRoute.displayText
-        const codeWorkspace = threads.find((thread) => thread.id === activeThreadId)?.workspace || workspaceRoot
+        const codeWorkspace = activeThread?.workspace || workspaceRoot
         outboundGuiDesignCanvas = await codeCanvasAdvertisesShapeOps(codeWorkspace, activeThreadId)
         outboundGuiExcalidrawCanvas = await codeCanvasAdvertisesExcalidraw(codeWorkspace, activeThreadId)
       }
       const pptReviewContexts = route === 'chat'
         ? await activePptReviewComposerContexts(workspaceRoot, activeThreadId)
         : []
-      const chatState = useChatStore.getState()
       const persona = chatState.composerPersonaEnabled
         ? resolveCodeAgentPersona(
             chatState.codeAgentPresets,

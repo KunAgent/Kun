@@ -17,8 +17,6 @@ type WorkbenchDerivedStateOptions = Pick<
   | 'activeThreadId'
   | 'blocks'
   | 'clawChannels'
-  | 'liveAssistant'
-  | 'liveReasoning'
   | 'sideConversations'
   | 'threads'
   | 'workspaceRoot'
@@ -29,27 +27,24 @@ export function useWorkbenchDerivedState({
   activeThreadId,
   blocks,
   clawChannels,
-  liveAssistant,
-  liveReasoning,
   sideConversations,
   threads,
   workspaceRoot
 }: WorkbenchDerivedStateOptions) {
   const timelineBlocks = blocks
-  const timelineLiveReasoning = liveReasoning
-  const timelineLiveAssistant = liveAssistant
-  const devPreviewBlocks = useMemo<ChatBlock[]>(() => {
-    const liveText = timelineLiveAssistant.trim()
-    if (!liveText) return timelineBlocks
-    return [
-      ...timelineBlocks,
-      {
-        kind: 'assistant',
-        id: '__live-assistant-dev-preview',
-        text: timelineLiveAssistant
+  const latestTurnBaseBlocks = useMemo<ChatBlock[]>(() => {
+    for (let index = timelineBlocks.length - 1; index >= 0; index -= 1) {
+      if (timelineBlocks[index]?.kind === 'user') {
+        return timelineBlocks.slice(index)
       }
-    ]
-  }, [timelineBlocks, timelineLiveAssistant])
+    }
+    return []
+  }, [timelineBlocks])
+  // Committed blocks only: this state feeds the shell (panel URL, auto-open
+  // signal), so it must not subscribe to the per-token streaming text. The
+  // mid-stream dev-preview card is detected by the chat timeline, which owns
+  // the narrow live-text subscription.
+  const devPreviewBlocks = latestTurnBaseBlocks
   const detectedDevPreviewUrls = useMemo(
     () => extractLatestTurnDevPreviewUrls(devPreviewBlocks),
     [devPreviewBlocks]
@@ -112,8 +107,6 @@ export function useWorkbenchDerivedState({
     devPreviewBlocks,
     latestAutoOpenDevPreviewSignal,
     latestDevPreviewUrl,
-    timelineBlocks,
-    timelineLiveAssistant,
-    timelineLiveReasoning
+    timelineBlocks
   }
 }

@@ -608,4 +608,26 @@ describe('ToolExecutionService', () => {
     expect(registry.list()).toEqual([])
     expect(setup.turns.updateItem).not.toHaveBeenCalled()
   })
+
+  it('rethrows turn-level abort even when an abort-ignoring tool exceeds abortGraceMs', async () => {
+    let started!: () => void
+    const toolStarted = new Promise<void>((resolve) => { started = resolve })
+    const setup = makeService({
+      abortGraceMs: 1,
+      execute: async () => {
+        started()
+        return await new Promise<never>(() => undefined)
+      }
+    })
+    const turnAbort = new AbortController()
+    const execution = setup.service.executeSafely({
+      threadId: 'thread_1',
+      turnId: 'turn_1',
+      call,
+      context: { ...context, abortSignal: turnAbort.signal }
+    })
+    await toolStarted
+    turnAbort.abort(new Error('owner_lease_expired'))
+    await expect(execution).rejects.toThrow()
+  })
 })

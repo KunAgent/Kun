@@ -1,5 +1,5 @@
-import { useRef, useState, type DragEvent } from 'react'
-import { ChevronRight, Plus } from 'lucide-react'
+import { useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { ChevronRight, CornerDownLeft, Paperclip, Plus } from 'lucide-react'
 import type { DailyNotesCopy } from './copy'
 import { QUADRANT_NUMERALS, type NoteTask } from './tasks'
 
@@ -33,6 +33,12 @@ export function TaskTitleRow({ task, copy, disabled, toggleDisabled, showQuadran
         draggable={drag && !disabled} onDragStart={drag?.onStart} onDragEnd={drag?.onEnd}
         aria-label={`${title}: ${copy.taskDetails}`} onClick={event => onOpen(task, event.currentTarget)}>
         <span className={'note-task-title' + (task.done ? ' is-completed' : '')}>{title}</span>
+        {task.attachmentIds && task.attachmentIds.length > 0 && (
+          <span className="note-task-att-badge" aria-hidden>
+            <Paperclip size={12} />
+            {task.attachmentIds.length > 1 ? task.attachmentIds.length : null}
+          </span>
+        )}
         {showQuadrant && task.quadrant && (
           <span className={`note-quadrant note-q${task.quadrant}`} title={copy[`q${task.quadrant}`]}>
             {QUADRANT_NUMERALS[task.quadrant]}
@@ -49,12 +55,14 @@ type AddProps = {
   disabled: boolean
   onAdd: (title: string) => void
   group?: string
+  renderCompact?: (trigger: ReactNode, composer: ReactNode) => ReactNode
 }
 
-export function TaskAdder({ copy, disabled, onAdd, group }: AddProps) {
+export function TaskAdder({ copy, disabled, onAdd, group, renderCompact }: AddProps) {
   const [adding, setAdding] = useState(false)
   const inputValue = useRef('')
   const buttonRef = useRef<HTMLButtonElement>(null)
+  const hintId = useId()
 
   const finish = (commit: boolean): void => {
     const title = inputValue.current.trim()
@@ -63,9 +71,10 @@ export function TaskAdder({ copy, disabled, onAdd, group }: AddProps) {
     setAdding(false)
   }
 
-  return adding ? (
+  const input = adding && (
     <input type="text" className="note-inline-input" autoFocus disabled={disabled}
       aria-label={group ? `${group}: ${copy.addTask}` : copy.addTask} placeholder={copy.newTaskPlaceholder}
+      aria-describedby={renderCompact ? hintId : undefined}
       onChange={event => { inputValue.current = event.target.value }}
       onBlur={() => finish(true)}
       onKeyDown={event => {
@@ -80,10 +89,24 @@ export function TaskAdder({ copy, disabled, onAdd, group }: AddProps) {
           requestAnimationFrame(() => buttonRef.current?.focus())
         }
       }} />
-  ) : (
+  )
+  const trigger = !adding && (
     <button type="button" className="note-task-add" ref={buttonRef} disabled={disabled}
       aria-label={group ? `${group}: ${copy.addInQuadrant}` : undefined} onClick={() => setAdding(true)}>
       <Plus size={16} aria-hidden />{group ? copy.addInQuadrant : copy.addTask}
     </button>
   )
+  if (!renderCompact) return input || trigger
+  return renderCompact(trigger, input && (
+    <div className="note-compact-composer">
+      <label className="note-compact-field">
+        <Plus size={16} aria-hidden />
+        {input}
+        <kbd aria-hidden><CornerDownLeft size={14} /></kbd>
+      </label>
+      <p className="note-compact-key-hint" id={hintId}>
+        <span>{copy.compactEnterHint}</span><span aria-hidden>·</span><span><kbd>Esc</kbd> {copy.cancel}</span>
+      </p>
+    </div>
+  ))
 }

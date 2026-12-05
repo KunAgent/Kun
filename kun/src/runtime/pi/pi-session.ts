@@ -19,6 +19,7 @@
 import type {
   HarnessSession,
   HarnessSessionStartInput,
+  HarnessTurnImage,
   HarnessTurnInput,
   HarnessTurnResult,
   HarnessTurnSink
@@ -181,12 +182,15 @@ export class PiSession implements HarnessSession {
    * Pi queues a steer sent to an idle agent for its next prompt, so it is only
    * sent while a run is in flight.
    */
-  async steer(text: string): Promise<void> {
+  async steer(
+    text: string,
+    images?: readonly HarnessTurnImage[]
+  ): Promise<void> {
     const run = this.run
     if (!run) throw new HarnessTransportError('harness_not_ready', 'no active pi run to steer')
     await run.ready
     if (run.ended) throw new HarnessTransportError('harness_not_ready', 'pi run ended before the steer was sent')
-    await this.client.steer(escapePiSlashCommand(text))
+    await this.client.steer(escapePiSlashCommand(text), images)
   }
 
   detach(): void {

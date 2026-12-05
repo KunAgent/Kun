@@ -11,6 +11,7 @@ import {
   Blocks,
   Bot,
   ClipboardList,
+  Columns3,
   FileEdit,
   Files,
   Gauge,
@@ -46,6 +47,7 @@ import { boundedPlainText } from '../../extensions/safe-text'
 import { useWorkerViewStore } from '../workers/worker-view-store'
 import { WorkerSessionTabDot } from '../workers/WorkerSessionTabDot'
 import type { CodeRightTabsState } from './code-right-tabs-state'
+import { useRightTabHighlight } from './use-right-tab-highlight'
 import { FileTypeIcon } from '../FileTypeIcon'
 import { CollaborationIcon } from '../workers/CollaborationIcon'
 import type {
@@ -105,6 +107,7 @@ export function CodeRightPanelTabs({
   const idPrefix = safeDomId(domIdPrefix)
   const tabRefs = useRef(new Map<string, HTMLButtonElement>())
   const tabListRef = useRef<HTMLDivElement>(null)
+  const { ref: highlightRef, reveal: revealTab } = useRightTabHighlight()
   const workerLabels = useWorkerViewStore((s) => s.labels)
   const tabOrder = `${state.tabs.join('\n')}\n${fileTabs?.tabs.map((tab) => tab.key).join('\n') ?? ''}`
   const activeTitle = state.activeId ? titles[state.activeId] : undefined
@@ -115,12 +118,17 @@ export function CodeRightPanelTabs({
     const list = tabListRef.current
     if (!list || !state.expanded || !activeRevealKey) return
     let live = true
-    const reveal = () => { if (live) tabRefs.current.get(activeRevealKey)?.parentElement?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }
+    let width = list.clientWidth
+    const reveal = () => {
+      const target = tabRefs.current.get(activeRevealKey)?.parentElement
+      if (live && target) revealTab(target, width === list.clientWidth)
+      width = list.clientWidth
+    }
     reveal()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reveal)
     observer?.observe(list)
     return () => { live = false; observer?.disconnect() }
-  }, [activeRevealKey, state.expanded, tabOrder, activeTitle])
+  }, [activeRevealKey, state.expanded, tabOrder, activeTitle, revealTab])
 
   const builtinTabs = useMemo<BuiltinTab[]>(() => [
     { id: BUILTIN_RIGHT_PANEL_IDS.browser, label: t('rightPanelBrowserTool'), icon: Globe2 },
@@ -155,6 +163,11 @@ export function CodeRightPanelTabs({
       id: BUILTIN_RIGHT_PANEL_IDS.workers,
       label: t('rightPanelWorkers', { defaultValue: 'Workers' }),
       icon: CollaborationIcon
+    },
+    {
+      id: BUILTIN_RIGHT_PANEL_IDS.board,
+      label: t('rightPanelBoard', { defaultValue: 'Board' }),
+      icon: Columns3
     },
     { id: BUILTIN_RIGHT_PANEL_IDS.conversationInfo, label: t('conversationInfoTab'), icon: IdCard },
     { id: BUILTIN_RIGHT_PANEL_IDS.wardrobe, label: t('rightPanelWardrobe'), icon: Shirt },
@@ -345,6 +358,7 @@ export function CodeRightPanelTabs({
             </Fragment>
           )
         })}
+        {state.expanded && activeItemKey ? <span ref={highlightRef} className="ds-right-tab-highlight" aria-hidden="true" /> : null}
       </div>
 
       <button

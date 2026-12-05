@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useDialogFocus } from '../use-dialog-focus'
+import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Keyboard, Search, X } from 'lucide-react'
 import {
@@ -51,25 +52,10 @@ export function KeyboardShortcutsModal({
     [settings, platform]
   )
   const [query, setQuery] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
-
+  const focus = useDialogFocus(onClose, open)
   useEffect(() => {
-    if (!open) return
-    setQuery('')
-    const frame = window.requestAnimationFrame(() => inputRef.current?.focus())
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      window.cancelAnimationFrame(frame)
-      window.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [open, onClose])
+    if (!open) setQuery('')
+  }, [open])
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -98,15 +84,16 @@ export function KeyboardShortcutsModal({
       role="presentation"
     >
       <div
+        {...focus}
         role="dialog"
         aria-modal="true"
         aria-label={tSettings('shortcutModalTitle')}
-        className="flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
+        className="flex max-h-[min(100%,70vh)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
       >
         <div className="flex items-center gap-2 border-b border-ds-border-muted px-4 py-3">
           <Keyboard className="h-4 w-4 shrink-0 text-ds-faint" strokeWidth={1.75} aria-hidden="true" />
           <input
-            ref={inputRef}
+            type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={tSettings('shortcutModalSearchPlaceholder')}
@@ -125,7 +112,7 @@ export function KeyboardShortcutsModal({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {filtered.length === 0 ? (
-            <p className="px-3 py-8 text-center text-[13px] text-ds-faint">
+            <p role="status" className="px-3 py-8 text-center text-[13px] text-ds-muted">
               {tSettings('shortcutModalEmpty')}
             </p>
           ) : (

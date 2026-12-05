@@ -2,6 +2,7 @@ import { initializeGraphPlanning } from './turn-service-graph-initialization.js'
 import { replayNativeFollowUpRequest } from './native-followup-admission.js'
 import { validateAttachmentAliases, type AttachmentAliases } from '../contracts/attachment-aliases.js'
 import { restartSourceIsCurrent, insertRecoveryTurn } from '../domain/queue-execution-state.js'
+import { runWithoutTurnMutationFence } from '../manager/turn-mutation-context.js'
 import { resolveTurnReviewRequests } from './review-composer-context.js'
 import { recoverWorkSessionTitle } from './work-session-title.js'
 import { createHash } from 'node:crypto'
@@ -104,6 +105,7 @@ async startTurn(this: TurnService, input: {
     /** Runs only for a newly admitted turn, never for an idempotent replay. */
     onAdmitted?: (response: StartTurnResponse) => void | Promise<void>
   } = {}): Promise<StartTurnResponse> {
+    return runWithoutTurnMutationFence(async () => {
     const attachmentAliases = validateAttachmentAliases(options.attachmentAliases, input.request.attachmentIds ?? [])
     const runtimeContext = options.runtimeContext
       ? InternalTurnRuntimeContext.parse(options.runtimeContext)
@@ -223,6 +225,7 @@ async startTurn(this: TurnService, input: {
             const lease = await this['deps'].executionLeases.acquire(input.threadId, turnId)
             this['leasedTurns'].set(turnId, lease)
           }
+          return await this.withTurnMutationFence(input.threadId, turnId, async () => {
           const composerContexts = ComposerContextAttachmentSchema.array().parse(
             input.request.composerContexts ?? []
           )
@@ -384,7 +387,7 @@ async startTurn(this: TurnService, input: {
             }))
           }
           await this['deps'].sessionStore.appendItem(input.threadId, userItem)
-          this['inflightTurns'].set(turnId, controller)
+          this.registerInflightTurn(turnId, controller)
           this['deps'].inflight.begin({ id: turnId, kind: 'model', threadId: input.threadId, turnId })
           return {
             kind: 'admitted' as const,
@@ -394,6 +397,7 @@ async startTurn(this: TurnService, input: {
             designAdmission,
             pendingThreadSurface
           }
+          })
         } catch (error) {
           // A failed start has no loop to perform lifecycle cleanup. Release
           // its slot immediately; the outer catch best-effort marks any
@@ -410,6 +414,7 @@ async startTurn(this: TurnService, input: {
       if (started.kind === 'queued') {
         return this.enqueueTurn(input, { attachmentAliases })
       }
+      return await this.withTurnMutationFence(input.threadId, started.turnId, async () => {
       const committedThread = await this['markTurnAdmissionCompleted'](
         input.threadId,
         started.turnId,
@@ -509,6 +514,7 @@ async startTurn(this: TurnService, input: {
         }).catch(() => undefined)
       }
       return response
+      })
     } catch (error) {
       if (attemptedTurnId && !admissionAccepted) {
         const rolledBack = await this['rollbackPendingAdmission'](
@@ -530,6 +536,7 @@ async startTurn(this: TurnService, input: {
     } finally {
       finishAdmission()
     }
+    })
   },
 
 async findIdempotentStart(this: TurnService, input: {
@@ -667,8 +674,14 @@ async rewindThread(this: TurnService, input: {
         throw new TurnConflictError(`history changed while rewinding: ${input.threadId}`)
       }
       const now = this['deps'].nowIso()
+      const nextQueueControl = thread.queueControl && keptTurnIds.has(thread.queueControl.sourceTurnId)
+        ? thread.queueControl : undefined
+      const nextResumeSourceId = thread.queueResumeSourceTurnId && keptTurnIds.has(thread.queueResumeSourceTurnId)
+        ? thread.queueResumeSourceTurnId : undefined
       await this['deps'].threadStore.upsert({
         ...touchThread(thread, now),
+        queueControl: nextQueueControl,
+        queueResumeSourceTurnId: nextResumeSourceId,
         // Rewind must not implicitly unarchive a completed conversation.
         status: thread.status === 'archived' ? 'archived' : 'idle',
         turns: keptTurns,

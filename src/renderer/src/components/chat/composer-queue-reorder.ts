@@ -148,6 +148,7 @@ export function useQueuedMessageReorder({
       if (!enabled || !onReorder || !first || first.id === id) return
       onReorder(id, first.id, 'before')
       setAnnouncement(t('queuedMessageMovedToPosition', { position: 1 }))
+      focusHandle(id)
     }
   }
 }

@@ -2,7 +2,8 @@ import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import type { KunHarnessSettingsV1 } from '@shared/app-settings'
 import { harnessProfileEnabled, selectedHarnessProfile } from '@shared/harness-enablement'
 import { harnessRowUnavailableCode } from '../../store/harness-store'
-import { usesProviderOnlySdk } from '../../lib/harness-connection-presentation'
+import { harnessCredentialLabelKey, usesCursorSdk } from '../../lib/harness-connection-presentation'
+import { namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 import { setupInstallCommand, setupLoginCommand } from './agent-center-actions'
 import { AGENT_UPDATE_RUNNING, type AgentUpdateItem } from '../../store/harness-update-item'
 
@@ -32,7 +33,7 @@ export type AgentNextAction =
   | { kind: 'cancelCheck' }
   | { kind: 'recheck' }
   | { kind: 'login'; command: string; note?: string }
-  | { kind: 'configureProvider' }
+  | { kind: 'configureAccount' }
 
 export type AgentInstallObservation = {
   status: 'running' | 'verifying' | 'failed' | 'cancelled' | 'completed'
@@ -53,6 +54,7 @@ export type AgentPresentationContext = {
   changed?: boolean
   install?: AgentInstallObservation
   credentialMode?: 'native-login' | 'provider' | 'kun-gateway'
+  providerId?: string
   defaultModel?: string
   modelCount?: number
   /** The background update for this Agent, running or just finished. */
@@ -86,12 +88,6 @@ export type AgentPresentation = {
   activity?: AgentActivity
   updateVersion?: string
 }
-
-const MODE_KEY = {
-  'native-login': 'adeCredential.nativeLogin',
-  provider: 'adeCredential.provider',
-  'kun-gateway': 'adeCredential.kunGateway'
-} as const
 
 const TONE: Record<AgentStateId, AgentTone> = {
   detecting: 'running', installing: 'running', checking: 'running',
@@ -138,7 +134,7 @@ function lines(state: AgentStateId, extra: {
 export function agentPresentation(row: AdeHarnessRow, ctx: AgentPresentationContext): AgentPresentation {
   const { definition, status } = row
   const setup = definition.builtin ? definition.setup : undefined
-  const installed = status.installed === 'yes' || usesProviderOnlySdk(row)
+  const installed = status.installed === 'yes' || usesCursorSdk(row)
   const code = harnessRowUnavailableCode(row)
   const loginCommand = setupLoginCommand(setup, status.installed === 'yes' ? status.resolvedCommand : undefined, ctx.platform)
   const installable = Boolean(setupInstallCommand(setup, ctx.platform))
@@ -172,7 +168,7 @@ export function agentPresentation(row: AdeHarnessRow, ctx: AgentPresentationCont
     state = 'available'; next = { kind: 'enable' }
   } else if (code === 'signed_out' || code === 'credentials_missing' || code === 'authentication_unverified') {
     state = 'signedOut'
-    next = usesProviderOnlySdk(row) ? { kind: 'configureProvider' }
+    next = usesCursorSdk(row) || namedClaudeAccountId(row.definition.id, ctx.credentialMode, ctx.providerId) ? { kind: 'configureAccount' }
       : loginCommand ? { kind: 'login', command: loginCommand.command, ...(loginCommand.note ? { note: loginCommand.note } : {}) }
         : { kind: 'recheck' }
   } else if (code === 'readiness_required' || code === 'disabled') {
@@ -188,7 +184,7 @@ export function agentPresentation(row: AdeHarnessRow, ctx: AgentPresentationCont
     : ctx.enabled ? 'on'
       : state === 'available' || state === 'versionLow' || state === 'adapterMissing' ? 'off'
         : 'locked'
-  const modeKey = MODE_KEY[ctx.credentialMode ?? 'native-login']
+  const modeKey = harnessCredentialLabelKey(row.definition.id, ctx.credentialMode ?? row.definition.credentialModes[0] ?? 'native-login')
   const modelKey = ctx.defaultModel ? undefined : 'agentEnablement.nativeDefault'
   const text = lines(state, {
     mode: { modeKey, ...(ctx.defaultModel ? { model: ctx.defaultModel } : { modelKey: modelKey! }),
@@ -232,7 +228,7 @@ export function agentPresentationFor(row: AdeHarnessRow, settings: KunHarnessSet
   const id = row.definition.id
   return agentPresentation(row, {
     enabled: id === 'kun' || harnessProfileEnabled(settings, profile),
-    platform: extras.platform, credentialMode: profile.credentialMode, defaultModel: settings.defaults[id]?.model,
+    platform: extras.platform, credentialMode: profile.credentialMode, providerId: profile.providerId, defaultModel: settings.defaults[id]?.model,
     ...(extras.modelCount ? { modelCount: extras.modelCount } : {}),
     ...(extras.checking ? { checking: true } : {}), ...(extras.changed ? { changed: true } : {}),
     ...(extras.install ? { install: extras.install } : {}),

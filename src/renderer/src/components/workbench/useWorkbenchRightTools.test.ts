@@ -8,9 +8,10 @@ import { useActivityStore } from '../../store/activity-store'
 import { ColabTopbarCapsule } from '../../colab/ColabShortcuts'
 import { useColabStore } from '../../colab/colab-store'
 import { useChatStore } from '../../store/chat-store'
+import { useAppSurfaceStore } from '../../app-surfaces/app-surface-store'
 import { CloudComputeSettingsSection } from '../settings-section-cloud-compute'
 import { workerSessionTabId } from '../../extensions/contribution-ids'
-import { openCodeRightTab, emptyCodeRightTabsState } from './code-right-tabs-state'
+import { collapseCodeRightTabs, openCodeRightTab, emptyCodeRightTabsState } from './code-right-tabs-state'
 import { BUILTIN_RIGHT_PANEL_IDS } from '../../extensions/contribution-ids'
 import { resolveCodeRightToolClick, useWorkbenchRightTools } from './useWorkbenchRightTools'
 
@@ -19,7 +20,7 @@ afterEach(unmountAll)
 
 function toolsProps() {
   return {
-    input: '', inputRef: { current: '' }, prevThreadId: { current: 'manager' },
+    prevThreadId: { current: 'manager' },
     activeThreadId: 'manager', activeGuiPlan: null, rightPanelMode: null,
     sidePanel: { open: false }, currentSideConversations: [],
     designWorkspaceRoot: '', workspaceRoot: '', fileTreeWorkspaceRoot: '', filePreviewTarget: null,
@@ -98,6 +99,26 @@ describe('collaboration navigation', () => {
     expect(props.openRightPanelTab).toHaveBeenCalledWith(workerSessionTabId('history'))
     expect(props.closeRightPanelTab).not.toHaveBeenCalled()
   })
+})
+
+it('reopens the App tab from the same card after collapsing or visiting another tab', async () => {
+  const props = toolsProps()
+  let state = emptyCodeRightTabsState()
+  props.openRightPanelTab.mockImplementation((id) => { state = openCodeRightTab(state, id) })
+  await render(createElement(Harness, props))
+  const { openPanel, closePanel } = useAppSurfaceStore.getState()
+  const panel = { kind: 'mcp-app', key: 'canvas-card', threadId: 'manager', title: 'Canvas', serverId: 'kun_canvas', resourceUri: 'ui://kun-canvas/index.html' } as const
+  try {
+    await act(async () => openPanel(panel))
+    state = collapseCodeRightTabs(state)
+    await act(async () => openPanel(panel))
+    expect(state).toMatchObject({ expanded: true, activeId: BUILTIN_RIGHT_PANEL_IDS.appSurface })
+    state = openCodeRightTab(state, BUILTIN_RIGHT_PANEL_IDS.files)
+    await act(async () => openPanel(panel))
+    expect(state).toMatchObject({ activeId: BUILTIN_RIGHT_PANEL_IDS.appSurface, tabs: [BUILTIN_RIGHT_PANEL_IDS.appSurface, BUILTIN_RIGHT_PANEL_IDS.files] })
+  } finally {
+    await act(async () => closePanel())
+  }
 })
 
 describe('resolveCodeRightToolClick', () => {

@@ -1,5 +1,7 @@
 import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useClaudeAccounts } from '../../hooks/use-claude-accounts'
+import { namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 import type { AgentIdentity } from '@shared/rooms-api'
 import { CodingAgentRouteSelect } from './CodingAgentRouteSelect'
 import { CODING_ROUTE_SOURCE_LABELS } from './coding-agent-route-select-logic'
@@ -18,6 +20,8 @@ export function RoomNewChatCodingAgents({ busy, group, selected, onChoose }: {
   const catalog = useCodingAgentCatalog(true)
   const [choices, setChoices] = useState<Record<string, string>>({})
   const agents = catalog.data?.agents ?? []
+  const accounts = useClaudeAccounts(agents.some((agent) => agent.models.some((route) =>
+    namedClaudeAccountId(agent.harnessId, route.credentialMode, route.providerId))))
   return <section className="direct-coding-agents" aria-labelledby="direct-coding-agents-title">
     <header>
       <h3 id="direct-coding-agents-title">{t('directCodingAgents')}</h3>
@@ -30,7 +34,11 @@ export function RoomNewChatCodingAgents({ busy, group, selected, onChoose }: {
       const route = entry.models.find((item) => codingRouteKey(item) === key) ?? entry.models[0]
       const chosen = selected.some((agent) => agent.executor?.harnessId === entry.harnessId)
       const ready = entry.available && Boolean(route)
-      const source = route?.credentialMode ? t(CODING_ROUTE_SOURCE_LABELS[route.credentialMode]) : undefined
+      const accountName = (choice: CodingAgentRoute): string | undefined => {
+        const id = namedClaudeAccountId(entry.harnessId, choice.credentialMode, choice.providerId)
+        return id ? accounts?.find((account) => account.id === id)?.name ?? id : undefined
+      }
+      const source = route?.credentialMode ? accountName(route) ?? t(CODING_ROUTE_SOURCE_LABELS[route.credentialMode]) : undefined
       return <div key={entry.harnessId} className="direct-coding-agent" data-ready={ready || undefined}>
         <button type="button" disabled={busy || !ready} aria-pressed={group ? chosen : undefined}
           onClick={() => { if (route) onChoose(entry, route) }}>
@@ -39,7 +47,7 @@ export function RoomNewChatCodingAgents({ busy, group, selected, onChoose }: {
             <small>{ready ? source ?? route!.model : entry.detecting ? t('directCodingAgentDetecting')
               : entry.reason ?? t('directCodingAgentUnavailable')}</small></span>
         </button>
-        {ready ? <CodingAgentRouteSelect label={t('directCodingAgentModel', { name: entry.displayName })} routes={entry.models}
+        {ready ? <CodingAgentRouteSelect label={t('directCodingAgentModel', { name: entry.displayName })} routes={entry.models} accountName={accountName}
           value={route!} disabled={busy} onChange={(next) => setChoices({ ...choices, [entry.harnessId]: next })} /> : null}
       </div>
     })}

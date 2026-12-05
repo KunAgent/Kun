@@ -70,6 +70,7 @@ export async function bashExecute(
   let updateInFlight: Promise<void> | undefined
   let updateFailure: unknown
   const handleData = (chunk: Buffer) => {
+    if (settled) return
     lastOutputAtMs = Date.now()
     output.append(chunk)
     armLiveness()
@@ -218,7 +219,14 @@ export async function bashExecute(
   } finally {
     settled = true
     clearTimeout(timer)
-    if (livenessTimer) clearTimeout(livenessTimer)
+    if (livenessTimer) {
+      clearTimeout(livenessTimer)
+      livenessTimer = undefined
+    }
+    if (updateTimer) {
+      clearTimeout(updateTimer)
+      updateTimer = undefined
+    }
     signal.removeEventListener('abort', onAbort)
   }
 
@@ -254,6 +262,10 @@ export async function bashExecute(
       fullOutputPath: snapshot.fullOutputPath
     }
   } finally {
+    if (updateTimer) {
+      clearTimeout(updateTimer)
+      updateTimer = undefined
+    }
     output.finish()
     await output.closeTempFile()
   }

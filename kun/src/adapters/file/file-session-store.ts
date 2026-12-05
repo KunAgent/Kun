@@ -13,6 +13,7 @@ import type {
   ItemHistoryCommit,
   ItemHistorySnapshot,
   ItemTextSearchOptions,
+  LiveItemCheckpoint,
   SessionArchiveInput,
   SessionArchiveResult,
   SessionLatestUsageSnapshot,
@@ -39,7 +40,7 @@ import { JsonlFileAccessCoordinator } from './jsonl-file-access.js'
 import { serializeRuntimeEvent } from '../event-serialization.js'
 import { loadIndexedLiveItemPageFromStore } from './file-session-page.js'
 import { loadSingleDurableTurnProof } from './file-session-native-proof.js'
-import { FileSessionLiveItems, liveReplayAfterSeq, overlayLiveItems, readRecoveredLiveItems, readLiveItems, serializeItemRecord, serializeItemRecords } from './file-session-live-items.js'
+import { FileSessionLiveItems, overlayLiveItems, readRecoveredLiveItems, readRecoveredLiveSnapshot, serializeItemRecord, serializeItemRecords } from './file-session-live-items.js'
 import { FileSessionLiveCheckpointCoordinator } from './file-session-live-checkpoint-coordinator.js'
 import { FileSessionItemIndex } from './file-session-item-index.js'
 import { compactFileSessionItems } from './file-session-item-compaction.js'
@@ -62,13 +63,8 @@ const DEFAULT_EVENT_HISTORY_MAX_BYTES = 64 * 1024 * 1024
 const DEFAULT_EVENT_HISTORY_RETAIN_BYTES = 48 * 1024 * 1024
 const SLOW_LOAD_ITEMS_LOG_MS = 1_000
 
-/**
- * The agent loop reloads the full item history on every model step, so
- * keep the deduped array for recently touched threads in memory instead
- * of re-reading and re-parsing messages.jsonl each time.
- */
 const ITEMS_CACHE_MAX_THREADS = 4
-const DEFAULT_ITEMS_CACHE_MAX_BYTES = 16 * 1024 * 1024
+const DEFAULT_ITEMS_CACHE_MAX_BYTES = 64 * 1024 * 1024
 const DEFAULT_ITEM_HISTORY_COMPACTION_MIN_BYTES = 4 * 1024 * 1024
 // Keep lock-free content-search reads well below the compaction threshold.
 const DEFAULT_ITEM_TEXT_SEARCH_MAX_BYTES = 512 * 1024
@@ -255,7 +251,7 @@ export class FileSessionStore implements SessionStore {
     const path = this.messagesPath(threadId)
     const record = serializeItemRecord(item)
     await this.withThreadWrite(threadId, () => this.fileAccess.withRead(path, async () => {
-      this.itemsCache.remove(threadId)
+      const snapshot = this.itemsCache.takePromotionSnapshot(threadId)
       await mkdir(this.threadDir(threadId), { recursive: true, mode: 0o700 })
       await this.liveItems.stageFinal(this.liveItemsPath(threadId), threadId, item)
       await this.itemIndex.append({
@@ -268,6 +264,7 @@ export class FileSessionStore implements SessionStore {
         record
       })
       await this.liveItems.remove(this.liveItemsPath(threadId), threadId, item.id)
+      this.itemsCache.completePromotion(threadId, snapshot, item)
       this.bumpItemsVersion(threadId)
       this.bumpItemHistoryRevision(threadId)
     }))
@@ -293,13 +290,14 @@ export class FileSessionStore implements SessionStore {
   async loadItemSnapshot(threadId: string): Promise<ItemHistorySnapshot> {
     if (!isSafeThreadId(threadId)) return { revision: 0, items: [] }
     return this.withThreadWrite(threadId, () => this.fileAccess.withRead(this.messagesPath(threadId), async () => {
-      const live = await readLiveItems(this.liveItemsPath(threadId))
+      const { disk, live, replayAfterSeq } = await readRecoveredLiveSnapshot(
+        this.liveItemsPath(threadId), () => this.liveCheckpoints.snapshotThread(threadId),
+        (seq) => this.loadEventsSince(threadId, seq)
+      )
       return {
         revision: this.itemHistoryRevision(threadId),
-        items: await this.loadItemsUnlocked(threadId),
-        ...(liveReplayAfterSeq(live) === undefined
-          ? {}
-          : { replayAfterSeq: liveReplayAfterSeq(live) })
+        items: overlayLiveItems(await this.loadItemsUnlocked(threadId, disk), live),
+        ...(replayAfterSeq === undefined ? {} : { replayAfterSeq })
       }
     }))
   }
@@ -485,7 +483,7 @@ export class FileSessionStore implements SessionStore {
       indexStatePath: this.itemIndexStatePath(threadId),
       threadId,
       evidencePath: this.itemTailEvidencePath(threadId),
-      liveItemsPath: this.liveItemsPath(threadId)
+      liveItemsPath: this.liveItemsPath(threadId), pendingLiveItems: () => this.liveCheckpoints.snapshotThread(threadId)
     })
     return options.exactItemId ? loadSingleDurableTurnProof({
       options, liveItemsPath: this.liveItemsPath(threadId), load,
@@ -494,7 +492,7 @@ export class FileSessionStore implements SessionStore {
       cachedItems: () => this.itemsCache.get(threadId)
     }) : load()
   }
-  private async loadItemsUnlocked(threadId: string): Promise<TurnItem[]> {
+  private async loadItemsUnlocked(threadId: string, recoveredLive?: readonly LiveItemCheckpoint[]): Promise<TurnItem[]> {
     const cached = this.itemsCache.get(threadId)
     if (cached) {
       this.itemsCache.set(threadId, cached)
@@ -515,7 +513,7 @@ export class FileSessionStore implements SessionStore {
           `for ${rawCount} raw → ${ordered.length} items`
       )
     }
-    const overlaid = overlayLiveItems(ordered, await readRecoveredLiveItems(
+    const overlaid = overlayLiveItems(ordered, recoveredLive ?? await readRecoveredLiveItems(
       this.liveItemsPath(threadId), (seq) => this.loadEventsSince(threadId, seq)
     ))
     this.itemsCache.set(threadId, overlaid, ordered.length)

@@ -1,3 +1,4 @@
+import type { MarketHubRelease } from './market/market-types'
 import type { ModelProviderModelGroup } from './model-provider-model-group'
 import type {
   AppSettingsPatch,
@@ -256,7 +257,7 @@ export type SkillListItem = {
   builtin?: boolean
   legacy: boolean
   /** Set when the skill was installed from a remote market. */
-  market?: { sourceId: string; version?: string }
+  market?: { sourceId: string; version?: string; release?: MarketHubRelease }
 }
 export type SkillListResult = { ok: true; skills: SkillListItem[]; validationErrors: Array<{ root: string; message: string }> }
   | { ok: false; message: string }

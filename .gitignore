@@ -59,6 +59,7 @@ TestResults.xml
 .workbuddy/
 .kun-design/
 .kun/images/
+.kun/research/
 # Generated images from releases before the Kun directory migration.
 .deepseekgui-images/
 .kun-canvas/

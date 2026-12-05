@@ -233,7 +233,7 @@ export class LifecycleFencedSessionStore implements SessionStore {
   ) => AsyncIterable<RuntimeEvent>
   readonly watchEventsSince?: (
     threadId: string,
-    sinceSeq: number,
+    sinceSeq: number | (() => number),
     signal: AbortSignal
   ) => AsyncIterable<RuntimeEvent>
   readonly loadUsageRecords?: (options?: { threadId?: string }) => Promise<SessionUsageRecord[]>

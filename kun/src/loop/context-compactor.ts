@@ -190,7 +190,7 @@ export class ContextCompactor {
     // instruction that a compaction summary may paraphrase. Pull them out
     // before calculating frozen/head/tail boundaries so exactly one original
     // record survives after the newly-created summary.
-    const internalRecords = input.history.filter(isInternalModelRecord)
+    const internalRecords = retainLatestInterruptionNote(input.history.filter(isInternalModelRecord))
     const compactableInput = input.history.filter((item) => !isInternalModelRecord(item))
     const frozenMessageCount = normalizeFrozenMessageCount(
       input.frozenMessageCount,
@@ -260,27 +260,27 @@ export class ContextCompactor {
         }
       }
     }
-    // Token-targeted tail: the item-count floor only sets the minimum.
-    // When a configured budget exists, walk backwards over complete-turn
-    // boundaries so a handful of multi-KB assistant/tool items cannot pin
-    // the post-compaction request near the threshold. Completed turns that
-    // do not fit are folded into the summary head instead.
-    if (input.tailTokenBudget !== undefined && input.tailTokenBudget > 0) {
-      const maxTailStart = Math.max(1, tailStart)
-      let candidate = maxTailStart
+    // Token-targeted tail: when a configured budget exists, walk backwards
+    // from the end of history over complete-turn boundaries so a handful of
+    // multi-KB assistant/tool items cannot pin the post-compaction request
+    // near the threshold. Older turns in the candidate tail that do not fit
+    // are folded into the summary head by advancing `tailStart` forward.
+    if (input.tailTokenBudget !== undefined && input.tailTokenBudget > 0 && tailStart < history.length) {
+      let candidate = history.length
       let used = 0
-      while (candidate > 0) {
+      while (candidate > tailStart) {
         const turnId = history[candidate - 1]?.turnId
         let boundary = candidate - 1
-        while (boundary > 0 && history[boundary - 1]?.turnId === turnId) boundary -= 1
+        while (boundary > tailStart && history[boundary - 1]?.turnId === turnId) boundary -= 1
         const turnTokens = this.estimator.estimateItems(history.slice(boundary, candidate))
         if (used > 0 && used + turnTokens > input.tailTokenBudget) break
         used += turnTokens
         candidate = boundary
       }
-      const repaired = repairTailStartForToolResults(history, candidate)
-      if (repaired < tailStart) tailStart = repaired
-      else if (candidate > 0 && candidate < tailStart) tailStart = candidate
+      if (candidate > tailStart && candidate < history.length) {
+        const repaired = repairTailStartForToolResults(history, candidate)
+        if (repaired > tailStart && repaired < history.length) tailStart = repaired
+      }
     }
     if (tailStart === 0) {
       return {
@@ -383,6 +383,17 @@ export class ContextCompactor {
 function isInternalModelRecord(item: TurnItem): boolean {
   return item.kind === 'goal_context' || item.kind === 'runtime_context_source' ||
     item.kind === 'interruption_note'
+}
+
+function retainLatestInterruptionNote(items: readonly TurnItem[]): TurnItem[] {
+  let latestInterruptionIndex = -1
+  for (let index = 0; index < items.length; index += 1) {
+    if (items[index]?.kind === 'interruption_note') latestInterruptionIndex = index
+  }
+  if (latestInterruptionIndex < 0) return [...items]
+  return items.filter(
+    (item, index) => item.kind !== 'interruption_note' || index === latestInterruptionIndex
+  )
 }
 
 export { extractSkillPins, trimTrailingToolCalls } from './context-compactor-helpers.js'

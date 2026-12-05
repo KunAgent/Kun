@@ -6,7 +6,11 @@ import { clearProviderQuotaListCache } from '../../hooks/provider-quota-list-cac
 import { resetUsageRequestCacheForTests } from '../../hooks/usage-request-cache'
 import { resetUsageSummaryCacheForTests } from '../../hooks/usage-summary-cache'
 import i18n from '../../i18n'
+import { QUOTA_MAX_STALE_MS } from '../../lib/quota-cache'
 import { UsageQuotaPanel } from './UsageQuotaPanel'
+// Preload the real lazy modules so their first transform does not run inside act().
+import './ProviderQuotaPanel'
+import './SidebarUsagePanel'
 
 function usageResponse(
   path: string,
@@ -195,6 +199,48 @@ describe('UsageQuotaPanel', () => {
     expectUsageRange(runtimeRequest, 'day', 90)
     expectUsageRange(runtimeRequest, 'model', 7)
     act(() => renderer.unmount())
+  })
+
+  it('loads expired allowances automatically when the right panel is shown again', async () => {
+    const snapshot = (remaining: number, time: number): ProviderQuotaListResult => ({
+      refreshedAt: new Date(time).toISOString(),
+      entries: [{
+        providerId: 'deepseek-work', providerName: 'DeepSeek Work', status: 'available',
+        metrics: [{ id: 'balance', label: 'Balance', unit: 'CNY', remaining }]
+      }]
+    })
+    let resolve!: (value: ProviderQuotaListResult) => void
+    const next = new Promise<ProviderQuotaListResult>((done) => { resolve = done })
+    const listProviderQuotas = vi.fn().mockResolvedValueOnce(snapshot(12.5, Date.now())).mockReturnValueOnce(next)
+    stubWindow({ listProviderQuotas }, 'quota')
+
+    const renderer = await mountPanel()
+    const clock = vi.spyOn(Date, 'now')
+    const show = (active: boolean): void => {
+      renderer.update(createElement(UsageQuotaPanel, { activeThreadId: 'thread-a', active }))
+    }
+    const refreshButton = () => renderer.root.findByProps({ 'aria-label': 'Refresh' })
+
+    try {
+      expect(JSON.stringify(renderer.toJSON())).toContain('¥12.50')
+      await act(async () => show(false))
+      const expired = Date.now() + QUOTA_MAX_STALE_MS + 1
+      clock.mockReturnValue(expired)
+      await act(async () => show(false))
+      expect(listProviderQuotas).toHaveBeenCalledTimes(1)
+
+      await act(async () => show(true))
+      expect(renderer.root.findByProps({ 'data-provider-quota-loading': true })).toBeTruthy()
+      expect(refreshButton().props.disabled).toBe(true)
+      expect(listProviderQuotas.mock.calls).toEqual([[undefined], [undefined]])
+
+      await act(async () => resolve(snapshot(27, expired)))
+      expect(JSON.stringify(renderer.toJSON())).toContain('¥27.00')
+      expect(refreshButton().props.disabled).toBe(false)
+    } finally {
+      await act(async () => renderer.unmount())
+      clock.mockRestore()
+    }
   })
 
   it('ranks models by tokens, five at first, and follows the chosen period', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readAccountEntitlements, requireAccountFeature } from './account-entitlements'
+import { readAccountEntitlements, readMembershipDisplay, requireAccountFeature } from './account-entitlements'
 import type { ArtAccountAccess } from './art-assets/account-access'
 const owner = '11111111-1111-1111-1111-111111111111'
 const snapshot = (userId = owner) => ({ version: 1, userId, tier: 'plus', effectiveTier: 'plus', status: 'active', expiresAt: null, revision: 1, checkedAt: new Date().toISOString(), features: { mobileRemote: true, personalAssistant: false } })
@@ -19,6 +19,34 @@ describe('account membership reader', () => {
   })
   it('never publishes another accounts result after a token or account change', async () => {
     await expect(readAccountEntitlements(account, async () => Response.json(snapshot('22222222-2222-2222-2222-222222222222')))).rejects.toThrow('ACCOUNT_CHANGED')
+  })
+  it('opts display into caching and supports an older worker with only the live endpoint', async () => {
+    const paths: string[] = []
+    const result = await readMembershipDisplay(account, async (url, init) => {
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer test-token')
+      paths.push(new URL(String(url)).pathname)
+      return paths.length === 1 ? new Response(null, { status: 404 }) : Response.json(snapshot())
+    })
+    expect(result.userId).toBe(owner)
+    expect(paths).toEqual(['/api/account/v1/entitlements/display', '/api/account/v1/entitlements'])
+  })
+  it('preserves the server response time on a display hit for the renderer', async () => {
+    const data = { ...snapshot(), servedAt: 1796040000123 }
+    const value = await readMembershipDisplay(account, async () => Response.json(data))
+    expect(value.servedAt).toBe(data.servedAt)
+    expect(value.checkedAt).toBe(data.checkedAt)
+  })
+  it('uses live admission after a cached card showed a paid tier', async () => {
+    const paths: string[] = []
+    const request: typeof fetch = async url => {
+      const path = new URL(String(url)).pathname
+      paths.push(path)
+      return Response.json(path.endsWith('/display') ? snapshot() : { ...snapshot(), tier: 'free',
+        effectiveTier: 'free', status: 'free', features: { mobileRemote: false, personalAssistant: false } })
+    }
+    expect((await readMembershipDisplay(account, request)).features.mobileRemote).toBe(true)
+    await expect(requireAccountFeature(account, request, 'mobileRemote', owner)).rejects.toMatchObject({ code:'vip_mobile_remote_required' })
+    expect(paths).toEqual(['/api/account/v1/entitlements/display','/api/account/v1/entitlements'])
   })
 })
 

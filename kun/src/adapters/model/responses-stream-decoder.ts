@@ -394,13 +394,34 @@ function responseItemContentIdentityAliases(input: {
   return [primary]
 }
 
-/** Longest suffix of already-streamed text that is a prefix of the final item. */
+/** Longest suffix of already-streamed text that is a prefix of the final item (O(N) KMP). */
 function overlapLength(previous: string, finalText: string): number {
   const max = Math.min(previous.length, finalText.length)
-  for (let length = max; length > 0; length -= 1) {
-    if (previous.slice(-length) === finalText.slice(0, length)) return length
+  if (max === 0) return 0
+  if (previous.endsWith(finalText)) return finalText.length
+  const needle = finalText.slice(0, max)
+  const haystack = previous.slice(-max)
+  const lps = new Int32Array(max)
+  let prefix = 0
+  for (let i = 1; i < max; i += 1) {
+    while (prefix > 0 && needle.charCodeAt(i) !== needle.charCodeAt(prefix)) {
+      prefix = lps[prefix - 1]!
+    }
+    if (needle.charCodeAt(i) === needle.charCodeAt(prefix)) {
+      prefix += 1
+      lps[i] = prefix
+    }
   }
-  return 0
+  let matched = 0
+  for (let i = 0; i < max; i += 1) {
+    while (matched > 0 && haystack.charCodeAt(i) !== needle.charCodeAt(matched)) {
+      matched = lps[matched - 1]!
+    }
+    if (haystack.charCodeAt(i) === needle.charCodeAt(matched)) {
+      matched += 1
+    }
+  }
+  return matched
 }
 
 /**

@@ -51,7 +51,7 @@ export function registerGatewayClientsIpc(options: Pick<RegisterAppIpcHandlersOp
     if (request.action === 'create' || request.action === 'rotate') {
       const client = clientMetadata(parsed.client)
       if (!client || typeof parsed.key !== 'string' || !parsed.key) return { ok: false, status: 502, error: 'Gateway returned an invalid client credential' }
-      try { clipboard.writeText(parsed.key) } catch {
+      try { await clipboard.writeText(parsed.key) } catch {
         // The key is intentionally unrecoverable. Expose the ID so the user can revoke and retry.
         return { ok: true, status: response.status, client, copied: false, error: 'Client created, but its key could not be copied. Revoke it and create a new one.' }
       }

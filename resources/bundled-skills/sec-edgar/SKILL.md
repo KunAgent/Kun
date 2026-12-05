@@ -1,8 +1,3 @@
----
-name: sec-edgar
-description: "Retrieve and analyze public SEC filings, company facts, XBRL data, and filing metadata."
----
-
 # SEC EDGAR
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

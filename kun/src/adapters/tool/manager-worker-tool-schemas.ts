@@ -24,6 +24,21 @@ export const WORKER_CREATE_JSON_SCHEMA = {
       maxLength: 128,
       description: 'Agent roster id from list_subagent_profiles: the role and its bound engine. An explicit agent.harnessId still wins for the engine.'
     },
+    taskKind: {
+      type: 'string',
+      enum: ['research', 'implement'],
+      description: 'Use "research" for read-only analysis that outputs only a markdown report under .kun/research/; default is "implement".'
+    },
+    artifactPath: {
+      type: 'string',
+      maxLength: 260,
+      description: 'Workspace-relative markdown output path under .kun/research/ (e.g. ".kun/research/mobile-share.md") for research tasks.'
+    },
+    parentTaskSeq: {
+      type: 'integer',
+      minimum: 1,
+      description: 'Upstream #seq task number this dispatch follows (e.g. linking an implement task back to its research task).'
+    },
     task: { type: 'string', maxLength: 32_000 },
     context: {
       type: 'object',

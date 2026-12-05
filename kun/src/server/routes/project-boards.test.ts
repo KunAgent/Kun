@@ -7,7 +7,7 @@ import {
 } from '../../services/project-board-service.js'
 import { ExecutionTaskError } from '../../services/execution-task-service.js'
 import type { ThreadService } from '../../services/thread-service.js'
-import { getProjectBoardCard, patchProjectBoardCardStatuses, patchThreadTodoStatus } from './project-boards.js'
+import { getProjectBoardCard, patchProjectBoardCard, patchProjectBoardCardStatuses, patchThreadTodoStatus } from './project-boards.js'
 
 function request(body: unknown): Request {
   return new Request('http://localhost/v1/project-boards/cards/status', {
@@ -56,6 +56,26 @@ describe('exact project board card route', () => {
     card.mockRejectedValue(new ProjectBoardReadUnavailableError('corrupt data'))
     expect((await getProjectBoardCard({ card } as unknown as ProjectBoardService, 'manual:one', request)).status).toBe(503)
     expect((await getProjectBoardCard({ card } as unknown as ProjectBoardService, 'manual:one', new Request('http://localhost/cards/manual%3Aone'))).status).toBe(400)
+  })
+})
+
+describe('project board dispatch card route', () => {
+  it('routes dispatch card patches to the dispatch overlay and keeps manual routing intact', async () => {
+    const patchDispatchCard = vi.fn().mockResolvedValue({
+      workspaceRoot: '/project', revision: 3, truncated: false,
+      counts: { pending: 0, inProgress: 0, completed: 0, archived: 1, total: 0 },
+      cards: []
+    })
+    const patchManualCard = vi.fn()
+    const service = { patchDispatchCard, patchManualCard } as unknown as ProjectBoardService
+    const response = await patchProjectBoardCard(service, 'dispatch:adi_stale', request({
+      workspace: '/project', expectedRevision: 2, archived: true
+    }))
+    expect(response.status).toBe(200)
+    expect(patchDispatchCard).toHaveBeenCalledWith('adi_stale', {
+      workspace: '/project', expectedRevision: 2, archived: true
+    })
+    expect(patchManualCard).not.toHaveBeenCalled()
   })
 })
 

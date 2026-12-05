@@ -1,22 +1,26 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { Excalidraw, exportToBlob, exportToSvg } from '@excalidraw/excalidraw'
 import type { App } from '@modelcontextprotocol/ext-apps'
+import { canvasRecord } from '../shared/canvas-element-input'
 import { describeElements, prepareScene, sceneSignature, type StoredBoard } from './canvas-scene'
 
 type ExcalidrawApi = Parameters<NonNullable<Parameters<typeof Excalidraw>[0]['excalidrawAPI']>>[0]
-type Status = 'idle' | 'loading' | 'saving' | 'saved' | 'conflict' | 'error'
+type SaveResult = 'saved' | 'conflict' | 'saveError' | 'unchanged'
+type Status = 'idle' | 'loading' | 'saving' | 'loadError' | Exclude<SaveResult, 'unchanged'>
 export type ToolResult = { structuredContent?: unknown }
 
 const STRINGS = {
   en: {
     empty: 'Ask Kun to draw something, or start drawing here.',
-    loading: 'Loading…', saving: 'Saving…', saved: 'Saved', conflict: 'Updated elsewhere, reloaded', error: 'Could not save',
+    loading: 'Loading…', saving: 'Saving…', saved: 'Saved', conflict: 'Updated elsewhere, reloaded',
+    loadError: 'Could not load canvas', saveError: 'Could not save',
     reference: 'Reference selection', referenceAll: 'Reference canvas', png: 'Export PNG', svg: 'Export SVG',
     referenced: 'Added to the next message'
   },
   zh: {
     empty: '让 Kun 画点什么，或者直接在这里开始绘制。',
-    loading: '加载中…', saving: '保存中…', saved: '已保存', conflict: '已在别处更新，已重新加载', error: '保存失败',
+    loading: '加载中…', saving: '保存中…', saved: '已保存', conflict: '已在别处更新，已重新加载',
+    loadError: '画布加载失败', saveError: '保存失败',
     reference: '引用选区到对话', referenceAll: '引用整张画布', png: '导出 PNG', svg: '导出 SVG',
     referenced: '已加入下一条消息'
   }
@@ -52,95 +56,168 @@ export function CanvasEditor({
   const [selectedCount, setSelectedCount] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
   const boardRef = useRef<{ boardId: string; revision: number; title: string } | null>(null)
-  const savedSignatureRef = useRef('')
-  const saveTimerRef = useRef<number | null>(null)
-  const applyingRef = useRef(false)
-
-  const commit = useCallback(async (): Promise<void> => {
-    const board = boardRef.current
-    if (!api || !board) return
-    const elements = api.getSceneElementsIncludingDeleted()
-    const signature = sceneSignature(elements)
-    if (signature === savedSignatureRef.current) return
-    setStatus('saving')
-    const result = await app.callServerTool({
-      name: 'canvas_commit',
-      arguments: {
-        boardId: board.boardId,
-        expectedRevision: board.revision,
-        elements: elements.filter((element) => !element.isDeleted),
-        appState: { viewBackgroundColor: api.getAppState().viewBackgroundColor },
-        files: api.getFiles()
-      }
-    }).catch(() => null)
-    const saved = result ? structured<{ revision?: number; code?: string }>(result) : null
-    if (saved?.revision && !result?.isError) {
-      board.revision = saved.revision
-      savedSignatureRef.current = signature
-      setStatus('saved')
-      return
-    }
-    const conflict = (result?.structuredContent as { code?: string } | undefined)?.code === 'conflict'
-    setStatus(conflict ? 'conflict' : 'error')
-    if (conflict) await loadBoard(board.boardId)
-  }, [api, app])
-
-  const loadBoard = useCallback(async (boardId: string): Promise<void> => {
-    if (!api) return
-    setStatus('loading')
-    const result = await app.callServerTool({ name: 'canvas_get', arguments: { boardId } }).catch(() => null)
-    const board = result ? structured<{ board?: StoredBoard }>(result)?.board : undefined
-    if (!board) {
-      setStatus('error')
-      return
-    }
-    const { elements, normalized } = prepareScene(board)
-    applyingRef.current = true
-    api.updateScene({
-      elements,
-      ...(typeof board.appState?.viewBackgroundColor === 'string'
-        ? { appState: { viewBackgroundColor: board.appState.viewBackgroundColor } }
-        : {})
-    })
-    const files = Object.values(board.files ?? {})
-    if (files.length > 0) api.addFiles(files as Parameters<ExcalidrawApi['addFiles']>[0])
-    applyingRef.current = false
-    const firstLoad = boardRef.current?.boardId !== board.boardId
-    boardRef.current = { boardId: board.boardId, revision: board.revision, title: board.title }
-    setTitle(board.title)
-    savedSignatureRef.current = normalized ? '' : sceneSignature(api.getSceneElementsIncludingDeleted())
-    if (firstLoad && elements.length > 0) api.scrollToContent(undefined, { fitToContent: true, animate: false })
-    setStatus('saved')
-    if (normalized) await commit()
-  }, [api, app, commit])
+  const scheduleSaveRef = useRef<((signature: string) => void) | null>(null)
 
   useEffect(() => {
     if (!api) return
+    const editor = api
+    let active = true
+    let loadSequence = 0
+    let loading = false
+    let saveTimer: number | undefined
+    let inFlightSave: Promise<SaveResult> | undefined
+    let savedSignature = ''
+
+    function clearSaveTimer(): void {
+      window.clearTimeout(saveTimer)
+      saveTimer = undefined
+    }
+
+    function commit(): Promise<SaveResult> {
+      if (inFlightSave) return inFlightSave
+      const board = boardRef.current
+      if (!board) return Promise.resolve('unchanged')
+      inFlightSave = (async (): Promise<SaveResult> => {
+        try {
+          const elements = editor.getSceneElementsIncludingDeleted()
+          const signature = sceneSignature(elements)
+          if (signature === savedSignature) return 'unchanged'
+          if (!loading) setStatus('saving')
+          const result = await app.callServerTool({
+            name: 'canvas_commit',
+            arguments: {
+              boardId: board.boardId,
+              expectedRevision: board.revision,
+              elements: elements.filter((element) => !element.isDeleted),
+              appState: { viewBackgroundColor: editor.getAppState().viewBackgroundColor },
+              files: editor.getFiles()
+            }
+          })
+          const saved = structured<{ revision?: number }>(result)
+          if (typeof saved?.revision === 'number') {
+            if (active && boardRef.current === board) {
+              board.revision = saved.revision
+              savedSignature = signature
+            }
+            return 'saved'
+          }
+          return canvasRecord(result.structuredContent)?.code === 'conflict' ? 'conflict' : 'saveError'
+        } catch {
+          return 'saveError'
+        }
+      })().finally(() => { inFlightSave = undefined })
+      return inFlightSave
+    }
+
+    function saveChanges(): void {
+      const board = boardRef.current
+      if (!active || loading || inFlightSave || !board) return
+      const sequence = loadSequence
+      void commit().then((result) => {
+        if (!active || sequence !== loadSequence || result === 'unchanged') return
+        if (result === 'conflict') {
+          void loadBoard(board.boardId, 'conflict')
+          return
+        }
+        setStatus(result)
+        if (result === 'saved') scheduleSave(sceneSignature(editor.getSceneElementsIncludingDeleted()))
+      })
+    }
+
+    function scheduleSave(signature: string): void {
+      if (!active || loading || inFlightSave || !boardRef.current || signature === savedSignature) return
+      clearSaveTimer()
+      saveTimer = window.setTimeout(saveChanges, 800)
+    }
+
+    async function loadBoard(boardId: string, loadedStatus: 'saved' | 'conflict' = 'saved', requestedRevision?: number): Promise<void> {
+      const sequence = ++loadSequence
+      const isCurrent = (): boolean => active && loadSequence === sequence
+      loading = true
+      clearSaveTimer()
+      setStatus('loading')
+      try {
+        // Wait for the previous write so its revision is visible to canvas_get.
+        const saveResult = await inFlightSave
+        if (!isCurrent()) return
+        const current = boardRef.current
+        if (current?.boardId === boardId && requestedRevision !== undefined && requestedRevision <= current.revision) {
+          // The save already reached this revision. Keep edits made while it was in flight.
+          loading = false
+          setStatus(saveResult === 'saveError' ? 'saveError' : 'saved')
+          scheduleSave(sceneSignature(editor.getSceneElementsIncludingDeleted()))
+          return
+        }
+        if (current && current.boardId !== boardId) {
+          const pendingDraft = await commit()
+          if (!isCurrent()) return
+          if (pendingDraft === 'saveError') {
+            setStatus('saveError')
+            return
+          }
+        }
+        const result = await app.callServerTool({ name: 'canvas_get', arguments: { boardId } })
+        if (!isCurrent()) return
+        const board = structured<{ board?: StoredBoard }>(result)?.board
+        if (!board) {
+          throw new Error(result.content?.find((entry) => entry.type === 'text')?.text ?? 'Canvas scene missing from the server response')
+        }
+        const { elements, normalized } = prepareScene(board)
+        const fit = boardRef.current?.boardId !== board.boardId || editor.getSceneElements().length === 0
+        // A partially applied scene must never be saved under the previous board's id.
+        boardRef.current = null
+        editor.updateScene({
+          elements,
+          ...(typeof board.appState?.viewBackgroundColor === 'string'
+            ? { appState: { viewBackgroundColor: board.appState.viewBackgroundColor } }
+            : {})
+        })
+        const files = Object.values(board.files ?? {})
+        if (files.length > 0) editor.addFiles(files as Parameters<ExcalidrawApi['addFiles']>[0])
+        if (fit && elements.some((element) => !element.isDeleted)) editor.scrollToContent(undefined, { fitToContent: true, animate: false })
+        savedSignature = normalized ? '' : sceneSignature(editor.getSceneElementsIncludingDeleted())
+        boardRef.current = { boardId: board.boardId, revision: board.revision, title: board.title }
+        setTitle(board.title)
+        setStatus(loadedStatus)
+      } catch (error) {
+        if (isCurrent()) {
+          setStatus('loadError')
+          void app.sendLog({ level: 'error', data: error instanceof Error ? error.message : String(error) }).catch(() => undefined)
+        }
+        return
+      } finally {
+        if (isCurrent()) loading = false
+      }
+      if (savedSignature === '') saveChanges()
+    }
     const onResult = (params: ToolResult): void => {
       const content = params.structuredContent as { boardId?: unknown; revision?: unknown } | undefined
       if (typeof content?.boardId !== 'string') return
+      const revision = typeof content.revision === 'number' ? content.revision : undefined
       const current = boardRef.current
-      if (current?.boardId === content.boardId && typeof content.revision === 'number' && content.revision <= current.revision) return
-      void loadBoard(content.boardId)
+      if (!loading && current?.boardId === content.boardId && revision !== undefined && revision <= current.revision) return
+      void loadBoard(content.boardId, 'saved', revision)
     }
+    scheduleSaveRef.current = scheduleSave
     const unsubscribe = subscribeToolResult(onResult)
     const onContext = (context: { theme?: string }): void => {
       if (context.theme === 'dark' || context.theme === 'light') setTheme(context.theme)
     }
     app.addEventListener('hostcontextchanged', onContext)
     return () => {
+      active = false
+      clearSaveTimer()
+      scheduleSaveRef.current = null
+      boardRef.current = null
       unsubscribe()
       app.removeEventListener('hostcontextchanged', onContext)
     }
-  }, [api, app, loadBoard, subscribeToolResult])
+  }, [api, app, subscribeToolResult])
 
   const onChange = useCallback((elements: readonly { id: string; version: number; isDeleted?: boolean }[], appState: { selectedElementIds?: Record<string, boolean> }) => {
     setSelectedCount(Object.values(appState.selectedElementIds ?? {}).filter(Boolean).length)
-    if (applyingRef.current || !boardRef.current) return
-    if (sceneSignature(elements) === savedSignatureRef.current) return
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
-    saveTimerRef.current = window.setTimeout(() => void commit(), 800)
-  }, [commit])
+    scheduleSaveRef.current?.(sceneSignature(elements))
+  }, [])
 
   const reference = async (): Promise<void> => {
     const board = boardRef.current
@@ -173,17 +250,18 @@ export function CanvasEditor({
     }).catch(() => undefined)
   }
 
-  const statusText = status === 'idle' ? '' : text[status as Exclude<Status, 'idle'>]
+  const statusText = status === 'idle' ? '' : text[status]
+  const boardActionsDisabled = !boardRef.current || status === 'loading'
   return (
     <div className="kun-canvas-shell" data-theme={theme}>
       <header className="kun-canvas-toolbar">
         <span className="kun-canvas-title">{title || 'Canvas'}</span>
         <span className="kun-canvas-status" role="status">{notice ?? statusText}</span>
-        <button type="button" disabled={!boardRef.current} onClick={() => void reference()}>
+        <button type="button" disabled={boardActionsDisabled} onClick={() => void reference()}>
           {selectedCount > 0 ? `${text.reference} (${selectedCount})` : text.referenceAll}
         </button>
-        <button type="button" disabled={!boardRef.current} onClick={() => void exportImage('png')}>{text.png}</button>
-        <button type="button" disabled={!boardRef.current} onClick={() => void exportImage('svg')}>{text.svg}</button>
+        <button type="button" disabled={boardActionsDisabled} onClick={() => void exportImage('png')}>{text.png}</button>
+        <button type="button" disabled={boardActionsDisabled} onClick={() => void exportImage('svg')}>{text.svg}</button>
       </header>
       <div className="kun-canvas-stage">
         <Excalidraw

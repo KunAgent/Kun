@@ -5,6 +5,7 @@ import {
   applyModelContextBaseline,
   squashModelContextHistory
 } from './model-context-squash.js'
+import { resolveModelContextUpdate } from './model-context-history.js'
 
 const threadId = 'thread_squash'
 const nowIso = () => '2026-08-26T00:00:00.000Z'
@@ -131,5 +132,29 @@ describe('squashModelContextHistory', () => {
     const result = squashModelContextHistory({ threadId, turnId: 'turn_new', history, nowIso })
     expect(result.baseline).toBeNull()
     expect(result.replacedIds).toEqual([])
+  })
+
+  it('produces a baseline whose marker and 24-char digests prevent duplicate re-emission on the next step', () => {
+    const history: TurnItem[] = [
+      delta('ctx_1', 'turn_1', [
+        { key: 'agents-instructions:runtime:0', kind: 'agents-instructions', authority: 'runtime', content: 'AGENTS v1' }
+      ], '2026-08-26T00:00:00.000Z'),
+      delta('ctx_2', 'turn_2', [
+        { key: 'agents-instructions:runtime:0', kind: 'agents-instructions', authority: 'runtime', content: 'AGENTS v2' }
+      ], '2026-08-26T00:01:00.000Z')
+    ]
+    const squashed = squashModelContextHistory({ threadId, turnId: 'turn_2', history, nowIso })
+    expect(squashed.baseline).not.toBeNull()
+    expect(squashed.baseline!.blocks[0]!.digest).toHaveLength(24)
+
+    const nextUpdate = resolveModelContextUpdate({
+      threadId,
+      turnId: 'turn_3',
+      stepIndex: 0,
+      contextBlocks: [{ kind: 'agents-instructions', authority: 'runtime', content: 'AGENTS v2' }],
+      history: [squashed.baseline!],
+      createdAt: '2026-08-26T00:02:00.000Z'
+    })
+    expect(nextUpdate).toBeNull()
   })
 })

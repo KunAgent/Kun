@@ -1,4 +1,5 @@
-import { createElement } from 'react'
+// @vitest-environment jsdom
+import { createElement, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { NormalizedThread } from '../../agent/types'
@@ -39,23 +40,47 @@ describe('sidebar thread activity indicators', () => {
     expect(sidebarThreadActivity(items[1]!, context)).toBe('scheduled')
   })
 
-  it('renders distinct failed and scheduled indicators with accessible labels', () => {
+  function renderRow(overrides: Partial<ComponentProps<typeof ThreadRow>>) {
     const noOp = vi.fn()
-    const base = {
+    const root = document.createElement('div')
+    root.innerHTML = renderToStaticMarkup(createElement(ThreadRow, {
       thread: thread('indicator'), active: false, deleting: false, locale: 'en-US',
       showRunning: false, showUnread: false, onSelect: noOp, onContextMenu: noOp,
       onPreviewOpen: noOp, onPreviewClose: noOp, onPin: noOp, onRename: noOp,
-      onArchive: noOp, onDelete: noOp, onRestore: noOp
-    }
-    const failed = renderToStaticMarkup(createElement(ThreadRow, { ...base, showFailed: true }))
-    const scheduled = renderToStaticMarkup(createElement(ThreadRow, {
-      ...base,
+      onArchive: noOp, onDelete: noOp, onRestore: noOp, ...overrides
+    }))
+    return root
+  }
+
+  it.each(['hover', 'focus-within'])('keeps the running indicator visible when %s swaps the time for actions', (interaction) => {
+    const root = renderRow({ showRunning: true })
+    const hiddenMeta = `[class~="group-${interaction}:hidden"]`
+    const images = root.querySelectorAll('[role="img"][aria-label="sidebarThreadRunning"]')
+    expect(images).toHaveLength(1)
+    expect(images[0]!.closest(hiddenMeta)).toBeNull()
+    expect(root.querySelector('.tabular-nums')?.closest(hiddenMeta)).toBeTruthy()
+    const pin = root.querySelector('button[aria-label="sidebarThreadPin"]')
+    expect(pin?.closest(`[class~="group-${interaction}:flex"]`)).toBeTruthy()
+  })
+
+  it('does not show a second spinner while deleting or replace the waiting indicator', () => {
+    const deleting = renderRow({ showRunning: true, deleting: true })
+    expect(deleting.querySelectorAll('.animate-spin')).toHaveLength(1)
+    expect(deleting.querySelector('button[aria-label="sidebarThreadArchive"] .animate-spin')).not.toBeNull()
+    const waiting = renderRow({ showRunning: true, showAwaitingInput: true })
+    expect(waiting.querySelector('[role="img"][aria-label="sidebarThreadAwaitingInput"]')).not.toBeNull()
+    expect(waiting.querySelector('.animate-spin')).toBeNull()
+  })
+
+  it('renders distinct failed and scheduled indicators with accessible labels', () => {
+    const failed = renderRow({ showFailed: true })
+    const scheduled = renderRow({
       scheduledActivity: {
         state: 'scheduled', taskCount: 1, nextRunAt: '2099-01-01T00:00:00.000Z', queued: false
       }
-    }))
+    })
 
-    expect(failed).toContain('aria-label="sidebarThreadFailed"')
-    expect(scheduled).toContain('aria-label="sidebarThreadScheduled"')
+    expect(failed.querySelector('[aria-label="sidebarThreadFailed"]')).not.toBeNull()
+    expect(scheduled.querySelector('[aria-label="sidebarThreadScheduled"]')).not.toBeNull()
   })
 })

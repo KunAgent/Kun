@@ -55,7 +55,8 @@ export type UseWorkbenchComposerSubmitControllerParams = {
   composerFastMode: boolean
   getAttachmentScope: () => ComposerAttachmentScope
   handleGuiPlanCommand: (request?: string) => void | Promise<void>
-  input: string
+  /** Optional snapshot for tests; production reads the shared draft store. */
+  input?: string
   resetClawChannelSession: (channelId: string) => Promise<void>
   requestAutoPlanBuild: RequestAutoPlanBuild
   rightPanelMode: RightPanelMode

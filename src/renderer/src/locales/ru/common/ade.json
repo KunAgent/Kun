@@ -373,5 +373,13 @@
     },
     "nativeAccount": "Native account profile",
     "systemAccount": "System CLI account"
+  },
+  "composerModelEngines": {
+    "title": "Запустить эту модель в другом Agent",
+    "runIn": "Запустить в {{agent}}"
+  },
+  "composerHandoff": {
+    "notice": "Следующее сообщение будет передано {{agent}} вместе со сводкой беседы.",
+    "undo": "Вернуться к {{agent}}"
   }
 }

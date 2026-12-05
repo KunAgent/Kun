@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { KunToolsMcpProvider } from './kun-tools-mcp.js'
+import { buildKunToolsMcpInstruction, KunToolsMcpProvider } from './kun-tools-mcp.js'
 import { HarnessTokenService } from '../../harness/harness-token-service.js'
 import type { HarnessId } from '../../contracts/harness.js'
 
@@ -186,5 +186,18 @@ describe('KunToolsMcpProvider', () => {
     const token = server.env.find((e) => e.name === 'KUN_TOOLS_TOKEN')!.value
     expect(tokens.verifyScope(token, 'gateway')).toBeNull()
     expect(tokens.verifyScope(token, 'worker-callback')).toBeNull()
+  })
+
+  it('builds surface-scoped discovery instructions naming the MCP server and desktop canvas tools', () => {
+    const gui = buildKunToolsMcpInstruction('kun-tools', 'gui')
+    expect(gui).toContain('"kun-tools"')
+    expect(gui).toContain('mcp_kun_canvas_canvas_create')
+    expect(gui).toContain('mcp_list_tools')
+    expect(gui).toContain('only the tools actually advertised')
+
+    const tui = buildKunToolsMcpInstruction('kun-tools', 'tui')
+    expect(tui).toContain('"kun-tools"')
+    expect(tui).not.toContain('mcp_kun_canvas_canvas_create')
+    expect(tui).not.toContain('Kun canvas')
   })
 })

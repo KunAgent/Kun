@@ -317,4 +317,26 @@ describe('useWorkbenchComposerSubmitController PPT context', () => {
       kind: 'work-reference-resource', locator: 'draft.md', access: 'read-write'
     })
   })
+
+  it('does not route Code diagram prompts into blocked legacy guiDesignCanvas turns on external harnesses', async () => {
+    useChatStore.setState({ route: 'chat', composerHarnessId: 'devin' })
+    const sendMessage = vi.fn(async () => true)
+    const buildCodeCanvasOutboundPrompt = vi.fn(async ({ baseText }: { baseText: string }) => `canvas:${baseText}`)
+    const controller = useWorkbenchComposerSubmitController(controllerParams({
+      route: 'chat',
+      input: '帮我画一个项目架构图',
+      getAttachmentScope: () => 'chat',
+      buildCodeCanvasOutboundPrompt,
+      sendMessage
+    }))
+
+    controller.handleSend()
+
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce())
+    const [prompt, , options] = sendMessage.mock.calls[0] as unknown as Parameters<ControllerParams['sendMessage']>
+    expect(prompt).toBe('帮我画一个项目架构图')
+    expect(buildCodeCanvasOutboundPrompt).not.toHaveBeenCalled()
+    expect(options?.guiDesignCanvas).toBeUndefined()
+    expect(options?.guiExcalidrawCanvas).toBeUndefined()
+  })
 })

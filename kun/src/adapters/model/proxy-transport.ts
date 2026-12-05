@@ -69,6 +69,10 @@ export type ProxyTransportBody = {
  */
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
 
+function createAbortError(): Error {
+  return Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })
+}
+
 export function proxyTransportRequest(options: {
   url: URL
   method: string
@@ -81,26 +85,44 @@ export function proxyTransportRequest(options: {
 
   if (signal?.aborted) {
     body.stream?.destroy()
-    return Promise.reject(new Error('The operation was aborted.'))
+    return Promise.reject(createAbortError())
   }
 
   return new Promise<Response>((resolve, reject) => {
     const agent = getProxyAgent(proxyUrl)
     let settled = false
+    let activeResponse: import('node:http').IncomingMessage | undefined
+    const detachAbort = (): void => {
+      signal?.removeEventListener('abort', abort)
+    }
     const settleReject = (error: Error): void => {
       if (settled) return
       settled = true
+      clearTimeout(headersTimer)
+      detachAbort()
       reject(error)
     }
+
+    const headersTimer = setTimeout(() => {
+      if (settled) return
+      const timeoutError = new Error('proxy model request timed out waiting for response headers')
+      timeoutError.name = 'HeadersTimeoutError'
+      body.stream?.destroy()
+      request.destroy(timeoutError)
+      settleReject(timeoutError)
+    }, 120_000)
+    headersTimer.unref?.()
 
     const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(
       url,
       { method, headers, agent },
       (response) => {
-        if (settled) {
+        clearTimeout(headersTimer)
+        if (settled || signal?.aborted) {
           // A late response after an abort (or a body-stream failure) must be
           // drained, not surfaced as a second settlement.
           response.resume()
+          if (!settled) settleReject(createAbortError())
           return
         }
         settled = true
@@ -116,7 +138,17 @@ export function proxyTransportRequest(options: {
         // The Response constructor throws for these statuses (and for HEAD) when given a
         // body; thrown inside this event handler that would be an uncaught exception.
         const bodiless = method === 'HEAD' || NULL_BODY_STATUSES.has(status)
-        if (bodiless) response.resume()
+        if (bodiless) {
+          response.resume()
+          detachAbort()
+        } else {
+          // Keep the abort listener attached until the response stream itself
+          // finishes or closes so an abort arriving after headers tears down
+          // the active socket instead of hanging the reader.
+          activeResponse = response
+          response.once('end', detachAbort)
+          response.once('close', detachAbort)
+        }
         try {
           const webBody = bodiless ? null : Readable.toWeb(response) as ReadableStream<Uint8Array>
           resolve(new Response(webBody, {
@@ -125,6 +157,8 @@ export function proxyTransportRequest(options: {
             headers: responseHeaders
           }))
         } catch (error) {
+          activeResponse = undefined
+          detachAbort()
           response.destroy()
           reject(error instanceof Error ? error : new Error(String(error)))
         }
@@ -134,15 +168,20 @@ export function proxyTransportRequest(options: {
     // Install every listener before any destroy can fire `error`, so an abort
     // (or a body stream error) can never surface as an unhandled event.
     const abort = (): void => {
+      const abortError = createAbortError()
       body.stream?.destroy()
-      request.destroy(new Error('The operation was aborted.'))
-      settleReject(new Error('The operation was aborted.'))
+      activeResponse?.destroy(abortError)
+      activeResponse = undefined
+      request.destroy(abortError)
+      settleReject(abortError)
     }
     request.on('error', (error) => {
       body.stream?.destroy()
       settleReject(error)
     })
-    request.on('close', () => signal?.removeEventListener('abort', abort))
+    request.on('close', () => {
+      if (!activeResponse) detachAbort()
+    })
     signal?.addEventListener('abort', abort, { once: true })
 
     if (body.stream) {

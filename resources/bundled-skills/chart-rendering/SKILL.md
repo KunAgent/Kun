@@ -1,8 +1,3 @@
----
-name: chart-rendering
-description: "Render governed Kun charts and tables from structured data for trustworthy comparison and lookup."
----
-
 # Chart Rendering
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

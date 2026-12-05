@@ -34,6 +34,10 @@ import { agentPrivateSystemPrompt, agentPrivateTurnInput, agentReminderWakeInput
 import { agentExecutorRouteKey } from '../contracts/agent-executor.js'
 import { EXTERNAL_AGENT_PRIVATE_BLOCKED_TOOLS, externalAgentBinding, externalAgentSystemPrompt, externalAgentThreadRoute } from './agent-external.js'
 import { publishExternalAgentReply } from './agent-external-publication.js'
+import { redactSecretText } from '../config/secret-redaction.js'
+import { classifyRecoverableUsageLimit } from '../workbench-bridge/usage-limit-wait.js'
+import { clearDirectMailHold, isBackgroundPrivateRequest, readDirectMailHold, setDirectMailHold } from './agent-direct-mail-hold.js'
+import { LOOK_AROUND_ALLOWED_TOOLS, LOOK_AROUND_SYSTEM_ADDENDUM, lookAroundWakeInput } from './agent-look-around.js'
 
 export function agentWorkspace(dataDir: string, agentId: string) { return join(dataDir, 'agents', 'workspaces', agentId) }
 export class AgentDirectRunner {
@@ -84,6 +88,16 @@ export class AgentDirectRunner {
       if (request.privateRunId) await withdrawRunProposals(this.deps.store, request.privateRunId, 'run_cancelled')
       return this.save(row, { ...request, status: 'cancelled' })
     }
+    // Mail Hold: while a room is cooling down from a provider usage/rate limit,
+    // hold background wakes instead of retrying them into repeated 429 failures.
+    // A fresh manual user message clears the hold immediately.
+    if (!request.turnId && !request.admissionAttempted) {
+      const hold = await readDirectMailHold(this.deps.store, request.roomId)
+      if (hold) {
+        if (isBackgroundPrivateRequest(request)) return
+        await clearDirectMailHold(this.deps.store, request.roomId)
+      }
+    }
     if (!request.privateInput) {
       const external = member.executor
       const main = request.privateModel ?? (external ? externalAgentBinding(external, request.roomSnapshot.privateExecutorModel) : agentMainModel(this.deps, member))
@@ -98,6 +112,7 @@ export class AgentDirectRunner {
       const workbench = external ? resolveWorkbenchPolicy(member.workbenchPolicy, 'external') : resolveWorkbenchPolicy(agent?.workbench)
       const fingerprint = JSON.stringify([request.roomId, request.roomSnapshot.privateEpoch ?? 0, canonical,
         ...(contextGeneration(request.roomSnapshot) ? ['context-generation', contextGeneration(request.roomSnapshot)] : []),
+        ...(request.privateLookAround ? ['look-around-v1'] : []),
         main.providerId, main.accountId, request.roomSnapshot.privateExecutionPolicy, member.presetId, member.agentInstructions,
         profile, member.capabilityOverrides, agent?.setup?.status ?? 'completed', workbench,
         // Pre-upgrade threads denied all Work reads. The same-room history bridge carries
@@ -106,10 +121,13 @@ export class AgentDirectRunner {
       const threadId = agentStableId('agent-chat', createHash('sha256').update(fingerprint).digest('hex'))
       const reply = request.message.replyToMessageId ? await this.deps.store.get<RoomMessage>('message', request.message.replyToMessageId) : null
       const reminderInput = request.privateReminder ? await this.reminderWakeInput(request) : null
+      const wakeInput = request.privateLookAround
+        ? lookAroundWakeInput(request.privateLookAround) + (reminderInput ? '\n\n' + reminderInput : '')
+        : reminderInput ?? ''
       const input = agentPrivateTurnInput({
         history: '',
         replyQuote: reply?.roomId === request.roomId ? 'The user explicitly replied to this earlier message (reference only): ' + reply.value.body.slice(0, 4000) : '',
-        wakeInput: reminderInput ?? '',
+        wakeInput,
         userBody: request.message.body,
         handoffReturn: Boolean(request.handoffReturnId),
         references: request.message.references,
@@ -131,21 +149,35 @@ export class AgentDirectRunner {
       const policy = agentSetupConversationPolicy(agentSetupPending(agent), profile, limits)
       const workbench = agentSetupPending(agent) ? undefined : resolveWorkbenchPolicy(agent?.workbench)
       const workbenchNames = workbench ? workbenchToolNamesForPolicy(workbench) : []
+      const lookAround = Boolean(request.privateLookAround)
+      const lookAroundAllowed = lookAround
+        ? LOOK_AROUND_ALLOWED_TOOLS.filter((name) => {
+          if ((WORKBENCH_TOOL_NAMES as readonly string[]).includes(name)) return (workbenchNames as readonly string[]).includes(name)
+          if (policy.allowed) return (policy.allowed as readonly string[]).includes(name) || ['read_daily_notes', 'read_agent_history', 'list_agent_artifacts', 'read_agent_artifact', 'list_agent_commitments', 'get_agent_commitment', 'list_reminders', 'read_room_playbook', 'propose_room_action', 'send_im_message'].includes(name)
+          return !(policy.blocked ?? []).includes(name)
+        })
+        : undefined
+      const baseSystemPrompt = agentPrivateSystemPrompt({
+        profilePrompt: profile?.systemPrompt, agentInstructions: member.agentInstructions, roleNotes: member.roleNotes,
+        ...(workbench ? { workbench: { code: workbench.code !== 'off', work: workbench.work !== 'off' } } : {}) })
       thread = await this.deps.threads.create({ title: member.displayName, workspace: request.privateWorkspace!,
         ...request.privateModel!, agentId: member.presetId,
-        mode: policy.sandboxMode === 'workspace-write' ? 'agent' : profile?.toolPolicy === 'readOnly' ? 'plan' : 'agent',
+        mode: lookAround ? 'plan' : policy.sandboxMode === 'workspace-write' ? 'agent' : profile?.toolPolicy === 'readOnly' ? 'plan' : 'agent',
         agentSurface: 'code',
         ...(request.roomSnapshot.privateExecutionPolicy ?? {}),
-        sandboxMode: policy.sandboxMode ?? (profile?.toolPolicy === 'readOnly' ? 'read-only' : request.roomSnapshot.privateExecutionPolicy?.sandboxMode ?? 'workspace-write'),
-        systemPrompt: agentPrivateSystemPrompt({
-          profilePrompt: profile?.systemPrompt, agentInstructions: member.agentInstructions, roleNotes: member.roleNotes,
-          ...(workbench ? { workbench: { code: workbench.code !== 'off', work: workbench.work !== 'off' } } : {}) })
+        sandboxMode: lookAround ? 'read-only' : policy.sandboxMode ?? (profile?.toolPolicy === 'readOnly' ? 'read-only' : request.roomSnapshot.privateExecutionPolicy?.sandboxMode ?? 'workspace-write'),
+        systemPrompt: lookAround ? `${baseSystemPrompt}\n\n${LOOK_AROUND_SYSTEM_ADDENDUM}` : baseSystemPrompt
       }, { id: request.threadId, relation: 'side', roomContext: { roomId: request.roomId, memberId: member.id,
         participantAgentId: member.participantAgentId, agentRevision: member.agentRevision, kind: 'conversation',
-        allowedToolNames: policy.allowed ? [...policy.allowed, ...(agentSetupPending(agent) ? [] : ['read_room_playbook', 'propose_room_action', ...ROOM_REMINDER_TOOL_NAMES, ...ROOM_APP_TOOL_NAMES, ...AGENT_COLLABORATION_TOOLS, ...AGENT_COMMITMENT_TOOLS, ...AGENT_ARTIFACT_TOOLS, ...AGENT_HISTORY_TOOLS, ...DAILY_NOTES_TOOL_NAMES, ...workbenchNames])] : undefined,
-        // Tools outside the Agent's workbench policy are hidden, not merely refused.
-        blockedToolNames: [...new Set([...(policy.blocked ?? []), ...WORKBENCH_TOOL_NAMES.filter((name) => !workbenchNames.includes(name))])],
-        blockedProviderIds: limits?.blockedMcpServers ?? [], blockedSkillIds: limits?.blockedSkills ?? [], skillsEnabled: policy.skillsEnabled } })
+        allowedToolNames: lookAroundAllowed ?? (policy.allowed ? [...policy.allowed, ...(agentSetupPending(agent) ? [] : ['read_room_playbook', 'propose_room_action', ...ROOM_REMINDER_TOOL_NAMES, ...ROOM_APP_TOOL_NAMES, ...AGENT_COLLABORATION_TOOLS, ...AGENT_COMMITMENT_TOOLS, ...AGENT_ARTIFACT_TOOLS, ...AGENT_HISTORY_TOOLS, ...DAILY_NOTES_TOOL_NAMES, ...workbenchNames])] : undefined),
+        // Tools outside the Agent's workbench policy (or any write tools in Look Around) are hidden, not merely refused.
+        blockedToolNames: [...new Set([
+          ...(policy.blocked ?? []),
+          ...WORKBENCH_TOOL_NAMES.filter((name) => !workbenchNames.includes(name)),
+          ...(lookAround ? [...WORKBENCH_TOOL_NAMES.filter((name) => !(lookAroundAllowed as readonly string[] | undefined)?.includes(name)), 'add_daily_note_task', 'set_daily_note_task_done', 'schedule_reminder', 'update_reminder', 'cancel_reminder'] : [])
+        ])],
+        blockedProviderIds: limits?.blockedMcpServers ?? [], blockedSkillIds: limits?.blockedSkills ?? [], skillsEnabled: lookAround ? false : policy.skillsEnabled,
+        ...(lookAround ? { lookAround: true } : {}) } })
     }
     if (thread.roomContext?.kind !== 'conversation' || thread.roomContext.roomId !== request.roomId || thread.roomContext.memberId !== member.id || thread.workspace !== request.privateWorkspace) throw new Error('Private conversation identity mismatch')
     if (request.steer) {
@@ -249,10 +281,23 @@ export class AgentDirectRunner {
         await publishExternalAgentReply(this.deps, this.service, { roomId: request.roomId, runId: run.id,
           threadId: thread.id, turnId: turn.id, memberId: member.id })
       }
+      if (turn.status === 'failed') {
+        const limit = classifyRecoverableUsageLimit(turn.error, turn.terminalCode)
+        if (limit) {
+          await setDirectMailHold(this.deps.store, request.roomId, {
+            until: limit.waitUntil, reason: limit.detail, waitReason: limit.reason
+          }).catch(() => undefined)
+        }
+      }
       await settleConversationRunOutcome(this.deps, run.id, turn)
       if (turn.status === 'aborted') await withdrawRunProposals(this.deps.store, run.id, 'run_cancelled')
+      const safeTurnError = turn.error ? redactSecretText(turn.error) : undefined
       await this.save(row, { ...request, status: turn.status === 'completed' ? 'completed' : turn.status === 'aborted' ? 'cancelled' : 'failed',
-        error: turn.status === 'failed' ? 'The response failed. Its partial output is retained; inspect the run or retry.' : undefined })
+        error: turn.status === 'failed'
+          ? (safeTurnError && classifyRecoverableUsageLimit(safeTurnError, turn.terminalCode)
+            ? `Provider usage/rate limit reached: ${safeTurnError.slice(0, 240)}`
+            : 'The response failed. Its partial output is retained; inspect the run or retry.')
+          : undefined })
     }
   }
   /** An external engine runs in the private workspace under the conversation's own permission policy. */
@@ -300,7 +345,7 @@ export class AgentDirectRunner {
    * is implied by the deterministic thread identity plus the explicit checks here.
    */
   private async steerTarget(request: RoomRequestState, thread: ThreadRecord, member: RoomMember): Promise<Turn | undefined> {
-    if (request.clientSurface === 'im' || request.privateContinuation || request.privateReminder || request.handoffReturnId ||
+    if (request.clientSurface === 'im' || request.privateContinuation || request.privateReminder || request.privateLookAround || request.handoffReturnId ||
       request.message.attachmentIds.length || request.message.taskId || member.executor) return
     const agent = await this.deps.agentDirectory?.get(member.participantAgentId!)
     if (!agent || agentSetupPending(agent)) return

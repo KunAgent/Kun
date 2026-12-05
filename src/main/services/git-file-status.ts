@@ -12,6 +12,8 @@ const GIT_STATUS_TIMEOUT_MS = 8_000
 const GIT_STATUS_MAX_BUFFER = 8 * 1024 * 1024
 
 const CONFLICT_CODES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'])
+/** One status pass per workspace while a caller is still waiting on it. */
+const inFlightStatus = new Map<string, Promise<GitFileStatusResult>>()
 
 export function gitStatusCodeFromPorcelain(xy: string): GitFileStatusCode | null {
   if (xy === '??') return 'untracked'
@@ -59,19 +61,41 @@ function failure(error: unknown): GitFileStatusResult {
  * Changed, untracked and ignored paths for a workspace. Paths come back under
  * the workspace root as the caller spelled it, so a symlinked or sub-folder
  * workspace still matches the file tree's own paths.
+ *
+ * Concurrent refreshes for the same workspace share one pass: the file tree
+ * asks on several IPC boundaries at once, and each pass costs three git
+ * processes plus two realpath lookups.
  */
-export async function getGitFileStatus(workspaceRoot: string): Promise<GitFileStatusResult> {
+export function getGitFileStatus(workspaceRoot: string): Promise<GitFileStatusResult> {
+  const pending = inFlightStatus.get(workspaceRoot)
+  if (pending) return pending
+  const operation: Promise<GitFileStatusResult> = readGitFileStatus(workspaceRoot)
+    .finally(() => {
+      if (inFlightStatus.get(workspaceRoot) === operation) inFlightStatus.delete(workspaceRoot)
+    })
+  inFlightStatus.set(workspaceRoot, operation)
+  return operation
+}
+
+async function readGitFileStatus(workspaceRoot: string): Promise<GitFileStatusResult> {
   const cwd = await resolveGitCwd(workspaceRoot)
   if (!cwd) return { ok: false, reason: 'no_workspace', message: 'No working directory selected.' }
   try {
-    const repositoryRoot = (await runGit(cwd, ['rev-parse', '--show-toplevel'])).stdout.trim()
-    const branch = (await runGit(cwd, ['branch', '--show-current'])).stdout.trim() || null
-    const { stdout } = await runGit(
-      cwd,
-      ['-c', 'core.quotePath=false', 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignored=traditional'],
-      GIT_STATUS_TIMEOUT_MS,
-      GIT_STATUS_MAX_BUFFER
-    )
+    // The three reads are independent; running them together removes two
+    // process round trips from every status refresh.
+    const [repositoryRootResult, branchResult, statusResult] = await Promise.all([
+      runGit(cwd, ['rev-parse', '--show-toplevel']),
+      runGit(cwd, ['branch', '--show-current']),
+      runGit(
+        cwd,
+        ['-c', 'core.quotePath=false', 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignored=traditional'],
+        GIT_STATUS_TIMEOUT_MS,
+        GIT_STATUS_MAX_BUFFER
+      )
+    ])
+    const repositoryRoot = repositoryRootResult.stdout.trim()
+    const branch = branchResult.stdout.trim() || null
+    const stdout = statusResult.stdout
     const [repositoryReal, workspaceReal] = await Promise.all([
       realpath(repositoryRoot).catch(() => repositoryRoot),
       realpath(workspaceRoot).catch(() => workspaceRoot)

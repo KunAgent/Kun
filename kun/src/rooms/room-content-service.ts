@@ -250,7 +250,8 @@ export async function resolveRoomContent(runtime: ServerRuntime, room: Room, ref
       if (mode === 'preview') {
         const view = previewThread(thread, await runtime.rooms!.deps.sessions.loadItems(thread.id), 1, { approvals: 0, inputs: 0 })
         const last = view.turns.at(-1)
-        result.preview = { type: 'text', truncated: false, text: [thread.workspace, last ? `\n${last.prompt}\n\n${last.reply}` : ''].join('').trim() }
+        const transcript = last ? [last.prompt, last.reply].filter(Boolean).join('\n\n').trim() : ''
+        if (transcript) result.preview = { type: 'text', truncated: false, text: transcript }
       }
     } else if (reference.kind === 'work_document') {
       const directory = await runtime.rooms!.workbench.directory.get()

@@ -24,7 +24,7 @@ import {
 
 /** The slice of the Code conversation stage the artifact chat panel runs on. */
 export type ArtifactChatHost = Pick<WorkbenchChatStageProps,
-  'blocks' | 'liveReasoning' | 'liveAssistant' | 'activeThreadId' | 'busy' |
+  'blocks' | 'activeThreadId' | 'busy' |
   'runtimeConnection' | 'composerProps' | 'onRetryConnection' | 'onOpenSettings'>
 
 export type ArtifactOfficeSession = {

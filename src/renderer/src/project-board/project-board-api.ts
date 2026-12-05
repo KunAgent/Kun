@@ -109,6 +109,15 @@ export const projectBoardApi = {
       'PATCH',
       input
     )
+  },
+
+  patchDispatchOverlay(card: ProjectBoardCard, input: {
+    workspace: string
+    expectedRevision: number
+    archived: boolean
+  }) {
+    if (!card.source.dispatchIntentId) throw new Error('Dispatch card source is unavailable')
+    return request<ProjectBoardSnapshot>(kunProjectBoardCardPath(card.id), 'PATCH', input)
   }
 }
 

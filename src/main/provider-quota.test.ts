@@ -12,7 +12,6 @@ import {
   parseZaiQuota
 } from './provider-quota'
 import {
-  decodeAntigravityUnifiedOAuth,
   parseClaudeSubscriptionQuota,
   parseCodexSubscriptionQuota,
   parseCursorSubscriptionQuota,
@@ -593,37 +592,5 @@ describe('provider quota parsers', () => {
       usedPercent: 35,
       resetsAt: '2027-01-16T00:00:00.000Z'
     }])
-  })
-
-  it('decodes the official Antigravity unified OAuth protobuf without exposing it', () => {
-    const field = (number: number, value: string | Buffer): Buffer => {
-      const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value)
-      const varint = (input: number): Buffer => {
-        const output: number[] = []
-        let remaining = input
-        do {
-          const byte = remaining & 0x7f
-          remaining = Math.floor(remaining / 128)
-          output.push(remaining ? byte | 0x80 : byte)
-        } while (remaining)
-        return Buffer.from(output)
-      }
-      return Buffer.concat([varint((number << 3) | 2), varint(bytes.length), bytes])
-    }
-    const tokenInfo = Buffer.concat([
-      field(1, 'ya29.test-access-token'),
-      field(3, '1//test-refresh-token')
-    ]).toString('base64')
-    const wrapper = field(1, tokenInfo)
-    const entry = Buffer.concat([
-      field(1, 'oauthTokenInfoSentinelKey'),
-      field(2, wrapper)
-    ])
-    const encoded = field(1, entry).toString('base64')
-
-    expect(decodeAntigravityUnifiedOAuth(encoded)).toEqual({
-      accessToken: 'ya29.test-access-token',
-      refreshToken: '1//test-refresh-token'
-    })
   })
 })

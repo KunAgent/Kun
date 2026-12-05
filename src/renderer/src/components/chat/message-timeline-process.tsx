@@ -11,7 +11,7 @@ import {
 import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { useDeferredRender } from '../../hooks/use-deferred-render'
 import { DiffView } from '../DiffView'
-import { AssistantMarkdown } from './AssistantMarkdown'
+import { AssistantMarkdown, stripHtmlComments } from './AssistantMarkdown'
 import { GeneratedFilesPanel } from './message-timeline-bubbles'
 import {
   isBackgroundSubagentNoticeBlock
@@ -123,6 +123,9 @@ export function ProcessSectionRow({
   })
   const SectionIcon = processSectionIcon(section)
   const reasoningText = section.kind === 'reasoning' ? getReasoningSectionText(section) : ''
+  const liveReasoningPreview = !expanded && active && processing
+    ? latestActiveReasoningPreview(section)
+    : ''
   const canToggleSection = hasDetails && !forceExpanded
   const showActiveError = active && hasRuntimeError
   const shouldDeferDetails = section.kind !== 'subagent'
@@ -224,6 +227,17 @@ export function ProcessSectionRow({
         </div>
       )}
 
+      {!expanded && liveReasoningPreview ? (
+        <button
+          type="button"
+          data-live-reasoning-preview
+          onClick={() => canToggleSection && setUserExpanded(true)}
+          className="mt-0.5 line-clamp-2 max-w-full text-left text-[12.5px] leading-5 text-ds-faint/85 transition hover:text-ds-muted"
+        >
+          {liveReasoningPreview}
+        </button>
+      ) : null}
+
       {expanded ? (
         <div
           ref={deferredDetailRef}
@@ -260,6 +274,22 @@ export function ProcessSectionRow({
 
 const processBlockKey = (block: ChatBlock): string => block.id
 const containsProcessBlock = (block: ChatBlock, blockId: string): boolean => block.id === blockId
+
+function latestActiveReasoningPreview(section: ProcessSection): string {
+  if (section.kind !== 'reasoning' && section.kind !== 'execution') return ''
+  for (let index = section.blocks.length - 1; index >= 0; index -= 1) {
+    const block = section.blocks[index]
+    if (block?.kind !== 'reasoning') continue
+    const lines = stripHtmlComments(block.text)
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+)/, '').replace(/\*\*(.*?)\*\*/g, '$1').trim())
+      .filter(Boolean)
+    if (lines.length === 0) continue
+    const snippet = lines.slice(-2).join(' · ')
+    return snippet.length > 220 ? `…${snippet.slice(-219)}` : snippet
+  }
+  return ''
+}
 
 function ProcessStackRows({
   blocks,

@@ -5,7 +5,7 @@ import {
 } from './chat-store-side-actions'
 import { DEFAULT_KUN_MODEL } from '@shared/app-settings'
 import type { ChatState } from './chat-store-types'
-import type { AgentProvider, NormalizedThread, ThreadEventSink } from '../agent/types'
+import type { AgentProvider, NormalizedThread, ThreadDetail, ThreadEventSink } from '../agent/types'
 
 type Harness = {
   state: ChatState
@@ -40,7 +40,7 @@ class FakeProvider implements AgentProvider {
   async createThread(): Promise<NormalizedThread> {
     throw new Error('not used')
   }
-  async getThreadDetail() {
+  async getThreadDetail(): Promise<ThreadDetail> {
     return { blocks: [], latestSeq: 0 }
   }
   async getThreadState() {
@@ -619,5 +619,49 @@ describe('chat-store-side-actions', () => {
     await actions.closeSideConversation(id)
     expect(state.activeThreadId).toBe('thr_other')
     expect(state.busy).toBe(false)
+  })
+
+  it('recovers side conversation on replay_stream_error by rehydrating detail and resubscribing', async () => {
+    const { actions, state, provider } = buildHarness()
+    const id = (await actions.spawnSideConversation())!
+    const detailSpy = vi.spyOn(provider, 'getThreadDetail').mockResolvedValueOnce({
+      blocks: [{ kind: 'assistant' as const, id: 'side_a_1', turnId: 'turn_side_1', text: 'Recovered reply' }],
+      latestSeq: 88
+    })
+    const sink = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+    const err = Object.assign(new Error('frame too large'), { code: 'replay_stream_error', threadId: id })
+
+    sink.onError(err)
+    await vi.waitFor(() => {
+      expect(detailSpy).toHaveBeenCalledWith(id)
+      expect(state.sideConversations[id].lastSeq).toBe(88)
+    })
+
+    expect(state.sideConversations[id].error).toBeNull()
+    expect(state.sideConversations[id].blocks).toEqual([
+      { kind: 'assistant', id: 'side_a_1', turnId: 'turn_side_1', text: 'Recovered reply' }
+    ])
+    expect(provider.subscribeMock.mock.calls.at(-1)?.[1]).toBe(88)
+  })
+
+  it('isolates side live buffers across turn boundaries and ignores whitespace-only opening deltas', async () => {
+    const { actions, state, provider } = buildHarness()
+    const id = (await actions.spawnSideConversation())!
+    const sink = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+
+    sink.onDeltas([
+      { seq: 1, threadId: id, turnId: 'turn_1', itemId: 'a_1', kind: 'agent_message', text: '\n\n' },
+      { seq: 2, threadId: id, turnId: 'turn_1', itemId: 'a_1', kind: 'agent_message', text: 'Turn 1 answer' }
+    ])
+    expect(state.sideConversations[id].liveAssistant).toBe('Turn 1 answer')
+
+    sink.onDeltas([
+      { seq: 3, threadId: id, turnId: 'turn_2', itemId: 'a_2', kind: 'agent_message', text: 'Turn 2 answer' }
+    ])
+    expect(state.sideConversations[id].liveAssistant).toBe('Turn 2 answer')
+    expect(state.sideConversations[id].liveAssistantTurnId).toBe('turn_2')
+    expect(state.sideConversations[id].blocks).toContainEqual(
+      expect.objectContaining({ kind: 'assistant', id: 'a_1', turnId: 'turn_1', text: 'Turn 1 answer' })
+    )
   })
 })

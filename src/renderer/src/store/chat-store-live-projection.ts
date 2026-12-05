@@ -73,7 +73,7 @@ function liveBufferIsCoherent(input: {
   createdAt?: string
   currentTurnId: string | null
 }): boolean {
-  if (!input.text.trim()) {
+  if (!input.text) {
     return !input.itemId && !input.turnId && !input.createdAt
   }
   return Boolean(
@@ -90,11 +90,11 @@ export function liveProjectionIsCoherent(source: LiveProjectionSource): boolean 
   const liveReasoning = source.liveReasoning ?? ''
   const liveAssistant = source.liveAssistant ?? ''
   const hasLiveState = Boolean(
-    liveReasoning.trim() ||
+    liveReasoning.length > 0 ||
     source.liveReasoningItemId ||
     source.liveReasoningTurnId ||
     source.liveReasoningCreatedAt ||
-    liveAssistant.trim() ||
+    liveAssistant.length > 0 ||
     source.liveAssistantItemId ||
     source.liveAssistantTurnId ||
     source.liveAssistantCreatedAt

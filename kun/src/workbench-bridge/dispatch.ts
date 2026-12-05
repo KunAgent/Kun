@@ -145,7 +145,7 @@ export function attachWorkbenchDispatch(bridge: WorkbenchBridge, service: AgentD
         ? 'stopping' : 'cancelled', target }
       if (link.status === 'awaiting_confirmation') return pending.includes(intent.state) ? null : { state: 'absent' }
       if (link.status === 'queued') return { state: 'queued', target }
-      if (link.status === 'running' || link.status === 'needs_attention') return { state: 'running', target }
+      if (link.status === 'running' || link.status === 'needs_attention' || link.status === 'waiting') return { state: 'running', target }
       if (link.status === 'recovery_required') return null
       if (link.status === 'completed') {
         const review = link.outcomeRequestId ? (await bridge.store.get<RoomRequestState>('request', link.outcomeRequestId))?.value : undefined

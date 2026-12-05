@@ -6,6 +6,7 @@ import type {
   HarnessTransport
 } from '../contracts/harness.js'
 import type { HarnessCapabilities } from '../contracts/harness-capabilities.js'
+import { harnessAccountKind } from '../contracts/harness-accounts.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { Turn } from '../contracts/turns.js'
 import type { DelegatedTurnRuntime } from '../runtime/delegated-turn-runtime.js'
@@ -79,6 +80,7 @@ export type HarnessRouterDeps = {
   runtimes(): Partial<Record<HarnessTransport, DelegatedTurnRuntime>>
   providerKinds(): ProviderKindsView
   defaultModel(): string | undefined
+  accountModel?(id: HarnessId, source: string | undefined, mode: HarnessRoute['credentialMode']): string | undefined
   /**
    * Last probed detector status; undefined means "never probed" and the
    * not-ready gate is skipped (an unprobed harness is not a known-missing
@@ -115,8 +117,8 @@ export class HarnessRouter {
 
   resolve(thread: ThreadRecord, turn: Turn): HarnessResolveResult {
     const kinds = this.deps.providerKinds()
-    const harnessId: HarnessId =
-      turn.harnessId ?? thread.harnessId ?? legacyHarnessForProvider(turn.actingModelRoute?.providerId ?? turn.providerId, kinds)
+    const providerId = turn.actingModelRoute?.providerId ?? turn.providerId ?? thread.providerId ?? undefined
+    const harnessId: HarnessId = turn.harnessId ?? thread.harnessId ?? legacyHarnessForProvider(providerId, kinds)
     const definition = this.deps.catalog.get(harnessId)
     if (!definition) {
       return {
@@ -148,13 +150,14 @@ export class HarnessRouter {
         )
       }
     }
+    const credentialMode = turn.credentialMode ?? defaultCredentialMode(harnessId, definition)
+    const kind = harnessAccountKind(harnessId, credentialMode)
     const route: HarnessRoute = {
       harnessId,
-      ...(turn.gatewayBinding ? { gatewayBinding: turn.gatewayBinding } : {
-        providerId: turn.actingModelRoute?.providerId ?? turn.providerId ?? thread.providerId ?? undefined }),
-      model: (turn.gatewayBinding ? undefined : turn.actingModelRoute?.model) ?? turn.model ?? thread.model ?? this.deps.defaultModel() ?? '',
-      credentialMode:
-        turn.credentialMode ?? defaultCredentialMode(harnessId, definition)
+      ...(turn.gatewayBinding ? { gatewayBinding: turn.gatewayBinding } : { providerId }),
+      model: (turn.gatewayBinding ? undefined : turn.actingModelRoute?.model) ?? turn.model ?? thread.model ??
+        (kind ? this.deps.accountModel?.(harnessId, providerId, credentialMode) ?? (kind === 'cursor-sdk' ? 'auto' : 'default') : this.deps.defaultModel() ?? ''),
+      credentialMode
     }
     if (route.gatewayBinding && (harnessId === 'kun' || route.credentialMode !== 'kun-gateway')) {
       return { ok: false, error: new HarnessAdmissionError('route_unsupported', 'Structured gateway aliases require an external Agent in gateway mode') }

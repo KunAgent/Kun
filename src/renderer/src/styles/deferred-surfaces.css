@@ -1,0 +1,17 @@
+/* Surface sheets that no first screen needs: Settings, Write, Workflow and the
+   graph/canvas workbenches. styles/deferred-surfaces.ts imports this file after
+   the first frame; order matches the old entry order so later overrides win. */
+@import './settings-layout.css';
+@import './settings-chrome.css';
+@import './settings-controls.css';
+@import './settings-pages.css';
+@import './settings-features.css';
+@import './surfaces-write.css';
+@import './write-editor.css';
+@import './write-rich-editor.css';
+@import './write-rich-blocks.css';
+@import './write-rich-ui.css';
+@import './write-format-toolbar.css';
+@import './workflow-canvas.css';
+@import './graph-workbench.css';
+@import './provider-quota-panel.css';

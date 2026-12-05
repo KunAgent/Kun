@@ -1,4 +1,5 @@
 import { ProviderRemovalActions } from './provider-removal-actions'
+import { harnessOwnsAccountKind } from '../../../../kun/src/contracts/harness-accounts'
 import { ProviderAccountsWorkspace } from './provider-accounts-workspace'
 import { ProviderConfigurationExchange } from './provider-configuration-exchange'
 import { ProviderTemplateActions } from './provider-template-actions'
@@ -14,6 +15,11 @@ import { textInputClass, providerSelectControlClass } from './settings-section-p
 import { settingsButtonClass } from './settings-button'
 
 type T = (key: string, options?: Record<string, unknown>) => string
+
+function modelProviderConnections(snapshot: ProviderConfigurationSnapshot): ProviderConfigurationSnapshot {
+  return { ...snapshot, connections: snapshot.connections.filter((connection) => !harnessOwnsAccountKind(connection.kind)) }
+}
+
 export function ProviderConfigurationPanel({ t, activeProviderId }: { t: T; activeProviderId?: string }) {
   const [open, setOpen] = useState(false)
   const [snapshot, setSnapshot] = useState<ProviderConfigurationSnapshot>()
@@ -27,7 +33,7 @@ export function ProviderConfigurationPanel({ t, activeProviderId }: { t: T; acti
   const connection = snapshot?.connections.find((item) => item.id === selected)
   const groups = Object.values(snapshot?.configuration.groups ?? {})
   const reload = async () => {
-    const next = await loadProviderConfiguration(); setSnapshot(next)
+    const next = modelProviderConnections(await loadProviderConfiguration()); setSnapshot(next)
     setSelected((value) => next.connections.some((item) => item.id === value) ? value : next.connections[0]?.id ?? '')
   }
   const run = async (action: () => Promise<void>) => {
@@ -52,7 +58,7 @@ export function ProviderConfigurationPanel({ t, activeProviderId }: { t: T; acti
   const apply = async () => {
     if (!preview) return
     const result = await commitProviderConfiguration(preview)
-    setSnapshot(result.snapshot); setPreview(undefined)
+    setSnapshot(modelProviderConnections(result.snapshot)); setPreview(undefined)
     setNotice(t(result.applied ? 'providerConfiguration.applied' : 'providerConfiguration.pendingActivation'))
   }
   return <details className="mt-4 rounded-xl border border-ds-border bg-ds-card" open={open}
@@ -143,7 +149,7 @@ export function ProviderConfigurationPanel({ t, activeProviderId }: { t: T; acti
               defaults: groupBase.trim() ? { baseUrl: groupBase.trim() } : {} } }
           ]))}>{t('providerConfiguration.createGroup')}</button>
         </div>
-        <ProviderConfigurationExchange snapshot={snapshot} onApplied={setSnapshot} t={t} />
+        <ProviderConfigurationExchange snapshot={snapshot} onApplied={(next) => setSnapshot(modelProviderConnections(next))} t={t} />
       </> : null}
       {preview ? <div className="space-y-2 rounded-lg border border-ds-border-muted p-3">
         <p>{t('providerConfiguration.impact', { count: preview.affectedConnections.length })}</p>

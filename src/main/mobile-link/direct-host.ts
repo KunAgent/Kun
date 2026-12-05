@@ -129,6 +129,12 @@ export class DirectHost {
       grants: this.settings.grants.map(({ secret: _secret, deviceId, ...grant }) => ({ ...grant,
         online: [...this.connections].some(connection => connection.grant?.deviceId === deviceId && connection.current()) })) }
   }
+  htmlSyncTarget(grantId: string) {
+    const { registry, ownerId } = this
+    const grant = registry?.settings.grants.find(item => item.id === grantId)
+    if (!ownerId || ownerId !== this.deps.owner() || !this.server?.listening || !grant?.scopes.includes('personal') || !registry?.valid(grant)) return
+    return { accountId: ownerId, grantId, authority: grant.id }
+  }
   async pair(scopes?: unknown) {
     const registry = this.registry, owner = this.ownerId
     if (!registry || !this.server?.listening || owner !== this.deps.owner()) throw Error('DIRECT_NOT_RUNNING')

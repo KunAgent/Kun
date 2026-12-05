@@ -1,5 +1,9 @@
 {
   "marketSkillInstalled": "已从{{source}}安装 {{name}}：{{path}}",
   "marketSkillInstallFailed": "安装 {{name}} 失败：{{message}}",
-  "marketMcpPlanFailed": "无法准备 {{name}}：{{message}}"
+  "marketMcpPlanFailed": "无法准备 {{name}}：{{message}}",
+  "marketHubLoginRequired": "使用 Kun 账号浏览和安装社区 Skill 与 MCP。",
+  "marketHubSignIn": "登录 Kun",
+  "marketHubReleaseChanged": "此 Kun Hub 版本已变更，请刷新市场后重试。",
+  "marketHubCredentialsRequired": "请填写此 MCP 服务需要的凭据。"
 }

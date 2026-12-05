@@ -129,6 +129,9 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                             <span>{channelEnabled ? t('clawImEnabled') : t('clawImDisabled')}</span>
                             <button
                               type="button"
+                              role="switch"
+                              aria-checked={channelEnabled}
+                              aria-label={t('clawImConnectionEnabled')}
                               onClick={() => setChannelEnabled((value: boolean) => !value)}
                               className={`relative h-6 w-11 rounded-full transition ${
                                 channelEnabled ? 'bg-accent/80' : 'bg-ds-border'
@@ -383,6 +386,9 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                                   <span>{imEnabled ? t('clawImEnabled') : t('clawImDisabled')}</span>
                                   <button
                                     type="button"
+                                    role="switch"
+                                    aria-checked={imEnabled}
+                                    aria-label={t('clawWebhookEnabled')}
                                     onClick={() => setImEnabled((value: boolean) => !value)}
                                     className={`relative h-6 w-11 rounded-full transition ${
                                       imEnabled ? 'bg-accent/80' : 'bg-ds-border'

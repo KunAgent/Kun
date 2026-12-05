@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../use-dialog-focus'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Braces, FlaskConical, Loader2, Star, Trash2, X } from 'lucide-react'
@@ -440,6 +441,7 @@ function TestNodeDialog({
   onBeforeTest?: () => Promise<void>
   onClose: () => void
 }): ReactElement {
+  const focus = useDialogFocus(onClose)
   const { t } = useTranslation('common')
   const [mock, setMock] = useState(initialMock)
   const [running, setRunning] = useState(false)
@@ -465,7 +467,11 @@ function TestNodeDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6" onClick={onClose}>
       <div
-        className="flex max-h-[80vh] w-[520px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-xl"
+        className="flex max-h-[min(100%,80vh)] w-[520px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-xl"
+        {...focus}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('workflowTestNode')}
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex shrink-0 items-center justify-between border-b border-ds-border px-5 py-3.5">
@@ -475,8 +481,9 @@ function TestNodeDialog({
           </div>
           <button
             type="button"
+            aria-label={t('close')}
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
           >
             <X className="h-4 w-4" strokeWidth={1.8} />
           </button>

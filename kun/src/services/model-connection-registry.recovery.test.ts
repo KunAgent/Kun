@@ -266,12 +266,12 @@ describe('ModelConnectionRegistry', () => {
       let releaseRecovery!: () => void
       const released = new Promise<void>((resolve) => { releaseRecovery = resolve })
       let blockRecovery = false
-      const { a, b } = await sharedManagerRegistryPair({
+      const { a: { harnessAccounts: a }, b: { harnessAccounts: b } } = await sharedManagerRegistryPair({
         optionsA: { credentialFenceTtlMs: 60_000, nowMs: () => now },
         optionsB: {
           credentialFenceTtlMs: 60_000,
           nowMs: () => now,
-          onChanged: async (connections) => {
+          onHarnessAccountsChanged: async (connections) => {
             if (!blockRecovery || connections.providers.get('sdk-provider')?.apiKey !== 'sdk-secret') return
             blockRecovery = false
             recoveryStarted()

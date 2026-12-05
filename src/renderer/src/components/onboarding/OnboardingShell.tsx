@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../use-dialog-focus'
 import { useEffect } from 'react'
 import { trackProduct } from '../../product-analytics/client'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
@@ -75,17 +76,22 @@ export function OnboardingShell(props: OnboardingShellProps): ReactElement {
   useEffect(() => {
     if (!props.preview) trackProduct({ name: 'onboarding_step', properties: { step: props.step, action: 'entered' } })
   }, [props.step, props.preview])
+  const focus = useDialogFocus<HTMLElement>()
   const currentIndex = onboardingStepIndex(props.step)
   const mascot = MASCOTS[props.step]
   return (
     <div className="kun-onb ds-no-drag" data-leaving={props.leaving ? 'true' : undefined} data-onboarding-step={props.step}>
       <div className="kun-onb-scrim" aria-hidden="true" />
       <section
+        {...focus}
         role="dialog"
         aria-modal="true"
         aria-labelledby="kun-onb-title"
         className="kun-onb-dialog"
-        onKeyDown={props.onEnter}
+        onKeyDown={event => {
+          focus.onKeyDown(event)
+          if (!event.defaultPrevented) props.onEnter?.(event)
+        }}
       >
         <aside className="kun-onb-stage" aria-label={t('onboarding.progressLabel')}>
           <div className="kun-onb-aurora" aria-hidden="true"><span /><span /><span /></div>
@@ -159,7 +165,7 @@ export function OnboardingShell(props: OnboardingShellProps): ReactElement {
                 </button>
               ) : null}
             </div>
-            <h1 id="kun-onb-title" className="kun-onb-title">{props.title}</h1>
+            <h1 aria-live="polite" id="kun-onb-title" className="kun-onb-title">{props.title}</h1>
             <p className="kun-onb-subtitle">{props.subtitle}</p>
           </header>
           <div key={props.contentKey} className="kun-onb-body kun-onb-enter" data-direction={props.direction}>

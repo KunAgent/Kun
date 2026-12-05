@@ -3,7 +3,9 @@ import {
   type WorkerNotice
 } from '../contracts/ade.js'
 import { adeNoticesFile } from './ade-paths.js'
-import { readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
+import { pruneBoundedAdeRecords, readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
+
+const MAX_PERSISTED_WORKER_NOTICES = 1_024
 
 /**
  * Minimal write-side surface for worker notices. The store satisfies it
@@ -102,6 +104,12 @@ export class FileWorkerNoticeStore {
   }
 
   private async writeFile(teamId: string, notices: WorkerNotice[]): Promise<void> {
-    await writeAdeJson(adeNoticesFile(this.dataDir, teamId), { version: 1, notices })
+    const bounded = pruneBoundedAdeRecords(
+      notices,
+      MAX_PERSISTED_WORKER_NOTICES,
+      (notice) => notice.ackedAt !== undefined,
+      (notice) => notice.ackedAt ?? notice.createdAt
+    )
+    await writeAdeJson(adeNoticesFile(this.dataDir, teamId), { version: 1, notices: bounded })
   }
 }

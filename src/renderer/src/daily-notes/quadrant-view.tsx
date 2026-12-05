@@ -1,5 +1,7 @@
 import { useRef, useState, type DragEvent } from 'react'
 import { Inbox } from 'lucide-react'
+import { ListExitRow } from '../components/sidebar/ListExitRow'
+import { useListExitMotion } from '../components/sidebar/use-list-exit-motion'
 import type { DailyNotesCopy } from './copy'
 import { TaskAdder, TaskTitleRow, type OpenTask } from './task-list'
 import {
@@ -16,11 +18,17 @@ type Props = {
   onAddTask: (title: string, quadrant: Quadrant) => void
 }
 
+function noteTaskKey(task: NoteTask): string {
+  return task.taskId ?? String(task.line)
+}
+
 export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, onMoveTask, onAddTask }: Props) {
   const draggingTask = useRef<NoteTask | null>(null)
   const [dragging, setDragging] = useState<number | null>(null)
   const [dropTarget, setDropTarget] = useState<Quadrant | 'unsorted' | null>(null)
+  const taskExits = useListExitMotion<NoteTask>(noteTaskKey)
   const unsorted = tasks.filter(task => task.quadrant === null)
+  const renderedUnsorted = taskExits.merge('quadrant:unsorted', unsorted)
 
   const endDrag = (): void => {
     draggingTask.current = null
@@ -46,22 +54,27 @@ export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, 
       event.preventDefault()
       endDrag()
       const next = zone === 'unsorted' ? null : zone
-      if (task.quadrant !== next) onMoveTask(task, next)
+      if (task.quadrant !== next) {
+        taskExits.begin(noteTaskKey(task))
+        onMoveTask(task, next)
+      }
     }
   })
 
-  const renderItem = (task: NoteTask) => (
-    <TaskTitleRow key={task.taskId ?? task.line} task={task} copy={copy} disabled={disabled}
-      onOpen={onOpenTask} onToggle={done => onToggleTask(task, done)} drag={{
-        active: dragging === task.line,
-        onStart: event => {
-          draggingTask.current = task
-          setDragging(task.line)
-          event.dataTransfer.effectAllowed = 'move'
-          event.dataTransfer.setData('text/plain', task.text)
-        },
-        onEnd: endDrag
-      }} />
+  const renderItem = (task: NoteTask, exiting = false) => (
+    <ListExitRow key={noteTaskKey(task)} exiting={exiting}>
+      <TaskTitleRow task={task} copy={copy} disabled={disabled || exiting}
+        onOpen={onOpenTask} onToggle={done => onToggleTask(task, done)} drag={exiting ? undefined : {
+          active: dragging === task.line,
+          onStart: event => {
+            draggingTask.current = task
+            setDragging(task.line)
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('text/plain', task.text)
+          },
+          onEnd: endDrag
+        }} />
+    </ListExitRow>
   )
 
   return (
@@ -70,6 +83,7 @@ export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, 
         {QUADRANTS.map(quadrant => {
           const title = copy[`q${quadrant}`]
           const items = tasks.filter(task => task.quadrant === quadrant)
+          const renderedItems = taskExits.merge(`quadrant:${quadrant}`, items)
           return (
             <section key={quadrant} data-quadrant={quadrant} aria-label={title}
               className={`note-quadrant-card${dropTarget === quadrant ? ' is-drop-target' : ''}`} {...dropZone(quadrant)}>
@@ -78,13 +92,15 @@ export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, 
                 <h2>{title}</h2>
                 <span>{items.length}</span>
               </header>
-              {items.length > 0 ? items.map(renderItem) : <p className="note-quadrant-empty">{copy.noTasks}</p>}
+              {renderedItems.length > 0
+                ? renderedItems.map(({ item, exiting }) => renderItem(item, exiting))
+                : <p className="note-quadrant-empty">{copy.noTasks}</p>}
               <TaskAdder copy={copy} group={title} disabled={disabled} onAdd={title => onAddTask(title, quadrant)} />
             </section>
           )
         })}
       </div>
-      {(unsorted.length > 0 || dragging !== null) && (
+      {(renderedUnsorted.length > 0 || dragging !== null) && (
         <section data-quadrant="unsorted" aria-label={copy.unsorted}
           className={'note-unsorted-tray' + (dropTarget === 'unsorted' ? ' is-drop-target' : '')} {...dropZone('unsorted')}>
           <header className="note-quadrant-head">
@@ -92,7 +108,7 @@ export function QuadrantView({ tasks, copy, disabled, onOpenTask, onToggleTask, 
             <h2>{copy.unsorted}</h2>
             <span>{unsorted.length}</span>
           </header>
-          {unsorted.map(renderItem)}
+          {renderedUnsorted.map(({ item, exiting }) => renderItem(item, exiting))}
         </section>
       )}
     </>

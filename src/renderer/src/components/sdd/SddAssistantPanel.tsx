@@ -30,6 +30,11 @@ import type { AttachmentReference, ChatBlock, RuntimeConnectionStatus } from '..
 import type { QueuedUserMessage } from '../../store/chat-store-types'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import type { SddDraft } from '../../sdd/sdd-draft-store'
+import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
+import {
+  useWorkbenchLiveAssistant,
+  useWorkbenchLiveReasoning
+} from '../workbench/workbench-live-text'
 import { useChatStore } from '../../store/chat-store'
 import { LazyMessageTimeline } from '../chat/LazyMessageTimeline'
 import { FloatingComposer } from '../chat/FloatingComposer'
@@ -63,16 +68,16 @@ const STAGE_ACCENT: Record<Extract<SddWorkflowStage, 'discover' | 'structure' | 
 
 type Props = {
   draft: SddDraft
-  input: string
-  setInput: (value: string) => void
+  input?: string
+  setInput?: (value: string) => void
   mode: 'plan' | 'agent' | 'auto'
   setMode: (value: 'plan' | 'agent' | 'auto') => void
   busy: boolean
   runtimeConnection: RuntimeConnectionStatus
   activeThreadId: string | null
   blocks: ChatBlock[]
-  liveReasoning: string
-  liveAssistant: string
+  liveReasoning?: string
+  liveAssistant?: string
   composerModel: string
   composerProviderId?: string
   composerPickList: string[]
@@ -105,16 +110,16 @@ type Props = {
 
 export function SddAssistantPanel({
   draft,
-  input,
-  setInput,
+  input: inputProp,
+  setInput: setInputProp,
   mode,
   setMode,
   busy,
   runtimeConnection,
   activeThreadId,
   blocks,
-  liveReasoning,
-  liveAssistant,
+  liveReasoning: liveReasoningProp,
+  liveAssistant: liveAssistantProp,
   composerModel,
   composerProviderId,
   composerPickList,
@@ -145,6 +150,15 @@ export function SddAssistantPanel({
   className = ''
 }: Props): ReactElement {
   const { t } = useTranslation('common')
+  // Shared composer state is provided by the draft store, so the panel resolves
+  // it locally instead of making the workbench shell subscribe to keystrokes.
+  const draftInput = useComposerDraftText()
+  const input = inputProp ?? draftInput
+  const setInput: (value: string) => void = setInputProp ?? setComposerDraft
+  const liveAssistantFromStore = useWorkbenchLiveAssistant()
+  const liveReasoningFromStore = useWorkbenchLiveReasoning()
+  const liveAssistant = liveAssistantProp ?? liveAssistantFromStore
+  const liveReasoning = liveReasoningProp ?? liveReasoningFromStore
   const resolveUserInput = useChatStore((s) => s.resolveUserInput)
   const activeThreadRelation = useChatStore((s) => s.activeThreadRelation)
   const activeThreadParentId = useChatStore((s) => s.activeThreadParentId)

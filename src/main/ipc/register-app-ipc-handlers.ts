@@ -64,7 +64,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   registerAppRuntimeIpcHandlers(options)
   registerAgentIntegrationIpcHandlers(options)
   registerAppWorkspaceIpcHandlers(options)
-  registerAppMarketIpcHandlers()
+  registerAppMarketIpcHandlers({ account: accountAccess })
   registerAppUiPluginIpcHandlers(options)
   registerAppKunConfigIpcHandlers(options)
   registerAppGitIpcHandlers(options)

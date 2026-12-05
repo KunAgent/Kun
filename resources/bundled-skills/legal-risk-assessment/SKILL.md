@@ -1,8 +1,3 @@
----
-name: legal-risk-assessment
-description: "Structure legal-risk reviews by issue, rule source, likelihood, impact, evidence, uncertainty, controls, and escalation."
----
-
 # Legal Risk Assessment
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

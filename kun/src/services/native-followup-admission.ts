@@ -71,7 +71,7 @@ export async function commitQueuedTurnPromotion(
     if (result.applied) {
       // Stop must not observe a running record before its abort controller
       // exists. Both become visible inside the same host admission guard.
-      service['inflightTurns'].set(candidate.id, new AbortController())
+      service.registerInflightTurn(candidate.id)
       service['deps'].inflight.begin({ id: candidate.id, kind: 'model', threadId: thread.id, turnId: candidate.id })
     }
     return result

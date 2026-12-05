@@ -22,6 +22,7 @@ export type CompactChromeModel = {
   selectedDay: string
   today: string
   viewMode: CompactToolbarViewMode
+  listLayout?: boolean
   busy: boolean
   page?: { status?: string } | null
   cloud: CloudStatusLike | null
@@ -69,6 +70,7 @@ export function CompactNoteChrome(model: CompactChromeModel) {
         selectedDay={model.selectedDay}
         today={model.today}
         viewMode={model.viewMode}
+        listLayout={model.listLayout}
         pinned={model.pinned}
         canPin={model.canPin}
         busy={model.busy}

@@ -418,12 +418,12 @@ describe('FloatingComposer model controls', () => {
   it('anchors the Code reasoning popover above its own trigger', () => {
     const placement = calculateFloatingReasoningPopoverPlacement({
       anchorRect: { top: 700, right: 650, bottom: 736, left: 550 },
-      popoverHeight: 110,
+      popoverHeight: 98,
       viewportHeight: 900,
       viewportWidth: 1000
     })
 
-    expect(placement).toEqual({ left: 457, top: 578, width: 286 })
+    expect(placement).toEqual({ left: 472, top: 594, width: 256 })
   })
 
   it('keeps the context capacity popover inside the viewport', () => {

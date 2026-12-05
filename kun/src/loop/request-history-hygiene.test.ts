@@ -252,4 +252,28 @@ describe('applyRequestHistoryHygiene cumulative tool-result budget', () => {
     expect(out[0]?.kind === 'tool_call' ? out[0].arguments.html : '')
       .toContain('cache hygiene: omitted completed design_component.html argument')
   })
+
+  it('keeps prior-turn compacted outputs and cumulative digests byte-identical when currentTurnId advances', () => {
+    const big = 'line content '.repeat(120)
+    const turn1Items: TurnItem[] = [
+      { ...toolResult('t1_a', big), turnId: 'turn_1' },
+      { ...toolResult('t1_b', big), turnId: 'turn_1' },
+      { ...toolResult('t1_c', big), turnId: 'turn_1' },
+      { ...toolResult('t1_d', big), turnId: 'turn_1' }
+    ]
+    const options = {
+      maxToolResultBytes: 512,
+      maxToolResultTokens: 128,
+      maxCumulativeToolResultTokens: 200,
+      keepRecentToolResults: 1
+    }
+    const atTurn1 = applyRequestHistoryHygiene(turn1Items, options, { currentTurnId: 'turn_1' })
+    const turn2Items: TurnItem[] = [
+      ...turn1Items,
+      { ...toolResult('t2_a', 'small next turn output'), turnId: 'turn_2' }
+    ]
+    const atTurn2 = applyRequestHistoryHygiene(turn2Items, options, { currentTurnId: 'turn_2' })
+
+    expect(atTurn2.slice(0, turn1Items.length)).toEqual(atTurn1)
+  })
 })

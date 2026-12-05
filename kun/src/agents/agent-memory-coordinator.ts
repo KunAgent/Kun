@@ -13,6 +13,7 @@ import { canonicalMemoryHash } from '../memory/memory-record-normalizer.js'
 import { agentStableId } from './agent-identity-service.js'
 import { prepareAgentMemoryCapture, extractAgentMemories } from './agent-memory-extraction.js'
 import type { AgentMemoryCapture, AgentMemoryCaptureResult, AgentMemoryCandidate } from './agent-memory-capture-types.js'
+import { evaluateDecisionSalvage, isProtectedDecisionMemory } from './agent-memory-salvage.js'
 
 type Active = { jobId: string; controller: AbortController; done: boolean; promise: Promise<void>; result?: AgentMemoryCaptureResult }
 
@@ -56,6 +57,15 @@ export class AgentMemoryCoordinator {
       const topic = await this.deps.store.get<RoomPeerTopic>('peer_topic', row.value.rootRequestId)
       const request = await this.deps.store.get<RoomRequestState>('request', row.value.rootRequestId)
       if (topic && !['idle', 'paused'].includes(topic.value.status) || !topic && request?.value.status !== 'completed') continue
+      if (request?.value.roomSnapshot.conversationKind === 'user_agent' && row.value.status === 'pending') {
+        // A final bubble may be published inside a live turn. The root can
+        // already be completed (e.g. a quoted reply); wait for the actual run.
+        const publications = await Promise.all(row.value.messageIds.slice(-6).map((id) => this.deps.store.get<RoomMessage>('message', id)))
+        const live = await Promise.all([...new Set(publications.map((message) => message?.value.originRunId).filter(Boolean))]
+          .map((id) => this.deps.store.get<import('../contracts/room-runs.js').RoomRunRecord>('room_run', id!)))
+        if (live.some((run) => run?.roomId === row.value.roomId && run.value.phase === 'conversation' &&
+          ['queued', 'running'].includes(run.value.status))) continue
+      }
       progressed = true
       if (row.value.status === 'running') {
         // No durable extraction handle exists after restart. Count the lost attempt; never acknowledge its source.
@@ -227,10 +237,11 @@ export class AgentMemoryCoordinator {
             decided.candidate.sources.map((source) => source.id + ':' + source.contentHash).sort().join('|'), decided.candidate.content)
           const store = this.deps.agentMemory!.store()
           if (!store.createWithId) throw new Error('idempotent memory storage unavailable')
+          const salvage = evaluateDecisionSalvage(decided.candidate)
           const memory = await store.createWithId(id, { ...decided.candidate, scope: 'user',
             agentContext: { schemaVersion: 1, agentId: job.participantAgentId, sourceConversationId: job.memoryConversationId ?? job.roomId,
               sourceHandoffId: job.memoryConversationId === job.roomId ? job.handoffId : undefined,
-              sourceRootRequestId: job.rootRequestId, sourceTaskId: job.taskScopeId, shared: false, sharedConversationIds: [], sharedProjectRoots: [], locked: false,
+              sourceRootRequestId: job.rootRequestId, sourceTaskId: job.taskScopeId, shared: false, sharedConversationIds: [], sharedProjectRoots: [], locked: salvage.protected,
               originFingerprint: createHash('sha256').update(JSON.stringify(decided.candidate.sources)).digest('hex') },
             provenance: { kind: 'inference', origin: 'agent-memory-capture:' + job.runId } })
           record.status = 'completed'; record.memoryId = memory.id; saved++
@@ -242,8 +253,11 @@ export class AgentMemoryCoordinator {
           pending++
         } else {
           const target = decided.targetId ? await this.deps.agentMemory!.find(job.participantAgentId, decided.targetId) : null
-          record.reason = target && target.agentContext?.locked ? 'user_locked' :
-            target && canonicalMemoryHash(target) !== decided.targetFingerprint ? 'source_changed' : 'conflicting_memory'
+          const autoSalvagedDecision = Boolean(target && target.provenance?.kind === 'inference' && evaluateDecisionSalvage(target).protected)
+          record.reason = autoSalvagedDecision ? 'decision_protected' :
+            target && target.agentContext?.locked ? 'user_locked' :
+              target && isProtectedDecisionMemory(target) ? 'decision_protected' :
+                target && canonicalMemoryHash(target) !== decided.targetFingerprint ? 'source_changed' : 'conflicting_memory'
           pending++
         }
         await this.deps.store.commit({ requestId: candidateId,

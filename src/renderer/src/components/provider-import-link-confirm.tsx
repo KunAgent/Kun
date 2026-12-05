@@ -1,3 +1,4 @@
+import { useDialogFocus } from './use-dialog-focus'
 import type { StagedProviderImportLink } from '@shared/kun-gui-api'
 import { Loader2, ShieldAlert, X } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
@@ -29,6 +30,7 @@ export function ProviderImportLinkConfirmDialog({
   onCancel: () => void
   onConfirm: (providerId: string, unchanged?: boolean) => void
 }): ReactElement {
+  const focus = useDialogFocus(onCancel)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const host = hostLabel(staged)
@@ -58,6 +60,7 @@ export function ProviderImportLinkConfirmDialog({
   return (
     <div
       className="ds-no-drag fixed inset-0 z-[60] grid place-items-center overscroll-none bg-slate-950/40 p-4 backdrop-blur-md dark:bg-black/65"
+      {...focus}
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="provider-import-link-title"

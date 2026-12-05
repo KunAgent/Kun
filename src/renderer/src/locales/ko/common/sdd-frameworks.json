@@ -524,6 +524,7 @@
   "thoughtStep": "생각({{count}}걸음)",
   "thoughtSteps": "생각({{count}}걸음)",
   "timelineShowEarlierTurns": "이전 턴 {{count}}개 표시",
+  "timelineShowEarlierHistory": "이전 대화 내용 보기",
   "timelineCollapseEarlierTurns": "최근 턴만 표시",
   "timelineJumpRailLabel": "질문으로 이동",
   "timelineJumpTurn": "질문 {{index}}으로 이동",

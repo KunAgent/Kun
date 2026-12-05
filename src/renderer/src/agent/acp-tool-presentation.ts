@@ -5,7 +5,7 @@ export function acpToolPresentation(item: CoreTurnItemJson): {
   meta: Record<string, unknown>; filePath?: string; command?: string
 } | undefined {
   if (!item.toolName?.startsWith('acp:')) return undefined
-  const side = record(item.meta?.delegatedTool)
+  const side = record(item.meta?.toolPresentation ?? item.meta?.delegatedTool)
   const args = record(item.arguments)
   const output = record(item.output)
   const rawInput = record(side.input ?? args.rawInput)
@@ -21,6 +21,7 @@ export function acpToolPresentation(item: CoreTurnItemJson): {
     acpOutput: side.output,
     acpText: string(side.text) ?? (item.kind === 'tool_result' && typeof item.output === 'string' ? item.output : string(output.text)),
     acpFileContent: typeof side.fileContent === 'string' ? side.fileContent : undefined, acpDiffs: diffs,
+    acpDiffDigest: string(side.diffDigest),
     acpTerminals: Array.isArray(side.terminals) ? side.terminals : undefined,
     acpTruncated: side.truncated,
     command, cwd: string(side.cwd) ?? string(rawInput.cwd),

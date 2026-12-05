@@ -77,6 +77,15 @@ const SettingsView = lazy(loadSettingsView)
 const InitialSetupDialog = lazy(loadInitialSetupDialog)
 const MobileAppShell = lazy(loadMobileAppShell)
 
+/**
+ * Warms the default route chunk while the desktop splash screen is still
+ * visible. It only fetches module code: stores keep waiting for the desktop
+ * `ready` phase, which is what makes overlapping the download safe.
+ */
+export function preloadWorkbenchRoute(): Promise<void> {
+  return loadWorkbench().then(() => undefined)
+}
+
 export const prepareInitialWorkbench = createInitialWorkbenchPreparer({
   boot: () => useChatStore.getState().boot(),
   getSnapshot: () => useChatStore.getState(),
@@ -233,7 +242,7 @@ export default function AppShell(): React.ReactElement {
         <WorkbenchFlash />
         {initialSetupOpen ? (
           surface === 'mobile' ? (
-            <div className="kun-mobile-setup-hint" role="alertdialog" aria-modal="true">
+            <div className="kun-mobile-setup-hint" role="alertdialog" aria-modal="true" aria-label={i18n.t('mobileSetupRequiredTitle')}>
               <div className="kun-mobile-setup-hint-card">
                 <h2>{i18n.t('mobileSetupRequiredTitle')}</h2>
                 <p>{i18n.t('mobileSetupRequiredBody')}</p>

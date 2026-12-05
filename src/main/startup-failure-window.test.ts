@@ -42,7 +42,7 @@ const electron = vi.hoisted(() => {
     BrowserWindow: vi.fn(function MockBrowserWindow(_options?: unknown) {
       return window
     }),
-    clipboard: { writeText: vi.fn() },
+    clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
     dialog: { showErrorBox: vi.fn() },
     shell: { openPath: vi.fn().mockResolvedValue('') },
     webHandlers,
@@ -76,6 +76,7 @@ beforeEach(() => {
   electron.windowHandlers.clear()
   electron.window.loadURL.mockResolvedValue(undefined)
   electron.window.isDestroyed.mockReturnValue(false)
+  electron.clipboard.writeText.mockResolvedValue(undefined)
   electron.shell.openPath.mockResolvedValue('')
 })
 
@@ -480,15 +481,18 @@ describe('showStartupFailureWindow', () => {
     expect(recoverHandoff).not.toHaveBeenCalled()
     expect(electron.app.relaunch).not.toHaveBeenCalled()
   })
-  it('copies a sanitized diagnostics report and confirms it on the page', () => {
+  it('copies a sanitized diagnostics report and confirms it on the page', async () => {
     showStartupFailureWindow(new Error('Owned Manager exited before readiness; managerToken=secret'), '/tmp/kun-missing-logs')
     electron.webHandlers.get('will-navigate')?.({ preventDefault: vi.fn() }, 'kun-startup-action:copy-diagnostics')
+    await vi.waitFor(() => {
+      expect(electron.clipboard.writeText).toHaveBeenCalledOnce()
+      expect(lastRenderedHtml()).toContain('Diagnostics copied to the clipboard.')
+    })
 
     const report = electron.clipboard.writeText.mock.calls[0]?.[0] as string
     expect(report).toContain('manager-exited')
     expect(report).toContain('0.3.10')
     expect(report).not.toContain('secret')
-    expect(lastRenderedHtml()).toContain('Diagnostics copied to the clipboard.')
     expect(electron.app.relaunch).not.toHaveBeenCalled()
   })
 

@@ -27,13 +27,7 @@ const SKILL_MANIFEST = {
   priority: 0
 }
 
-const SKILL_INSTRUCTIONS = `---
-id: design-system
-name: Design system & craft
-description: Brand-grade visual craft for design work — design-system-first thinking and anti-AI-slop rules.
----
-
-# Design system & craft
+const SKILL_INSTRUCTIONS = `# Design system & craft
 
 Hold this bar on any visual work — HTML mockups, prototypes, real UI.
 

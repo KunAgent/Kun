@@ -9,6 +9,7 @@ import { withHarnessReadiness } from '@shared/test-support/harness-readiness'
 
 const fixture = vi.hoisted(() => ({
   rows: [] as AdeHarnessRow[],
+  claudeAccounts: [{ id: 'ready-account', name: 'Work account', credentialStatus: 'ready' as const, models: ['account-only'] }],
   models: { 'claude-code': { models: ['sonnet', 'opus'] } },
   providerGroups: { 'claude-code': { groups: [
     { providerId: 'ready-account', label: 'Ready', models: ['ready-model'] },
@@ -70,6 +71,8 @@ describe('task settings exact Agent profiles', () => {
     fixture.rows = [row([{ harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'ready-account' }])]
     mount({ harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'ready-account', model: 'sonnet' })
     expect(choices('agentEnablement.nativeAccount')).toEqual(['ready-account'])
+    expect(control('agentEnablement.nativeAccount').findByType('option').children).toEqual(['Work account'])
+    expect(tree!.root.findByType('datalist').findAllByType('option').map((option) => option.props.value)).toEqual(['account-only'])
     act(() => control('taskSettings.model').props.onChange({ target: { value: 'opus' } }))
     const next = { harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'ready-account', model: 'opus' }
     expect(onChange).toHaveBeenCalledWith('route', next)

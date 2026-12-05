@@ -162,7 +162,7 @@ export function AutoPlanBuildDialog({
         aria-label={t('autoPlanBuildDialogTitle')}
         tabIndex={-1}
         data-auto-plan-build-dialog
-        className="max-h-[calc(100vh-32px)] w-full max-w-[640px] overflow-y-auto rounded-[24px] border border-ds-border bg-ds-card p-6 shadow-2xl outline-none"
+        className="max-h-[min(100%,calc(100vh-32px))] w-full max-w-[640px] overflow-y-auto rounded-[24px] border border-ds-border bg-ds-card p-6 shadow-2xl outline-none"
       >
         <div className="flex items-start justify-between gap-4">
           <div>

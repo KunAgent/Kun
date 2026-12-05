@@ -395,4 +395,41 @@ describe('queued-message-persistence', () => {
       clientRequestId: 'req-1'
     }])
   })
+
+  it('reconciles runtime-owned queued rows to paused when the server queue is blocked', () => {
+    expect(reconcileQueuedMessages([{
+      id: 'q-blocked',
+      text: 'queued after lease expiry',
+      deliveryState: 'in_flight',
+      clientRequestId: 'req-blocked',
+      deliveryTurnId: 'turn-q1'
+    }], {
+      busy: false,
+      turnId: null
+    }, [
+      { turnId: 'turn-q1', clientRequestId: 'req-blocked', position: 0, queueBlocked: true }
+    ])).toEqual([{
+      id: 'q-blocked',
+      text: 'queued after lease expiry',
+      deliveryState: 'paused',
+      clientRequestId: 'req-blocked',
+      deliveryTurnId: 'turn-q1'
+    }])
+  })
+
+  it('pauses local pending rows when the server reports queueBlocked with an empty server queue', () => {
+    const emptyBlockedQueue = Object.assign([] as { turnId: string }[], { queueBlocked: true as const })
+    expect(reconcileQueuedMessages([{
+      id: 'q-local-pending',
+      text: 'do not auto-fire onto crashed thread',
+      deliveryState: 'pending'
+    }], {
+      busy: false,
+      turnId: null
+    }, emptyBlockedQueue)).toEqual([{
+      id: 'q-local-pending',
+      text: 'do not auto-fire onto crashed thread',
+      deliveryState: 'paused'
+    }])
+  })
 })

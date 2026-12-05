@@ -344,7 +344,8 @@ async commitPreparedCredential(this: ModelConnectionRegistry, providerId: string
     return this['projectWithCredentialHealth'](await this['file'].read(emptyDocument))
   },
 
-async replaceCredential(this: ModelConnectionRegistry, providerId: string, raw: unknown): Promise<ModelConnectionSnapshot> {
+async replaceCredential(this: ModelConnectionRegistry, providerId: string, raw: unknown,
+  preserveLegacySource = false): Promise<ModelConnectionSnapshot> {
     const input = ModelConnectionCredentialRequestSchema.parse(raw)
     const nextRef = `cred_${randomUUID()}`
     const operationToken = `replace:${randomUUID()}`
@@ -358,7 +359,7 @@ async replaceCredential(this: ModelConnectionRegistry, providerId: string, raw: 
       const profile = requireProfile(current, providerId)
       const incarnationId = profile.incarnationId ?? randomUUID()
       previousRef = profile.credentialRef
-      legacyCredentialSourceToRetire = this['options'].retireLegacyCredentialSource
+      legacyCredentialSourceToRetire = !preserveLegacySource && this['options'].retireLegacyCredentialSource
         ? profile.legacyCredentialSourceToRetire ?? profile.credentialSourceId
         : undefined
       return {

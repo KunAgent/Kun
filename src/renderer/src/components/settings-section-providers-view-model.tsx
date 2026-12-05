@@ -1,3 +1,4 @@
+import { harnessOwnsAccountKind } from '../../../../kun/src/contracts/harness-accounts'
 import { settingsButtonClass } from './settings-button'
 import type {
   ModelProviderPresetMode,
@@ -289,6 +290,7 @@ export function buildProvidersViewModel(scope: Record<string, any>): Record<stri
   }
 
   const addMenuEntries = MODEL_PROVIDER_PRESETS.flatMap((preset) => {
+    if (harnessOwnsAccountKind(preset.kind)) return []
     const entries: {
       preset: ModelProviderPreset
       mode: ModelProviderPresetMode

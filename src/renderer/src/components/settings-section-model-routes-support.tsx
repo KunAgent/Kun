@@ -73,10 +73,10 @@ export function LocalGatewayApiDialog({
 
   const guide = gatewayApiGuide(tab, baseUrl, modelId, t)
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/35 p-4 backdrop-blur-[1px]" onMouseDown={(event) => {
+    <div className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center bg-slate-950/35 p-4 backdrop-blur-[1px]" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose()
     }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="local-api-dialog-title" className="grid max-h-[min(760px,calc(100vh-32px))] w-full max-w-4xl overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-2xl shadow-slate-950/25">
+      <section role="dialog" aria-modal="true" aria-labelledby="local-api-dialog-title" className="grid max-h-[min(100%,760px,calc(100vh-32px))] w-full max-w-4xl overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-2xl shadow-slate-950/25">
         <header className="flex items-start justify-between gap-4 border-b border-ds-border-muted px-5 py-4">
           <div>
             <h2 id="local-api-dialog-title" className="flex items-center gap-2 text-[16px] font-semibold text-ds-ink"><Code2 className="h-4 w-4 text-accent" />{t('modelRoutes.apiDialogTitle')}</h2>
@@ -267,18 +267,14 @@ export function useValidatedTextDraft({
 } {
   const [draft, setDraft] = useState(value)
   const [error, setError] = useState('')
-  const [focused, setFocused] = useState(false)
+  const [editingScope, setEditingScope] = useState<string | null>(null)
   useEffect(() => {
-    setDraft(value)
-    setError('')
-    setFocused(false)
-  }, [scopeId])
-  useEffect(() => {
-    if (!focused) {
+    if (editingScope !== scopeId) {
+      setEditingScope(null)
       setDraft(value)
       setError('')
     }
-  }, [focused, value])
+  }, [editingScope, scopeId, value])
   const commit = useCallback((): boolean => {
     const normalized = draft.trim()
     const nextError = validate(normalized)
@@ -294,15 +290,15 @@ export function useValidatedTextDraft({
     draft,
     error,
     onChange: setDraft,
-    onFocus: () => setFocused(true),
-    onBlur: () => { if (commit()) setFocused(false) },
+    onFocus: () => setEditingScope(scopeId),
+    onBlur: () => { if (commit()) setEditingScope(null) },
     onKeyDown: (event) => {
-      if (event.key !== 'Enter') return
+      if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
       event.preventDefault()
-      if (commit()) {
-        setFocused(false)
-        event.currentTarget.blur()
-      }
+      // Blur owns the commit. Keep invalid input focused for correction.
+      const nextError = validate(draft.trim())
+      if (nextError) setError(nextError)
+      else event.currentTarget.blur()
     }
   }
 }

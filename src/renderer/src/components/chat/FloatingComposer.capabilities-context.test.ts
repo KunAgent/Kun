@@ -167,6 +167,21 @@ describe('FloatingComposer capability controls', () => {
         (button) => String(button.props.className).includes('ds-composer-menu-button')
       )
       expect(plusButton).toBeDefined()
+      expect(renderedGoal.root.findAllByProps({ 'data-composer-autopilot-toggle': true })).toHaveLength(0)
+      expect(renderedGoal.root.findAllByProps({ 'data-composer-autopilot-mode-badge': true })).toHaveLength(0)
+
+      await act(async () => {
+        plusButton!.props.onClick()
+      })
+      await act(async () => {
+        goalRenderer!.root.findByProps({ 'data-composer-autopilot-menu-item': true }).props.onClick()
+      })
+      const autopilotBadge = renderedGoal.root.findByProps({ 'data-composer-autopilot-mode-badge': true })
+      expect(autopilotBadge.props['aria-label']).toBe('Cancel Autopilot')
+      await act(async () => {
+        autopilotBadge.props.onClick()
+      })
+      expect(renderedGoal.root.findAllByProps({ 'data-composer-autopilot-mode-badge': true })).toHaveLength(0)
 
       await act(async () => {
         plusButton!.props.onClick()
@@ -227,6 +242,7 @@ describe('FloatingComposer capability controls', () => {
       })
       const renderedDesign = designRenderer!
       expect(renderedDesign.root.findAllByProps({ 'data-composer-plan-mode-badge': true })).toHaveLength(0)
+      expect(renderedDesign.root.findAllByProps({ 'data-composer-autopilot-mode-badge': true })).toHaveLength(0)
       expect(renderedDesign.root.findAllByProps({ 'data-composer-graph-active': true })).toHaveLength(0)
       expect(renderedDesign.root.findAllByProps({ 'data-composer-goal-mode-badge': true })).toHaveLength(0)
       const designPlusButton = renderedDesign.root.findAllByType('button').find(
@@ -234,6 +250,7 @@ describe('FloatingComposer capability controls', () => {
       )
       await act(async () => designPlusButton!.props.onClick())
       expect(renderedDesign.root.findAllByProps({ 'data-composer-plan-menu-item': true })).toHaveLength(0)
+      expect(renderedDesign.root.findAllByProps({ 'data-composer-autopilot-menu-item': true })).toHaveLength(0)
       expect(renderedDesign.root.findAllByProps({ 'data-composer-graph-menu-item': true })).toHaveLength(0)
       expect(renderedDesign.root.findAllByProps({ 'data-composer-goal-menu-item': true })).toHaveLength(0)
     } finally {

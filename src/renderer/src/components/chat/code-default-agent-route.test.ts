@@ -14,10 +14,9 @@ const codex = withHarnessReadiness({
   status: { harnessId: 'codex', checkedAt: '2026-09-30T00:00:00Z', installed: 'yes', ready: 'yes', login: 'signed-in' }
 } as AdeHarnessRow)
 const cursor = withHarnessReadiness({ ...codex, definition: { ...codex.definition, id: 'cursor', transport: 'cursor-sdk',
-  credentialModes: ['provider'] } } as AdeHarnessRow)
+  credentialModes: ['provider'] } } as AdeHarnessRow, [{ harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-account' }])
 const groups: ModelProviderModelGroup[] = [
-  { providerId: 'deepseek', label: 'DeepSeek', kind: 'http', modelIds: ['deepseek-chat'] },
-  { providerId: 'cursor-account', label: 'Cursor', kind: 'cursor-sdk', modelIds: ['auto'] }
+  { providerId: 'deepseek', label: 'DeepSeek', kind: 'http', modelIds: ['deepseek-chat'] }
 ]
 const settings: CodeDefaultAgentSettings = {
   model: 'deepseek-chat', providerId: 'deepseek', harnesses: {
@@ -53,14 +52,14 @@ describe('new Code default Agent route', () => {
     }
   })
 
-  it('pins a provider-backed external default while loading, without silently sending through Kun', () => {
+  it('starts with the verified Cursor account even while the ordinary provider catalog is empty and loading', () => {
     const patch = codeProjectDefaultsPatch({ ...base(), composerModelGroups: [],
       composerModelCatalogStatus: 'loading' }, project, '/repo', { ...input, settings: {
         ...settings, harnesses: { ...settings.harnesses!, defaultHarnessId: 'cursor' }
       } })
-    expect(patch).toMatchObject({ composerHarnessId: 'cursor', composerCredentialMode: 'provider' })
+    expect(patch).toMatchObject({ composerHarnessId: 'cursor', composerCredentialMode: 'provider', composerProviderId: 'cursor-account', composerModel: 'auto' })
     expect(patch.error).toBeUndefined()
-    expect(codeDefaultRouteError({ ...base(), ...patch })).toBeTruthy()
+    expect(codeDefaultRouteError({ ...base(), ...patch })).toBeUndefined()
   })
 
   it('resolves a loaded catalog and still rejects a confirmed missing provider', () => {
@@ -114,6 +113,16 @@ describe('new Code default Agent route', () => {
     expect(result).toEqual({ route: { harnessId: 'cursor', credentialMode: 'provider', model: 'auto', providerId: 'cursor-account' } })
   })
 
+  it('replaces an old gateway binding on a new draft and preserves an explicit project alias', () => {
+    const binding = { main: { routeId: 'team', allowedConnectionIds: ['ordinary'] } }
+    const previous = { ...base(), composerGatewayBinding: binding }
+    expect(codeProjectDefaultsPatch(previous, project, '/repo', input)).toHaveProperty('composerGatewayBinding', undefined)
+    const route = { harnessId: 'claude-code', credentialMode: 'kun-gateway' as const, model: 'route/team', gatewayBinding: binding }
+    expect(codeProjectDefaultsPatch(base(), { ...project, value: { route } }, '/repo', input)).toMatchObject({
+      composerHarnessId: 'claude-code', composerCredentialMode: 'kun-gateway', composerProviderId: '', composerGatewayBinding: binding
+    })
+  })
+
   it('keeps unavailable defaults visible and returns a blocking error instead of switching Agent', () => {
     for (const variant of [
       { ...input, catalogLoaded: false },
@@ -133,6 +142,6 @@ describe('new Code default Agent route', () => {
       harnesses: { ...settings.harnesses!, defaultHarnessId: 'cursor', defaults: { cursor: { providerId: 'deepseek' } } }
     } })
     expect(incompatible.route.harnessId).toBe('cursor')
-    expect(incompatible.error).toBe('provider')
+    expect(incompatible.error).toBe('account')
   })
 })

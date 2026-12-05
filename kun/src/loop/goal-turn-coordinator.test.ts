@@ -364,4 +364,31 @@ describe('goal restart with queued inputs', () => {
       { expectedLatestFailedTurnId: turnId })
     h.coordinator.shutdown()
   })
+
+  it('defers goal auto-resume when the execution lease is transiently busy', async () => {
+    const { ThreadExecutionBusyError } = await import('../ports/thread-execution-lease.js')
+    const h = harness()
+    const thread = activeThread()
+    thread.turns[0]!.status = 'failed'
+    await h.threadStore.upsert({ ...thread, status: 'idle' })
+    h.startTurn.mockRejectedValueOnce(new ThreadExecutionBusyError({
+      threadId,
+      turnId,
+      ownerFlavor: 'production',
+      ownerInstanceId: 'old-owner',
+      fencingToken: 1,
+      acquiredAt: '2026-07-11T00:00:00.000Z',
+      expiresAt: '2026-07-11T00:00:30.000Z'
+    }))
+
+    await h.coordinator.afterTerminal({ threadId, turnId, finalStatus: 'failed', timer: null })
+    expect(h.timers.filter((entry) => !entry.cancelled)).toHaveLength(1)
+    h.timers[0]!.fn()
+    for (let i = 0; i < 10; i += 1) await Promise.resolve()
+    expect(h.startTurn).toHaveBeenCalledTimes(1)
+    // Deferred retry scheduled after ThreadExecutionBusyError rather than dropped.
+    expect(h.timers.length).toBeGreaterThanOrEqual(2)
+    expect(h.timers.at(-1)?.cancelled).toBe(false)
+    h.coordinator.shutdown()
+  })
 })

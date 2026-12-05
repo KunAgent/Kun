@@ -652,6 +652,8 @@ export type CoreQueuedTurnJson = {
 
 export type CoreQueuedTurnsResponseJson = {
   queuedTurns: CoreQueuedTurnJson[]
+  queueBlocked?: boolean
+  queuePauseReason?: 'user_stop' | 'restart_recovery'
   pendingAdmissions?: Array<{ turnId: string; clientRequestId?: string; createdAt: string }>
   settledTurns?: Array<{ turnId: string; clientRequestId?: string; status: string; terminalCode?: string }>
 }

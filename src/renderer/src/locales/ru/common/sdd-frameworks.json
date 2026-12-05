@@ -524,6 +524,7 @@
   "thoughtStep": "Мысль (шаг: {{count}})",
   "thoughtSteps": "Мысль (шагов: {{count}})",
   "timelineShowEarlierTurns": "Показать {{count}} предыдущих ходов",
+  "timelineShowEarlierHistory": "Показать более раннюю историю",
   "timelineCollapseEarlierTurns": "Показать только последние повороты",
   "timelineJumpRailLabel": "Перейти к вопросу",
   "timelineJumpTurn": "Перейти к вопросу {{index}}",

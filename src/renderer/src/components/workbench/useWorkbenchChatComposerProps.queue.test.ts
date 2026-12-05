@@ -2,7 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatState, QueuedUserMessage } from '../../store/chat-store-types'
 import { useWorkbenchChatComposerProps } from './useWorkbenchChatComposerProps'
 
-const mock = vi.hoisted(() => ({ state: {} as ChatState }))
+const mock = vi.hoisted(() => {
+  const draft = { text: 'initial' }
+  const setComposerDraft = vi.fn((update: string | ((current: string) => string)) => {
+    draft.text = typeof update === 'function' ? update(draft.text) : update
+  })
+  return { state: {} as ChatState, draft, setComposerDraft }
+})
 vi.mock('react', () => ({
   useMemo: (factory: () => unknown) => factory(),
   useRef: (value: unknown) => ({ current: value }),
@@ -13,13 +19,16 @@ vi.mock('../../store/chat-store', () => ({
     getState: () => mock.state
   })
 }))
+vi.mock('../../store/composer-draft-store', () => ({
+  setComposerDraft: mock.setComposerDraft,
+  readComposerDraft: () => mock.draft.text,
+  useComposerDraftText: () => mock.draft.text,
+  useComposerDraftStarted: () => mock.draft.text.trim().length > 0
+}))
 
 type Input = Parameters<typeof useWorkbenchChatComposerProps>[0]
 function ComposerHarness(message: QueuedUserMessage) {
-  let draft = 'initial'
-  const setInput = vi.fn((update: Parameters<Input['setInput']>[0]) => {
-    draft = typeof update === 'function' ? update(draft) : update
-  })
+  mock.draft.text = 'initial'
   const restoreAttachments = vi.fn(async () => undefined)
   const setComposerModel = vi.fn()
   const setComposerFastMode = vi.fn()
@@ -27,19 +36,19 @@ function ComposerHarness(message: QueuedUserMessage) {
     composerModelGroups: [{ providerId: 'provider', label: 'Provider', modelIds: ['model'], accountId: 'account:provider' }],
     activeThreadId: 'thread', route: 'chat', blocks: [],
     restoreQueuedMessage: async (_id: string, accept?: (message: QueuedUserMessage) => boolean | Promise<boolean>) => {
-      draft = 'typed while cancelling'
+      mock.draft.text = 'typed while cancelling'
       return await accept?.(message) ? message : null
     }
   } as unknown as ChatState
   const props = useWorkbenchChatComposerProps({
-    input: 'initial', setInput, queuedMessages: [message], route: 'chat', activeThreadId: 'thread',
+    queuedMessages: [message], route: 'chat', activeThreadId: 'thread',
     taskSurface: 'code', taskSurfaceLocked: false, taskSurfaceTransitioning: false,
     composerMode: 'agent', composerModelGroups: [], composerPickList: [], codeAgentPresets: [],
     restoreComposerAttachments: restoreAttachments, setComposerModel, setComposerFastMode,
     setComposerMode: vi.fn(), setComposerReasoningEffort: vi.fn(), updateComposerExecutionSettings: vi.fn(),
     removeQueuedMessage: vi.fn(), guideQueuedMessage: vi.fn()
   } as unknown as Input)
-  return { props, setInput, restoreAttachments, setComposerModel, setComposerFastMode, draft: () => draft }
+  return { props, setInput: mock.setComposerDraft, restoreAttachments, setComposerModel, setComposerFastMode, draft: () => mock.draft.text }
 }
 
 describe('queue composer asynchronous restore', () => {

@@ -1,6 +1,6 @@
-import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { kunPackageDirectory, runtimeFileUrl } from './runtime/runtime-file-paths.js'
 
 export type KunBuildMetadata = {
   version: 1
@@ -38,8 +38,8 @@ export function kunEngineVersion(kunVersion: string, releaseLineVersion = KUN_PA
 
 function packageVersion(): string {
   try {
-    const require = createRequire(import.meta.url)
-    const manifest = require('../package.json') as PackageManifest
+    const manifestPath = join(kunPackageDirectory(import.meta.url), 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as PackageManifest
     return typeof manifest.version === 'string' && SEMVER.test(manifest.version)
       ? manifest.version
       : '0.1.0'
@@ -50,7 +50,7 @@ function packageVersion(): string {
 
 function loadBuildMetadata(): KunBuildMetadata {
   try {
-    const manifestPath = fileURLToPath(new URL('./runtime-build.json', import.meta.url))
+    const manifestPath = runtimeFileUrl(import.meta.url, 'runtime-build.json')
     const value = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>
     const serviceVersion = typeof value.serviceVersion === 'string' && SEMVER.test(value.serviceVersion)
       ? value.serviceVersion

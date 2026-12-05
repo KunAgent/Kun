@@ -28,6 +28,7 @@ import {
 } from './chat-store-runtime'
 import { ensureRuntimeProviderForSend, subscribeThreadEventsWithRecovery } from './chat-store-thread-action-helpers'
 import { settleAcceptedTurnAfterNavigation } from './chat-store-thread-send-navigation'
+import { useTopicBriefStore } from '../topic-brief/topic-brief-store'
 import { startWorkspaceCheckpointSnapshot } from './chat-store-thread-send-checkpoint'
 import { mergeThreadDesignProfile } from '../design/design-locked-profile'
 import {
@@ -206,6 +207,7 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
           throw new Error('Failed to resolve target thread id.')
         }
         activeThreadId = threadId
+        await useTopicBriefStore.getState().applyDraftAutopilotToCreatedThread(threadId, displayText)
         if (composerModel && !queuedModelWouldOverwriteUserSelection(queued, threadId, composerModel)) {
           rememberSubmittedComposerRoute(threadId, input)
         }

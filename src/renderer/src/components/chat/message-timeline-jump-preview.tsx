@@ -10,7 +10,7 @@ import { isBackgroundShellNoticeBlock, splitThink, type Turn } from './message-t
 import type { TurnRuntimeErrorBlock } from './derive-turn-sections'
 import { useTurnRuntimeErrorActions } from './use-turn-runtime-error-actions'
 import { describeRuntimeError } from '../../lib/format-runtime-error'
-import { harnessRuntimeErrorKey } from '../../lib/harness-runtime-error'
+import { accountForCredentialError, harnessRuntimeErrorKey } from '../../lib/harness-runtime-error'
 
 const TIMELINE_JUMP_RAIL_FALLBACK_LEFT_PX = 16
 const TIMELINE_JUMP_RAIL_STAGE_INSET_PX = 16
@@ -401,7 +401,7 @@ export function TimelineRuntimeError({
         ) : null}
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {agentError ? (
-            <button type="button" data-testid="timeline-runtime-error-agent-settings" onClick={openAgentSettings}
+            <button type="button" data-testid="timeline-runtime-error-agent-settings" onClick={() => openAgentSettings(accountForCredentialError(code))}
               className="inline-flex items-center gap-1.5 rounded-md border border-orange-300/60 px-2.5 py-1 text-[12.5px] font-medium text-orange-800 transition-colors hover:bg-orange-100/60 dark:border-orange-700/60 dark:text-orange-200 dark:hover:bg-orange-900/30">
               {t('agentRuntimeError.openSettings')}
             </button>

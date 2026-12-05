@@ -23,6 +23,10 @@ function run(actions: PromptEnhanceAction[], state: PromptEnhanceState = INITIAL
 const started: PromptEnhanceAction = { type: 'started', requestId: 'r1', source: 'rough draft', label: 'deepseek-v4-pro' }
 
 describe('resolvePromptEnhanceTarget', () => {
+  it('does not borrow a matching Kun provider ID for a Cursor account', () => {
+    expect(resolvePromptEnhanceTarget({ settings: unpinned, providerId: 'deepseek', model: 'deepseek-v4-flash',
+      kunGroups: groups, kunHarness: false, agentLabel: 'Cursor' })).toEqual({ kind: 'unsupported', agentLabel: 'Cursor' })
+  })
   it('uses the composer model when it belongs to a Kun provider', () => {
     expect(resolvePromptEnhanceTarget({ settings: unpinned, providerId: 'deepseek', model: 'deepseek-v4-flash', kunGroups: groups, kunHarness: true }))
       .toEqual({ kind: 'ready', providerId: 'deepseek', model: 'deepseek-v4-flash', label: 'deepseek-v4-flash' })

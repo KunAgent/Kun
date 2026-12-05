@@ -12,6 +12,7 @@ import type { PaletteSourcesInput } from '../../palette/palette-sources'
 import { useCommandPaletteStore } from '../../palette/palette-store'
 import { useWorkbenchCommandPalette } from '../../palette/useWorkbenchCommandPalette'
 import { COMPOSER_FOCUS_REQUEST_EVENT, getSlashQuery } from '../chat/floating-composer-commands'
+import { readComposerDraft, useComposerDraftStore } from '../../store/composer-draft-store'
 import {
   runWorkbenchShortcutCommand,
   useWorkbenchKeyboardShortcuts,
@@ -41,7 +42,6 @@ export type WorkbenchCommandPaletteRuntimeProps = {
     archiveThread: (threadId: string, archived: boolean) => MaybeAsync
     pinThread: (threadId: string, pinned: boolean) => MaybeAsync
   }
-  input: string
 }
 
 export function openWorkbenchCommandPalette(): void {
@@ -55,9 +55,11 @@ function focusComposer(): void {
 export function WorkbenchCommandPaletteRuntime({
   sources,
   shortcutContext,
-  actions,
-  input
+  actions
 }: WorkbenchCommandPaletteRuntimeProps): ReactElement {
+  // Draft-dependent flags are derived here so the shell never re-renders on keystrokes.
+  const hasComposerDraft = useComposerDraftStore((state) => state.text.trim().length > 0)
+  const slashMenuOpen = useComposerDraftStore((state) => getSlashQuery(state.text) !== null)
   const { t } = useTranslation('common')
   const { t: tSettings } = useTranslation('settings')
   const keyboardShortcuts = useKeyboardShortcutSettings()
@@ -85,7 +87,7 @@ export function WorkbenchCommandPaletteRuntime({
 
   useWorkbenchKeyboardShortcuts({
     ...effectiveShortcutContext,
-    slashMenuOpen: getSlashQuery(input) !== null,
+    slashMenuOpen,
     openCommandPalette: openPalette,
     keyboardShortcutBindings: shortcutBindings
   })
@@ -95,7 +97,7 @@ export function WorkbenchCommandPaletteRuntime({
     t,
     tSettings,
     shortcutBindings,
-    hasComposerDraft: input.trim().length > 0,
+    hasComposerDraft,
     handlers: {
       route: (target) => { void actions.routes[target]() },
       settings: (section) => { void actions.openSettings(section) },
@@ -105,7 +107,7 @@ export function WorkbenchCommandPaletteRuntime({
         runWorkbenchShortcutCommand(commandId, effectiveShortcutContext)
       },
       'slash-command': (_commandId, insertText) => {
-        const draft = input.trim()
+        const draft = readComposerDraft().trim()
         const takesArgument = insertText.endsWith(' ')
         if (draft && !takesArgument) {
           actions.setError(t('paletteComposerBusy'))

@@ -137,6 +137,7 @@ export interface TurnServiceOperations {
     messageSource?: UserMessageSource
     attachmentIds?: string[]
   }): Promise<void>;
+  steerQueuedTurn(input: import('./durable-steering.js').QueuedSteerInput): Promise<void>;
   /** Reopen steering for a delegated runtime that delivers guidance mid-turn. */
   openDelegatedSteering(threadId: string, turnId: string): DelegatedSteering;
   steeringQueue(input: { threadId: string; turnId: string }): Promise<SteeringEntry[]>;

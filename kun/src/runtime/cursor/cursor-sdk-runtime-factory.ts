@@ -44,7 +44,7 @@ import {
 
 const CURSOR_KUN_TOOL_INSTRUCTION = [
   'Prefer Cursor built-in tools for reading, editing, searching, and running shell commands.',
-  'Kun-managed capabilities are available through Cursor custom tools (MCP, extensions, skills, memory, media, GUI input, and delegation).',
+  'Kun-managed capabilities are available through Cursor custom tools (built-in editable Kun canvas mcp_kun_canvas_*, UI design boards, widgets, MCP, extensions, skills, memory, media, GUI input, and delegation when advertised).',
   'Use those custom tools only for Kun-exclusive work; their execution remains governed by Kun approval and sandbox policy.'
 ].join(' ')
 
@@ -193,7 +193,7 @@ export function createCursorSdkRuntime(
           : undefined
       const instructionBlocks = [
         ...historyReferenceInstructions(thread),
-        ...dispatchGuidanceForTools(tools),
+        ...dispatchGuidanceForTools(tools, thread.id),
         ...(graphPolicy ? [graphPolicy.instruction] : []),
         ...(graphHarnessInstruction ? [graphHarnessInstruction] : []),
         ...(plan.planMode ? [PLAN_MODE_INSTRUCTION] : []),

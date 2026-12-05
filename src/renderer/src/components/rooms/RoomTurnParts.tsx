@@ -120,9 +120,11 @@ export function RoomTurnTrail({ roomId, runId, since, until }: {
   </div>
 }
 
-/** What a finished turn changed, shown under its last message when it did more than read. */
-export function RoomTurnResult({ roomId, runId, onRun }: {
-  roomId: string; runId: string; onRun?: (id: string) => void
+/** What a finished turn changed, shown under its last message. Turns that only
+ * read/searched/used tools fold into a single clickable meta pill so the user
+ * can always inspect the Agent session after the reply completes. */
+export function RoomTurnResult({ roomId, runId, openRunId, onRun }: {
+  roomId: string; runId: string; openRunId?: string; onRun?: (id: string) => void
 }): ReactElement | null {
   const { t } = useTranslation('common')
   const { data } = useRoomRunSteps(roomId, runId)
@@ -133,9 +135,28 @@ export function RoomTurnResult({ roomId, runId, onRun }: {
   const decisions = data.steps.filter(isDecidedApproval).length
   const failed = tools.filter((step) => step.status === 'failed').length
   const status = data.run.status
-  if (status === 'completed' && !commands && !files.length && !decisions) return null
-  if (status !== 'completed' && !tools.length) return null
   const elapsed = runElapsedMs(data.run)
+  const active = openRunId === runId
+  if (status === 'completed' && !commands && !files.length && !decisions) {
+    if (!tools.length || !onRun) return null
+    return <button type="button" className={'room-turn-compact-pill' + (active ? ' is-active' : '')}
+      aria-pressed={active} onClick={() => onRun(runId)}>
+      <Check size={12} strokeWidth={2.5} className="room-turn-compact-check" aria-hidden="true" />
+      <span className="room-turn-compact-status">{t('directTurnResult_completed')}</span>
+      <span className="room-turn-compact-sep" aria-hidden="true">·</span>
+      <span>{t('directTurnStepsCount', { count: tools.length })}</span>
+      {elapsed !== undefined && elapsed >= 1000 ? <>
+        <span className="room-turn-compact-sep" aria-hidden="true">·</span>
+        <span>{turnDuration(elapsed, t)}</span>
+      </> : null}
+      <span className="room-turn-compact-sep" aria-hidden="true">·</span>
+      <span className="room-turn-compact-cta">
+        {t(active ? 'directActivityViewing' : 'directActivityViewProcess')}
+        <ChevronRight size={13} aria-hidden="true" />
+      </span>
+    </button>
+  }
+  if (status !== 'completed' && !tools.length) return null
   const Icon = status === 'completed' ? CircleCheck : status === 'cancelled' ? CircleSlash : CircleAlert
   const facts = [
     { key: 'commands', value: commands }, { key: 'files', value: files.length },
@@ -157,7 +178,7 @@ export function RoomTurnResult({ roomId, runId, onRun }: {
       {files.length > 6 ? <li className="room-turn-result-more">{t('directWorkMore', { count: files.length - 6 })}</li> : null}
     </ul> : null}
     {status === 'failed' && data.run.error ? <p className="room-turn-result-error">{data.run.error}</p> : null}
-    {onRun ? <footer><button type="button" onClick={() => onRun(runId)}>
-      <PanelRightOpen size={13} aria-hidden="true" />{t('directTurnOpenRun')}</button></footer> : null}
+    {onRun ? <footer><button type="button" className={active ? 'is-active' : undefined} aria-pressed={active} onClick={() => onRun(runId)}>
+      <PanelRightOpen size={13} aria-hidden="true" />{t(active ? 'directActivityViewing' : 'directTurnOpenRun')}</button></footer> : null}
   </section>
 }

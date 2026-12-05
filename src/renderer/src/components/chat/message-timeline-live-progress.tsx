@@ -27,6 +27,7 @@ import { LiveElapsedText, LiveSilenceText } from './LiveElapsedText'
 export function LiveTurnProgressRow({
   tool,
   thinking,
+  waitingForModel = false,
   activityLabel,
   awaitingUserInput = false,
   durationMs,
@@ -35,6 +36,7 @@ export function LiveTurnProgressRow({
 }: {
   tool?: Extract<ChatBlock, { kind: 'tool' }>
   thinking: boolean
+  waitingForModel?: boolean
   activityLabel?: string
   awaitingUserInput?: boolean
   durationMs?: number
@@ -56,17 +58,22 @@ export function LiveTurnProgressRow({
     swimLabelKey as UiPluginLabelKey,
     i18n.language ?? 'zh'
   )
-  const activityText = awaitingUserInput
-    ? t('awaitingYourInput')
-    : activityLabel
-    ? t('workingToolAction', { action: activityLabel })
-    : thinking
-      ? t('thinkingNow')
-      : tool
-        ? t('workingToolAction', { action: summarizeToolLiveAction(tool, t) })
-        : ikunModeOn
-          ? t(IKUN_WORK_LOGO_VARIANT_LABEL_KEYS[ikunVariant])
-          : pluginLabel ?? t(swimLabelKey)
+  let activityText: string
+  if (awaitingUserInput) {
+    activityText = t('awaitingYourInput')
+  } else if (activityLabel) {
+    activityText = t('workingToolAction', { action: activityLabel })
+  } else if (thinking) {
+    activityText = t('thinkingNow')
+  } else if (tool) {
+    activityText = t('workingToolAction', { action: summarizeToolLiveAction(tool, t) })
+  } else if (waitingForModel) {
+    activityText = t('waitingForModelResponse')
+  } else {
+    activityText = ikunModeOn
+      ? t(IKUN_WORK_LOGO_VARIANT_LABEL_KEYS[ikunVariant])
+      : pluginLabel ?? t(swimLabelKey)
+  }
   const hasElapsed = typeof liveStartedAtMs === 'number'
   const label = typeof durationMs === 'number' && !hasElapsed
     ? `${activityText} · ${formatDuration(durationMs)}`

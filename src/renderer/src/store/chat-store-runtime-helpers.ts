@@ -74,6 +74,13 @@ function assistantBlockHasVisibleContent(block: Extract<ChatBlock, { kind: 'assi
   return withoutThink.length > 0
 }
 
+const TERMINAL_INTERRUPTION_ERROR_CODES = new Set([
+  'owner_lease_expired',
+  'orphaned_after_restart',
+  'turn_wall_time_limit',
+  'extension_budget_exhausted'
+])
+
 export function threadHasPendingRuntimeWork(blocks: ChatBlock[]): boolean {
   let pendingInCurrentTurn = false
 
@@ -87,7 +94,13 @@ export function threadHasPendingRuntimeWork(blocks: ChatBlock[]): boolean {
       pendingInCurrentTurn = true
       continue
     }
-    if (pendingInCurrentTurn && block.kind === 'assistant' && assistantBlockHasVisibleContent(block)) {
+    if (
+      pendingInCurrentTurn &&
+      (
+        (block.kind === 'assistant' && assistantBlockHasVisibleContent(block)) ||
+        (block.kind === 'system' && Boolean(block.code && TERMINAL_INTERRUPTION_ERROR_CODES.has(block.code)))
+      )
+    ) {
       pendingInCurrentTurn = false
     }
   }
@@ -130,12 +143,17 @@ export function settlePendingRuntimeWorkAfterInterrupt(blocks: ChatBlock[]): Cha
 export function threadSnapshotLooksRunning(
   blocks: ChatBlock[],
   threadStatus?: string,
-  latestTurnStatus?: string
+  latestTurnStatus?: string,
+  activeTurn?: { id: string; status: string } | null
 ): boolean {
   const normalizedThreadStatus = normalizedRuntimeStatus(threadStatus)
   if (normalizedThreadStatus === 'archived' || normalizedThreadStatus === 'deleted') return false
+  if (activeTurn !== undefined) return Boolean(activeTurn)
 
   if (latestTurnStatus != null && latestTurnStatus.trim()) {
+    if (normalizedThreadStatus === 'idle' && normalizedRuntimeStatus(latestTurnStatus) === 'queued') {
+      return false
+    }
     return runtimeStatusLooksRunning(latestTurnStatus)
   }
   if (normalizedThreadStatus) {
@@ -147,8 +165,9 @@ export function threadSnapshotLooksRunning(
 export function threadLooksRunning(thread: {
   status?: string
   latestTurnStatus?: string
+  activeTurn?: { id: string; status: string } | null
 }): boolean {
-  return threadSnapshotLooksRunning([], thread.status, thread.latestTurnStatus)
+  return threadSnapshotLooksRunning([], thread.status, thread.latestTurnStatus, thread.activeTurn)
 }
 
 export function findLatestUserBlockId(blocks: ChatBlock[]): string | null {

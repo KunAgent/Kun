@@ -1,3 +1,4 @@
+import { dailyNoteAttachmentLine } from '../../contracts/daily-notes-attachments.js'
 import { accountNoteDirectory, verifiedRemoteNoteDirectory } from '../../adapters/file/account-note-directory.js'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -383,7 +384,8 @@ export class RemoteDailyNotes {
           target = parseDailyNoteTasks(current).find((task) => task.line === p.line)!
         }
         if (p.notes !== undefined) {
-          const notesInsert = formatPlainNotesInsert(current, target.indent, p.notes)
+          const lines = [...p.notes, ...(target.attachmentIds ?? []).map(dailyNoteAttachmentLine)]
+          const notesInsert = formatPlainNotesInsert(current, target.indent, lines)
           current = applyDailyNoteChange(current, { from: target.end, to: target.blockEnd, insert: notesInsert })
           target = parseDailyNoteTasks(current).find((task) => task.line === p.line)!
         }

@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { dispatchGuidanceForTools, dispatchPreferenceSection, MANAGER_DISPATCH_GUIDANCE, setDispatchPreferenceSource } from './dispatch-guidance.js'
+import {
+  dispatchGuidanceForTools,
+  dispatchPreferenceSection,
+  MANAGER_DISPATCH_GUIDANCE,
+  setDispatchPreferenceSource,
+  setTopicBriefGuidanceSource
+} from './dispatch-guidance.js'
 
 describe('dispatch guidance preference', () => {
-  afterEach(() => setDispatchPreferenceSource(undefined))
+  afterEach(() => {
+    setDispatchPreferenceSource(undefined)
+    setTopicBriefGuidanceSource(undefined)
+  })
 
   it('adds the live user preference for bridged main Agents', () => {
     let preference = ''
@@ -28,5 +37,29 @@ describe('dispatch guidance preference', () => {
     const block = dispatchPreferenceSection(`  ${'a'.repeat(2_500)}  `)
     expect(block).toContain('a'.repeat(2_000))
     expect(block).not.toContain('a'.repeat(2_001))
+  })
+
+  it('injects Autopilot Chief guidance and Topic Brief for SDK-bridged third-party Agents (Claude Code / Cursor)', () => {
+    setTopicBriefGuidanceSource((threadId) => threadId === 'thr_sdk' ? {
+      version: 1,
+      threadId: 'thr_sdk',
+      revision: 2,
+      autopilot: true,
+      goal: 'Ship third-party Chief support',
+      progress: 'Testing SDK bridge',
+      next: 'Verify Cursor and Claude Code',
+      waitingOnYou: [],
+      recentCompleted: [],
+      compactionCount: 0,
+      createdAt: '2026-10-01T00:00:00.000Z',
+      updatedAt: '2026-10-01T00:00:00.000Z'
+    } : undefined)
+
+    const blocks = dispatchGuidanceForTools([{ name: 'worker_create' }], 'thr_sdk')
+    expect(blocks.some((block) => block.includes('<kun_autopilot_mode>'))).toBe(true)
+    expect(blocks.some((block) => block.includes('taskKind: "research"'))).toBe(true)
+    expect(blocks.some((block) => block.includes('single_select'))).toBe(true)
+    expect(blocks.some((block) => block.includes('parentTaskSeq'))).toBe(true)
+    expect(blocks.some((block) => block.includes('Ship third-party Chief support'))).toBe(true)
   })
 })

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { Smartphone } from 'lucide-react'
 import { runTrustedUserActivation } from '../../extensions/protected-user-activation'
 import { useMobileLink } from './useMobileLink'
+import { useDialogFocus } from '../use-dialog-focus'
 
 /**
  * App-wide alert for Kun iOS pairing requests: a centred dialog wherever the
@@ -35,23 +36,24 @@ export function MobilePairingDialog(): ReactElement | null {
     if (current) laterButton.current?.focus()
   }, [current?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const dismiss = (): void => {
+    if (current) setLater((previous) => new Set(previous).add(current.id))
+  }
+  const focus = useDialogFocus(dismiss, Boolean(current))
   if (!current) return null
-  const dismiss = (): void => setLater((previous) => new Set(previous).add(current.id))
   const others = pending.length - 1
 
   return (
     <div
       className="ds-no-drag fixed inset-0 z-[90] flex items-center justify-center bg-black/30 p-4"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') dismiss()
-      }}
     >
       <div
+        {...focus}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="mobile-pairing-title"
         aria-describedby="mobile-pairing-body"
-        className="flex w-[380px] max-w-full flex-col items-center gap-2.5 rounded-[20px] border border-ds-border bg-ds-card p-6 text-center text-ds-ink shadow-[0_24px_64px_rgba(16,24,40,0.28)]"
+        className="flex max-h-full w-[380px] max-w-full flex-col items-center gap-2.5 overflow-y-auto rounded-[20px] border border-ds-border bg-ds-card p-6 text-center text-ds-ink shadow-[0_24px_64px_rgba(16,24,40,0.28)] [overflow-wrap:anywhere]"
       >
         <span className="mb-1 flex h-[52px] w-[52px] items-center justify-center rounded-2xl bg-accent-soft text-accent">
           <Smartphone size={26} aria-hidden="true" />
@@ -74,6 +76,7 @@ export function MobilePairingDialog(): ReactElement | null {
         <div className="mt-2 flex w-full gap-2">
           <button
             ref={laterButton}
+            data-dialog-initial
             type="button"
             onClick={dismiss}
             className="h-9 flex-1 rounded-[10px] border border-ds-border bg-ds-card text-[13px] font-medium text-ds-ink transition hover:bg-ds-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint/40"

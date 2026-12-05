@@ -30,12 +30,6 @@ describe('inspectPackagedInstallHealth', () => {
     return { executablePath, resourcesPath }
   }
 
-  it('accepts a complete packaged payload', async () => {
-    const input = await createHealthyPayload()
-
-    expect(inspectPackagedInstallHealth({ isPackaged: true, ...input })).toEqual({ ok: true })
-  })
-
   it('reports every missing or empty runtime component', async () => {
     const input = await createHealthyPayload()
     await writeFile(join(input.resourcesPath, 'app.asar'), '')

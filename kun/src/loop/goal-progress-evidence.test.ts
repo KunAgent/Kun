@@ -71,4 +71,19 @@ describe('goal outcome evidence', () => {
     }))
     expect(tracker.hasProgress('next')).toBe(false)
   })
+
+  it('continues crediting distinct progress after more than 512 unique edits via bounded eviction', () => {
+    const tracker = new GoalProgressEvidence()
+    tracker.begin('thread', 'goal-long')
+    const output = { path: '/file.txt', bytes_written: 10, changed: true }
+    for (let index = 0; index < 520; index += 1) {
+      const turnId = `turn_${index}`
+      tracker.note(turnId, 'write', result('write', output), write(`content-${index}`))
+      expect(tracker.hasProgress(turnId)).toBe(true)
+      tracker.clearTurn(turnId)
+    }
+    // Most recent fingerprint is still deduplicated.
+    tracker.note('turn_dup', 'write', result('write', output), write('content-519'))
+    expect(tracker.hasProgress('turn_dup')).toBe(false)
+  })
 })

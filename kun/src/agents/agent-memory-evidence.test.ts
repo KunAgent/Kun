@@ -20,7 +20,7 @@ function fixture(status = 'completed', verificationStatus = 'passed') {
       incomplete: ['Deployment not checked'], createdAt: at, verification: [{ command: 'npm test', cwd: '/repo',
         startedAt: at, endedAt: at, status: verificationStatus,
         exitCode: verificationStatus === 'passed' ? 0 : 1, logArtifactId: 'test-log' }] }],
-    ...Array.from({ length: 6 }, (_, index) => [`message:reply-${index}`, { status: 'final', authorAgentId: 'ada',
+    ...Array.from({ length: 6 }, (_, index) => [`message:reply-${index}`, { id: `reply-${index}`, status: 'final', authorKind: 'member', authorAgentId: 'ada',
       authorLabelSnapshot: 'Ada', body: 'Tests passed.' }] as [string, unknown])
   ])
   const deps = { store: { get: async (kind: string, id: string) => data.has(kind + ':' + id)

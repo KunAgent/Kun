@@ -1,8 +1,9 @@
+import { KUN_HUB_SOURCE_ID } from '@shared/market/market-types'
 import { useCallback, useMemo } from 'react'
 import type { SkillListItem } from '@shared/kun-gui-api'
 import { RECOMMENDED_ITEMS } from '../plugin-marketplace-catalog'
 import { mcpConfigHasServers, type MarketplaceItem, type PluginKind } from '../plugin-marketplace-config'
-import { matchesMarketSource } from '../plugin-marketplace-market'
+import { marketSourceOptions, matchesMarketSource } from '../plugin-marketplace-market'
 import type { MarketCatalogsState } from '../use-market-catalogs'
 import type { DiscoverCardModel, DiscoverEmpty } from './PluginDiscover'
 import type { RailOption, RailSync } from './PluginsRail'
@@ -54,26 +55,30 @@ export function usePluginDiscover(input: {
       const ids = item.serverIds?.length ? item.serverIds : [item.id]
       const installed = mcpConfigHasServers(configText, ids) || ids.every((id) => mcpRowIds.has(id))
       if (!installed) return 'new'
-      return missingEnvForServer(readMcpServer(configText, item.id), requiredKeysOf(item)).length > 0 ? 'needs-config' : 'added'
+      return missingEnvForServer(readMcpServer(configText, item.id), requiredKeysOf(item), item.market?.requiredHeaderNames).length > 0 ? 'needs-config' : 'added'
     }
-    const skill = skillById.get(item.id)
+    const release = item.market?.release
+    const skill = release
+      ? skills.find((entry) => entry.market?.release?.itemId === release.itemId)
+      : skillById.get(item.id)
     if (!skill) return 'new'
+    if (release) {
+      const folderName = skill.root.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1)
+      return skill.market?.release?.itemId === release.itemId && folderName === item.id && skill.market.release.versionId !== release.versionId
+        ? 'update'
+        : 'installed'
+    }
     const latest = item.market?.version
     const installed = skill.market?.version
     return item.market && skill.market?.sourceId === item.market.sourceId && latest && installed && compareVersions(latest, installed) > 0
       ? 'update'
       : 'installed'
-  }, [configText, mcpRowIds, skillById])
+  }, [configText, mcpRowIds, skillById, skills])
 
-  const sources = useMemo<RailOption[]>(() => [
-    { id: 'all', label: t('pluginsSourceAll'), count: pool.length },
-    { id: 'builtin', label: t('pluginsSourceKun'), count: pool.filter((item) => !item.market).length },
-    ...market.sources.map((entry) => ({
-      id: entry.id,
-      label: market.sourceLabels.get(entry.id) ?? entry.id,
-      count: pool.filter((item) => item.market?.sourceId === entry.id).length
-    }))
-  ], [market.sourceLabels, market.sources, pool, t])
+  const sources = useMemo<RailOption[]>(
+    () => marketSourceOptions(pool, market.sources, market.sourceLabels, t('pluginsSourceAll'), t('pluginsSourceKun')),
+    [market.sourceLabels, market.sources, pool, t]
+  )
 
   const sourcePool = useMemo(() => pool.filter((item) => matchesMarketSource(item, source)), [pool, source])
   const categories = useMemo<CategoryOption[]>(() => categoryOptions(sourcePool, labels), [labels, sourcePool])
@@ -87,11 +92,14 @@ export function usePluginDiscover(input: {
   const sourceLabel = sources.find((option) => option.id === source)?.label ?? t('pluginsSourceAll')
   const scopeLabel = category === 'all' ? sourceLabel : `${sourceLabel} · ${labels.get(category) ?? category}`
   const status = market.statuses.find((entry) => entry.sourceId === source)
+  const curated = source === 'builtin'
+  const showHubSignIn = curated && market.sources.some((entry) => entry.id === KUN_HUB_SOURCE_ID)
+    && market.hub.account.known && !market.hub.account.owner
   const empty: DiscoverEmpty | null = cards.length > 0 ? null
     : status?.error && status.fetchedAt === undefined ? { kind: 'unavailable', source: status.label, message: status.error }
       : query.trim() ? { kind: 'query', query: query.trim(), scope: scopeLabel }
         : { kind: 'filter', scope: scopeLabel }
-  const loading = !market.loaded && cards.length === 0 && source !== 'builtin'
+  const loading = cards.length === 0 && (curated ? market.hub.syncing : !market.loaded)
 
   const sync = useMemo<RailSync | null>(() => {
     if (market.sources.length === 0) return null
@@ -111,5 +119,5 @@ export function usePluginDiscover(input: {
     }
   }, [input.uiLanguage, market.sources.length, market.statuses, market.syncing, t])
 
-  return { pool, labels, stateOf, sources, categories, categoryTotal: sourcePool.length, cards, scopeLabel, empty, loading, sync }
+  return { pool, labels, stateOf, sources, categories, categoryTotal: sourcePool.length, cards, scopeLabel, empty, loading, sync, showHubSignIn }
 }

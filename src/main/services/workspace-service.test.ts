@@ -7,11 +7,25 @@ vi.mock('electron', () => ({
   app: {
     getFileIcon: vi.fn()
   },
+  ClipboardItem: class MockClipboardItem {
+    readonly items: Record<string, unknown>
+    readonly types: string[]
+
+    constructor(items: Record<string, unknown>) {
+      this.items = items
+      this.types = Object.keys(items)
+    }
+
+    async getType(type: string) {
+      return this.items[type]
+    }
+  },
   clipboard: {
-    readImage: vi.fn(),
-    writeImage: vi.fn()
+    read: vi.fn(),
+    write: vi.fn()
   },
   nativeImage: {
+    createEmpty: vi.fn(() => ({ isEmpty: () => true })),
     createFromPath: vi.fn(),
     createFromBuffer: vi.fn(),
     createFromDataURL: vi.fn()
@@ -25,7 +39,7 @@ vi.mock('electron', () => ({
   }
 }))
 
-import { clipboard, dialog, nativeImage } from 'electron'
+import { ClipboardItem, clipboard, dialog, nativeImage } from 'electron'
 
 import {
   createWorkspaceDirectory,
@@ -51,8 +65,10 @@ describe('workspace-service boundary checks', () => {
   let outsideFile = ''
 
   beforeEach(async () => {
-    vi.mocked(clipboard.readImage).mockReset()
-    vi.mocked(clipboard.writeImage).mockReset()
+    vi.mocked(clipboard.read).mockReset()
+    vi.mocked(clipboard.write).mockReset()
+    vi.mocked(clipboard.write).mockResolvedValue(undefined)
+    vi.mocked(nativeImage.createEmpty).mockClear()
     vi.mocked(nativeImage.createFromPath).mockReset()
     vi.mocked(nativeImage.createFromBuffer).mockReset()
     vi.mocked(nativeImage.createFromDataURL).mockReset()
@@ -213,7 +229,12 @@ describe('workspace-service boundary checks', () => {
     await mkdir(join(workspaceRoot, 'notes'), { recursive: true })
     await writeFile(currentFilePath, '# draft', 'utf8')
 
-    vi.mocked(clipboard.readImage).mockReturnValue({
+    vi.mocked(clipboard.read).mockResolvedValue([
+      new ClipboardItem({
+        'image/png': new Blob([Buffer.from('fake-png-bytes')], { type: 'image/png' })
+      })
+    ])
+    vi.mocked(nativeImage.createFromBuffer).mockReturnValue({
       isEmpty: () => false,
       toPNG: () => Buffer.from('fake-png-bytes')
     } as Electron.NativeImage)
@@ -232,7 +253,12 @@ describe('workspace-service boundary checks', () => {
   })
 
   it('reads clipboard images as PNG base64 and saves a temp file', async () => {
-    vi.mocked(clipboard.readImage).mockReturnValue({
+    vi.mocked(clipboard.read).mockResolvedValue([
+      new ClipboardItem({
+        'image/png': new Blob([Buffer.from('clipboard-png-bytes')], { type: 'image/png' })
+      })
+    ])
+    vi.mocked(nativeImage.createFromBuffer).mockReturnValue({
       isEmpty: () => false,
       toPNG: () => Buffer.from('clipboard-png-bytes'),
       getSize: () => ({ width: 12, height: 8 })
@@ -256,7 +282,10 @@ describe('workspace-service boundary checks', () => {
   it('writes a workspace image path onto the system clipboard', async () => {
     const imagePath = join(workspaceRoot, 'photo.png')
     await writeFile(imagePath, Buffer.from('workspace-png-bytes'))
-    const image = { isEmpty: () => false } as Electron.NativeImage
+    const image = {
+      isEmpty: () => false,
+      toPNG: () => Buffer.from('workspace-png-bytes')
+    } as Electron.NativeImage
     vi.mocked(nativeImage.createFromPath).mockReturnValue(image)
 
     const result = await writeClipboardImage({
@@ -266,11 +295,18 @@ describe('workspace-service boundary checks', () => {
 
     expect(result).toEqual({ ok: true })
     expect(nativeImage.createFromPath).toHaveBeenCalledWith(await realpath(imagePath))
-    expect(clipboard.writeImage).toHaveBeenCalledWith(image)
+    expect(clipboard.write).toHaveBeenCalledOnce()
+    const [written] = vi.mocked(clipboard.write).mock.calls[0] ?? []
+    expect(written?.[0]?.types).toEqual(['image/png'])
+    const blob = await written?.[0]?.getType('image/png')
+    expect(Buffer.from(await blob!.arrayBuffer())).toEqual(Buffer.from('workspace-png-bytes'))
   })
 
   it('writes clipboard images from base64 bytes', async () => {
-    const image = { isEmpty: () => false } as Electron.NativeImage
+    const image = {
+      isEmpty: () => false,
+      toPNG: () => Buffer.from('png-bytes')
+    } as Electron.NativeImage
     vi.mocked(nativeImage.createFromBuffer).mockReturnValue(image)
 
     const result = await writeClipboardImage({
@@ -280,7 +316,11 @@ describe('workspace-service boundary checks', () => {
 
     expect(result).toEqual({ ok: true })
     expect(nativeImage.createFromBuffer).toHaveBeenCalledWith(Buffer.from('png-bytes'))
-    expect(clipboard.writeImage).toHaveBeenCalledWith(image)
+    expect(clipboard.write).toHaveBeenCalledOnce()
+    const [written] = vi.mocked(clipboard.write).mock.calls[0] ?? []
+    expect(written?.[0]?.types).toEqual(['image/png'])
+    const blob = await written?.[0]?.getType('image/png')
+    expect(Buffer.from(await blob!.arrayBuffer())).toEqual(Buffer.from('png-bytes'))
   })
 
   it('rejects empty bitmap encodings', async () => {
@@ -295,7 +335,7 @@ describe('workspace-service boundary checks', () => {
       ok: false,
       message: 'This image could not be copied as a bitmap.'
     })
-    expect(clipboard.writeImage).not.toHaveBeenCalled()
+    expect(clipboard.write).not.toHaveBeenCalled()
   })
 
   it('does not copy images outside the selected workspace', async () => {
@@ -311,7 +351,7 @@ describe('workspace-service boundary checks', () => {
       ok: false,
       message: 'Path must stay within the selected workspace.'
     })
-    expect(clipboard.writeImage).not.toHaveBeenCalled()
+    expect(clipboard.write).not.toHaveBeenCalled()
   })
 
   it('saves SDD pasted clipboard images into .kunsdd/img with draft-relative markdown', async () => {
@@ -319,7 +359,12 @@ describe('workspace-service boundary checks', () => {
     await mkdir(join(workspaceRoot, '.kunsdd', 'draft', 'draft-1'), { recursive: true })
     await writeFile(currentFilePath, '# requirement', 'utf8')
 
-    vi.mocked(clipboard.readImage).mockReturnValue({
+    vi.mocked(clipboard.read).mockResolvedValue([
+      new ClipboardItem({
+        'image/png': new Blob([Buffer.from('sdd-png-bytes')], { type: 'image/png' })
+      })
+    ])
+    vi.mocked(nativeImage.createFromBuffer).mockReturnValue({
       isEmpty: () => false,
       toPNG: () => Buffer.from('sdd-png-bytes')
     } as Electron.NativeImage)

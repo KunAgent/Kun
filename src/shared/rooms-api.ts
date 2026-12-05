@@ -28,8 +28,8 @@ export type {
 export type { RoomTask } from '../../kun/src/contracts/room-tasks'
 export { ROOM_APP_CATALOG, isHiddenRoomGoogleApp } from '../../kun/src/contracts/room-app-catalog'
 export type {
-  WorkbenchLink, WorkbenchLinkEntry, WorkbenchLinkKind, WorkbenchLinkStatus, WorkbenchRequest, WorkbenchResult,
-  WorkbenchDirectory, ConfirmWorkbenchLink, WorkbenchExecution, WorkbenchSchedule
+  WorkbenchLink, WorkbenchLinkEntry, WorkbenchLinkKind, WorkbenchLinkStatus, WorkbenchWaitReason, WorkbenchRequest, WorkbenchResult,
+  WorkbenchDirectory, ConfirmWorkbenchLink, SnoozeWorkbenchLink, WorkbenchExecution, WorkbenchSchedule
 } from '../../kun/src/contracts/workbench-links'
 export type { AgentWorkbenchPolicy } from '../../kun/src/contracts/workbench-policy'
 export type { ThreadWorkbenchOrigin } from '../../kun/src/contracts/thread-workbench-origin'
@@ -98,7 +98,7 @@ export type { AgentIdentity, AgentPage, AgentFeatures } from '../../kun/src/cont
 export type { AgentHandoff } from '../../kun/src/contracts/agent-handoffs'
 
 export type { OnboardingState, RoomUserProfileDetail } from '../../kun/src/contracts/room-onboarding'
-export type { RoomSidebarEntry, RoomSidebarPage, RoomSidebarQuery } from '../../kun/src/contracts/room-sidebar'
+export type { RoomSidebarEntry, RoomSidebarPage, RoomSidebarQuery, RoomSidebarWorkbenchTask } from '../../kun/src/contracts/room-sidebar'
 
 export type { AgentModelBinding } from '../../kun/src/agents/agent-models'
 export type AgentModelOptions = Awaited<ReturnType<typeof import('../../kun/src/agents/agent-models').agentModelOptions>>

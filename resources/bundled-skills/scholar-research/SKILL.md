@@ -1,8 +1,3 @@
----
-name: scholar-research
-description: "Search, screen, synthesize, and cite scholarly literature and author metadata."
----
-
 # Scholarly Research
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

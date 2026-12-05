@@ -27,6 +27,7 @@ export type WorkerCallbackServiceDeps = {
    */
   notices: WorkerNoticeSink
   activity?: { apply(unitId: string, patch: ActivityPatch, provenance: ActivityProvenance): void }
+  topicBriefs?: Pick<import('./topic-brief-service.js').TopicBriefService, 'patch'>
   nowIso?: () => string
   nowMs?: () => number
   idGenerator?: () => string
@@ -103,6 +104,7 @@ export class WorkerCallbackService {
     teamId: string
     managerThreadId: string
     harnessLabel?: string
+    dispatchIntentId?: string
   }> {
     const thread = await this.deps.threadStore.get(workerThreadId)
     const unit = thread?.executionUnit
@@ -115,7 +117,12 @@ export class WorkerCallbackService {
     const harnessLabel = record
       ? `${record.route.harnessId} · ${record.route.model}`.slice(0, 160)
       : undefined
-    return { teamId: unit.teamId, managerThreadId: unit.managerThreadId, harnessLabel }
+    return {
+      teamId: unit.teamId,
+      managerThreadId: unit.managerThreadId,
+      harnessLabel,
+      dispatchIntentId: record?.dispatchIntentId
+    }
   }
 
   private async activeDispatch(teamId: string, workerId: string) {
@@ -175,6 +182,16 @@ export class WorkerCallbackService {
       updatedAt: now
     }
     await this.deps.questions.create(worker.teamId, question)
+    await this.deps.topicBriefs?.patch(worker.teamId, {
+      upsertWaiting: [{
+        id: `q:${questionId}`,
+        title: dispatch.title,
+        detail: input.question.slice(0, 2_000),
+        ...(worker.dispatchIntentId ? { dispatchIntentId: worker.dispatchIntentId } : {}),
+        workerId: workerThreadId,
+        questionId
+      }]
+    }).catch(() => undefined)
     this.deps.activity?.apply(workerThreadId, {
       mainState: 'waiting',
       waitingReason: 'question'
@@ -217,6 +234,11 @@ export class WorkerCallbackService {
       answer: input.answer.slice(0, 8_000),
       answeredBy: input.answeredBy
     })
+    if (updated) {
+      await this.deps.topicBriefs?.patch(input.teamId, {
+        resolveWaitingIds: [`q:${input.questionId}`]
+      }).catch(() => undefined)
+    }
     const waiter = this.waiters.get(input.questionId)
     if (waiter && updated) {
       waiter.resolve({ status: 'answered', answer: updated.answer ?? input.answer, answeredBy: input.answeredBy })
@@ -273,6 +295,11 @@ export class WorkerCallbackService {
         if (waiter) clearTimeout(waiter.timer)
         this.waiters.delete(questionId)
         signal.removeEventListener('abort', onAbort)
+        if (result.status !== 'answered') {
+          void this.deps.topicBriefs?.patch(teamId, {
+            resolveWaitingIds: [`q:${questionId}`]
+          }).catch(() => undefined)
+        }
         resolve(result)
       }
       const timer = setTimeout(() => {

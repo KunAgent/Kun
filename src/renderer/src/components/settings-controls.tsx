@@ -187,7 +187,8 @@ function SettingsTabList<T extends string>({
     const nextItem = items[nextIndex]
     if (!nextItem) return
     onChange(nextItem.id)
-    tabRefs.current[nextIndex]?.focus()
+    // The indicator measures its starting position before revealing the new tab.
+    tabRefs.current[nextIndex]?.focus({ preventScroll: true })
   }
 
   return (
@@ -196,7 +197,6 @@ function SettingsTabList<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       aria-orientation="horizontal"
-      data-indicator={indicator.state}
       className={
         secondary
           ? 'ds-settings-subtabs ds-settings-tablist relative flex w-full min-w-0 items-center gap-1 overflow-x-auto rounded-full border border-ds-border-muted bg-ds-main/60 p-1'
@@ -207,9 +207,7 @@ function SettingsTabList<T extends string>({
             } gap-1 border border-ds-border bg-ds-main p-1`
       }
     >
-      {indicator.style ? (
-        <span aria-hidden="true" className="ds-settings-tab-indicator" style={indicator.style} />
-      ) : null}
+      <span ref={indicator} aria-hidden="true" className="ds-settings-tab-indicator" />
       {items.map((item, index) => {
         const active = item.id === value
         const Icon = item.icon
@@ -224,6 +222,7 @@ function SettingsTabList<T extends string>({
             role="tab"
             aria-selected={active}
             aria-controls={`${baseId}-panel-${item.id}`}
+            title={item.label}
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(item.id)}
             onKeyDown={(event) => handleKeyDown(event, index)}

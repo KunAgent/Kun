@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertCircle, Check, ChevronDown, CircleStop, Code, ExternalLink, Eye, FilePen, FilePlus, KanbanSquare, Loader2, Play, ShieldAlert } from 'lucide-react'
+import { AlarmClock, AlertCircle, Check, ChevronDown, CircleStop, Clock, Code, ExternalLink, Eye, FilePen, FilePlus, KanbanSquare, Loader2, Play, RotateCcw, ShieldAlert } from 'lucide-react'
 import type { Room, RoomMessage, WorkbenchLinkEntry, WorkbenchLinkKind } from '@shared/rooms-api'
 import { workbenchClient } from './workbench-client'
 import { openWorkbenchLinkTarget, workbenchOpenTarget } from './workbench-navigation'
@@ -10,6 +10,7 @@ import { kunToolPermissionModeFromSettings } from '@shared/app-settings'
 import { WorkbenchTaskAgentIdentity } from './WorkbenchTaskAgent'
 import { workbenchModelComplete } from './workbench-agent-selection'
 import { WorkbenchSeriesRuns } from './WorkbenchSeriesRuns'
+import { RoomPopover } from './RoomPopover'
 import { AgentDispatchIntentControls } from '../chat/AgentDispatchIntentControls'
 import { agentDispatchClient, publishAgentDispatchIntent } from '../../agent/agent-dispatch-client'
 import './rooms-workbench.css'
@@ -28,6 +29,16 @@ const CONFIRM_LABEL: Record<WorkbenchLinkKind, string> = {
 }
 const basename = (path?: string): string => path?.split(/[\\/]/).filter(Boolean).at(-1) ?? ''
 const plainText = (value: string): string => value.replace(/\*\*(.+?)\*\*/g, '$1').replace(/\n{3,}/g, '\n\n').trim()
+const SNOOZABLE_STATUSES = new Set(['awaiting_confirmation', 'needs_attention', 'plan_ready', 'waiting', 'missed'])
+function snoozeTargetIso(kind: '30m' | '2h' | 'tomorrow'): string {
+  const now = new Date()
+  if (kind === '30m') return new Date(now.getTime() + 30 * 60_000).toISOString()
+  if (kind === '2h') return new Date(now.getTime() + 2 * 3_600_000).toISOString()
+  const next = new Date(now)
+  next.setDate(next.getDate() + 1)
+  next.setHours(9, 0, 0, 0)
+  return next.toISOString()
+}
 
 /**
  * A Code/Work hand-off an Agent proposed or started. The card reads the durable
@@ -162,6 +173,7 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
       <span className="rooms-workbench-kind"><Icon size={14} aria-hidden="true" />{t(KIND_LABEL[kind])}</span>
       <span className="rooms-workbench-status" role="status">
         {status === 'queued' || status === 'running' ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : null}
+        {status === 'waiting' ? <Clock size={12} aria-hidden="true" /> : null}
         {status === 'needs_attention' ? <ShieldAlert size={12} aria-hidden="true" /> : null}
         {status === 'completed' ? <Check size={12} aria-hidden="true" /> : null}
         {status === 'failed' || status === 'recovery_required' ? <AlertCircle size={12} aria-hidden="true" /> : null}
@@ -209,6 +221,17 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
       </div> : null}
     </>}
     {link.userTookOver && (status === 'running' || status === 'queued' || status === 'needs_attention') ? <p className="rooms-workbench-note">{t('roomsWorkbenchTookOver')}</p> : null}
+    {status === 'waiting' && link.waitUntil ? <p className="rooms-workbench-waiting" role="status">
+      <Clock size={14} aria-hidden="true" />
+      <span>
+        <strong>{t('roomsWorkbenchWaitingUntil', { time: new Date(link.waitUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</strong>
+        {link.waitDetail ? ` · ${link.waitDetail}` : ''}
+      </span>
+    </p> : null}
+    {link.snoozedUntil && Date.parse(link.snoozedUntil) > now ? <p className="rooms-workbench-snoozed" role="status">
+      <AlarmClock size={13} aria-hidden="true" />
+      <span>{t('roomsWorkbenchSnoozedUntil', { time: new Date(link.snoozedUntil).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })}</span>
+    </p> : null}
     {status === 'needs_attention' && link.attention ? <p className="rooms-workbench-attention" role="alert">
       <ShieldAlert size={14} aria-hidden="true" />
       <span><strong>{t(link.attention.kind === 'approval' ? 'roomsWorkbenchApproval' : 'roomsWorkbenchQuestion')}</strong> {link.attention.summary}</span>
@@ -262,6 +285,34 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
         <button type="button" disabled={busy} onClick={() => void act(() => workbenchClient.cancel(link))}>{t(kind === 'schedule_series' ? 'roomsWorkbenchEnd' : 'roomsWorkbenchStop')}</button>
       </> : null}
       {status === 'plan_ready' ? <button type="button" className="is-primary" disabled={busy} onClick={() => void act(() => workbenchClient.build(link))}>{t('roomsWorkbenchBuildPlan')}</button> : null}
+      {status === 'waiting' ? <>
+        <button type="button" className="is-primary" disabled={busy} onClick={() => void act(() => workbenchClient.runNow(link))}>
+          <RotateCcw size={13} />{t('roomsWorkbenchResumeNow')}
+        </button>
+        <button type="button" disabled={busy} onClick={() => void act(() => workbenchClient.cancel(link))}>
+          <CircleStop size={14} />{t('roomsWorkbenchStop')}
+        </button>
+      </> : null}
+      {link.snoozedUntil && Date.parse(link.snoozedUntil) > now ? (
+        <button type="button" className="is-ghost" disabled={busy} onClick={() => void act(() => workbenchClient.snooze(link, null))}>
+          <AlarmClock size={13} />{t('roomsWorkbenchUnsnooze')}
+        </button>
+      ) : SNOOZABLE_STATUSES.has(status) && !editing ? (
+        <RoomPopover
+          label={t('roomsWorkbenchSnooze')}
+          align="end"
+          width={164}
+          disabled={busy}
+          className="rooms-workbench-snooze-trigger"
+          trigger={<><AlarmClock size={13} aria-hidden="true" /><span>{t('roomsWorkbenchSnooze')}</span></>}
+        >
+          {(close) => <div className="rooms-menu-list">
+            <button type="button" onClick={() => { close(); void act(() => workbenchClient.snooze(link, snoozeTargetIso('30m'))) }}>{t('roomsWorkbenchSnooze30m')}</button>
+            <button type="button" onClick={() => { close(); void act(() => workbenchClient.snooze(link, snoozeTargetIso('2h'))) }}>{t('roomsWorkbenchSnooze2h')}</button>
+            <button type="button" onClick={() => { close(); void act(() => workbenchClient.snooze(link, snoozeTargetIso('tomorrow'))) }}>{t('roomsWorkbenchSnoozeTomorrow')}</button>
+          </div>}
+        </RoomPopover>
+      ) : null}
       {(status === 'queued' || status === 'running' || status === 'needs_attention') && kind !== 'watch' && longRunning && !link.dispatchIntentId ? <button type="button" disabled={busy}
         onClick={() => void act(() => workbenchClient.cancel(link))}><CircleStop size={14} />{t('roomsWorkbenchStop')}</button> : null}
       {status === 'completed' && request.dailyNote && typeof window !== 'undefined' && window.kunGui?.dailyNotes ? (

@@ -62,6 +62,41 @@ export class ItemsCache {
   }
 
   /**
+   * Snapshot and evict before `finalizeLiveItem` writes to disk so a mid-write
+   * failure still forces a cold reload, while a clean write can promote in O(N)
+   * memory without re-parsing tens of MiB of `messages.jsonl`.
+   */
+  takePromotionSnapshot(threadId: string): { items: TurnItem[]; canonicalCount: number } | undefined {
+    const cached = this.items.get(threadId)
+    if (!cached) return undefined
+    const snapshot = { items: [...cached], canonicalCount: this.canonicalCount(threadId) }
+    this.remove(threadId)
+    return snapshot
+  }
+
+  completePromotion(
+    threadId: string,
+    snapshot: { items: TurnItem[]; canonicalCount: number } | undefined,
+    item: TurnItem
+  ): void {
+    if (!snapshot || this.items.has(threadId)) return
+    const next = [...snapshot.items]
+    let canonicalCount = snapshot.canonicalCount
+    const index = next.findIndex((existing) => existing.id === item.id)
+    if (index < 0) {
+      next.splice(canonicalCount, 0, item)
+      canonicalCount += 1
+    } else if (index < canonicalCount) {
+      next[index] = item
+    } else {
+      next.splice(index, 1)
+      next.splice(canonicalCount, 0, item)
+      canonicalCount += 1
+    }
+    this.set(threadId, next, canonicalCount)
+  }
+
+  /**
    * Apply a durably persisted item. Its canonical position is the first time
    * the log saw its id, so an already-canonical item is replaced in place. A
    * live-only item just gained that position at the log tail, which an in-place

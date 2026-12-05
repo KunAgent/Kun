@@ -69,6 +69,7 @@ export type ProjectBoardState = {
     description?: string
     archived?: boolean
   }): Promise<void>
+  patchDispatchOverlay(card: ProjectBoardCard, patch: { archived: boolean }): Promise<void>
   moveCard(card: ProjectBoardCard, status: ProjectBoardStatus): Promise<ProjectBoardMoveResult>
   moveCards(cards: ProjectBoardCard[], status: ProjectBoardStatus): Promise<ProjectBoardMoveResult>
 }
@@ -255,11 +256,23 @@ export const useProjectBoardStore = create<ProjectBoardState>((set, get) => ({
     }))
   },
 
+  async patchDispatchOverlay(card, patch) {
+    const workspace = get().selectedWorkspaceRoot
+    const snapshot = get().snapshotByWorkspace[workspace]
+    if (!workspace || !snapshot) return
+    await mutateSnapshot(set, get, card.id, () => projectBoardApi.patchDispatchOverlay(card, {
+      workspace,
+      expectedRevision: snapshot.revision,
+      archived: patch.archived
+    }))
+  },
+
   async moveCard(card, status) {
     return get().moveCards([card], status)
   },
 
-  async moveCards(cards, status) {
+  async moveCards(rawCards, status) {
+    const cards = rawCards.filter((card) => card.kind !== 'agent_dispatch')
     if (cards.length === 0) return { updatedCardIds: [], failedCardIds: [] }
     const fromStatus = cards[0]?.status
     if (!fromStatus || cards.some((card) => card.status !== fromStatus)) {

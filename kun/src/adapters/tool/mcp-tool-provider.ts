@@ -91,6 +91,7 @@ export {
   type McpStdioEnvironmentOptions
 } from './mcp-stdio-environment.js'
 
+import { isAlwaysDirectMcpServer } from '../../contracts/builtin-mcp.js'
 import { isModelVisibleMcpTool } from '../../contracts/mcp-apps.js'
 import { createMcpAppsAccess, type McpAppsAccess } from './mcp-apps-access.js'
 
@@ -345,9 +346,10 @@ export async function buildMcpToolProviders(
     const gatewayCount = providers
       .filter((provider) => provider.id === 'mcp:search' || provider.id === 'mcp:facade')
       .reduce((total, provider) => total + provider.tools.length, 0)
-    const directCount = isSearchActive()
-      ? 0
-      : [...directToolsByServer.values()].reduce((total, provider) => total + provider.tools.length, 0)
+    const searchActive = isSearchActive()
+    const directCount = [...directToolsByServer.entries()]
+      .filter(([serverId]) => !searchActive || isAlwaysDirectMcpServer(serverId))
+      .reduce((total, [, provider]) => total + provider.tools.length, 0)
     return gatewayCount + directCount
   }
   const searchDiagnostic = mcpSearchDiagnostic({
@@ -403,39 +405,35 @@ export async function buildMcpToolProviders(
    *   exposed provider in place instead of skipping it.
    */
   const syncExposure = (): void => {
-    if (isSearchActive()) {
-      for (const serverId of exposedDirectServerIds) {
-        if (liveUnregister) {
-          try {
-            liveUnregister(`mcp:${serverId}`)
-            exposedDirectServerIds.delete(serverId)
-          } catch {
-            // Keep failed removals for a later reconciliation.
-          }
+    const searchActive = isSearchActive()
+    for (const serverId of exposedDirectServerIds) {
+      if (!searchActive || isAlwaysDirectMcpServer(serverId)) continue
+      if (liveUnregister) {
+        try {
+          liveUnregister(`mcp:${serverId}`)
+          exposedDirectServerIds.delete(serverId)
+        } catch {
+          // Keep failed removals for a later reconciliation.
         }
       }
-    } else {
-      for (const state of connected) {
-        if (state.status !== 'connected') continue
-        const provider = directToolsByServer.get(state.serverId)
-        if (!provider) continue
-        if (exposedDirectServerIds.has(state.serverId)) {
-          if (liveReplace) {
-            try {
-              liveReplace(provider)
-            } catch {
-              // ignore duplicate/colliding replacement
-            }
-          }
-          continue
+    }
+    for (const state of connected) {
+      if (state.status !== 'connected') continue
+      if (searchActive && !isAlwaysDirectMcpServer(state.serverId)) continue
+      const provider = directToolsByServer.get(state.serverId)
+      if (!provider) continue
+      if (exposedDirectServerIds.has(state.serverId)) {
+        if (liveReplace) {
+          try { liveReplace(provider) } catch { /* ignore duplicate/colliding replacement */ }
         }
-        if (liveRegister) {
-          try {
-            liveRegister(provider)
-            exposedDirectServerIds.add(state.serverId)
-          } catch {
-            // Keep failed registrations eligible for a later reconciliation.
-          }
+        continue
+      }
+      if (liveRegister) {
+        try {
+          liveRegister(provider)
+          exposedDirectServerIds.add(state.serverId)
+        } catch {
+          // Keep failed registrations eligible for a later reconciliation.
         }
       }
     }
@@ -524,9 +522,10 @@ export async function buildMcpToolProviders(
   // and `computeAdvertisedToolCount` see the real initial size.
   commitCatalog(listedByServer)
   for (const state of connected) state.onCatalogChanged = catalogChanged
-  if (!isSearchActive()) {
-    providers.push(...directToolsByServer.values())
-    for (const serverId of directToolsByServer.keys()) exposedDirectServerIds.add(serverId)
+  for (const [serverId, provider] of directToolsByServer) {
+    if (isSearchActive() && !isAlwaysDirectMcpServer(serverId)) continue
+    providers.push(provider)
+    exposedDirectServerIds.add(serverId)
   }
 
   const refreshOAuthDiagnostics = async (): Promise<void> => {

@@ -1,0 +1,89 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const { realpathSync } = require('node:fs')
+const { createRequire } = require('node:module')
+const { isAbsolute, join, relative, sep } = require('node:path')
+
+const TERMINAL_OUTPUT = 'kun-packaged-pty-ready'
+
+function loadPackagedDependency(resources, requireFromPackage, name) {
+  const resolved = requireFromPackage.resolve(name)
+  const path = relative(resources, resolved)
+  assert.ok(
+    !isAbsolute(path) && (path.startsWith(`app.asar${sep}`) || path.startsWith(`app.asar.unpacked${sep}`)),
+    `Packaged native runtime resolved ${name} outside the app: ${resolved}`
+  )
+  return requireFromPackage(name)
+}
+
+async function checkTerminal(spawn) {
+  const command = [
+    'process.stdin.setRawMode?.(true)',
+    'process.stdin.once("data", () => process.exit(0))',
+    `process.stdout.write(${JSON.stringify(TERMINAL_OUTPUT)})`
+  ].join('; ')
+  await new Promise((resolve, reject) => {
+    const terminal = spawn(process.execPath, ['-e', command], {
+      cwd: process.cwd(),
+      env: process.env
+    })
+    let output = ''
+    let receivedOutput = false
+    const timeout = setTimeout(() => {
+      reject(new Error('Packaged terminal timed out waiting for the Electron child process'))
+      terminal.kill()
+    }, 12_000)
+    terminal.onData((data) => {
+      output = (output + data).slice(-8192)
+      if (!receivedOutput && output.includes(TERMINAL_OUTPUT)) {
+        receivedOutput = true
+        terminal.write('\r')
+      }
+    })
+    terminal.onExit(({ exitCode }) => {
+      clearTimeout(timeout)
+      if (exitCode !== 0 || !receivedOutput) {
+        reject(new Error(`Packaged terminal probe failed (exit ${exitCode}): ${output}`))
+        return
+      }
+      resolve()
+    })
+  })
+}
+
+async function probePackagedNativeRuntime(resources, expectedElectronVersion) {
+  assert.equal(process.versions.electron, expectedElectronVersion, 'Packaged Electron version')
+  const packagedResources = realpathSync(resources)
+  const requireFromPackage = createRequire(join(packagedResources, 'app.asar', 'package.json'))
+  const Database = loadPackagedDependency(packagedResources, requireFromPackage, 'better-sqlite3')
+  const database = new Database(':memory:')
+  try {
+    assert.equal(database.prepare('SELECT 42 AS answer').get().answer, 42)
+  } finally {
+    database.close()
+  }
+  const ssh = loadPackagedDependency(packagedResources, requireFromPackage, 'ssh2')
+  assert.equal(typeof ssh.Client, 'function')
+  const { spawn } = loadPackagedDependency(packagedResources, requireFromPackage, 'node-pty')
+  await checkTerminal(spawn)
+  return { electron: process.versions.electron, arch: process.arch, sqlite: true, pty: true, ssh: true }
+}
+
+function assertPackagedNativeRuntime(executable, resources) {
+  const { runPackagedKun } = require('./smoke-packaged-extension-desktop-runtime.cjs')
+  const electron = require('../package.json').devDependencies.electron
+  const output = runPackagedKun(executable, __filename, [resources, electron], process.env, 25_000)
+  const result = JSON.parse(output.trim().split('\n').at(-1))
+  assert.deepEqual(result, { electron, arch: process.arch, sqlite: true, pty: true, ssh: true })
+  process.stdout.write(`Packaged native runtime OK: ${JSON.stringify(result)}\n`)
+}
+
+if (require.main === module) {
+  probePackagedNativeRuntime(process.argv[2], process.argv[3]).then(
+    result => process.stdout.write(`${JSON.stringify(result)}\n`),
+    error => { console.error(error); process.exitCode = 1 }
+  )
+}
+
+module.exports = { assertPackagedNativeRuntime }

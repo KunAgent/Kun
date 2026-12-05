@@ -33,7 +33,7 @@ describe('token economy', () => {
     expect(output).toContain('./src/App.tsx')
   })
 
-  it('compresses tool descriptions and current-turn tool results only in the model request', () => {
+  it('compresses tool descriptions and tool results across turns without mutating history', () => {
     const longOutput = Array.from({ length: 500 }, (_, index) =>
       index === 240 ? 'ERROR failed to compile auth middleware' : `noise line ${index}`
     ).join('\n')
@@ -103,19 +103,17 @@ describe('token economy', () => {
       item.kind === 'tool_result' && item.callId === 'call_previous_bash')
     const currentResult = compacted.history.find((item) =>
       item.kind === 'tool_result' && item.callId === 'call_bash')
-    const currentOutput = currentToolResult.kind === 'tool_result'
-      ? currentToolResult.output
-      : {}
-
     expect(compacted.contextInstructions).toBeUndefined()
     expect(compacted.tools[0]?.description).not.toContain('Please')
     expect(JSON.stringify(compacted.tools[0]?.inputSchema)).not.toContain('The path')
-    expect(previousResult).toBe(previousToolResult)
-    expect(previousResult?.kind === 'tool_result' ? JSON.stringify(previousResult.output) : '')
-      .toContain('noise line 499')
-    expect(currentResult?.kind === 'tool_result' ? JSON.stringify(currentResult.output).length : 0)
-      .toBeLessThan(JSON.stringify(currentOutput).length)
-    expect(JSON.stringify(currentOutput)).toContain('noise line 499')
+    for (const result of [previousResult, currentResult]) {
+      const output = result?.kind === 'tool_result' ? JSON.stringify(result.output) : ''
+      expect(output.length).toBeLessThan(longOutput.length)
+      expect(output).toContain('ERROR failed to compile auth middleware')
+      expect(output).toContain('noise line 499')
+    }
+    expect(original.history[1]).toMatchObject({ output: { output: longOutput } })
+    expect(original.history[3]).toMatchObject({ output: { output: longOutput } })
   })
 
   it('returns the original request when disabled', () => {

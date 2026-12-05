@@ -65,6 +65,17 @@ test('selects native modules used by the target Linux runtime', () => {
     armModules
   )
   assert.deepEqual(selectTargetNativeModules(targetModules('x64'), 'x64'), targetModules('x64'))
+  const prebuiltArmModules = [
+    '/app/node_modules/better-sqlite3/prebuilds/linux-arm64.node',
+    ...armModules.slice(1)
+  ]
+  assert.deepEqual(
+    selectTargetNativeModules([
+      ...prebuiltArmModules,
+      '/app/node_modules/better-sqlite3/prebuilds/win32-x64.node'
+    ], 'arm64'),
+    prebuiltArmModules
+  )
 })
 
 test('rejects the upstream x64-only libnut binding in an ARM64 package', () => {

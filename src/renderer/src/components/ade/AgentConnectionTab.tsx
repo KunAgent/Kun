@@ -44,7 +44,7 @@ export function AgentConnectionTab({ row, settings, entry, profile, dirty, check
   return <div className="space-y-7" data-agent-enablement-fields={definition.id}>
     <AgentSection title={t('agentCenter.connection.title')} description={t('agentCenter.connection.desc', { name: definition.displayName })}>
       <AgentConnectionFields row={row} value={entry} profile={profile} modelsEnabled onChange={onChange} />
-      {profile.credentialMode === 'native-login' ? <AgentLoginRow row={row} platform={platform} onSetupCommand={onSetupCommand} t={t} /> : null}
+      {profile.credentialMode === 'native-login' && (!profile.providerId || profile.providerId === 'default') ? <AgentLoginRow row={row} platform={platform} onSetupCommand={onSetupCommand} t={t} /> : null}
       {definition.permissionModes.length ? permissionFollowsKunLevel(definition.transport)
         ? <SettingRow title={tSettings('adeSettings.harnessPermissionMode')}
           description={tSettings('adeSettings.harnessPermissionModeFollowsKun', { agent: definition.displayName })}

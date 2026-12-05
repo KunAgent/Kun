@@ -10,6 +10,7 @@ import {
   Check,
   Code2,
   ClipboardList,
+  Columns3,
   Ellipsis,
   FileEdit,
   Folders,
@@ -418,6 +419,7 @@ export function WorkbenchSideRail({
       running: workersRunning,
       ...(workersUnfinished > 0 ? { count: workersUnfinished } : {})
     }] : []),
+    panel(BUILTIN_RIGHT_PANEL_IDS.board, t('rightPanelBoard', { defaultValue: 'Board' }), Columns3),
     ...(graphEnabled ? [panel(BUILTIN_RIGHT_PANEL_IDS.graph, t('rightPanelGraph', { defaultValue: 'Graph' }), GitBranch)] : []),
     ...(canvasEnabled ? [panel(BUILTIN_RIGHT_PANEL_IDS.canvas, t('rightPanelWhiteboard'), Shapes)] : [])
   ], [
@@ -443,7 +445,7 @@ export function WorkbenchSideRail({
         .map((item) => ({ kind: 'item' as const, item }))
     ]
     return (
-      <div className="ds-no-drag fixed inset-0 z-[70]" role="dialog" aria-modal="true">
+      <div className="ds-no-drag fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label={t('sidebarTools')}>
         <button
           type="button"
           className="absolute inset-0 bg-black/45"

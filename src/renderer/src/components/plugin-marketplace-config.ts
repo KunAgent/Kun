@@ -1,3 +1,4 @@
+import type { MarketHubRelease } from '@shared/market/market-types'
 import type { SkillRootId } from '../lib/skill-root-preference'
 import {
   readBrowserStorageItem,
@@ -42,6 +43,8 @@ export type MarketplaceItem = {
 export type MarketItemInfo = {
   sourceId: string
   sourceLabel: string
+  release?: MarketHubRelease
+  requiredHeaderNames?: string[]
   version?: string
   /** MCP servers: environment variables the server needs. */
   requiredEnvKeys?: string[]

@@ -35,6 +35,10 @@ export function clearCursorSubscriptionCatalog(): void {
   cache.clear()
 }
 
+export function cursorAccountListedModel(apiKey: string, model: string): boolean {
+  return cache.get(accountKey(apiKey))?.some((entry) => entry.id === model) === true
+}
+
 /** Keep SDK order. Auto is omitted; the picker adds it as "leave the parameter unset". */
 export function cursorCatalogEntries(result: Pick<ModelDiscoveryResult, 'models' | 'modelDetails'>): CursorCatalogEntry[] {
   return result.models.flatMap((id) => {

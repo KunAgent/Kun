@@ -11,15 +11,15 @@ function row(transport: AdeHarnessRow['definition']['transport'], credentials: A
 }
 
 describe('Agent connection presentation', () => {
-  it('directs provider-only Cursor SDK errors to model source configuration', () => {
+  it('directs Cursor SDK errors to the Agent account', () => {
     expect(harnessConnectionPresentation(row('cursor-sdk', ['provider']))).toEqual({
-      code: 'signed_out', configureProvider: true, labelKey: 'adeProviderSelectionRequired', nextStepKey: null
+      code: 'signed_out', labelKey: 'agentEnablement.chooseAccount', nextStepKey: null
     })
   })
 
   it('retains CLI login guidance for native-login transports', () => {
     expect(harnessConnectionPresentation(row('acp', ['native-login']))).toMatchObject({
-      configureProvider: false, labelKey: 'adeHarnessUnavailable.signedOut', nextStepKey: 'adeHarnessNextStep.login'
+      labelKey: 'adeHarnessUnavailable.signedOut', nextStepKey: 'adeHarnessNextStep.login'
     })
   })
 })

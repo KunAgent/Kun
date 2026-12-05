@@ -1,4 +1,4 @@
-import { harnessProfileEnabled, harnessProfileReady } from '@shared/harness-enablement'
+import { harnessProfileEnabled, harnessProfileReady, readyHarnessProfiles } from '@shared/harness-enablement'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import type { KunHarnessSettingsV1 } from '@shared/app-settings-types-kun-runtime'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
@@ -15,10 +15,11 @@ export type CodeDefaultAgentRoute = {
   credentialMode: string
   model: string
   providerId: string
+  gatewayBinding?: NonNullable<KunHarnessSettingsV1['defaults'][string]>['gatewayBinding']
 }
 export type CodeDefaultAgentResult = {
   route: CodeDefaultAgentRoute
-  error?: 'detecting' | 'disabled' | 'unavailable' | 'credential' | 'provider' | 'model'
+  error?: 'detecting' | 'disabled' | 'unavailable' | 'credential' | 'account' | 'provider' | 'model'
 }
 
 /** Resolve a whole route; a failed default remains selected and never falls back to another Agent. */
@@ -54,10 +55,23 @@ export function resolveCodeDefaultAgentRoute(input: {
       (settings.harnesses && !harnessProfileEnabled(settings.harnesses, { harnessId, credentialMode: 'native-login', providerId: route.providerId || undefined }))) return { route, error: 'disabled' }
     return { route }
   }
-  const candidates = groups.filter((group) =>
-    harnessId === 'cursor' && credentialMode === 'provider'
-      ? group.kind === 'cursor-sdk'
-      : isKunModelProviderGroup(group))
+  if (harnessId !== 'kun' && credentialMode === 'kun-gateway' && defaults?.gatewayBinding) {
+    const profile = { harnessId, credentialMode: 'kun-gateway' as const, gatewayBinding: defaults.gatewayBinding }
+    const aliasRoute = { ...route, providerId: '', gatewayBinding: defaults.gatewayBinding }
+    if (!row || !harnessProfileReady(row, profile) || (settings.harnesses && !harnessProfileEnabled(settings.harnesses, profile))) {
+      return { route: aliasRoute, error: 'disabled' }
+    }
+    return aliasRoute.model ? { route: aliasRoute } : { route: aliasRoute, error: 'model' }
+  }
+  if (harnessId === 'cursor' && row && credentialMode === 'provider') {
+    const account = readyHarnessProfiles(row).find((profile) =>
+      profile.credentialMode === 'provider' && profile.providerId &&
+      (!route.providerId || profile.providerId === route.providerId) &&
+      (!settings.harnesses || harnessProfileEnabled(settings.harnesses, profile)))
+    if (!account?.providerId) return { route, error: 'account' }
+    return { route: { ...route, providerId: account.providerId, model: route.model || 'auto' } }
+  }
+  const candidates = groups.filter(isKunModelProviderGroup)
   const requestedProvider = defaults?.providerId
   const group = requestedProvider
     ? candidates.find((entry) => entry.providerId === requestedProvider)

@@ -11,6 +11,8 @@ import type {
   DailyNoteTargetThread
 } from '@shared/daily-notes'
 import type { DailyNotesCopy } from './copy'
+import { createNoteAttachmentEditor, refreshAttachmentsEffect } from './attachment-editor'
+import type { NoteAttachmentSession, useNoteAttachmentInput } from './attachments'
 import { MentionPopover, type MentionTriggerState } from './mention-menu'
 import {
   dailyNoteFoldingExtension,
@@ -461,6 +463,8 @@ type EditorProps = {
   placeholderText?: string
   ariaLabel?: string
   api?: DailyNotesApi
+  attachmentSession?: NoteAttachmentSession
+  attachmentInput?: ReturnType<typeof useNoteAttachmentInput>
   viewRef: RefObject<EditorView | null>
   onEdit: (day: string, text: string) => void
   onSendLine: (line: number, draftOnly: boolean) => void
@@ -482,6 +486,8 @@ export function NoteEditor({
   placeholderText,
   ariaLabel,
   api,
+  attachmentSession,
+  attachmentInput,
   viewRef,
   onEdit,
   onSendLine,
@@ -510,6 +516,8 @@ export function NoteEditor({
 
   const foldCallbacks = useRef<OutlinerFoldCallbacks>({ copy, onZoomTask: onZoomLine })
   foldCallbacks.current = { copy, onZoomTask: onZoomLine }
+  const attachmentSessionRef = useRef<NoteAttachmentSession | undefined>(attachmentSession)
+  attachmentSessionRef.current = attachmentSession
 
   const mentionActive = Boolean(mention)
   useEffect(() => {
@@ -595,6 +603,7 @@ export function NoteEditor({
         extensions: [
           EditorView.clipboardOutputFilter.of(stripDailyTodoIds),
           EditorView.clipboardInputFilter.of(stripDailyTodoIds),
+          createNoteAttachmentEditor(attachmentSessionRef),
           cmMarkdown({ base: cmMarkdownLang }),
           dailyNoteFoldingExtension(foldCallbacks),
           markdownTasks(callbacks),
@@ -649,8 +658,12 @@ export function NoteEditor({
     viewRef.current?.dispatch({ effects: refreshLinksEffect.of(null) })
   }, [summaries, canSend, canStartSession, viewRef])
 
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: refreshAttachmentsEffect.of(null) })
+  }, [attachmentSession, viewRef])
+
   return (
-    <div className="note-editor" ref={host}>
+    <div className="note-editor" ref={host} {...attachmentInput?.events}>
       {mention && api?.listTargets && (
         <MentionPopover
           state={mention}

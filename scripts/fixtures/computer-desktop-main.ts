@@ -11,7 +11,10 @@ import { NativeDesktopInput } from '../../src/main/remote-desktop/native-input'
 import { createWindowsPrivacyDisplay } from './windows-privacy-display'
 import { createPrivacyDisplay } from './mac-privacy-display'
 import { exerciseViewerGameSwitch } from './computer-viewer-game'
+import { exerciseDisplayRecovery } from './computer-display-recovery'
+import { exerciseControlCenter } from './computer-control-center'
 import { exerciseViewerSession } from './computer-viewer-session'
+import { viewerTitleBar } from '../../src/main/computer-access/viewer-title-bar'
 import { bindViewerFullscreen } from '../../src/main/computer-access/fullscreen'
 import { COMPUTER_VIEWER_CHANNELS as viewer } from '../../src/shared/computer-viewer-channels'
 import { DesktopInputArbiter } from '../../src/main/remote-desktop/input-arbiter'
@@ -32,6 +35,7 @@ const gaming=process.env.KUN_FIXTURE_GAME==='1'
 const measureSeconds=Number(process.env.KUN_FIXTURE_SECONDS)||0
 const turnPort = Number(process.env.KUN_FIXTURE_TURN_PORT) || 0
 const testViewer = process.env.KUN_FIXTURE_VIEWER === '1'
+if (testViewer) app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 const iceServers = turnPort ? [{urls:'turn:127.0.0.1:' + turnPort,username:'fixture',credential:'loopback-test'}] : []
 const authority={accountId:'fixture-owner',deviceId:'fixture-controller',hostId:'fixture-host',...(privacy ? {} : {purpose:'desktop' as const}),
   authorizationId:'fixture-authority',scopes:['desktop.view','desktop.control'],current:()=>true,validForMs:()=>60_000,
@@ -52,7 +56,8 @@ async function finish(error?:unknown) {
 app.whenReady().then(async()=>{
   if (privacy) privacyDisplay = process.platform === 'win32' ? await createWindowsPrivacyDisplay() : await createPrivacyDisplay()
   const deps:DesktopEngineDependencies={supported:()=>true, privacySupported:()=>privacy, gameSupported:()=>gaming, systemAudioAllowed:()=>gaming, permissions:async()=>({screenRecording:'granted',accessibility:'granted'}),
-    displays:()=>[{id:privacyDisplay?.id ?? (nativeGuard ? screen.getPrimaryDisplay().id : 1),primary:true,fingerprint:'synthetic',label:'Synthetic display',pixelWidth:measureSeconds?1920:320,pixelHeight:measureSeconds?1080:200,rotation:0}],
+    displays:()=>[{id:privacyDisplay?.id ?? (nativeGuard ? screen.getPrimaryDisplay().id : 1),primary:true,fingerprint:'synthetic',label:'Synthetic display',pixelWidth:measureSeconds?1920:320,pixelHeight:measureSeconds?1080:200,rotation:0},
+      ...(testViewer && !privacy ? [{id:2,primary:false,fingerprint:'secondary',label:'Second display',pixelWidth:320,pixelHeight:200,rotation:0}] : [])],
     id:randomUUID,now:()=>performance.now(),ice:async()=>iceServers,arbiter:new DesktopInputArbiter(),diagnostic:value=>states.push(value),
     authorizeOrigin:async(actor,origin)=>{assert.equal(actor.purpose,privacy ? undefined : 'desktop');assert.deepEqual(origin,privacy ? {kind:'code',id:'fixture-thread'} : {kind:'device',id:'fixture-host'})},
     input: lost => {
@@ -122,6 +127,17 @@ app.whenReady().then(async()=>{
           const x=c.getContext('2d');let n=0
           function draw(){
             n++;x.fillStyle='#172940';x.fillRect(0,0,c.width,c.height)
+            if(${Boolean(testViewer && process.env.KUN_FIXTURE_VIEWER_IMAGES)}) {
+              const gradient=x.createLinearGradient(0,0,c.width,c.height)
+              gradient.addColorStop(0,'#124b88');gradient.addColorStop(.56,'#52abd1');gradient.addColorStop(1,'#13547c')
+              x.fillStyle=gradient;x.fillRect(0,0,c.width,c.height)
+              for(let i=0;i<5;i++){
+                x.beginPath();x.moveTo(0,90+i*15)
+                x.bezierCurveTo(100,190+i*10,200,15+i*25+8*Math.sin(n/30),320,90+i*18)
+                x.lineTo(320,200);x.lineTo(0,200);x.fillStyle=['#a1ebec','#68cbd2','#2787a7','#175981','#16365c'][i];x.fill()
+              }
+              return
+            }
             for(let i=0;i<48;i++){
               x.fillStyle='hsl('+((i*13+n)%360)+' 75% 55%)'
               x.fillRect((n*(i%5+2)+i*97)%c.width,(i*83)%c.height,c.width/8,c.height/12)
@@ -162,12 +178,14 @@ app.whenReady().then(async()=>{
     await host.attach(controlProcess.rpc)
     service = host
   } else service=new RemoteDesktopService(deps)
-  await service.configureRemoteAccess(true)
+  const configured = await service.configureRemoteAccess(true)
+  if (testViewer && !privacy) await service.configure({ enabled: true, displayTokens: configured.displays.map(display => display.token) })
   const testFullscreen = process.env.KUN_FIXTURE_FULLSCREEN === '1'
   const testRelay = process.env.KUN_FIXTURE_RELAY === '1'
   const testLocked = testFullscreen && !testRelay && readFileSync(join(app.getAppPath(), 'control/viewer/index.html'), 'utf8').includes('id="login-recovery"')
   let locked = testLocked
-  receiver=new BrowserWindow({show:testFullscreen,webPreferences:{partition:'computer-fixture-receiver',preload:join(app.getAppPath(),'receiver-preload.cjs'),sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}})
+  const title = await viewerTitleBar(join(app.getAppPath(), 'control/viewer/index.html'))
+  receiver=new BrowserWindow({...(testViewer ? title.options : {}),width:1180,height:780,show:testFullscreen,webPreferences:{partition:'computer-fixture-receiver',preload:join(app.getAppPath(),'receiver-preload.cjs'),sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}})
   receiver.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false))
   receiver.webContents.session.setPermissionCheckHandler(()=>false)
   receiver.webContents.session.setDisplayMediaRequestHandler((_request,callback)=>callback({}))
@@ -213,10 +231,24 @@ app.whenReady().then(async()=>{
     } catch(error){await finish(error)}
   })
   if(testViewer){
-    const config = {hostId:'fixture-host', name:'Test computer', gameSupported:true, fullscreen:false, systemLogin:'rdp'}
-    ipcMain.handle(viewer.systemLogin, (event, address) => {
+    const config = {titleBar:title.frame, hostId:'fixture-host', name:'Studio-Mac.local', gameSupported:true, fullscreen:false, systemLogin:title.frame ? 'vnc' : 'rdp'}
+    // Create the stand-in before the viewer starts its short foreground lease.
+    const loginClient = testLocked && title.frame ? new BrowserWindow({ show: false, width: 320, height: 220, title: 'Sign-in fixture' }) : undefined
+    ipcMain.handle(viewer.systemLogin, async (event, address) => {
       assert.equal(event.sender, receiver.webContents)
-      assert.equal(address, 'office-pc.local:3389')
+      const returning = title.frame && !(await service.status()).active
+      assert.equal(address, returning ? config.name : 'office-pc.local:3389')
+      if (returning) {
+        // Simulate the local OS client taking focus, without contacting any computer.
+        assert.ok(loginClient)
+        loginClient.show()
+        loginClient.focus()
+        await new Promise(resolve => setTimeout(resolve, 200))
+        loginClient.hide()
+        receiver.show()
+        if (process.platform === 'darwin') app.focus({ steal: true })
+        receiver.focus()
+      }
     })
     let firstIceFailure = (testFullscreen || testRelay) && !testLocked
     const toggle = bindViewerFullscreen(receiver, active => receiver.webContents.send(viewer.event, {type:'fullscreen',active}))
@@ -232,8 +264,18 @@ app.whenReady().then(async()=>{
     })
     ipcMain.handle(viewer.restart,async()=>{assert.equal((await service.status()).active,undefined);return config})
     await receiver.loadFile(join(app.getAppPath(),'control/viewer/index.html'))
+    if (process.env.KUN_FIXTURE_RECOVERY === '1') {
+      await exerciseDisplayRecovery(receiver, async () => {
+        await service.stopAll('host_inactive')
+        await service.configure({ enabled: true, displayTokens: [configured.displays[1].token] })
+      }, async () => !(await service.status()).active)
+      console.log(JSON.stringify({computerDesktop:true,displayRecovery:true,viewOnly:true}))
+      await finish()
+      return
+    }
     if (testFullscreen || testRelay) await exerciseViewerSession(receiver, testFullscreen, testRelay ? () => service.stopAll('connection_failed') : undefined,
       testLocked ? () => { pauseHeartbeatsUntil = performance.now() + 1900 } : undefined)
+    if (title.frame && !testFullscreen && !testRelay) await exerciseControlCenter(receiver)
     await exerciseViewerGameSwitch(receiver)
     console.log(JSON.stringify({computerDesktop:true,viewerGameSwitch:true,gameAudio:true,returnedToOffice:true,fullscreenAndRetry:testFullscreen,relayRetry:testRelay}))
     await finish()

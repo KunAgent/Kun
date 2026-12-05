@@ -34,7 +34,7 @@ describe('gateway client desktop bridge', () => {
     expect(JSON.stringify(result)).not.toContain('secret')
   })
   it('returns recoverable client metadata when copy fails, without retrying creation', async () => {
-    mocks.writeText.mockImplementationOnce(() => { throw new Error('clipboard unavailable') })
+    mocks.writeText.mockRejectedValueOnce(new Error('clipboard unavailable'))
     const { invoke, request } = fixture({ client: { clientId: 'gc_123', name: 'Codex', createdAt: 'now' }, key: 'secret' })
     const result = await invoke({}, { action: 'create', name: 'Codex' })
     expect(result.copied).toBe(false); expect(result.client).toEqual({ clientId: 'gc_123', name: 'Codex', createdAt: 'now' })

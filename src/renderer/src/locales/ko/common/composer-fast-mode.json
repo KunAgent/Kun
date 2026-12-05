@@ -1,4 +1,6 @@
 {
+  "composerReasoningDefault": "기본값",
+  "composerReasoningCodexDefaultHint": "Codex의 추론 설정 사용",
   "composerFastModeOn": "빠른 모드 켜짐",
   "composerFastModeOff": "빠른 모드 꺼짐",
   "composerFastModeHint": "Codex 응답이 빨라지지만 구독 사용량이 늘어납니다.",

@@ -442,6 +442,8 @@ module.exports = {
       { target: 'deb', arch: ['arm64', 'x64'] }
     ]
   },
+  // The legacy ARM64 AppImage launcher links the unversioned libz.so from zlib development packages.
+  toolsets: { appimage: '1.0.3' },
   // Override electron-builder's sandbox-disabling default desktop argument.
   // Linux uses user namespaces and seccomp; only the legacy SUID helper is disabled.
   // afterPack also installs a product launcher that prepends the same flag for

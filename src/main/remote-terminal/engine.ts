@@ -27,23 +27,42 @@ export type TerminalEnginePorts = {
 export function createTerminalEngine(ports: TerminalEnginePorts): RemoteTerminalService {
   let screens: TerminalScreenFactory = createReplayScreens()
   let supported = false
+  let probe: Promise<void> | undefined
+  // The native PTY and headless emulator are only paid for once a connected
+  // phone asks for terminal capability or starts one, never at app startup.
+  // Catalog negotiation awaits `whenReady`, so a healthy backend is still
+  // advertised on the first capability query.
+  const ensureBackend = (): Promise<void> => {
+    const pending = probe ?? Promise.all([loadTerminalScreens(), terminalSupported()])
+      .then(([loaded, ready]) => {
+        screens = loaded
+        supported = ready && loaded.fullScreen === true
+        if (!supported) logWarn('remote-terminal', 'PTY or headless emulator unavailable; phone terminals are not advertised')
+      })
+      .catch((error) => logWarn('remote-terminal', 'terminal backend probe failed', {
+        message: error instanceof Error ? error.message : String(error)
+      }))
+    probe = pending
+    return pending
+  }
   const service = new RemoteTerminalService({
     resolveOrigin: (authority, origin) => resolveOriginWorkspace(ports.invoke, ports.readWorkspace, authority, origin),
-    spawn: spawnRemoteTerminal,
-    screens: { create: (cols, rows) => screens.create(cols, rows) },
-    supported: () => supported,
+    spawn: async (spec, receive, cancelled) => {
+      await ensureBackend()
+      return spawnRemoteTerminal(spec, receive, cancelled)
+    },
+    screens: {
+      get fullScreen() { return screens.fullScreen },
+      create: (cols, rows) => screens.create(cols, rows)
+    },
+    supported: () => {
+      void ensureBackend()
+      return supported
+    },
+    whenReady: ensureBackend,
     activity: new TerminalActivityIndicator(),
     log: (message, detail) => logWarn('remote-terminal', message, detail)
   })
-  void Promise.all([loadTerminalScreens(), terminalSupported()])
-    .then(([loaded, ready]) => {
-      screens = loaded
-      supported = ready && loaded.fullScreen === true
-      if (!supported) logWarn('remote-terminal', 'PTY or headless emulator unavailable; phone terminals are not advertised')
-    })
-    .catch((error) => logWarn('remote-terminal', 'terminal backend probe failed', {
-      message: error instanceof Error ? error.message : String(error)
-    }))
   const timer = setInterval(() => { void service.sweep() }, SWEEP_MS)
   if (typeof timer.unref === 'function') timer.unref()
   engines.add({ service, timer })

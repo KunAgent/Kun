@@ -152,6 +152,7 @@ function setup(
   opts: {
     exit?: Promise<{ code: number | null; signal: string | null }>
     resumed?: boolean
+    turnId?: string
     permissionWrites?: PiBridgePermissionMode[]
   } = {}
 ) {
@@ -163,6 +164,7 @@ function setup(
     client,
     '/sessions/s1.jsonl',
     sessionInput({
+      ...(opts.turnId ? { turnId: opts.turnId } : {}),
       preparation: {
         ...sessionInput().preparation,
         resumed: opts.resumed ?? false,
@@ -483,7 +485,7 @@ describe('PiSession', () => {
     emit({ type: 'agent_settled' })
     await second
     const ids = drafts.map((d) => (d as { item?: { id?: string } }).item?.id)
-    expect(ids).toEqual(['pi_msg_0', 'r2_pi_msg_0'])
+    expect(ids).toEqual(['kun-turn-1_pi_msg_0', 'kun-turn-1_r2_pi_msg_0'])
     expect((drafts[1] as { deltaOffset: number }).deltaOffset).toBe(0)
   })
 
@@ -508,5 +510,72 @@ describe('PiSession', () => {
     expect(permissionWrites).toEqual(['read-only'])
     emit({ type: 'agent_settled' })
     await run
+  })
+
+  it('produces distinct item ids across fresh sessions for different turns and across messages after tools', async () => {
+    const first = setup({ turnId: 'turn-a' })
+    const second = setup({ turnId: 'turn-b' })
+    const sinkA = makeSink()
+    const sinkB = makeSink()
+
+    const runA = startRun(first.session, sinkA.sink, first.writes, first.emit)
+    first.emit({
+      type: 'message_update',
+      assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Before tool' }
+    })
+    first.emit({
+      type: 'message_end',
+      message: { role: 'assistant' }
+    })
+    first.emit({
+      type: 'message_update',
+      assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'After tool' }
+    })
+    await new Promise((r) => setImmediate(r))
+    first.emit({ type: 'agent_settled' })
+    await runA
+
+    const runB = startRun(second.session, sinkB.sink, second.writes, second.emit)
+    second.emit({
+      type: 'message_update',
+      assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Next turn' }
+    })
+    await new Promise((r) => setImmediate(r))
+    second.emit({ type: 'agent_settled' })
+    await runB
+
+    const idsA = sinkA.drafts.map((d) => (d as { item?: { id?: string } }).item?.id)
+    const offsetsA = sinkA.drafts.map((d) => (d as { deltaOffset?: number }).deltaOffset)
+    const idsB = sinkB.drafts.map((d) => (d as { item?: { id?: string } }).item?.id)
+    expect(idsA).toEqual(['turn-a_pi_msg_0', 'turn-a_m1_pi_msg_0'])
+    expect(offsetsA).toEqual([0, 0])
+    expect(idsB).toEqual(['turn-b_pi_msg_0'])
+    expect(idsA[0]).not.toBe(idsB[0])
+  })
+
+  it('forwards inline images on both prompt and mid-turn steer', async () => {
+    const { writes, emit, session } = setup()
+    const { sink } = makeSink()
+    const run = startRun(session, sink, writes, emit, {
+      images: [{ mediaType: 'image/png', base64: 'AAAA' }]
+    })
+    await new Promise((r) => setImmediate(r))
+    expect(writes[0]).toMatchObject({
+      type: 'prompt',
+      images: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }]
+    })
+    const steered = session.steer('check this screenshot', [
+      { mediaType: 'image/jpeg', base64: 'BBBB' }
+    ])
+    await new Promise((r) => setImmediate(r))
+    expect(writes.at(-1)).toMatchObject({
+      type: 'steer',
+      message: 'check this screenshot',
+      images: [{ type: 'image', data: 'BBBB', mimeType: 'image/jpeg' }]
+    })
+    respondToCommand(writes, emit, 'steer', {})
+    await steered
+    emit({ type: 'agent_settled' })
+    expect(await run).toEqual({ status: 'completed' })
   })
 })

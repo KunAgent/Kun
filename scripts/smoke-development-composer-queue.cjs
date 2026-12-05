@@ -117,7 +117,7 @@ async function main() {
     electronProcess.stdout?.on('data', (chunk) => { electronOutput = tail(electronOutput, chunk) })
     electronProcess.stderr?.on('data', (chunk) => { electronOutput = tail(electronOutput, chunk) })
     const page = await findWorkbenchWindow(electronApplication, timeoutMs)
-    await page.waitForLoadState('domcontentloaded')
+    await page.waitForLoadState('domcontentloaded', { timeout: timeoutMs })
     await page.waitForTimeout(1_000)
     const bridge = await require('./smoke-composer-runtime-queue.cjs').assertRuntimeQueueBridge(page, workspaceRoot, queueModel)
     process.stdout.write(`Runtime queue bridge passed: ${JSON.stringify(bridge)}\n`)

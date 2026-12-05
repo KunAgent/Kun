@@ -1,8 +1,3 @@
----
-name: data-visualization
-description: "Design and generate accurate statistical visualizations with readable scales, labels, annotations, and source context."
----
-
 # Data Visualization
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

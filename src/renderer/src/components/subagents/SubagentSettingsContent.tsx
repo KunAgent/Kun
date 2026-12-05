@@ -31,6 +31,7 @@ import {
   type CatalogAgent,
   type SubagentSettingsTab
 } from './subagent-settings-support'
+import type { ListExitEntry } from '../sidebar/use-list-exit-motion'
 
 type Context = Record<string, any>
 
@@ -172,7 +173,8 @@ export function SubagentSettingsContent({ context }: { context: Context }): Reac
 
           <div className="grid min-h-[360px] lg:grid-cols-[minmax(0,1fr)_310px]">
             <div className="min-w-0 border-b border-ds-border-muted px-4 py-3 lg:border-b-0 lg:border-r">
-              {groupedCatalogAgents.length > 0 ? groupedCatalogAgents.map(({ category, agents }: { category: AgentCategory; agents: CatalogAgent[] }) => {
+              {groupedCatalogAgents.length > 0 ? groupedCatalogAgents.map(({ category, agents, entries }: { category: AgentCategory; agents: CatalogAgent[]; entries?: ListExitEntry<CatalogAgent>[] }) => {
+                const rowEntries = entries ?? agents.map((item) => ({ item, exiting: false }))
                 const expanded = normalizedQuery.length > 0
                   || categoryFilter !== 'all'
                   || !collapsedCategories.has(category)
@@ -199,15 +201,21 @@ export function SubagentSettingsContent({ context }: { context: Context }): Reac
                     )}
                   >
                     <div className="grid gap-2 sm:grid-cols-2">
-                      {agents.map((agent: CatalogAgent) => (
-                        <CatalogAgentRow
+                      {rowEntries.map(({ item: agent, exiting }) => (
+                        <div
                           key={agent.profile.id}
-                          agent={agent}
-                          selected={selectedCatalogAgent?.profile.id === agent.profile.id}
-                          variant="settings"
-                          onSelect={() => selectCatalogAgent(agent)}
-                          t={t}
-                        />
+                          className={exiting ? 'min-w-0 kun-list-exit-virtual-card' : 'min-w-0'}
+                          data-exiting={exiting ? 'true' : undefined}
+                          aria-hidden={exiting || undefined}
+                        >
+                          <CatalogAgentRow
+                            agent={agent}
+                            selected={!exiting && selectedCatalogAgent?.profile.id === agent.profile.id}
+                            variant="settings"
+                            onSelect={() => { if (!exiting) selectCatalogAgent(agent) }}
+                            t={t}
+                          />
+                        </div>
                       ))}
                     </div>
                   </AgentCategorySection>

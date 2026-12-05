@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../use-dialog-focus'
 import { type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, X, Zap } from 'lucide-react'
@@ -38,6 +39,7 @@ export function WorkflowHookTriggers({
   onChange: (next: WorkflowHookTriggerV1[]) => void
   onClose: () => void
 }): ReactElement {
+  const focus = useDialogFocus(onClose)
   const { t } = useTranslation('common')
   const update = (index: number, patch: Partial<WorkflowHookTriggerV1>): void =>
     onChange(triggers.map((trigger, i) => (i === index ? { ...trigger, ...patch } : trigger)))
@@ -45,7 +47,11 @@ export function WorkflowHookTriggers({
   return (
     <div className="ds-no-drag fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6" onClick={onClose}>
       <div
-        className="flex max-h-[82vh] w-[620px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-xl"
+        className="flex max-h-[min(100%,82vh)] w-[620px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-xl"
+        {...focus}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('workflowHooks')}
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex shrink-0 items-center justify-between border-b border-ds-border px-5 py-3.5">
@@ -58,8 +64,9 @@ export function WorkflowHookTriggers({
           </div>
           <button
             type="button"
+            aria-label={t('close')}
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
           >
             <X className="h-4 w-4" strokeWidth={1.8} />
           </button>

@@ -16,7 +16,6 @@ import {
   parseZaiQuota
 } from './provider-quota'
 import {
-  decodeAntigravityUnifiedOAuth,
   parseClaudeSubscriptionQuota,
   parseCodexSubscriptionQuota,
   parseCursorSubscriptionQuota,
@@ -164,10 +163,10 @@ describe('provider quota registry and refresh', () => {
     )?.kind).toBe('cursor-subscription')
     expect(classifyProviderQuotaProbe(
       subscriptionProvider('gemini-subscription', 'antigravity-cli')
-    )?.kind).toBe('antigravity-subscription')
+    )).toBeNull()
     expect(classifyProviderQuotaProbe(
       subscriptionProvider('gemini-subscription-2', 'antigravity-cli')
-    )?.kind).toBe('antigravity-subscription')
+    )).toBeNull()
     expect(classifyProviderQuotaProbe({
       ...subscriptionProvider('claude-subscription', 'agent-sdk'),
       kind: 'http'
@@ -283,18 +282,6 @@ describe('provider quota registry and refresh', () => {
           }
         }))
       }
-      if (requestUrl.endsWith(':loadCodeAssist')) {
-        expect(headers.get('authorization')).toBe('Bearer google-secret')
-        return new Response(JSON.stringify({
-          currentTier: { id: 'standard-tier', name: 'standard' },
-          cloudaicompanionProject: 'project-test'
-        }))
-      }
-      if (requestUrl.endsWith(':retrieveUserQuota')) {
-        return new Response(JSON.stringify({
-          buckets: [{ modelId: 'gemini-pro', remainingFraction: 0.8 }]
-        }))
-      }
       throw new Error(`Unexpected URL: ${requestUrl}`)
     })
     const result = await listProviderQuotas(settings([
@@ -310,10 +297,6 @@ describe('provider quota registry and refresh', () => {
       }),
       resolveCursorSession: async () => ({
         cookieHeader: 'WorkosCursorSessionToken=session-secret'
-      }),
-      resolveAntigravityCredential: async () => ({
-        accessToken: 'google-secret',
-        accountEmail: 'account@example.test'
       })
     })
 
@@ -323,8 +306,14 @@ describe('provider quota registry and refresh', () => {
       ['claude-subscription', 'available'],
       ['codex', 'available'],
       ['cursor-subscription', 'available'],
-      ['gemini-subscription', 'available']
+      ['gemini-subscription', 'unsupported']
     ])
+    expect(result.entries.find((entry) => entry.providerId === 'gemini-subscription')).toMatchObject({
+      metrics: [], message: expect.stringContaining('/usage')
+    })
+    expect(fetcher.mock.calls.map(([url]) => String(url))).not.toContainEqual(
+      expect.stringMatching(/googleapis\.com/u)
+    )
     const codexEntry = result.entries.find((entry) => entry.providerId === 'codex')
     expect(codexEntry?.metrics.find((metric) => metric.id === 'reset-credits')).toMatchObject({
       label: 'Rate-limit resets',
@@ -332,7 +321,7 @@ describe('provider quota registry and refresh', () => {
       remaining: 2,
       resetsAt: '2999-07-17T00:00:00.000Z'
     })
-    expect(JSON.stringify(result)).not.toMatch(/claude-secret|codex-secret|session-secret|google-secret/)
+    expect(JSON.stringify(result)).not.toMatch(/claude-secret|codex-secret|session-secret/)
   })
 
   it('queries ChatGPT, Kimi Code, and Grok presets that omit an explicit HTTP kind', async () => {

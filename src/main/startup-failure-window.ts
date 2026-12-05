@@ -158,12 +158,17 @@ export function showStartupFailureWindow(
         recoveryController?.abort(new Error('Recovery cancelled by Quit'))
         app.quit()
       } else if (action === 'copy-diagnostics') {
-        clipboard.writeText(startupFailureDiagnostics(diagnosticError, {
+        void Promise.resolve().then(() => clipboard.writeText(startupFailureDiagnostics(diagnosticError, {
           kind: presentation.kind, appVersion: launchIdentity.appVersion
-        }))
-        if (recoveryInFlight) return
-        notice = { tone: 'info', text: copy.copied }
-        render()
+        }))).then(() => {
+          if (recoveryInFlight || window.isDestroyed()) return
+          notice = { tone: 'info', text: copy.copied }
+          render()
+        }, (copyError) => {
+          logWarn('startup', 'Failed to copy startup diagnostics.', {
+            message: sanitizeStartupFailureMessage(copyError)
+          })
+        })
       } else {
         const target = action === 'open-log-file' && logSource ? logSource.path : logDir
         void shell.openPath(target).then((openError) => {

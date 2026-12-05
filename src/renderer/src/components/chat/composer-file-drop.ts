@@ -4,6 +4,7 @@ import {
   parseComposerFileReferenceDragData,
   type ComposerFileReference
 } from '../../lib/composer-file-references'
+import { PROJECT_BOARD_DRAG_MIME } from '../../project-board/project-board-types'
 import {
   composerImageMimeTypeFromFileName,
   imageFilesFromTransfer,
@@ -19,6 +20,16 @@ export type ComposerFileDropSource = ComposerImageTransferSource & {
   getData?: (format: string) => string
 }
 
+export type DraggedBoardCardReference = {
+  id: string
+  seq?: number
+  title?: string
+  status?: string
+  description?: string
+  label?: string
+  agentName?: string
+}
+
 export type ComposerFileDropOptions = {
   canPickAttachment: boolean
   canPickLocalFileReference: boolean
@@ -27,6 +38,7 @@ export type ComposerFileDropOptions = {
   extraWorkspaceRoots?: readonly string[]
   onPickAttachments?: (files: File[]) => void
   onAddFileReference?: (reference: ComposerFileReference) => void
+  onAddBoardCardReferences?: (cards: DraggedBoardCardReference[]) => void
   getPathForFile?: (file: File) => string
 }
 
@@ -60,6 +72,13 @@ export function canAcceptComposerFileDrop(
   const canRouteInternalReference = options.canAddFileReference && Boolean(options.onAddFileReference)
 
   if (
+    Boolean(options.onAddBoardCardReferences) &&
+    transferHasType(source, PROJECT_BOARD_DRAG_MIME)
+  ) {
+    return true
+  }
+
+  if (
     canRouteInternalReference &&
     transferHasType(source, COMPOSER_FILE_REFERENCE_DRAG_MIME)
   ) {
@@ -83,11 +102,54 @@ export function canAcceptComposerFileDrop(
   return files.length === 0 && transferHasType(source, 'Files') && (canRouteAttachments || canRouteLocalFiles)
 }
 
+function parseDraggedBoardCards(raw: string): DraggedBoardCardReference[] {
+  if (!raw.trim()) return []
+  try {
+    const parsed = JSON.parse(raw) as {
+      cards?: unknown
+      cardIds?: unknown
+    }
+    if (Array.isArray(parsed.cards)) {
+      const out: DraggedBoardCardReference[] = []
+      for (const entry of parsed.cards) {
+        if (!entry || typeof entry !== 'object') continue
+        const rec = entry as Record<string, unknown>
+        if (typeof rec.id !== 'string' || !rec.id.trim()) continue
+        out.push({
+          id: rec.id.trim(),
+          ...(typeof rec.seq === 'number' && Number.isFinite(rec.seq) ? { seq: rec.seq } : {}),
+          ...(typeof rec.title === 'string' ? { title: rec.title } : {}),
+          ...(typeof rec.status === 'string' ? { status: rec.status } : {}),
+          ...(typeof rec.description === 'string' ? { description: rec.description } : {}),
+          ...(typeof rec.label === 'string' ? { label: rec.label } : {}),
+          ...(typeof rec.agentName === 'string' ? { agentName: rec.agentName } : {})
+        })
+      }
+      if (out.length > 0) return out
+    }
+    if (Array.isArray(parsed.cardIds)) {
+      return parsed.cardIds
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => ({ id: id.trim() }))
+    }
+    return []
+  } catch {
+    return []
+  }
+}
+
 export function routeComposerFileDrop(
   source: ComposerFileDropSource,
   options: ComposerFileDropOptions
 ): boolean {
   let handled = false
+  if (options.onAddBoardCardReferences && transferHasType(source, PROJECT_BOARD_DRAG_MIME)) {
+    const boardCards = parseDraggedBoardCards(source.getData?.(PROJECT_BOARD_DRAG_MIME) ?? '')
+    if (boardCards.length > 0) {
+      options.onAddBoardCardReferences(boardCards)
+      handled = true
+    }
+  }
   const draggedReference = options.canAddFileReference
     ? parseComposerFileReferenceDragData(
         source.getData?.(COMPOSER_FILE_REFERENCE_DRAG_MIME) ?? '',

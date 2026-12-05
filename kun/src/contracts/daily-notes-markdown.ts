@@ -1,6 +1,8 @@
 // Pure Markdown parser and surgical mutators for Daily Notes tasks, shared by
 // the Kun runtime (Xiao Kun tools) and the desktop Daily Notes renderer.
 
+import { readDailyNoteAttachmentId, stripDailyNoteAttachments } from './daily-notes-attachments.js'
+
 export type DailyNoteQuadrant = 1 | 2 | 3 | 4
 
 export const DAILY_NOTE_QUADRANTS: readonly DailyNoteQuadrant[] = [1, 2, 3, 4]
@@ -28,6 +30,7 @@ export type DailyNoteTask = {
   quadrant: DailyNoteQuadrant | null
   link: DailyNoteTaskLink | null
   notes: string[]
+  attachmentIds?: string[]
   /** Byte range of all indented descendant lines (notes and sub-tasks), or null when none exist. */
   subRange: DailyNoteRange | null
   /** Count of non-empty descendant lines inside `subRange`. */
@@ -187,6 +190,7 @@ export function parseDailyNoteTasks(markdown: string): DailyNoteTask[] {
 
     // Collect indented non-task continuation lines directly below this task.
     const notes: string[] = []
+    const attachmentIds: string[] = []
     let blockEnd = end
     for (let next = line + 1; next < rawLines.length; next++) {
       const nextRaw = rawLines[next]
@@ -195,7 +199,9 @@ export function parseDailyNoteTasks(markdown: string): DailyNoteTask[] {
       const nextIndent = /^\s*/.exec(nextSource)![0].length
       if (nextIndent <= taskIndent) break
       const content = nextSource.slice(nextIndent)
-      notes.push(identity && content.startsWith('<!--kun:note-->') ? content.slice('<!--kun:note-->'.length) : nextSource.trim())
+      const attachmentId = readDailyNoteAttachmentId(content)
+      if (attachmentId) attachmentIds.push(attachmentId)
+      else notes.push(identity && content.startsWith('<!--kun:note-->') ? content.slice('<!--kun:note-->'.length) : nextSource.trim())
       blockEnd = lineOffsets[next] + nextSource.length
     }
 
@@ -234,6 +240,7 @@ export function parseDailyNoteTasks(markdown: string): DailyNoteTask[] {
       quadrant,
       link,
       notes,
+      ...(attachmentIds.length ? { attachmentIds } : {}),
       subRange,
       subLineCount,
       marker: offset + match[1].length,
@@ -334,7 +341,7 @@ export function buildDailyNoteTaskPrompt(
   options?: { includeParents?: boolean }
 ): string {
   const tasksByLine = new Map(parseDailyNoteTasks(markdown).map(item => [item.line, item]))
-  const subtree = extractDailyNoteTaskSubtree(markdown, task)
+  const subtree = stripDailyNoteAttachments(extractDailyNoteTaskSubtree(markdown, task))
   const ancestors: DailyNoteTask[] = []
   if (options?.includeParents) {
     let cursor = task.parentLine

@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { DailyNoteSnapshot } from '@shared/daily-notes'
 import type { Quadrant } from '../../tasks'
-import { DailyNotesDesktop } from '../index'
+import { DailyNotesDesktop, type DailyNotesDesktopProps } from '../index'
 import { localSaveLabel, type CloudAction, type CloudCapabilities, type CompactToolbarViewMode } from '../../compact-toolbar'
 import { SyncStatusMenu } from '../../compact-toolbar/compact-toolbar'
 import { CompactNoteChrome } from './compact-chrome'
@@ -33,7 +33,7 @@ export type DesktopNotebookOperations = {
   dockToWorkbench?: () => Promise<boolean>
   togglePin?: () => Promise<boolean>
   beforeResize: () => Promise<boolean>
-  onSelectTask?: (task: NoteBatchTask) => void
+  onSelectTask?: DailyNotesDesktopProps<NoteBatchTask>['onSelectTask']
   pinned: boolean
   canPin: boolean
   canDock: boolean
@@ -43,6 +43,7 @@ export type DesktopHostProps = {
   locale: string
   today: string
   selected: string
+  focusedTask?: NoteBatchTask
   surface: NoteSurface
   /** Notebook identity from `cloud.status.identity`; null when unknown. */
   identity: string | null
@@ -64,6 +65,7 @@ export type DesktopHostProps = {
   dateLabel: string
   datePicker?: ReactNode
   chrome: {
+    listLayout?: boolean
     onPreviousDay?: () => void
     onNextDay?: () => void
     onToday?: () => void
@@ -206,6 +208,7 @@ export function DesktopNoteSurface(props: DesktopHostProps) {
         }}
         renderCalendar={props.slots.renderCalendar}
         renderTaskDetail={(task, close) => props.slots.renderTaskDetail(task, close)}
+        focusedTask={props.focusedTask}
         renderQuadrants={props.slots.renderQuadrants}
         renderCompact={() => props.slots.renderCompact(chrome)}
         layout={props.forceCompact ? 'compact' : shellLayout(props.surface)}

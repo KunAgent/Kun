@@ -37,6 +37,8 @@
   "usagePanelRetry": "Retry",
   "usagePanelRetryProvider": "Retry {{provider}}",
   "usagePanelOpenProviders": "Settings",
+  "usagePanelOpenQuotaGuide": "View guide",
+  "usagePanelAntigravityQuotaHint": "Check Settings > Models in Antigravity or run /usage in the official CLI.",
   "usagePanelOpenKun": "Open Kun",
   "usagePanelUnsupportedNote": "{{count}} more without a quota to read: {{names}}",
   "usagePanelQuotaEmpty": "No allowances to show yet",

@@ -67,6 +67,45 @@ describe('Kun runtime health monitor', () => {
     })).resolves.toBeUndefined()
   })
 
+  it('probes health immediately when the ready marker arrives', async () => {
+    const process = fakeChild()
+    const probeHealth = vi.fn(async () => true)
+    const waiting = waitForKunStartup(process, 18899, {
+      timeoutMs: 5_000,
+      // Far longer than the test budget: settling proves the marker triggered
+      // the probe instead of the interval tick.
+      healthPollMs: 60_000,
+      probeHealth
+    })
+    ;(process.stdout as PassThrough | null)?.write(
+      'KUN_READY {"service":"kun","mode":"serve","port":18899}\n'
+    )
+
+    await expect(waiting).resolves.toBeUndefined()
+    expect(probeHealth).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not duplicate an in-flight immediate probe', async () => {
+    const process = fakeChild()
+    let confirm!: (healthy: boolean) => void
+    const probeHealth = vi.fn(() => new Promise<boolean>((resolve) => {
+      confirm = resolve
+    }))
+    const waiting = waitForKunStartup(process, 18899, {
+      timeoutMs: 5_000,
+      healthPollMs: 1,
+      probeHealth
+    })
+    const readyLine = 'KUN_READY {"service":"kun","mode":"serve","port":18899}\n'
+    ;(process.stdout as PassThrough | null)?.write(readyLine)
+    ;(process.stdout as PassThrough | null)?.write(readyLine)
+    await vi.waitFor(() => expect(probeHealth).toHaveBeenCalled())
+
+    expect(probeHealth).toHaveBeenCalledTimes(1)
+    confirm(true)
+    await expect(waiting).resolves.toBeUndefined()
+  })
+
   it('keeps timeout diagnostics stable', () => {
     expect(describeKunStartupTimeout(60_000, 'stderr', false)).toBe(
       'Kun did not report ready within 60000ms\nstderr'

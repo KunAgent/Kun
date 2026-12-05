@@ -34,6 +34,9 @@ export type SpawnCapturedOptions = {
   timeoutMs: number
   signal?: AbortSignal
   env?: Record<string, string | undefined>
+  cwd?: string
+  /** Bounded stderr collected so far, for probes that can abort on a diagnostic. */
+  onStderr?: (stderr: string) => void
 }
 export type SpawnCaptured = (
   command: string,
@@ -55,6 +58,7 @@ export const spawnCaptured: SpawnCaptured = async (command, args, options) => {
     signal.throwIfAborted()
     pending = spawnOwnedProcess(command, args, {
       stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      cwd: options.cwd,
       env: buildHarnessEnv({ base: harnessExecutableEnv(sdkProcessBaseEnv()), add: options.env })
     })
     child = await raceProbeAbort(pending, signal)
@@ -68,6 +72,7 @@ export const spawnCaptured: SpawnCaptured = async (command, args, options) => {
       const retained = chunk.subarray(0, Math.max(0, MAX_CAPTURE_BYTES - stderrBytes))
       stderr += retained.toString('utf8')
       stderrBytes += retained.length
+      if (retained.length > 0) options.onStderr?.(stderr)
     })
     const process = child
     const exit = new Promise<number | null>((resolveExit) => {

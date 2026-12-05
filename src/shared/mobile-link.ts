@@ -1,4 +1,4 @@
-import type { AccountEntitlements } from '@kun/remote-protocol'
+import type { MembershipDisplay } from './membership-display'
 import type { MobileLinkScope } from './mobile-link-scopes'
 export type MobileLinkStatus = {
   enabled: boolean
@@ -15,11 +15,12 @@ export type MobileLinkStatus = {
   grants: Array<{ id: string; controllerId: string; name?: string; scopes?: MobileLinkScope[]; purpose?: 'desktop' }>
 }
 export type MobileLinkApi = {
+  htmlSync?: import('./html-file-sync').HtmlSyncApi
   computers?: import('./computer-access').ComputerAccessApi
   controlPackage?: import('./control-package').ControlPackageApi
   direct?: import('./direct-link').DirectLinkApi
   reconnect(): Promise<MobileLinkStatus>
-  entitlements(): Promise<AccountEntitlements>
+  entitlements(mode?: 'display'): Promise<MembershipDisplay>
   status(passive?: boolean): Promise<MobileLinkStatus>
   enable(enabled: boolean): Promise<MobileLinkStatus>
   resetIdentity(): Promise<MobileLinkStatus>

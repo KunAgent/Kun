@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AppLocale } from '@shared/app-locales'
 import type { DailyNotesApi } from '@shared/daily-notes'
@@ -10,8 +10,14 @@ import {
   subscribeDockedDailyNoteSummaries,
   useDailyNotesDockState
 } from './dock-state'
-import { DailyNotesView } from './view'
 import './notes.css'
+import './attachments.css'
+
+// The docked column is part of the workbench shell, but the notes view carries
+// the CodeMirror editor stack; it loads once the dock is actually opened.
+const DailyNotesView = lazy(() =>
+  import('./view').then((module) => ({ default: module.DailyNotesView }))
+)
 
 function currentWorkbenchTheme(): 'dark' | 'light' {
   if (typeof document === 'undefined') return 'light'
@@ -43,6 +49,7 @@ export function DailyNotesDockedColumn() {
   const api = useMemo<DailyNotesApi | null>(() => {
     if (!bridge) return null
     return {
+      attachments: bridge.attachments,
       organization: bridge.organization,
       cloudStatus: bridge.cloudStatus, configureCloud: bridge.configureCloud, onCloudScopeChanged: bridge.onCloudScopeChanged,
       context: async () => ({
@@ -105,16 +112,18 @@ export function DailyNotesDockedColumn() {
       data-theme={theme}
       style={{ width: `${dock.width}px` }}
     >
-      <DailyNotesView
-        key={locale}
-        api={api}
-        surface="docked"
-        targetDay={dock.targetDay}
-        targetViewMode={dock.targetViewMode}
-        focusNonce={dock.focusNonce}
-        onPopout={() => void popoutDockedDailyNotes()}
-        onCloseDocked={closeDockedDailyNotes}
-      />
+      <Suspense fallback={<div className="h-full w-full" aria-hidden />}>
+        <DailyNotesView
+          key={locale}
+          api={api}
+          surface="docked"
+          targetDay={dock.targetDay}
+          targetViewMode={dock.targetViewMode}
+          focusNonce={dock.focusNonce}
+          onPopout={() => void popoutDockedDailyNotes()}
+          onCloseDocked={closeDockedDailyNotes}
+        />
+      </Suspense>
       <div
         role="separator"
         aria-orientation="vertical"

@@ -1,4 +1,4 @@
-import { useCallback, useId, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUpToLine, ChevronDown, ChevronUp, Copy, Ellipsis, Loader2, Pause } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -145,21 +145,37 @@ export function QueueRowMoreMenu({
 }): ReactElement {
   const [open, setOpen] = useState(false)
   const menuId = useId()
+  const openAtEnd = useRef(false)
   const close = useCallback(() => setOpen(false), [])
   const { triggerRef, menuRef, menuStyle } = useComposerPickerPopover({
     open, onClose: close, preferredWidth: MENU_WIDTH, estimatedHeight: MENU_ESTIMATED_HEIGHT
   })
 
+  useEffect(() => {
+    if (!open) return
+    if (disabled) {
+      close()
+      return
+    }
+    const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
+    if (buttons?.length) buttons[openAtEnd.current ? buttons.length - 1 : 0].focus({ preventScroll: true })
+  }, [open, disabled, close, menuRef])
+
   const moveFocus = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-    const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(
-      '[role="menuitem"]:not(:disabled)'
-    ) ?? [])
+    if (event.key === 'Tab') {
+      // Continue tabbing in the row's order even though the menu lives in a portal.
+      close()
+      triggerRef.current?.focus()
+      return
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'))
     if (buttons.length === 0) return
     event.preventDefault()
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
     const step = event.key === 'ArrowDown' ? 1 : -1
-    buttons[(index + step + buttons.length) % buttons.length]?.focus()
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + step + buttons.length) % buttons.length
+    buttons[next]?.focus()
   }
 
   const menu = open ? (
@@ -186,8 +202,9 @@ export function QueueRowMoreMenu({
             title={item.title ?? item.label}
             disabled={item.disabled}
             onClick={() => {
-              setOpen(false)
+              close()
               item.onSelect()
+              if (item.key === 'copy') triggerRef.current?.focus()
             }}
           >
             <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
@@ -211,7 +228,16 @@ export function QueueRowMoreMenu({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         disabled={disabled}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          openAtEnd.current = false
+          setOpen((value) => !value)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          event.preventDefault()
+          openAtEnd.current = event.key === 'ArrowUp'
+          setOpen(true)
+        }}
       >
         <Ellipsis size={15} strokeWidth={1.8} aria-hidden="true" />
       </button>

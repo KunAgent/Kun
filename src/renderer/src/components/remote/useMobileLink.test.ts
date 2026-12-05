@@ -46,6 +46,7 @@ afterEach(async () => {
 it('keeps actual online access and explicit stop/revoke controls after an entitlement 503', async () => {
   await act(async () => root.render(createElement(Harness)))
   expect(api.entitlements).toHaveBeenCalledOnce()
+  expect(api.entitlements).toHaveBeenCalledWith('display')
   expect(link.membershipState).toBe('unavailable')
   expect(link.enabled).toBe(true); expect(link.state?.online).toBe(true)
   expect(api.enable).not.toHaveBeenCalled()

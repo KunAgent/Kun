@@ -146,7 +146,7 @@ describe('DelegationRuntime user child stop', () => {
         threadId: 'parent',
         request: { prompt: 'start parent' }
       })
-      await turns.interruptTurn({ threadId: 'parent', turnId: parentTurn.turnId })
+      await turns.finishTurn({ threadId: 'parent', turnId: parentTurn.turnId, status: 'completed' })
       const runTurn = vi.fn(async () => undefined)
       runtime.bindAgentLoop({ runTurn })
 

@@ -1,4 +1,5 @@
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
+import { harnessAccountKind, namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 import type { KunHarnessSettingsV1 } from '@shared/app-settings'
 import {
   harnessProfileEnabled,
@@ -11,6 +12,7 @@ export const ONBOARDING_FEATURED_AGENT_IDS = [
   'claude-code',
   'codex',
   'opencode',
+  'cursor',
   'cursor-cli',
   'devin',
   'kimi',
@@ -43,17 +45,17 @@ const STATUS_RANK: Readonly<Record<OnboardingAgentStatus, number>> = {
 
 /**
  * The guide only offers Agents that can join a conversation with their own
- * sign-in: chat transports (ACP, SDK, app-server, RPC) whose selected profile
- * is native login. Terminal and desktop-application integrations stay in the
- * Agent Center, as do provider-routed profiles that need a Kun model first.
+ * sign-in or SDK account. Terminal and desktop-application integrations stay
+ * in the Agent Center, as do routes that require a Kun model provider.
  */
 export function onboardingAgentEligible(row: AdeHarnessRow, settings: KunHarnessSettingsV1): boolean {
   const definition = row.definition
   if (definition.id === 'kun' || definition.availability === 'retired') return false
   if (definition.transport === 'native-loop' || definition.transport === 'terminal' ||
     definition.transport === 'application') return false
-  if (!definition.credentialModes.includes('native-login')) return false
-  return selectedHarnessProfile(row, settings).credentialMode === 'native-login'
+  const { credentialMode } = selectedHarnessProfile(row, settings)
+  return definition.credentialModes.includes(credentialMode) &&
+    (credentialMode === 'native-login' || Boolean(harnessAccountKind(definition.id, credentialMode)))
 }
 
 export function onboardingAgentStatus(row: AdeHarnessRow, settings: KunHarnessSettingsV1): OnboardingAgentStatus {
@@ -63,8 +65,10 @@ export function onboardingAgentStatus(row: AdeHarnessRow, settings: KunHarnessSe
   if (status.versionSupported === false || status.reasonCode === 'version_too_low') return 'outdated'
   const profile = selectedHarnessProfile(row, settings)
   if (harnessProfileEnabled(settings, profile) && harnessProfileReady(row, profile)) return 'connected'
-  if (status.login === 'signed-out' || status.reasonCode === 'signed_out') return 'login'
   if (status.reasonCode === 'adapter_missing') return 'unavailable'
+  if (row.definition.id === 'cursor' && !profile.providerId) return 'login'
+  if (namedClaudeAccountId(row.definition.id, profile.credentialMode, profile.providerId)) return 'ready'
+  if (status.login === 'signed-out' || status.reasonCode === 'signed_out') return 'login'
   return 'ready'
 }
 

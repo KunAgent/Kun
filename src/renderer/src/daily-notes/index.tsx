@@ -2,6 +2,8 @@ import { createRoot } from 'react-dom/client'
 import type { DailyNotesApi } from '@shared/daily-notes'
 import { DailyNotesView } from './view'
 import './notes.css'
+import './attachments.css'
+import './compact-list.css'
 
 declare global {
   interface Window { kunDailyNotes: DailyNotesApi }

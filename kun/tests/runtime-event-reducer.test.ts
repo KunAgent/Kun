@@ -460,4 +460,38 @@ describe('runtime event reducer', () => {
       })
     ])
   })
+
+  it('preserves incremental offset-bearing tokens that repeat an earlier prefix', () => {
+    const chunks = ['#', '#', '#', ' Summary\n', '- ', 'First\n', '- ', 'Second']
+    let offset = 0
+    const events: RuntimeEvent[] = chunks.map((text, index) => {
+      const event = baseEvent({
+        kind: 'assistant_text_delta',
+        seq: index + 1,
+        turnId: 'turn-1',
+        itemId: 'item-md',
+        deltaOffset: offset,
+        item: {
+          id: 'item-md',
+          turnId: 'turn-1',
+          threadId: 'thread-1',
+          role: 'assistant',
+          status: 'running',
+          createdAt: timestamp,
+          kind: 'assistant_text',
+          text
+        }
+      })
+      offset += text.length
+      return event
+    })
+
+    const projection = replayRuntimeEvents(events)
+    expect(projection.items).toEqual([
+      expect.objectContaining({
+        id: 'item-md',
+        text: '### Summary\n- First\n- Second'
+      })
+    ])
+  })
 })

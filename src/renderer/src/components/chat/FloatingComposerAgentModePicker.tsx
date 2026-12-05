@@ -18,6 +18,8 @@ export type ComposerAgentModeControls = {
   contextKey?: string
   harnessId: string
   harnessLabel: string
+  /** Credential mode of the executing Agent; decides whether its subscription quota applies. */
+  credentialMode?: string
   rows: AdeHarnessRow[]
   loading: boolean
   /** The active thread's full scope, primary first (host-resolved mirror). */
@@ -27,7 +29,7 @@ export type ComposerAgentModeControls = {
   needsConfirm: (harnessId: string) => boolean
   onSelect: (harnessId: string, surface: AgentModeSurface) => void
   onOpen: () => void
-  onManage: (harnessId?: string, configureProvider?: boolean) => void
+  onManage: (harnessId?: string) => void
   onContinueLocalSession?: () => void
 }
 
@@ -160,9 +162,9 @@ export function FloatingComposerAgentModePicker({
     close()
     triggerRef.current?.focus()
   }
-  const manage = (id?: string, provider?: boolean): void => {
+  const manage = (id?: string): void => {
     close()
-    controls.onManage(id, provider)
+    controls.onManage(id)
   }
   const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key === 'Tab') { close(); return }
@@ -238,7 +240,7 @@ export function FloatingComposerAgentModePicker({
             </div>
             {externalRows.map((row) => {
               const id = row.definition.id
-              const { code, labelKey, nextStepKey, configureProvider } = harnessConnectionPresentation(row)
+              const { code, labelKey, nextStepKey } = harnessConnectionPresentation(row)
               const reason = [labelKey ? t(labelKey) : '', nextStepKey ? t(nextStepKey) : ''].filter(Boolean).join(' · ')
               const selected = id === controls.harnessId
               return (
@@ -256,10 +258,10 @@ export function FloatingComposerAgentModePicker({
                     {selected ? <Check className="h-4 w-4 shrink-0 text-accent" aria-hidden /> : null}
                     {code === 'detecting' ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-ds-faint" aria-hidden /> : null}
                   </button>
-                  {(code && code !== 'detecting') || configureProvider ? (
+                  {code && code !== 'detecting' ? (
                     <button type="button" role="menuitem" tabIndex={-1} data-agent-mode-repair={id} data-harness-repair={id}
-                      onClick={() => manage(id, configureProvider)}
-                      aria-label={configureProvider ? t('adeAgentAction.configureProvider') : t('composerAgentMode.configureAgent', { name: row.definition.displayName })}
+                      onClick={() => manage(id)}
+                      aria-label={t('composerAgentMode.configureAgent', { name: row.definition.displayName })}
                       className="mr-1 shrink-0 rounded-md p-1.5 text-ds-muted hover:bg-ds-hover hover:text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30">
                       <Settings2 className="h-4 w-4" aria-hidden />
                     </button>

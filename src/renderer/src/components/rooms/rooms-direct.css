@@ -21,6 +21,10 @@
 .direct-composer-menu select { max-width: 240px; padding: 8px; background: var(--ds-bg-main); border: 1px solid var(--ds-border); border-radius: 8px; }
 .direct-menu-emoji { display: flex; align-items: center; gap: 10px; padding: 4px 10px; }
 .direct-header { gap: 12px; min-height: 70px; }
+.direct-header .rooms-icon-button.is-session-toggle[aria-pressed='true'] {
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
 .direct-chat-title { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--ds-text); }
 .direct-chat-title strong { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Focus mode keeps the title as the way into the Agent card, without its portrait. */
@@ -50,10 +54,10 @@ html[data-focus-mode='on'] .rooms-workspace .direct-chat-title > .rooms-avatar {
 .direct-progress-line button.is-active { color: var(--ds-accent, #4f46e5); }
 .direct-progress-line button:focus-visible { outline: 2px solid var(--ds-focus-ring); outline-offset: 1px; }
 .direct-failed {
-  display: flex; flex-wrap: wrap; column-gap: 8px; row-gap: 8px; align-items: flex-start;
-  margin: 4px 0 10px; padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--ds-danger) 28%, transparent);
-  border-radius: 12px; background: var(--ds-danger-soft);
+  display: flex; flex-wrap: wrap; column-gap: 10px; row-gap: 8px; align-items: flex-start;
+  margin: 4px 0 10px; padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--ds-danger) 30%, var(--ds-border));
+  border-radius: 14px; background: color-mix(in srgb, var(--ds-danger) 6%, var(--ds-surface-card));
 }
 .rooms-run-error.is-dismissible { display: flex; align-items: flex-start; gap: 6px; }
 .rooms-run-error.is-dismissible > span { flex: 1; min-width: 0; }
@@ -70,11 +74,39 @@ html[data-remote-surface='mobile'] .rooms-notice-dismiss { padding: 6px; }
 .direct-failed > .direct-failed-actions { display: flex; flex: 1 1 100%; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 6px; padding-left: 23px; }
 .direct-failed-actions button {
   display: inline-flex; align-items: center; gap: 5px;
-  padding: 4px 10px; border: 1px solid var(--ds-border); border-radius: 999px;
+  padding: 5px 11px; border: 1px solid var(--ds-border); border-radius: 9px;
   background: var(--ds-surface-card); color: var(--ds-text);
-  max-width: 100%; font-size: 11.5px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
+  max-width: 100%; font-size: 12px; font-weight: 500; line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
 }
 .direct-failed-actions button:hover { background: var(--ds-surface-hover); }
+.direct-failed-actions button.is-primary {
+  border-color: var(--ds-control);
+  background: var(--ds-control);
+  color: var(--ds-control-foreground);
+  font-weight: 600;
+}
+.direct-failed-actions button.is-primary:hover { opacity: 0.9; background: var(--ds-control); }
+.direct-failed-actions button.is-session {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ds-accent);
+  font-weight: 600;
+}
+.direct-failed-actions button.is-session:hover { background: var(--ds-accent-soft); }
+.direct-rate-limit-hold {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 4px 0 8px; padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, #3b82f6 32%, var(--ds-border));
+  border-radius: 12px; background: color-mix(in srgb, #3b82f6 10%, var(--ds-surface-card));
+  color: var(--ds-text);
+}
+.direct-rate-limit-hold > svg { flex: none; color: #2563eb; }
+.direct-rate-limit-hold > span { flex: 1; min-width: 0; line-height: 1.4; }
+.direct-rate-limit-hold > button {
+  flex: none; padding: 3px 10px; border: 1px solid var(--ds-border); border-radius: 999px;
+  background: var(--ds-surface-card); color: var(--ds-text); font-size: 11.5px; font-weight: 600;
+}
+.direct-rate-limit-hold > button:hover { background: var(--ds-surface-hover); }
 .direct-failed-actions button.is-active { color: var(--ds-accent, #4f46e5); border-color: color-mix(in srgb, var(--ds-accent, #4f46e5) 45%, var(--ds-border)); }
 .direct-failed-actions button:focus-visible { outline: 2px solid var(--ds-focus-ring); outline-offset: 1px; }
 .direct-new-chat, .direct-model-settings { padding: 4px 24px 24px; }

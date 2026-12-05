@@ -53,6 +53,7 @@ export const REMOTE_METHOD_ORDER = [
   "execution.queue.enqueue",
   "execution.queue.update",
   "execution.queue.remove",
+  "execution.queue.sendNow",
   "execution.resume",
   "execution.steer",
   "goal.get",
@@ -109,7 +110,8 @@ export const REMOTE_METHOD_ORDER = [
   "daily.notes.create",
   "daily.notes.update",
   "daily.notes.delete",
-  "daily.notes.rollover"
+  "daily.notes.rollover",
+  "file.sync.describe", "file.sync.list", "file.sync.ack"
 ] as const
 
 /** Historical capability presentation order is distinct from the wire schema order. */
@@ -167,6 +169,7 @@ export const REMOTE_CAPABILITY_ORDER = [
   "execution.queue.enqueue",
   "execution.queue.update",
   "execution.queue.remove",
+  "execution.queue.sendNow",
   "execution.resume",
   "execution.steer",
   "goal.get",
@@ -209,5 +212,6 @@ export const REMOTE_CAPABILITY_ORDER = [
   "daily.notes.create",
   "daily.notes.update",
   "daily.notes.delete",
-  "daily.notes.rollover"
+  "daily.notes.rollover",
+  "file.sync.describe", "file.sync.list", "file.sync.ack"
 ] as const

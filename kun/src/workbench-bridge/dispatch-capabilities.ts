@@ -25,8 +25,9 @@ export function workbenchDispatchCapabilities(thread: ThreadRecord, context: Too
     return inside !== '..' && !inside.startsWith('..' + (process.platform === 'win32' ? '\\' : '/')) && !isAbsolute(inside)
       ? [inside || '.'] : []
   })
+  const readOnly = member?.presetSnapshot?.toolPolicy === 'readOnly'
   const readPaths = context.allowedReadPaths?.length === 1 && context.allowedReadPaths[0] === '.' ? undefined : paths(context.allowedReadPaths)
-  const writePaths = context.allowedWritePaths?.length === 1 && context.allowedWritePaths[0] === '.' ? undefined : paths(context.allowedWritePaths)
+  const writePaths = readOnly ? [] : context.allowedWritePaths?.length === 1 && context.allowedWritePaths[0] === '.' ? undefined : paths(context.allowedWritePaths)
   return {
     ...(allowed !== undefined ? { allowedToolNames: [...allowed] } : {}),
     ...(context.allowedProviderIds ? { allowedProviderIds: [...context.allowedProviderIds] } : {}),
@@ -48,9 +49,11 @@ export async function narrowWorkbenchCapabilities(bridge: WorkbenchBridge, roomI
   const member = room?.members.find((entry) => entry.id === memberId)
   const agent = member?.participantAgentId ? (await bridge.store.get<AgentIdentity>('agent_identity', member.participantAgentId))?.value : undefined
   const profile = agent ? bridge.deps.profiles()[agent.presetId] : member?.presetSnapshot
+  const readOnly = profile?.toolPolicy === 'readOnly' || member?.presetSnapshot?.toolPolicy === 'readOnly'
   const allowed = intersectAllowedToolNames(frozen?.allowedToolNames,
     intersectAllowedToolNames(profile?.allowedTools, intersectAllowedToolNames(agent?.capabilityOverrides?.allowedTools, member?.capabilityOverrides?.allowedTools)))
   return { ...frozen, ...(allowed !== undefined ? { allowedToolNames: [...allowed] } : {}),
+    ...(readOnly ? { allowedWritePaths: [] } : {}),
     blockedToolNames: union(frozen?.blockedToolNames, profile?.blockedTools, agent?.capabilityOverrides?.blockedTools, member?.capabilityOverrides?.blockedTools),
     blockedProviderIds: union(frozen?.blockedProviderIds, profile?.blockedMcpServers, agent?.capabilityOverrides?.blockedMcpServers, member?.capabilityOverrides?.blockedMcpServers),
     blockedSkillIds: union(frozen?.blockedSkillIds, profile?.blockedSkills, agent?.capabilityOverrides?.blockedSkills, member?.capabilityOverrides?.blockedSkills),

@@ -2,16 +2,18 @@ import type { DragEvent, ReactElement } from 'react'
 import type { ProjectBoardCard, ProjectBoardStatus } from '../../project-board/project-board-types'
 import { groupProjectBoardCards } from '../../project-board/project-board-selectors'
 import type { ProjectBoardSelection } from '../../project-board/project-board-selection'
+import type { ListExitController } from '../sidebar/use-list-exit-motion'
 import { ProjectBoardColumn } from './ProjectBoardColumn'
 
 type Props = {
   cards: ProjectBoardCard[]
+  cardExits?: ListExitController<ProjectBoardCard>
   disabled: boolean
   mutatingCardIds: Record<string, true>
   selection: ProjectBoardSelection
   onAdd: (status: ProjectBoardStatus) => void
   onMove: (card: ProjectBoardCard, status: ProjectBoardStatus) => void
-  onMoveCards: (cards: ProjectBoardCard[], status: ProjectBoardStatus) => void
+  onMoveCards: (cards: ProjectBoardCard[], status: ProjectBoardStatus, options?: { animateExit?: boolean }) => void
   onToggleSelect: (card: ProjectBoardCard, options: { range: boolean }) => void
   onToggleColumnSelection: (
     status: ProjectBoardStatus,
@@ -38,6 +40,7 @@ export function ProjectBoard(props: Props): ReactElement {
           key={status}
           status={status}
           cards={grouped[status]}
+          cardExits={props.cardExits}
           disabled={props.disabled}
           mutatingCardIds={props.mutatingCardIds}
           selectedCardIds={selectedIds}
@@ -45,7 +48,7 @@ export function ProjectBoard(props: Props): ReactElement {
           onDropCards={(cardIds) => {
             const ids = new Set(cardIds)
             const cards = props.cards.filter((candidate) => ids.has(candidate.id))
-            if (cards.length > 0) props.onMoveCards(cards, status)
+            if (cards.length > 0) props.onMoveCards(cards, status, { animateExit: false })
           }}
           onToggleColumnSelection={(selected) =>
             props.onToggleColumnSelection(status, grouped[status], selected)}

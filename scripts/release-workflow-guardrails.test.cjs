@@ -158,7 +158,6 @@ test('native Windows recovery, speech and path boundaries run independently and 
     'src/manager/owned-service-manager-session.test.ts',
     'src/process/owned-process-windows.test.ts',
     'src/manager/manager-start-lock.test.ts',
-    'src/manager/manager-start-lock-windows.test.ts',
     'src/manager/manager-start-lock.windows-native.test.ts',
     'src/process/windows-startup-native.test.ts'
   ].join(' '))

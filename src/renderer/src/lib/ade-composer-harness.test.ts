@@ -96,19 +96,19 @@ describe('effectiveHarnessId', () => {
 })
 
 describe('adeHarnessModelGroups', () => {
-  it('names the Agent\'s own sign-in after the Agent and a provider-supplied one after that provider', () => {
+  it('lists the system login separately from each saved Claude Code account and hides removed accounts', () => {
     const base = harnessRow({ credentialModes: ['native-login'] })
     const row = withHarnessReadiness(base, [{ harnessId: 'claude-code', credentialMode: 'native-login' },
       { harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'claude-subscription' },
       { harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'removed-provider' }])
-    const groups = adeHarnessModelGroups({ row, models: ['opus'], hasConfiguredProvider: false, labels: { ...labels,
-      agentAccount: (agent) => `${agent} account`,
-      providerName: (id) => id === 'claude-subscription' ? { label: 'Claude subscription', presetSource: 'anthropic' } : undefined } })
+    const groups = adeHarnessModelGroups({ row, models: ['opus'], hasConfiguredProvider: false,
+      claudeAccounts: [{ id: 'claude-subscription', name: 'Work account', models: ['sonnet'], credentialStatus: 'ready' }],
+      labels: { ...labels, agentAccount: (agent) => `${agent} account` } })
     expect(groups.map(({ providerId, label, agentIconId, presetSource }) => ({ providerId, label, agentIconId, presetSource }))).toEqual([
       { providerId: 'ade-cred:native-login', label: 'Claude Code account', agentIconId: 'claude-code', presetSource: undefined },
-      { providerId: 'ade-cred:native-login:claude-subscription', label: 'Claude subscription', agentIconId: undefined, presetSource: 'anthropic' },
-      { providerId: 'ade-cred:native-login:removed-provider', label: 'Native sign-in · removed-provider', agentIconId: undefined, presetSource: undefined }
+      { providerId: 'ade-cred:native-login:claude-subscription', label: 'Work account', agentIconId: 'claude-code', presetSource: undefined }
     ])
+    expect(groups.map((group) => group.modelIds)).toEqual([['opus'], ['sonnet']])
     // Callers without the hooks keep the plain label.
     expect(adeHarnessModelGroups({ row, models: ['opus'], hasConfiguredProvider: false, labels })[0]?.label).toBe('Native sign-in')
   })
@@ -173,7 +173,7 @@ describe('adeHarnessModelGroups', () => {
     expect(groups).toHaveLength(1)
     expect(groups[0]).toMatchObject({
       nativeHarnessId: 'cursor',
-      label: 'Provider · Cursor subscription',
+      label: 'Cursor subscription',
       modelIds: ['grok-4.6', 'composer-2.5'],
       modelInfo: { 'grok-4.6': { displayName: 'Grok 4.6', reasoningEfforts: ['high', 'max'] } }
     })

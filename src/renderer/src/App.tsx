@@ -23,6 +23,16 @@ export async function prepareWorkbenchApp(): Promise<void> {
   else await appShell.prepareInitialWorkbench()
 }
 
+/**
+ * Downloads the app shell and the default route chunk ahead of the desktop
+ * `ready` phase. Nothing boots here: the gated preparation still owns store
+ * boot, route selection, and failure reporting.
+ */
+export async function preloadWorkbenchApp(): Promise<void> {
+  const appShell = await loadAppShellModule()
+  await appShell.preloadWorkbenchRoute()
+}
+
 function DocumentUsabilityLifecycle(): null {
   useEffect(() => { ensureCodexReferenceWatcher() }, [])
   useEffect(() => installIssue781DocumentUsability(), [])

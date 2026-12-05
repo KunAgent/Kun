@@ -9,6 +9,7 @@ import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import { useChatStore } from '../../store/chat-store'
 import { useWorkbenchChatComposerProps } from './useWorkbenchChatComposerProps'
 import { buildWorkbenchRightPanelSharedProps } from './useWorkbenchRightPanelSharedProps'
+import { readComposerDraft } from '../../store/composer-draft-store'
 import { useWorkbenchRuntimeBanners } from './useWorkbenchRuntimeBanners'
 import { useWorkbenchPlanPanelRuntime } from './useWorkbenchPlanPanelRuntime'
 import { useWorkbenchRightPanelElement } from './useWorkbenchRightPanelElement'
@@ -36,7 +37,7 @@ export function useWorkbenchShellRuntime(context: Context): {
     startNewDesignCanvasConversation,
     leftSidebarCollapsed,
     toggleLeftSidebar,
-    input, setInput, composerMode, setComposerMode, composerOrchestration, graphEnabled,
+    setInput, composerMode, setComposerMode, composerOrchestration, graphEnabled,
     autoPlanBuildEnabled,
     taskSurface, taskSurfaceLocked, taskSurfaceTransitioning, designTaskProfile, designProfileLocked,
     threadHasDesignDocument, lockedDesignProfile, onTaskSurfaceChange,
@@ -98,7 +99,7 @@ export function useWorkbenchShellRuntime(context: Context): {
     } else removeComposerContextWithLinkedImage(id)
   }
   const chatComposerProps = useWorkbenchChatComposerProps({
-    input, setInput, composerMode, setComposerMode, composerOrchestration, graphEnabled,
+    composerMode, setComposerMode, composerOrchestration, graphEnabled,
     autoPlanBuildEnabled,
     taskSurface, taskSurfaceLocked, taskSurfaceTransitioning, designTaskProfile, designProfileLocked, onTaskSurfaceChange,
     onDesignTaskProfileChange,
@@ -134,8 +135,8 @@ export function useWorkbenchShellRuntime(context: Context): {
     spawnSideConversation, openSideConversationDraft, startNewSddRequirement
   })
   const rightPanelSharedProps = buildWorkbenchRightPanelSharedProps({
-    input, setInput, mode: composerMode, setMode: setComposerMode, busy, runtimeConnection,
-    activeThreadId, blocks, liveReasoning, liveAssistant, composerModelGroups, composerReasoningEffort,
+    setInput, mode: composerMode, setMode: setComposerMode, busy, runtimeConnection,
+    activeThreadId, blocks, composerModelGroups, composerReasoningEffort,
     setComposerReasoningEffort,
     queuedMessages, removeQueuedMessage, guideQueuedMessage,
     attachments: composerAttachments,
@@ -261,7 +262,6 @@ export function useWorkbenchShellRuntime(context: Context): {
         setComposerFastMode
       },
       contextChips: designContextChips,
-      input,
       onRemoveContextChip: removeDesignContextChip,
       onSendPrompt: sendDesignPrompt,
       drawingTitle: designDrawingTitle,
@@ -409,7 +409,6 @@ export function useWorkbenchShellRuntime(context: Context): {
         onCollapse: exitCanvasFocusMode
       }}
       conversation={{
-        input,
         setInput,
         mode: composerMode,
         setMode: setComposerMode,
@@ -441,7 +440,7 @@ export function useWorkbenchShellRuntime(context: Context): {
         onPasteLongText: (text) => void handlePasteLongText(text),
         onRemoveAttachment: removeComposerAttachment,
         onRemoveContextChip: removeDesignContextChip,
-        onSend: () => sendDesignPrompt(input),
+        onSend: () => sendDesignPrompt(readComposerDraft()),
         onInterrupt: (options) => void interrupt(options),
         onRetryConnection: () => void probeRuntime('user', { restart: true }),
         onOpenSettings: (section) => openSettings((section ?? 'design') as never),

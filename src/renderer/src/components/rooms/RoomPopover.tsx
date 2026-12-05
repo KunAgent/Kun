@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { bodyZoom } from '../../lib/body-zoom'
 import './rooms-popover.css'
 
-type Placement = { left: number; top: number; width: number; maxHeight: number }
+type Placement = { left: number; top: number; width: number; maxHeight: number; transformOrigin: string }
 export function roomPopoverPlacement(input: {
   anchor: Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right'>
   viewportWidth: number; viewportHeight: number; width: number; height: number
@@ -19,9 +19,13 @@ export function roomPopoverPlacement(input: {
   const desiredHeight = Math.min(input.height || 260, cap)
   const openAbove = input.side === 'top' ? above >= desiredHeight || above >= below : below < desiredHeight && above > below
   const maxHeight = Math.min(cap, openAbove ? above : below)
-  const top = openAbove ? anchor.top - 8 - Math.min(desiredHeight, maxHeight) : anchor.bottom + 8
-  return { left: Math.max(12, Math.min(input.align === 'end' ? anchor.right - width : anchor.left, viewportWidth - width - 12)),
-    top: Math.max(12, Math.min(top, viewportHeight - Math.min(desiredHeight, maxHeight) - 12)), width, maxHeight }
+  const height = Math.min(desiredHeight, maxHeight)
+  const idealTop = openAbove ? anchor.top - 8 - height : anchor.bottom + 8
+  const top = Math.max(12, Math.min(idealTop, viewportHeight - height - 12))
+  const left = Math.max(12, Math.min(input.align === 'end' ? anchor.right - width : anchor.left, viewportWidth - width - 12))
+  const originX = (anchor.left + anchor.right) / 2 - left
+  const originY = (anchor.top + anchor.bottom) / 2 - top
+  return { left, top, width, maxHeight, transformOrigin: `${originX}px ${originY}px` }
 }
 
 export function RoomPopover({ label, trigger, children, side = 'bottom', align = 'start',
@@ -44,6 +48,21 @@ export function RoomPopover({ label, trigger, children, side = 'bottom', align =
       width, height: panel.current.scrollHeight, side, align, zoom: bodyZoom(), maxHeight }))
   }, [width, side, align, maxHeight])
   useLayoutEffect(() => { if (open) measure() }, [open, measure])
+  // Let CSS reverse a partially completed exit when the trigger is pressed again.
+  // Retire the portal only after its own transitions finish or are disabled.
+  useLayoutEffect(() => {
+    if (open || !placement) return
+    const transitions = panel.current?.getAnimations?.() ?? []
+    if (!transitions.length) {
+      setPlacement(null)
+      return
+    }
+    let closing = true
+    void Promise.allSettled(transitions.map((transition) => transition.finished)).then(() => {
+      if (closing) setPlacement(null)
+    })
+    return () => { closing = false }
+  }, [open, placement])
   useEffect(() => {
     if (!open) { focused.current = false; return }
     if (!placement || focused.current || !panel.current) return
@@ -68,8 +87,9 @@ export function RoomPopover({ label, trigger, children, side = 'bottom', align =
     }
   }, [open, measure])
   useEffect(() => { if (disabled) setOpen(false) }, [disabled])
-  const content = open ? (
-    <div ref={panel} id={id} role="dialog" aria-label={label} className="rooms-popover-surface"
+  const content = open || placement ? (
+    <div ref={panel} id={id} role={open ? 'dialog' : undefined} aria-label={label} inert={!open}
+      aria-hidden={!open || undefined} data-open={open && Boolean(placement)} className="rooms-popover-surface"
       style={placement ? { ...placement, visibility: 'visible' } : { width, visibility: 'hidden' }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); close() }
@@ -86,7 +106,7 @@ export function RoomPopover({ label, trigger, children, side = 'bottom', align =
   return <>
     <button ref={anchor} type="button" aria-label={label} title={label} aria-expanded={open}
       aria-haspopup="dialog" aria-controls={open ? id : undefined} disabled={disabled}
-      className={className} onClick={() => { setPlacement(null); setOpen((value) => !value) }}
+      className={className} onClick={() => setOpen((value) => !value)}
       onKeyDown={(event) => { if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() } }}>{trigger}</button>
     {content && typeof document !== 'undefined' && document.body?.nodeType === 1
       ? createPortal(content, anchor.current?.closest('.rooms-popover-surface, dialog') ?? document.body) : content}

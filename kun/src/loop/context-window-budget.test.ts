@@ -171,4 +171,18 @@ describe('ContextWindowBudget', () => {
     })
     expect(again.notice).toBeNull()
   })
+
+  it('avoids thread/window key collisions and bounds retained window states', () => {
+    const budget = makeBudget()
+    budget.startWindow({ threadId: 't1', windowId: 'w2', windowSeq: 1, model: 'small-model' })
+    budget.startWindow({ threadId: 't1w', windowId: '2', windowSeq: 2, model: 'big-model' })
+    expect(budget.stateFor('t1', 'w2')?.model).toBe('small-model')
+    expect(budget.stateFor('t1w', '2')?.model).toBe('big-model')
+
+    for (let i = 0; i < 300; i += 1) {
+      budget.startWindow({ threadId: `thr_${i}`, windowId: 'w0', windowSeq: 0, model: 'small-model' })
+    }
+    expect(budget.stateFor('thr_0', 'w0')).toBeUndefined()
+    expect(budget.stateFor('thr_299', 'w0')).toBeDefined()
+  })
 })

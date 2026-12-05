@@ -106,9 +106,9 @@ export function boundToolPresentation<T extends object>(value: T): T & { truncat
 /** Identity and all targets precede potentially large input/output payloads. */
 export function boundCompleteToolPresentation(value: ToolPresentation): ToolPresentation {
   const { version, kind, state, canCancel, source, title, name, server, locations,
-    filePath, line, command, cwd, query, url, statusCode, offset, limit,
+    filePath, diffDigest, line, command, cwd, query, url, statusCode, offset, limit,
     startedAt, finishedAt, durationMs, input, output, ...rest } = value
   return boundToolPresentation({ version, kind, state, canCancel, source, title, name, server,
-    locations, filePath, line, command, cwd, query, url, statusCode, offset, limit,
+    locations, filePath, diffDigest, line, command, cwd, query, url, statusCode, offset, limit,
     startedAt, finishedAt, durationMs, input, output, ...rest })
 }

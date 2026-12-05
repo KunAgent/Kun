@@ -26,19 +26,7 @@ import {
   OpenCodeGoWebQuotaError,
   type OpenCodeGoWebQuotaResult
 } from '../../kun/src/services/opencode-go-web-quota.js'
-import {
-  decodeAntigravityUnifiedOAuth,
-  discoverAntigravityOAuthClients,
-  resolveAntigravityQuotaCredential
-} from '../../kun/src/services/antigravity-quota-credentials.js'
-import {
-  mergeAntigravityQuotaPools,
-  mergeAntigravitySummaryWithBuckets,
-  parseAntigravityQuotaSummary
-} from '../../kun/src/services/antigravity-quota-pools.js'
 import { resolveDevinQuotaCredential } from '../../kun/src/services/devin-subscription-quota.js'
-
-export { decodeAntigravityUnifiedOAuth }
 import {
   codexUserAgent,
   parseCodexCredentials,
@@ -73,7 +61,6 @@ import {
 import {
   CodexQuotaCredential,
   CursorQuotaSession,
-  GoogleQuotaCredential,
   GrokQuotaCredential,
   ProviderQuotaAuthorizationError,
   SubscriptionProbeContext,
@@ -97,7 +84,6 @@ export const defaultSubscriptionQuotaRuntime: SubscriptionQuotaRuntime = {
   resolveCodexCredential,
   resolveGrokCredential,
   resolveCursorSession,
-  resolveAntigravityCredential,
   resolveDevinCredential: (provider) =>
     resolveDevinQuotaCredential({ apiKey: provider.apiKey ?? '', baseUrl: provider.baseUrl }),
   resolveOpenCodeGoQuota: readOpenCodeGoLocalQuota,
@@ -159,18 +145,14 @@ export async function probeGrokSubscriptionQuota(
 }
 
 export async function probeGoogleCodeAssistQuota(
-  credential: GoogleQuotaCredential,
-  context: SubscriptionProbeContext,
-  client: 'antigravity' | 'gemini-cli'
+  accessToken: string,
+  context: SubscriptionProbeContext
 ): Promise<{ metrics: ProviderQuotaMetric[]; summary?: string }> {
-  const clientHeaders = client === 'gemini-cli'
-    ? geminiCliRequestHeaders()
-    : { 'User-Agent': 'antigravity' }
   const headers = {
     Accept: 'application/json',
-    Authorization: `Bearer ${credential.accessToken}`,
+    Authorization: `Bearer ${accessToken}`,
     'Content-Type': 'application/json',
-    ...clientHeaders
+    ...geminiCliRequestHeaders()
   }
   const setup = await requestSubscriptionJson(
     'https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist',
@@ -179,7 +161,7 @@ export async function probeGoogleCodeAssistQuota(
       headers,
       body: JSON.stringify({
         metadata: {
-          ideType: client === 'antigravity' ? 'ANTIGRAVITY' : 'IDE_UNSPECIFIED',
+          ideType: 'IDE_UNSPECIFIED',
           platform: 'PLATFORM_UNSPECIFIED',
           pluginType: 'GEMINI'
         }
@@ -205,97 +187,23 @@ export async function probeGoogleCodeAssistQuota(
       'Google Code Assist account setup is incomplete. Finish provider onboarding and retry.'
     )
   }
-  const body = JSON.stringify(project ? { project } : {})
-  let summaryMetrics: ProviderQuotaMetric[] = []
-  let prefetchedQuotaPayload: unknown
-  if (client === 'antigravity') {
-    try {
-      const aicodePayload = await requestSubscriptionJson(
-        'https://aicode.googleapis.com/v1alpha:fetchQuotaStatus',
-        { method: 'GET', headers },
-        context
-      )
-      summaryMetrics = parseAntigravityQuotaSummary(aicodePayload)
-      const hasGeminiGroup = summaryMetrics.some((metric) => /\bgemini\b/i.test(metric.label))
-      const hasThirdPartyGroup = summaryMetrics.some((metric) => /\b(?:claude|gpt|3p)\b/i.test(metric.label))
-      if (summaryMetrics.length > 0 && hasGeminiGroup && hasThirdPartyGroup) {
-        return {
-          metrics: summaryMetrics,
-          ...googleSetupSummary(setupRecord, credential.accountEmail)
-        }
-      }
-      if (summaryMetrics.length === 0) {
-        prefetchedQuotaPayload = aicodePayload
-      }
-    } catch (error) {
-      if (error instanceof ProviderQuotaAuthorizationError && error.status === 401) throw error
-    }
-    if (summaryMetrics.length === 0) {
-      try {
-        const summaryPayload = await requestSubscriptionJson(
-          'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary',
-          { method: 'POST', headers, body },
-          context
-        )
-        summaryMetrics = parseAntigravityQuotaSummary(summaryPayload)
-        if (summaryMetrics.length === 0 && !prefetchedQuotaPayload) {
-          prefetchedQuotaPayload = summaryPayload
-        }
-      } catch (error) {
-        if (error instanceof ProviderQuotaAuthorizationError && error.status === 401) throw error
-      }
-    }
-    if (summaryMetrics.length === 0 && prefetchedQuotaPayload !== undefined) {
-      try {
-        const parsed = parseGoogleCodeAssistQuota(prefetchedQuotaPayload)
-        return {
-          metrics: mergeAntigravityQuotaPools(parsed),
-          ...googleSetupSummary(setupRecord, credential.accountEmail)
-        }
-      } catch {
-        // Fall through to retrieveUserQuota.
-      }
-    }
-  }
-  let quotaPayload: unknown
+  const init = { method: 'POST', headers, body: JSON.stringify({ project }) }
+  let metrics: ProviderQuotaMetric[]
   try {
-    quotaPayload = await requestSubscriptionJson(
+    metrics = parseGoogleCodeAssistQuota(await requestSubscriptionJson(
       'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota',
-      { method: 'POST', headers, body },
+      init,
       context
-    )
-    const parsed = parseGoogleCodeAssistQuota(quotaPayload)
-    return {
-      metrics: client === 'antigravity'
-        ? mergeAntigravitySummaryWithBuckets(summaryMetrics, parsed)
-        : parsed,
-      ...googleSetupSummary(setupRecord, credential.accountEmail)
-    }
+    ))
   } catch (error) {
     if (error instanceof ProviderQuotaAuthorizationError) throw error
-    try {
-      quotaPayload = await requestSubscriptionJson(
-        'https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels',
-        { method: 'POST', headers, body },
-        context
-      )
-    } catch (fallbackError) {
-      if (summaryMetrics.length > 0) {
-        return {
-          metrics: summaryMetrics,
-          ...googleSetupSummary(setupRecord, credential.accountEmail)
-        }
-      }
-      throw fallbackError
-    }
+    metrics = parseGoogleCodeAssistQuota(await requestSubscriptionJson(
+      'https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels',
+      init,
+      context
+    ))
   }
-  const parsed = parseGoogleCodeAssistQuota(quotaPayload)
-  return {
-    metrics: client === 'antigravity'
-      ? mergeAntigravitySummaryWithBuckets(summaryMetrics, parsed)
-      : parsed,
-    ...googleSetupSummary(setupRecord, credential.accountEmail)
-  }
+  return { metrics, ...googleSetupSummary(setupRecord) }
 }
 
 export async function resolveClaudeToken(provider: ModelProviderProfileV1): Promise<string | undefined> {
@@ -516,44 +424,6 @@ export async function resolveCursorSession(): Promise<CursorQuotaSession | undef
   return {
     cookieHeader: `WorkosCursorSessionToken=${userId}%3A%3A${accessToken}`
   }
-}
-
-export async function resolveAntigravityCredential(
-  context: SubscriptionProbeContext,
-  rejectedAccessToken?: string
-): Promise<GoogleQuotaCredential | undefined> {
-  return resolveAntigravityQuotaCredential(context, rejectedAccessToken)
-}
-
-export async function discoverAntigravityOAuthClient(): Promise<{
-  clientId: string
-  clientSecret: string
-} | undefined> {
-  const clients = await discoverAntigravityOAuthClients()
-  return clients[0]
-}
-
-export async function refreshAntigravityAccessToken(
-  refreshToken: string,
-  client: { clientId: string; clientSecret: string },
-  context: SubscriptionProbeContext
-): Promise<string> {
-  const response = await context.fetcher('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: client.clientId,
-      client_secret: client.clientSecret,
-      refresh_token: refreshToken,
-      grant_type: 'refresh_token'
-    }).toString(),
-    signal: AbortSignal.timeout(SUBSCRIPTION_QUOTA_TIMEOUT_MS)
-  }, context.proxyUrl)
-  if (!response.ok) throw new Error('Antigravity OAuth refresh was rejected.')
-  const payload = optionalRecord(await response.json().catch(() => undefined))
-  const accessToken = stringValue(payload?.access_token)
-  if (!accessToken) throw new Error('Antigravity OAuth refresh returned no access token.')
-  return accessToken
 }
 
 export function claudeAccessToken(value: unknown): string | undefined {

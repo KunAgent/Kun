@@ -4,6 +4,7 @@ import type { DailyNoteSaveResult, DailyNoteSnapshot } from '../../kun/src/contr
 export { isNoteDay, localNoteDay } from '../../kun/src/contracts/daily-notes'
 export type { DailyNoteSaveResult, DailyNoteSnapshot }
 
+import type { DailyNotesAttachmentsBridge } from './daily-notes-attachments'
 import type { DailyNotesOrganizationBridge } from './daily-notes-organization-ipc'
 import type { DailyNotesWindowModeBridge } from './daily-notes-window-mode'
 
@@ -105,6 +106,7 @@ interface DailyCloudBridge {
 }
 
 export interface DailyNotesApi extends DailyCloudBridge {
+  attachments?: DailyNotesAttachmentsBridge
   organization?: DailyNotesOrganizationBridge
   windowMode?: DailyNotesWindowModeBridge
   context(): Promise<DailyNotesContext>
@@ -133,6 +135,7 @@ export type DailyNotesWorkbenchCommand =
   | { requestId: string; kind: 'watch-links'; urls: string[] }
 
 export interface DailyNotesWorkbenchBridge extends DailyCloudBridge {
+  attachments?: DailyNotesAttachmentsBridge
   organization?: DailyNotesOrganizationBridge
   getDirectory(): Promise<string>
   toggleWindow(): Promise<{ open: boolean }>
@@ -173,6 +176,10 @@ export interface DailyNotesWorkbenchBridge extends DailyCloudBridge {
 }
 
 export const DAILY_NOTES_CHANNELS = {
+  attachmentAdd: 'daily-notes:attachment-add',
+  attachmentRead: 'daily-notes:attachment-read',
+  attachmentReadFull: 'daily-notes:attachment-read-full',
+  attachmentSaveAs: 'daily-notes:attachment-save-as',
   organizationRead: 'daily-notes:org-read',
   organizationMutate: 'daily-notes:org-mutate',
   organizationAdoptTask: 'daily-notes:org-adopt-task',

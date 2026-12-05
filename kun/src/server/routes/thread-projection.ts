@@ -258,6 +258,8 @@ export function overlayChildRunsOnToolResults(
   childRuns: readonly ChildRunRecord[]
 ): { items: TurnItem[]; unresolved: boolean } {
   const runsById = new Map(childRuns.map((run) => [run.id, run]))
+  const representedRuns = new Set<string>()
+  const pendingResumedRuns = new Set<string>()
   let changed = false
   let unresolved = false
   const next = items.map((item): TurnItem => {
@@ -268,26 +270,44 @@ export function overlayChildRunsOnToolResults(
       return item
     }
     const run = runsById.get(attempt.childId)
+    const runResumeCount = run?.resumeCount ?? 0
     if (
       !run ||
       run.parentTurnId !== item.turnId ||
-      (run.resumeCount ?? 0) !== attempt.resumeCount
+      runResumeCount !== attempt.resumeCount
     ) {
-      unresolved = true
+      // Only a non-terminal persisted result truly needs replay fallback when
+      // its child run is missing; historical terminal results whose child runs
+      // were already pruned must not force replayFloor = 0 on every load.
+      if (childBackedPersistedStatusIsActive(item)) unresolved = true
+      // The old result cannot stand in for a newer live attempt in this turn.
+      // If its wrapper is still missing, let the client replay its progress.
+      if (run?.parentTurnId === item.turnId && runResumeCount > attempt.resumeCount &&
+        (run.status === 'queued' || run.status === 'running')) {
+        pendingResumedRuns.add(run.id)
+      }
       return item
     }
+    representedRuns.add(run.id)
     changed = true
     return overlayChildRunOnToolResult(item, run)
   })
-  return { items: changed ? next : items, unresolved }
+  return {
+    items: changed ? next : items,
+    unresolved: unresolved || [...pendingResumedRuns].some((id) => !representedRuns.has(id))
+  }
 }
 
-function childBackedProgressNeedsOverlay(item: ToolResultTurnItem): boolean {
-  if (childBackedAttempt(item)) return true
+function childBackedPersistedStatusIsActive(item: ToolResultTurnItem): boolean {
   const output = item.output
   if (!output || typeof output !== 'object' || Array.isArray(output)) return false
   const status = (output as Record<string, unknown>).status
   return status === 'queued' || status === 'running'
+}
+
+function childBackedProgressNeedsOverlay(item: ToolResultTurnItem): boolean {
+  if (childBackedAttempt(item)) return true
+  return childBackedPersistedStatusIsActive(item)
 }
 
 function childBackedAttempt(

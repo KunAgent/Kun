@@ -247,7 +247,7 @@ export interface SessionStore {
    */
   watchEventsSince?(
     threadId: string,
-    sinceSeq: number,
+    sinceSeq: number | (() => number),
     signal: AbortSignal
   ): AsyncIterable<RuntimeEvent>
   /**

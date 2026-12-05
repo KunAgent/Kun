@@ -399,8 +399,8 @@ export function ConnectPhoneView({
                   ) : null}
 
                   {installQr.status === 'loading' ? (
-                    <div className="grid justify-items-center gap-2 text-ds-faint">
-                      <Loader2 className="h-6 w-6 animate-spin" strokeWidth={2} />
+                    <div role="status" className="grid justify-items-center gap-2 text-ds-muted">
+                      <Loader2 className="h-6 w-6 motion-safe:animate-spin" strokeWidth={2} />
                       <span className="text-[12px]">{t('connectPhoneQrLoading')}</span>
                     </div>
                   ) : null}
@@ -418,13 +418,13 @@ export function ConnectPhoneView({
                   ) : null}
 
                   {installQr.status === 'showing' ? (
-                    <div className="mt-3 text-center text-[12px] text-[#8d95a1]">
+                    <div className="mt-3 text-center text-[12px] tabular-nums text-ds-muted">
                       {t('clawAddImOfficialQrTimeLeft', { seconds: installQr.timeLeft })}
                     </div>
                   ) : null}
 
                   {installQr.status === 'success' ? (
-                    <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-600 dark:text-emerald-300">
+                    <div role="status" className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-600 dark:text-emerald-300">
                       <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.9} />
                       {saving ? t('connectPhoneBinding') : t('clawAddImOfficialQrSuccess')}
                     </div>
@@ -432,7 +432,7 @@ export function ConnectPhoneView({
 
                   {installQr.status === 'error' ? (
                     <div className="mt-3 grid justify-items-center gap-2">
-                      <div className="max-w-[220px] text-center text-[12px] leading-5 text-red-600 dark:text-red-300">
+                      <div role="alert" className="max-w-[220px] text-center text-[13px] leading-5 [overflow-wrap:anywhere] text-red-600 dark:text-red-300">
                         {installQr.error || t('clawAddImOfficialQrFailed')}
                       </div>
                       {!hasExistingChannel ? (

@@ -119,15 +119,18 @@ export function useNoteDraft(
     })
   }, [api, draftKey, onSaved, publish])
 
-  const edit = useCallback((day: string, markdown: string) => {
+  const edit = useCallback((day: string, content: string | ((markdown: string) => string)): boolean => {
     const target = current.current
-    if (!target || target.day !== day || target.markdown === markdown) return
+    if (!target || target.day !== day) return false
+    const markdown = typeof content === 'string' ? content : content(target.markdown)
+    if (target.markdown === markdown) return false
     target.refresh += 1
     target.markdown = markdown
     writeDraft(draftKey(day), markdown, target.revision)
     recordSummary(day, markdown)
     save(target)
     publish(target)
+    return true
   }, [draftKey, publish, recordSummary, save])
 
   const finish = useCallback(async (): Promise<boolean> => {

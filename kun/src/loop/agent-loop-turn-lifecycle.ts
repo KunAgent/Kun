@@ -302,7 +302,9 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
       // user message is in place, in parallel with the main reply. Only uses
       // user input; never blocks the agent loop.
       if (!resumedGraphLead && !turnRecord?.paperContext) {
-        void this.threadTitle.generateAfterTurn(threadId, turnId, signal).catch(() => {})
+        runWithoutTurnMutationFence(() => {
+          void this.threadTitle.generateAfterTurn(threadId, turnId, signal).catch(() => {})
+        })
       }
       if (delegatedSdkRuntime) {
         // The delegated SDK owns its model stream and cannot consume Kun's
@@ -440,14 +442,14 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
         if (turnRecord?.paperContext) {
           this.goalTurns.suppressResume(turnId)
         } else if (suspended) {
-          await this.goalTurns.afterSuspended(threadId, goalTimer)
+          await runWithoutTurnMutationFence(() => this.goalTurns.afterSuspended(threadId, goalTimer))
         } else {
-          await this.goalTurns.afterTerminal({
+          await runWithoutTurnMutationFence(() => this.goalTurns.afterTerminal({
             threadId,
             turnId,
             finalStatus: finalStatus ?? 'failed',
             timer: goalTimer
-          })
+          }))
         }
       } finally {
         this.turnContextResolver.releaseTurn(threadId, turnId)
@@ -462,12 +464,12 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
         this.turnFailures.delete(turnId)
         this.telemetry.clearPromptPressure(threadId)
         if (!suspended && !turnRecord?.paperContext) {
-          await runTurnEndLifecycleHooks(this.lifecycleHookDeps(), {
+          await runWithoutTurnMutationFence(() => runTurnEndLifecycleHooks(this.lifecycleHookDeps(), {
             threadId,
             turnId,
             status: finalStatus ?? 'failed',
             ...(finalError ? { error: finalError } : {})
-          })
+          }))
           try {
             runWithoutTurnMutationFence(() => {
               if (!owningThread?.roomContext) this.opts.memoryDistillation?.schedule({

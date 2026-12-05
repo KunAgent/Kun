@@ -17,8 +17,26 @@ export class AccountNoteStore implements TodoStore {
         TODO_LOCAL_SCHEMA +
         'CREATE TABLE IF NOT EXISTS documents(day TEXT PRIMARY KEY, markdown TEXT NOT NULL, rows TEXT NOT NULL);' +
         'CREATE TABLE IF NOT EXISTS file_journal(day TEXT PRIMARY KEY, before_hash TEXT NOT NULL, after_hash TEXT NOT NULL, markdown TEXT NOT NULL);' +
-        'CREATE TABLE IF NOT EXISTS recovery(id INTEGER PRIMARY KEY, day TEXT NOT NULL, markdown TEXT NOT NULL, UNIQUE(day,markdown));'
+        'CREATE TABLE IF NOT EXISTS recovery(id INTEGER PRIMARY KEY, day TEXT NOT NULL, markdown TEXT NOT NULL, UNIQUE(day,markdown));' +
+        'CREATE TABLE IF NOT EXISTS uploaded_attachments(attachment_id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, uploaded_at INTEGER NOT NULL);'
     )
+  }
+  isAttachmentUploaded(id: string, sha256: string): Promise<boolean> {
+    return this.serial(() => {
+      const row = this.db
+        .prepare('SELECT sha256 FROM uploaded_attachments WHERE attachment_id=?')
+        .get(id) as { sha256?: string } | undefined
+      return row?.sha256 === sha256
+    })
+  }
+  markAttachmentUploaded(id: string, sha256: string): Promise<void> {
+    return this.serial(() => {
+      this.db
+        .prepare(
+          'INSERT OR REPLACE INTO uploaded_attachments(attachment_id, sha256, uploaded_at) VALUES(?,?,?)'
+        )
+        .run(id, sha256, Date.now())
+    })
   }
   serial<T>(fn: () => Promise<T> | T): Promise<T> {
     const result = this.pending.then(fn)

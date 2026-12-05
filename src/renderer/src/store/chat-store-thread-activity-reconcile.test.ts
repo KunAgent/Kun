@@ -45,13 +45,24 @@ describe('thread activity reconciliation', () => {
   })
 
   it('retains locally confirmed terminal evidence over a stale running summary', () => {
-    const listed = [thread('thread', { status: 'running', latestTurnStatus: undefined })]
-    const local = new Map([['thread', thread('thread', {
-      status: 'idle', latestTurnId: 'turn_done', latestTurnStatus: 'completed'
-    })]])
-
-    expect(normalizeListedThreadActivity(listed, local)[0]).toMatchObject({
+    const listed = thread('thread', { status: 'running', latestTurnStatus: undefined })
+    const local = thread('thread', {
       status: 'idle', latestTurnId: 'turn_done', latestTurnStatus: 'completed'
     })
+
+    expect(normalizeListedThreadActivity(listed, local)).toMatchObject({
+      status: 'idle', latestTurnId: 'turn_done', latestTurnStatus: 'completed'
+    })
+  })
+
+  it('does not arm completion watch for idle threads with paused queued turns', () => {
+    const targets = collectRunningWatchTargets([
+      thread('paused-queue', { status: 'idle', latestTurnStatus: 'queued' })
+    ], {
+      activeThreadId: null,
+      watchTurnCompletion: {},
+      watchLimit: 200
+    })
+    expect(targets).toEqual([])
   })
 })

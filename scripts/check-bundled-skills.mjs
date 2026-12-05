@@ -1,6 +1,7 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parse } from 'yaml'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const skillsRoot = join(root, 'resources', 'bundled-skills')
@@ -36,6 +37,10 @@ async function main() {
     ids.add(id)
     const entryPath = await safeFile(skillRoot, manifest.entry)
     if ((await stat(entryPath)).size > maxEntryBytes) throw new Error(`${directory}: entry exceeds 256 KiB`)
+    const entry = await readFile(entryPath, 'utf8')
+    if (duplicatesManifest(entry, { ...manifest, id })) {
+      throw new Error(`${directory}: keep duplicate entry metadata in skill.json only`)
+    }
     for (const asset of manifest.assets) await safeFile(skillRoot, asset)
   }
   const diagram = SkillManifest.parse(JSON.parse(
@@ -46,6 +51,18 @@ async function main() {
   }
   if (diagram.assets.length < 8) throw new Error('diagram-design: expected preserved references and assets')
   console.log(`Validated ${entries.length} bundled skills.`)
+}
+
+function duplicatesManifest(entry, manifest) {
+  const header = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u.exec(entry)
+  if (!header) return false
+  const metadata = parse(header[1])
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false
+  const fields = Object.entries(metadata)
+  return fields.length > 0 && fields.every(([key, value]) => {
+    if (key === 'name') return value === manifest.name || value === manifest.id
+    return (key === 'id' || key === 'description') && value === manifest[key]
+  })
 }
 
 async function existingFile(rootPath, names) {

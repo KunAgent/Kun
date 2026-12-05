@@ -1,0 +1,26 @@
+.workflow-env-list {
+  container: workflow-env / inline-size;
+}
+
+.workflow-env-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, auto) minmax(0, 1.4fr) 2rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+@container workflow-env (max-width: 25rem) {
+  .workflow-env-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) 2rem;
+    padding-block: 0.25rem;
+  }
+
+  .workflow-env-row > input:last-of-type {
+    grid-column: 1 / -1;
+  }
+
+  .workflow-env-row > button {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}

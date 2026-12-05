@@ -368,25 +368,31 @@ export function ThreadRow({
         }`}>
           {thread.title}
         </span>
-        <span className={`ml-auto flex min-w-[3.75rem] shrink-0 items-center justify-end gap-1.5 transition ${
-          deleting ? 'hidden' : 'group-hover:hidden group-focus-within:hidden'
-        }`}>
-          {taskGroup && !taskGroup.collapsed ? null : <span className="shrink-0 text-right text-[12px] leading-4 text-ds-faint tabular-nums">
-            {updatedLabel}
-          </span>}
-          {taskGroup ? <TaskGroupChip group={taskGroup} /> : null}
-          <ThreadActivityIndicator
-            running={showRunning}
-            failed={showFailed}
-            unread={showUnreadDot}
-            awaitingInput={showAwaitingInput}
-            scheduled={!showRunning && !showFailed && !showUnreadDot ? scheduledActivity : undefined}
-            unreadLabel={t(showRunning ? 'sidebarThreadRunning' : 'sidebarThreadUnread')}
-            failedLabel={t('sidebarThreadFailed')}
-            scheduledLabel={scheduledLabel}
-            awaitingInputLabel={t('sidebarThreadAwaitingInput')}
-          />
-        </span>
+        {!deleting && (
+          <span className={`ml-auto flex min-w-[3.75rem] shrink-0 items-center justify-end gap-1.5 transition ${
+            showRunning && !showAwaitingInput
+              ? 'group-hover:min-w-0 group-focus-within:min-w-0'
+              : 'group-hover:hidden group-focus-within:hidden'
+          }`}>
+            <span className="contents group-hover:hidden group-focus-within:hidden">
+              {taskGroup && !taskGroup.collapsed ? null : <span className="shrink-0 text-right text-[12px] leading-4 text-ds-faint tabular-nums">
+                {updatedLabel}
+              </span>}
+              {taskGroup ? <TaskGroupChip group={taskGroup} /> : null}
+            </span>
+            <ThreadActivityIndicator
+              running={showRunning}
+              failed={showFailed}
+              unread={showUnreadDot}
+              awaitingInput={showAwaitingInput}
+              scheduled={!showRunning && !showFailed && !showUnreadDot ? scheduledActivity : undefined}
+              unreadLabel={t(showRunning ? 'sidebarThreadRunning' : 'sidebarThreadUnread')}
+              failedLabel={t('sidebarThreadFailed')}
+              scheduledLabel={scheduledLabel}
+              awaitingInputLabel={t('sidebarThreadAwaitingInput')}
+            />
+          </span>
+        )}
       </span>
     </SidebarTreeRow>
     {taskGroup ? <TaskThreadChildren parentId={thread.id} group={taskGroup} /> : null}

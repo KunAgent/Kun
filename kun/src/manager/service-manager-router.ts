@@ -416,7 +416,7 @@ export function buildServiceManagerRouter(input: {
         const envelope = ManagerDataRequestEnvelopeSchema.parse(body.value)
         const assertCurrent = await guardManagerDataTurnFence(
           input.state, 'thread', operation.data, envelope,
-          (threadId) => input.sharedData!.executeThread('get', { threadId })
+          (threadId) => input.sharedData!.executeThread('getMetadata', { threadId })
         )
         if (envelope.followUp) assertFollowUpArbitrationFence(input.state, envelope.followUp.arbitration)
         return await mutationReplay.execute(envelope.replay,
@@ -458,7 +458,7 @@ export function buildServiceManagerRouter(input: {
         const envelope = ManagerDataRequestEnvelopeSchema.parse(body.value)
         const assertCurrent = await guardManagerDataTurnFence(
           input.state, 'session', operation.data, envelope,
-          (threadId) => input.sharedData!.executeThread('get', { threadId })
+          (threadId) => input.sharedData!.executeThread('getMetadata', { threadId })
         )
         return await mutationReplay.execute(envelope.replay,
           ['session', operation.data, envelope.value, envelope.turnFence], async () => {

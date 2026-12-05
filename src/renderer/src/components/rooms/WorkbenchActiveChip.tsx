@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Loader2, ShieldAlert } from 'lucide-react'
+import { Clock, Loader2, ShieldAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WorkbenchLinkEntry } from '@shared/rooms-api'
 import { RoomPopover } from './RoomPopover'
@@ -28,17 +28,22 @@ export function WorkbenchActiveChip({ roomId }: { roomId: string }) {
     return () => { controller.abort(); off() }
   }, [refresh, roomId])
   if (!links.length) return null
-  const attention = links.filter((link) => link.status === 'needs_attention').length
+  const now = Date.now()
+  const attention = links.filter((link) => link.status === 'needs_attention' && !(link.snoozedUntil && Date.parse(link.snoozedUntil) > now)).length
+  const allWaiting = links.every((link) => link.status === 'waiting')
   return <RoomPopover label={t('roomsWorkbenchActive', { count: links.length })} align="end" width={320} className="rooms-workbench-chip"
     trigger={<span className="rooms-workbench-chip-label">
-      {attention ? <ShieldAlert size={13} aria-hidden="true" /> : <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+      {attention ? <ShieldAlert size={13} aria-hidden="true" /> : allWaiting ? <Clock size={13} aria-hidden="true" /> : <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
       {t('roomsWorkbenchActive', { count: links.length })}</span>}>
     {(close) => <ul className="rooms-workbench-chip-list">
       {links.map((link) => {
         const target = workbenchOpenTarget(link)
+        const timeHint = link.status === 'waiting' && link.waitUntil
+          ? ` · ${new Date(link.waitUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+          : link.scheduledFor ? ` · ${new Date(link.scheduledFor).toLocaleString()}` : ''
         return <li key={link.id} data-status={link.status}>
           <strong title={link.request.title}>{link.request.title}</strong>
-          <span>{t(`roomsWorkbenchStatus_${link.status}`)}{link.scheduledFor ? ` · ${new Date(link.scheduledFor).toLocaleString()}` : ''}</span>
+          <span>{t(`roomsWorkbenchStatus_${link.status}`)}{timeHint}</span>
           {target ? <button type="button" onClick={() => { close(); void openWorkbenchLinkTarget(link) }}>
             {t(target === 'code' ? 'roomsWorkbenchOpenCode' : target === 'board' ? 'roomsWorkbenchOpenBoard' : 'roomsWorkbenchOpenWork')}</button> : null}
         </li>

@@ -440,7 +440,8 @@ it('supports pi-style configurable built-in tool factory APIs', async () => {
       ls: { defaultLimit: 1 },
       bash: { defaultTimeoutSeconds: 5, maxLines: 1, maxBytes: 64 }
     })
-    expect(Object.keys(toolRecord).sort()).toEqual([
+    const names = Object.keys(toolRecord).sort()
+    expect(names).toEqual([
       'bash',
       'edit',
       'find',
@@ -455,6 +456,7 @@ it('supports pi-style configurable built-in tool factory APIs', async () => {
       'verify_changes',
       'write'
     ])
+    expect([...allBuiltinToolNames].sort()).toEqual(names)
 
     await writeFile(join(workspace, 'limited.txt'), 'one\ntwo\nthree\n', 'utf8')
     const customHost = new LocalToolHost({ tools: [toolRecord.read, toolRecord.ls] })

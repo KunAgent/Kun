@@ -20,8 +20,7 @@ import {
   rendererText,
   resetSharedProviderMutationCoordinatorForTests, sharedProviderMutationCoordinator,
   vi,
-  type AntigravitySubscriptionModelCatalog, type ClaudeSubscriptionProbeResult,
-  type CursorSubscriptionModel,
+  type AntigravitySubscriptionModelCatalog,
   type ModelProviderProbeResult,
   type ModelProviderProfileV1,
   type ModelsDevCatalogResult,
@@ -80,14 +79,6 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
         }
       ]
     }))
-    const claudeSubscriptionStatus = vi.fn(async () => ({
-      loggedIn: true,
-      source: 'cli' as const
-    }))
-    const claudeSubscriptionProbe = vi.fn(async (): Promise<ClaudeSubscriptionProbeResult> => ({
-      ok: true as const,
-      latencyMs: 23
-    }))
     const geminiCliSubscriptionStatus = vi.fn(async () => ({
       installed: true,
       authenticated: true,
@@ -106,55 +97,26 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       path: '/Applications/Kun.app/Contents/Resources/agy'
     }))
     const geminiSubscriptionModels = vi.fn(async () => antigravityCatalog)
-    const cursorSubscriptionDiscover = vi.fn(async (): Promise<{
-      account: {
-        apiKeyName: string
-        userEmail?: string
-        userFirstName?: string
-        userLastName?: string
-      }
-      models: CursorSubscriptionModel[]
-    }> => ({
-      account: { apiKeyName: 'test-key', userEmail: 'cursor@example.com' },
-      models: [{ id: 'auto', displayName: 'Auto' }]
-    }))
-    const openExternal = vi.fn(async () => undefined)
     let mountedRenderers: ReactTestRenderer[] = []
 
     beforeEach(() => {
       ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
       probeModelProvider.mockClear()
       fetchModelsDevCatalog.mockClear()
-      claudeSubscriptionStatus.mockClear()
-      claudeSubscriptionProbe.mockReset()
-      claudeSubscriptionProbe.mockResolvedValue({ ok: true, latencyMs: 23 })
       geminiCliSubscriptionStatus.mockClear()
       geminiCliSubscriptionModels.mockClear()
       geminiSubscriptionCliStatus.mockClear()
       geminiSubscriptionModels.mockClear()
-      cursorSubscriptionDiscover.mockReset()
-      cursorSubscriptionDiscover.mockResolvedValue({
-        account: { apiKeyName: 'test-key', userEmail: 'cursor@example.com' },
-        models: [{ id: 'auto', displayName: 'Auto' }]
-      })
-      openExternal.mockClear()
       mountedRenderers = []
       vi.stubGlobal('window', {
         kunGui: {
           probeModelProvider,
           fetchModelsDevCatalog,
-          cursorSubscriptionDiscover,
           geminiCliSubscriptionStatus,
           geminiCliSubscriptionModels,
           geminiSubscriptionCliStatus,
           geminiSubscriptionModels,
-          onGeminiSubscriptionCliProgress: vi.fn(() => () => undefined),
-          openExternal,
-          claudeSubscriptionStatus,
-          claudeSubscriptionProbe,
-          claudeSubscriptionSdkStatus: vi.fn(async () => ({ installed: true })),
-          claudeSubscriptionModels: vi.fn(async () => []),
-          onClaudeSubscriptionSdkProgress: vi.fn(() => () => undefined)
+          onGeminiSubscriptionCliProgress: vi.fn(() => () => undefined)
         },
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
@@ -228,44 +190,6 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       return runtimeRequest
     }
 
-    it('allows an agent SDK subscription to use its host login without an API key', async () => {
-      const provider = defaultModelProviderSettings()
-      const claudeSubscription = getModelProviderPreset('claude-subscription')
-      expect(claudeSubscription).not.toBeNull()
-      const profile = modelProviderPresetProfile(claudeSubscription!)
-      expect(profile.kind).toBe('agent-sdk')
-      expect(profile.apiKey).toBe('')
-
-      const renderer = await mountProviders({
-        ...baseCtx(),
-        provider: {
-          ...provider,
-          providers: [...provider.providers, profile]
-        },
-        kun: {
-          ...defaultKunRuntimeSettings(),
-          providerId: profile.id
-        }
-      })
-
-      expect(rendererText(renderer)).toContain('Ready')
-      expect(rendererText(renderer)).not.toContain('Needs configuration')
-      const testConnection = findButton(renderer, 'Test connection')
-      expect(testConnection.props.disabled).toBe(false)
-      claudeSubscriptionProbe.mockClear()
-
-      await act(async () => {
-        testConnection.props.onClick()
-        await Promise.resolve()
-        await Promise.resolve()
-      })
-
-      expect(claudeSubscriptionProbe).toHaveBeenCalledOnce()
-      expect(claudeSubscriptionProbe).toHaveBeenCalledWith(undefined, profile.id)
-      expect(probeModelProvider).not.toHaveBeenCalled()
-      expect(rendererText(renderer)).toContain('Connected · 23ms')
-    })
-
     it.each([
       ['codex', 'ChatGPT 订阅', 'codexDisconnect'],
       ['grok-subscription', 'Grok 订阅', 'grokDisconnect']
@@ -332,127 +256,6 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       expect(clearCall?.[2]).toBeUndefined()
     })
 
-    it('clears a protected Claude setup token after ambient login succeeds', async () => {
-      const settings = defaultModelProviderSettings()
-      const profile = {
-        ...modelProviderPresetProfile(getModelProviderPreset('claude-subscription')!),
-        apiKey: ''
-      }
-      const snapshot = {
-        schemaVersion: 1,
-        revision: 1,
-        providers: [{
-          id: profile.id,
-          accountId: `account:${profile.id}`,
-          name: profile.name,
-          kind: profile.kind ?? 'agent-sdk',
-          authType: 'subscription',
-          baseUrl: profile.baseUrl,
-          endpointFormat: profile.endpointFormat,
-          useProxy: false,
-          configured: true,
-          models: profile.models,
-          selectedModel: profile.models[0]
-        }],
-        defaultProviderId: profile.id,
-        defaultAccountId: `account:${profile.id}`,
-        defaultModel: profile.models[0],
-        proxy: settings.proxy,
-        routePools: settings.routePools,
-        localModelGateway: { enabled: settings.localGateway.enabled }
-      }
-      const runtimeRequest = vi.fn(async (path: string, _method = 'GET', _body?: string) =>
-        path.includes('/events?')
-          ? new Promise<never>(() => undefined)
-          : { ok: true, status: 200, body: JSON.stringify(snapshot) })
-      Object.assign(window.kunGui, {
-        runtimeRequest,
-        claudeSubscriptionLogin: vi.fn(async () => ({ ok: true as const, mode: 'ambient' as const }))
-      })
-
-      const renderer = await mountProviders({
-        ...baseCtx(),
-        provider: { ...settings, providers: [...settings.providers, profile] },
-        kun: { ...defaultKunRuntimeSettings(), providerId: profile.id, model: profile.models[0] }
-      })
-      await act(async () => {
-        await Promise.resolve()
-        await Promise.resolve()
-      })
-
-      await act(async () => findButton(renderer, 'claudeSubReloginButton').props.onClick())
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 475))
-      })
-
-      const clearCall = runtimeRequest.mock.calls.find(([path, method]) =>
-        path === `/v1/model-connections/${profile.id}/credential?expected_revision=1` &&
-        method === 'DELETE'
-      )
-      expect(clearCall).toBeTruthy()
-      expect(clearCall?.[2]).toBeUndefined()
-    })
-
-    it('shows a real Claude authentication failure instead of a false connected state', async () => {
-      const provider = defaultModelProviderSettings()
-      const preset = getModelProviderPreset('claude-subscription')
-      expect(preset).not.toBeNull()
-      const profile = modelProviderPresetProfile(preset!)
-      claudeSubscriptionProbe.mockResolvedValueOnce({
-        ok: false,
-        message: 'API Error: 401 Invalid Bearer <redacted>'
-      })
-      const renderer = await mountProviders({
-        ...baseCtx(),
-        provider: {
-          ...provider,
-          providers: [...provider.providers, profile]
-        },
-        kun: {
-          ...defaultKunRuntimeSettings(),
-          providerId: profile.id
-        }
-      })
-
-      await act(async () => {
-        findButton(renderer, 'Test connection').props.onClick()
-        await Promise.resolve()
-        await Promise.resolve()
-      })
-
-      expect(claudeSubscriptionProbe).toHaveBeenCalledWith(undefined, profile.id)
-      expect(rendererText(renderer)).toContain(
-        'Connection failed: API Error: 401 Invalid Bearer <redacted>'
-      )
-      expect(rendererText(renderer)).not.toContain('Connected ·')
-    })
-
-    it('marks a wrapped Claude setup token invalid before a request is sent', async () => {
-      const provider = defaultModelProviderSettings()
-      const preset = getModelProviderPreset('claude-subscription')
-      expect(preset).not.toBeNull()
-      const profile = {
-        ...modelProviderPresetProfile(preset!),
-        apiKey: 'Bearer sk-ant-oat01-wrapped-token'
-      }
-      const renderer = await mountProviders({
-        ...baseCtx(),
-        provider: {
-          ...provider,
-          providers: [...provider.providers, profile]
-        },
-        kun: {
-          ...defaultKunRuntimeSettings(),
-          providerId: profile.id
-        }
-      })
-
-      expect(rendererText(renderer)).toContain(
-        'Paste only the complete sk-ant-oat token.'
-      )
-      expect(claudeSubscriptionProbe).not.toHaveBeenCalled()
-    })
-
     it('filters the add dialog and keeps custom providers local until confirmation', async () => {
       const runtimeRequest = installDraftRegistry()
       const provider = defaultModelProviderSettings()
@@ -496,19 +299,17 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
         return tab!
       }
       expect(regionTab('All').props['aria-selected']).toBe(true)
-      expect(instanceText(renderer.root.findByProps({ role: 'dialog' }))).toContain('Claude (Pro/Max 订阅)')
+      expect(instanceText(dialog)).not.toContain('Claude (Pro/Max 订阅)')
       expect(instanceText(renderer.root.findByProps({ role: 'dialog' }))).toContain('Kimi Code')
 
       await act(async () => regionTab('China').props.onClick())
       expect(regionTab('China').props['aria-selected']).toBe(true)
       expect(instanceText(renderer.root.findByProps({ role: 'dialog' }))).toContain('Zhipu Coding Plan')
       expect(instanceText(renderer.root.findByProps({ role: 'dialog' }))).toContain('Kimi Code')
-      expect(instanceText(renderer.root.findByProps({ role: 'dialog' }))).not.toContain('Claude (Pro/Max 订阅)')
       expect(instanceText(renderer.root.findByProps({ role: 'dialog' }))).not.toContain('ChatGPT 订阅')
 
       await act(async () => regionTab('United States').props.onClick())
       expect(regionTab('United States').props['aria-selected']).toBe(true)
-      expect(instanceText(renderer.root.findByProps({ role: 'dialog' }))).toContain('Claude (Pro/Max 订阅)')
       expect(instanceText(renderer.root.findByProps({ role: 'dialog' }))).toContain('ChatGPT 订阅')
       expect(instanceText(renderer.root.findByProps({ role: 'dialog' }))).toContain('Ollama Cloud')
       expect(instanceText(renderer.root.findByProps({ role: 'dialog' }))).not.toContain('Kimi Code')

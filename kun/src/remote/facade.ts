@@ -23,6 +23,8 @@ import { RemoteProjectFiles } from './files/projects.js'
 import { RemoteArtifactDirectory } from './files/artifact-directory.js'
 import { RemoteArtifactPreviews } from './files/artifact-preview-service.js'
 import { ProjectFilesParamSchemas } from './files/project-contracts.js'
+import { HtmlFileSyncParamSchemas } from './files/html-file-sync-contracts.js'
+import { RemoteHtmlFileSync } from './files/html-file-sync.js'
 import { WorkParamSchemas } from './work/contracts.js'
 import { RemoteWork } from './work/sessions.js'
 import { RemoteApprovals } from './approvals/service.js'
@@ -65,6 +67,7 @@ export class RemoteFacade {
   readonly artifacts: RemoteArtifacts
   readonly previews: RemoteArtifactPreviews
   readonly projectFiles: RemoteProjectFiles
+  readonly htmlFiles: RemoteHtmlFileSync
   readonly groups: RemoteGroups
   private readonly dispatches: RemoteDispatch
   private readonly receipts: RemoteReceipts
@@ -109,6 +112,7 @@ export class RemoteFacade {
     this.stop = new RemoteExecutionStop(runtime, call, this.conversations)
     this.goals = new RemoteGoals(runtime)
     this.projectFiles = new RemoteProjectFiles(runtime)
+    this.htmlFiles = new RemoteHtmlFileSync(runtime)
     this.messages = new RemoteMessages(runtime)
     this.source = new RemoteSourceContent(runtime)
     this.attention = new RemoteAttention(runtime)
@@ -128,6 +132,7 @@ export class RemoteFacade {
   async execute(raw: unknown) {
     const envelope = Envelope.parse(raw), { method } = envelope.call
     authorizeRemoteOperation(envelope, method)
+    if (method.startsWith('file.sync.') && !envelope.fileSyncGrantId) throw Error('AUTHORIZATION_REQUIRED')
     try {
       if (strictMethods.has(method)) validateOperationParams(method as import('@kun/remote-protocol').RemoteMethod, envelope.call.params)
     } catch { throw new Error('INVALID_REQUEST') }
@@ -173,6 +178,10 @@ export class RemoteFacade {
     const method = receipt.method
     let result: unknown
     if (method === 'code.create' || method === 'code.turn.start') result = await this.tasks.recover(scope, receipt)
+    else if (method === 'file.sync.ack' && scope.fileSyncGrantId) {
+      const p = HtmlFileSyncParamSchemas['file.sync.ack'].safeParse(receipt.params)
+      if (p.success) result = await this.htmlFiles.acknowledge({ accountId: scope.accountId, grantId: scope.fileSyncGrantId }, p.data.offerId, p.data.version)
+    }
     else if (method === 'dispatch.act') result = await this.dispatches.recover(scope, receipt)
     else if (method === 'agent.message.send') result = await this.conversations.recover(scope, receipt)
     else if (this.history.supports(method)) result = await this.history.recover(scope, receipt)
@@ -217,6 +226,11 @@ export class RemoteFacade {
     add(ProjectFilesParamSchemas, (scope, p) => scope.call.method === 'file.preview'
       ? this.projectFiles.preview(scope, p) : scope.call.method === 'project.files.resolve'
         ? this.projectFiles.resolve(scope, p) : this.projectFiles.page(scope, p))
+    add(HtmlFileSyncParamSchemas, (scope, p) => {
+      const target = { accountId: scope.accountId, grantId: scope.fileSyncGrantId! }
+      return scope.call.method === 'file.sync.describe' ? this.htmlFiles.describe(p)
+        : scope.call.method === 'file.sync.list' ? this.htmlFiles.list(target) : this.htmlFiles.acknowledge(target, p.offerId, p.version)
+    })
     const work = new RemoteWork(this.runtime, this.code)
     add(WorkParamSchemas, (scope, p) => scope.call.method === 'work.spaces.list' ? work.spaces() : work.sessions(p))
     add(GroupWriteParamSchemas, (scope, p) => this.groups.mutate(scope, scope.call.method, p, scope.call.requestId))

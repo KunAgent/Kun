@@ -5,6 +5,7 @@ import { type LocalCall } from '../runtime/local-call.js'
 import { requireCode } from '../code/access.js'
 import { receiptKey, type Receipt } from '../requests/receipts.js'
 import type { Envelope, RemoteScope } from '../contracts.js'
+import { canSteerQueuedTurn } from '../../services/durable-steering.js'
 import { cursorScope, readCursor, writeCursor } from '../cursor-codec.js'
 export class RemoteExecutionQueue {
   constructor(private runtime: ServerRuntime, private call: LocalCall) {}
@@ -35,6 +36,7 @@ export class RemoteExecutionQueue {
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('INVALID_CURSOR')
     const queued = thread.turns.filter((t) => t.status === 'queued'), limit = p.limit ?? 20
     const historyVersion = await this.runtime.sessionStore.itemHistoryVersion?.(thread.id) ?? '0'
+    const active = thread.turns.find((t) => t.status === 'running')
     const items = []
     for (const turn of queued.slice(offset, offset + limit)) {
       const messageId = `item_${turn.id}_user`
@@ -43,13 +45,17 @@ export class RemoteExecutionQueue {
       const item = page?.items.find((i) => i.id === messageId && i.kind === 'user_message')
       const text = page?.content?.text ?? (item && 'text' in item ? item.text : '')
       const pending = Boolean(turn.admissionPending || turn.queueEdit?.pending)
+      const attachmentStore = this.runtime.turnService['deps'].attachmentStore?.()
+      const canSendNow = Boolean(active && canSteerQueuedTurn(this.runtime.turnService, thread, turn, active)) &&
+        (turn.attachmentIds.length === 0 || Boolean(attachmentStore && (await Promise.all(
+          turn.attachmentIds.map(id => attachmentStore.get(id)))).every(metadata => metadata?.kind === 'image')))
       items.push({ turnId: turn.id, position: queued.indexOf(turn) + 1, text,
         attachmentIds: turn.attachmentIds, createdAt: turn.createdAt, clientSurface: turn.clientSurface,
         editable: turn.clientSurface === 'api' && !pending, pending, messageId, historyVersion,
+        canSendNow,
         textTruncated: Boolean(page?.content?.nextOffset),
         reason: turn.clientSurface !== 'api' ? 'DESKTOP_SURFACE' : pending ? 'PENDING' : undefined })
     }
-    const active = thread.turns.find((t) => t.status === 'running')
     const canSteer = Boolean(active?.clientSurface === 'api' && this.runtime.turnService.isTurnExecutionActive(active.id))
     const hasMore = offset + items.length < queued.length
     return { threadId: thread.id, revision, paused: Boolean(thread.queueControl), pauseReason: thread.queueControl?.reason,
@@ -71,6 +77,10 @@ export class RemoteExecutionQueue {
         case 'execution.queue.remove':
           await turns.cancelQueuedTurn({ threadId: p.threadId, turnId: p.turnId, expectedQueueRevision: p.expectedRevision })
           return this.queue(p)
+        case 'execution.queue.sendNow':
+          await turns.steerQueuedTurn({ threadId: p.threadId, turnId: p.activeTurnId, sourceTurnId: p.turnId,
+            expectedRevision: p.expectedRevision, operationId: key })
+          return { ok: true, threadId: p.threadId, turnId: p.turnId, activeTurnId: p.activeTurnId }
         case 'execution.resume': {
           await turns.resumeQueuedTurns(p.threadId, { expectedRevision: p.expectedRevision })
           const started = await turns.startNextQueuedTurn(p.threadId)
@@ -102,6 +112,12 @@ export class RemoteExecutionQueue {
     if (receipt.method === 'execution.queue.update' && typeof p.turnId === 'string') {
       const turn = thread.turns.find((t) => t.id === p.turnId)
       if (turn?.queueEdit?.lastOperationId === key) return this.queue({ threadId: thread.id })
+    }
+    if (receipt.method === 'execution.queue.sendNow') {
+      const active = thread.turns.find(t => t.id === p.activeTurnId)
+      if (active?.steeringDeliveries?.some(d => d.operationId === key && d.sourceTurnId === p.turnId)) {
+        return { ok: true, threadId: thread.id, turnId: p.turnId, activeTurnId: active.id }
+      }
     }
     if (receipt.method === 'execution.steer' && typeof p.turnId === 'string') {
       const turn = thread.turns.find((t) => t.id === p.turnId)

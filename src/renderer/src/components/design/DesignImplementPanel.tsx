@@ -8,21 +8,26 @@ import { interruptDesignPagesRun } from '../../design/design-pages-run'
 import { LazyMessageTimeline } from '../chat/LazyMessageTimeline'
 import { FloatingComposer } from '../chat/FloatingComposer'
 import type { ComposerReasoningEffort } from '../chat/FloatingComposerModelPicker'
+import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
+import {
+  useWorkbenchLiveAssistant,
+  useWorkbenchLiveReasoning
+} from '../workbench/workbench-live-text'
 
 type Props = {
   /** Title of the artifact being implemented (header chip). */
   title: string
   workspaceRoot: string
-  input: string
-  setInput: (value: string) => void
+  input?: string
+  setInput?: (value: string) => void
   mode: 'plan' | 'agent' | 'auto'
   setMode: (value: 'plan' | 'agent' | 'auto') => void
   busy: boolean
   runtimeConnection: RuntimeConnectionStatus
   activeThreadId: string | null
   blocks: ChatBlock[]
-  liveReasoning: string
-  liveAssistant: string
+  liveReasoning?: string
+  liveAssistant?: string
   composerModel: string
   composerProviderId?: string
   composerPickList: string[]
@@ -60,16 +65,16 @@ type Props = {
 export function DesignImplementPanel({
   title,
   workspaceRoot,
-  input,
-  setInput,
+  input: inputProp,
+  setInput: setInputProp,
   mode,
   setMode,
   busy,
   runtimeConnection,
   activeThreadId,
   blocks,
-  liveReasoning,
-  liveAssistant,
+  liveReasoning: liveReasoningProp,
+  liveAssistant: liveAssistantProp,
   composerModel,
   composerProviderId,
   composerPickList,
@@ -97,6 +102,13 @@ export function DesignImplementPanel({
   className = ''
 }: Props): ReactElement {
   const { t } = useTranslation('common')
+  const draftInput = useComposerDraftText()
+  const input = inputProp ?? draftInput
+  const setInput: (value: string) => void = setInputProp ?? setComposerDraft
+  const liveAssistantFromStore = useWorkbenchLiveAssistant()
+  const liveReasoningFromStore = useWorkbenchLiveReasoning()
+  const liveAssistant = liveAssistantProp ?? liveAssistantFromStore
+  const liveReasoning = liveReasoningProp ?? liveReasoningFromStore
   const hasTimeline =
     blocks.length > 0 || liveReasoning.trim().length > 0 || liveAssistant.trim().length > 0
 

@@ -29,7 +29,8 @@ import { AppSurfaceBlocks } from '../../app-surfaces/AppSurfaceBlocks'
 import { ChartRenderer, ChartSkeleton } from './ChartRenderer'
 import { PaperListCard, PaperListSkeleton } from './PaperListCard'
 import type { OpenChildThreadHandler } from './SubagentCallCard'
-import { sameTurnContent, splitThink, type Turn } from './message-timeline-turns'
+import { splitThink, type Turn } from './message-timeline-turns'
+import { sameConversationTurnProps } from './message-timeline-turn-equality'
 import { extractPlanMetadataFromBlock, type GuiPlanToolMeta } from '../../plan/plan-tool'
 import { planDisplayNameFromRelativePath } from '../../plan/plan-path'
 import type { PlanBuildOrchestration } from '../../plan/plan-build'
@@ -42,6 +43,7 @@ import { useTimelineSurface } from './timeline-surface'
 import { LiveTurnProgressRow } from './message-timeline-live-progress'
 import { GmailRequestedCards } from './gmail-tool-card'
 import { AgentDispatchGroup } from './AgentDispatchCard'
+import { TurnInlineDecisionCards } from './InlineDecisionCard'
 import { PptDeckCards } from './PptDeckCard'
 import { useTurnUndo } from './turn-undo-controls'
 import {
@@ -249,16 +251,15 @@ export function ConversationTurn({
     isProcessing ||
     workProcessBlocks.length > 0 ||
     (runtimeErrorBlocks.length > 0 && typeof durationMs === 'number')
-  const liveToolBlock = useMemo(
-    () => [...workProcessBlocks].reverse().find(
-      (block): block is Extract<ChatBlock, { kind: 'tool' }> =>
-        block.kind === 'tool' && block.status === 'running'
-    ) ?? [...workProcessBlocks].reverse().find(
-      (block): block is Extract<ChatBlock, { kind: 'tool' }> =>
-        block.kind === 'tool'
-    ),
-    [workProcessBlocks]
-  )
+  const { liveToolBlock, latestWorkBlock } = useMemo(() => {
+    const newestFirst = [...workProcessBlocks].reverse()
+    return {
+      liveToolBlock: newestFirst.find(
+        (block): block is ToolBlock => block.kind === 'tool' && block.status === 'running'
+      ),
+      latestWorkBlock: newestFirst.find((block) => block.kind !== 'system')
+    }
+  }, [workProcessBlocks])
   const liveChildActivityLabel = useMemo(() => {
     if (!liveToolBlock) return undefined
     const child = liveToolBlock.meta?.child
@@ -470,6 +471,13 @@ export function ConversationTurn({
         />
       ))}
 
+      <TurnInlineDecisionCards
+        threadId={threadId}
+        turnId={forkTurnId || generatedDocumentTurnId}
+        turnBusy={isProcessing}
+        readOnly={!allowMainThreadActions}
+      />
+
       {conversationVisualizationBlocks.map((block) => (
         <ConversationVisualizationCard key={block.id} block={block} />
       ))}
@@ -582,6 +590,7 @@ export function ConversationTurn({
         <LiveTurnProgressRow
           tool={liveToolBlock}
           thinking={showLiveThinking}
+          waitingForModel={!liveToolBlock && latestWorkBlock?.kind === 'tool'}
           activityLabel={liveChildActivityLabel}
           awaitingUserInput={awaitingUserInput}
           durationMs={durationMs}
@@ -593,36 +602,7 @@ export function ConversationTurn({
   )
 }
 
-export const MemoMessageTurn = memo(ConversationTurn, (prev, next) => (
-  sameTurnContent(prev.turn, next.turn) &&
-  prev.isProcessing === next.isProcessing &&
-  prev.liveReasoning === next.liveReasoning &&
-  prev.live === next.live &&
-  prev.durationMs === next.durationMs &&
-  prev.liveStartedAtMs === next.liveStartedAtMs &&
-  prev.reasoningDurationMs === next.reasoningDurationMs &&
-  prev.devPreviewCard === next.devPreviewCard &&
-  prev.planActionsBusy === next.planActionsBusy &&
-  prev.graphEnabled === next.graphEnabled &&
-  prev.onBuildPlan === next.onBuildPlan &&
-  prev.onOpenPlan === next.onOpenPlan &&
-  prev.onOpenChanges === next.onOpenChanges &&
-  prev.onReviewChanges === next.onReviewChanges &&
-  prev.reviewChangesDisabled === next.reviewChangesDisabled &&
-  prev.threadId === next.threadId &&
-  prev.onPreviewGeneratedDocument === next.onPreviewGeneratedDocument &&
-  prev.onOpenGeneratedDocuments === next.onOpenGeneratedDocuments &&
-  prev.onOpenChildThread === next.onOpenChildThread &&
-  prev.onCancelToolCall === next.onCancelToolCall &&
-  prev.onComponentPrototypePrompt === next.onComponentPrototypePrompt &&
-  prev.filePreviewWorkspaceRoot === next.filePreviewWorkspaceRoot &&
-  prev.compactCards === next.compactCards &&
-  prev.allowMainThreadActions === next.allowMainThreadActions &&
-  prev.allowRecoveryContinue === next.allowRecoveryContinue &&
-  prev.turnUsage === next.turnUsage &&
-  prev.turnUsageStale === next.turnUsageStale &&
-  prev.viewportRef === next.viewportRef
-))
+export const MemoMessageTurn = memo(ConversationTurn, sameConversationTurnProps)
 
 function subagentBlockOwnsLiveStatus(block: ChatBlock): boolean {
   if (block.kind !== 'tool') return false

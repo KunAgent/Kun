@@ -18,6 +18,7 @@ export const BUILTIN_RIGHT_PANEL_IDS = {
   remote: 'builtin:right-panel-remote',
   review: 'builtin:right-panel-review',
   workers: 'builtin:right-panel-workers',
+  board: 'builtin:right-panel-board',
   conversationInfo: 'builtin:right-panel-conversation-info',
   wardrobe: 'builtin:right-panel-wardrobe',
   appSurface: 'builtin:right-panel-app-surface',
@@ -50,6 +51,7 @@ const LEGACY_RIGHT_PANEL_IDS: Readonly<Record<string, BuiltinRightPanelId>> = {
   wardrobe: BUILTIN_RIGHT_PANEL_IDS.wardrobe,
   'agent-perspective': BUILTIN_RIGHT_PANEL_IDS.agentPerspective,
   graph: BUILTIN_RIGHT_PANEL_IDS.graph,
+  board: BUILTIN_RIGHT_PANEL_IDS.board,
   remote: BUILTIN_RIGHT_PANEL_IDS.remote,
   colab: BUILTIN_RIGHT_PANEL_IDS.colab
 }

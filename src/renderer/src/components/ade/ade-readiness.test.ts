@@ -111,7 +111,7 @@ describe('buildAdeReadinessChecks', () => {
 
   it('fails the provider check when no api key or model is configured', () => {
     const checks = buildAdeReadinessChecks({ ...base, settings: settings({ model: '' }) })
-    expect(checks[0]).toMatchObject({ id: 'provider', ok: false, section: 'agents' })
+    expect(checks[0]).toMatchObject({ id: 'provider', ok: false, section: 'providers' })
   })
 
   it('reports the active provider name when a key and model exist', () => {

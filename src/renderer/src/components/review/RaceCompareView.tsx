@@ -121,7 +121,7 @@ export function RaceCompareView({
       role="dialog"
       aria-label={t('raceCompareTitle')}
     >
-      <div className="flex max-h-[85vh] w-[min(980px,92vw)] flex-col rounded-[12px] border border-ds-border bg-white shadow-xl dark:bg-ds-card">
+      <div className="flex max-h-[min(100%,85vh)] w-[min(980px,92vw)] flex-col rounded-[12px] border border-ds-border bg-white shadow-xl dark:bg-ds-card">
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-ds-border-muted px-4">
           <Swords className="h-4 w-4 shrink-0 text-ds-faint" strokeWidth={1.8} />
           <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ds-ink">

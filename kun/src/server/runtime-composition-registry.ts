@@ -100,6 +100,7 @@ export function createRuntimeRegistry(
     nowIso
   })
   const createChildDelegatedRuntime: ChildDelegatedRuntimeFactory = (child) => {
+    const legacyAccount = core.activeOptions.harnessAccounts?.[core.activeOptions.legacyHarnessAccountId ?? '']
     const childRuntimes = buildHarnessRuntimes({
     usage: usageService,
     // Always present: pinned harness routes (ADE workers, graph attempts)
@@ -118,7 +119,9 @@ export function createRuntimeRegistry(
           ids: child.ids,
           prefix: child.prefix,
           readiness: services.harnesses.readiness,
-          providerConfigs: core.activeOptions.providers ?? {},
+          providerConfigs: { ...core.activeOptions.providers, ...core.activeOptions.harnessAccounts },
+          resolveCredentialSource: model.resolveHarnessCredential,
+          defaultCredentialSourceId: legacyAccount?.kind === 'agent-sdk' ? legacyAccount.credentialSourceId : undefined,
           pathToClaudeCodeExecutable: claudeCodeSdkExecutable(harnessCommandOverride(core.activeOptions.harnesses, 'claude-code')),
           agentSdkProviderIds,
           defaultApprovalPolicy: core.activeOptions.approvalPolicy,
@@ -126,7 +129,7 @@ export function createRuntimeRegistry(
           defaultApprovalReviewer: core.activeOptions.approvalReviewer ?? DEFAULT_APPROVAL_REVIEWER,
           defaultModel: core.activeOptions.model,
           defaultIsAgentSdk,
-          defaultToken: core.activeOptions.apiKey,
+          defaultToken: legacyAccount?.kind === 'agent-sdk' ? legacyAccount.apiKey : undefined,
           turnLimits: core.activeOptions.runtime?.turnLimits,
           approvalGate,
           approvalReview: approvalReviewService,
@@ -209,10 +212,12 @@ export function createRuntimeRegistry(
           registry: services.childRegistry,
           toolHost: childToolHost,
           readiness: services.harnesses.readiness,
-          providerConfigs: core.activeOptions.providers ?? {},
+          providerConfigs: core.activeOptions.harnessAccounts ?? {},
           providerIds: cursorSdkProviderIds,
+          resolveCredentialSource: model.resolveHarnessCredential,
+          defaultCredentialSourceId: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.credentialSourceId : undefined,
           defaultIsCursor: defaultIsCursorSdk,
-          defaultApiKey: core.activeOptions.apiKey,
+          defaultApiKey: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.apiKey : undefined,
           defaultModel: core.activeOptions.model,
           defaultApprovalPolicy: core.activeOptions.approvalPolicy,
           defaultSandboxMode: core.activeOptions.sandboxMode,

@@ -1,4 +1,7 @@
 import { useEffect, useMemo } from 'react'
+import { harnessAccountSettingsAction } from '../../lib/harness-account-settings'
+import { useClaudeAccountModels } from '../../hooks/use-claude-accounts'
+import { namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 import { useTranslation } from 'react-i18next'
 import { RotateCcw } from 'lucide-react'
 import type { AgentIdentity } from '@shared/rooms-api'
@@ -36,10 +39,12 @@ export function RoomCodingAgentModelPicker({ agent, model, disabled = false, rea
   const catalog = useHarnessStore((state) => state.models[id])
   const providers = useHarnessStore((state) => state.providerGroups[id])
   const fingerprint = harnessModelFingerprint(row)
+  const accountId = namedClaudeAccountId(id, executor.credentialMode, executor.providerId)
+  const account = useClaudeAccountModels(accountId)
   const labels = useMemo(() => ({ nativeLogin: t('adeCredential.nativeLogin'), provider: t('adeCredential.provider'),
     kunGateway: t('adeCredential.kunGateway') }), [t])
   const groupId = workbenchModelGroup(executor)
-  const groups = adeHarnessModelGroups({ row, models: native ? catalog?.models ?? [] : [],
+  const groups = adeHarnessModelGroups({ row, claudeAccounts: account.accounts, models: native ? catalog?.models ?? [] : [],
     modelInfo: native ? catalog?.modelInfo : undefined, providerGroups: native ? [] : providers?.groups,
     labels, hasConfiguredProvider: !native }).filter((group) => group.providerId === groupId)
     .map((group) => native ? { ...group, nativeHarnessId: id } : group)
@@ -49,17 +54,18 @@ export function RoomCodingAgentModelPicker({ agent, model, disabled = false, rea
   // persist an effort merely because the conversation was opened.
   const nativeEfforts = nativeReasoningChoices(groups[0]?.modelInfo?.[selectedModel])
   const reasoningAvailable = !native || Boolean(groups[0]?.modelIds.includes(selectedModel) && nativeEfforts?.length)
-  const loading = rowsLoading || (native ? catalog?.loading : providers?.loading)
-  const error = rowsError || (native ? catalog?.error : providers?.error)
+  const loading = rowsLoading || (accountId ? account.loading : native ? catalog?.loading : providers?.loading)
+  const error = rowsError || (accountId ? account.error : native ? catalog?.error : providers?.error)
   useEffect(() => { void loadHarnesses(false, { waitMs: 3_000 }) }, [])
   useEffect(() => {
-    if (!row) return
+    if (!row || accountId) return
     if (native) void loadHarnessModels(id)
     else void loadHarnessProviderGroups(id)
-  }, [id, native, fingerprint, row])
+  }, [id, native, fingerprint, row, accountId])
   const refresh = () => {
     void loadHarnesses(true, { waitMs: 3_000 })
-    if (native) void loadHarnessModels(id, true)
+    if (accountId) void account.refresh()
+    else if (native) void loadHarnessModels(id, true)
     else void loadHarnessProviderGroups(id, true)
   }
   const emptyModelState = groups.some((group) => group.modelIds.length) ? undefined
@@ -67,9 +73,10 @@ export function RoomCodingAgentModelPicker({ agent, model, disabled = false, rea
       : error ? 'agent-failed' as const : 'agent-not-ready' as const
   return <div className="direct-composer-model-picker" data-coding-agent-model-picker={id} aria-busy={Boolean(loading) || disabled}>
     <FloatingComposerModelPicker compact mode="select" agentHarnessId={native ? id : undefined}
+      accountSettings={harnessAccountSettingsAction(id, executor.credentialMode, t)}
       composerModel={selectedModel} composerProviderId={groupId} composerModelGroups={groups}
       composerPickList={groups.flatMap((group) => group.modelIds)} emptyModelState={emptyModelState}
-      emptyModelReason={native ? catalog?.errorCode : undefined} canChangeModel={!disabled}
+      emptyModelReason={native && !accountId ? catalog?.errorCode : undefined} canChangeModel={!disabled}
       composerReasoningEffort={effort}
       onComposerModelChange={(next, group) => {
         if (disabled || group !== groupId || !groups.some((entry) => entry.modelIds.includes(next)) || next === selectedModel) return

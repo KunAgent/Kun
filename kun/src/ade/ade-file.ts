@@ -58,3 +58,42 @@ export function withAdeCreationMutex<T>(teamId: string, operation: () => Promise
 export function withAdeDeliveryMutex<T>(teamId: string, workerId: string, operation: () => Promise<T>): Promise<T> {
   return withManagerDataMutex(`ade-deliver:${teamId}:${workerId}`, () => operation())
 }
+
+/**
+ * Keep an ADE JSON array within its Zod `.max(...)` schema bound so long
+ * sessions never grow past the limit and trigger `readAdeJson` corrupt-file
+ * wipes. Drops only the oldest prunable (terminal/released/acked) entries
+ * first so live work is preserved.
+ */
+export function pruneBoundedAdeRecords<T>(
+  records: readonly T[],
+  max: number,
+  isPrunable: (record: T) => boolean,
+  sortTimestamp: (record: T) => string,
+  options?: { enforceHardCap?: boolean }
+): T[] {
+  if (records.length <= max) return [...records]
+  const excess = records.length - max
+  const candidates = records
+    .map((record, index) => ({ record, index }))
+    .filter(({ record }) => isPrunable(record))
+    .sort((left, right) => {
+      const cmp = sortTimestamp(left.record).localeCompare(sortTimestamp(right.record))
+      return cmp !== 0 ? cmp : left.index - right.index
+    })
+  const drop = new Set(candidates.slice(0, excess).map((entry) => entry.index))
+  const kept = records.filter((_, index) => !drop.has(index))
+  if (kept.length <= max || options?.enforceHardCap === false) return kept
+  const overflow = kept.length - max
+  const fallbackDrop = new Set(
+    kept
+      .map((record, index) => ({ record, index }))
+      .sort((left, right) => {
+        const cmp = sortTimestamp(left.record).localeCompare(sortTimestamp(right.record))
+        return cmp !== 0 ? cmp : left.index - right.index
+      })
+      .slice(0, overflow)
+      .map((entry) => entry.index)
+  )
+  return kept.filter((_, index) => !fallbackDrop.has(index))
+}

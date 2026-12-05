@@ -221,7 +221,7 @@ export async function ensureKunRuntime(settings: AppSettingsV1): Promise<AppSett
         }
         throw runtimeJsonError(runtimeApi.error, runtimeApi.message)
       }
-      if (!isKunChildRunning()) {
+      if (!isKunChildRunning() || runtimeSupervisor.isHostLivenessPaused()) {
         throw runtimeJsonError(
           'runtime_unhealthy',
           'Kun is still running but temporarily unresponsive. Its active runtime was preserved; retry after it recovers.'
@@ -352,7 +352,10 @@ export async function ensureKunServeFreshOnStartup(
   return ensureRuntime(requested)
 }
 
-export async function restartRuntime(settings: AppSettingsV1): Promise<void> {
+export async function restartRuntime(
+  settings: AppSettingsV1,
+  options?: { allowUnverified?: boolean }
+): Promise<void> {
   const requested = runtimeSupervisor.latestOr(settings)
   if (!managedKunHostCanAutoStart(requested)) {
     runtimeSupervisor.setManagedRuntimeExpected(false)
@@ -360,15 +363,18 @@ export async function restartRuntime(settings: AppSettingsV1): Promise<void> {
   return runtimeSupervisor.restart(
     // As with ensure, the queued restart owns exactly the settings snapshot
     // captured at enqueue time. Later settings are reconciled behind it.
-    () => restartRuntimeOnce(requested)
+    () => restartRuntimeOnce(requested, options)
   )
 }
 
-async function restartRuntimeOnce(settings: AppSettingsV1): Promise<void> {
+async function restartRuntimeOnce(
+  settings: AppSettingsV1,
+  options?: { allowUnverified?: boolean }
+): Promise<void> {
   const idle = kunRuntimeAdapter.isChildRunning()
     ? await waitForRuntimeTurnsIdle({ settings })
     : 'idle'
-  if (idle !== 'idle') {
+  if (idle !== 'idle' && !(options?.allowUnverified && idle === 'unavailable')) {
     throw runtimeJsonError(
       'runtime_busy',
       idle === 'timeout'

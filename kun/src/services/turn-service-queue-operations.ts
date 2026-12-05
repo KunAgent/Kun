@@ -4,7 +4,8 @@ import { prepareNativeFollowUpRequest, commitQueuedTurnPromotion } from './nativ
 import { PRIVATE_QUEUE_LOCKED, withPrivateQueueAdmission, privateQueuedTurnAllowed } from '../rooms/private-turn-lifecycle.js'
 import { validateAttachmentAliases, type AttachmentAliases } from '../contracts/attachment-aliases.js'
 import { queueRevision, requirePolicyRevision } from '../domain/remote-policy-revision.js'
-import { isQueueExecutionBlocked, latestExecutedTurn } from '../domain/queue-execution-state.js'
+import { isQueueExecutionBlocked, latestExecutedTurn, threadStatusForRecord } from '../domain/queue-execution-state.js'
+import { runWithoutTurnMutationFence } from '../manager/turn-mutation-context.js'
 import { executableHistory } from '../loop/executable-history.js'
 import { resolveTurnReviewRequests } from './review-composer-context.js'
 import type { ThreadRecord } from '../contracts/threads.js'
@@ -261,13 +262,15 @@ export const turnServiceQueueOperations = {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       assertQueueCapacity(current, input.threadId)
       const stopped = latestExecutedTurn(current)
-      const freshAfterStop = queuedTurns(current).length === 0 && stopped?.status === 'aborted' &&
-        current.queueControl?.reason !== 'restart_recovery'
+      const stoppedRecoverably = stopped?.status === 'aborted' || (stopped?.status === 'failed' &&
+        ['orphaned_after_restart', 'owner_lease_expired'].includes(stopped.terminalCode ?? ''))
+      const freshAfterStop = queuedTurns(current).length === 0 && Boolean(stopped && stoppedRecoverably)
+      const nextTurns = [...current.turns, { ...queuedTurn,
+        ...(freshAfterStop && stopped ? { queueResumeSourceTurnId: stopped.id } : {}) }]
       const next: ThreadRecord = {
         ...touchThread(current, now),
-        status: 'running',
-        turns: [...current.turns, { ...queuedTurn,
-          ...(freshAfterStop ? { queueResumeSourceTurnId: stopped.id } : {}) }],
+        status: threadStatusForRecord({ ...current, turns: nextTurns }),
+        turns: nextTurns,
         updatedAt: now
       }
       const prepared = nativeFollowUp ? prepareNativeFollowUpRequest({ current, next, request: input.request,
@@ -385,7 +388,7 @@ export const turnServiceQueueOperations = {
           await this['deps'].threadStore.upsert({
             ...touchThread(thread, now),
             turns,
-            status: threadStatusAfterTurnTransition(thread.status, turns),
+            status: threadStatusAfterTurnTransition(thread.status, turns, thread),
             updatedAt: now
           })
           await this['deps'].events.record({
@@ -452,76 +455,82 @@ export const turnServiceQueueOperations = {
           }
           try {
             if (this['deps'].executionLeases) {
-              const lease = await this['deps'].executionLeases.acquire(input.threadId, candidate.id)
+              const lease = await runWithoutTurnMutationFence(() =>
+                this['deps'].executionLeases!.acquire(input.threadId, candidate.id)
+              )
               this['leasedTurns'].set(candidate.id, lease)
             }
-            const now = this['deps'].nowIso()
-            const graphPlanningLifecycle = candidate.orchestration === 'graph'
-              ? await initializeGraphPlanning(this['deps'], {
-                  threadId: input.threadId,
-                  sourceTurnId: candidate.id,
-                  goal: candidate.prompt,
-                  workspace: thread.workspace
-                }, candidate.graphPlanningLifecycle)
-              : undefined
-            const promotedTurn = candidate.admissionPending
-              ? (() => {
-                  const { admissionPending: _pending, ...committed } = startTurnRecord(candidate, now)
-                  return { ...committed, admissionCompletedAt: now }
-                })()
-              : startTurnRecord(candidate, now)
-            const history = executableHistory(await this['deps'].sessionStore.loadItems(input.threadId), thread)
-            const startedTurn = {
-              ...promotedTurn,
-              ...(graphPlanningLifecycle ? { graphPlanningLifecycle } : {}),
-              queueExecutionAnchorItemId: history.at(-1)?.id
-            }
-            const next: ThreadRecord = {
-              ...touchThread(thread, now),
-              ...(designAdmission.locksSurface && designAdmission.effectiveSurface
-                ? { agentSurface: designAdmission.effectiveSurface }
-                : {}),
-              ...(designAdmission.locksProfile && designAdmission.effectiveProfile
-                ? { designProfile: designAdmission.effectiveProfile }
-                : {}),
-              status: 'running',
-              turns: thread.turns.map((turn) => turn.id === candidate.id ? startedTurn : turn),
-              updatedAt: now
-            }
-            const committed = await commitQueuedTurnPromotion(this, thread, candidate, next)
-            if (!committed.applied) {
-              // Another writer changed the record after we read it (e.g. a
-              // cross-Runtime cancel/move). Roll back the admission/lease we
-              // just took and re-read from the top before deciding again.
-              this['clearRuntimeTurnState'](input.threadId, candidate.id, {
-                abort: true,
-                releaseLease: true
-              })
-              continue
-            }
-            await this['deps'].events.record({
-              kind: 'turn_started',
-              threadId: input.threadId,
-              turnId: candidate.id,
-              ...(startedTurn.model ? { model: startedTurn.model } : {}),
-              ...(startedTurn.providerId ? { providerId: startedTurn.providerId } : {}),
-              ...(startedTurn.accountId ? { accountId: startedTurn.accountId } : {}),
-              ...(startedTurn.mode ? { mode: startedTurn.mode } : {}),
-              threadAgentSurface: resolveThreadAgentSurface(next),
-              ...(startedTurn.agentSurface ? { agentSurface: startedTurn.agentSurface } : {}),
-              ...(startedTurn.designProfile ? { designProfile: startedTurn.designProfile } : {}),
-              ...(startedTurn.designDocumentTarget
-                ? { designDocumentTarget: startedTurn.designDocumentTarget }
-                : {})
-            }).catch(() => undefined)
-            const userItem = startedTurn.items.find((item) => item.kind === 'user_message')
-            if (userItem) {
+            const promotedResult = await this.withTurnMutationFence(input.threadId, candidate.id, async () => {
+              const now = this['deps'].nowIso()
+              const graphPlanningLifecycle = candidate.orchestration === 'graph'
+                ? await initializeGraphPlanning(this['deps'], {
+                    threadId: input.threadId,
+                    sourceTurnId: candidate.id,
+                    goal: candidate.prompt,
+                    workspace: thread.workspace
+                  }, candidate.graphPlanningLifecycle)
+                : undefined
+              const promotedTurn = candidate.admissionPending
+                ? (() => {
+                    const { admissionPending: _pending, ...committed } = startTurnRecord(candidate, now)
+                    return { ...committed, admissionCompletedAt: now }
+                  })()
+                : startTurnRecord(candidate, now)
+              const history = executableHistory(await this['deps'].sessionStore.loadItems(input.threadId), thread)
+              const startedTurn = {
+                ...promotedTurn,
+                ...(graphPlanningLifecycle ? { graphPlanningLifecycle } : {}),
+                queueExecutionAnchorItemId: history.at(-1)?.id
+              }
+              const next: ThreadRecord = {
+                ...touchThread(thread, now),
+                ...(designAdmission.locksSurface && designAdmission.effectiveSurface
+                  ? { agentSurface: designAdmission.effectiveSurface }
+                  : {}),
+                ...(designAdmission.locksProfile && designAdmission.effectiveProfile
+                  ? { designProfile: designAdmission.effectiveProfile }
+                  : {}),
+                status: 'running',
+                turns: thread.turns.map((turn) => turn.id === candidate.id ? startedTurn : turn),
+                updatedAt: now
+              }
+              const committed = await commitQueuedTurnPromotion(this, thread, candidate, next)
+              if (!committed.applied) {
+                // Another writer changed the record after we read it (e.g. a
+                // cross-Runtime cancel/move). Roll back the admission/lease we
+                // just took and re-read from the top before deciding again.
+                this['clearRuntimeTurnState'](input.threadId, candidate.id, {
+                  abort: true,
+                  releaseLease: true
+                })
+                return null
+              }
               await this['deps'].events.record({
-                kind: 'item_created', threadId: input.threadId, turnId: candidate.id,
-                itemId: userItem.id, item: userItem, turnStartedAt: startedTurn.startedAt
+                kind: 'turn_started',
+                threadId: input.threadId,
+                turnId: candidate.id,
+                ...(startedTurn.model ? { model: startedTurn.model } : {}),
+                ...(startedTurn.providerId ? { providerId: startedTurn.providerId } : {}),
+                ...(startedTurn.accountId ? { accountId: startedTurn.accountId } : {}),
+                ...(startedTurn.mode ? { mode: startedTurn.mode } : {}),
+                threadAgentSurface: resolveThreadAgentSurface(next),
+                ...(startedTurn.agentSurface ? { agentSurface: startedTurn.agentSurface } : {}),
+                ...(startedTurn.designProfile ? { designProfile: startedTurn.designProfile } : {}),
+                ...(startedTurn.designDocumentTarget
+                  ? { designDocumentTarget: startedTurn.designDocumentTarget }
+                  : {})
               }).catch(() => undefined)
-            }
-            return { turnId: candidate.id }
+              const userItem = startedTurn.items.find((item) => item.kind === 'user_message')
+              if (userItem) {
+                await this['deps'].events.record({
+                  kind: 'item_created', threadId: input.threadId, turnId: candidate.id,
+                  itemId: userItem.id, item: userItem, turnStartedAt: startedTurn.startedAt
+                }).catch(() => undefined)
+              }
+              return { turnId: candidate.id }
+            })
+            if (!promotedResult) continue
+            return promotedResult
           } catch (error) {
             this['clearRuntimeTurnState'](input.threadId, candidate.id, {
               abort: true,
@@ -568,10 +577,18 @@ export const turnServiceQueueOperations = {
             ? { ...abortedTurn, terminalCode: QUEUE_CANCELLED_TURN_CODE }
             : candidate
         )
+        const hasRemainingQueued = turns.some((candidate) => candidate.status === 'queued')
+        const nextQueueControl = !hasRemainingQueued && thread.queueControl?.reason === 'restart_recovery'
+          ? undefined
+          : thread.queueControl
         const next: ThreadRecord = {
           ...touchThread(thread, now),
           turns,
-          status: threadStatusAfterTurnTransition(thread.status, turns),
+          queueControl: nextQueueControl,
+          status: threadStatusAfterTurnTransition(thread.status, turns, {
+            ...thread,
+            queueControl: nextQueueControl
+          }),
           updatedAt: now
         }
         const committed = await this['commitThreadRecordCAS'](next, thread.revision ?? 0)

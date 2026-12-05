@@ -54,7 +54,7 @@ export function useRoomSidebar(query: RoomSidebarQuery, refreshKey = '', enabled
     }
     schedule(query.search ? 200 : 0)
     const off = subscribeRoomEvents((event) => {
-      if (!/^(agent\.|room\.|message\.(created|updated|presentation)|room_run\.|task\.|request\.|integration\.|presentation\.preference)/.test(event.kind)) return
+      if (!/^(agent\.|room\.|message\.(created|updated|presentation)|room_run\.|task\.|request\.|integration\.|presentation\.preference|workbench\.link\.)/.test(event.kind)) return
       schedule(350)
     })
     const fallback = setInterval(() => { if (!roomEventsLive()) schedule(0) }, 10000)

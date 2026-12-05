@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { ToolBlock } from '../../agent/types'
 import { mcpAppArgumentsFromBlock, mcpAppFromBlock } from '../app-surface-tool-meta'
 import { useAppSurfaceStore, type AppSurfacePanel } from '../app-surface-store'
+import { CanvasBoardCard } from './CanvasBoardCard'
 import { McpAppSurface } from './McpAppSurface'
 
 /** Fullscreen/surface results only auto-open the App panel while they are fresh. */
@@ -18,7 +19,11 @@ export function mcpAppPanelTitle(serverId: string, surface: string | undefined, 
   return `${serverId} · ${surface ?? toolName}`
 }
 
-export function McpAppCard({ threadId, block }: { threadId: string; block: ToolBlock }): ReactElement | null {
+export function McpAppCard({ threadId, block, canvasBoard }: {
+  threadId: string
+  block: ToolBlock
+  canvasBoard: { title: string | undefined } | null
+}): ReactElement | null {
   const { t } = useTranslation('common')
   const openPanel = useAppSurfaceStore((state) => state.openPanel)
   const consumeFullscreen = useAppSurfaceStore((state) => state.consumeFullscreen)
@@ -39,7 +44,7 @@ export function McpAppCard({ threadId, block }: { threadId: string; block: ToolB
     }
   } : null, [app, args, block.id, threadId])
 
-  const prefersPanel = Boolean(app?.surface) || app?.preferredDisplayMode === 'fullscreen'
+  const prefersPanel = Boolean(canvasBoard || app?.surface) || app?.preferredDisplayMode === 'fullscreen'
 
   useEffect(() => {
     if (!panel || !prefersPanel) return
@@ -49,6 +54,7 @@ export function McpAppCard({ threadId, block }: { threadId: string; block: ToolB
   }, [block.createdAt, consumeFullscreen, openPanel, panel, prefersPanel])
 
   if (!app || !panel) return null
+  if (canvasBoard) return <CanvasBoardCard title={canvasBoard.title} onOpen={() => openPanel(panel)} />
   if (prefersPanel) {
     return (
       <button

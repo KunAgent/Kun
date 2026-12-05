@@ -1,3 +1,4 @@
+import { focusTabByKey } from '../../../lib/tab-list-navigation'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { ArrowLeft, Check, ChevronDown, Copy, Info, Link2, Plus, RefreshCw, SlidersHorizontal, Undo2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -99,8 +100,8 @@ export function PaperMatrixWorkspace({ workspaceRoot, selected, onClose }: {
     <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted px-3 py-2">
       <button type="button" className={iconButton} title={t('back')} onClick={onClose}><ArrowLeft size={16} /><span className="sr-only">{t('back')}</span></button>
       <h1 className="text-[13px] font-medium text-ds-ink">{t('paperMatrixTitle')}</h1>
-      <div role="tablist" aria-label={t('paperMatrixTitle')} className="ml-auto flex items-center gap-0.5 rounded-lg bg-ds-subtle p-0.5">
-        {(['matrix', 'evidence'] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={tab === value} className={`rounded-md px-2.5 py-1.5 text-[11px] transition ${tab === value ? 'bg-ds-card font-medium text-ds-ink shadow-sm' : 'text-ds-muted hover:text-ds-ink'}`} onClick={() => { setTab(value); if (value === 'matrix') void act(load) }}>{t(value === 'matrix' ? 'paperMatrixTitle' : 'paperEvidenceTitle')}</button>)}
+      <div role="tablist" onKeyDown={focusTabByKey} aria-label={t('paperMatrixTitle')} className="ml-auto flex items-center gap-0.5 rounded-lg bg-ds-subtle p-0.5">
+        {(['matrix', 'evidence'] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={tab === value} tabIndex={tab === value ? 0 : -1} className={`rounded-md px-2.5 py-1.5 text-[11px] transition ${tab === value ? 'bg-ds-card font-medium text-ds-ink shadow-sm' : 'text-ds-muted hover:text-ds-ink'}`} onClick={() => { setTab(value); if (value === 'matrix') void act(load) }}>{t(value === 'matrix' ? 'paperMatrixTitle' : 'paperEvidenceTitle')}</button>)}
       </div>
     </header>
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">

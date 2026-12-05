@@ -42,7 +42,7 @@ describe.each([
     const commit = vi.fn(async () => undefined)
     const wake = vi.fn()
     const rooms = {
-      deps: { dataDir, store: { getRequest: vi.fn(async () => null), commit } },
+      deps: { dataDir, store: { getRequest: vi.fn(async () => null), list: vi.fn(async () => []), commit } },
       service: { get: vi.fn(async () => room) },
       agents: { active: vi.fn(async () => ({})) },
       wake

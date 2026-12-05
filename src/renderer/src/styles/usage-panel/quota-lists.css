@@ -234,6 +234,10 @@ button.kq-balance:hover {
   white-space: nowrap;
 }
 
+.kq-problem[data-status='unsupported'] .kq-problem-copy small {
+  white-space: normal;
+}
+
 .kq-footnote {
   margin: -6px 2px 0;
   color: var(--kq-faint);

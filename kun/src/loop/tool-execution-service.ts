@@ -17,7 +17,7 @@ import { prepareBrowserUseToolResultForPersistence, toolResultTextWithoutImages 
 import { prepareToolResultImageBudget } from './tool-result-image-budget.js'
 import type { ArtifactStore } from '../artifacts/artifact-store.js'
 import { toolPresentationKind } from '../contracts/tool-presentation-fields.js'
-import type { ToolPresentation } from '../contracts/tool-presentation.js'
+import type { ToolPresentation, ToolPresentationState } from '../contracts/tool-presentation.js'
 
 export const TOOL_RESULT_ARTIFACT_THRESHOLD_BYTES = 1024 * 1024
 const TOOL_RESULT_PREVIEW_CHARS = 16 * 1024
@@ -108,21 +108,43 @@ export class ToolExecutionService {
         ? { context: { ...input.context, abortSignal: registration.signal } }
         : {})
     }
+    let settledState: ToolPresentationState = 'completed'
     try {
       if (registration) await this.deps.turns.updateItem(input.threadId, `item_tool_${input.turnId}_${input.call.callId}`, {
         status: 'running',
-        meta: { toolPresentation: this.executionPresentation(input, !registration.signal.aborted) }
+        meta: { toolPresentation: this.executionPresentation(input, !registration.signal.aborted, 'running') }
       })
       const result = await this.execute(executionInput)
       if (input.context.abortSignal.aborted) {
+        settledState = 'canceled'
         throw input.context.abortSignal.reason ?? new Error('Tool execution aborted')
       }
-      if (registration?.wasCancelledByUser()) return this.cancelledResult(input)
+      if (registration?.wasCancelledByUser()) {
+        settledState = 'canceled'
+        return this.cancelledResult(input)
+      }
+      if (result.item.kind === 'tool_result' && result.item.isError) {
+        settledState = 'failed'
+      }
       return result
     } catch (error) {
-      if (error instanceof ToolAbortOutcomeUnknownError) return this.unknownOutcomeResult(input, error)
-      if (input.context.abortSignal.aborted && !registration?.wasCancelledByUser()) throw error
-      if (registration?.wasCancelledByUser()) return this.cancelledResult(input)
+      // Turn-level abort (e.g. user stop or owner_lease_expired) must propagate
+      // even when an abort-ignoring tool hits the grace deadline; only a
+      // single-tool user cancellation converts ToolAbortOutcomeUnknownError
+      // into a paired model-visible tool_result.
+      if (input.context.abortSignal.aborted && !registration?.wasCancelledByUser()) {
+        settledState = 'canceled'
+        throw error
+      }
+      if (error instanceof ToolAbortOutcomeUnknownError) {
+        settledState = 'canceled'
+        return this.unknownOutcomeResult(input, error)
+      }
+      if (registration?.wasCancelledByUser()) {
+        settledState = 'canceled'
+        return this.cancelledResult(input)
+      }
+      settledState = 'failed'
       const message = error instanceof Error ? error.message : String(error)
       await this.deps.events.record({
         kind: 'error',
@@ -154,7 +176,7 @@ export class ToolExecutionService {
       registration?.dispose()
       if (registration) {
         const settled = this.deps.turns.updateItem(input.threadId, `item_tool_${input.turnId}_${input.call.callId}`, {
-          meta: { toolPresentation: this.executionPresentation(input, false) }
+          meta: { toolPresentation: this.executionPresentation(input, false, settledState) }
         }).catch(() => undefined)
         // The update only clears "can cancel". An aborted turn must not wait on it, or an interrupt
         // would stall behind a persistence queue that is itself stuck.
@@ -163,9 +185,13 @@ export class ToolExecutionService {
     }
   }
 
-  private executionPresentation(input: ToolExecutionInput, canCancel: boolean): ToolPresentation {
+  private executionPresentation(
+    input: ToolExecutionInput,
+    canCancel: boolean,
+    state: ToolPresentationState = 'running'
+  ): ToolPresentation {
     return { version: 1, source: 'native', kind: toolPresentationKind(input.call.toolName, input.call.toolKind),
-      name: input.call.toolName, state: 'running', canCancel,
+      name: input.call.toolName, state, canCancel,
       ...(input.call.providerId?.startsWith('mcp:') ? { server: input.call.providerId.slice(4) } : {}) }
   }
 
@@ -351,7 +377,16 @@ export class ToolExecutionService {
             // may keep a callback reference, but it must not regress an already
             // completed tool_result back to "running".
             acceptingUpdates = false
-            await pendingUpdates
+            if (input.context.abortSignal.aborted) {
+              let timer: ReturnType<typeof setTimeout> | undefined
+              await Promise.race([
+                pendingUpdates,
+                new Promise<void>((resolve) => { timer = setTimeout(resolve, 1_000) })
+              ])
+              if (timer) clearTimeout(timer)
+            } else {
+              await pendingUpdates
+            }
           }
           if (updateFailure) throw updateFailure
           await this.recordSourceToolPage(input, result)

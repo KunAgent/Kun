@@ -1,4 +1,5 @@
 import { harnessGatewayBindingKey } from '../contracts/harness-gateway-binding.js'
+import { managedHarnessAccountId } from '../contracts/harness-accounts.js'
 import { createHash } from 'node:crypto'
 import { lstatSync, statSync } from 'node:fs'
 import type { HarnessEnabledProfile } from '../config/kun-config-harnesses.js'
@@ -13,7 +14,7 @@ import { homeOf, readBoundedFile } from './providers/support.js'
 import { harnessCommandOverride } from '../config/kun-config-harness-providers.js'
 
 export type ReadinessOptions = Partial<Pick<KunServeRuntimeOptions,
-  'providers' | 'routePools' | 'harnesses' | 'apiKey' | 'baseUrl' | 'model' | 'credentialSourceId' | 'approvalPolicy' | 'sandboxMode' | 'approvalReviewer'>>
+  'providers' | 'harnessAccounts' | 'legacyHarnessAccountId' | 'routePools' | 'harnesses' | 'apiKey' | 'baseUrl' | 'model' | 'credentialSourceId' | 'approvalPolicy' | 'sandboxMode' | 'approvalReviewer'>>
 
 export function harnessProfile(route: Pick<HarnessRoute, 'harnessId' | 'credentialMode' | 'providerId' | 'gatewayBinding'>): HarnessEnabledProfile {
   if (route.gatewayBinding) return { harnessId: route.harnessId, credentialMode: route.credentialMode, gatewayBinding: route.gatewayBinding }
@@ -29,6 +30,9 @@ export function harnessProfileKey(route: Pick<HarnessRoute, 'harnessId' | 'crede
 export function readinessProvider(options: ReadinessOptions, route: HarnessRoute): ServeProviderConfig | undefined {
   if (route.gatewayBinding) return undefined
   const id = route.providerId?.trim() || 'default'
+  if (options.harnessAccounts && route.credentialMode !== 'kun-gateway' && managedHarnessAccountId(route.harnessId)) {
+    return id === 'default' ? options.harnessAccounts[options.legacyHarnessAccountId ?? ''] : options.harnessAccounts[id]
+  }
   if (options.providers?.[id]) return options.providers[id]
   if (id !== 'default') return undefined
   const nativeKind = process.env.KUN_RUNTIME_PROVIDER_KIND

@@ -1,4 +1,5 @@
 import { useNativeModelDetails } from '../../hooks/use-native-model-details'
+import { useClaudeAccounts } from '../../hooks/use-claude-accounts'
 import { checkHarnessUpdate, useHarnessUpdateStore } from '../../store/harness-update-store'
 import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -23,6 +24,8 @@ import { useTaskWorkspaceStore } from '../../store/task-workspace-store'
 import { useCodexReferenceEnabled } from '../../history-reference/use-codex-reference-enabled'
 import {
   credentialGroupFromKey,
+  harnessModelGroupKey,
+  offersSystemLoginModels,
   aliasCredentialGroupKey,
   defaultCredentialModeForRow,
   effectiveHarnessId,
@@ -141,6 +144,11 @@ export function useAdeComposerControls(input: {
   }, [enabled, rows])
   const modelCache = useHarnessStore((state) => state.models[harnessId])
   const providerGroupCache = useHarnessStore((state) => state.providerGroups[harnessId])
+  const claudeAccounts = useClaudeAccounts(enabled && harnessId === 'claude-code')
+  const claudeAccountsError = useHarnessStore((state) => state.claudeAccountsError)
+  const credentialMode = composerCredentialMode.trim() || defaultCredentialModeForRow(row)
+  const namedClaude = harnessId === 'claude-code' && credentialMode === 'native-login' && Boolean(composerProviderId && composerProviderId !== 'default')
+  const needsNativeCatalog = harnessId !== 'cursor' && (!namedClaude || Boolean(row && offersSystemLoginModels(row)))
   const session = useHarnessStore((state) =>
     activeThreadId ? state.sessions[activeThreadId] : undefined
   )
@@ -153,8 +161,8 @@ export function useAdeComposerControls(input: {
     if (enabled) void loadHarnesses(false, { waitMs: 3_000 })
   }, [enabled])
   useEffect(() => {
-    if (enabled && harnessId !== 'kun') void loadHarnessModels(harnessId)
-  }, [enabled, harnessId, rowFingerprint])
+    if (enabled && harnessId !== 'kun' && needsNativeCatalog) void loadHarnessModels(harnessId)
+  }, [enabled, harnessId, rowFingerprint, needsNativeCatalog])
   useEffect(() => {
     if (enabled && harnessId !== 'kun') warmHarnessReadiness(harnessId)
   }, [enabled, harnessId])
@@ -164,35 +172,35 @@ export function useAdeComposerControls(input: {
   const modelFailures = modelCache?.models.length ? 0 : modelCache?.failures ?? 0
   const modelCatalogFailed = Boolean(modelCache?.error) && !modelCache?.loading && !modelCache?.models.length
   useEffect(() => {
-    if (!enabled || harnessId === 'kun' || !modelCatalogFailed || modelCache?.errorCode === 'auth_required') return
+    if (!enabled || !needsNativeCatalog || harnessId === 'kun' || !modelCatalogFailed || modelCache?.errorCode === 'auth_required') return
     const delay = HARNESS_MODEL_RETRY_DELAYS_MS[modelFailures - 1]
     if (delay === undefined) return
     const timer = setTimeout(() => { void loadHarnessModels(harnessId, true) }, delay)
     return () => clearTimeout(timer)
-  }, [enabled, harnessId, modelCatalogFailed, modelFailures, modelCache?.errorCode])
+  }, [enabled, harnessId, modelCatalogFailed, modelFailures, modelCache?.errorCode, needsNativeCatalog])
   useEffect(() => {
     if (!enabled || !composerGatewayBinding || composerModel || composerCredentialMode !== 'kun-gateway') return
     const alias = providerGroupCache?.aliasGroups?.find((entry) => entry.routeId === composerGatewayBinding.main.routeId)
     if (alias) { setComposerModel(alias.modelId, ''); setComposerGatewayBinding(composerGatewayBinding) }
   }, [enabled, composerGatewayBinding, composerModel, composerCredentialMode, providerGroupCache?.aliasGroups, setComposerModel, setComposerGatewayBinding])
-  const credentialMode = composerCredentialMode.trim() || defaultCredentialModeForRow(row)
   const harnessLabel = row?.definition.displayName ?? harnessId
   const isNativeHarness = harnessId !== 'kun' &&
     Boolean(composerHarnessId.trim() || threadHarnessId?.trim())
 
-  useNativeModelDetails(harnessId, composerModel, modelCache, enabled && credentialMode === 'native-login')
+  useNativeModelDetails(harnessId, composerModel, modelCache, enabled && credentialMode === 'native-login' && !namedClaude)
 
   useEffect(() => {
-    if (!enabled || !isNativeHarness || credentialMode !== 'native-login' || modelCache?.loading) return
+    if (!enabled || !isNativeHarness || credentialMode !== 'native-login' || (!namedClaude && modelCache?.loading)) return
     const state = useChatStore.getState()
     if (state.activeThreadId !== activeThreadId || state.workspaceRoot !== workspaceRoot ||
       state.composerHarnessId !== harnessId || state.composerModel) return
     const remembered = readHarnessLastModel(harnessId, credentialMode)
+    const catalog = namedClaude ? claudeAccounts?.find((account) => account.id === state.composerProviderId) : modelCache
     const model = (remembered && remembered.providerId === state.composerProviderId.trim() &&
-      modelCache?.models.includes(remembered.model) ? remembered.model : undefined) ??
-      modelCache?.modelInfo?.find((entry) => entry.isDefault)?.id ?? modelCache?.models[0]
+      catalog?.models.includes(remembered.model) ? remembered.model : undefined) ??
+      (!namedClaude ? modelCache?.modelInfo?.find((entry) => entry.isDefault)?.id : undefined) ?? catalog?.models[0]
     if (model) setComposerModel(model, state.composerProviderId, 'settings')
-  }, [enabled, isNativeHarness, credentialMode, modelCache, activeThreadId, workspaceRoot, harnessId, setComposerModel])
+  }, [enabled, isNativeHarness, credentialMode, modelCache, namedClaude, claudeAccounts, activeThreadId, workspaceRoot, harnessId, setComposerModel])
 
   // Provider/gateway credential modes need the exposable-provider groups.
   useEffect(() => {
@@ -237,12 +245,13 @@ export function useAdeComposerControls(input: {
       row,
       models: modelCache?.models ?? [],
       modelInfo: modelCache?.modelInfo,
+      claudeAccounts,
       providerGroups: providerGroupCache?.groups ?? [],
       aliasGroups: providerGroupCache?.aliasGroups ?? [],
       labels,
       hasConfiguredProvider
     })
-  }, [enabled, hasConfiguredProvider, isNativeHarness, labels, modelCache?.models, modelCache?.modelInfo, providerGroupCache?.groups, providerGroupCache?.aliasGroups, row])
+  }, [enabled, hasConfiguredProvider, isNativeHarness, labels, claudeAccounts, modelCache?.models, modelCache?.modelInfo, providerGroupCache?.groups, providerGroupCache?.aliasGroups, row])
   // Only models the groups admit: a native catalog whose profile is not ready
   // (or not yet described) must not leak in as an untyped "other models" list.
   const pickList = modelGroups != null ? [...new Set(modelGroups.flatMap((group) => group.modelIds))] : null
@@ -317,12 +326,6 @@ export function useAdeComposerControls(input: {
     if (harnessId === 'kun' && nextId !== 'kun') previousKunSelection.current = previous
     pendingProvider.current = null
     setComposerHarness(nextId, nextId === 'kun' ? '' : cred)
-    // A stale provider-catalog model id must not leak into the new harness —
-    // prefer the saved default, then its first advertised model, else clear
-    // so kun applies defaults.
-    const models = nextId === 'kun'
-      ? []
-      : (useHarnessStore.getState().models[nextId]?.models ?? nextRow?.definition.staticModels ?? [])
     if (nextId === 'kun') {
       const groups = previousState.composerModelGroups.filter(isKunModelProviderGroup)
         .map((group) => ({ providerId: group.providerId, label: group.label, models: group.modelIds }))
@@ -330,7 +333,16 @@ export function useAdeComposerControls(input: {
       const restore = remembered && groups.some((group) =>
         group.providerId === remembered.providerId && group.models.includes(remembered.model)
       ) ? remembered : null
-      const selection = selectHarnessProvider(groups, restore ? undefined : defaults, restore ?? previous)
+      // The outgoing Agent's selection is not a Kun default, even when its IDs overlap.
+      const runtimeDefault = previousState.composerDefaultModel
+      const defaultSources = runtimeDefault ? groups.filter((group) =>
+        (!runtimeDefault.providerId || group.providerId === runtimeDefault.providerId) &&
+        group.models.includes(runtimeDefault.modelId)
+      ) : []
+      const catalogDefault = runtimeDefault && defaultSources.length === 1
+        ? { providerId: defaultSources[0].providerId, model: runtimeDefault.modelId }
+        : undefined
+      const selection = restore ?? selectHarnessProvider(groups, defaults?.providerId ? defaults : catalogDefault, {})
       setComposerModel(selection.model, selection.providerId)
     } else if (selectedProfile?.gatewayBinding) {
       const binding = selectedProfile.gatewayBinding
@@ -352,7 +364,11 @@ export function useAdeComposerControls(input: {
         void loadHarnessProviderGroups(nextId)
       }
     } else {
-      const nativeDefault = useHarnessStore.getState().models[nextId]?.modelInfo?.find((entry) => entry.isDefault)?.id
+      const modelEntry = useHarnessStore.getState().models[nextId]
+      const named = nextId === 'claude-code' && Boolean(selectedProfile?.providerId && selectedProfile.providerId !== 'default')
+      const models = named ? claudeAccounts?.find((account) => account.id === selectedProfile?.providerId)?.models ?? []
+        : modelEntry?.models ?? nextRow?.definition.staticModels ?? []
+      const nativeDefault = named ? undefined : modelEntry?.modelInfo?.find((entry) => entry.isDefault)?.id
       const remembered = readHarnessLastModel(nextId, cred)
       const lastPicked = remembered && remembered.providerId === (selectedProfile?.providerId ?? '') &&
         (!models.length || models.includes(remembered.model)) ? remembered.model : undefined
@@ -372,6 +388,12 @@ export function useAdeComposerControls(input: {
     if (pendingProvider.current) pendingProvider.current.draft = useChatStore.getState().adeDraftRevision
   }
 
+  // Only an explicit pick counts: an unpinned thread resolves its Agent implicitly.
+  const originalHarnessId = threadHarnessId?.trim() || 'kun'
+  const pendingHandoff = enabled && threadHasUserMessages && composerHarnessId.trim() && harnessId !== originalHarnessId
+    ? { fromHarnessId: originalHarnessId, fromLabel: rows.find((entry) => entry.definition.id === originalHarnessId)?.definition.displayName ?? originalHarnessId }
+    : null
+
   return {
     enabled,
     // terminal-only agents live in the catalog for the terminal menu
@@ -381,7 +403,8 @@ export function useAdeComposerControls(input: {
     harnessId,
     credentialMode,
     gatewayBinding: composerGatewayBinding,
-    aliasGroupKey: composerGatewayBinding ? aliasCredentialGroupKey(composerGatewayBinding) : undefined,
+    modelGroupId: enabled && isNativeHarness ? (composerGatewayBinding ? aliasCredentialGroupKey(composerGatewayBinding) :
+      harnessModelGroupKey(credentialMode, composerProviderId)) : undefined,
     harnessLabel,
     isNativeHarness,
     /** Native permission ladder of the selected Agent plus its saved preference. */
@@ -398,30 +421,39 @@ export function useAdeComposerControls(input: {
       )
       if (hasPendingEnabled) void loadHarnesses(true, { waitMs: 3_000 })
       else void loadHarnesses()
-      if (harnessId !== 'kun') void loadHarnessModels(harnessId)
+      if (harnessId !== 'kun' && needsNativeCatalog) void loadHarnessModels(harnessId)
     },
     onModelPickerOpen: (open: boolean) => {
       if (!open || !isNativeHarness) return
       if (!row || (row.enabled === true && readyHarnessProfiles(row).length === 0)) {
         void loadHarnesses(true, { waitMs: 3_000 })
       }
-      if (!modelCache?.loading && !modelCache?.models.length) {
+      if (harnessId === 'cursor') void loadHarnessProviderGroups(harnessId, Boolean(providerGroupCache?.error))
+      if (needsNativeCatalog && !modelCache?.loading && !modelCache?.models.length) {
         void loadHarnessModels(harnessId, Boolean(modelCache?.error))
       }
     },
     pickList,
     modelGroups,
-    modelsLoading: modelCache?.loading === true,
+    modelsLoading: harnessId === 'cursor' ? providerGroupCache?.loading === true : namedClaude ? !claudeAccounts && !claudeAccountsError : modelCache?.loading === true,
     /** Native catalog failure reason (code or message) when no models are known. */
-    modelsError: modelCatalogFailed ? modelCache?.errorCode ?? 'unavailable' : undefined,
-    modelsRetrying: modelCatalogFailed && modelCache?.errorCode !== 'auth_required' &&
+    modelsError: (harnessId === 'cursor' ? providerGroupCache?.error : namedClaude ? claudeAccountsError : modelCatalogFailed)
+      ? (!namedClaude && harnessId !== 'cursor' ? modelCache?.errorCode : undefined) ?? 'unavailable' : undefined,
+    modelsRetrying: !namedClaude && harnessId !== 'cursor' && modelCatalogFailed && modelCache?.errorCode !== 'auth_required' &&
       HARNESS_MODEL_RETRY_DELAYS_MS[modelFailures - 1] !== undefined,
     /** The selected native-login profile has no current readiness proof. */
-    nativeProfileReady: row ? readyHarnessProfiles(row).some((profile) => profile.credentialMode === 'native-login') : false,
+    nativeProfileReady: Boolean(row && harnessProfileReady(row, { harnessId, credentialMode: 'native-login', providerId: composerProviderId || undefined })),
     onModelChange,
     harnessCommands,
     needsSwitchConfirm,
     selectHarness,
+    /**
+     * A pick that moves a started thread to another Agent. It only takes effect
+     * on the next message (which carries the handoff brief), so it is shown and
+     * revertible instead of blocking the pick behind a confirmation.
+     */
+    handoff: pendingHandoff,
+    revertHandoff: (): void => { if (pendingHandoff) selectHarness(pendingHandoff.fromHarnessId) },
     continuation,
     isolation,
     managedDraft,

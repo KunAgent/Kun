@@ -141,10 +141,16 @@ export const turnServicePruneOperations = {
           const cutoffIndex = cutoffTurnId
             ? latest.turns.findIndex((turn) => turn.id === cutoffTurnId)
             : -1
+          const nextTurns = cutoffIndex >= 0 ? latest.turns.slice(cutoffIndex + 1) : latest.turns
+          const keptIds = cutoffIndex >= 0 ? new Set(nextTurns.map((turn) => turn.id)) : null
           const next = cutoffIndex >= 0
             ? {
                 ...latest,
-                turns: latest.turns.slice(cutoffIndex + 1),
+                turns: nextTurns,
+                queueControl: latest.queueControl && keptIds?.has(latest.queueControl.sourceTurnId)
+                  ? latest.queueControl : undefined,
+                queueResumeSourceTurnId: latest.queueResumeSourceTurnId && keptIds?.has(latest.queueResumeSourceTurnId)
+                  ? latest.queueResumeSourceTurnId : undefined,
                 retentionPolicy: policy,
                 updatedAt: this['deps'].nowIso()
               }

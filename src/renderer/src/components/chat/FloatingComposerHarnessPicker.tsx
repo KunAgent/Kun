@@ -11,7 +11,7 @@ import {
   harnessRowAvailable,
   useHarnessStore
 } from '../../store/harness-store'
-import { harnessConnectionPresentation, usesProviderOnlySdk } from '../../lib/harness-connection-presentation'
+import { harnessConnectionPresentation, usesCursorSdk } from '../../lib/harness-connection-presentation'
 import { useComposerPickerPopover } from './use-composer-picker-popover'
 
 const MENU_WIDTH = 288
@@ -102,11 +102,8 @@ export function FloatingComposerHarnessPicker({
 
   const openAgentSettings = (row?: AdeHarnessRow): void => {
     closeMenu()
-    if (row && usesProviderOnlySdk(row)) useChatStore.getState().openSettings('providers')
-    else {
-      if (row) useHarnessStore.setState({ settingsHarnessId: row.definition.id })
-      useChatStore.getState().openSettings('agentsHarnesses')
-    }
+    if (row) useHarnessStore.setState({ settingsHarnessId: row.definition.id })
+    useChatStore.getState().openSettings('agentsHarnesses')
   }
 
   const menu = open && typeof document !== 'undefined' ? (
@@ -156,7 +153,7 @@ export function FloatingComposerHarnessPicker({
             const id = row.definition.id
             // stable reason code → localized label + next step; the
             // raw message stays in the title tooltip as the "reason detail".
-            const { code, labelKey, nextStepKey, configureProvider } = harnessConnectionPresentation(row)
+            const { code, labelKey, nextStepKey } = harnessConnectionPresentation(row)
             const detecting = code === 'detecting'
             const reasonText = labelKey ? t(labelKey) : null
             const nextStepText = nextStepKey ? t(nextStepKey) : null
@@ -168,7 +165,7 @@ export function FloatingComposerHarnessPicker({
               ? t('adeCredential.nativeLogin')
               : credential === 'kun-gateway'
                 ? t('adeCredential.kunGateway')
-                : t('adeCredential.provider')
+                : t(usesCursorSdk(row) ? 'agentCenter.accounts.cursorMode' : 'adeCredential.provider')
             return (
               <div
                 key={id}
@@ -194,12 +191,12 @@ export function FloatingComposerHarnessPicker({
                     <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-ds-muted" strokeWidth={1.75} />
                   ) : null}
                 </button>
-                {(code && !detecting) || configureProvider ? (
+                {code && !detecting ? (
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => openAgentSettings(row)}
-                    aria-label={configureProvider ? t('adeAgentAction.configureProvider') : `${row.definition.displayName} ${t('adeHarnessOpenSettings')}`}
+                    aria-label={`${row.definition.displayName} ${t('adeHarnessOpenSettings')}`}
                     className="shrink-0 rounded-md p-1.5 text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     data-harness-repair={id}
                   >

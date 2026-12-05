@@ -91,6 +91,7 @@ export function McpAppSurface({
   useEffect(() => {
     if (!toolCall || !hostRef.current || deliveredCallRef.current === toolCall) return
     deliveredCallRef.current = toolCall
+    setPageError(null)
     hostRef.current.pushToolCall(toolCall)
   }, [toolCall])
 

@@ -88,6 +88,7 @@ export function buildMainDelegatedRuntime(
   const providerConfigs = Object.fromEntries(
     Object.entries(input.options.providers ?? {}).map(([id, provider]) => [id, { ...provider }])
   )
+  const legacyAccount = input.options.harnessAccounts?.[input.options.legacyHarnessAccountId ?? '']
   const sdkRuntimeDeps: AgentSdkRuntimeFactoryDeps = {
     readiness: services.harnesses.readiness,
     registry: input.registry,
@@ -99,19 +100,16 @@ export function buildMainDelegatedRuntime(
     events,
     ids,
     prefix,
-    providerConfigs,
+    providerConfigs: { ...providerConfigs, ...input.options.harnessAccounts },
     agentSdkProviderIds: new Set(agentSdkProviderIdsForOptions(input.options)),
     defaultApprovalPolicy: input.options.approvalPolicy,
     defaultSandboxMode: input.options.sandboxMode,
     defaultApprovalReviewer: input.options.approvalReviewer ?? DEFAULT_APPROVAL_REVIEWER,
-    defaultModel: input.options.model,
+    defaultModel: legacyAccount?.kind === 'agent-sdk' ? legacyAccount.selectedModel : undefined,
     defaultIsAgentSdk,
-    defaultToken: input.options.apiKey,
-    defaultCredentialSourceId: input.options.credentialSourceId,
-    resolveCredentialSource: async (sourceId) => {
-      const resolved = await resolveLegacyRequestCredentials(sourceId)
-      return resolved.apiKey.trim() ? { apiKey: resolved.apiKey } : null
-    },
+    defaultToken: legacyAccount?.kind === 'agent-sdk' ? legacyAccount.apiKey : undefined,
+    defaultCredentialSourceId: legacyAccount?.kind === 'agent-sdk' ? legacyAccount.credentialSourceId : undefined,
+    resolveCredentialSource: model.resolveHarnessCredential,
     turnLimits: input.options.runtime?.turnLimits,
     approvalGate,
     approvalReview: approvalReviewService,
@@ -171,16 +169,13 @@ export function buildMainDelegatedRuntime(
     registry: input.registry,
     toolHost,
     receipts: canvasReceipts,
-    providerConfigs,
+    providerConfigs: input.options.harnessAccounts ?? providerConfigs,
     providerIds: new Set(cursorSdkProviderIdsForOptions(input.options)),
     defaultIsCursor: defaultIsCursorSdk,
-    defaultApiKey: input.options.apiKey,
-    defaultCredentialSourceId: input.options.credentialSourceId,
-    resolveCredentialSource: async (sourceId) => {
-      const resolved = await resolveLegacyRequestCredentials(sourceId)
-      return resolved.apiKey.trim() ? { apiKey: resolved.apiKey } : null
-    },
-    defaultModel: input.options.model,
+    defaultApiKey: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.apiKey : undefined,
+    defaultCredentialSourceId: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.credentialSourceId : undefined,
+    resolveCredentialSource: model.resolveHarnessCredential,
+    defaultModel: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.selectedModel : undefined,
     defaultApprovalPolicy: input.options.approvalPolicy,
     defaultSandboxMode: input.options.sandboxMode,
     defaultApprovalReviewer: input.options.approvalReviewer ?? DEFAULT_APPROVAL_REVIEWER,

@@ -18,6 +18,11 @@ import {
   designHistoryInteractionsLocked,
   hasClearableDesignHistory
 } from './design-ai-rail-history'
+import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
+import {
+  useWorkbenchLiveAssistant,
+  useWorkbenchLiveReasoning
+} from '../workbench/workbench-live-text'
 
 export {
   canClearDesignHistory,
@@ -30,16 +35,16 @@ export {
 } from './design-ai-rail-history'
 
 type Props = {
-  input: string
-  setInput: (value: string) => void
+  input?: string
+  setInput?: (value: string) => void
   mode: 'plan' | 'agent' | 'auto'
   setMode: (value: 'plan' | 'agent' | 'auto') => void
   busy: boolean
   runtimeConnection: RuntimeConnectionStatus
   activeThreadId: string | null
   blocks: ChatBlock[]
-  liveReasoning: string
-  liveAssistant: string
+  liveReasoning?: string
+  liveAssistant?: string
   composerModel: string
   composerProviderId?: string
   composerPickList: string[]
@@ -79,16 +84,16 @@ type Props = {
 }
 
 function DesignAIRailInner({
-  input,
-  setInput,
+  input: inputProp,
+  setInput: setInputProp,
   mode,
   setMode,
   busy,
   runtimeConnection,
   activeThreadId,
   blocks,
-  liveReasoning,
-  liveAssistant,
+  liveReasoning: liveReasoningProp,
+  liveAssistant: liveAssistantProp,
   composerModel,
   composerProviderId,
   composerPickList,
@@ -127,6 +132,13 @@ function DesignAIRailInner({
   className = ''
 }: Props): ReactElement {
   const { t } = useTranslation('common')
+  const draftInput = useComposerDraftText()
+  const input = inputProp ?? draftInput
+  const setInput: (value: string) => void = setInputProp ?? setComposerDraft
+  const liveAssistantFromStore = useWorkbenchLiveAssistant()
+  const liveReasoningFromStore = useWorkbenchLiveReasoning()
+  const liveAssistant = liveAssistantProp ?? liveAssistantFromStore
+  const liveReasoning = liveReasoningProp ?? liveReasoningFromStore
   const workspaceRoot = useDesignWorkspaceStore((s) => s.workspaceRoot)
   const activeDocumentId = useDesignWorkspaceStore((s) => s.activeDocumentId)
   const pagesRun = useDesignWorkspaceStore((s) => s.pagesRun)

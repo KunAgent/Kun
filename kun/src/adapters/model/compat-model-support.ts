@@ -328,8 +328,22 @@ export type LimitedResponseJson =
   | { kind: 'limit'; maxBytes: number }
   | { kind: 'invalid_json'; message: string }
 
+export type ReadLimitedResponseOptions = {
+  signal?: AbortSignal
+  idleTimeoutMs?: number
+}
+
 /** Read an HTTP body without delegating an unbounded response to Response.text/json. */
-export async function readLimitedResponseText(response: Response, maxBytes: number): Promise<{ text: string; exceeded: boolean }> {
+export async function readLimitedResponseText(
+  response: Response,
+  maxBytes: number,
+  options: ReadLimitedResponseOptions = {}
+): Promise<{ text: string; exceeded: boolean }> {
+  const { signal, idleTimeoutMs } = options
+  if (signal?.aborted) {
+    void response.body?.cancel('response body read aborted').catch(() => {})
+    return { text: '', exceeded: false }
+  }
   const declaredLength = Number(response.headers.get('content-length'))
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
     void response.body?.cancel('model response body limit exceeded').catch(() => {})
@@ -340,23 +354,35 @@ export async function readLimitedResponseText(response: Response, maxBytes: numb
   const decoder = new TextDecoder('utf-8')
   const parts: string[] = []
   let totalBytes = 0
+  const onAbort = () => {
+    void reader.cancel('response body read aborted').catch(() => {})
+  }
+  signal?.addEventListener('abort', onAbort, { once: true })
   try {
     while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      if (!value) continue
-      totalBytes += value.byteLength
+      if (signal?.aborted) {
+        void reader.cancel('response body read aborted').catch(() => {})
+        return { text: '', exceeded: false }
+      }
+      const chunk = await readChunkWithGuards(reader, signal, idleTimeoutMs)
+      if (!chunk || chunk.done) break
+      if (!chunk.value) continue
+      totalBytes += chunk.value.byteLength
       if (totalBytes > maxBytes) {
         void reader.cancel('model response body limit exceeded').catch(() => {})
         return { text: parts.join(''), exceeded: true }
       }
-      const text = decoder.decode(value, { stream: true })
+      const text = decoder.decode(chunk.value, { stream: true })
       if (text) parts.push(text)
     }
     const tail = decoder.decode()
     if (tail) parts.push(tail)
     return { text: parts.join(''), exceeded: false }
+  } catch (error) {
+    if (signal?.aborted) return { text: '', exceeded: false }
+    throw error
   } finally {
+    signal?.removeEventListener('abort', onAbort)
     try {
       reader.releaseLock()
     } catch {
@@ -365,8 +391,65 @@ export async function readLimitedResponseText(response: Response, maxBytes: numb
   }
 }
 
-export async function readLimitedResponseJson(response: Response, maxBytes: number): Promise<LimitedResponseJson> {
-  const body = await readLimitedResponseText(response, maxBytes)
+async function readChunkWithGuards(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal?: AbortSignal,
+  idleTimeoutMs?: number
+): Promise<ReadableStreamReadResult<Uint8Array> | null> {
+  if (!signal && (!idleTimeoutMs || idleTimeoutMs <= 0)) {
+    return await reader.read()
+  }
+  return await new Promise<ReadableStreamReadResult<Uint8Array> | null>((resolve, reject) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cleanup = () => {
+      if (timer) clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      void reader.cancel('response body read aborted').catch(() => {})
+      resolve(null)
+    }
+    if (signal?.aborted) {
+      onAbort()
+      return
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    if (idleTimeoutMs && idleTimeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        cleanup()
+        void reader.cancel('response body read timed out').catch(() => {})
+        resolve(null)
+      }, idleTimeoutMs)
+    }
+    reader.read().then(
+      (result) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(result)
+      },
+      (error) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(error)
+      }
+    )
+  })
+}
+
+export async function readLimitedResponseJson(
+  response: Response,
+  maxBytes: number,
+  options: ReadLimitedResponseOptions = {}
+): Promise<LimitedResponseJson> {
+  const body = await readLimitedResponseText(response, maxBytes, options)
   if (body.exceeded) return { kind: 'limit', maxBytes }
   try {
     return { kind: 'ok', value: JSON.parse(body.text) }

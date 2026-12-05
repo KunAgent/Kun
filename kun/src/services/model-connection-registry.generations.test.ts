@@ -189,7 +189,7 @@ describe('ModelConnectionRegistry', () => {
         token: 'manager-two-token',
         dataDir
       })
-      await value.connect({
+      await value.harnessAccounts.connect({
         expectedRevision: 0,
         id: 'claude-subscription',
         name: 'Claude subscription',

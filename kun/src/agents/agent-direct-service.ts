@@ -17,6 +17,8 @@ import { RoomStoreConflictError } from '../rooms/room-store.js'
 import { roomFingerprint } from '../rooms/room-service.js'
 import { agentWorkspace } from './agent-direct-runner.js'
 import { agentStableId } from './agent-identity-service.js'
+import { clearDirectMailHold, isBackgroundPrivateRequest, readDirectMailHold } from './agent-direct-mail-hold.js'
+import { prepareDirectQueuedCarry } from './agent-direct-queued-carry.js'
 
 export async function privateWorkspace(rooms: RoomRuntime, room: Room) {
   if (room.conversationKind !== 'user_agent') throw new Error('Private conversation required')
@@ -63,10 +65,23 @@ export async function directActivity(rooms: RoomRuntime, roomId: string) {
   const cancellingSteer = activeRows.some((row) => row.value.steer?.targetRunId === activeRow?.value.privateRunId &&
     (row.value.cancellationRequested || row.value.status === 'stopping'))
   const execution = cancellingSteer ? undefined : await privateExecutionBinding(rooms, room, activeRow)
+  const hold = await readDirectMailHold(rooms.deps.store, roomId)
+  const heldCount = hold
+    ? activeRows.filter((row) => row.value.privateProtocol && row.value.status === 'pending' &&
+      !row.value.admissionAttempted && !row.value.turnId && isBackgroundPrivateRequest(row.value)).length
+    : 0
   // A merged request already folded into the running reply is not queued work.
-  return { requests, active, activity, ...(execution ? { execution } : {}), pendingCount: activeRows.filter((row) => row.value.privateProtocol && !row.value.steer).length, workspace,
+  return { requests, active, activity, ...(execution ? { execution } : {}),
+    ...(hold ? { rateLimitHold: { until: hold.until, reason: hold.reason, waitReason: hold.waitReason, heldCount } } : {}),
+    pendingCount: activeRows.filter((row) => row.value.privateProtocol && !row.value.steer).length, workspace,
     approvals: active?.threadId ? rooms.deps.approvals.pending(active.threadId) : [],
     userInputs: active?.threadId ? rooms.deps.inputs.pending(active.threadId) : [] }
+}
+export async function resumeDirectMailHold(rooms: RoomRuntime, roomId: string) {
+  await rooms.service.get(roomId)
+  const cleared = await clearDirectMailHold(rooms.deps.store, roomId)
+  if (cleared) rooms.wake()
+  return { cleared }
 }
 export async function updateDirectWorkspace(rooms: RoomRuntime, roomId: string, input: {
   clientRequestId: string; expectedRevision: number; action: 'workspace' | 'reset'; path?: string | null
@@ -88,11 +103,18 @@ export async function updateDirectWorkspace(rooms: RoomRuntime, roomId: string, 
       if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) throw new Error('Select a project outside Kun private data')
     }
   }
-  await store.commit({ requestId: key, fingerprint: hash, checks: [{ kind: 'room', id: roomId, expectedRevision: input.expectedRevision }],
-    puts: [{ kind: 'room', id: roomId, roomId, value: { ...room, privateWorkspace: workspace,
-      privateEpoch: (room.privateEpoch ?? 0) + 1, revision: room.revision + 1, updatedAt: new Date().toISOString() } }],
-    events: [{ roomId, kind: 'room.updated', payload: { id: roomId } }] })
-  // The epoch bump invalidates pending continuations; reconcile them now.
+  const nextRoom = {
+    ...room, privateWorkspace: workspace,
+    privateEpoch: (room.privateEpoch ?? 0) + 1, revision: room.revision + 1, updatedAt: new Date().toISOString()
+  }
+  const carry = await prepareDirectQueuedCarry({
+    store, roomId, nextRoom, reason: input.action
+  })
+  await store.commit({ requestId: key, fingerprint: hash,
+    checks: [{ kind: 'room', id: roomId, expectedRevision: input.expectedRevision }, ...carry.checks],
+    puts: [{ kind: 'room', id: roomId, roomId, value: nextRoom }, ...carry.puts],
+    events: [{ roomId, kind: 'room.updated', payload: { id: roomId } }, ...carry.events] })
+  // The epoch bump invalidates pending continuations and carries pending user messages forward.
   rooms.wake()
   return rooms.service.get(roomId)
 }

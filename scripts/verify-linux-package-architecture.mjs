@@ -75,7 +75,10 @@ function targetNativeModuleGroups(arch) {
   return [
     {
       label: 'better-sqlite3',
-      pattern: /\/node_modules\/better-sqlite3\/build\/Release\/better_sqlite3\.node$/u
+      pattern: new RegExp(
+        `/node_modules/better-sqlite3/(?:build/Release/better_sqlite3|prebuilds/linux-${arch})\\.node$`,
+        'u'
+      )
     },
     {
       label: 'node-pty',
@@ -151,6 +154,11 @@ export async function verifyLinuxPackageArchitecture({ distDirectory, version, a
     ...selectedNativeModules.map((path) => [path, `native module ${basename(path)}`])
   ]) {
     assertArchitectureDescription(fileDescription(path), arch, label)
+  }
+  // This executes the AppImage bootstrap without mounting or launching Chromium.
+  const offset = Number(execFileSync(appImage, ['--appimage-offset'], { encoding: 'utf8', timeout: 15_000 }).trim())
+  if (!Number.isSafeInteger(offset) || offset <= 0) {
+    throw new Error(`Linux ${arch} AppImage did not report a valid SquashFS offset: ${offset}`)
   }
   const debArch = execFileSync('dpkg-deb', ['-f', deb, 'Architecture'], { encoding: 'utf8' }).trim()
   if (debArch !== ARCHITECTURES[arch].deb) {

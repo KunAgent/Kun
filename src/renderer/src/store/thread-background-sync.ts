@@ -10,6 +10,7 @@ import {
   captureThreadSnapshotCacheToken,
   clearThreadSnapshotCache,
   invalidateThreadSnapshot,
+  peekThreadSnapshot,
   threadSnapshotCacheTokenIsCurrent,
   threadSnapshotCacheGenerationIsCurrent,
   threadSnapshotFingerprint,
@@ -167,8 +168,42 @@ export function createBackgroundThreadSync(deps: BackgroundThreadSyncDependencie
     }
     for (const [id, thread] of wanted) {
       if (!entries.has(id)) {
-        entries.set(id, { thread, running: threadLooksRunning(thread), requestedAt: -Infinity, retryAt: 0,
-          lastSeq: -1, probedAt: -Infinity, advanced: false })
+        const running = threadLooksRunning(thread)
+        const existing = peekThreadSnapshot(id)
+        const fingerprint = threadSnapshotFingerprint(thread)
+        const coversCurrentState = Boolean(
+          existing &&
+          (
+            existing.fingerprint === fingerprint ||
+            (
+              running &&
+              existing.busy &&
+              Boolean(existing.currentTurnId) &&
+              thread.latestTurnId === existing.currentTurnId &&
+              (thread.relation ?? 'primary') === (existing.activeThreadRelation ?? 'primary') &&
+              (thread.parentThreadId ?? null) === (existing.activeThreadParentId ?? null)
+            )
+          )
+        )
+        entries.set(id, {
+          thread,
+          running,
+          retryAt: 0,
+          advanced: false,
+          ...(coversCurrentState && existing
+            ? {
+                fingerprint: existing.fingerprint,
+                token: captureThreadSnapshotCacheToken(id),
+                requestedAt: existing.capturedAt ?? Date.now(),
+                lastSeq: existing.lastSeq,
+                probedAt: existing.capturedAt ?? Date.now()
+              }
+            : {
+                requestedAt: -Infinity,
+                lastSeq: -1,
+                probedAt: -Infinity
+              })
+        })
       } else entries.get(id)!.thread = thread
     }
     if (deps.canRequest?.() === false) return
@@ -229,7 +264,10 @@ export function createBackgroundThreadSync(deps: BackgroundThreadSyncDependencie
         }
         // Stamp only metadata observed at request start. Newer sidebar progress
         // stays dirty; the server's safe floor is never replaced by latestSeq.
-        const snapshot = buildPrefetchedThreadSnapshot(thread, detail, { allowRunning: true })
+        const snapshot = buildPrefetchedThreadSnapshot(thread, detail, {
+          allowRunning: true,
+          previous: peekThreadSnapshot(thread.id)
+        })
         if (snapshot) cacheThreadSnapshot({ ...snapshot, backgroundSyncedAt: Date.now() }, token)
         entry.fingerprint = fingerprint
         entry.token = captureThreadSnapshotCacheToken(thread.id)

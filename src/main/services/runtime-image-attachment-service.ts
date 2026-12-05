@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { clipboard } from 'electron'
+import { readClipboardNativeImage } from '../electron-clipboard'
 import { loadSharp } from './lazy-sharp'
 import { z } from 'zod'
 import type { RuntimeRequestResult } from '../../shared/kun-gui-api'
@@ -243,7 +243,7 @@ async function loadImageSource(
 }
 
 async function defaultClipboardSource(): Promise<LoadedImageSource> {
-  const image = clipboard.readImage()
+  const image = await readClipboardNativeImage()
   if (image.isEmpty()) throw new Error('Clipboard does not currently contain an image.')
   const data = image.toPNG()
   if (!data.length) throw new Error('Clipboard image could not be encoded as PNG.')

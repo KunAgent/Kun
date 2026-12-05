@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { CANVAS_LABEL_TYPES, canvasBindingId, canvasFrameName, canvasRecord, isCanvasLinearPoints, isCanvasNumber } from '../../shared/canvas-element-input'
 
 export const CANVAS_MAX_ELEMENTS = 5_000
 export const CANVAS_MAX_BOARD_BYTES = 6 * 1024 * 1024
@@ -43,51 +44,62 @@ export class CanvasBoardError extends Error {
   }
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
-}
-
-function finiteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
-}
-
 function newElementId(): string {
   return `el_${randomBytes(6).toString('hex')}`
+}
+
+function validateEditFields(input: Record<string, unknown>, type: string): void {
+  if ((type === 'line' || type === 'arrow') && 'points' in input && !isCanvasLinearPoints(input.points)) {
+    throw new CanvasBoardError('invalid', 'points must contain at least two [x, y] pairs of finite numbers')
+  }
+  if ('label' in input) {
+    const label = canvasRecord(input.label)
+    if (!label || ('text' in label && typeof label.text !== 'string')) {
+      throw new CanvasBoardError('invalid', 'label must be an object with string text')
+    }
+  }
+  if (type === 'text' && 'text' in input && typeof input.text !== 'string') {
+    throw new CanvasBoardError('invalid', 'text elements need text')
+  }
 }
 
 /** Validate a model-authored skeleton; the page converts it with Excalidraw's own converter. */
 export function normalizeSkeleton(input: Record<string, unknown>): CanvasElement {
   const type = typeof input.type === 'string' ? input.type : ''
   if (!SHAPE_TYPES.has(type)) throw new CanvasBoardError('invalid', `unsupported element type: ${type || '(missing)'}`)
-  if (!finiteNumber(input.x) || !finiteNumber(input.y)) throw new CanvasBoardError('invalid', 'elements need numeric x and y')
+  if (!isCanvasNumber(input.x) || !isCanvasNumber(input.y)) throw new CanvasBoardError('invalid', 'elements need numeric x and y')
+  validateEditFields(input, type)
   const id = typeof input.id === 'string' && ID_PATTERN.test(input.id) ? input.id : newElementId()
   const element: CanvasElement = { ...input, id, type, kunSkeleton: true }
   if (type === 'text' && typeof element.text !== 'string') throw new CanvasBoardError('invalid', 'text elements need text')
+  if (type === 'frame') {
+    if ('children' in input && (!Array.isArray(input.children) || !input.children.every((child) => typeof child === 'string'))) {
+      throw new CanvasBoardError('invalid', 'frame children must be an array of element ids')
+    }
+    element.children = input.children ?? []
+    element.name = canvasFrameName(input) ?? null
+    delete element.label
+  }
   return element
 }
 
 function boundTextId(element: CanvasElement): string | undefined {
   const bound = Array.isArray(element.boundElements) ? element.boundElements : []
   for (const entry of bound) {
-    const item = record(entry)
+    const item = canvasRecord(entry)
     if (item?.type === 'text' && typeof item.id === 'string') return item.id
   }
   return undefined
 }
 
 function labelOf(element: CanvasElement, byId: Map<string, CanvasElement>): string | undefined {
+  if (element.type === 'frame' || element.type === 'magicframe') return canvasFrameName(element)
   if (typeof element.text === 'string') return element.text
-  const label = record(element.label)
+  const label = canvasRecord(element.label)
   if (typeof label?.text === 'string') return label.text
   const textId = boundTextId(element)
   const text = textId ? byId.get(textId)?.text : undefined
   return typeof text === 'string' ? text : undefined
-}
-
-function bindingId(value: unknown): string | undefined {
-  const binding = record(value)
-  const id = binding?.elementId ?? binding?.id
-  return typeof id === 'string' ? id : undefined
 }
 
 /** Compact, model-friendly description of the live elements. */
@@ -100,19 +112,21 @@ export function summarizeElements(elements: readonly CanvasElement[], ids?: read
     if (typeof element.containerId === 'string' && byId.has(element.containerId)) continue
     if (wanted && !wanted.has(element.id)) continue
     const label = labelOf(element, byId)
+    const start = canvasBindingId(element.startBinding ?? element.start)
+    const end = canvasBindingId(element.endBinding ?? element.end)
     summaries.push({
       id: element.id,
       type: element.type,
       x: Math.round(Number(element.x) || 0),
       y: Math.round(Number(element.y) || 0),
-      ...(finiteNumber(element.width) ? { width: Math.round(element.width) } : {}),
-      ...(finiteNumber(element.height) ? { height: Math.round(element.height) } : {}),
+      ...(isCanvasNumber(element.width) ? { width: Math.round(element.width) } : {}),
+      ...(isCanvasNumber(element.height) ? { height: Math.round(element.height) } : {}),
       ...(label ? { text: label.slice(0, 300) } : {}),
       ...(typeof element.strokeColor === 'string' ? { strokeColor: element.strokeColor } : {}),
       ...(typeof element.backgroundColor === 'string' && element.backgroundColor !== 'transparent'
         ? { backgroundColor: element.backgroundColor } : {}),
-      ...(bindingId(element.startBinding ?? element.start) ? { start: bindingId(element.startBinding ?? element.start) } : {}),
-      ...(bindingId(element.endBinding ?? element.end) ? { end: bindingId(element.endBinding ?? element.end) } : {}),
+      ...(start ? { start } : {}),
+      ...(end ? { end } : {}),
       ...(Array.isArray(element.groupIds) && element.groupIds.length ? { groupIds: element.groupIds } : {})
     })
   }
@@ -134,24 +148,34 @@ function applyOperation(elements: CanvasElement[], operation: CanvasOperation): 
       .filter((element) => element.id !== target.id && element.containerId !== target.id)
       .map((element) => {
         const next = { ...element }
-        if (bindingId(next.startBinding) === target.id) next.startBinding = null
-        if (bindingId(next.endBinding) === target.id) next.endBinding = null
+        if (canvasBindingId(next.startBinding) === target.id) next.startBinding = null
+        if (canvasBindingId(next.endBinding) === target.id) next.endBinding = null
+        if (canvasBindingId(next.start) === target.id) delete next.start
+        if (canvasBindingId(next.end) === target.id) delete next.end
+        if (next.frameId === target.id) next.frameId = null
+        if (Array.isArray(next.children)) next.children = next.children.filter((child) => child !== target.id)
         if (Array.isArray(next.boundElements)) {
-          next.boundElements = next.boundElements.filter((entry) => record(entry)?.id !== target.id)
+          next.boundElements = next.boundElements.filter((entry) => canvasRecord(entry)?.id !== target.id)
         }
         return next
       })
   }
+  validateEditFields(operation.props, target.type)
   const patch: Record<string, unknown> = {}
   for (const key of UPDATABLE_PROPS) {
     if (key in operation.props) patch[key] = operation.props[key]
   }
-  const label = record(operation.props.label)
-  const textId = boundTextId(target)
+  const label = canvasRecord(operation.props.label)
+  const boundId = boundTextId(target)
+  const textId = boundId && elements.some((element) => element.id === boundId && element.type === 'text' && element.isDeleted !== true)
+    ? boundId : undefined
   return elements.map((element) => {
     if (element.id === target.id) {
       const next: CanvasElement = { ...element, ...patch, kunDirty: true }
-      if (label && target.kunSkeleton === true) next.label = { ...record(target.label), ...label }
+      if (label && CANVAS_LABEL_TYPES.has(target.type) && !textId) next.label = { ...canvasRecord(target.label), ...label }
+      if ((target.type === 'frame' || target.type === 'magicframe') && !('name' in patch) && typeof label?.text === 'string') {
+        next.name = label.text
+      }
       if (typeof patch.text === 'string') next.originalText = patch.text
       return next
     }
@@ -173,6 +197,12 @@ export class CanvasBoardStore {
 
   async create(title: string, elements: readonly Record<string, unknown>[] = []): Promise<CanvasBoard> {
     if (elements.length > CANVAS_MAX_ELEMENTS) throw new CanvasBoardError('too_large', 'too many elements')
+    const normalized = elements.map(normalizeSkeleton)
+    const ids = new Set<string>()
+    for (const element of normalized) {
+      if (ids.has(element.id)) throw new CanvasBoardError('invalid', `element ${element.id} already exists`)
+      ids.add(element.id)
+    }
     const now = this.nowIso()
     const board: CanvasBoard = {
       version: 1,
@@ -181,7 +211,7 @@ export class CanvasBoardStore {
       revision: 1,
       createdAt: now,
       updatedAt: now,
-      elements: elements.map(normalizeSkeleton),
+      elements: normalized,
       appState: {},
       files: {},
       pending: elements.length > 0,

@@ -27,17 +27,20 @@ type IndicatorBox = { top: number; height: number; animate: boolean } | null
  */
 function useSelectionIndicator(nav: HTMLElement | null, category: string, layoutKey: string): IndicatorBox {
   const [box, setBox] = useState<IndicatorBox>(null)
-  const measuredOnce = useRef(false)
+  const lastCategory = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (!nav) return
     const measure = (): void => {
       const selected = nav.querySelector<HTMLElement>(`${CATEGORY_SELECTOR}[aria-current='page']`)
       if (!selected) {
         setBox(null)
+        lastCategory.current = null
         return
       }
-      setBox({ top: selected.offsetTop, height: selected.offsetHeight, animate: measuredOnce.current })
-      measuredOnce.current = true
+      const top = selected.offsetTop, height = selected.offsetHeight
+      const animate = lastCategory.current !== null && lastCategory.current !== category
+      lastCategory.current = category
+      setBox(current => current?.top === top && current.height === height ? current : { top, height, animate })
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return

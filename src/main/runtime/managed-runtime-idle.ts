@@ -27,9 +27,15 @@ export function runtimeThreadsListHasActiveTurn(body: string): boolean {
   return threads.some((thread) => {
     const record = asRecord(thread)
     if (!record) return false
-    if (isActiveStatus(asString(record.status))) return true
+    const threadStatus = asString(record.status)
+    if (isActiveStatus(threadStatus)) return true
+    const queueBlocked = Boolean(asRecord(record.queueControl))
     const turns = Array.isArray(record.turns) ? record.turns : []
-    return turns.some((turn) => isActiveStatus(asString(asRecord(turn)?.status)))
+    return turns.some((turn) => {
+      const turnStatus = asString(asRecord(turn)?.status)
+      if (turnStatus === 'queued') return !queueBlocked
+      return isActiveStatus(turnStatus)
+    })
   })
 }
 

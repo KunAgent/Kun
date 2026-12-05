@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { ServerRuntime } from '../../server/routes/server-runtime.js'
 import type { HarnessCredentialMode, HarnessDefinition } from '../../contracts/harness.js'
+import { harnessAccountKind } from '../../contracts/harness-accounts.js'
 import type { HarnessGatewayBinding } from '../../contracts/harness-gateway-binding.js'
 import type { HarnessEnabledProfile } from '../../config/kun-config-harnesses.js'
 import type { ModelConnectionSnapshot } from '../../contracts/model-connections.js'
@@ -113,13 +114,15 @@ async function externalAgents(runtime: ServerRuntime, bindings: CodeCatalog['bin
     !harnesses.catalog.isDisabled(definition.id))
   await settleReadiness(runtime, candidates.map((definition) => definition.id))
   const snapshot = await runtime.modelConnections?.snapshot().catch(() => undefined)
-  const providers = new Map((snapshot?.providers ?? []).map((provider) => [provider.id, provider]))
+  const accounts = await runtime.harnessAccounts?.snapshot().catch(() => undefined)
+  const providers = new Map(snapshot?.providers.map((entry) => [entry.id, entry]))
+  const sdkAccounts = new Map(accounts?.providers.map((entry) => [entry.id, entry]))
   const now = Date.now()
   const ready = await Promise.all(candidates.map(async (definition) => ({ definition,
     profiles: (await harnesses.readiness!.readyProfiles(definition.id).catch(() => []))
       .filter((profile) => Date.parse(profile.expiresAt) > now) })))
   const signedIn = (profile: HarnessEnabledProfile) => profile.credentialMode === 'native-login' && !profile.gatewayBinding &&
-    !(profile.providerId && providers.has(profile.providerId))
+    (!profile.providerId || profile.providerId === 'default')
   await settleNativeModels(runtime, ready.filter((entry) => entry.profiles.some(signedIn)).map((entry) => entry.definition))
   const agents: RemoteCodeAgent[] = []
   for (const { definition, profiles } of ready) {
@@ -131,9 +134,11 @@ async function externalAgents(runtime: ServerRuntime, bindings: CodeCatalog['bin
         if (route && !routes.some((entry) => entry.routeKey === route.routeKey)) routes.push(route)
         continue
       }
-      const provider = profile.providerId ? providers.get(profile.providerId) : undefined
-      if (profile.providerId && (!provider || !usableProvider(provider))) continue
-      const native = profile.credentialMode === 'native-login' && !provider
+      const native = signedIn(profile)
+      const kind = harnessAccountKind(definition.id, profile.credentialMode)
+      const sourceId = native ? undefined : profile.providerId
+      const provider = sourceId ? (kind ? sdkAccounts : providers).get(sourceId) : undefined
+      if (!native && (!provider || !usableProvider(provider) || (kind && provider.kind !== kind))) continue
       const models = native ? nativeModels(runtime, definition) : provider ? providerModelIds(provider) : []
       if (models.length === 0) continue
       routes.push(checkedModelInfo(checkedProfiles({

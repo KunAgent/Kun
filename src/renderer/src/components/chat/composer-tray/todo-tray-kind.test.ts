@@ -257,16 +257,21 @@ describe('todo tray kind', () => {
     const openTarget = (id: string): HTMLButtonElement =>
       sheet()!.querySelector<HTMLButtonElement>(`[data-todo-item="${id}"] .ds-composer-tray-row-open`)!
 
+    expect(sheet()!.querySelector('[data-todo-hover-ref="one"]')?.textContent).toContain('Reference')
+    expect(sheet()!.querySelector('[data-todo-hover-ref="one"]')?.getAttribute('aria-hidden')).toBe('true')
+
     await act(async () => openTarget('one').click())
     await vi.waitFor(() => expect(useChatStore.getState().extensionComposerContexts).toHaveLength(1))
     expect(sheet()).not.toBeNull()
     expect(sheet()!.querySelector('[data-todo-referenced-badge="one"]')?.textContent).toContain('Referenced')
+    expect(sheet()!.querySelector('[data-todo-hover-ref="one"]')).toBeNull()
 
     await act(async () => openTarget('two').click())
     await vi.waitFor(() => expect(useChatStore.getState().extensionComposerContexts).toHaveLength(2))
 
     await act(async () => openTarget('one').click())
     await vi.waitFor(() => expect(useChatStore.getState().extensionComposerContexts).toHaveLength(1))
+    expect(sheet()!.querySelector('[data-todo-hover-ref="one"]')?.textContent).toContain('Reference')
     useChatStore.setState({ extensionComposerContexts: [] })
   })
 })

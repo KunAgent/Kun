@@ -112,6 +112,7 @@ export async function replaceFailedWorkerDispatch(
         reason: `${definition.displayName} replaces the failed ${worker.route.harnessId} after its workspace was inspected.`,
         expectedRevision: current?.revision })
       await deps.teams.upsertWorker(intent.source.threadId, { ...worker, state: 'released', releasedAt: deps.nowIso() })
+      deps.activity?.apply(worker.workerId, { residency: 'dormant' }, 'hook')
       return true
     } catch {
       // Disabled/logged-out alternatives are rejected by the ordinary live admission check.
@@ -162,6 +163,7 @@ export async function replaceFailedBatchAssignment(
       await service.replaceAssignment(intent.intentId, { index, item: replacement, assignment: next, reason,
         expectedRevision: current?.revision ?? intent.revision })
       await deps.teams.upsertWorker(intent.source.threadId, { ...worker, state: 'released', releasedAt: deps.nowIso() })
+      deps.activity?.apply(worker.workerId, { residency: 'dormant' }, 'hook')
       return true
     } catch {
       // A route the live admission check rejects (logged out, disabled) falls through to the next one.

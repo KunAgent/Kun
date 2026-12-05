@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { shellSpawnEnv } from './builtin-tool-utils.js'
+import { kunPackageDirectory } from '../../runtime/runtime-file-paths.js'
 
 const SERVER_PROBE_TIMEOUT = 3_000
-const KUN_PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+const KUN_PACKAGE_ROOT = kunPackageDirectory(import.meta.url)
 const BUNDLED_TYPESCRIPT_LANGUAGE_SERVER_CLI = resolve(
   KUN_PACKAGE_ROOT,
   'node_modules/typescript-language-server/lib/cli.mjs'

@@ -508,13 +508,16 @@ test('Code baseline selects the exact accessible tree item rather than a button 
 
 
 test('long selected sidebar tabs fit their scroll viewport at both normal and compact caps', () => {
+  const { parse } = require('postcss')
   const css = readFileSync(join(__dirname, '../src/renderer/src/components/workbench/code-right-tabs.css'), 'utf8')
-  const rules = [...css.matchAll(/\.ds-right-tab\s*\{([^}]+)\}/g)].map((match) => match[1])
-  assert.equal(rules.length, 2, 'cover both default and compact-container tab widths')
-  for (const rule of rules) {
-    assert.match(rule, /max-width:\s*min\((?:180|150)px,\s*100%\)/,
-      'a fixed cap alone can exceed the narrow tablist, so scrolling cannot reveal the entire selected tab')
-  }
+  const widthCaps = []
+  parse(css).walkRules('.ds-right-tab', (rule) => {
+    rule.walkDecls('max-width', ({ value }) => {
+      widthCaps.push(value.replace(/\s+/g, ''))
+    })
+  })
+  assert.deepEqual(widthCaps.sort(), ['min(150px,100%)', 'min(180px,100%)'],
+    'both tab widths must fit their scroll viewport')
 })
 
 

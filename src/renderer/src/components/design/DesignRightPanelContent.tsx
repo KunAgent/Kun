@@ -9,16 +9,12 @@ export type DesignRightPanelMode = 'implement' | 'assistant' | 'hidden'
 
 export type DesignRightPanelSharedProps = Pick<
   ImplementPanelProps,
-  | 'input'
-  | 'setInput'
   | 'mode'
   | 'setMode'
   | 'busy'
   | 'runtimeConnection'
   | 'activeThreadId'
   | 'blocks'
-  | 'liveReasoning'
-  | 'liveAssistant'
   | 'composerModelGroups'
   | 'composerReasoningEffort'
   | 'setComposerReasoningEffort'
@@ -36,7 +32,13 @@ export type DesignRightPanelSharedProps = Pick<
   | 'onInterrupt'
   | 'onRetryConnection'
   | 'onConfigureProviders'
->
+> & {
+  /** Resolved by the design panels themselves; the workbench shell omits them. */
+  input?: string
+  setInput?: (value: string) => void
+  liveReasoning?: string
+  liveAssistant?: string
+}
 
 export type DesignRightPanelContentProps = {
   panelMode: DesignRightPanelMode

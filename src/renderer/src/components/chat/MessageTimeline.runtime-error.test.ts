@@ -7,6 +7,7 @@ import {
   timelineTurnAllowsRecoveryContinue
 } from './MessageTimeline'
 import { useChatStore } from '../../store/chat-store'
+import { useHarnessStore } from '../../store/harness-store'
 
 describe('TimelineRuntimeError', () => {
   let renderer: ReactTestRenderer
@@ -55,6 +56,23 @@ describe('TimelineRuntimeError', () => {
       expect(openSettings).toHaveBeenCalledWith('agentsHarnesses')
     } finally { useChatStore.setState({ openSettings: previous }) }
   })
+
+  it.each([['agent_sdk_credential_unavailable', 'claude-code'], ['cursor_sdk_missing_credential', 'cursor'], ['cursor_sdk_authentication_failed', 'cursor']])(
+    'opens the account that reported %s even if another Agent is selected now', async (code, owner) => {
+      const openSettings = vi.fn(), previous = useChatStore.getState().openSettings
+      useChatStore.setState({ openSettings })
+      try {
+        await act(async () => { renderer = create(createElement(TimelineRuntimeError, { block: {
+          kind: 'system', id: 'account-error', severity: 'error', runtimeError: true, code, text: 'Credential unavailable'
+        } })) })
+        await act(async () => renderer.root.findByProps({ 'data-testid': 'timeline-runtime-error-agent-settings' }).props.onClick())
+        expect(openSettings).toHaveBeenCalledWith('agentsHarnesses')
+        expect(useHarnessStore.getState()).toMatchObject({ settingsHarnessId: owner, settingsHarnessTab: 'connection' })
+      } finally {
+        useHarnessStore.setState({ settingsHarnessId: undefined, settingsHarnessTab: undefined })
+        useChatStore.setState({ openSettings: previous })
+      }
+    })
 
   it('prominently labels provider-returned errors and keeps the provider message visible', async () => {
     await act(async () => {

@@ -35,7 +35,7 @@ export class AgentSdkCredentialUnavailableError extends Error {
   readonly code: string = 'agent_sdk_credential_unavailable'
 
   constructor() {
-    super('Protected Claude subscription credentials are unavailable. Reconnect the provider in Settings.')
+    super('Claude Code account credentials are unavailable. Reconnect the account in the Agent Center.')
     this.name = 'AgentSdkCredentialUnavailableError'
   }
 }

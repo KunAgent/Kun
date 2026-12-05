@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { app, clipboard, dialog, ipcMain, net, session, shell, webContents, type BrowserWindow } from 'electron'
+import { app, dialog, ipcMain, net, session, shell, webContents, type BrowserWindow } from 'electron'
+import { writeClipboardNativeImage } from '../electron-clipboard'
 import { z } from 'zod'
 import {
   APP_SANDBOX_CHANNELS,
@@ -162,7 +163,7 @@ export function registerAppSandboxIpcHandlers(options: {
     if (!guest || guest.isDestroyed()) return null
     const image = await guest.capturePage()
     if (image.isEmpty()) return null
-    clipboard.writeImage(image)
+    await writeClipboardNativeImage(image)
     return 'clipboard'
   })
 

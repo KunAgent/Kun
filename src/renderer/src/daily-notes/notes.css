@@ -119,12 +119,16 @@ html.daily-notes-standalone[data-platform="mac"] .daily-notes:not(.is-docked) .n
   position: absolute; left: -4px; top: calc(100% + 6px); z-index: 35;
   width: min(284px, calc(100vw - 36px)); padding: 12px 12px 10px; border-radius: 10px;
   background: var(--popover);
+  max-height: min(420px, 75vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   box-shadow: 0 0 0 1px var(--border-strong), 0 6px 16px rgba(0, 0, 0, .12), 0 16px 36px rgba(0, 0, 0, .16);
 }
+.daily-notes .note-date-picker button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .daily-notes .note-popover-head { display: flex; align-items: center; gap: 2px; margin: 0 2px 8px; font-size: 14px; font-weight: 600; }
 .daily-notes .note-popover-head span { flex: 1; }
 .daily-notes .note-mini-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; text-align: center; }
-.daily-notes .note-weekday-label { height: 24px; line-height: 24px; font-size: 11px; color: var(--faint); user-select: none; }
+.daily-notes .note-weekday-label { height: 24px; line-height: 24px; font-size: 12px; color: var(--task-muted); user-select: none; }
 .daily-notes .note-mini-day {
   position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
   height: 36px; padding-bottom: 3px; border-radius: 6px; font-size: 13px; font-variant-numeric: tabular-nums;
@@ -145,7 +149,7 @@ html.daily-notes-standalone[data-platform="mac"] .daily-notes:not(.is-docked) .n
 
 .daily-notes .note-chip { padding: 0 6px; border-radius: 4px; line-height: 20px; font-size: 11.5px; font-weight: 500; color: var(--accent-ink); background: var(--accent-soft); }
 .daily-notes .note-track { width: 48px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
-.daily-notes .note-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .2s; }
+.daily-notes .note-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transition: transform .16s ease-out; }
 .daily-notes .note-plan-kun {
   flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto;
   min-height: 32px; padding: 4px 10px; border-radius: 8px; font-size: 13px; font-weight: 500;
@@ -170,11 +174,14 @@ html.daily-notes-standalone[data-platform="mac"] .daily-notes:not(.is-docked) .n
 }
 .daily-notes .note-fold-toggle {
   position: absolute; left: -14px; width: 14px; height: 18px; display: grid; place-items: center;
-  font-size: 10px; color: var(--faint); border-radius: 3px; opacity: 0; transition: opacity .12s;
+  font-size: 10px; color: var(--faint); border-radius: 3px;
+  opacity: 0; pointer-events: none; transform: translate3d(-3px, 0, 0);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms cubic-bezier(0.4, 0, 0.2, 1), background-color 150ms cubic-bezier(0.4, 0, 0.2, 1), color 150ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 .daily-notes .cm-line:hover .note-fold-toggle,
+.daily-notes .cm-line:focus-within .note-fold-toggle,
 .daily-notes .note-bullet-group.is-folded .note-fold-toggle,
-.daily-notes .note-fold-toggle:focus-visible { opacity: 1; }
+.daily-notes .note-fold-toggle:focus-visible { opacity: 1; pointer-events: auto; transform: translate3d(0, 0, 0); }
 .daily-notes .note-fold-toggle:hover { color: var(--ink); background: var(--hover); }
 .daily-notes .note-bullet-dot {
   width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center;
@@ -235,11 +242,14 @@ html.daily-notes-standalone[data-platform="mac"] .daily-notes:not(.is-docked) .n
 .daily-notes .note-detail-actions { flex: none; display: flex; justify-content: flex-end; padding: 8px 20px; border-top: 1px solid var(--line); background: var(--paper); }
 .daily-notes .note-detail-actions .note-task-actions { gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .daily-notes .note-detail-actions .note-send-kun,
-.daily-notes .note-detail-actions .note-start-session { opacity: 1; height: auto; min-height: 32px; width: auto; padding: 4px 10px; border-radius: 8px; font-size: 13px; }
+.daily-notes .note-detail-actions .note-start-session {
+  opacity: 1; pointer-events: auto; transform: none;
+  height: auto; min-height: 32px; width: auto; padding: 4px 10px; border-radius: 8px; font-size: 13px; box-shadow: none;
+}
 .daily-notes .note-detail-actions .note-send-kun { background: var(--task-primary); color: #fff; }
 .daily-notes .note-detail-actions .note-start-session { color: var(--task-muted); }
 .daily-notes .note-detail-actions .note-pill-menu { bottom: calc(100% + 4px); top: auto; }
-.daily-notes .note-detail-actions .note-link-more { opacity: 1; width: 28px; height: 28px; color: var(--task-muted); }
+.daily-notes .note-detail-actions .note-link-more { opacity: 1; pointer-events: auto; transform: none; width: 28px; height: 28px; color: var(--task-muted); box-shadow: none; }
 
 /* Editor & Shared Task Widgets */
 .daily-notes .note-editor { position: relative; margin-top: 8px; }
@@ -300,14 +310,20 @@ html.daily-notes-standalone[data-platform="mac"] .daily-notes:not(.is-docked) .n
 .daily-notes .note-complete-pill:not(:disabled):hover { filter: brightness(.92); }
 .daily-notes .note-link-more,
 .daily-notes .note-unlink-inline {
-  flex: none; width: 17px; height: 17px; display: inline-grid; place-items: center;
-  border-radius: 4px; font-size: 12px; color: var(--faint); opacity: 0; transition: opacity .12s;
+  flex: none; width: 18px; height: 18px; display: inline-grid; place-items: center;
+  border-radius: 5px; font-size: 12px; color: var(--faint);
+  opacity: 0; pointer-events: none; transform: translate3d(4px, 0, 0);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
+    color 150ms cubic-bezier(0.4, 0, 0.2, 1);
 }
-.daily-notes .note-link-group:hover .note-link-more,
-.daily-notes .note-editor-link:hover .note-unlink-inline,
+.daily-notes .note-link-group:is(:hover, :focus-within) .note-link-more,
+.daily-notes .note-editor-link:is(:hover, :focus-within) .note-unlink-inline,
 .daily-notes .note-link-more[aria-expanded="true"],
 .daily-notes .note-link-more:focus-visible,
-.daily-notes .note-unlink-inline:focus-visible { opacity: 1; }
+.daily-notes .note-unlink-inline:focus-visible { opacity: 1; pointer-events: auto; transform: translate3d(0, 0, 0); }
 .daily-notes .note-link-more:hover,
 .daily-notes .note-unlink-inline:hover { background: var(--hover); color: var(--ink); }
 
@@ -331,16 +347,28 @@ html.daily-notes-standalone[data-platform="mac"] .daily-notes:not(.is-docked) .n
 .daily-notes .note-inline-actions { margin-left: 6px; }
 .daily-notes .note-send-kun,
 .daily-notes .note-start-session {
-  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 20px;
-  border-radius: 4px; font-size: 11px; line-height: 1; opacity: 0; transition: opacity .12s; user-select: none;
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 22px;
+  border-radius: 6px; font-size: 11px; line-height: 1; user-select: none;
+  opacity: 0; pointer-events: none; transform: translate3d(4px, 0, 0);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
+    color 150ms cubic-bezier(0.4, 0, 0.2, 1);
 }
-.daily-notes .note-send-kun { padding: 0 6px; color: var(--accent-ink); background: var(--accent-soft); }
-.daily-notes .note-start-session { width: 20px; padding: 0; font-size: 9px; color: var(--muted); background: var(--hover); }
+.daily-notes .note-send-kun {
+  padding: 0 7px; color: var(--accent-ink); background: var(--accent-soft);
+  box-shadow: 0 0 0 1px light-dark(rgba(35, 131, 226, .16), rgba(108, 178, 243, .22));
+}
+.daily-notes .note-start-session {
+  width: 22px; padding: 0; font-size: 9px; color: var(--muted); background: var(--elevated);
+  box-shadow: 0 0 0 1px var(--border-strong), 0 1px 2px light-dark(rgba(15, 23, 42, .06), rgba(0, 0, 0, .32));
+}
 .daily-notes .note-start-session:not(:disabled):hover { color: var(--accent-ink); background: var(--accent-soft); }
-.daily-notes .note-editor .cm-line:hover .note-send-kun,
-.daily-notes .note-editor .cm-line:hover .note-start-session,
+.daily-notes .note-editor .cm-line:is(:hover, :focus-within) .note-send-kun,
+.daily-notes .note-editor .cm-line:is(:hover, :focus-within) .note-start-session,
 .daily-notes .note-send-kun:focus-visible,
-.daily-notes .note-start-session:focus-visible { opacity: 1; }
+.daily-notes .note-start-session:focus-visible { opacity: 1; pointer-events: auto; transform: translate3d(0, 0, 0); }
 
 .daily-notes .note-inline-input {
   width: 100%; height: 27px; margin-top: 4px; padding: 0 8px; border: 1px solid var(--accent);
@@ -440,9 +468,11 @@ html.daily-notes-standalone[data-platform="mac"] .daily-notes:not(.is-docked) .n
 .daily-notes .note-task-add:not(:disabled):hover { background: var(--hover); }
 .daily-notes .note-task-row {
   display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: stretch;
-  min-width: 0; border-bottom: 1px solid var(--line); border-radius: 6px;
+  min-width: 0; border-bottom: 1px solid var(--line); border-radius: 8px;
+  transition: background-color 200ms cubic-bezier(0.4, 0, 0.2, 1), border-color 180ms cubic-bezier(0.4, 0, 0.2, 1);
 }
-.daily-notes .note-task-row:hover, .daily-notes .note-task-row:focus-within { background: var(--hover); }
+.daily-notes .note-task-row:hover, .daily-notes .note-task-row:focus-within { background: var(--hover); border-bottom-color: transparent; }
+.daily-notes .note-task-row:has(+ .note-task-row:is(:hover, :focus-within)) { border-bottom-color: transparent; }
 .daily-notes .note-task-row.is-dragging { opacity: .45; }
 .daily-notes .note-task-check-target { display: grid; place-items: center; min-width: 0; min-height: 32px; cursor: pointer; }
 .daily-notes .note-task-check-target .note-checkbox { margin: 0; border-color: var(--task-muted); }
@@ -450,14 +480,24 @@ html.daily-notes-standalone[data-platform="mac"] .daily-notes:not(.is-docked) .n
 .daily-notes .note-task-check-target:has(:disabled) { cursor: default; }
 .daily-notes .note-task-open {
   min-width: 0; min-height: 52px; display: grid; grid-template-columns: minmax(0, 1fr) auto 16px;
-  gap: 8px; align-items: center; text-align: start; padding: 8px; border-radius: 6px;
+  gap: 8px; align-items: center; text-align: start; padding: 8px; border-radius: 8px;
 }
 .daily-notes .note-task-title {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0;
   overflow: hidden; overflow-wrap: anywhere; font-size: 14px; line-height: 20px; font-weight: 500;
 }
 .daily-notes .note-task-title.is-completed { color: var(--task-muted); text-decoration: line-through; }
-.daily-notes .note-task-chevron { grid-column: -2; color: var(--task-muted); }
+.daily-notes .note-task-chevron {
+  grid-column: -2; color: var(--task-muted);
+  opacity: 0; transform: translate3d(-4px, 0, 0);
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.daily-notes .note-task-row:is(:hover, :focus-within) .note-task-chevron {
+  opacity: 1; transform: translate3d(0, 0, 0); color: var(--ink);
+}
 .daily-notes .note-list-empty, .daily-notes .note-quadrant-empty { margin: 0; padding: 12px 4px; font-size: 12.5px; color: var(--task-muted); }
 .daily-notes .note-quadrants-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .daily-notes .note-quadrant-card, .daily-notes .note-unsorted-tray {
@@ -493,6 +533,19 @@ html.daily-notes-standalone[data-platform="mac"] .daily-notes:not(.is-docked) .n
   .daily-notes .note-quadrants-grid { grid-template-columns: minmax(0, 1fr); }
   .daily-notes .note-quadrant-card { min-height: 0; }
   .daily-notes .note-track { width: 32px; }
+}
+
+@media (hover: none) {
+  .daily-notes .note-task-chevron,
+  .daily-notes .note-link-more,
+  .daily-notes .note-unlink-inline,
+  .daily-notes .note-send-kun,
+  .daily-notes .note-start-session,
+  .daily-notes .note-fold-toggle {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

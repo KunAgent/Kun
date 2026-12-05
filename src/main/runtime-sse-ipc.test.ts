@@ -537,7 +537,8 @@ describe('runtime-sse-ipc', () => {
       sinceSeq: 0,
       acknowledgedBatches: true
     })
-    await vi.advanceTimersByTimeAsync(0)
+    // One coalescing window, then the batch is sent and its ack watchdog starts.
+    await vi.advanceTimersByTimeAsync(16)
 
     const batch = mockEvent.sender.send.mock.calls.find((call: any) => call[0] === 'runtime:sse-event')?.[1]
     expect(batch).toMatchObject({ streamId: started.streamId, events: [{ seq: 9 }] })
@@ -593,7 +594,8 @@ describe('runtime-sse-ipc', () => {
       sinceSeq: 0,
       acknowledgedBatches: true
     })
-    await vi.advanceTimersByTimeAsync(0)
+    // One coalescing window, then the batch is sent and its ack watchdog starts.
+    await vi.advanceTimersByTimeAsync(16)
 
     const batch = mockEvent.sender.send.mock.calls.find((call: any) => call[0] === 'runtime:sse-event')?.[1]
     expect(batch).toMatchObject({ streamId: started.streamId, events: [{ seq: 9 }] })

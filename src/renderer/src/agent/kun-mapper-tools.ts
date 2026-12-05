@@ -465,6 +465,16 @@ export function delegateTaskStatusOverride(
   return undefined
 }
 
+function collectSourceItemIds(meta: Record<string, unknown> | undefined): string[] {
+  const list = Array.isArray(meta?.sourceItemIds)
+    ? meta.sourceItemIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : []
+  const single = typeof meta?.sourceItemId === 'string' && meta.sourceItemId.length > 0
+    ? [meta.sourceItemId]
+    : []
+  return [...list, ...single]
+}
+
 export function mergeChatBlocks(blocks: ChatBlock[]): ChatBlock[] {
   const merged: ChatBlock[] = []
   const toolIndexes = new Map<string, number>()
@@ -490,6 +500,10 @@ export function mergeChatBlocks(blocks: ChatBlock[]): ChatBlock[] {
     const resultOwnsContent = existing.meta?.sourceItemKind === 'tool_result' && block.meta?.sourceItemKind !== 'tool_result'
     const first = resultOwnsContent ? block : existing
     const last = resultOwnsContent ? existing : block
+    const mergedSourceItemIds = [...new Set([
+      ...collectSourceItemIds(first.meta),
+      ...collectSourceItemIds(last.meta)
+    ])]
     merged[existingIndex] = {
       ...first,
       ...last,
@@ -501,8 +515,12 @@ export function mergeChatBlocks(blocks: ChatBlock[]): ChatBlock[] {
       detail: last.detail ?? first.detail,
       filePath: last.filePath ?? first.filePath,
       toolKind: last.toolKind ?? first.toolKind,
-      meta: { ...(first.meta ?? {}), ...(last.meta ?? {}),
-        toolPresentation: mergeToolPresentations(first.meta?.toolPresentation, last.meta?.toolPresentation) },
+      meta: {
+        ...(first.meta ?? {}),
+        ...(last.meta ?? {}),
+        ...(mergedSourceItemIds.length > 1 ? { sourceItemIds: mergedSourceItemIds } : {}),
+        toolPresentation: mergeToolPresentations(first.meta?.toolPresentation, last.meta?.toolPresentation)
+      },
       ...(existing.sourceRecords || block.sourceRecords ? {
         sourceRecords: [...new Map([...(first.sourceRecords ?? []), ...(last.sourceRecords ?? [])]
           .map((record) => [record.itemId, record])).values()]

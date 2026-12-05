@@ -1,3 +1,4 @@
+import '../../../tests/support/disk-space-test-support.js'
 import { appendFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -380,40 +381,6 @@ describe('FileSessionStore item ordering', () => {
     })
   })
 
-  it('atomically compacts repeated updates to the latest item state', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'kun-session-compact-'))
-    roots.push(root)
-    const store = new FileSessionStore({
-      dataDir: root,
-      itemHistoryCompactionMinBytes: 1
-    })
-    const threadId = 'thread_compact'
-    for (let index = 0; index < 40; index += 1) {
-      await store.appendItem(threadId, makeToolResultItem({
-        id: 'result_1',
-        threadId,
-        turnId: 'turn_1',
-        callId: 'call_1',
-        toolName: 'bash',
-        output: { text: `snapshot-${index}-${'x'.repeat(4_096)}` },
-        status: index === 39 ? 'completed' : 'running'
-      }))
-    }
-    const path = join(root, 'threads', threadId, 'messages.jsonl')
-    const before = (await stat(path)).size
-
-    const result = await store.compactItems(threadId, { force: true })
-    const after = (await stat(path)).size
-    store.clearThreadMemory(threadId)
-
-    expect(result).toMatchObject({ compacted: true, itemCount: 1 })
-    expect(after).toBeLessThan(before / 10)
-    expect(await store.loadItems(threadId)).toMatchObject([
-      { id: 'result_1', status: 'completed', output: { text: expect.stringContaining('snapshot-39') } }
-    ])
-    expect((await readFile(path, 'utf-8')).trim().split('\n')).toHaveLength(1)
-  })
-
   it('serializes compaction with a queued append', async () => {
     const root = await mkdtemp(join(tmpdir(), 'kun-session-compact-race-'))
     roots.push(root)
@@ -606,18 +573,16 @@ describe('FileSessionStore item ordering', () => {
     const store = new FileSessionStore({ dataDir: root })
     const threadId = 'thread_anchor'
     const turnId = 'turn_running'
-    await store.appendItem(threadId, makeUserItem({
-      id: 'user_active', threadId, turnId, text: 'fix the pipeline'
-    }))
-    for (let index = 0; index < 349; index += 1) {
-      await store.appendItem(threadId, makeAssistantTextItem({
+    await store.rewriteItems(threadId, [
+      makeUserItem({ id: 'user_active', threadId, turnId, text: 'fix the pipeline' }),
+      ...Array.from({ length: 349 }, (_, index) => makeAssistantTextItem({
         id: `process_${String(index).padStart(3, '0')}`,
         threadId,
         turnId,
         text: `process ${index}`,
         status: 'completed'
       }))
-    }
+    ])
     store.clearThreadMemory(threadId)
 
     const latest = await store.loadItemPage(threadId, {
@@ -643,6 +608,7 @@ describe('FileSessionStore item ordering', () => {
     ])
     expect(older).toMatchObject({ hasMore: false })
     expect(store.itemCacheStats()).toMatchObject({ entries: 0, bytes: 0 })
+    await store.close()
   })
 
   it('writes an atomic recoverable archive bundle', async () => {

@@ -1,5 +1,6 @@
 import { useCloudNotebook } from './cloud-controls'
 import { CompactToolbar } from './compact-toolbar'
+import { classifyCloudError } from './compact-toolbar/cloud-status'
 import { DesktopNoteSurface, cloudActionHandler, cloudCapabilities, toBatchTask, type NoteBatchTask } from './desktop/host'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { PictureInPicture2, X } from 'lucide-react'
@@ -11,6 +12,7 @@ import {
   type DailyNotesContext,
   type DailyNoteViewMode
 } from '@shared/daily-notes'
+import { NoteAttachmentLightbox, useNoteAttachmentSession } from './attachments'
 import { monthCells, monthOf, noteDate, shiftDay } from './calendar'
 import { CalendarView } from './calendar-view'
 import { dailyNotesCopy } from './copy'
@@ -28,9 +30,7 @@ import {
 import { useNoteDraft } from './use-note-draft'
 
 type ViewMode = DailyNoteViewMode
-
 const THREAD_DRAG_MIME = 'application/x-kun-thread-id'
-
 export type DailyNotesViewProps = {
   api: DailyNotesApi
   surface?: 'window' | 'docked'
@@ -42,20 +42,21 @@ export type DailyNotesViewProps = {
 }
 
 export function DailyNotesView(props:DailyNotesViewProps) {
-  const cloud=useCloudNotebook(props.api)
-  const identity=cloud.status?.identity, source=props.api
+  const cloud = useCloudNotebook(props.api), identity = cloud.status?.identity, source = props.api
   const api=useMemo<DailyNotesApi>(()=>identity ? {...source,
     listDays:()=>source.listDays(identity),read:day=>source.read(day,identity),
     save:(day,text,rev)=>source.save(day,text,rev,identity),
     rollover:source.rollover?(from,to)=>source.rollover!(from,to,identity):undefined
   }:source,[source,identity])
-  if (source.cloudStatus && !cloud.status) {
+  if (source.cloudStatus && !identity) {
     const day = localNoteDay()
     const locale = navigator.language
+    const copy = dailyNotesCopy(locale.split('-')[0])
     return <div className="daily-notes">
       <CompactToolbar locale={locale} surface={props.surface} dateLabel={noteDate(day).toLocaleDateString(locale)}
         selectedDay={day} today={day} viewMode="page" busy cloud={{ error: cloud.error || undefined }}
         cloudCapabilities={{ retry: true }} onCloudAction={action => { if (action.kind === 'retry-status') void cloud.refresh() }} />
+      <main className="note-overview"><p role={cloud.error ? 'alert' : 'status'}>{cloud.error ? copy.notebookIdentityUnknown : copy.notebookOpening}</p>{cloud.error && <button type="button" className="note-quiet-button" onClick={() => void cloud.refresh()}>{copy.retry}</button>}</main>
     </div>
   }
   return <ScopedDailyNotes key={identity??'local'} {...props} api={api} cloud={cloud}/>
@@ -76,6 +77,7 @@ function ScopedDailyNotes({ cloud,
   const [focusedTask, setFocusedTask] = useState<TaskTarget | null>(null)
   const [originalOpen, setOriginalOpen] = useState(false)
   const [startingTask, setStartingTask] = useState<NoteTask | null>(null)
+  const [previewAttachmentId, setPreviewAttachmentId] = useState<string | null>(null)
   const [threadDropActive, setThreadDropActive] = useState(false)
   const [externalTick, setExternalTick] = useState(0)
   const [calendarMonth, setCalendarMonth] = useState(() => monthOf(localNoteDay()))
@@ -101,6 +103,10 @@ function ScopedDailyNotes({ cloud,
   const copy = dailyNotesCopy(locale)
   const canSend = typeof api.sendToKun === 'function'
   const canStartSession = typeof api.startThread === 'function'
+  const attachmentScope = cloud.status?.identity ?? (api.cloudStatus ? undefined : 'local')
+  const { session: attachmentSession, pending: attachmentPending } = useNoteAttachmentSession(
+    api.attachments, attachmentScope, locale, Boolean(cloud.status?.enabled && cloud.status?.bound), setPreviewAttachmentId
+  )
 
   const recordSummary = useCallback((day: string, markdown: string) => {
     const summary = summarizeDay(markdown)
@@ -144,28 +150,32 @@ function ScopedDailyNotes({ cloud,
   const finishEditing = useCallback(async (): Promise<boolean> => {
     editor.current?.contentDOM.blur()
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    if (attachmentPending.current.size) await Promise.allSettled([...attachmentPending.current])
     await new Promise(resolve => setTimeout(resolve, 0))
     return finish()
-  }, [finish])
+  }, [attachmentPending, finish])
 
-  const openDay = useCallback(async (day: string, focus?: TaskTarget, keepReturn = false) => {
-    if (closing.current) return
+  const openDay = useCallback(async (day: string, focus?: TaskTarget, keepReturn = false, signal?: AbortSignal) => {
+    if (closing.current || signal?.aborted) return false
     const request = ++navigation.current
     const saved = finishEditing()
     setBusy(true)
     setLoadFailure(null)
     setActionError(null)
     try {
-      if (!await saved) return
+      if (!await saved || signal?.aborted) return false
       const note = await api.read(day)
-      if (request !== navigation.current || closing.current) return
+      if (request !== navigation.current || closing.current || signal?.aborted) return false
       if (!keepReturn) returnPoint.current = null
       else if (!focus) setExternalTick(tick => tick + 1)
       replace(day, note)
-      setFocusedTask(focus ? findTaskTarget(parseTasks(current.current?.markdown ?? note.markdown), focus) ?? null : null)
+      const target = focus && findTaskTarget(parseTasks(current.current?.markdown ?? note.markdown), focus)
+      setFocusedTask(target ?? null)
       setCalendarMonth(monthOf(day))
+      return !focus || Boolean(target)
     } catch {
-      if (request === navigation.current) setLoadFailure(day)
+      if (request === navigation.current && !signal?.aborted) setLoadFailure(day)
+      return false
     } finally {
       if (request === navigation.current && !closing.current) setBusy(false)
     }
@@ -271,9 +281,7 @@ function ScopedDailyNotes({ cloud,
   }, [api, watchedUrlKey])
 
   const previousNoteDay = useMemo(() => days.find(day => day < today) ?? null, [days, today])
-  useEffect(() => {
-    if (previousNoteDay) ensureDaySummary(previousNoteDay)
-  }, [previousNoteDay, ensureDaySummary])
+  useEffect(() => { if (previousNoteDay && (surface !== 'window' || viewMode !== 'page')) ensureDaySummary(previousNoteDay) }, [previousNoteDay, ensureDaySummary, surface, viewMode])
 
   useEffect(() => {
     if (surface !== 'window') return
@@ -331,19 +339,19 @@ function ScopedDailyNotes({ cloud,
 
   const editTask = useCallback<TaskEdit>((task, change) => {
     const target = current.current
-    if (!target) return
+    if (!target) return false
     const tasks = parseTasks(target.markdown)
     const fresh = findTaskTarget(tasks, task)
-    if (!fresh) return
+    if (!fresh) return false
     const next = applyNoteChange(target.markdown, change(fresh, target.markdown))
-    if (next === target.markdown) return
+    if (next === target.markdown) return false
     if (!fresh.taskId) {
       const updated = taskAt(next, fresh.line)
       if (updated && updated.text !== fresh.text) {
         setFocusedTask(active => active && findTaskTarget(tasks, active) === fresh ? updated : active)
       }
     }
-    edit(target.day, next)
+    return edit(target.day, next)
   }, [current, edit])
 
   const addTask = (title: string, quadrant: Quadrant | null): void => {
@@ -486,14 +494,14 @@ function ScopedDailyNotes({ cloud,
   const label = date.toLocaleDateString(locale, sameYear ? { month: 'long', day: 'numeric' } : { dateStyle: 'medium' })
   const weekday = date.toLocaleDateString(locale, { weekday: 'short' })
   const title = `${label} ${weekday}`
+  const compactList = surface === 'window' && viewMode === 'page'
   const rootTasks = parsedTasks.filter(task => task.parentLine === null)
   const done = rootTasks.filter(task => task.done).length
   const unlinkedOpen = parsedTasks.filter(task => !task.done && !task.link && task.text.length > 0)
-  const disabled = busy || !context
-
+  const disabled = busy || !context || !page
   const prevSummary = previousNoteDay ? summaries[previousNoteDay] : undefined
   const prevUnfinished = prevSummary ? prevSummary.total - prevSummary.done : 0
-  const rolloverBanner = selected === today && previousNoteDay && prevUnfinished > 0 && api.rollover ? {
+  const rolloverBanner = !compactList && selected === today && previousNoteDay && prevUnfinished > 0 && api.rollover ? {
     text: copy.rolloverBanner
       .replace('{{day}}', noteDate(previousNoteDay).toLocaleDateString(
         locale,
@@ -534,8 +542,10 @@ function ScopedDailyNotes({ cloud,
     const task = snapshot && taskAt(snapshot.markdown, line)
     return task ? toBatchTask(day, task) : null
   }
-  const datePicker = <DatePicker locale={locale} copy={copy} title={title} compact selected={selected}
-    today={today} days={days} noteDays={noteDays} summaries={summaries} disabled={disabled}
+  const listToolbar = compactList && !originalOpen && !detailTask
+  const syncUnavailable = [cloud.error, cloud.status?.pause].some(reason => classifyCloudError(reason) === 'service-unavailable')
+  const datePicker = <DatePicker locale={locale} copy={copy} title={title} dateParts={listToolbar ? { label, weekday } : undefined}
+    compact selected={selected} today={today} days={days} noteDays={noteDays} summaries={summaries} disabled={disabled}
     onInspectMonth={inspectMonth} onPick={day => void openDay(day)} />
   const renderCalendar = (selectTask?: (id: string) => void) => (
         <CalendarView key={selected} locale={locale} copy={copy} month={calendarMonth}
@@ -549,7 +559,7 @@ function ScopedDailyNotes({ cloud,
   const renderDetail = (task: NoteTask, close: () => void) => (
     <FocusTaskView key={`${selected}:${task.taskId ?? task.line}`} day={selected} dayTitle={title}
       backLabel={backLabel} markdown={text} task={task} tasks={parsedTasks} copy={copy} summaries={linkSummaries}
-      canSend={canSend} canStartSession={canStartSession} disabled={disabled} api={api}
+      canSend={canSend} canStartSession={canStartSession} disabled={disabled} api={api} attachmentSession={attachmentSession}
       onEditTask={editTask} onOpenTask={setFocusedTask} onBack={close}
       onSendTask={(task, draftOnly) => void sendTasksToKun([task], draftOnly)}
       onStartSession={setStartingTask} onOpenLink={openTaskLink} />
@@ -574,12 +584,12 @@ function ScopedDailyNotes({ cloud,
     >
       <DesktopNoteSurface
         {...{ locale, today, selected, surface, page, days, viewMode, datePicker, parseTasks, canWriteDay }}
-        identity={cloud.status?.identity ?? null} organizationBridge={api.organization}
+        identity={cloud.status?.identity ?? null} organizationBridge={api.organization} focusedTask={detailTask && toBatchTask(selected, detailTask)}
         windowModeBridge={surface === 'window' ? api.windowMode : undefined} readNote={api.read}
         loading={disabled || !page} notebookRevision={externalTick} forceCompact={originalOpen}
         dateLabel={title} cloud={{ status: cloud.status, error: cloud.error || undefined, capabilities }}
         chrome={{
-          onPreviousDay: () => void openDay(shiftDay(selected, -1)),
+          listLayout: listToolbar, onPreviousDay: () => void openDay(shiftDay(selected, -1)),
           onNextDay: () => void openDay(shiftDay(selected, 1)), onToday: () => void openDay(today),
           onSelectView: switchView, onOpenOriginalNote: page && !originalOpen ? openOriginal : undefined,
           onCloudAction: action => void cloudAction(action),
@@ -594,10 +604,10 @@ function ScopedDailyNotes({ cloud,
           toggleTask: (task, done) => changeBatchTask(task, fresh => toggleChange(fresh, done)),
           changeQuadrant: (task, quadrant) => changeBatchTask(task, fresh => quadrantChange(fresh, quadrant)),
           addTask: addBatchTask, beforeResize: finishEditing,
-          onSelectTask: task => {
-            const target = targetFor(task)
-            if (task.day === selected) setFocusedTask(target)
-            else void openDay(task.day, target, true)
+          onSelectTask: (task, signal) => {
+            signal.addEventListener('abort', () => setFocusedTask(null), { once: true })
+            if (task.day !== selected) return openDay(task.day, targetFor(task), true, signal)
+            setFocusedTask(targetFor(task))
           },
           changeView: async mode => {
             if (!await finishEditing()) return false
@@ -613,33 +623,33 @@ function ScopedDailyNotes({ cloud,
           renderCalendar,
           renderTaskDetail: (task, close) => {
             const actual = task.day === selected && (detailTask ?? findTaskTarget(parsedTasks, targetFor(task)))
-            return actual ? renderDetail(actual, () => { setFocusedTask(null); close() }) : null
+            return actual ? renderDetail(actual, close) : null
           },
           renderCompact: chrome => <>
             {chrome}
             {viewMode === 'calendar' ? renderCalendar() : (
-        <main className="note-overview" ref={overview} tabIndex={-1} hidden={Boolean(detailTask) || originalOpen}
-          inert={disabled} aria-busy={disabled}>
-          <NoteOverview key={`${viewMode}:${overviewDay}`} mode={viewMode} copy={copy} tasks={rootTasks}
-            done={done} total={rootTasks.length} disabled={disabled || !page} rollover={rolloverBanner}
+        <main className={compactList ? 'note-overview is-compact-list' : 'note-overview'} ref={overview} tabIndex={-1}
+          hidden={Boolean(detailTask) || originalOpen} inert={disabled} aria-busy={disabled}>
+          <NoteOverview key={`${viewMode}:${overviewDay}`} mode={viewMode} compactList={compactList} isToday={selected === today}
+            hasEarlier={days.some(day => day < selected)} ready={Boolean(page)} copy={copy} tasks={rootTasks} done={done} total={rootTasks.length} disabled={disabled} rollover={rolloverBanner}
+            onRetrySync={syncUnavailable && capabilities.retry && !disabled && status !== 'error' && status !== 'conflict' ? cloud.refresh : undefined}
             onPlan={canSend && unlinkedOpen.length ? draftOnly => void sendTasksToKun(unlinkedOpen, draftOnly) : undefined}
             onOpenOriginal={() => setOriginalOpen(true)} onOpenTask={openTask}
             onToggleTask={(task, done) => editTask(task, fresh => toggleChange(fresh, done))}
             onMoveTask={(task, quadrant) => editTask(task, fresh => quadrantChange(fresh, quadrant))} onAddTask={addTask}
-            heading={<>
-              {viewMode === 'quadrants' && <h1>{copy.viewQuadrants}</h1>}
-              {viewMode === 'quadrants' ? <span className="note-chip">{label}</span> : <h1>{title}</h1>}
+            heading={compactList ? null : <>
+              {viewMode === 'quadrants' ? <><h1>{copy.viewQuadrants}</h1><span className="note-chip">{label}</span></> : <h1>{title}</h1>}
               {selected === today && <span className="note-chip">{copy.today}</span>}
             </>}>
             <EarlierDayStream api={api} locale={locale} today={today} selected={overviewDay} days={days} copy={copy}
-              disabled={disabled} externalTick={externalTick} onOpenDay={day => void openDay(day)}
+              compactList={compactList} disabled={disabled} externalTick={externalTick} onRollover={api.rollover ? day => void handleRollover(day) : undefined} onOpenDay={day => void openDay(day)}
               onOpenTask={(day, task, trigger) => openTask(task, trigger, day)} />
           </NoteOverview>
         </main>
       )}
       {page && originalOpen && viewMode === 'page' && (
         <OriginalNote key={selected} day={selected} dayTitle={title} markdown={text} copy={copy}
-          summaries={linkSummaries} api={api} disabled={disabled} hidden={Boolean(detailTask)} editor={editor} onEdit={edit}
+          summaries={linkSummaries} api={api} attachmentSession={attachmentSession} disabled={disabled} hidden={Boolean(detailTask)} editor={editor} onEdit={edit}
           onOpenTask={line => {
             const task = taskAt(current.current?.markdown ?? text, line)
             if (task) openTask(task, editor.current?.contentDOM ?? null)
@@ -654,6 +664,10 @@ function ScopedDailyNotes({ cloud,
           </>
         }}
       />
+
+      {previewAttachmentId && attachmentSession && (
+        <NoteAttachmentLightbox id={previewAttachmentId} session={attachmentSession} onClose={() => setPreviewAttachmentId(null)} />
+      )}
 
       {startingTask && canStartSession && (
         <StartSessionDialog

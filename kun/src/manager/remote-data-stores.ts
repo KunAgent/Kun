@@ -164,6 +164,9 @@ const AttachmentContentSchema = AttachmentMetadata.extend({
   dataBase64: z.string()
 }).strict()
 
+const EVENT_WATCH_POLL_MS = 250
+const EVENT_WATCH_POLL_MAX_MS = 2_000
+
 export function createManagerRemoteStores(manager: ServiceManagerConnection): {
   threadStore: ThreadStore
   sessionStore: SessionStore
@@ -303,21 +306,33 @@ export class ManagerRemoteSessionStore implements SessionStore {
 
   async *watchEventsSince(
     threadId: string,
-    sinceSeq: number,
+    sinceSeq: number | (() => number),
     signal: AbortSignal
   ): AsyncIterable<RuntimeEventValue> {
-    let cursor = sinceSeq
+    let cursor = typeof sinceSeq === 'function' ? sinceSeq() : sinceSeq
+    let pollMs = EVENT_WATCH_POLL_MS
     while (!signal.aborted) {
+      if (typeof sinceSeq === 'function') {
+        cursor = Math.max(cursor, sinceSeq())
+      }
       const highest = await this.highestSeq(threadId)
-      if (highest > cursor) {
-        const events = await this.loadEventsSince(threadId, cursor)
-        for (const event of events) {
+      const progressed = highest > cursor
+      if (progressed) {
+        for await (const event of this.iterateEventsSince(threadId, cursor)) {
+          if (signal.aborted) return
           if (event.seq <= cursor) continue
           cursor = event.seq
           yield event
         }
+        // Once the durable tail is drained, advance past non-persisted cursor_checkpoint gaps.
+        cursor = Math.max(cursor, highest)
+        pollMs = EVENT_WATCH_POLL_MS
       }
-      await abortableDelay(250, signal)
+      await abortableDelay(pollMs, signal)
+      // An idle subscription backs off to a bounded ceiling instead of
+      // re-probing the high-water mark every quarter second for its whole
+      // lifetime. Observed progress resets the interval immediately.
+      if (!progressed) pollMs = Math.min(pollMs * 2, EVENT_WATCH_POLL_MAX_MS)
     }
   }
 
@@ -405,6 +420,36 @@ export class ManagerRemoteArtifactStore implements ArtifactStore {
       released: z.number().int().nonnegative(),
       deleted: z.number().int().nonnegative()
     }).strict().parse(await this.call('releaseOwner', { ownerId }))
+  }
+
+  async releaseOwners(ownerIds: readonly string[]): Promise<{ released: number; deleted: number }> {
+    const unique = [...new Set(ownerIds.filter(Boolean))]
+    if (unique.length === 0) return { released: 0, deleted: 0 }
+    if (unique.length === 1) return this.releaseOwner(unique[0]!)
+    const schema = z.object({
+      released: z.number().int().nonnegative(),
+      deleted: z.number().int().nonnegative()
+    }).strict()
+    let released = 0
+    let deleted = 0
+    for (let offset = 0; offset < unique.length; offset += 1_024) {
+      const chunk = unique.slice(offset, offset + 1_024)
+      try {
+        const result = schema.parse(await this.call('releaseOwners', { ownerIds: chunk }))
+        released += result.released
+        deleted += result.deleted
+      } catch (error) {
+        if (!(error instanceof Error) || !/invalid artifact-store operation/i.test(error.message)) {
+          throw error
+        }
+        for (const ownerId of chunk) {
+          const result = await this.releaseOwner(ownerId)
+          released += result.released
+          deleted += result.deleted
+        }
+      }
+    }
+    return { released, deleted }
   }
 
   async delete(id: string): Promise<void> {

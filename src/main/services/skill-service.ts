@@ -1,3 +1,4 @@
+import type { MarketHubRelease } from '../../shared/market/market-types'
 import { existsSync, readdirSync, statSync, type Dirent } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -29,7 +30,7 @@ export type GuiSkillSummary = {
   builtin: boolean
   legacy: boolean
   /** Set when the skill was installed from a remote market (see `.kun-market.json`). */
-  market?: { sourceId: string; version?: string }
+  market?: { sourceId: string; version?: string; release?: MarketHubRelease }
 }
 
 export type GuiSkillListResult =
@@ -465,7 +466,7 @@ async function loadSkillSummary(
 async function marketField(root: string): Promise<Pick<GuiSkillSummary, 'market'>> {
   const provenance = await readSkillProvenance(root)
   return provenance
-    ? { market: { sourceId: provenance.sourceId, ...(provenance.version ? { version: provenance.version } : {}) } }
+    ? { market: { sourceId: provenance.sourceId, ...(provenance.version ? { version: provenance.version } : {}), ...(provenance.release ? { release: provenance.release } : {}) } }
     : {}
 }
 

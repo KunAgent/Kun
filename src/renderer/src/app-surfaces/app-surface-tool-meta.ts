@@ -54,15 +54,23 @@ export function boundedMcpToolResult(value: unknown): { result?: Record<string, 
   return { result, omitted }
 }
 
+function unwrappedKunToolName(toolName: string | undefined): string | undefined {
+  if (!toolName) return undefined
+  if (toolName.startsWith('mcp__kun__')) return toolName.slice('mcp__kun__'.length)
+  if (toolName.startsWith('mcp:kun/')) return toolName.slice('mcp:kun/'.length)
+  return toolName
+}
+
 /**
  * Project app-surface metadata from a runtime tool item into its block meta.
  * The runtime puts UI references in the tool-result `meta` sideband; MCP tool
  * arguments come from the matching call item and merge into the same block.
  */
 export function applyAppSurfaceToolMeta(meta: Record<string, unknown>, item: ToolItemLike): void {
-  if (item.kind === 'tool_call' && item.toolName?.startsWith('mcp_')) {
+  const canonicalName = unwrappedKunToolName(item.toolName)
+  if (item.kind === 'tool_call' && canonicalName?.startsWith('mcp_')) {
     const args =
-      item.toolName === 'mcp_call' || item.toolName === 'mcp_read_only_call'
+      canonicalName === 'mcp_call' || canonicalName === 'mcp_read_only_call'
         ? record(record(item.arguments)?.arguments)
         : record(item.arguments)
     if (args && jsonBytes(args) <= MAX_ARGUMENT_BYTES) meta.mcpAppArguments = args
@@ -106,6 +114,23 @@ export function mcpAppFromBlock(block: ToolBlock): McpAppBlockMeta | null {
 
 export function mcpAppArgumentsFromBlock(block: ToolBlock): Record<string, unknown> {
   return record(block.meta?.mcpAppArguments) ?? {}
+}
+
+export function canvasBoardFromBlock(
+  block: ToolBlock,
+  app: McpAppBlockMeta
+): { boardId: string; title: string | undefined } | null {
+  if (block.status !== 'success' || app.serverId !== 'kun_canvas' || app.resourceUri !== 'ui://kun-canvas/index.html' ||
+      !['canvas_create', 'canvas_open', 'canvas_apply'].includes(app.toolName) || app.result?.isError === true) return null
+
+  // The editor switches boards on this result field, not on the tool arguments.
+  const receipt = record(app.result?.structuredContent)
+  const boardId = receipt?.boardId
+  if (typeof boardId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(boardId)) return null
+
+  const title = typeof receipt?.title === 'string' ? receipt.title.trim() : ''
+  const requestedTitle = app.toolName === 'canvas_create' ? mcpAppArgumentsFromBlock(block).title : undefined
+  return { boardId, title: (title || (typeof requestedTitle === 'string' ? requestedTitle.trim() : '')).slice(0, 120) || undefined }
 }
 
 export function isAppSurfaceBlock(block: ToolBlock): boolean {

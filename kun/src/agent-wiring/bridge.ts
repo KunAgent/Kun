@@ -18,7 +18,7 @@ export class AgentWiringBridge {
    * CLI prints it. It is never part of a result sent to the renderer.
    */
   constructor(private readonly runtimeRequest: RuntimeRequest, private readonly service = new AgentWiringService(),
-    private readonly options: { deliverKey?: (key: string, agentName: string) => void } = {}) {}
+    private readonly options: { deliverKey?: (key: string, agentName: string) => unknown } = {}) {}
 
   private async json(path: string, method = 'GET', body?: unknown): Promise<Record<string, unknown>> {
     const response = await this.runtimeRequest(path, method, body === undefined ? undefined : JSON.stringify(body))
@@ -101,7 +101,7 @@ export class AgentWiringBridge {
     this.service.connect(agentId, { origin, key: adapter?.keyDelivery === 'clipboard' ? '' : key, model,
       ...(smallModel ? { smallModel } : {}), ...(effort ? { effort } : {}), models: catalog }, clientId)
     if (adapter?.keyDelivery !== 'clipboard') return false
-    this.options.deliverKey!(key, adapter.name)
+    await this.options.deliverKey!(key, adapter.name)
     return true
   }
 
@@ -114,7 +114,7 @@ export class AgentWiringBridge {
     if (!this.options.deliverKey) throw new AgentWiringError(`${adapter.name} needs its key pasted by hand, which this client cannot hand over`, 'invalid_target')
     const rotated = await this.json(`/v1/model-gateway/clients/${encodeURIComponent(record.clientId)}/rotate`, 'POST')
     if (typeof rotated.key !== 'string') throw new AgentWiringError('The runtime returned no client key', 'invalid_target')
-    this.options.deliverKey(`kun-${agentId}.${rotated.key}`, adapter.name)
+    await this.options.deliverKey(`kun-${agentId}.${rotated.key}`, adapter.name)
   }
 
   async handle(action: AgentWiringAction): Promise<AgentWiringResult> {

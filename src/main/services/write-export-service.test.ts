@@ -6,13 +6,25 @@ import { pathToFileURL } from 'node:url'
 
 vi.mock('electron', () => ({
   BrowserWindow: class BrowserWindow {},
+  ClipboardItem: class MockClipboardItem {
+    readonly items: Record<string, unknown>
+    readonly types: string[]
+
+    constructor(items: Record<string, unknown>) {
+      this.items = items
+      this.types = Object.keys(items)
+    }
+
+    async getType(type: string) {
+      return this.items[type]
+    }
+  },
   clipboard: {
-    write: vi.fn(),
-    writeImage: vi.fn()
+    write: vi.fn()
   },
   nativeImage: {
-    createFromPath: vi.fn(() => ({ isEmpty: () => false })),
-    createFromBuffer: vi.fn(() => ({ isEmpty: () => false }))
+    createFromPath: vi.fn(() => ({ isEmpty: () => false, toPNG: () => Buffer.from([0x89, 0x50, 0x4e, 0x47]) })),
+    createFromBuffer: vi.fn(() => ({ isEmpty: () => false, toPNG: () => Buffer.from([0x89, 0x50, 0x4e, 0x47]) }))
   },
   dialog: {
     showSaveDialog: vi.fn()
@@ -35,11 +47,17 @@ describe('write-export-service helpers', () => {
   beforeEach(async () => {
     workspaceRoot = await mkdtemp(join(tmpdir(), 'ds-gui-write-export-'))
     vi.mocked(clipboard.write).mockReset()
-    vi.mocked(clipboard.writeImage).mockReset()
+    vi.mocked(clipboard.write).mockResolvedValue(undefined)
     vi.mocked(nativeImage.createFromPath).mockReset()
     vi.mocked(nativeImage.createFromBuffer).mockReset()
-    vi.mocked(nativeImage.createFromPath).mockReturnValue({ isEmpty: () => false } as never)
-    vi.mocked(nativeImage.createFromBuffer).mockReturnValue({ isEmpty: () => false } as never)
+    vi.mocked(nativeImage.createFromPath).mockReturnValue({
+      isEmpty: () => false,
+      toPNG: () => Buffer.from([0x89, 0x50, 0x4e, 0x47])
+    } as never)
+    vi.mocked(nativeImage.createFromBuffer).mockReturnValue({
+      isEmpty: () => false,
+      toPNG: () => Buffer.from([0x89, 0x50, 0x4e, 0x47])
+    } as never)
     vi.mocked(dialog.showSaveDialog).mockReset()
   })
 
@@ -132,17 +150,14 @@ describe('write-export-service helpers', () => {
     })
 
     expect(result.ok).toBe(true)
-    expect(clipboard.write).toHaveBeenCalledWith(
-      expect.objectContaining({
-        html: expect.stringContaining('<article class="markdown-body">'),
-        text: '# Heading\n\n![Cover](./cover.png)'
-      })
-    )
-    expect(clipboard.write).toHaveBeenCalledWith(
-      expect.objectContaining({
-        html: expect.stringContaining('src="data:image/png;base64,')
-      })
-    )
+    expect(clipboard.write).toHaveBeenCalledOnce()
+    const [writtenItems] = vi.mocked(clipboard.write).mock.calls[0] ?? []
+    expect(writtenItems?.[0]?.types).toEqual(['text/html', 'text/plain'])
+    const writtenHtml = String(await writtenItems?.[0]?.getType('text/html'))
+    const writtenText = String(await writtenItems?.[0]?.getType('text/plain'))
+    expect(writtenHtml).toContain('<article class="markdown-body">')
+    expect(writtenHtml).toContain('src="data:image/png;base64,')
+    expect(writtenText).toBe('# Heading\n\n![Cover](./cover.png)')
   })
 
   it('exports markdown documents as docx files', async () => {
@@ -212,13 +227,15 @@ describe('write-export-service helpers', () => {
       simplified: true,
       overLimit: false
     })
-    expect(clipboard.write).toHaveBeenCalledWith(
-      expect.objectContaining({
-        html: expect.stringContaining('<!--StartFragment-->'),
-        text: expect.stringContaining('A  B')
-      })
-    )
-    const written = vi.mocked(clipboard.write).mock.calls[0]?.[0] as { html: string; text: string }
+    expect(clipboard.write).toHaveBeenCalledOnce()
+    const [writtenItems] = vi.mocked(clipboard.write).mock.calls[0] ?? []
+    expect(writtenItems?.[0]?.types).toEqual(['text/html', 'text/plain'])
+    const written = {
+      html: String(await writtenItems?.[0]?.getType('text/html')),
+      text: String(await writtenItems?.[0]?.getType('text/plain'))
+    }
+    expect(written.html).toContain('<!--StartFragment-->')
+    expect(written.text).toContain('A  B')
     expect(written.html).not.toContain('<article')
     expect(written.html).not.toContain('<table>')
     expect(written.html).not.toContain('<pre>')
@@ -232,10 +249,9 @@ describe('write-export-service helpers', () => {
     expect(written.html).toContain('📷 Loop')
     expect(written.text).not.toContain('**')
     expect(result).toMatchObject({ title: 'Heading', imageCount: 1 })
-    expect(clipboard.writeImage).not.toHaveBeenCalled()
   })
 
-  it('copies x-articles-image with writeImage and no html mix-in', async () => {
+  it('copies x-articles-image as an image-only ClipboardItem with no html mix-in', async () => {
     const sourcePath = join(workspaceRoot, 'photos.md')
     const imagePath = join(workspaceRoot, 'cover.png')
     await writeFile(sourcePath, '# Heading\n\n![Cover](./cover.png)', 'utf8')
@@ -256,8 +272,9 @@ describe('write-export-service helpers', () => {
       imageCount: 1
     })
     expect(nativeImage.createFromPath).toHaveBeenCalledWith(expect.stringMatching(/cover\.png$/))
-    expect(clipboard.writeImage).toHaveBeenCalledOnce()
-    expect(clipboard.write).not.toHaveBeenCalled()
+    expect(clipboard.write).toHaveBeenCalledOnce()
+    const [writtenItems] = vi.mocked(clipboard.write).mock.calls[0] ?? []
+    expect(writtenItems?.[0]?.types).toEqual(['image/png'])
   })
 
   it('fails x-articles-image when there is no local image', async () => {
@@ -276,6 +293,6 @@ describe('write-export-service helpers', () => {
       ok: false,
       message: X_ARTICLE_IMAGE_MISSING
     })
-    expect(clipboard.writeImage).not.toHaveBeenCalled()
+    expect(clipboard.write).not.toHaveBeenCalled()
   })
 })

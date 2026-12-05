@@ -1,3 +1,5 @@
+import '../../styles/paired-tabs.css'
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, Cloud, Plug, Server } from 'lucide-react'
@@ -158,20 +160,20 @@ export function KernelPickerPopover({
         >
           <div className="px-2 pb-1.5 pt-1">
             <div
-              role="tablist"
+              role="tablist" onKeyDown={selectTabByKey}
               data-colab-kernel-tabs
               aria-label={t('colabNb.selectKernel')}
-              className="grid grid-cols-2 gap-1 rounded-[10px] bg-ds-main p-1"
+              className="ds-paired-tabs rounded-[10px] bg-ds-main p-1"
             >
               <button
                 type="button"
                 role="tab"
                 data-runtime-source="jupyter"
-                aria-selected={sourceTab === 'jupyter'}
+                aria-selected={sourceTab === 'jupyter'} tabIndex={sourceTab === 'jupyter' ? 0 : -1}
                 onClick={() => setSourceTab('jupyter')}
                 className={`inline-flex items-center justify-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-[12px] font-medium transition ${
                   sourceTab === 'jupyter'
-                    ? 'bg-ds-card font-semibold text-ds-ink shadow-sm'
+                    ? 'font-semibold text-ds-ink'
                     : 'text-ds-muted hover:text-ds-ink'
                 }`}
               >
@@ -189,11 +191,11 @@ export function KernelPickerPopover({
                 type="button"
                 role="tab"
                 data-runtime-source="colab"
-                aria-selected={sourceTab === 'colab'}
+                aria-selected={sourceTab === 'colab'} tabIndex={sourceTab === 'colab' ? 0 : -1}
                 onClick={() => setSourceTab('colab')}
                 className={`inline-flex items-center justify-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-[12px] font-medium transition ${
                   sourceTab === 'colab'
-                    ? 'bg-ds-card font-semibold text-ds-ink shadow-sm'
+                    ? 'font-semibold text-ds-ink'
                     : 'text-ds-muted hover:text-ds-ink'
                 }`}
               >

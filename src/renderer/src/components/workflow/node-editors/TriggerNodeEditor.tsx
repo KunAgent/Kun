@@ -1,3 +1,4 @@
+import { copyTextWithFeedback } from '../../../lib/copy-text-with-feedback'
 import type { ReactElement, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
@@ -48,7 +49,7 @@ export function TriggerNodeEditor({
     {node.type === 'manual-trigger' && workflowName ? <div className="flex flex-col gap-1.5 border-t border-ds-border pt-3">
       <span className="text-[12px] font-medium text-ds-muted">{t('workflowLocalApi')}</span>
       <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-ds-subtle px-3 py-2 font-mono text-[11px] leading-5 text-ds-muted">{buildWorkflowRunCurl(settings, workflowName)}</pre>
-      <button type="button" onClick={() => void navigator.clipboard?.writeText(buildWorkflowRunCurl(settings, workflowName))}
+      <button type="button" onClick={() => void copyTextWithFeedback(buildWorkflowRunCurl(settings, workflowName), t)}
         className="self-start rounded-md border border-ds-border px-2 py-1 text-[11.5px] font-medium text-ds-ink transition hover:bg-ds-hover">{t('workflowLocalApiCopy')}</button>
       <span className="text-[11px] leading-4 text-ds-faint">{t('workflowLocalApiHint')}</span>
     </div> : null}

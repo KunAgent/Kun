@@ -24,7 +24,24 @@ const { findWorkbenchWindow } = require('./smoke-packaged-video-editor-desktop.c
 const { startAppSurfacesModelFixture } = require('./smoke-development-app-surfaces-model.cjs')
 
 const MODEL = 'deepseek-chat'
+const LEGACY_BOARD_ID = 'cb_000000000001'
 const diagnostics = {}
+
+async function seedLegacyCanvas(profile) {
+  const directory = join(profile, 'canvas-boards')
+  await mkdir(directory, { recursive: true })
+  const timestamp = new Date().toISOString()
+  const elements = [
+    { id: 'legacy-frame', type: 'frame', x: 0, y: 0, label: { text: 'Legacy lane' } },
+    { id: 'legacy-box', type: 'rectangle', x: 20, y: 36, width: 100, height: 60 },
+    { id: 'legacy-box', type: 'rectangle', x: 180, y: 36, width: 100, height: 60, label: { text: 42 } },
+    { id: 'legacy-line', type: 'line', x: 80, y: 130, width: 140, points: null }
+  ].map((element) => ({ ...element, kunSkeleton: true }))
+  await writeFile(join(directory, `${LEGACY_BOARD_ID}.json`), JSON.stringify({
+    version: 1, boardId: LEGACY_BOARD_ID, title: 'Legacy canvas', revision: 1,
+    createdAt: timestamp, updatedAt: timestamp, elements, pending: true, recentOperations: [], appState: {}, files: {}
+  }))
+}
 
 async function layout(application, instanceId, webview, guestScript) {
   const host = await webview.evaluate((element) => {
@@ -90,24 +107,27 @@ async function waitForTurns(page, count, timeoutMs, description) {
   return thread
 }
 
-/** Approve pending tool calls through the real composer card and protected window. */
+/** Approve pending tool calls through the composer and its protected confirmation, when shown. */
 async function approvePending(application, page) {
-  const allow = page.locator('[data-approval-choice="1"]').first()
-  if (!(await allow.isVisible().catch(() => false))) return false
-  const opened = application.waitForEvent('window', { timeout: 15_000 })
-  await allow.click()
-  const dialog = await opened
-  await dialog.locator('[data-protected-confirmation]').waitFor()
-  await Promise.all([dialog.waitForEvent('close'), dialog.locator('#confirm').click()])
-  return true
+  for (const dialog of application.windows()) {
+    if (dialog === page || dialog.isClosed()) continue
+    const confirm = dialog.locator('[data-protected-confirmation] #confirm')
+    if (await confirm.isVisible() && await confirm.isEnabled()) {
+      await confirm.click({ timeout: 2_000 })
+      return
+    }
+  }
+  const allow = page.locator('[data-approval-choice="1"][data-approval-decision="allow"]').first()
+  if (await allow.isVisible() && await allow.isEnabled()) await allow.click({ timeout: 2_000 })
 }
 
 async function waitForTurnsApproving(application, page, count, timeoutMs, description) {
   let thread
   await poll(async () => {
-    await approvePending(application, page)
     thread = await latestThread(page)
-    return Boolean(thread && thread.turns.filter((turn) => turn.status === 'completed').length >= count)
+    if (thread && thread.turns.filter((turn) => turn.status === 'completed').length >= count) return true
+    await approvePending(application, page)
+    return false
   }, timeoutMs, description)
   return thread
 }
@@ -223,6 +243,9 @@ async function runFlow({ application, page, capture, timeoutMs }) {
     return board && board.pending === false && board.revision >= 2
   }, timeoutMs, 'canvas page normalized and committed the model skeleton')
   assert(board.elements.some((element) => element.type === 'text' && element.text === 'Cache'), 'labels became text elements')
+  const pipeline = board.elements.find((element) => element.id === 'pipeline')
+  assert.equal(pipeline?.name, 'Pipeline', 'a frame without children loads with its legacy title')
+  assert.deepEqual([pipeline.x, pipeline.y, pipeline.width, pipeline.height], [0, 0, 680, 105])
   await poll(async () => (await guestEvaluate(application, canvasInstance,
     "Boolean(document.querySelector('.excalidraw canvas'))")) === true, timeoutMs, 'Excalidraw canvas mounted')
   diagnostics.canvas = await layout(application, canvasInstance, canvasWebview, `(() => {
@@ -255,6 +278,18 @@ async function runFlow({ application, page, capture, timeoutMs }) {
       board.elements.some((element) => element.text === 'Cache x2') &&
       board.elements.some((element) => element.text === 'Cache replica')
   }, timeoutMs, 'edited canvas normalized by the live page')
+  const elements = Object.fromEntries(board.elements.map((element) => [element.id, element]))
+  assert.equal(elements.cache.frameId, 'replicas', 'the frame contains the saved node')
+  assert.equal(elements['cache-2'].frameId, 'replicas', 'the frame contains the new node')
+  const apiLabel = board.elements.find((element) => element.containerId === 'api')
+  assert.equal(apiLabel?.text, 'API', 'a label can be added to a saved unlabelled shape')
+  assert(elements.api.boundElements.some((binding) => binding.id === apiLabel.id), 'the saved shape has a reciprocal text binding')
+  assert(elements.api.boundElements.some((binding) => binding.id === 'api-cache'), 'adding a label preserves existing arrow bindings')
+  assert.equal(elements['cache-replica'].startBinding?.elementId, 'cache', 'the new arrow binds to the saved node')
+  assert.equal(elements['cache-replica'].endBinding?.elementId, 'cache-2', 'the new arrow binds to the new node')
+  assert(elements.cache.boundElements.some((binding) => binding.id === 'cache-replica'), 'the saved node keeps a reciprocal arrow binding')
+  assert.equal(elements['invalid-link'].startBinding, null, 'an unsupported arrow endpoint does not prevent the scene from loading')
+  assert.equal(elements['invalid-link'].endBinding, null, 'a legacy binding to an unsupported endpoint is cleared')
   assert.equal(await canvasWebview.getAttribute('data-app-sandbox-instance'), canvasInstance, 'panel kept the same live page')
   await capture('canvas-2-edited')
   checks.push('canvas_read + canvas_apply edit the board by id and the live page reloads without remounting')
@@ -265,6 +300,40 @@ async function runFlow({ application, page, capture, timeoutMs }) {
   await page.getByText(/kun_canvas · canvas (context|上下文)/u).first().waitFor({ timeout: timeoutMs })
   await capture('canvas-3-context-chip')
   checks.push('updateModelContext from the canvas page becomes a composer context chip')
+
+  // 7. A board persisted before frame and element validation still opens and saves.
+  await sendPrompt(page, `[canvas-open-smoke-1] Open ${LEGACY_BOARD_ID}`)
+  await waitForTurnsApproving(application, page, 6, timeoutMs, 'legacy canvas open turn')
+  await poll(async () => {
+    const response = await runtimeRequest(page, '/v1/mcp-apps/tool', 'POST', {
+      serverId: 'kun_canvas', name: 'canvas_get', arguments: { boardId: LEGACY_BOARD_ID }, threadId: thread.id
+    })
+    board = response.result.structuredContent?.board
+    return board?.pending === false && board.revision === 2
+  }, timeoutMs, 'legacy canvas loaded and saved')
+  assert.equal(board.elements.length, 4, 'legacy malformed fields do not discard shapes')
+  assert.equal(new Set(board.elements.map((element) => element.id)).size, 4, 'legacy duplicate ids were repaired')
+  const legacyFrame = board.elements.find((element) => element.id === 'legacy-frame')
+  assert.equal(legacyFrame?.name, 'Legacy lane')
+  assert.deepEqual([legacyFrame.x, legacyFrame.y, legacyFrame.width, legacyFrame.height], [0, 0, 320, 180])
+  assert.deepEqual(board.elements.find((element) => element.id === 'legacy-line')?.points, [[0, 0], [140, 0]])
+  await poll(async () => (await guestEvaluate(application, canvasInstance, `(() => {
+    const toolbar = document.querySelector('.kun-canvas-toolbar')
+    return toolbar?.querySelector('[role="status"]')?.textContent === 'Saved' && !toolbar.querySelector('button')?.disabled
+  })()`)) === true, timeoutMs, 'legacy canvas editor is ready')
+  await capture('canvas-4-legacy')
+  checks.push('canvas_open repairs and displays a legacy board that lacks frame children and has malformed fields')
+
+  const openCard = page.getByRole('button', { name: /kun_canvas · canvas_open/u })
+  await page.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
+  await panel.waitFor({ state: 'hidden' })
+  await openCard.click()
+  await panel.waitFor()
+  await page.getByRole('button', { name: 'Files', exact: true }).click()
+  await panel.waitFor({ state: 'hidden' })
+  await openCard.click()
+  await panel.waitFor()
+  checks.push('The same canvas card reopens the App panel after collapsing the sidebar or selecting the Files tab')
   return checks
 }
 
@@ -316,6 +385,7 @@ async function main() {
     await Promise.all([home, profile, userData, appData, localAppData, temporaryDirectory, evidenceRoot]
       .map((directory) => mkdir(directory, { recursive: true })))
     realProfile = await realpath(profile)
+    await seedLegacyCanvas(realProfile)
     const runtimePort = await availablePort()
     const environment = createIsolatedEnvironment(process.env, { home, appData, localAppData, temporaryDirectory })
     delete environment.ELECTRON_RENDERER_URL

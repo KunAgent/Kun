@@ -1,5 +1,9 @@
 {
   "marketSkillInstalled": "Installed {{name}} from {{source}}: {{path}}",
   "marketSkillInstallFailed": "Couldn't install {{name}}: {{message}}",
-  "marketMcpPlanFailed": "Couldn't prepare {{name}}: {{message}}"
+  "marketMcpPlanFailed": "Couldn't prepare {{name}}: {{message}}",
+  "marketHubLoginRequired": "Use your Kun account to browse and install community Skills and MCP servers.",
+  "marketHubSignIn": "Sign in to Kun",
+  "marketHubReleaseChanged": "This Kun Hub version changed. Refresh the market and try again.",
+  "marketHubCredentialsRequired": "Fill in the required credentials to add this MCP server."
 }

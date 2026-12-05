@@ -1,8 +1,9 @@
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Cpu, Eraser, FolderOpen, SquarePen, Trash2, UserX } from 'lucide-react'
+import { Cpu, Eraser, FolderOpen, Radar, SquarePen, Trash2, UserX } from 'lucide-react'
 import type { AgentDirectActivity, AgentIdentity, Room } from '@shared/rooms-api'
 import { RoomAvatar } from './RoomAvatar'
+import { AgentLongTermMemory } from './AgentLongTermMemory'
 import { CodingAgentEngineCard } from './RoomCodingAgentParts'
 import type { AgentModels } from './AgentModelSettings'
 import type { ConversationRemoval } from './agent-chat-removal'
@@ -15,14 +16,16 @@ import {
  * The private chat's info board: who the Agent is, which models answer, where
  * it works, and the recoverable removals at the bottom.
  */
-export function AgentInfoBoard({ room, agent, models, activity, onEditProfile, onModels, onNewContext, onWorkspace, onRemove }: {
+export function AgentInfoBoard({ room, agent, models, activity, active = true, onEditProfile, onModels, onNewContext, onLookAround, onWorkspace, onRemove }: {
   room: Room
   agent: AgentIdentity | null
   models: AgentModels | null
   activity: AgentDirectActivity | null
+  active?: boolean
   onEditProfile: () => void
   onModels: () => void
   onNewContext: () => void
+  onLookAround?: () => void
   onWorkspace: () => void
   onRemove: (removal: ConversationRemoval) => void
 }): ReactElement {
@@ -45,6 +48,7 @@ export function AgentInfoBoard({ room, agent, models, activity, onEditProfile, o
       <InfoQuickActions actions={[
         { id: 'profile', icon: SquarePen, label: t('conversationInfoEditProfile'), onClick: onEditProfile },
         { id: 'models', icon: Cpu, label: t('conversationInfoChangeModel'), onClick: onModels, disabled: archived },
+        ...(!agent?.executor && onLookAround ? [{ id: 'look_around', icon: Radar, label: t('roomsDirectLookAround'), onClick: onLookAround, disabled: archived }] : []),
         { id: 'context', icon: Eraser, label: t('conversationInfoNewContext'), onClick: onNewContext, disabled: archived }
       ]} />
     </section>
@@ -74,6 +78,8 @@ export function AgentInfoBoard({ room, agent, models, activity, onEditProfile, o
       <h4 className="conversation-info-subheading">{t('conversationInfoInstructions')}</h4>
       <InfoPersona text={agent?.instructions} empty={t('conversationInfoNoInstructions')} />
     </InfoSection>
+    {active && room.conversationKind === 'user_agent' && member.participantAgentId && !member.removedAt ?
+      <AgentLongTermMemory key={`${room.id}:${member.participantAgentId}`} roomId={room.id} agentId={member.participantAgentId} /> : null}
     <InfoSection title={t('conversationInfoManage')} danger>
       <InfoDangerRow id="conversation" icon={Trash2} label={t('conversationDeleteChat')}
         hint={t('conversationInfoDeleteChatHint')} onClick={() => onRemove('conversation')} />

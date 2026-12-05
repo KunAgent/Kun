@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { NormalizedThread } from '../../agent/types'
 import { getProvider } from '../../agent/registry'
 import { useChatStore } from '../../store/chat-store'
+import { useTopicBriefStore } from '../../topic-brief/topic-brief-store'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import { formatRuntimeError } from '../../lib/format-runtime-error'
 
@@ -37,12 +38,16 @@ export function useCodeCollaboration({
 
   const toggleCollaboration = async (): Promise<void> => {
     if (busy || collaborationBusy) return
+    const nextEnabled = !collaborationEnabled
     if (!activeThreadId) {
       const state = useChatStore.getState()
       useChatStore.setState({
-        composerCollaborationEnabled: !collaborationEnabled,
+        composerCollaborationEnabled: nextEnabled,
         composerProjectCollaborationExplicitWorkspaceRoot: normalizeWorkspaceRoot(state.workspaceRoot)
       })
+      if (!nextEnabled && useTopicBriefStore.getState().draftAutopilot) {
+        useTopicBriefStore.getState().setDraftAutopilot(false)
+      }
       return
     }
     const request = ++operation.current
@@ -54,13 +59,16 @@ export function useCodeCollaboration({
       if (!provider.updateThreadCollaboration) {
         throw new Error(t('codeCollaborationUnavailable'))
       }
-      const updated = await provider.updateThreadCollaboration(threadId, !collaborationEnabled)
+      const updated = await provider.updateThreadCollaboration(threadId, nextEnabled)
       useChatStore.setState((current) => ({
         threads: current.threads.map((item) => item.id === threadId
           ? { ...item, collaboration: updated.collaboration } : item),
         adeThreads: current.adeThreads.map((item) => item.id === threadId
           ? { ...item, collaboration: updated.collaboration } : item)
       }))
+      if (!nextEnabled && useTopicBriefStore.getState().briefByThreadId[threadId]?.autopilot === true) {
+        await useTopicBriefStore.getState().patchBrief(threadId, { autopilot: false })
+      }
     } catch (error) {
       if (operation.current === request) {
         setCollaborationError(formatRuntimeError(error))

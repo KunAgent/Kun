@@ -1,0 +1,31 @@
+/* The marker shares the first grid cell, so text zoom and resizing are free.
+   Only changing the selected tab moves it across the two equal columns. */
+.ds-paired-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.ds-paired-tabs::before {
+  content: '';
+  grid-area: 1 / 1;
+  border-radius: 8px;
+  background: var(--ds-surface-card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+  pointer-events: none;
+}
+
+.ds-paired-tabs > [role='tab'] {
+  position: relative;
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.ds-paired-tabs > [role='tab']:last-child { grid-column: 2; }
+.ds-paired-tabs:has(> [role='tab']:last-child[aria-selected='true'])::before {
+  transform: translateX(calc(100% + 2px));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-paired-tabs::before { transition: transform 155ms cubic-bezier(.2, .8, .2, 1); }
+}

@@ -78,6 +78,8 @@ export class JsonSettingsStore {
   /** Etag of the shared document bytes behind `cache`; enables conditional reads. */
   private documentEtag: string | undefined
   private operationTail: Promise<void> = Promise.resolve()
+  /** In-flight read shared by concurrent callers so one burst reads the document once. */
+  private pendingLoad: Promise<AppSettingsV1> | undefined
 
   constructor(
     userDataPath: string,
@@ -87,7 +89,17 @@ export class JsonSettingsStore {
   }
 
   load(): Promise<AppSettingsV1> {
-    return this.enqueueOperation(() => this.loadOnce())
+    // Startup timers and IPC handlers often ask at the same instant. Concurrent
+    // reads share one document round trip instead of queueing behind each other;
+    // later calls still revalidate so an external edit stays visible immediately.
+    if (this.pendingLoad) return this.pendingLoad
+    const operation = this.enqueueOperation(() => this.loadOnce())
+    this.pendingLoad = operation
+    const clearPending = (): void => {
+      if (this.pendingLoad === operation) this.pendingLoad = undefined
+    }
+    void operation.then(clearPending, clearPending)
+    return operation
   }
 
   private async readSharedDocument(): Promise<

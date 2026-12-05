@@ -1,3 +1,5 @@
+import { useDialogFocus } from './use-dialog-focus'
+import { useTranslation } from 'react-i18next'
 import { MemoryEvidence } from './memory/MemoryEvidence'
 import { MemoryRelationsPanel } from './memory/MemoryRelationsPanel'
 import { MemoryRecordLifecycle } from './memory/MemoryRecordLifecycle'
@@ -6,7 +8,7 @@ import {
   MEMORY_IMPORT_PROFILE_PROMPT
 } from '@shared/memory-import-export'
 import { Check, Clipboard, Pencil, X } from 'lucide-react'
-import { useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import type { CoreMemoryRecordJson } from '../agent/kun-contract'
 import type { MemoryDialogState, MemoryDraft } from './settings-section-memory'
 
@@ -62,15 +64,21 @@ export function MemoryImportDialog({
   onClose: () => void
   onImport: () => void
 }): ReactElement {
-  const [copied, setCopied] = useState(false)
+  const focus = useDialogFocus(onClose)
+  const { t: common } = useTranslation('common')
+  const [copyResult, setCopyResult] = useState<'copied' | 'failed' | null>(null)
+  useEffect(() => {
+    if (copyResult !== 'copied') return
+    const timer = window.setTimeout(() => setCopyResult(null), 1500)
+    return () => window.clearTimeout(timer)
+  }, [copyResult])
 
   const copyPrompt = async (): Promise<void> => {
     try {
-      await navigator.clipboard?.writeText(MEMORY_IMPORT_PROFILE_PROMPT)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
+      await navigator.clipboard.writeText(MEMORY_IMPORT_PROFILE_PROMPT)
+      setCopyResult('copied')
     } catch {
-      setCopied(false)
+      setCopyResult('failed')
     }
   }
 
@@ -78,9 +86,11 @@ export function MemoryImportDialog({
     <div
       className="ds-no-drag fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm dark:bg-black/55"
       role="dialog"
+      {...focus}
+      aria-label={t('memoryImportTitle')}
       aria-modal="true"
     >
-      <div className="flex max-h-[90vh] w-full max-w-5xl flex-col rounded-2xl border border-ds-border bg-ds-main shadow-2xl">
+      <div className="flex max-h-[min(100%,90vh)] w-full max-w-5xl flex-col rounded-2xl border border-ds-border bg-ds-main shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-ds-border-muted px-5 py-4">
           <div className="min-w-0 text-[18px] font-semibold text-ds-ink">{t('memoryImportTitle')}</div>
           <button
@@ -109,10 +119,12 @@ export function MemoryImportDialog({
                   onClick={() => void copyPrompt()}
                 >
                   <Clipboard className="h-3.5 w-3.5" strokeWidth={1.8} />
-                  {copied ? t('memoryImportCopied') : t('memoryImportCopy')}
+                  <span aria-live="polite">{copyResult === 'copied' ? t('memoryImportCopied') : t('memoryImportCopy')}</span>
                 </button>
               </div>
+              {copyResult === 'failed' ? <p role="alert" className="mb-2 text-[13px] text-ds-danger">{common('copyFailed')}</p> : null}
               <textarea
+                aria-label={t('memoryImportStepPrompt')}
                 readOnly
                 value={MEMORY_IMPORT_PROFILE_PROMPT}
                 className="h-48 w-full resize-none rounded-lg border border-ds-border-muted bg-ds-main px-3 py-3 text-[13px] leading-6 text-ds-muted outline-none"
@@ -232,6 +244,7 @@ export function MemoryRecordDialog({
   feedbackEnabled?: boolean
   onLifecycleChanged?: () => void
 }): ReactElement {
+  const focus = useDialogFocus(onClose)
   const editing = dialog.mode === 'create' || dialog.mode === 'edit' || dialog.mode === 'correct'
   const memory = dialog.mode === 'create' ? null : dialog.memory
   const project = memory ? projectForMemory(memory) : null
@@ -247,9 +260,11 @@ export function MemoryRecordDialog({
     <div
       className="ds-no-drag fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm dark:bg-black/55"
       role="dialog"
+      {...focus}
+      aria-label={title}
       aria-modal="true"
     >
-      <div className="flex max-h-[86vh] w-full max-w-3xl flex-col rounded-2xl border border-ds-border bg-ds-main shadow-2xl">
+      <div className="flex max-h-[min(100%,86vh)] w-full max-w-3xl flex-col rounded-2xl border border-ds-border bg-ds-main shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-ds-border-muted px-4 py-3">
           <div className="min-w-0">
             <div className="text-[15px] font-semibold text-ds-ink">{title}</div>

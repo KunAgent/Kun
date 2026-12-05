@@ -7,6 +7,9 @@ import { CodexReferenceDialog } from '../../history-reference/CodexReferenceDial
 import { useChatStore } from '../../store/chat-store'
 import { useHarnessStore } from '../../store/harness-store'
 import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'
+import { harnessAccountSettingsAction } from '../../lib/harness-account-settings'
+import { harnessProfileReady } from '@shared/harness-enablement'
+import type { ModelEngineAccount } from './composer-model-engines'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { ComposerInlineError } from './ComposerInlineError'
 import { ComposerPromptEnhanceButton, ComposerPromptEnhanceStatus } from './ComposerPromptEnhance'
@@ -17,14 +20,16 @@ import { KnowledgeBasePicker } from './KnowledgeBasePicker'
 import { composerAgentPickerSurface } from '../../lib/subagent-profile-surface'
 import { AdeWorkspaceProjectPicker } from './AdeWorkspaceProjectPicker'
 import { AdeWorktreeStartPicker } from './AdeWorktreeStartPicker'
-import { FloatingComposerAgentModePicker, type AgentModeSurface } from './FloatingComposerAgentModePicker'
+import { FloatingComposerAgentModePicker, type AgentModeSurface, type ComposerAgentModeControls } from './FloatingComposerAgentModePicker'
 import { ComposerAgentOnlyProviders } from './ComposerAgentOnlyProviders'
+import { ComposerHandoffBanner } from './ComposerHandoffBanner'
 import { FloatingComposerNativeAgentPicker } from './FloatingComposerNativeAgentPicker'
 import { FloatingComposerAgentSettings } from './FloatingComposerAgentSettings'
 import { composerToolbarFitRef } from './composer-toolbar-fit'
 import { composerSubscriptionSelection } from './composer-subscription-selection'
 import { FloatingComposerPrimaryAction } from './FloatingComposerPrimaryAction'
 import { FloatingComposerInterruptSlot } from './FloatingComposerInterruptSlot'
+import { FloatingComposerModeBadges } from './FloatingComposerModeBadges'
 import type { ComposerInterrupt } from './use-composer-interrupt'
 import { resolveComposerTrayPlaceholder } from './composer-tray/composer-tray-placeholder'
 import type { TrayKindId } from './composer-tray/tray-kind'
@@ -49,8 +54,8 @@ export function FloatingComposerSurfaceView({
     FloatingComposerContextCapacity, FloatingComposerExecutionPicker,
     FloatingComposerIsolationPicker, FloatingComposerModelPicker,
     FloatingComposerTaskProfile,
-    Bot, Folder, GitBranchPicker, ListTodo, Loader2, Mic, Plus, Send, Share2,
-    Square, Target, VoiceRecordingStrip, WorkspaceProjectPicker, X, activeThread, activeThreadGoal,
+    Folder, GitBranchPicker, Loader2, Mic, Plus, Send,
+    Square, VoiceRecordingStrip, WorkspaceProjectPicker, X, activeThread,
     activeThreadId, adeComposer, adeComposerEnabled, attachmentUploadEnabled, attachmentUploadError, attachments, busy,
     collaborationError, dismissCollaborationError,
     canChangeModel, canCompose, canEditComposer, canOpenComposerMenu,
@@ -58,17 +63,17 @@ export function FloatingComposerSurfaceView({
     composerModel, composerModelGroups, composerPickList, composerProviderId,
     composerReasoningEffort, contextChips, designTaskProfile, designProfileLocked, dictation, draft, effectiveWorkspaceRoot,
     executionSettings, executionSettingsApplying, sideAgentControls, fileInputRef, fileMentions, fileReferences,
-    goalInputMode, graphEnabled, graphPlanningNeedsCorrection, handleAttachmentInput,
+    goalInputMode, handleAttachmentInput,
     handleComposerDragOver, handleComposerDrop, handleComposerKeyDown, handleComposerMenuButtonClick,
-    handleComposerPaste, handleComposerShellMouseDown, handleAutoPlanBuildToolbarClick, handlePlanToolbarClick, handlePrimaryAction,
-    hideModelPicker, input, isComposerDirectoryReference, mode,
+    handleComposerPaste, handleComposerShellMouseDown, handlePrimaryAction,
+    hideModelPicker, input, isComposerDirectoryReference,
     imageGenerationEnabled, imageGenerationAvailable, imageGenerationReason, modelPickerMode, onComposerFastModeChange, onComposerModelChange,
     onComposerReasoningEffortChange, onConfigureImageGeneration, onConfigureProviders, onDesignTaskProfileChange, onExecutionSettingsChange, onInterrupt,
     onRemoveAttachment, onRemoveContextChip, onRemoveFileReference, onToggleWorktreeMode,
-    onWorktreeBranchChange, openSettings, orchestration, placeholder, primaryActionDisabled,
+    onWorktreeBranchChange, openSettings, placeholder, primaryActionDisabled,
     primaryActionKind, primaryActionLabel, primaryActionLoading, promptEnhance, queuedMessages,
-    route, runningGraphTurn, runtimeReady, setGoalInputMode, showComposerMenuButton,
-    showCodeExecutionControls, showExecutionSettingsPicker, showProviderInModelLabel, showToolbarStartControls,
+    route, runtimeReady, showComposerMenuButton,
+    showExecutionSettingsPicker, showProviderInModelLabel, showToolbarStartControls,
     showVoiceDictation, showWorkspaceControls, side, stretchModelPicker, t, useWorktreePool,
     taskSurface, taskSurfaceLocked, emptyTaskLayout, onTaskSurfaceChange, onNewRequirement,
     agentSwitcher, worktreeBranch, composerSendKey
@@ -99,8 +104,17 @@ export function FloatingComposerSurfaceView({
     else if (harnessId === 'kun' && !composerHarnessId) useChatStore.getState().setComposerHarness('kun', '')
     if (surface !== 'write' && (harnessId !== adeComposer.harnessId || surface !== taskSurface)) onTaskSurfaceChange?.(surface)
   }
-  const manageAgent = (harnessId?: string, configureProvider?: boolean): void => {
-    if (configureProvider) return openSettings('providers')
+  const applyEngineModel = (harnessId: string, model: string, account?: ModelEngineAccount): void => {
+    const state = useChatStore.getState()
+    // The switch is refused for an Agent that cannot host the scope; only pin the model once it took effect.
+    if (state.composerHarnessId !== harnessId) return
+    const credentialMode = account?.credentialMode ?? 'native-login'
+    const row = useHarnessStore.getState().rows.find((entry) => entry.definition.id === harnessId)
+    if (!row || !harnessProfileReady(row, { harnessId, credentialMode, providerId: account?.providerId })) return
+    if (state.composerCredentialMode !== credentialMode || state.composerGatewayBinding) state.setComposerHarness(harnessId, credentialMode)
+    state.setComposerModel(model, account?.providerId ?? '')
+  }
+  const manageAgent = (harnessId?: string): void => {
     useHarnessStore.setState({ settingsHarnessId: harnessId ?? adeComposer?.harnessId })
     openSettings('agentsHarnesses')
   }
@@ -121,6 +135,22 @@ export function FloatingComposerSurfaceView({
   const openContinueLocalSession = adeComposer?.continuation
     ? () => setContinueDialogOpen(true)
     : undefined
+  const agentSwitcherAvailable = Boolean(agentSwitcher || (taskSurface && onTaskSurfaceChange && !taskSurfaceLocked))
+  const mainAgentControls: ComposerAgentModeControls | undefined = adeComposerEnabled && !side && adeComposer ? {
+    contextKey: activeThreadId ?? effectiveWorkspaceRoot,
+    harnessId: adeComposer.harnessId,
+    harnessLabel: adeComposer.harnessLabel,
+    credentialMode: adeComposer.credentialMode,
+    rows: adeComposer.rows,
+    loading: adeComposer.rowsLoading,
+    workspaceRoots: adeComposer.workspaceRoots,
+    supportsAdditionalRoots: adeComposer.supportsAdditionalRoots,
+    needsConfirm: adeComposer.needsSwitchConfirm,
+    onSelect: selectAgent,
+    onOpen: adeComposer.refreshRows,
+    onManage: manageAgent,
+    onContinueLocalSession: openContinueLocalSession
+  } : undefined
   const adeWorkspaceDisabledReason = activeThreadId && busy
     ? t('adeWorkspace.busyRunning')
     : activeThreadId && queuedMessages?.length
@@ -226,6 +256,14 @@ export function FloatingComposerSurfaceView({
         {interrupt ? <FloatingComposerInterruptSlot interrupt={interrupt} compact={compact} t={t} /> : null}
         <div hidden={interrupt ? true : undefined} inert={interrupt ? true : undefined}
           aria-hidden={interrupt ? true : undefined} data-composer-editor>
+        {adeComposer?.handoff && !side && !compact ? (
+          <ComposerHandoffBanner
+            fromLabel={adeComposer.handoff.fromLabel}
+            toLabel={adeComposer.harnessId === 'kun' ? 'Kun' : adeComposer.harnessLabel}
+            onUndo={adeComposer.revertHandoff}
+            t={t}
+          />
+        ) : null}
         <div
           ref={composerShellRef}
           className={`ds-composer-shell ds-chat-composer ds-frosted ds-no-drag flex flex-col gap-1 transition ${
@@ -377,120 +415,14 @@ export function FloatingComposerSurfaceView({
                     >
                       <Plus className={`h-5 w-5 transition-transform duration-[240ms] ease-[cubic-bezier(0.23,1,0.32,1)] ${composerMenuOpen ? 'rotate-45' : ''}`} strokeWidth={1.8} />
                     </button>
-                    {agentSwitcher || (taskSurface && onTaskSurfaceChange && !taskSurfaceLocked) ? (
-                      adeComposerEnabled && !side && adeComposer ? (
-                        <FloatingComposerAgentModePicker
-                          surface={agentSwitcher ? 'write' : taskSurface}
-                          disabled={!canCompose || busy}
-                          controls={{
-                            contextKey: activeThreadId ?? effectiveWorkspaceRoot,
-                            harnessId: adeComposer.harnessId,
-                            harnessLabel: adeComposer.harnessLabel,
-                            rows: adeComposer.rows,
-                            loading: adeComposer.rowsLoading,
-                            workspaceRoots: adeComposer.workspaceRoots,
-                            supportsAdditionalRoots: adeComposer.supportsAdditionalRoots,
-                            needsConfirm: adeComposer.needsSwitchConfirm,
-                            onSelect: selectAgent,
-                            onOpen: adeComposer.refreshRows,
-                            onManage: manageAgent,
-                            onContinueLocalSession: openContinueLocalSession
-                          }}
-                        />
-                      ) : null
+                    {hideModelPicker && agentSwitcherAvailable && mainAgentControls ? (
+                      <FloatingComposerAgentModePicker
+                        surface={agentSwitcher ? 'write' : taskSurface}
+                        disabled={!canCompose || busy}
+                        controls={mainAgentControls}
+                      />
                     ) : null}
-                    {showCodeExecutionControls && mode === 'plan' ? (
-                      <button
-                        type="button"
-                        data-composer-plan-mode-badge
-                        onClick={handlePlanToolbarClick}
-                        className="ds-composer-mode-badge ds-no-drag inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-ds-hover px-2.5 text-[13px] font-medium text-ds-muted transition hover:text-ds-ink"
-                        title={`${t('cancel')} ${t('slashCommandPlanTitle')}`}
-                        aria-label={`${t('cancel')} ${t('slashCommandPlanTitle')}`}
-                      >
-                        <ListTodo className="h-3.5 w-3.5" strokeWidth={1.9} />
-                        <span className="ds-composer-mode-label">{t('slashCommandPlanTitle')}</span>
-                        <X className="h-3 w-3" strokeWidth={2} />
-                      </button>
-                    ) : showCodeExecutionControls && mode === 'auto' ? (
-                      <button
-                        type="button"
-                        data-composer-auto-plan-build-mode-badge
-                        onClick={handleAutoPlanBuildToolbarClick}
-                        className="ds-composer-mode-badge ds-no-drag inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-accent-soft px-2.5 text-[13px] font-medium text-accent transition hover:brightness-95"
-                        title={`${t('cancel')} ${t('composerMenuAutoPlanBuild')}`}
-                        aria-label={`${t('cancel')} ${t('composerMenuAutoPlanBuild')}`}
-                      >
-                        <Bot className="h-3.5 w-3.5" strokeWidth={1.9} />
-                        <span className="ds-composer-mode-label">{t('composerMenuAutoPlanBuild')}</span>
-                        <X className="h-3 w-3" strokeWidth={2} />
-                      </button>
-                    ) : null}
-                    {showCodeExecutionControls && graphPlanningNeedsCorrection ? (
-                      <span
-                        data-composer-graph-needs-correction
-                        className="ds-composer-mode-badge inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 text-[13px] font-medium text-amber-700 dark:text-amber-200"
-                        title={t('graphPlanningStatus_needs_correction')}
-                        aria-label={t('graphPlanningStatus_needs_correction')}
-                      >
-                        <Share2 className="h-3.5 w-3.5" strokeWidth={1.9} />
-                        <span className="ds-composer-mode-label">
-                          {t('graphPlanningStatus_needs_correction')}
-                        </span>
-                      </span>
-                    ) : runningGraphTurn ? (
-                      <span
-                        data-composer-graph-running
-                        className="ds-composer-mode-badge inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-indigo-500/10 px-2.5 text-[13px] font-medium text-indigo-700 dark:text-indigo-200"
-                        title={t('graphModeRunning', { defaultValue: 'Running: Graph' })}
-                        aria-label={t('graphModeRunning', { defaultValue: 'Running: Graph' })}
-                      >
-                        <Share2 className="h-3.5 w-3.5" strokeWidth={1.9} />
-                        <span className="ds-composer-mode-label">
-                          {t('graphModeRunning', { defaultValue: 'Running: Graph' })}
-                        </span>
-                      </span>
-                    ) : showCodeExecutionControls && graphEnabled && !busy && mode === 'agent' && orchestration === 'graph' ? (
-                      <span
-                        data-composer-graph-active
-                        className="ds-composer-mode-badge inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-indigo-500/10 px-2.5 text-[13px] font-medium text-indigo-700 dark:text-indigo-200"
-                        title={t('graphModeGraphHint', {
-                          defaultValue: 'Graph: plan, delegate, supervise, review, and synthesize'
-                        })}
-                        aria-label={t('graphModeGraph', { defaultValue: 'Graph' })}
-                      >
-                        <Share2 className="h-3.5 w-3.5" strokeWidth={1.9} />
-                        <span className="ds-composer-mode-label">
-                          {t('graphModeGraph', { defaultValue: 'Graph' })}
-                        </span>
-                      </span>
-                    ) : null}
-                    {showCodeExecutionControls && goalInputMode ? (
-                      <button
-                        type="button"
-                        data-composer-goal-mode-badge
-                        onClick={() => {
-                          setGoalInputMode(false)
-                          draft.focusComposer()
-                        }}
-                        className="ds-composer-mode-badge ds-no-drag inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-ds-hover px-2.5 text-[13px] font-medium text-ds-muted transition hover:text-ds-ink"
-                        title={`${t('cancel')} ${t('slashCommandGoalTitle')}`}
-                        aria-label={`${t('cancel')} ${t('slashCommandGoalTitle')}`}
-                      >
-                        <Target className="h-3.5 w-3.5" strokeWidth={1.9} />
-                        <span className="ds-composer-mode-label">{t('slashCommandGoalTitle')}</span>
-                        <X className="h-3 w-3" strokeWidth={2} />
-                      </button>
-                    ) : showCodeExecutionControls && activeThreadGoal?.status === 'active' ? (
-                      <span
-                        className="ds-composer-mode-badge inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-ds-hover px-2.5 text-[13px] font-medium text-ds-muted"
-                        title={t('slashCommandGoalTitle')}
-                        aria-label={t('slashCommandGoalTitle')}
-                      >
-                        <Target className="h-3.5 w-3.5" strokeWidth={1.9} />
-                        <span className="ds-composer-mode-label">{t('slashCommandGoalTitle')}</span>
-                      </span>
-                    ) : null}
+                    <FloatingComposerModeBadges context={context} />
                   </>
                 ) : null}
                 {showExecutionSettingsPicker && executionSettings && onExecutionSettingsChange ? (
@@ -580,6 +512,7 @@ export function FloatingComposerSurfaceView({
                       composerModelGroups={modelGroups}
                       emptyModelState={modelAgent?.credentialMode === 'native-login'
                         ? nativeAgentEmptyModelState(modelAgent)
+                        : modelAgent?.harnessId === 'cursor' ? modelAgent.modelsLoading ? 'loading' : modelAgent.modelsError ? 'unavailable' : undefined
                         : kunComposer && modelCatalogStatus !== 'ready'
                           ? modelCatalogStatus === 'error' ? 'unavailable' : 'loading' : undefined}
                       emptyModelReason={modelAgent?.modelsError}
@@ -594,8 +527,16 @@ export function FloatingComposerSurfaceView({
                       onComposerReasoningEffortChange={onComposerReasoningEffortChange}
                       onComposerFastModeChange={onComposerFastModeChange}
                       onConfigureProviders={onConfigureProviders}
+                      accountSettings={harnessAccountSettingsAction(modelAgent?.harnessId, modelAgent?.credentialMode, t, openSettings)}
+                      quickEffort={!side}
+                      agentRail={!hideModelPicker && agentSwitcherAvailable && mainAgentControls ? {
+                        controls: mainAgentControls,
+                        surface: agentSwitcher ? 'write' : taskSurface ?? 'code',
+                        disabled: !canCompose || busy,
+                        applyModel: applyEngineModel
+                      } : undefined}
                       renderNotice={agentOnlyGroups.length && adeComposer ? (close: () => void) => (
-                        <ComposerAgentOnlyProviders groups={agentOnlyGroups} needsConfirm={adeComposer.needsSwitchConfirm} close={close}
+                        <ComposerAgentOnlyProviders groups={agentOnlyGroups} close={close}
                           onSwitch={(harnessId) => selectAgent(harnessId, agentSwitcher ? 'write' : 'code')} onManage={manageAgent} />
                       ) : undefined}
                     />

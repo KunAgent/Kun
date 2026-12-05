@@ -1,4 +1,5 @@
 import { markThreadWorkspacePreparing } from './task-workspace-store'
+import { mergePaginatedHistoryBlocks } from './chat-projection-history-merge'
 import { startNewTaskTiming } from './new-task-timing'
 import { seedEmptyThreadSnapshot } from './new-thread-snapshot'
 import { codeThreadWorkspaceIntent } from './code-thread-workspace-intent'
@@ -510,20 +511,19 @@ export function createThreadCreationActions(
               ...(busy
                 ? {
                     currentTurnId: runtimeState.activeTurn !== undefined
-                      ? runtimeState.activeTurn?.id ?? null
+                      ? runtimeState.activeTurn?.id ?? snapshot.currentTurnId
                       : runtimeState.latestTurnId ?? snapshot.currentTurnId,
                     currentTurnOrchestration: runtimeState.activeTurn !== undefined
-                      ? runtimeState.activeTurn?.orchestration ?? null
+                      ? runtimeState.activeTurn?.orchestration ?? snapshot.currentTurnOrchestration ?? null
                       : runtimeState.latestTurnOrchestration ?? snapshot.currentTurnOrchestration ?? 'direct'
                   }
                 : {
+                    error: snapshot.error === runtimeStreamRecoveringMessage() ? null : snapshot.error,
                     blocks: settlePendingRuntimeWorkAfterInterrupt(snapshot.blocks),
-                    threadLoadingId: snapshot.threadLoadingId === activeThreadId
-                      ? null : snapshot.threadLoadingId,
-                    currentTurnId: null,
-                    currentTurnOrchestration: null,
-                    currentTurnUserId: null,
-                    currentTurnStartedAtMs: null
+                    threadLoadingId: snapshot.threadLoadingId === activeThreadId ? null : snapshot.threadLoadingId,
+                    currentTurnId: null, currentTurnOrchestration: null, currentTurnUserId: null, currentTurnStartedAtMs: null,
+                    threads: snapshot.threads.map((t) => t.id === activeThreadId ? { ...t, status: t.archived ? t.status : 'idle' } : t),
+                    adeThreads: (snapshot.adeThreads ?? []).map((t) => t.id === activeThreadId ? { ...t, status: t.archived ? t.status : 'idle' } : t)
                   })
             }))
             const ac = new AbortController()
@@ -593,6 +593,14 @@ export function createThreadCreationActions(
       )
 
       set((snapshot) => {
+        const mergedHistory = mergePaginatedHistoryBlocks({
+          current: snapshot.activeThreadId === activeThreadId ? snapshot.blocks : [],
+          currentHasMore: snapshot.threadHasMoreHistory,
+          currentCursor: snapshot.threadHistoryCursor,
+          incoming: blocks,
+          incomingHasMore: hasMoreHistory,
+          incomingCursor: historyCursor
+        })
         const watchTurnCompletion = { ...(snapshot.watchTurnCompletion ?? {}) }
         if (!busy) {
           delete watchTurnCompletion[activeThreadId]
@@ -605,10 +613,10 @@ export function createThreadCreationActions(
             ? null : snapshot.threadLoadingId,
           activeThreadGoal: goal ?? null,
           activeThreadTodos: todos ?? null,
-          threadHistoryCursor: historyCursor ?? null,
-          threadHasMoreHistory: hasMoreHistory,
+          threadHistoryCursor: mergedHistory.threadHistoryCursor,
+          threadHasMoreHistory: mergedHistory.threadHasMoreHistory,
           threadHistoryLoading: false,
-          blocks,
+          blocks: mergedHistory.blocks,
           lastSeq: latestSeq,
           ...restoredLiveProjection(latestSeq, busy ? liveProjection : undefined),
           error: busy ? runtimeStreamRecoveringMessage() : null,
@@ -629,7 +637,23 @@ export function createThreadCreationActions(
                 ...thread,
                 status: thread.archived ? thread.status : busy ? 'running' : 'idle',
                 ...(latestTurnId ? { latestTurnId } : {}),
-                ...(latestTurnStatus ? { latestTurnStatus } : {})
+                ...(latestTurnStatus && (busy || latestTurnStatus !== 'queued')
+                  ? { latestTurnStatus }
+                  : latestTurnStatus === 'queued' && !busy
+                    ? { latestTurnStatus: undefined }
+                    : {})
+              }
+            : thread),
+          adeThreads: (snapshot.adeThreads ?? []).map((thread) => thread.id === activeThreadId
+            ? {
+                ...thread,
+                status: thread.archived ? thread.status : busy ? 'running' : 'idle',
+                ...(latestTurnId ? { latestTurnId } : {}),
+                ...(latestTurnStatus && (busy || latestTurnStatus !== 'queued')
+                  ? { latestTurnStatus }
+                  : latestTurnStatus === 'queued' && !busy
+                    ? { latestTurnStatus: undefined }
+                    : {})
               }
             : thread)
         }

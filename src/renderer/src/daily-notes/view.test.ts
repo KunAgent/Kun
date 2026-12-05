@@ -112,6 +112,61 @@ describe('DailyNotesView title-first navigation and editing', () => {
     await act(async () => { action!.click() })
   }
 
+  it('surfaces unfinished tasks beyond the history page and retries only the failed date', async () => {
+    const today = new Date()
+    const previous = (offset: number) => {
+      const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset, 12)
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+    }
+    const old = previous(9)
+    const missing = previous(2)
+    const { api } = createMemoryApi({
+      ...Object.fromEntries([1, 2, 3, 4, 5].map(offset => [previous(offset), '- [x] Completed task'])),
+      [old]: '- [ ] Older unfinished task'
+    })
+    const originalRead = api.read
+    let fails = true
+    const read = api.read = vi.fn(async day => {
+      if (day === missing && fails) throw new Error('read failed')
+      return originalRead(day)
+    })
+    await act(async () => { root.render(createElement(DailyNotesView, { api })) })
+    await flush()
+    const unfinished = () => host.querySelector('section[aria-label="此前未完成"]')!
+    expect(unfinished().textContent).toContain('Older unfinished task')
+    expect(host.querySelector('.note-compact-empty-line')).not.toBeNull()
+    const failed = () => unfinished().querySelector(`[data-stream-day="${missing}"]`)
+    expect(failed()?.querySelector('[role="alert"]')).not.toBeNull()
+    fails = false
+    vi.mocked(read).mockClear()
+    await act(async () => { failed()!.querySelector<HTMLButtonElement>('.note-stream-issue button')!.click() })
+    expect(read).toHaveBeenCalledExactlyOnceWith(missing)
+    expect(failed()).toBeNull()
+    const toggle = () => host.querySelector<HTMLInputElement>(`[data-stream-day="${old}"] input`)
+    await act(async () => { toggle()!.click() })
+    expect(toggle()?.checked).toBe(true)
+    await act(async () => { toggle()!.click() })
+    expect(unfinished().textContent).toContain('Older unfinished task')
+  })
+
+  it('does not read tasks before confirming ownership, and keeps tasks editable after a sync failure', async () => {
+    const day = '2026-11-27'
+    const { api } = createMemoryApi({ [day]: '- [ ] Local task' })
+    const read = vi.spyOn(api, 'read')
+    api.cloudStatus = vi.fn(async () => { throw new Error('network_error') })
+    await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day })) })
+    await flush()
+    expect(read).not.toHaveBeenCalled()
+    expect(host.querySelector('main [role="alert"]')).not.toBeNull()
+    expect(host.querySelector('.note-compact-empty')).toBeNull()
+    vi.mocked(api.cloudStatus).mockResolvedValue({ ...localCloudStatus('confirmed'), pause: 'network_error' })
+    await act(async () => { host.querySelector<HTMLButtonElement>('main button')!.click() })
+    await flush()
+    expect(read).toHaveBeenCalledWith(day, 'confirmed')
+    expect(host.querySelector('.note-compact-sync')?.textContent).toContain('本机待办仍可编辑')
+    expect(host.querySelector<HTMLInputElement>('.note-current-rows input')?.disabled).toBe(false)
+  })
+
   it.each([
     ['vip_todo_cloud_sync_required', 'membership-required', '当前账号没有待办云同步权限，本机待办仍可编辑。'],
     ['vip_expired', 'expired', '云端待办仍会保留，本机待办仍可编辑。'],

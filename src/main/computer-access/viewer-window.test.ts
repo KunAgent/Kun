@@ -15,6 +15,8 @@ vi.mock('electron', async () => {
     constructor() { super(); h.windows.push(this) }
     destroy() { this.destroyed = true; this.emit('closed') }
     isDestroyed() { return this.destroyed }
+    focused = true
+    isFocused() { return this.focused }
     isVisible() { return true }
     isMinimized() { return false }
     isFullScreen() { return this.full }
@@ -31,15 +33,16 @@ vi.mock('node:child_process', async importOriginal => {
 })
 vi.mock('../control-host/runtime-host', () => ({ controlRuntimeHost: () => ({viewerResource: h.resource}) }))
 vi.mock('../control-host/viewer-resources', () => ({ loadControlViewer: vi.fn(async () => {}), secureControlViewer: vi.fn() }))
+vi.mock('./viewer-title-bar', () => ({ viewerTitleBar: async () => ({ frame: 'mac', options: {} }) }))
 vi.mock('../main-paths', () => ({ resolveNamedPreloadPath: () => '/app/preload.cjs' }))
 vi.mock('../protected-window-contents', () => ({ markProtectedWindowContents: vi.fn() }))
 import { ComputerViewerWindow } from './viewer-window'
 
 let viewer: ComputerViewerWindow | undefined
-function fixture(open = async () => ({hostId: 'host', name: 'Mac'})) {
+function fixture(open = async () => ({hostId: 'host', name: 'Mac'}), allowed = () => true) {
   resumeControlAdmission()
   h.resource.mockImplementation(async () => ({entry: viewerEntry, release: admitControlOperation()}))
-  const service = { open: vi.fn(open), close: vi.fn(async () => {}), status: () => ({}), release: vi.fn(), configuration: vi.fn() }
+  const service = { returnPermission: vi.fn(() => allowed), open: vi.fn(open), close: vi.fn(async () => {}), status: () => ({}), release: vi.fn(), configuration: vi.fn() }
   viewer = new ComputerViewerWindow(service as any)
   return service
 }
@@ -142,4 +145,32 @@ it('an old close reply cannot release the package pinned by a newer viewer', asy
   expect(pauseControlAdmission()).toBe(false)
   await viewer!.close()
   expect(pauseControlAdmission()).toBe(true)
+})
+
+it('only permits a return from system sign-in in the original focused viewer', async () => {
+  const service = fixture()
+  await viewer!.open('host')
+  const window = h.windows[0], contents = window.webContents
+  const resume = () => h.handlers.get('computer-viewer:restart')!({ sender: contents, senderFrame: contents.mainFrame }, true)
+  window.focused = false
+  await expect(resume()).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+  expect(service.open).toHaveBeenCalledTimes(1)
+  window.focused = true
+  await resume()
+  expect(service.open).toHaveBeenLastCalledWith('host', expect.any(Function))
+})
+
+
+it('pins manual retries to the original grant without opening a new pairing', async () => {
+  let authorized = true
+  const service = fixture(undefined, () => authorized)
+  await viewer!.open('host')
+  const contents = h.windows[0].webContents
+  const retry = () => h.handlers.get('computer-viewer:restart')!({ sender: contents, senderFrame: contents.mainFrame })
+  await retry()
+  expect(service.open).toHaveBeenLastCalledWith('host', expect.any(Function))
+  expect(service.returnPermission).toHaveBeenCalledTimes(1)
+  authorized = false
+  await expect(retry()).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+  expect(service.open).toHaveBeenCalledTimes(2)
 })

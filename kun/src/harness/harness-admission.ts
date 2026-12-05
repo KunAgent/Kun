@@ -1,4 +1,5 @@
 import { HarnessPermissionModePreferenceSchema } from '../contracts/harness-permission-preference.js'
+import { usesSystemLogin } from '../contracts/harness-accounts.js'
 import { HarnessTransportError } from '../session/harness-session.js'
 import { customAcpPermission } from './acp-launch-args.js'
 import type { HarnessDefinition, HarnessStatus } from '../contracts/harness.js'
@@ -92,6 +93,7 @@ export function checkHarnessAdmission(input: {
   effective: HarnessCapabilities
   status: HarnessStatus
   credentialMode?: 'native-login' | 'provider' | 'kun-gateway'
+  providerId?: string
   workspace: { isolated: boolean }
   requestedPermissionMode?: string
   unattended: boolean
@@ -105,7 +107,7 @@ export function checkHarnessAdmission(input: {
   if (
     input.harness.transport !== 'native-loop' &&
     (input.status.installed !== 'yes' || input.status.versionSupported === false || input.status.ready === 'no' ||
-      ((input.credentialMode ?? input.harness.credentialModes[0]) === 'native-login' && input.status.login === 'signed-out'))
+      (usesSystemLogin(input.harness.id, input.credentialMode ?? input.harness.credentialModes[0], input.providerId) && input.status.login === 'signed-out'))
   ) {
     return {
       ok: false,

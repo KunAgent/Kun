@@ -37,7 +37,7 @@ import {
   readChromiumCookiesForDomainsWithDiagnosis,
   type ChromiumCookieDatabaseCandidate
 } from './chromium-browser-cookies.js'
-import { defaultRuntime, probeGoogleCodeAssistQuota, probeGrokSubscriptionQuota, resolveAntigravityCredential, resolveClaudeToken, resolveCursorSession } from './provider-subscription-quota-credentials.js'
+import { defaultRuntime, probeGoogleCodeAssistQuota, probeGrokSubscriptionQuota, resolveClaudeToken, resolveCursorSession } from './provider-subscription-quota-credentials.js'
 import { grpcWebDataFrames, looksLikeProtobufPayload, mergeProtobufScan, type ProtobufScan, requestCodexSubscriptionQuota, requestJson, sameNumberPath, scanProtobuf, startsWithNumberPath } from './provider-subscription-quota-transport.js'
 import { codexAdditionalLimitLabel, codexWindowMetric, cursorMoneyMetric, firstUsageRecord, googleQuotaMetric, percentageMetric, percentageWindowMetric } from './provider-subscription-quota-metrics.js'
 import { clearOpenCodeGoCookieCache, getOpenCodeGoCookieFailureReason, OPENCODE_GO_KEYCHAIN_MESSAGE, OPENCODE_GO_SIGN_IN_MESSAGE, resolveOpenCodeGoCookie } from './provider-subscription-quota-opencode-cookie.js'
@@ -46,6 +46,7 @@ import {
   type DevinQuotaCredential
 } from './devin-subscription-quota.js'
 import { parseAntigravityQuotaSummary } from './antigravity-quota-pools.js'
+import type { AntigravityQuotaLaunch } from './antigravity-cli-quota.js'
 import { clampPercentage, isoDateValue, numberValue, optionalRecord, requireRecord, stringValue } from './provider-subscription-quota-support.js'
 
 export const execFileAsync = promisify(execFile)
@@ -72,6 +73,8 @@ export type ProviderQuotaProbeProfile = {
   headers?: Record<string, string>
   credentialSourceId?: string
   proxyUrl?: string
+  /** Local metadata probe. Kept in Runtime and never serialized. */
+  antigravityCli?: AntigravityQuotaLaunch
   /** User-named balance endpoint (fragment = JSON pointer) on the provider's host or `balanceHost`. */
   balanceUrl?: string
   /** Unit for that balance when the response names none. */
@@ -87,7 +90,6 @@ export type SubscriptionQuotaProbeKind =
   | 'codex-subscription'
   | 'grok-subscription'
   | 'cursor-subscription'
-  | 'antigravity-subscription'
   | 'devin-subscription'
   | 'gemini-cli-subscription'
   | 'opencode-go-local'
@@ -117,11 +119,6 @@ export type CursorSession = {
   cookieHeader: string
 }
 
-export type GoogleCredential = {
-  accessToken: string
-  accountEmail?: string
-}
-
 export type SubscriptionQuotaRuntime = {
   resolveClaudeToken(provider: ProviderQuotaProbeProfile): Promise<string | undefined>
   resolveCodexCredential(
@@ -135,10 +132,6 @@ export type SubscriptionQuotaRuntime = {
     context?: ProbeContext
   ): Promise<GrokCredential | undefined>
   resolveCursorSession(): Promise<CursorSession | undefined>
-  resolveAntigravityCredential(
-    context: ProbeContext,
-    rejectedAccessToken?: string
-  ): Promise<GoogleCredential | undefined>
   resolveDevinCredential(
     provider: ProviderQuotaProbeProfile
   ): Promise<DevinQuotaCredential | undefined>
@@ -263,29 +256,6 @@ export async function runSubscriptionQuotaProbe(
       context
     ))
   }
-  if (kind === 'antigravity-subscription') {
-    const credential = await runtime.resolveAntigravityCredential(context)
-    if (!credential) {
-      throw new ProviderQuotaMissingCredentialError(
-        'Sign in with agy login or the official Antigravity app before refreshing quota.'
-      )
-    }
-    try {
-      return await probeGoogleCodeAssistQuota(credential, context, 'antigravity')
-    } catch (error) {
-      if (!(error instanceof ProviderQuotaAuthorizationError)) throw error
-      const refreshed = await runtime.resolveAntigravityCredential(
-        context,
-        credential.accessToken
-      )
-      if (!refreshed || refreshed.accessToken === credential.accessToken) {
-        throw new ProviderQuotaMissingCredentialError(
-          'The Antigravity login expired. Run agy login or sign in to Antigravity again.'
-        )
-      }
-      return probeGoogleCodeAssistQuota(refreshed, context, 'antigravity')
-    }
-  }
   if (kind === 'devin-subscription') {
     const credential = await runtime.resolveDevinCredential(provider)
     if (!credential) {
@@ -318,7 +288,7 @@ export async function runSubscriptionQuotaProbe(
       'Run Gemini CLI and sign in with Google before refreshing quota.'
     )
   }
-  return probeGoogleCodeAssistQuota({ accessToken }, context, 'gemini-cli')
+  return probeGoogleCodeAssistQuota(accessToken, context)
 }
 
 export async function probeOpenCodeGoLocalQuota(

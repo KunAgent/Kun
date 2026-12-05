@@ -18,10 +18,13 @@ import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import { useCodeCanvasDesignSurface } from '../../design/code-canvas-design-surface'
 import { requestCodeCanvasPanelOpen } from '../../lib/code-canvas-panel-event'
 import { useMessageQuoteStore } from '../../store/message-quote-store'
+import { useTopicBriefStore } from '../../topic-brief/topic-brief-store'
+import {
+  OPEN_PROJECT_BOARD_PANEL_EVENT,
+  type OpenProjectBoardPanelDetail
+} from '../../topic-brief/topic-brief-types'
 
 type Params = {
-  input: string
-  inputRef: RefObject<string>
   prevThreadId: RefObject<string | null>
   activeThreadId: string | null
   activeThreadDesignDocumentId?: string
@@ -62,8 +65,6 @@ export function resolveCodeRightToolClick(
 }
 
 export function useWorkbenchRightTools({
-  input,
-  inputRef,
   prevThreadId,
   activeThreadId,
   activeThreadDesignDocumentId,
@@ -88,10 +89,6 @@ export function useWorkbenchRightTools({
   expandRightPanel
 }: Params) {
   useEffect(() => {
-    inputRef.current = input
-  }, [input, inputRef])
-
-  useEffect(() => {
     const previousThreadId = prevThreadId.current
     prevThreadId.current = activeThreadId
     if (previousThreadId !== null && previousThreadId !== activeThreadId && sidePanel.open) {
@@ -113,13 +110,14 @@ export function useWorkbenchRightTools({
 
   // Interactive app pages (Gen UI expand, MCP App surfaces) open as the App tab.
   const appPanelKey = useAppSurfaceStore((state) => state.panel?.key ?? null)
-  const previousAppPanelKey = useRef<string | null>(appPanelKey)
+  const appPanelOpenSeq = useAppSurfaceStore((state) => state.openSeq)
+  const previousAppPanel = useRef({ key: appPanelKey, openSeq: appPanelOpenSeq })
   useEffect(() => {
-    const previous = previousAppPanelKey.current
-    previousAppPanelKey.current = appPanelKey
-    if (appPanelKey && appPanelKey !== previous) openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.appSurface)
-    if (!appPanelKey && previous) closeRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.appSurface)
-  }, [appPanelKey, closeRightPanelTab, openRightPanelTab])
+    const previous = previousAppPanel.current
+    previousAppPanel.current = { key: appPanelKey, openSeq: appPanelOpenSeq }
+    if (appPanelKey && appPanelOpenSeq !== previous.openSeq) openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.appSurface)
+    if (!appPanelKey && previous.key) closeRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.appSurface)
+  }, [appPanelKey, appPanelOpenSeq, closeRightPanelTab, openRightPanelTab])
   useEffect(() => {
     const panel = useAppSurfaceStore.getState().panel
     if (panel && panel.threadId !== activeThreadId) useAppSurfaceStore.getState().closePanel()
@@ -207,6 +205,39 @@ export function useWorkbenchRightTools({
     window.addEventListener(OPEN_WORKERS_PANEL_EVENT, open)
     return () => window.removeEventListener(OPEN_WORKERS_PANEL_EVENT, open)
   }, [openRightPanelTab])
+
+  // Topic brief capsule and inline #seq task references open or toggle the split Kanban board.
+  useEffect(() => {
+    const handleOpenBoard = (event: Event): void => {
+      const detail = (event as CustomEvent<OpenProjectBoardPanelDetail>).detail ?? {}
+      const topicStore = useTopicBriefStore.getState()
+      if (detail.toggleTopicFilter && detail.filterThreadId) {
+        if (
+          codeRightTabs.expanded &&
+          rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.board &&
+          topicStore.boardFilterThreadId === detail.filterThreadId
+        ) {
+          collapseRightPanel()
+          return
+        }
+        topicStore.setBoardFilterThreadId(detail.filterThreadId)
+        openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.board)
+        return
+      }
+      if (detail.filterThreadId !== undefined) {
+        topicStore.setBoardFilterThreadId(detail.filterThreadId)
+      }
+      if (detail.highlightSeq !== undefined || detail.highlightCardId !== undefined) {
+        topicStore.setHighlightedBoardTarget({
+          seq: detail.highlightSeq ?? null,
+          cardId: detail.highlightCardId ?? null
+        })
+      }
+      openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.board)
+    }
+    window.addEventListener(OPEN_PROJECT_BOARD_PANEL_EVENT, handleOpenBoard)
+    return () => window.removeEventListener(OPEN_PROJECT_BOARD_PANEL_EVENT, handleOpenBoard)
+  }, [codeRightTabs.expanded, collapseRightPanel, openRightPanelTab, rightPanelMode])
 
   // Settings replaces the workbench. Its request must survive until Code is mounted.
   const colabPanelRequested = useColabStore((state) => state.panelOpenRequested)

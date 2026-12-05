@@ -18,8 +18,6 @@ export function useWorkbenchChatStoreState() {
       createThread: s.createThread,
       createConversation: s.createConversation,
       blocks: s.blocks,
-      liveReasoning: s.liveReasoning,
-      liveAssistant: s.liveAssistant,
       error: s.error,
       runtimeErrorDetail: s.runtimeErrorDetail,
       runtimeStatus: s.runtimeStatus,

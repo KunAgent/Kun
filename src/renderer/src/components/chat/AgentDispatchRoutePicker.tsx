@@ -1,12 +1,15 @@
 import { isAntigravityOrchestrator } from '@kun/provider-catalog'
+import { harnessAccountSettingsAction } from '../../lib/harness-account-settings'
+import { namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 import { useNativeModelDetails } from '../../hooks/use-native-model-details'
+import { useClaudeAccounts } from '../../hooks/use-claude-accounts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentDispatchAssignmentRoute } from '@shared/agent-dispatch'
 import { useChatStore } from '../../store/chat-store'
 import { harnessModelFingerprint, harnessRowRunsTurns, harnessRowUnavailableCode, loadHarnesses,
   loadHarnessModels, loadHarnessProviderGroups, useHarnessStore } from '../../store/harness-store'
-import { adeHarnessModelGroups } from '../../lib/ade-composer-harness'
+import { adeHarnessModelGroups, offersSystemLoginModels } from '../../lib/ade-composer-harness'
 import { harnessDefaultsSnapshot } from '../../lib/harness-defaults'
 import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'
 import { AgentIcon } from '../agent-icon'
@@ -66,6 +69,7 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
   // An Agent picked before its catalog loaded: shown at once, applied when a model is known.
   const [pendingAgent, setPendingAgent] = useState<string | null>(null)
   const shownId = pendingAgent ?? id
+  const claudeAccounts = useClaudeAccounts(shownId === 'claude-code')
   const external = shownId !== 'kun'
   const row = rows.find((entry) => entry.definition.id === shownId)
   const native = useHarnessStore((state) => state.models[shownId])
@@ -88,10 +92,10 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
   const labels = useMemo(() => ({ nativeLogin: t('adeCredential.nativeLogin'), provider: t('adeCredential.provider'),
     kunGateway: t('adeCredential.kunGateway') }), [t])
   const kunGroups = useMemo(() => baseGroups.filter(isKunModelProviderGroup), [baseGroups])
-  const groups = useMemo(() => external ? adeHarnessModelGroups({ row,
+  const groups = useMemo(() => external ? adeHarnessModelGroups({ row, claudeAccounts,
     models: native?.models ?? row?.definition.staticModels ?? [], modelInfo: native?.modelInfo,
     providerGroups: providers?.groups ?? [], labels, hasConfiguredProvider: true }) : kunGroups,
-  [external, row, native, providers, labels, kunGroups])
+  [external, row, native, providers, labels, kunGroups, claudeAccounts])
   const resolveAgent = useCallback(() => {
     if (!row) return undefined
     const saved = savedRoutes.current.get(shownId)
@@ -100,7 +104,7 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
       if (groups.some((group) => group.providerId === workbenchModelGroup(model) &&
         group.modelIds.includes(workbenchDisplayModel(model)))) return model
     }
-    const candidate = selectWorkbenchAgent({ row, defaults: harnessDefaultsSnapshot()[shownId],
+    const candidate = selectWorkbenchAgent({ row, claudeAccounts, defaults: harnessDefaultsSnapshot()[shownId],
       nativeModels: native?.models ?? row.definition.staticModels,
       nativeDefault: native?.modelInfo?.find((entry) => entry.isDefault)?.id,
       providerGroups: external ? providers?.groups ?? [] : kunGroups.map((group) => ({
@@ -113,12 +117,12 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
     const reportedDefault = native?.modelInfo?.find((entry) => entry.isDefault)?.id
     const model = reportedDefault && group.modelIds.includes(reportedDefault) ? reportedDefault : group.modelIds[0]
     return selectWorkbenchModel(candidate, model, group.providerId, group.accountId)
-  }, [row, shownId, groups, native, external, providers, kunGroups])
+  }, [row, shownId, groups, native, external, providers, kunGroups, claudeAccounts])
 
   useEffect(() => { void loadHarnesses(false, { waitMs: 3_000 }) }, [])
   useEffect(() => {
     if (!external || !row || disabled) return
-    if (row.definition.credentialModes.includes('native-login')) void loadHarnessModels(shownId)
+    if (offersSystemLoginModels(row)) void loadHarnessModels(shownId)
     if (row.definition.credentialModes.some((mode) => mode !== 'native-login')) void loadHarnessProviderGroups(shownId)
   }, [external, shownId, fingerprint, row, disabled])
   // A newly chosen Agent may not have its catalog yet; pick its default model once it lands.
@@ -133,12 +137,12 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
     // Discovery may have started a retry during this commit; do not drop the
     // pick based on the pre-effect error/empty snapshot.
     const latest = useHarnessStore.getState()
-    const nativeSettled = !external || !row.definition.credentialModes.includes('native-login') ||
+    const nativeSettled = !external || !offersSystemLoginModels(row) ||
       (latest.models[shownId] && !latest.models[shownId].loading)
     const providersSettled = !external || !row.definition.credentialModes.some((mode) => mode !== 'native-login') ||
       (latest.providerGroups[shownId] && !latest.providerGroups[shownId].loading)
     // Multiple providers can require an explicit model choice; that is not an empty catalog.
-    if (nativeSettled && providersSettled && !groups.some((group) => group.modelIds.length)) {
+    if (nativeSettled && providersSettled && (shownId !== 'claude-code' || latest.claudeAccounts || latest.claudeAccountsError) && !groups.some((group) => group.modelIds.length)) {
       setDroppedAgent(row.definition.displayName)
       setPendingAgent(null)
     }
@@ -146,7 +150,7 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
 
   const refresh = (): void => {
     void loadHarnesses(true, { waitMs: 3_000 })
-    if (external && row?.definition.credentialModes.includes('native-login')) void loadHarnessModels(shownId, true)
+    if (external && row && offersSystemLoginModels(row)) void loadHarnessModels(shownId, true)
     if (external && row?.definition.credentialModes.some((mode) => mode !== 'native-login')) void loadHarnessProviderGroups(shownId, true)
   }
   const selectAgent = (nextId: string): void => {
@@ -188,14 +192,17 @@ export function AgentDispatchRoutePicker({ route, disabled, onChange, onInteract
     onChange(next)
   }
   const displayModel = workbenchDisplayModel(current)
-  useNativeModelDetails(shownId, displayModel, native, !disabled && canChooseReasoning && current.credentialMode === 'native-login')
+  const catalogMode = current.credentialMode ?? row?.definition.credentialModes[0]
+  useNativeModelDetails(shownId, displayModel, native, !disabled && canChooseReasoning && catalogMode === 'native-login' &&
+    !namedClaudeAccountId(shownId, catalogMode, current.providerId))
   return <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1" data-dispatch-route-picker={id}
     data-dispatch-route-pending={pendingAgent ?? undefined}
     onPointerDownCapture={onInteract} onKeyDownCapture={onInteract}>
     <FloatingComposerHarnessPicker harnessId={shownId} harnessLabel={row?.definition.displayName ?? (shownId === 'kun' ? 'Kun' : shownId)}
       rows={rows.filter(harnessRowRunsTurns)} loading={loading || Boolean(pendingAgent)} disabled={disabled} needsConfirm={() => false}
       hint={t(preference ? 'dispatchPreference.description' : 'dispatchIntent.agentMenuHint')} onOpen={refresh} onSelect={selectAgent} />
-    <FloatingComposerModelPicker compact mode="select" agentHarnessId={external ? shownId : undefined}
+    <FloatingComposerModelPicker compact mode="select" agentHarnessId={external && catalogMode === 'native-login' ? shownId : undefined}
+      accountSettings={external ? harnessAccountSettingsAction(shownId, pendingAgent ? undefined : current.credentialMode, t) : undefined}
       composerModel={displayModel} composerProviderId={workbenchModelGroup(current)}
       composerPickList={groups.flatMap((group) => group.modelIds)} composerModelGroups={groups}
       emptyModelState={external && (native?.loading || providers?.loading) ? 'loading' : preference && !groups.length ? 'agent-default' : undefined}

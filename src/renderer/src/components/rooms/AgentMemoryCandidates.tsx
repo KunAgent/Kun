@@ -39,8 +39,12 @@ export function AgentMemoryCandidates({ agentId, active, onUpdated }: { agentId:
       <p key={job.id} className="rooms-run-note">{t('agentsMemoryDeferred')}{job.error ? ' · ' + job.error : ''}</p>)}
     {entries.length ? <h3>{t('agentsMemoryCandidates')}</h3> : null}
     {entries.map((entry) => <article className="agent-memory-entry" key={entry.candidate.id}>
-      {entry.candidate.reason ? <p className="rooms-run-note">{entry.candidate.reason}</p> :
-        <p className="rooms-run-note">{t('agentsMemoryConflictHint')}</p>}
+      {entry.candidate.reason === 'decision_protected'
+        ? <p className="rooms-run-note">{t('agentsMemoryReason_decision_protected')}</p>
+        : entry.candidate.reason?.startsWith('tidy_up:')
+          ? <p className="rooms-run-note">{t('agentsMemoryReason_tidy_up')} · {entry.candidate.reason.slice('tidy_up:'.length).trim()}</p>
+          : entry.candidate.reason ? <p className="rooms-run-note">{entry.candidate.reason}</p> :
+            <p className="rooms-run-note">{t('agentsMemoryConflictHint')}</p>}
       {entry.target ? <><strong>{t('agentsMemoryCurrent')}</strong><RoomMessageBody body={entry.target.content} attachmentIds={[]} />
         {entry.target.shared ? <p className="rooms-run-note">{t('agentsMemoryUniversal')}</p> : null}</> : !isScopedCreate(entry) ? <p>{t('agentsMemoryTargetMissing')}</p> : null}
       <strong>{t('agentsMemoryProposed')}</strong><RoomMessageBody body={entry.candidate.candidate.content} attachmentIds={[]} />

@@ -49,6 +49,19 @@ describe('resolveAcpDocuments', () => {
     expect(result.unreadable).toEqual([])
   })
 
+  it('reports image attachments as undelivered when image input is unsupported', async () => {
+    const result = await resolveAcpDocuments(
+      store(async () => content({ id: 'att_img', name: 'shot.png', kind: 'image', mimeType: 'image/png' })),
+      'thread-1',
+      '/repo',
+      ['att_img'],
+      { imageCapable: false }
+    )
+
+    expect(result.documents).toEqual([])
+    expect(result.unreadable).toEqual(['shot.png (image input is not supported by this agent)'])
+  })
+
   it('reports missing and unreadable attachments instead of dropping them', async () => {
     const missing = new Error('attachment scope mismatch')
     const result = await resolveAcpDocuments(

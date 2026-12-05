@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
 import { Link2, Trash2, X } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import type { PaperHighlight, PaperRect, PaperVisualMark } from '@shared/paper/paper-marks-types'
@@ -6,6 +6,7 @@ import { usePaperMarksStore } from '../../../paper/paper-marks-store'
 import { layoutCommentGutter } from '../../../paper/comment-gutter-layout'
 import { paperCitationMarkdown } from '../../../paper/paper-citation-copy'
 import { PaperVisualMarkCard } from './PaperVisualMarkCard'
+import { LIST_EXIT_CLEAR_CLEANUP_MS, useListExitMotion } from '../../sidebar/use-list-exit-motion'
 
 const NARROW_RAIL_WIDTH = 900
 const CARD_WIDTH = 240
@@ -86,12 +87,20 @@ export function PaperCommentGutter({
     }))
   ]
   const onPage = items.filter((item) => item.page === currentPage)
+  const cardExits = useListExitMotion<GutterItem>((entry) => entry.id, LIST_EXIT_CLEAR_CLEANUP_MS)
+  const clearCardExits = cardExits.clear
+  useEffect(() => {
+    clearCardExits()
+  }, [clearCardExits, currentPage, unitDir])
+  const renderedOnPage = cardExits.merge(`page:${currentPage}`, onPage)
   const [openDotId, setOpenDotId] = useState<string | null>(null)
   const [containerWidth, setContainerWidth] = useState(0)
   const [containerHeight, setContainerHeight] = useState(0)
   const [geometry, setGeometry] = useState<ReadonlyMap<string, MarkGeometry>>(new Map())
   const [cardHeights, setCardHeights] = useState<ReadonlyMap<string, number>>(new Map())
   const cardRefs = useRef(new Map<string, HTMLDivElement>())
+  const lastTopRef = useRef(new Map<string, number>())
+  const lastGeometryRef = useRef(new Map<string, MarkGeometry>())
 
   // Measure the container and each mark's page-space anchor. Recomputed on
   // scroll (pages move), resize, and whenever marks/page change.
@@ -120,6 +129,7 @@ export function PaperCommentGutter({
         })
       }
       setGeometry(next)
+      for (const [id, geo] of next) lastGeometryRef.current.set(id, geo)
       // Backfill measured card heights for the anti-overlap layout.
       const heights = new Map<string, number>()
       for (const [id, el] of cardRefs.current) heights.set(id, el.offsetHeight)
@@ -148,7 +158,7 @@ export function PaperCommentGutter({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [containerRef, marks, visualMarks, currentPage, onPage.length])
 
-  if (items.length === 0) return null
+  if (items.length === 0 && renderedOnPage.length === 0) return null
   const narrow = containerWidth > 0 && containerWidth < NARROW_RAIL_WIDTH
 
   const copyCitation = (entry: GutterItem): void => {
@@ -222,6 +232,7 @@ export function PaperCommentGutter({
               className="write-pdf-icon-button"
               aria-label={t('writePaperReaderDelete')}
               onClick={() => {
+                cardExits.begin(entry.id)
                 onDelete(entry.id)
                 opts.onClose?.()
               }}
@@ -240,7 +251,7 @@ export function PaperCommentGutter({
     const open = items.find((entry) => entry.id === openDotId)
     return (
       <div className="pointer-events-none absolute bottom-16 right-2 top-16 z-10 w-7">
-        {onPage.map((entry) => {
+        {renderedOnPage.map(({ item: entry, exiting }) => {
           const top = Math.min(0.96, Math.max(0.02, entry.firstRect[1]))
           return (
             <button
@@ -248,10 +259,13 @@ export function PaperCommentGutter({
               type="button"
               title={entry.item.comment}
               aria-label={t('writePaperReaderComment')}
+              aria-hidden={exiting || undefined}
+              data-exiting={exiting ? 'true' : undefined}
+              disabled={exiting}
               onClick={() => setOpenDotId(openDotId === entry.id ? null : entry.id)}
-              onMouseEnter={() => onHoverMark(entry.id)}
+              onMouseEnter={() => { if (!exiting) onHoverMark(entry.id) }}
               onMouseLeave={() => onHoverMark(null)}
-              className={`${entry.item.kind === 'visual' ? 'border border-dashed border-[#3b82f6] bg-[#3b82f6]/20' : `paper-swatch-${entry.item.color} border border-white/70 dark:border-black/40`} pointer-events-auto absolute left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow transition hover:scale-125`}
+              className={`${entry.item.kind === 'visual' ? 'border border-dashed border-[#3b82f6] bg-[#3b82f6]/20' : `paper-swatch-${entry.item.color} border border-white/70 dark:border-black/40`} pointer-events-auto absolute left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow transition hover:scale-125${exiting ? ' kun-list-exit-virtual-card' : ''}`}
               style={{ top: `${top * 100}%` }}
             />
           )
@@ -280,6 +294,21 @@ export function PaperCommentGutter({
     containerHeight,
     gap: CARD_GAP
   })
+  const liveTopById = new Map<string, number>()
+  placed.forEach((entry, index) => {
+    const top = tops[index]
+    liveTopById.set(entry.id, top)
+    lastTopRef.current.set(entry.id, top)
+  })
+  const renderedCards = renderedOnPage
+    .map(({ item: entry, exiting }) => {
+      const top = exiting
+        ? (lastTopRef.current.get(entry.id) ?? lastGeometryRef.current.get(entry.id)?.anchorY)
+        : liveTopById.get(entry.id)
+      if (top === undefined) return null
+      return { entry, exiting, top }
+    })
+    .filter((card): card is { entry: GutterItem; exiting: boolean; top: number } => card !== null)
   const cardLeft = containerWidth - CARD_WIDTH - 10
 
   return (
@@ -304,18 +333,20 @@ export function PaperCommentGutter({
           )
         })}
       </svg>
-      {placed.map((entry, index) => (
+      {renderedCards.map(({ entry, exiting, top }) => (
         <div
           key={entry.id}
-          ref={(node) => {
+          ref={exiting ? undefined : (node) => {
             if (node) cardRefs.current.set(entry.id, node)
             else cardRefs.current.delete(entry.id)
           }}
-          className={`pointer-events-auto absolute rounded-lg border bg-ds-card p-2 shadow-md transition-[top] duration-100 motion-reduce:transition-none ${
+          data-exiting={exiting ? 'true' : undefined}
+          aria-hidden={exiting || undefined}
+          className={`pointer-events-auto absolute rounded-lg border bg-ds-card p-2 shadow-md transition-[top] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
             entry.item.kind === 'visual' ? 'border-dashed border-[#3b82f6]/60' : 'border-ds-border'
-          }`}
-          style={{ left: cardLeft, top: tops[index], width: CARD_WIDTH }}
-          onMouseEnter={() => onHoverMark(entry.id)}
+          }${exiting ? ' kun-list-exit-virtual-card' : ''}`}
+          style={{ left: cardLeft, top, width: CARD_WIDTH }}
+          onMouseEnter={() => { if (!exiting) onHoverMark(entry.id) }}
           onMouseLeave={() => onHoverMark(null)}
         >
           {itemCard(entry)}

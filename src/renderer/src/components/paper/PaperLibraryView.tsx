@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -49,6 +50,7 @@ import type {
 } from '@shared/paper/paper-library-types'
 import { setImportFolder } from '../../paper/paper-import-target'
 import { usePaperImportDraft } from '../../paper/paper-import-draft'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 
 /** Library tab: toolbar (search + filters + actions), bulk-action bar, and
  * the sortable/selectable paper table. */
@@ -148,6 +150,12 @@ export function PaperLibraryView({
     () => sortPaperEntries(filterPaperEntries(entries, filter), sort),
     [entries, filter, sort]
   )
+  const rowExits = useListExitMotion<PaperLibraryEntry>((entry) => entry.unitDir)
+  const clearRowExits = rowExits.clear
+  useEffect(() => {
+    clearRowExits()
+  }, [clearRowExits, workspaceRoot, filter, sort])
+  const renderedVisible = rowExits.merge('paper-library', visible)
   const sessionCounts = useMemo(() => Object.fromEntries(
     entries.map((entry) => [entry.unitDir, paperSessionIds(workspaceRoot, entry.unitDir).length])
   ), [entries, workspaceRoot, threadCount, batchItems]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -228,14 +236,29 @@ export function PaperLibraryView({
 
   const bulkSetStatus = async (status: 'unread' | 'reading' | 'read'): Promise<void> => {
     if (typeof window.kunGui?.paperUpdateMeta !== 'function') return
+    const leavesFilter = Boolean(filter.status && filter.status !== status)
+    const ids = [...selection]
+    if (leavesFilter) {
+      for (const unitDir of ids) rowExits.hold(unitDir)
+    }
     const failed: string[] = []
-    for (const unitDir of selection) {
+    const failedIds = new Set<string>()
+    for (const unitDir of ids) {
       const result = await window.kunGui.paperUpdateMeta({ workspaceRoot, unitDir, patch: { status } })
         .catch((error: unknown) => ({ ok: false as const, message: String(error) }))
-      if (!result.ok) failed.push(result.message)
+      if (!result.ok) {
+        failed.push(result.message)
+        failedIds.add(unitDir)
+      }
     }
     clearSelection()
-    void reload()
+    await reload()
+    if (leavesFilter) {
+      for (const unitDir of ids) {
+        if (failedIds.has(unitDir)) rowExits.cancel(unitDir)
+        else rowExits.commit(unitDir)
+      }
+    }
     if (failed.length) {
       usePaperStore.getState().setNotice({
         tone: 'error',
@@ -247,7 +270,14 @@ export function PaperLibraryView({
   const bulkTrash = async (): Promise<void> => {
     if (selection.size === 0) return
     if (!(await confirmDialog(t('writePaperTrashConfirm', { count: selection.size })))) return
-    const outcome = await trashPaperUnits([...selection], workspaceRoot)
+    const unitDirs = [...selection]
+    for (const unitDir of unitDirs) rowExits.hold(unitDir)
+    const outcome = await trashPaperUnits(unitDirs, workspaceRoot)
+    const failedSet = new Set(outcome.failed.map((item) => item.unitDir))
+    for (const unitDir of unitDirs) {
+      if (failedSet.has(unitDir)) rowExits.cancel(unitDir)
+      else rowExits.commit(unitDir)
+    }
     clearSelection()
     if (outcome.failed.length) {
       usePaperStore.getState().setNotice({
@@ -262,7 +292,15 @@ export function PaperLibraryView({
 
   const runRowAction = async (entry: PaperLibraryEntry, action: PaperRowMenuAction): Promise<void> => {
     if (typeof action === 'object') {
-      await updatePaperEntryMeta(entry, { status: action.status }, t, workspaceRoot)
+      const leavesFilter = Boolean(filter.status && filter.status !== action.status)
+      if (leavesFilter) rowExits.hold(entry.unitDir)
+      try {
+        await updatePaperEntryMeta(entry, { status: action.status }, t, workspaceRoot)
+        if (leavesFilter) rowExits.commit(entry.unitDir)
+      } catch (error) {
+        if (leavesFilter) rowExits.cancel(entry.unitDir)
+        throw error
+      }
       return
     }
     switch (action) {
@@ -289,12 +327,16 @@ export function PaperLibraryView({
         return
       case 'trash': {
         if (!(await confirmDialog(t('writePaperTrashConfirm', { count: 1 })))) return
+        rowExits.hold(entry.unitDir)
         const outcome = await trashPaperUnits([entry.unitDir], workspaceRoot)
         if (outcome.failed.length) {
+          rowExits.cancel(entry.unitDir)
           usePaperStore.getState().setNotice({
             tone: 'error',
             message: t('writePaperOpFailed', { count: 1, message: outcome.failed[0].message })
           })
+        } else {
+          rowExits.commit(entry.unitDir)
         }
       }
     }
@@ -341,12 +383,12 @@ export function PaperLibraryView({
           </p>
         </div>
         <PaperLibraryFeedsMenu />
-        <div role="tablist" aria-label={t('paperLibraryViewLabel')} className="inline-flex rounded-full bg-ds-hover p-[3px]">
-          <button type="button" role="tab" aria-selected={!matrixOpen} onClick={() => setMatrixOpen(false)}
+        <div role="tablist" onKeyDown={selectTabByKey} aria-label={t('paperLibraryViewLabel')} className="inline-flex rounded-full bg-ds-hover p-[3px]">
+          <button type="button" role="tab" aria-selected={!matrixOpen} tabIndex={!matrixOpen ? 0 : -1} onClick={() => setMatrixOpen(false)}
             className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[12.5px] transition ${matrixOpen ? 'text-ds-muted hover:text-ds-ink' : 'bg-ds-card font-semibold text-ds-ink shadow-sm'}`}>
             <List className="h-3.5 w-3.5" strokeWidth={1.9} />{t('paperLibraryViewList')}
           </button>
-          <button type="button" role="tab" aria-selected={matrixOpen} data-testid="paper-open-matrix" onClick={() => setMatrixOpen(true)}
+          <button type="button" role="tab" aria-selected={matrixOpen} tabIndex={matrixOpen ? 0 : -1} data-testid="paper-open-matrix" onClick={() => setMatrixOpen(true)}
             title={t('paperReadingLocalControls')}
             className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[12.5px] transition ${matrixOpen ? 'bg-ds-card font-semibold text-ds-ink shadow-sm' : 'text-ds-muted hover:text-ds-ink'}`}>
             <Table2 className="h-3.5 w-3.5" strokeWidth={1.9} />{t('paperMatrixTitle')}
@@ -454,12 +496,12 @@ export function PaperLibraryView({
 
       <div ref={listAreaRef} className="flex min-h-0 flex-1">
       <div className="min-h-0 min-w-0 flex-1 overflow-auto pt-1">
-        {entriesLoading && visible.length === 0 ? (
+        {entriesLoading && renderedVisible.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-16 text-ds-faint">
             <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.8} />
             <span className="text-[13px]">{t('loading')}</span>
           </div>
-        ) : visible.length === 0 ? (
+        ) : renderedVisible.length === 0 ? (
           entriesError ? (
             <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
               <p className="max-w-md text-[13px] leading-6 text-ds-muted">{t('paperWorkspaceUnavailableHint')}</p>
@@ -477,6 +519,7 @@ export function PaperLibraryView({
         ) : (
           <PaperLibraryTable
             rows={visible}
+            rowEntries={renderedVisible}
             sort={sort}
             selection={selection}
             activity={activity}

@@ -4,7 +4,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentDirectActivity, AgentIdentity, Room, RoomMember } from '@shared/rooms-api'
 
-const mocks = vi.hoisted(() => ({ models: {} as Record<string, unknown> }))
+const mocks = vi.hoisted(() => ({ models: {} as Record<string, unknown>, runtimeRequest: vi.fn() }))
+vi.mock('../../agent/runtime-client', async (importActual) => ({
+  ...await importActual<typeof import('../../agent/runtime-client')>(),
+  rendererRuntimeClient: { runtimeRequest: mocks.runtimeRequest }
+}))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, values?: Record<string, unknown>) => values ? `${key}:${JSON.stringify(values)}` : key,
@@ -85,6 +89,93 @@ describe('conversation info helpers', () => {
 })
 
 describe('conversation info boards', () => {
+  it('manages stored memory using the scoped desktop requests, and resets on reopen', async () => {
+    const room = { id: 'dm', conversationKind: 'user_agent', members: [member('alpha')], repositories: [] } as unknown as Room
+    const props = { room, agent: agent(), models: null, activity: null, onEditProfile: vi.fn(), onModels: vi.fn(),
+      onNewContext: vi.fn(), onWorkspace: vi.fn(), onRemove: vi.fn() }
+    const path = '/v1/rooms/dm/agents/alpha/memories'
+    const reply = (value: unknown, status = 200) => ({ ok: status === 200, status, body: JSON.stringify(value) })
+    let entry = { id: 'memory-1', content: 'Synthetic preference', fingerprint: 'first',
+      sources: [{ locator: 'room:dm/message:m', excerpt: 'Synthetic source' }, null] }
+    let removed = false
+    mocks.runtimeRequest.mockReset().mockResolvedValueOnce(reply({}, 503)).mockImplementation(async (url, method, body) => {
+      if (method === 'GET') return reply({ entries: removed ? [] : [entry] })
+      expect(url).toBe(path + '/memory-1')
+      const patch = JSON.parse(body)
+      expect(patch.expectedFingerprint).toBe(entry.fingerprint)
+      if (patch.forget) removed = true
+      else entry = { ...entry, content: patch.content, fingerprint: 'second' }
+      return reply({ ok: true })
+    })
+    const click = async (key: string) => act(async () => {
+      const button = [...host.querySelectorAll('button')].find((item) => item.textContent === key)
+      expect(button, key).toBeDefined()
+      button!.click()
+    })
+    const expand = async () => act(async () => host.querySelector('summary')!.click())
+    await act(async () => root.render(createElement(AgentInfoBoard, props)))
+    expect(host.textContent).toContain('conversationMemoryTitle')
+    expect(mocks.runtimeRequest).not.toHaveBeenCalled()
+    await click('conversationMemoryManage')
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('conversationMemoryLoadError')
+    await click('conversationMemoryRetry')
+    expect(mocks.runtimeRequest.mock.calls[1].slice(0, 2)).toEqual([`${path}?limit=20`, 'GET'])
+    await expand()
+    expect(host.querySelector('.conversation-memory-detail')?.textContent).toContain('Synthetic source')
+    expect(host.textContent).toContain('conversationMemoryNoSource')
+    await click('conversationMemoryEdit')
+    const editor = host.querySelector('textarea')!
+    expect(document.activeElement).toBe(editor)
+    await act(async () => editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(host.querySelector('textarea')).toBeNull()
+    expect(document.activeElement).toBe(host.querySelector('summary'))
+    expect(mocks.runtimeRequest.mock.calls.filter((call) => call[1] === 'PATCH')).toHaveLength(0)
+    await click('conversationMemoryEdit')
+    await act(async () => {
+      const input = host.querySelector('textarea')!
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Corrected fixture')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('conversationMemorySave')
+    expect(host.textContent).toContain('conversationMemorySaved')
+    await click('conversationMemoryClose')
+    await click('conversationMemoryManage')
+    expect(host.querySelector('summary')?.textContent).toBe('Corrected fixture')
+    await expand()
+    await click('conversationMemoryDelete')
+    expect(document.activeElement?.textContent).toBe('conversationMemoryCancel')
+    await click('conversationMemoryCancel')
+    expect(removed).toBe(false)
+    await click('conversationMemoryDelete')
+    await click('conversationMemoryConfirm')
+    expect(removed).toBe(true)
+    expect(host.textContent).toContain('conversationMemoryEmpty')
+  })
+
+  it('discards a late memory response when the conversation changes', async () => {
+    const room = (id: string, agentId: string) => ({ id, conversationKind: 'user_agent', members: [member(agentId)], repositories: [] }) as unknown as Room
+    const render = async (current: Room) => act(async () => root.render(createElement(AgentInfoBoard, {
+      room: current, agent: null, models: null, activity: null, onEditProfile: vi.fn(), onModels: vi.fn(),
+      onNewContext: vi.fn(), onWorkspace: vi.fn(), onRemove: vi.fn()
+    })))
+    const open = () => [...host.querySelectorAll('button')].find((item) => item.textContent === 'conversationMemoryManage')!.click()
+    type Reply = { ok: boolean; status: number; body: string }
+    let resolveLate!: (reply: Reply) => void
+    const late = new Promise<Reply>((resolve) => { resolveLate = resolve })
+    mocks.runtimeRequest.mockReset().mockReturnValueOnce(late).mockResolvedValueOnce({ ok: true, status: 200, body: '{"entries":[]}' })
+    await render(room('dm-old', 'alpha'))
+    await act(async () => open())
+    expect(host.textContent).toContain('conversationMemoryLoading')
+    await render(room('dm-new', 'beta'))
+    expect(mocks.runtimeRequest.mock.calls[0][3].signal.aborted).toBe(true)
+    await act(async () => open())
+    await act(async () => resolveLate({ ok: true, status: 200, body: JSON.stringify({ entries: [{ id: 'old',
+      content: 'Old room fixture', fingerprint: 'ignored', sources: [] }] }) }))
+    expect(mocks.runtimeRequest.mock.calls[1][0]).toContain('/dm-new/agents/beta/')
+    expect(host.textContent).not.toContain('Old room fixture')
+    expect(host.textContent).toContain('conversationMemoryEmpty')
+  })
+
   it('offers coding Agent model settings and displays the private conversation model override', async () => {
     const onModels = vi.fn()
     const external = agent({ executor: { kind: 'harness', harnessId: 'codex', credentialMode: 'native-login', model: 'gpt-default' } })

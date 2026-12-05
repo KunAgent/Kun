@@ -63,8 +63,10 @@ import {
   THREAD_LIST_FIRST_PAGE_SIZE
 } from './chat-store-thread-pagination'
 import {
+  applyThreadRuntimeState,
   collectRunningWatchTargets,
-  normalizeListedThreadActivity
+  normalizeListedThreadActivity,
+  runtimeStateMatchesThread
 } from './chat-store-thread-activity-reconcile'
 import {
   MAX_WATCHED_COMPLETION_NOTIFICATIONS,
@@ -174,49 +176,25 @@ export function createRefreshThreadsAction(
       const watchSnapshot = get().watchTurnCompletion
       const localThreadById = new Map(get().threads.map((thread) => [thread.id, thread]))
       threads = preserveListedDesignProfiles(threads, localThreadById)
-      threads = normalizeListedThreadActivity(threads, localThreadById)
       const watchTokenByThread = new Map<string, string>()
       for (const id of Object.keys(watchSnapshot)) {
         const watchKey = currentCompletionWatchToken(id)
         if (watchKey) watchTokenByThread.set(id, watchKey)
       }
       const reconcileCandidates = threads.filter((thread) =>
-        thread.status?.trim().toLowerCase() === 'running' ||
         threadLooksRunning(thread) ||
+        threadLooksRunning(normalizeListedThreadActivity(thread, localThreadById.get(thread.id))) ||
         watchSnapshot[thread.id] === true
       )
-      const reconciledStateById = new Map<string, ThreadRuntimeState>()
+      const fetchedStates = new Map<string, ThreadRuntimeState>()
       if (reconcileCandidates.length > 0 &&
           (typeof p.getThreadState === 'function' || typeof p.getThreadStates === 'function')) {
         // Bulk endpoint first (chunked + sequential inside the loader); bounded
         // single reads keep older runtimes compatible.
         const results = await loadThreadStates(p, reconcileCandidates.map((t) => t.id))
         for (const result of results) {
-          if (!result.ok) continue
-          const localThread = localThreadById.get(result.id)
-          const latestTurnId = result.state.latestTurnId
-          // Reject the response when the runtime reports a *newer* turn than
-          // the one this refresh started from: the response is authoritative
-          // for its own turn, but committing it here could regress local state
-          // that already observed a later turn.
-          if (
-            latestTurnId &&
-            localThread?.latestTurnId &&
-            localThread.latestTurnId !== latestTurnId
-          ) continue
-          reconciledStateById.set(result.id, result.state)
+          if (result.ok) fetchedStates.set(result.id, result.state)
         }
-        threads = threads.map((thread) => {
-          const runtimeState = reconciledStateById.get(thread.id)
-          if (!runtimeState) return thread
-          const running = threadLooksRunning(runtimeState)
-          return {
-            ...thread,
-            status: thread.archived ? thread.status : running ? 'running' : 'idle',
-            ...(runtimeState.latestTurnId ? { latestTurnId: runtimeState.latestTurnId } : {}),
-            ...(runtimeState.latestTurnStatus ? { latestTurnStatus: runtimeState.latestTurnStatus } : {})
-          }
-        })
       }
       const sddThreadRegistry = readSddThreadRegistry()
       const designRegistry = readDesignThreadRegistry()
@@ -350,17 +328,29 @@ export function createRefreshThreadsAction(
             threadWorktreeRegistry[rememberedCodeThreadId]
           ))
       )
+      // Both the state batch and sidebar hydration yield to incoming turn events.
+      // Reconcile against the live rows before committing a row or settling its watch.
+      const currentThreads = new Map(get().threads.map((thread) => [thread.id, thread]))
+      const reconciledStateById = new Map<string, ThreadRuntimeState>()
+      displayThreads = displayThreads.map((listed) => {
+        const current = currentThreads.get(listed.id)
+        const thread = normalizeListedThreadActivity(listed, current)
+        const state = fetchedStates.get(listed.id)
+        if (!state || !runtimeStateMatchesThread(state, current ?? listed, listed)) return thread
+        reconciledStateById.set(listed.id, state)
+        return applyThreadRuntimeState(thread, state)
+      })
       const { validIds } = threadRefreshSelection(get(), displayThreads)
       const reconciledCompletedWatchIds = new Set(
         [...reconciledStateById.entries()]
           .filter(([id, state]) => {
-            if (!watchSnapshot[id]) return false
+            if (!watchSnapshot[id] || !get().watchTurnCompletion[id]) return false
             if (threadLooksRunning(state)) return false
             // Claim only the watch generation that existed when this refresh
             // started. A watch removed and re-created for a newer turn carries a
             // fresh token; an old refresh must not clear that newer watch.
             const capturedToken = watchTokenByThread.get(id)
-            if (capturedToken && currentCompletionWatchToken(id) !== capturedToken) return false
+            if (currentCompletionWatchToken(id) !== capturedToken) return false
             return true
           })
           .map(([id]) => id)

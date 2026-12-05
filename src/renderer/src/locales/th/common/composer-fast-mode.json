@@ -1,4 +1,6 @@
 {
+  "composerReasoningDefault": "ค่าเริ่มต้น",
+  "composerReasoningCodexDefaultHint": "ใช้การตั้งค่าการให้เหตุผลของ Codex",
   "composerFastModeOn": "เปิดโหมดเร็ว",
   "composerFastModeOff": "ปิดโหมดเร็ว",
   "composerFastModeHint": "Codex ตอบเร็วขึ้น แต่ใช้โควตาการสมัครสมาชิกมากขึ้น",

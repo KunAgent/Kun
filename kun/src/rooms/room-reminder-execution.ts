@@ -114,6 +114,9 @@ async function fireRoomReminder(deps: RoomRuntimeDeps, service: RoomService,
   request.clientSurface = reminder.clientSurface
   request.imConnectionId = reminder.imConnectionId
   request.remoteDeviceId = reminder.remoteDeviceId
+  if (reminder.lookAround) {
+    request.privateLookAround = { focus: reminder.note, triggeredBy: 'reminder', triggeredAt: now }
+  }
   const occurrence = (reminder.occurrence ?? 0) + 1
   const next = nextReminderOccurrence(reminder, now)
   const continueSchedule = next && (!reminder.maxOccurrences || occurrence < reminder.maxOccurrences) &&

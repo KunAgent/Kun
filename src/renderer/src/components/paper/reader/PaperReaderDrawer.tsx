@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { BookMarked, Link2, Loader2, Plus, Trash2 } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import type { PDFDocumentProxy, PDFOutlineItem } from 'pdfjs-dist/build/pdf.mjs'
@@ -13,6 +13,8 @@ import { ensurePaperSpace, paperSpaceReadingSettings } from '../../../paper/pape
 import { paperImportParentDir } from '../../../paper/paper-import-target'
 import { promotePaperEvidence } from '../../../paper/paper-evidence-actions'
 import { PaperEvidencePane } from '../evidence/PaperEvidencePane'
+import { ListExitRow } from '../../sidebar/ListExitRow'
+import { useListExitMotion } from '../../sidebar/use-list-exit-motion'
 
 type DrawerTab = 'outline' | 'figures' | 'annotations' | 'references' | 'citations' | 'evidence'
 
@@ -221,6 +223,16 @@ function AnnotationsPane({
     translation?: string
     pdfSha256?: string
   }[]
+  const markExits = useListExitMotion<(typeof items)[number]>((mark) => mark.id)
+  const cardExits = useListExitMotion<(typeof cardList)[number]>((card) => card.id)
+  const clearMarkExits = markExits.clear
+  const clearCardExits = cardExits.clear
+  useEffect(() => {
+    clearMarkExits()
+    clearCardExits()
+  }, [clearCardExits, clearMarkExits, unitDir])
+  const renderedMarks = markExits.merge('marks', items)
+  const renderedCards = cardExits.merge('cards', cardList)
   const copyCitation = (quote: string, page: number, comment?: string): void => {
     void navigator.clipboard
       .writeText(
@@ -228,97 +240,106 @@ function AnnotationsPane({
       )
       .catch(() => undefined)
   }
-  if (items.length === 0 && cardList.length === 0) {
+  if (renderedMarks.length === 0 && renderedCards.length === 0) {
     return <p className="p-2 text-[12px] text-ds-faint">{t('writePaperReaderNoAnnotations')}</p>
   }
   return (
-    <ul className="space-y-1.5">
-      {items.map((mark) => (
-        <li key={mark.id} className="group rounded-lg border border-ds-border-muted p-2">
-          <button
-            type="button"
-            className="block w-full text-left"
-            disabled={!pdfSha256 || mark.pdfSha256 !== pdfSha256}
-            onClick={() => onJumpToPage(mark.page)}
-          >
-            {!mark.pdfSha256 || mark.pdfSha256 !== pdfSha256 ? <p className="text-[11px] text-amber-700 dark:text-amber-300">{t('paperEvidenceHiddenMarks')}</p> : null}
-            <span className="text-[10.5px] text-ds-faint">{t('writePdfPageLabel', { page: mark.page })}</span>
-            <p className="line-clamp-2 text-[12px] leading-4 text-ds-ink">{mark.quote}</p>
-            {mark.comment ? (
-              <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-4 text-ds-muted">{mark.comment}</p>
-            ) : null}
-          </button>
-          <button type="button" className="mt-2 text-xs text-accent disabled:opacity-40" disabled={evidenceBusy} onClick={() => onSaveEvidence(mark.id)}>{t('paperEvidenceSave')}</button>
-          <span className="mt-1 flex flex-wrap items-center gap-2">
+    <ul className="flex flex-col gap-1.5">
+      {renderedMarks.map(({ item: mark, exiting }) => (
+        <ListExitRow key={mark.id} as="li" exiting={exiting} gap={6}>
+          <div className="group rounded-lg border border-ds-border-muted p-2">
             <button
               type="button"
-              className="inline-flex items-center text-[11px] text-ds-muted hover:text-accent"
-              onClick={() => copyCitation(mark.quote, mark.page, mark.comment)}
+              className="block w-full text-left"
+              disabled={!pdfSha256 || mark.pdfSha256 !== pdfSha256}
+              onClick={() => onJumpToPage(mark.page)}
             >
-              <Link2 className="mr-1 inline h-3 w-3" />
-              {t('writePaperReaderCopyCitation')}
+              {!mark.pdfSha256 || mark.pdfSha256 !== pdfSha256 ? <p className="text-[11px] text-amber-700 dark:text-amber-300">{t('paperEvidenceHiddenMarks')}</p> : null}
+              <span className="text-[10.5px] text-ds-faint">{t('writePdfPageLabel', { page: mark.page })}</span>
+              <p className="line-clamp-2 text-[12px] leading-4 text-ds-ink">{mark.quote}</p>
+              {mark.comment ? (
+                <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-4 text-ds-muted">{mark.comment}</p>
+              ) : null}
             </button>
-            <button
-              type="button"
-              className="inline-flex items-center text-[11px] text-red-500"
-              onClick={() => onDelete(mark.id)}
-            >
-              <Trash2 className="mr-1 inline h-3 w-3" />
-              {t('writePaperReaderDelete')}
-            </button>
-          </span>
-        </li>
+            <button type="button" className="mt-2 text-xs text-accent disabled:opacity-40" disabled={evidenceBusy} onClick={() => onSaveEvidence(mark.id)}>{t('paperEvidenceSave')}</button>
+            <span className="mt-1 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="inline-flex items-center text-[11px] text-ds-muted hover:text-accent"
+                onClick={() => copyCitation(mark.quote, mark.page, mark.comment)}
+              >
+                <Link2 className="mr-1 inline h-3 w-3" />
+                {t('writePaperReaderCopyCitation')}
+              </button>
+              <button
+                type="button"
+                className="inline-flex items-center text-[11px] text-red-500"
+                onClick={() => {
+                  markExits.begin(mark.id)
+                  onDelete(mark.id)
+                }}
+              >
+                <Trash2 className="mr-1 inline h-3 w-3" />
+                {t('writePaperReaderDelete')}
+              </button>
+            </span>
+          </div>
+        </ListExitRow>
       ))}
-      {cardList.map((card) => {
+      {renderedCards.map(({ item: card, exiting }) => {
         const visual = card.kind === 'visual'
         const quote = visual ? '' : (card.quote ?? '')
         const label = visual ? (card.comment ?? '') : quote
         return (
-          <li
-            key={card.id}
-            className={`group rounded-lg border p-2 ${
-              visual ? 'border-dashed border-[#3b82f6]/50' : 'border-accent-tint/30 bg-accent-tint/5'
-            }`}
-          >
-            <button
-              type="button"
-              className="block w-full text-left"
-              disabled={visual && (!pdfSha256 || card.pdfSha256 !== pdfSha256)}
-              onClick={() => onJumpToPage(card.page)}
+          <ListExitRow key={card.id} as="li" exiting={exiting} gap={6}>
+            <div
+              className={`group rounded-lg border p-2 ${
+                visual ? 'border-dashed border-[#3b82f6]/50' : 'border-accent-tint/30 bg-accent-tint/5'
+              }`}
             >
-              <span className="text-[10.5px] text-ds-faint">
-                {t('writePdfPageLabel', { page: card.page })}
-                {visual ? ` · ${t('writePaperReaderRegionMark')}` : ''}
-              </span>
-              {label ? (
-                <p className="line-clamp-2 text-[12px] leading-4 text-ds-ink">{label}</p>
+              <button
+                type="button"
+                className="block w-full text-left"
+                disabled={visual && (!pdfSha256 || card.pdfSha256 !== pdfSha256)}
+                onClick={() => onJumpToPage(card.page)}
+              >
+                <span className="text-[10.5px] text-ds-faint">
+                  {t('writePdfPageLabel', { page: card.page })}
+                  {visual ? ` · ${t('writePaperReaderRegionMark')}` : ''}
+                </span>
+                {label ? (
+                  <p className="line-clamp-2 text-[12px] leading-4 text-ds-ink">{label}</p>
+                ) : null}
+                {card.translation ? (
+                  <p className="mt-0.5 line-clamp-3 text-[11.5px] leading-4 text-ds-muted">{card.translation}</p>
+                ) : null}
+              </button>
+              {visual ? <button type="button" className="mt-2 text-xs text-accent disabled:opacity-40" disabled={evidenceBusy} onClick={() => onSaveEvidence(card.id)}>{t('paperEvidenceSave')}</button> : null}
+              {visual ? (
+                <span className="mt-1 hidden items-center gap-2 group-hover:flex">
+                  <button
+                    type="button"
+                    className="inline-flex items-center text-[11px] text-ds-muted hover:text-accent"
+                    onClick={() => copyCitation(label, card.page, card.comment)}
+                  >
+                    <Link2 className="mr-1 inline h-3 w-3" />
+                    {t('writePaperReaderCopyCitation')}
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex items-center text-[11px] text-red-500"
+                    onClick={() => {
+                      cardExits.begin(card.id)
+                      onDelete(card.id)
+                    }}
+                  >
+                    <Trash2 className="mr-1 inline h-3 w-3" />
+                    {t('writePaperReaderDelete')}
+                  </button>
+                </span>
               ) : null}
-              {card.translation ? (
-                <p className="mt-0.5 line-clamp-3 text-[11.5px] leading-4 text-ds-muted">{card.translation}</p>
-              ) : null}
-            </button>
-            {visual ? <button type="button" className="mt-2 text-xs text-accent disabled:opacity-40" disabled={evidenceBusy} onClick={() => onSaveEvidence(card.id)}>{t('paperEvidenceSave')}</button> : null}
-            {visual ? (
-              <span className="mt-1 hidden items-center gap-2 group-hover:flex">
-                <button
-                  type="button"
-                  className="inline-flex items-center text-[11px] text-ds-muted hover:text-accent"
-                  onClick={() => copyCitation(label, card.page, card.comment)}
-                >
-                  <Link2 className="mr-1 inline h-3 w-3" />
-                  {t('writePaperReaderCopyCitation')}
-                </button>
-                <button
-                  type="button"
-                  className="inline-flex items-center text-[11px] text-red-500"
-                  onClick={() => onDelete(card.id)}
-                >
-                  <Trash2 className="mr-1 inline h-3 w-3" />
-                  {t('writePaperReaderDelete')}
-                </button>
-              </span>
-            ) : null}
-          </li>
+            </div>
+          </ListExitRow>
         )
       })}
     </ul>
@@ -347,21 +368,28 @@ function ReferencesPane({
     | { phase: 'error'; message: string }
   >({ phase: 'idle' })
 
-  const load = (force: boolean): void => {
-    if (typeof window.kunGui?.paperFetchReferences !== 'function') return
+  const request = useRef(0)
+  const load = useCallback((force: boolean): void => {
+    const current = ++request.current
+    if (typeof window.kunGui?.paperFetchReferences !== 'function') {
+      setState({ phase: 'error', message: t('paperReferencesUnavailable') })
+      return
+    }
     setState({ phase: 'loading' })
     void window.kunGui.paperFetchReferences({ workspaceRoot, unitDir, force, kind }).then((result) => {
+      if (request.current !== current) return
       if (result.ok) setState({ phase: 'done', items: result.items, fromCache: result.fromCache })
       else setState({ phase: 'error', message: result.message })
     }).catch((error: unknown) => {
+      if (request.current !== current) return
       setState({ phase: 'error', message: error instanceof Error ? error.message : String(error) })
     })
-  }
+  }, [workspaceRoot, unitDir, kind, t])
 
   useEffect(() => {
     load(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceRoot, unitDir, kind])
+    return () => { request.current += 1 }
+  }, [load])
 
   // "已在库中" is computed at render time against the library entries.
   const findInLibrary = (ref: PaperReferenceItem) => findPaperReferenceEntry(entries, ref)
@@ -391,14 +419,14 @@ function ReferencesPane({
   }
 
   if (state.phase === 'loading' || state.phase === 'idle') {
-    return <div className="flex items-center gap-2 p-2 text-[12px] text-ds-muted"><Loader2 className="h-3.5 w-3.5 animate-spin" /></div>
+    return <div role="status" className="flex items-center gap-2 p-2 text-[13px] text-ds-muted"><Loader2 aria-hidden className="h-3.5 w-3.5 motion-safe:animate-spin" />{t('loading')}</div>
   }
   if (state.phase === 'error') {
     return (
       <div className="p-2">
-        <p className="text-[12px] text-red-500">{state.message}</p>
-        <button type="button" className="mt-1 text-[12px] text-accent" onClick={() => load(true)}>
-          {t('writePaperReaderRetry')}
+        <p role="alert" className="text-[13px] leading-5 text-ds-status-danger [overflow-wrap:anywhere]">{state.message}</p>
+        <button type="button" className="mt-1 py-1 text-[13px] text-accent underline" onClick={() => load(true)}>
+          {t('workbenchRetryLoad')}
         </button>
       </div>
     )

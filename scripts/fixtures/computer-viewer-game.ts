@@ -16,9 +16,17 @@ export async function exerciseViewerGameSwitch(window: BrowserWindow) {
     for(const choice of ['game60','balanced']){
       const previous=video.srcObject
       quality.value=choice; quality.dispatchEvent(new Event('change'))
-      await until(choice,()=>!quality.disabled && video.srcObject && video.srcObject!==previous && video.videoWidth>0)
+      await until(choice,()=>!quality.disabled && !document.getElementById('control').disabled && video.srcObject && video.srcObject!==previous && video.videoWidth>0)
       const audio=video.srcObject.getAudioTracks().filter(track=>track.readyState==='live')
       if(audio.length!==(choice==='game60'?1:0)) throw Error('Unexpected negotiated audio tracks')
+      if(choice==='game60' && document.getElementById('audio-toggle')){
+        const toggle=document.getElementById('audio-toggle')
+        await until('playback',()=>toggle.getAttribute('aria-pressed')==='true')
+        toggle.click()
+        if(!video.muted) throw Error('Mute did not affect local playback')
+        toggle.click()
+        if(video.muted) throw Error('Unmute did not restore playback')
+      }
       if(previous.getTracks().some(track=>track.readyState!=='ended')) throw Error('Old capture track still live')
     }
   })()`)

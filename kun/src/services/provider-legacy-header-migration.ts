@@ -35,7 +35,7 @@ export async function protectLegacyRegistryHeaders(dataDir: string, document: Re
 }
 
 /** Preserve orphan references in the Registry's existing recovery queue before retiring the journal. */
-export async function retireLegacyHeaderJournal(dataDir: string, file: AtomicJsonFile<RegistryDocument>,
+export async function retireLegacyHeaderJournal(dataDir: string, file: Pick<AtomicJsonFile<RegistryDocument>, 'update'>,
   fallback: () => RegistryDocument): Promise<void> {
   const journal = new AtomicJsonFile(join(dataDir, 'provider-header-migration.v1.json'), (value) => Journal.parse(value), false)
   const prepared = await journal.read(empty)

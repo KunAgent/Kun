@@ -78,7 +78,7 @@ import {
   type SessionUpdate
 } from './acp-schema.js'
 import type { AcpDebugLog } from './acp-jsonrpc.js'
-import type { AcpMcpCapabilities, KunToolsMcpProvider } from './kun-tools-mcp.js'
+import { buildKunToolsMcpInstruction, type AcpMcpCapabilities, type KunToolsMcpProvider } from './kun-tools-mcp.js'
 
 /** How long the runtime waits for prompt settlement after session/cancel. */
 export const ACP_CANCEL_SETTLE_MS = 5_000
@@ -256,7 +256,7 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       turnId,
       // Only a kun-gateway route is metered call by call by the loopback gateway; a
       // native login (which may carry its own API key in the environment) reports its own usage.
-      { gatewayMetered: credentialMode === 'kun-gateway' }
+      { gatewayMetered: credentialMode === 'kun-gateway', coalesceDeltas: true }
     )
     const timing = harnessTurnTiming(threadId, turnId)
     let emitQueue: Promise<void> = Promise.resolve()
@@ -289,6 +289,7 @@ export class AcpRuntime implements DelegatedTurnRuntime {
     let kunToolsServers: import('./acp-schema.js').McpServer[] = []
     const sessionMcpServers = (sessionKey: string) => {
       kunToolsServers = this.deps.kunToolsMcp?.servers({
+        workspaceRoots: ctx.workspaceRoots,
         sessionKey,
         threadId,
         turnId,
@@ -484,8 +485,12 @@ export class AcpRuntime implements DelegatedTurnRuntime {
     try {
       // The gate only applies to the main desktop Code surface; it reads the
       // real per-turn MCP descriptor, never a static capability claim.
-      delivery = acpDesignDelivery(this.deps.designDelivery, thread, turn, kunToolsServers.length > 0, items)
+      delivery = acpDesignDelivery(this.deps.designDelivery, thread, turn, kunToolsServers.length > 0, items, definition.id)
       const designInstruction = await delivery?.instructions(userItem.text)
+      const clientSurface = resolveTurnClientSurface(turn)
+      const kunToolsInstruction = kunToolsServers.length > 0
+        ? buildKunToolsMcpInstruction(kunToolsServers[0]!.name, clientSurface)
+        : undefined
       const prompt = buildAcpPromptBlocks({
         handoffBrief: turnHandoff?.brief.text,
         historyTranscript:
@@ -497,7 +502,8 @@ export class AcpRuntime implements DelegatedTurnRuntime {
               )
             : undefined,
         instructionBlocks: sessionInstructions(preparation, [
-          ...instructionBlocks, buildClientSurfaceInstruction(resolveTurnClientSurface(turn)),
+          ...instructionBlocks, buildClientSurfaceInstruction(clientSurface),
+          ...(kunToolsInstruction ? [kunToolsInstruction] : []),
           ...providerModuleFor(definition)?.acp?.turnInstructions ?? []
         ], false, designInstruction ? [...turnDynamicContext.instructions, designInstruction] : turnDynamicContext.instructions),
         ...userInput,
@@ -532,11 +538,15 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       const exchange = createAcpPromptExchange({
         sessionId: session.sessionId, harnessId: definition.id, prompt, deadlineMs: promptDeadline,
         signal, streamFailure, continuePendingTools, rpc: conn.rpc, mapper, emitter, timing,
-        queued: () => emitQueue, assertLive: () => { if (streamError) throw streamError },
+        queued: () => emitQueue.then(() => emitter.flush()), assertLive: () => { if (streamError) throw streamError },
         onIncomplete: failStream, beforeCorrection: beforeFollowUp,
-        settle: async (main) => companions?.afterPrompt({
-          followUp: !signal.aborted && main.stopReason !== 'cancelled' && main.stopReason !== 'refusal'
-        }),
+        settle: async (main) => {
+          await emitQueue
+          await emitter.flush()
+          return companions?.afterPrompt({
+            followUp: !signal.aborted && main.stopReason !== 'cancelled' && main.stopReason !== 'refusal'
+          })
+        },
         onPromptUsage: (usage) => companions?.rememberPromptUsage(usage),
         correction: (stopReason, timeLeft) => delivery?.correction(stopReason, timeLeft)
       })
@@ -554,7 +564,8 @@ export class AcpRuntime implements DelegatedTurnRuntime {
         sendGuidance: async (entries) => {
           const guidanceDocuments = await resolveAcpDocuments(
             this.deps.attachmentStore, threadId, workspace,
-            entries.flatMap((entry) => entry.attachmentIds ?? [])
+            entries.flatMap((entry) => entry.attachmentIds ?? []),
+            { imageCapable }
           )
           // An admitted change of deliverable takes precedence over the initial request.
           const guidanceText = entries.map((entry) => entry.text).join('\n\n')
@@ -585,6 +596,7 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       await emitter.emitAll(resultDrafts)
       await emitter.emitAll(await collectAcpSessionUsage(sessionUsage, mapper.observedFacts, { threadId, turnId, harnessId: definition.id, ...(model ? { model } : {}) }))
       await emitter.emitAll(mapper.flush())
+      await emitter.flush()
       if (streamError) throw streamError
       if (!signal.aborted && promptResult.stopReason !== 'cancelled' && promptResult.stopReason !== 'refusal') {
         delivery?.assertPublished()
@@ -637,6 +649,7 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       await emitQueue.catch(() => undefined)
       if (companions) await emitter.emitAll(await companions.abandon()).catch(() => undefined)
       await emitter.emitAll(mapper.flush()).catch(() => undefined)
+      await emitter.flush().catch(() => undefined)
       await finishAcpTrace(trace, { kind: 'error', error })
       trace = undefined
       if (
@@ -659,6 +672,7 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       return 'failed'
     } finally {
       acceptEvidence = false
+      emitter.dispose()
       // Release the turn-scoped bridge listener/authorization even when a
       // preflight capability error fired before the prompt exchange existed.
       delivery?.close()

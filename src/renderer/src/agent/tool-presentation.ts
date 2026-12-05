@@ -6,7 +6,7 @@ import { boundCompleteToolPresentation } from '../../../../kun/src/contracts/too
 import { acpToolDisplay } from '@shared/tool-presentation'
 
 const STATES = new Set<ToolPresentationState>(['pending', 'running', 'completed', 'failed', 'canceled'])
-const TEXT_FIELDS = ['title', 'name', 'server', 'error', 'text', 'filePath', 'fileContent', 'patch', 'command', 'cwd', 'query', 'url', 'startedAt', 'finishedAt'] as const
+const TEXT_FIELDS = ['title', 'name', 'server', 'error', 'text', 'filePath', 'fileContent', 'patch', 'diffDigest', 'command', 'cwd', 'query', 'url', 'startedAt', 'finishedAt'] as const
 const NUMBER_FIELDS = ['line', 'offset', 'limit', 'statusCode', 'durationMs'] as const
 
 export function toolPresentationFromItem(item: CoreTurnItemJson): ToolPresentation {

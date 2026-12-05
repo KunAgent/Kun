@@ -259,7 +259,7 @@ describe('FloatingComposer input history and footer hints', () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Send"/)
   })
 
-  it('renders the Code/Design picker after add and before Plan', () => {
+  it('folds the Agent/surface picker into the model capsule instead of a standalone toolbar trigger', () => {
     const html = renderToStaticMarkup(createElement(FloatingComposer, baseComposerProps({
       taskSurface: 'code',
       mode: 'plan',
@@ -267,10 +267,9 @@ describe('FloatingComposer input history and footer hints', () => {
       onTaskSurfaceChange: vi.fn()
     })))
 
-    expect(html).toContain('data-task-surface-trigger="true"')
-    expect(html.match(/data-task-surface-trigger/g)).toHaveLength(1)
-    expect(html.indexOf('ds-composer-menu-button')).toBeLessThan(html.indexOf('data-task-surface-trigger'))
-    expect(html.indexOf('data-task-surface-trigger')).toBeLessThan(html.indexOf('data-composer-plan-mode-badge'))
+    expect(html).not.toContain('data-task-surface-trigger')
+    expect(html).not.toContain('data-agent-mode-trigger')
+    expect(html.indexOf('ds-composer-menu-button')).toBeLessThan(html.indexOf('data-composer-plan-mode-badge'))
     expect(html).not.toContain('data-task-surface-selector')
   })
 

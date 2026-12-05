@@ -138,7 +138,8 @@ describe('listHarnessesForManager', () => {
   it('filters provider-mode groups to the harness connection kind', async () => {
     const providers: HarnessProviderModelGroup[] = [
       { providerId: 'deepseek', kind: 'http', gatewayExportable: true, models: ['deepseek-chat'] },
-      { providerId: 'cursor-prov', kind: 'cursor-sdk', models: ['composer-2'] }
+      { providerId: 'cursor-prov', kind: 'cursor-sdk', models: ['composer-2'] },
+      { providerId: 'claude-work', kind: 'agent-sdk', models: ['claude-private'] }
     ]
     const out = await listHarnessesForManager(
       deps({ providers: async () => providers })
@@ -148,9 +149,7 @@ describe('listHarnessesForManager', () => {
       { model: 'composer-2', providerId: 'cursor-prov', credentialMode: 'provider' }
     ])
     const kun = out.agents.find((entry) => entry.harnessId === 'kun')!
-    // kun (no required kind) sees every provider.
-    expect(kun.models.map((entry) => entry.providerId).sort())
-      .toEqual(['cursor-prov', 'deepseek'])
+    expect(kun.models.map((entry) => entry.providerId)).toEqual(['deepseek'])
   })
 
   it('keeps the manager current model at the head of the kun list', async () => {

@@ -1,6 +1,7 @@
+import { setAvailableDiskSpaceForTest } from '../../../kun/tests/support/disk-space-test-support'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, normalize } from 'node:path'
 import {
@@ -254,6 +255,17 @@ describe('git checkpoint storage limits (issue #651)', () => {
     if (second.ok) throw new Error('expected quota refusal')
     expect(second.reason).toBe('quota_exceeded')
     await expect(stat(join(dataDir, 'git-checkpoints', first.checkpointId))).rejects.toThrow()
+  })
+
+  it('rejects low disk space and cleans the staged checkpoint', async () => {
+    setAvailableDiskSpaceForTest(0)
+    const result = await createGitCheckpoint({
+      dataDir, workspaceRoot: repoRoot, threadId: 'thr_low_disk'
+    })
+    expect(result).toMatchObject({
+      ok: false, reason: 'quota_exceeded', message: expect.stringContaining('only 0 bytes free')
+    })
+    expect(await readdir(join(dataDir, 'git-checkpoints'))).toEqual([])
   })
 
   it('restore reports not_found for a checkpoint evicted by retention (issue #1156)', async () => {

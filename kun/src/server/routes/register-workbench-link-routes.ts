@@ -3,7 +3,7 @@ import type { RoomRuntime } from '../../rooms/room-runtime.js'
 import { RoomIdSchema } from '../../contracts/rooms.js'
 import { ResolveWorkbenchLinkSchema, WorkbenchDirectorySchema, WorkbenchLinkStatusSchema } from '../../contracts/workbench-links.js'
 import { buildWorkbenchPlan, confirmWorkbenchLink, dismissWorkbenchLink, requestWorkbenchCancel, runNowWorkbenchLink,
-  setSeriesPaused, skipMissedWorkbenchLink, updateScheduledWorkbenchLink, watchWorkbenchThread } from '../../workbench-bridge/actions.js'
+  setSeriesPaused, skipMissedWorkbenchLink, snoozeWorkbenchLink, updateScheduledWorkbenchLink, watchWorkbenchThread } from '../../workbench-bridge/actions.js'
 import { listWorkbenchLinks, readWorkbenchLink } from '../../workbench-bridge/link-store.js'
 import type { Router, RouteContext } from '../router.js'
 import { readJsonBody } from '../read-json-body.js'
@@ -55,6 +55,8 @@ export function registerWorkbenchLinkRoutes(add: Add): void {
     ({ link: await buildWorkbenchPlan(rooms.workbench, params.roomId, RoomIdSchema.parse(params.linkId), await body(request)) }))
   add('POST', '/v1/rooms/:roomId/workbench-links/:linkId/skip', async (rooms, request, { params }) =>
     ({ link: await skipMissedWorkbenchLink(rooms.workbench, params.roomId, RoomIdSchema.parse(params.linkId), await body(request)) }))
+  add('POST', '/v1/rooms/:roomId/workbench-links/:linkId/snooze', async (rooms, request, { params }) =>
+    ({ link: await snoozeWorkbenchLink(rooms.workbench, params.roomId, RoomIdSchema.parse(params.linkId), await body(request)) }))
   add('POST', '/v1/rooms/:roomId/workbench-links/:linkId/dismiss', async (rooms, request, { params }) =>
     ({ link: await dismissWorkbenchLink(rooms.workbench, params.roomId, RoomIdSchema.parse(params.linkId), await body(request)) }))
   add('POST', '/v1/rooms/:roomId/workbench-links/:linkId/cancel', async (rooms, request, { params }) => {

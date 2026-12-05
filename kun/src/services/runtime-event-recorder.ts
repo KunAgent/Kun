@@ -66,6 +66,44 @@ export class RuntimeEventRecorder {
     ;(this.options.observers ??= []).push(observer)
   }
 
+  /**
+   * Fan out events persisted directly by Manager (for example
+   * `owner_lease_expired` settlements) to local SSE subscribers and in-memory
+   * observers (`ThreadActivityRegistry`, `ActivityStore`, `ManagerRuntime`)
+   * without appending duplicate records to `events.jsonl`.
+   */
+  async syncExternalEvents(threadId: string): Promise<number> {
+    const lease = this.options.lifecycleFence?.acquire(threadId) ?? undefined
+    if (this.options.lifecycleFence && !lease) return 0
+    try {
+      return await this.enqueue(threadId, async () => {
+        const hadLocalFloor = this.lastIssuedSeq.has(threadId)
+        let sinceSeq = this.lastIssuedSeq.get(threadId)
+        if (sinceSeq === undefined) {
+          const highWater = await this.options.sessionStore.highestSeq(threadId).catch(() => 0)
+          sinceSeq = Math.max(0, highWater - 8)
+        }
+        const persisted = await this.options.sessionStore.loadEventsSince(threadId, sinceSeq).catch(() => [])
+        let synced = 0
+        for (const event of persisted) {
+          if (event.seq <= sinceSeq) continue
+          if (!hadLocalFloor && event.kind !== 'turn_failed' && event.kind !== 'turn_aborted' && event.kind !== 'turn_completed') {
+            this.noteIssuedSeq(threadId, event.seq)
+            continue
+          }
+          this.noteIssuedSeq(threadId, event.seq)
+          if (lease && !lease.isCurrent()) return synced
+          this.options.eventBus.publish(event)
+          await this.notifyObservers(event, lease)
+          synced += 1
+        }
+        return synced
+      })
+    } finally {
+      lease?.release()
+    }
+  }
+
   async record(draft: RuntimeEventDraft): Promise<RuntimeEvent> {
     // Capture a generation lease before queueing. A record already waiting
     // behind another event must stay stale even if the same id is later

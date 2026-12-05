@@ -36,6 +36,8 @@ export type RoomRequestState = {
   }
   /** Provenance of the durable reminder that woke this private request. */
   privateReminder?: import('../contracts/room-reminders.js').RoomPrivateReminder
+  /** Host-enforced read-only patrol metadata; blocks all write/dispatch tools. */
+  privateLookAround?: { focus?: string; triggeredBy: 'user' | 'reminder'; triggeredAt: string }
   privateWorkspace?: string
   /**
    * Durable steer intent for a plain user message admitted into a running

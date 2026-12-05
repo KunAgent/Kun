@@ -294,12 +294,14 @@ export async function eventually(assertion: () => void | Promise<void>, timeoutM
 async function buildBuiltinRunnerUncached(): Promise<string> {
   const run = promisify(execFile)
   const tsc = join(process.cwd(), 'node_modules', 'typescript', 'bin', 'tsc')
+  // The subprocess needs emitted modules. The build already typechecks Kun and the SDK.
   await run(process.execPath, [
     tsc,
+    '--noCheck',
     '-p',
     join(process.cwd(), '..', 'packages', 'extension-api', 'tsconfig.build.json')
   ])
-  await run(process.execPath, [tsc, '-p', join(process.cwd(), 'tsconfig.build.json')])
+  await run(process.execPath, [tsc, '--noCheck', '-p', join(process.cwd(), 'tsconfig.build.json')])
   return join(process.cwd(), 'dist', 'extensions', 'host-runner.js')
 }
 

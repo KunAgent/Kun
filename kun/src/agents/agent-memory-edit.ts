@@ -10,7 +10,7 @@ import type { z } from 'zod'
 
 type EditJob = { id: string; phase: 'edit'; status: 'prepared' | 'completed' | 'conflicted';
   participantAgentId: string; memoryId: string; input: z.infer<typeof AgentMemoryEdit>;
-  fingerprint: string; error?: string }
+  fingerprint: string; conversationId?: string; error?: string }
 async function finish(service: AgentMemoryService, row: RoomStoredDocument<EditJob>, memory: MemoryRecord) {
   const job = row.value
   const result = { memory, fingerprint: canonicalMemoryHash(memory) }
@@ -40,7 +40,7 @@ async function finishErasure(service: AgentMemoryService, row: RoomStoredDocumen
 async function apply(service: AgentMemoryService, row: RoomStoredDocument<EditJob>) {
   const job = row.value, input = job.input
   let current: MemoryRecord
-  try { current = await service.find(job.participantAgentId, job.memoryId) }
+  try { current = await service.find(job.participantAgentId, job.memoryId, job.conversationId) }
   catch (error) {
     const erasedIds = input.erase ? await service.store().erasureReceipt?.(job.id) : undefined
     if (erasedIds?.length) return finishErasure(service, row, erasedIds)
@@ -49,7 +49,7 @@ async function apply(service: AgentMemoryService, row: RoomStoredDocument<EditJo
   if (current.agentContext?.lastOperationId === job.id) return finish(service, row, current)
   if (canonicalMemoryHash(current) !== input.expectedFingerprint) throw new RoomStoreConflictError('memory changed; reload before editing')
   const owner = current.agentContext!
-  const access = { agent: { agentId: job.participantAgentId, manage: true,
+  const access = { agent: { agentId: job.participantAgentId, manage: true, conversationId: job.conversationId,
     operationId: job.id, expectedFingerprint: input.expectedFingerprint } }
   if (input.erase || input.rollbackRevision !== undefined) {
     const store = service.store()
@@ -72,9 +72,9 @@ async function apply(service: AgentMemoryService, row: RoomStoredDocument<EditJo
   if (input.forget) await service.scrubForgotten({ force: true })
   return finish(service, row, memory)
 }
-export async function recoverAgentMemoryEdits(service: AgentMemoryService, memoryId?: string) {
+export async function recoverAgentMemoryEdits(service: AgentMemoryService, memoryId?: string, roomId?: string) {
   const rows = await service.agents.store.list<EditJob>('agent_memory_job', {
-    taskId: memoryId, phase: 'edit', status: 'prepared', order: 'asc', limit: 50 })
+    taskId: memoryId, roomId, phase: 'edit', status: 'prepared', order: 'asc', limit: 50 })
   for (const row of rows) {
     try {
       const parsed = AgentMemoryEdit.safeParse(row.value.input)
@@ -91,14 +91,17 @@ export async function recoverAgentMemoryEdits(service: AgentMemoryService, memor
     }
   }
 }
-export async function editAgentMemory(service: AgentMemoryService, agentId: string, id: string, raw: unknown) {
+export async function editAgentMemory(service: AgentMemoryService, agentId: string, id: string, raw: unknown, conversationId?: string) {
   const input = AgentMemoryEdit.parse(raw)
   if (input.erase && input.eraseConfirmation?.memoryId !== id) {
     throw new RoomStoreConflictError('confirm the exact memory before irreversible erasure')
   }
   await service.agents.get(agentId)
-  await recoverAgentMemoryEdits(service, id)
-  const key = agentStableId('agent-memory-edit', agentId, id, input.clientRequestId)
+  if (conversationId !== undefined) await service.find(agentId, id, conversationId)
+  await recoverAgentMemoryEdits(service, id, conversationId)
+  const key = conversationId === undefined
+    ? agentStableId('agent-memory-edit', agentId, id, input.clientRequestId)
+    : agentStableId('agent-memory-edit', agentId, id, conversationId, input.clientRequestId)
   const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex')
   const replay = await service.agents.store.getRequest(key)
   if (replay) {
@@ -106,7 +109,7 @@ export async function editAgentMemory(service: AgentMemoryService, agentId: stri
     return replay.result
   }
   let current: MemoryRecord
-  try { current = await service.find(agentId, id) }
+  try { current = await service.find(agentId, id, conversationId) }
   catch (error) {
     if (input.erase && input.eraseConfirmation?.memoryId === id && input.eraseConfirmation.irreversible) {
       const completed = await service.agents.store.list<EditJob>('agent_memory_job', {
@@ -119,6 +122,7 @@ export async function editAgentMemory(service: AgentMemoryService, agentId: stri
     }
     throw error
   }
+  if (conversationId !== undefined && current.deletedAt) throw new RoomStoreConflictError('memory was already forgotten')
   if (canonicalMemoryHash(current) !== input.expectedFingerprint) throw new RoomStoreConflictError('memory changed; reload before editing')
   if (input.shared && current.type !== 'preference') throw new RoomStoreConflictError('only a preference can be universal')
   if (input.content && containsCredentialLikeData({ content: input.content, type: current.type,
@@ -145,7 +149,7 @@ export async function editAgentMemory(service: AgentMemoryService, agentId: stri
     afterSeq = rooms.at(-1)!.seq
   }
   if (missingRoots.size) throw new RoomStoreConflictError('share only to an authorized canonical project')
-  const job: EditJob = { id: key, phase: 'edit', status: 'prepared', participantAgentId: agentId, memoryId: id, input, fingerprint: hash }
+  const job: EditJob = { id: key, phase: 'edit', status: 'prepared', participantAgentId: agentId, memoryId: id, input, fingerprint: hash, conversationId }
   await service.agents.store.commit({ requestId: 'prepare:' + key, fingerprint: hash,
     checks: [{ kind: 'agent_memory_job', id: key, expectedRevision: null }],
     puts: [{ kind: 'agent_memory_job', id: key, roomId: current.agentContext!.sourceConversationId, taskId: id, value: job }] })

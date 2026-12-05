@@ -1,9 +1,11 @@
 import type { AttachmentStore } from '../attachments/attachment-store.js'
 import type { UserFileReference, UserTurnItem } from '../contracts/items.js'
+import type { SteeringEntry } from '../contracts/turns.js'
 import { userMessageTextWithComposerContexts } from '../domain/composer-context.js'
 import { resolveAcpDocuments } from '../runtime/acp/acp-attachment-documents.js'
 import { resolveAcpImages } from '../runtime/acp/acp-runtime-lifecycle.js'
 import { attachmentFallbackPaths, buildAcpPromptBlocks, type AcpPromptInput } from '../runtime/acp/acp-prompt.js'
+import type { HarnessTurnImage } from './harness-session.js'
 
 export type SessionUserInput = Pick<AcpPromptInput,
   'userText' | 'images' | 'attachmentPaths' | 'documents' | 'unreadableDocuments'> & {
@@ -39,7 +41,13 @@ export async function resolveSessionUserInput(input: {
 }): Promise<SessionUserInput> {
   const userItem = sessionUserItem(input.userItem, input.pending)
   const attachmentIds = userItem.attachmentIds ?? []
-  const documents = await resolveAcpDocuments(input.attachmentStore, input.threadId, input.workspace, attachmentIds)
+  const documents = await resolveAcpDocuments(
+    input.attachmentStore,
+    input.threadId,
+    input.workspace,
+    attachmentIds,
+    { imageCapable: input.imageCapable }
+  )
   return {
     userText: userMessageTextWithComposerContexts(userItem),
     images: await resolveAcpImages(input.attachmentStore, input.threadId, input.workspace, attachmentIds, input.imageCapable),
@@ -48,6 +56,39 @@ export async function resolveSessionUserInput(input: {
     documents: documents.documents,
     unreadableDocuments: documents.unreadable
   }
+}
+
+export async function resolveSessionGuidanceInput(input: {
+  entries: readonly SteeringEntry[]
+  attachmentStore?: AttachmentStore
+  threadId: string
+  workspace: string
+  imageCapable: boolean
+}): Promise<{ userText: string; images: readonly HarnessTurnImage[] }> {
+  const attachmentIds = [...new Set(input.entries.flatMap((entry) => entry.attachmentIds ?? []))]
+  const documents = await resolveAcpDocuments(
+    input.attachmentStore,
+    input.threadId,
+    input.workspace,
+    attachmentIds,
+    { imageCapable: input.imageCapable }
+  )
+  const images = await resolveAcpImages(
+    input.attachmentStore,
+    input.threadId,
+    input.workspace,
+    attachmentIds,
+    input.imageCapable
+  )
+  const userText = sessionUserTextWithDocuments({
+    userText: input.entries.map((entry) => entry.text).join('\n\n'),
+    images,
+    attachmentPaths: [],
+    fileReferences: [],
+    documents: documents.documents,
+    unreadableDocuments: documents.unreadable
+  })
+  return { userText, images }
 }
 
 /** Native text/image protocols carry the same document warnings as ACP. */

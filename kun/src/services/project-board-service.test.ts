@@ -152,6 +152,26 @@ describe('ProjectBoardService', () => {
     expect(next.cards[0]).toMatchObject({ kind: 'manual', priority: 'P0' })
   })
 
+  it('archives dispatch cards through a board overlay without touching the dispatch intent', async () => {
+    const { workspace, store, service } = await harness()
+    const canonical = await realpath(workspace)
+    const initial = await service.snapshot({ workspace })
+    const next = await service.patchDispatchCard('adi_stale', {
+      workspace, expectedRevision: initial.revision, archived: true
+    })
+    expect(next.revision).toBe(initial.revision + 1)
+    const document = (await store.read(canonical)).document
+    expect(document.revision).toBe(initial.revision + 1)
+    expect(document.dispatchOverlays).toMatchObject({ adi_stale: { archived: true } })
+    expect(document.manualCards).toEqual({})
+    const restored = await service.patchDispatchCard('adi_stale', {
+      workspace, expectedRevision: next.revision, archived: false
+    })
+    expect(restored.revision).toBe(next.revision + 1)
+    expect((await store.read(canonical)).document.dispatchOverlays)
+      .toMatchObject({ adi_stale: { archived: false } })
+  })
+
   it('stores overlays by thread and todo identity without changing Plan titles', async () => {
     const { workspace, threads, service } = await harness()
     const thread = createThreadRecord({ id: 'thr_plan', title: 'Plan thread', workspace, model: 'test' })

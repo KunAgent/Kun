@@ -2,19 +2,22 @@ import { useTranslation } from 'react-i18next'
 import { useHarnessStore, loadHarnessModels } from '../../store/harness-store'
 import { checkHarnessUpdate, hasHarnessUpdate, useHarnessUpdateStore } from '../../store/harness-update-store'
 import { useChatStore } from '../../store/chat-store'
+import { useClaudeAccountModels } from '../../hooks/use-claude-accounts'
 
-export function AgentModelCatalogFooter({ harnessId, selectedModel }: { harnessId: string; selectedModel?: string }) {
+export function AgentModelCatalogFooter({ harnessId, selectedModel, claudeAccountId }: { harnessId: string; selectedModel?: string; claudeAccountId?: string }) {
   const { t } = useTranslation('common')
-  const models = useHarnessStore((state) => state.models[harnessId])
+  const systemModels = useHarnessStore((state) => state.models[harnessId])
+  const account = useClaudeAccountModels(claudeAccountId)
+  const models = claudeAccountId ? account : systemModels
   const update = useHarnessUpdateStore((state) => state.entries[harnessId])
-  const status = models?.catalogStatus
+  const status = claudeAccountId ? undefined : systemModels?.catalogStatus
   const missingModel = selectedModel && selectedModel !== 'default' && models?.models?.length &&
-    (status?.source === 'native' || status?.source === 'cache') && !models.models.includes(selectedModel)
+    (claudeAccountId || status?.source === 'native' || status?.source === 'cache') && !models.models.includes(selectedModel)
   // A failed lookup with no list is not a "reference catalog"; a failed
   // refresh over a list already shown keeps that list and says it is stale.
-  const failedCode = status?.error?.code ?? models?.errorCode
+  const failedCode = status?.error?.code ?? (claudeAccountId ? undefined : systemModels?.errorCode)
   // A failed per-model detail lookup is not a catalog failure.
-  const failed = !models?.loading && (Boolean(status?.error) || (Boolean(models?.error) && !models?.models.length))
+  const failed = !models?.loading && (Boolean(status?.error) || (Boolean(models?.error) && (claudeAccountId || !models?.models.length)))
   const sourceLabel = !status ? undefined
     : failed && !models?.models.length ? t('agentUpdate.catalog.failed')
       : failed ? t('agentUpdate.catalog.stale')
@@ -34,7 +37,8 @@ export function AgentModelCatalogFooter({ harnessId, selectedModel }: { harnessI
     {hasHarnessUpdate(harnessId) ? <button type="button" className="mb-2 block text-left text-accent" onClick={manage}>{t('agentUpdate.modelHint')}</button> : null}
     {missingModel ? <p className="mb-2 text-orange-600">{t('agentUpdate.modelMissing')}</p> : null}
     <div className="flex flex-wrap gap-x-3 gap-y-1">
-      <button type="button" disabled={models?.loading} className="hover:text-ds-ink disabled:opacity-50" onClick={() => { void loadHarnessModels(harnessId, true) }}>{t('agentUpdate.refreshModels')}</button>
+      <button type="button" disabled={models?.loading} className="hover:text-ds-ink disabled:opacity-50"
+        onClick={() => { if (claudeAccountId) void account.refresh(); else void loadHarnessModels(harnessId, true) }}>{t('agentUpdate.refreshModels')}</button>
       <button type="button" disabled={update?.loading} className="hover:text-ds-ink disabled:opacity-50" onClick={() => { void checkHarnessUpdate(harnessId, true) }}>
         {update?.loading ? t('agentUpdate.checking') : t('agentUpdate.check')}
       </button>

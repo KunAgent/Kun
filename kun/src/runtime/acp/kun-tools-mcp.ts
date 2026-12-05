@@ -6,11 +6,33 @@
  */
 import type { WorkspaceRootSet } from '../workspace-roots.js'
 import type { HarnessId } from '../../contracts/harness.js'
+import type { TurnClientSurface } from '../../contracts/turns.js'
 import {
   HARNESS_TOKEN_PREFIX,
   type HarnessTokenService
 } from '../../harness/harness-token-service.js'
 import { capabilityFlagOn, type McpServer } from './acp-schema.js'
+
+/**
+ * Stable session-level guidance for harnesses attached to Kun's MCP bridge.
+ * Lazy MCP clients (such as Devin) only list server names until the model
+ * explicitly queries `mcp_list_tools`, so name the server and its desktop
+ * canvas surface without granting ambient authority.
+ */
+export function buildKunToolsMcpInstruction(
+  serverName: string,
+  surface: TurnClientSurface
+): string {
+  const desktopSurfaces = surface === 'gui'
+    ? 'the built-in editable Kun canvas (mcp_kun_canvas_canvas_create, mcp_kun_canvas_canvas_open, mcp_kun_canvas_canvas_read, mcp_kun_canvas_canvas_apply, mcp_kun_canvas_canvas_list, mcp_kun_canvas_canvas_export), UI design boards, interactive widgets, '
+    : ''
+  const target = surface === 'gui' ? 'a Kun canvas or Kun tool' : 'a Kun tool'
+  return [
+    `Kun-managed capabilities (${desktopSurfaces}MCP tools, skills, memory, media, and delegation) are exposed on the "${serverName}" MCP server when advertised for this turn.`,
+    `If your client loads MCP tools lazily, list tools on "${serverName}" (for example via mcp_list_tools) before concluding ${target} is unavailable.`,
+    'Use only the tools actually advertised for this turn; their execution remains governed by Kun approval and sandbox policy.'
+  ].join(' ')
+}
 
 /** What an agent's `initialize` response advertises for MCP transports. */
 export type AcpMcpCapabilities = {

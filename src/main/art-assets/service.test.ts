@@ -11,7 +11,8 @@ import { KunAvatarPartsSchema } from '../../../kun/src/contracts/kun-avatar-sche
 import { KUN_AVATAR_CATALOG } from '../../../kun/src/contracts/kun-avatar-catalog'
 let data: Awaited<ReturnType<typeof fixture>>
 const roots: string[] = []
-beforeAll(async () => { data = await fixture() })
+// Exercise storage and updates with a small signed release.
+beforeAll(async () => { data = await fixture({ oneFilePerTier: true }) })
 afterEach(async () => { installArtCatalog(null); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
 async function harness() {
   const root = await mkdtemp(join(tmpdir(), 'kun-art-test-')); roots.push(root)
@@ -33,9 +34,10 @@ async function harness() {
     release: (next: typeof manifest) => { manifest = next }, offline: () => { offline = true }, corrupt: () => { corrupt = true }, failActivate: () => { failActivate = true } }
 }
 describe('signed art releases', () => {
-  it('validates every shipped WebP and the signed manifest', () => {
-    expect(verifyEnvelope(envelope(data.manifest), publicKey).releaseId).toBe('test-v1')
-    for (const file of Object.values(data.manifest.files)) verifyFile(data.objects.get(file.sha256)!, file)
+  it('validates every shipped WebP and the signed manifest', async () => {
+    const shipped = await fixture()
+    expect(verifyEnvelope(envelope(shipped.manifest), publicKey).releaseId).toBe('test-v1')
+    for (const file of Object.values(shipped.manifest.files)) verifyFile(shipped.objects.get(file.sha256)!, file)
   })
   it('rejects changed signature, payload and wrong public key', () => {
     const value = JSON.parse(envelope(data.manifest).toString())

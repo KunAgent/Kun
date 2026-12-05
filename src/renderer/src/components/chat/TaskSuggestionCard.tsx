@@ -101,7 +101,7 @@ export function TaskSuggestionCard({ block, readOnly }: { block: ToolBlock; read
         </h4>
       </div>
       <CardBadge card={card} counts={counts} />
-      {card.state === 'settled' ? <button type="button" onClick={() => setExpanded(false)} aria-expanded
+      {card.state === 'settled' ? <button type="button" aria-label={t('collapseSection')} onClick={() => setExpanded(false)} aria-expanded
         className="mt-1 shrink-0 rounded-md p-0.5 text-ds-faint hover:bg-ds-hover hover:text-ds-ink"><ChevronDown size={14} aria-hidden /></button> : null}
     </header>
     <ol className="border-t border-ds-border-muted" data-task-suggestion-rows>

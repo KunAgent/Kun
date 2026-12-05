@@ -36,7 +36,9 @@ export const RoomReminderOptionsShape = {
   quietHours: RoomReminderQuietHoursSchema.optional(),
   dedupKey: z.string().trim().min(1).max(128).optional(),
   expiresAt: Timestamp.optional(),
-  maxOccurrences: z.number().int().min(1).max(10000).optional()
+  maxOccurrences: z.number().int().min(1).max(10000).optional(),
+  /** When true, waking runs in host-enforced read-only Look Around mode. */
+  lookAround: z.boolean().optional()
 }
 export const RoomReminderOptionsSchema = z.object(RoomReminderOptionsShape).strict()
 export type RoomReminderOptions = z.infer<typeof RoomReminderOptionsSchema>

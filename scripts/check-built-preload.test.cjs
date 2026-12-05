@@ -7,7 +7,7 @@ const { join } = require('node:path')
 const test = require('node:test')
 const { assertWorkbenchBridge, checkBuiltPreloads, executeSandboxedPreload } = require('./check-built-preload.cjs')
 
-for (const specifier of ['zod', 'node:fs', 'node:os', './shared-chunk.cjs']) {
+for (const specifier of ['zod', 'node:fs', 'node:os', './shared-chunk.cjs', 'events', 'node:events', 'timers', 'node:timers', 'url', 'node:url']) {
   test(`rejects forbidden built-preload dependency ${specifier}`, () => {
     assert.throws(() => executeSandboxedPreload(`require(${JSON.stringify(specifier)})`), {
       message: `Sandbox preload cannot require: ${specifier}`
@@ -15,15 +15,24 @@ for (const specifier of ['zod', 'node:fs', 'node:os', './shared-chunk.cjs']) {
   })
 }
 
-test('allows only the documented Electron sandbox module subset', () => {
+test('allows only Electron 45 sandbox modules and omits removed Node globals', () => {
   const loaded = executeSandboxedPreload(`
-    for (const name of ['events', 'timers', 'url']) {
+    for (const name of ['electron', 'electron/renderer', 'electron/common']) {
       require(name)
-      require('node:' + name)
     }
-    require('electron').contextBridge.exposeInMainWorld('bridge', { sandboxed: process.sandboxed })
+    require('electron').contextBridge.exposeInMainWorld('bridge', {
+      sandboxed: process.sandboxed,
+      hasBuffer: typeof Buffer !== 'undefined',
+      hasSetImmediate: typeof setImmediate !== 'undefined',
+      hasClearImmediate: typeof clearImmediate !== 'undefined'
+    })
   `)
-  assert.equal(loaded.bridges.get('bridge').sandboxed, true)
+  assert.deepEqual({ ...loaded.bridges.get('bridge') }, {
+    sandboxed: true,
+    hasBuffer: false,
+    hasSetImmediate: false,
+    hasClearImmediate: false
+  })
 })
 
 test('fails when the preload aborts before exposing the complete workbench', async () => {

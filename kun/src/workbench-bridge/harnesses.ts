@@ -8,6 +8,7 @@ import { createTurnRecord } from '../domain/turn.js'
 import { exposableProvider } from '../domain/model-gateway-export-policy.js'
 import { parseGatewayModelId } from '../harness/gateway-model-id.js'
 import { legacyProviderKindFor } from '../harness/harness-provider-kind.js'
+import { usesSystemLogin } from '../contracts/harness-accounts.js'
 import type { HarnessRouter } from '../harness/harness-router.js'
 import { legacyHarnessForProvider } from '../harness/resolve-turn-harness.js'
 import { isRetiredOpenCodeFreeConnection } from '../services/model-connection-registry-usability.js'
@@ -37,6 +38,7 @@ export class WorkbenchHarnessService {
     /** Background listing for engines with no known catalog (production: one CLI at a time). */
     probeModels?: (definition: HarnessDefinition) => Promise<string[]>
     snapshot: () => Promise<ModelConnectionSnapshot>
+    accountSnapshot?: () => Promise<ModelConnectionSnapshot>
     defaultModel: () => { model: string; providerId?: string; accountId?: string }
     /** Test seam for `HARNESS_DISCOVERY_ENGINE_BUDGET_MS`. */
     discoveryBudgetMs?: number
@@ -44,7 +46,12 @@ export class WorkbenchHarnessService {
 
   /** The effective route is saved on the card before it can start; never silently switch engines. */
   async resolve(request: WorkbenchRequest): Promise<Model> {
-    return this.resolveWithSnapshot(request, await this.deps.snapshot())
+    return this.resolveWithProfiles(request, await this.routeProfiles())
+  }
+
+  private async routeProfiles(): Promise<ModelConnectionProfile[]> {
+    const [providers, accounts] = await Promise.all([this.deps.snapshot(), this.deps.accountSnapshot?.()])
+    return [...providers.providers, ...accounts?.providers ?? []]
   }
 
   /** Native permission declarations can only narrow the source conversation's authority. */
@@ -86,11 +93,11 @@ export class WorkbenchHarnessService {
       .some((entry) => normalized.includes(entry.toLocaleLowerCase().replace(/[\s_-]+/g, ' ')))
   }
 
-  private async resolveWithSnapshot(request: WorkbenchRequest, snapshot: ModelConnectionSnapshot, knownStatus?: HarnessStatus | null): Promise<Model> {
+  private async resolveWithProfiles(request: WorkbenchRequest, profiles: ModelConnectionProfile[], knownStatus?: HarnessStatus | null): Promise<Model> {
     const selected: Model = request.execution?.model ?? this.deps.defaultModel()
-    const provider = snapshot.providers.find((entry) => entry.id === selected.providerId)
+    const provider = profiles.find((entry) => entry.id === selected.providerId)
     const harnessId = selected.harnessId ?? legacyHarnessForProvider(selected.providerId, {
-      byId: Object.fromEntries(snapshot.providers.map((entry) => [entry.id, entry.kind])), defaultKind: 'http'
+      byId: Object.fromEntries(profiles.map((entry) => [entry.id, entry.kind])), defaultKind: 'http'
     })
     const definition = this.deps.catalog.get(harnessId)
     if (!definition) throw new Error(`Unknown Code Agent: ${harnessId}`)
@@ -108,7 +115,7 @@ export class WorkbenchHarnessService {
     const resolved = await resolveWorkerRoute({ catalog: this.deps.catalog,
       agent: { harnessId, model: selected.model, providerId: selected.providerId, credentialMode },
       providerPool: async (id) => {
-        const candidate = snapshot.providers.find((entry) => entry.id === id)
+        const candidate = profiles.find((entry) => entry.id === id)
         if (!candidate || !usable(candidate)) return undefined
         if (credentialMode === 'kun-gateway' && !exposableProvider(candidate)) return undefined
         if (harnessId === 'kun' && !httpModel(candidate)) return undefined
@@ -121,7 +128,8 @@ export class WorkbenchHarnessService {
     const status = knownStatus ?? await this.deps.detector.status(harnessId).catch(() => {
       throw new Error(`${definition.displayName} availability could not be checked. Refresh its connection in Code.`)
     })
-    if (definition.transport !== 'native-loop' && (status.installed !== 'yes' || status.login === 'signed-out' ||
+    const namedLogin = credentialMode === 'native-login' && !usesSystemLogin(harnessId, credentialMode, route.providerId)
+    if (definition.transport !== 'native-loop' && (status.installed !== 'yes' || (!namedLogin && status.login === 'signed-out') ||
       status.versionSupported === false || status.ready === 'no')) {
       throw new Error(`${definition.displayName} is unavailable (${availabilityReason(status)}). Check its installation and sign-in in Code.`)
     }
@@ -131,7 +139,7 @@ export class WorkbenchHarnessService {
       agentSurface: 'code', mode: thread.mode, orchestration: request.execution?.orchestration ?? 'direct' })
     const admission = this.deps.router.resolve(thread, turn)
     if (!admission.ok) throw new Error(admission.error.userMessage)
-    const routedProvider = snapshot.providers.find((entry) => entry.id === route.providerId)
+    const routedProvider = profiles.find((entry) => entry.id === route.providerId)
     return { ...route, ...(routedProvider ? { accountId: routedProvider.accountId } : {}),
       ...(selected.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
       ...(selected.serviceTier ? { serviceTier: selected.serviceTier } : {}) }
@@ -189,8 +197,7 @@ export class WorkbenchHarnessService {
     const perGroup = modelLimit ?? 8, perAgent = modelLimit ?? 24
     const only = harnessIds ? (id: string) => harnessIds.includes(id) : undefined
     signal.throwIfAborted()
-    const snapshot = await this.deps.snapshot()
-    const providers = snapshot.providers.filter(usable)
+    const providers = (await this.routeProfiles()).filter(usable)
     const statuses = new Map<string, Promise<HarnessStatus>>()
     // One shared deadline: engines are probed concurrently, so a single slow CLI
     // cannot hold the list longer than the budget. Its detection is not
@@ -251,8 +258,8 @@ export class WorkbenchHarnessService {
       const routes: Model[] = []
       for (const model of models.slice(0, perAgent)) {
         try {
-          routes.push(await this.resolveWithSnapshot({ title: 'Code task', goal: '', mode: 'agent', isolation: 'inherit', report: 'final',
-            execution: { mode: 'direct', model: { ...model, harnessId: agent.harnessId } } }, snapshot, detected ?? null))
+          routes.push(await this.resolveWithProfiles({ title: 'Code task', goal: '', mode: 'agent', isolation: 'inherit', report: 'final',
+            execution: { mode: 'direct', model: { ...model, harnessId: agent.harnessId } } }, providers, detected ?? null))
         } catch (error) { reason ??= error instanceof Error ? error.message : String(error) }
       }
       return { harnessId: agent.harnessId, displayName: agent.displayName, available: routes.length > 0,

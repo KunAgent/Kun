@@ -1,8 +1,3 @@
----
-name: yahoo-finance
-description: "Retrieve public Yahoo Finance market, company, financial, ownership, and analyst data through authorized access."
----
-
 # Yahoo Finance
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

@@ -77,7 +77,10 @@ async materializeDocument(this: ModelConnectionRegistry,
         }
       }
       const material = materializeLegacyProviderCredential(credential?.apiKey ?? '')
-      const credentialSourceId = profile.authType === 'none' || credentialReplacementPending || !profileUsable
+      // A fenced SDK account must fail its per-turn lookup even if the local CLI is signed in.
+      const credentialSourceId = this['accountScope'] && credentialReplacementPending
+        ? modelConnectionCredentialSourceId(profile.id)
+        : profile.authType === 'none' || credentialReplacementPending || !profileUsable
         ? undefined
         : profile.credentialRef
           ? modelConnectionCredentialSourceId(profile.id)

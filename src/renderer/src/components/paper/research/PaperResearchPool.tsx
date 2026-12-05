@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../../lib/tab-list-navigation'
 import { useMemo, useState, type ReactElement } from 'react'
 import { ClipboardCopy, Search, Send, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -156,13 +157,13 @@ export function PaperResearchPool({
             </button>
           ) : null}
         </div>
-        <div className="mt-2 flex h-7 items-center rounded-lg bg-ds-subtle p-0.5" role="tablist" aria-label={t('paperResearchPoolTitle')}>
+        <div className="mt-2 flex h-7 items-center rounded-lg bg-ds-subtle p-0.5" role="tablist" onKeyDown={selectTabByKey} aria-label={t('paperResearchPoolTitle')}>
           {tabs.map(([value, label, count]) => (
             <button
               key={value}
               type="button"
               role="tab"
-              aria-selected={tab === value}
+              aria-selected={tab === value} tabIndex={tab === value ? 0 : -1}
               onClick={() => setTab(value)}
               className={`inline-flex h-6 flex-1 items-center justify-center gap-1 rounded-md px-1 text-[11.5px] transition ${
                 tab === value ? 'bg-ds-main font-medium text-ds-ink shadow-sm' : 'text-ds-muted hover:text-ds-ink'

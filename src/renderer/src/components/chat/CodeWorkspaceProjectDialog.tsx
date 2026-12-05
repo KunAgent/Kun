@@ -285,7 +285,7 @@ export function CodeWorkspaceProjectDialog(): ReactElement | null {
         ref={panelRef}
         onSubmit={(event) => void submit(event)}
         onMouseDown={(event) => event.stopPropagation()}
-        className="flex max-h-[calc(100vh-48px)] w-full max-w-[560px] flex-col overflow-hidden rounded-[24px] border border-ds-border bg-ds-card shadow-[0_24px_72px_rgba(20,47,95,0.22)] dark:shadow-[0_30px_80px_rgba(0,0,0,0.5)]"
+        className="flex max-h-[min(100%,calc(100vh-48px))] w-full max-w-[560px] flex-col overflow-hidden rounded-[24px] border border-ds-border bg-ds-card shadow-[0_24px_72px_rgba(20,47,95,0.22)] dark:shadow-[0_30px_80px_rgba(0,0,0,0.5)]"
       >
         <div className="px-6 pt-6">
           <h2

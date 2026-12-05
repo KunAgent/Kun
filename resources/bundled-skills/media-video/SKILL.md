@@ -1,8 +1,3 @@
----
-name: media-video
-description: "Generate a short Kun video from text or an authorized first-frame image."
----
-
 # Video Generation
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

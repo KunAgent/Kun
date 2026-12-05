@@ -1,3 +1,5 @@
+import { copyTextWithFeedback } from '../../lib/copy-text-with-feedback'
+import { focusTabByKey } from '../../lib/tab-list-navigation'
 import { useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
@@ -287,7 +289,7 @@ return item?.entry.meta.pdfFile || item?.entry.meta.title || 'PDF'
     if (index >= 0) moveTab(entry.key, entry.groupId, entry.groupId, index + direction)
   }
   const copyText = (value: string): void => {
-    if (value) void navigator.clipboard?.writeText?.(value)?.catch(() => undefined)
+    if (value) void copyTextWithFeedback(value, t)
   }
   const runMenuAction = (entry: WorkStripEntry, action: WorkTabMenuAction): void => {
     const scope = CLOSE_SCOPES[action]
@@ -331,13 +333,13 @@ return item?.entry.meta.pdfFile || item?.entry.meta.title || 'PDF'
           />
         </div>
       ) : null}
-      <div ref={listRef} role="tablist" aria-label={t('workTabsLabel')} className="work-tab-list">
+      <div ref={listRef} role="tablist" onKeyDown={focusTabByKey} aria-label={t('workTabsLabel')} className="work-tab-list">
         {sessionIds.map((id) => {
           const selected = sessionOnStage && id === current
           return (
             <div key={`session:${id}`} className="work-tab" data-kind="session" data-selected={selected ? 'true' : undefined}
               data-menu-target={menu?.key === `session:${id}` ? 'true' : undefined} onContextMenu={(event) => openMenu(event, `session:${id}`)}>
-              <button type="button" role="tab" aria-selected={selected} className="work-tab-main" title={titles[id] || t('workSessionNew')}
+              <button type="button" role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1} className="work-tab-main" title={titles[id] || t('workSessionNew')}
                 onClick={() => openSession(id)}>
                 <span className="work-tab-session-mark" aria-hidden="true">K</span>
                 <span className="work-tab-label">{titles[id] || t('workSessionNew')}</span>
@@ -353,7 +355,7 @@ return item?.entry.meta.pdfFile || item?.entry.meta.title || 'PDF'
         {draftOpen ? (
           <div className="work-tab" data-kind="session" data-selected={sessionOnStage ? 'true' : undefined}
             data-menu-target={menu?.key === DRAFT_KEY ? 'true' : undefined} onContextMenu={(event) => openMenu(event, DRAFT_KEY)}>
-            <button type="button" role="tab" aria-selected={sessionOnStage} className="work-tab-main" onClick={() => {
+            <button type="button" role="tab" aria-selected={sessionOnStage} tabIndex={sessionOnStage ? 0 : -1} className="work-tab-main" onClick={() => {
               useChatStore.getState().setRoute('write')
               showSession()
             }}>
@@ -369,7 +371,7 @@ return item?.entry.meta.pdfFile || item?.entry.meta.title || 'PDF'
             <div key={tab.key} className="work-tab" data-kind="document" data-selected={selected ? 'true' : undefined}
               data-beside={beside ? 'true' : undefined} data-menu-target={menu?.key === tab.key ? 'true' : undefined}
               onContextMenu={(event) => openMenu(event, tab.key)}>
-              <button type="button" role="tab" aria-selected={selected} className="work-tab-main" title={documentLabel(tab.item)}
+              <button type="button" role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1} className="work-tab-main" title={documentLabel(tab.item)}
                 onClick={() => openDocument(tab)}>
                 <span className="work-tab-icon">{documentIcon(tab.item)}</span>
                 <span className="work-tab-label">{documentLabel(tab.item)}</span>
@@ -389,7 +391,7 @@ return item?.entry.meta.pdfFile || item?.entry.meta.title || 'PDF'
           return (
             <div key={key} className="work-tab" data-kind="library" data-library={tab} data-selected={selected ? 'true' : undefined}
               data-menu-target={menu?.key === key ? 'true' : undefined} onContextMenu={(event) => openMenu(event, key)}>
-              <button type="button" role="tab" aria-selected={selected} className="work-tab-main" title={label} onClick={() => openLibrary(tab)}>
+              <button type="button" role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1} className="work-tab-main" title={label} onClick={() => openLibrary(tab)}>
                 <span className="work-tab-icon"><Icon className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" /></span>
                 <span className="work-tab-label">{label}</span>
               </button>
@@ -406,7 +408,7 @@ return item?.entry.meta.pdfFile || item?.entry.meta.title || 'PDF'
           const label = item.entry.meta.pdfFile || item.entry.meta.title
           return <div key={key} className="work-tab" data-kind="paper" data-reader-key={item.key} data-selected={selected ? 'true' : undefined}
             data-menu-target={menu?.key === key ? 'true' : undefined} onContextMenu={(event) => openMenu(event, key)}>
-            <button type="button" role="tab" aria-selected={selected} className="work-tab-main" title={item.entry.meta.title}
+            <button type="button" role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1} className="work-tab-main" title={item.entry.meta.title}
               onClick={() => void activatePaper(item)}>
               <span className="work-tab-icon"><WorkFileTypeIcon name={label} size={16} /></span>
               <span className="work-tab-label">{label}</span>

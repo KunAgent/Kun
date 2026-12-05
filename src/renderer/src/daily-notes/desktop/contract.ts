@@ -39,6 +39,8 @@ export type DailyNotesDesktopProps<T extends DesktopTask = DesktopTask> = {
   renderCalendar: (onSelectTask: (taskId: string) => void) => ReactNode
   /** Mount FocusTaskView for this task's day/line. Use close to leave detail. */
   renderTaskDetail: (task: T, close: () => void) => ReactNode
+  /** The task currently in focus after navigating within the open detail view. */
+  focusedTask?: T
   /** Optionally adapt the existing quadrant view to the exact filtered task batch. */
   renderQuadrants?: (context: DesktopQuadrantsContext<T>) => ReactNode
   /** Overrides the standalone desktop shell at compact width, e.g. existing Daily Notes. */
@@ -47,7 +49,8 @@ export type DailyNotesDesktopProps<T extends DesktopTask = DesktopTask> = {
   initialScope?: DesktopScope
   initialMode?: DesktopViewMode
   mode?: DesktopViewMode
-  onSelectTask?: (task: T) => void
+  /** Prepare the detail, including its day. Stop applying results once the selection is aborted. */
+  onSelectTask?: (task: T, signal: AbortSignal) => DesktopOperationResult
   /** Give legacy tasks a durable identity only when the user classifies one. */
   onAdoptTask?: (task: T) => Promise<string | null>
   /** Lets the host flush its active draft and update existing calendar/view state. */

@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState, type ReactElement } from 'react'
+import { copyTextWithFeedback } from '../../lib/copy-text-with-feedback'
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useTranslation } from 'react-i18next'
 import {
@@ -22,8 +23,10 @@ import { useWorkSessionStore } from '../../write/work-session-store'
 import { forgetWorkSessionTabs } from '../../write/work-session-tabs'
 import type { WorkSessionEntry } from '../../write/work-sessions-model'
 import { openWorkSession } from '../../write/work-session-actions'
+import { ListExitRow } from '../sidebar/ListExitRow'
 import { SidebarActivityIndicator } from '../sidebar/SidebarActivityIndicator'
 import { SidebarIconButton } from '../sidebar/SidebarPrimitives'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import { SidebarActionDialog, type SidebarActionDialogState } from '../chat/SidebarProjectOverlays'
 import { RoomPopover } from '../rooms/RoomPopover'
 import { WorkSidebarSection } from './WorkSidebarSection'
@@ -66,6 +69,9 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
   const current = useWorkSessionStore((state) => state.current[spaceKey])
   const [expandedBySpace, setExpandedBySpace] = useState(() => readSessionsExpanded())
   const showAll = expandedBySpace[spaceKey] === true
+  const sessionExits = useListExitMotion<WorkSessionEntry>((session) => session.id)
+  const clearSessionExits = sessionExits.clear
+  useEffect(() => { clearSessionExits() }, [clearSessionExits, query, searching, spaceKey])
   const listRef = useRef<HTMLDivElement | null>(null)
   const toggleShowAll = (): void => {
     const next = !showAll
@@ -119,14 +125,19 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
   // Undo puts the session back, reopening it if it was the open one.
   const archiveSession = (session: WorkSessionEntry): void => {
     const wasOpen = useChatStore.getState().activeThreadId === session.id
+    sessionExits.begin(session.id)
     void removeSession(session.id, () => archiveThread(session.id, true)).then((archived) => {
-      if (!archived) return
+      if (!archived) {
+        sessionExits.cancel(session.id)
+        return
+      }
       usePaperStore.getState().setNotice({
         tone: 'info',
         message: t('workSessionArchived', { title: sessionLabel(session) }),
         action: {
           label: t('workSessionUndo'),
           run: () => void useChatStore.getState().archiveThread(session.id, false).then(() => {
+            sessionExits.cancel(session.id)
             reload()
             if (wasOpen) void openWorkSession(session)
           })
@@ -143,7 +154,18 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
       danger: true,
       submitting: false,
       onConfirm: async () => {
-        if (await removeSession(session.id, () => deleteThread(session.id))) forgetWorkSessionTabs(session.id)
+        sessionExits.hold(session.id)
+        try {
+          if (await removeSession(session.id, () => deleteThread(session.id))) {
+            forgetWorkSessionTabs(session.id)
+            sessionExits.commit(session.id)
+          } else {
+            sessionExits.cancel(session.id)
+          }
+        } catch (error) {
+          sessionExits.cancel(session.id)
+          throw error
+        }
       }
     })
   }
@@ -177,6 +199,7 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
   const folded = sessions.slice(0, VISIBLE_SESSIONS)
   const openBeyondFold = openId ? sessions.find((session, index) => index >= VISIBLE_SESSIONS && session.id === openId) : undefined
   const visible = showAll || searching ? sessions : openBeyondFold ? [...folded, openBeyondFold] : folded
+  const renderedSessions = sessionExits.merge(`${spaceKey}:${searching ? query : ''}`, visible)
   const hidden = sessions.length - visible.length
   const canFold = !searching && sessions.length > VISIBLE_SESSIONS
 
@@ -223,10 +246,10 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
             </button>
           </div>
         ) : null}
-        {visible.map((session) => {
-          const isCurrent = activity.route === 'write' && activity.activeThreadId === session.id
+        {renderedSessions.map(({ item: session, exiting }) => {
+          const isCurrent = !exiting && activity.route === 'write' && activity.activeThreadId === session.id
           const state = writeActivityForThreadIds([session.id], activity).activity
-          if (renaming?.id === session.id) {
+          if (!exiting && renaming?.id === session.id) {
             return (
               <div key={session.id} className="work-session-item">
                 <input autoFocus className="work-session-rename" value={renaming.value}
@@ -241,57 +264,59 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
             )
           }
           return (
-            <div key={session.id} className="work-session-item" data-work-session={session.id}
-              data-menu-target={rowMenu?.session.id === session.id ? 'true' : undefined}
-              onContextMenu={(event) => {
-                event.preventDefault()
-                setRowMenu({ session, point: contextMenuPoint(event) })
-              }}>
-              <button type="button" className="work-session-row" aria-current={isCurrent ? 'true' : undefined}
-                title={sessionLabel(session)} onClick={() => openSession(session)}>
-                <span className="work-session-anchor" aria-hidden="true">K</span>
-                <span className="work-session-title" data-placeholder={session.title ? undefined : 'true'}>
-                  {sessionLabel(session)}
-                </span>
-                {state !== 'idle' ? (
-                  <SidebarActivityIndicator activity={state} className="work-session-activity" runningLabel={t('sidebarThreadRunning')}
-                    failedLabel={t('sidebarThreadFailed')} unreadLabel={t('sidebarThreadUnread')}
-                    awaitingInputLabel={t('sidebarThreadAwaitingInput')} />
-                ) : session.updatedAt ? (
-                  <span className="work-session-time">{sessionTime(session.updatedAt)}</span>
-                ) : null}
-              </button>
-              <button type="button" className="work-session-side rooms-icon-button" data-work-session-side
-                title={t('workOpenBeside')} aria-label={t('workOpenBeside')} onClick={() => openSessionBeside(session)}>
-                <PanelRight size={14} aria-hidden="true" />
-              </button>
-              <RoomPopover label={t('workSessionMore')} trigger={<MoreHorizontal size={14} />}
-                className="work-session-menu rooms-icon-button" align="end" width={188}>
-                {(close) => (
-                  <div className="rooms-menu-list conversation-menu">
-                    <button type="button" data-work-session-action="rename" onClick={() => {
-                      close()
-                      setRenaming({ id: session.id, value: session.title })
-                    }}>
-                      <PencilLine size={15} aria-hidden="true" /><span>{t('sidebarThreadRename')}</span>
-                    </button>
-                    <button type="button" data-work-session-action="archive" onClick={() => {
-                      close()
-                      archiveSession(session)
-                    }}>
-                      <Archive size={15} aria-hidden="true" /><span>{t('sidebarThreadArchive')}</span>
-                    </button>
-                    <hr />
-                    <button type="button" className="is-danger" data-work-session-action="delete" onClick={() => {
-                      close()
-                      requestDelete(session)
-                    }}>
-                      <Trash2 size={15} aria-hidden="true" /><span>{t('sidebarThreadDelete')}</span>
-                    </button>
-                  </div>
-                )}
-              </RoomPopover>
-            </div>
+            <ListExitRow key={session.id} exiting={exiting} gap={1}>
+              <div className="work-session-item" data-work-session={session.id}
+                data-menu-target={!exiting && rowMenu?.session.id === session.id ? 'true' : undefined}
+                onContextMenu={(event) => {
+                  event.preventDefault()
+                  setRowMenu({ session, point: contextMenuPoint(event) })
+                }}>
+                <button type="button" className="work-session-row" aria-current={isCurrent ? 'true' : undefined}
+                  disabled={exiting} title={sessionLabel(session)} onClick={() => openSession(session)}>
+                  <span className="work-session-anchor" aria-hidden="true">K</span>
+                  <span className="work-session-title" data-placeholder={session.title ? undefined : 'true'}>
+                    {sessionLabel(session)}
+                  </span>
+                  {state !== 'idle' ? (
+                    <SidebarActivityIndicator activity={state} className="work-session-activity" runningLabel={t('sidebarThreadRunning')}
+                      failedLabel={t('sidebarThreadFailed')} unreadLabel={t('sidebarThreadUnread')}
+                      awaitingInputLabel={t('sidebarThreadAwaitingInput')} />
+                  ) : session.updatedAt ? (
+                    <span className="work-session-time">{sessionTime(session.updatedAt)}</span>
+                  ) : null}
+                </button>
+                <button type="button" className="work-session-side rooms-icon-button" data-work-session-side
+                  disabled={exiting} title={t('workOpenBeside')} aria-label={t('workOpenBeside')} onClick={() => openSessionBeside(session)}>
+                  <PanelRight size={14} aria-hidden="true" />
+                </button>
+                <RoomPopover label={t('workSessionMore')} trigger={<MoreHorizontal size={14} />}
+                  className="work-session-menu rooms-icon-button" align="end" width={188}>
+                  {(close) => (
+                    <div className="rooms-menu-list conversation-menu">
+                      <button type="button" data-work-session-action="rename" onClick={() => {
+                        close()
+                        setRenaming({ id: session.id, value: session.title })
+                      }}>
+                        <PencilLine size={15} aria-hidden="true" /><span>{t('sidebarThreadRename')}</span>
+                      </button>
+                      <button type="button" data-work-session-action="archive" onClick={() => {
+                        close()
+                        archiveSession(session)
+                      }}>
+                        <Archive size={15} aria-hidden="true" /><span>{t('sidebarThreadArchive')}</span>
+                      </button>
+                      <hr />
+                      <button type="button" className="is-danger" data-work-session-action="delete" onClick={() => {
+                        close()
+                        requestDelete(session)
+                      }}>
+                        <Trash2 size={15} aria-hidden="true" /><span>{t('sidebarThreadDelete')}</span>
+                      </button>
+                    </div>
+                  )}
+                </RoomPopover>
+              </div>
+            </ListExitRow>
           )
         })}
         </div>
@@ -313,7 +338,7 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
             {loading ? t('workSessionLoading') : error === 'more' ? t('workSessionRetry') : t('workSessionLoadMore')}
           </button>
         ) : null}
-        {sessions.length === 0 && !draftRow && !error ? (
+        {renderedSessions.length === 0 && sessions.length === 0 && !draftRow && !error ? (
           loading ? (
             <p className="work-session-loading">{t('workSessionLoading')}</p>
           ) : (
@@ -330,7 +355,7 @@ export function WorkSessionsSection({ onOpenArchives }: { onOpenArchives: () => 
           { id: 'rename', label: t('sidebarThreadRename'), icon: <PencilLine aria-hidden="true" />,
             onSelect: () => setRenaming({ id: rowMenu.session.id, value: rowMenu.session.title }) },
           { id: 'copyTitle', label: t('workTabMenuCopyTitle'), icon: <Copy aria-hidden="true" />,
-            onSelect: () => void navigator.clipboard?.writeText?.(sessionLabel(rowMenu.session))?.catch(() => undefined) },
+            onSelect: () => void copyTextWithFeedback(sessionLabel(rowMenu.session), t) },
           { id: 'archive', label: t('sidebarThreadArchive'), icon: <Archive aria-hidden="true" />, onSelect: () => archiveSession(rowMenu.session) },
           'separator',
           { id: 'delete', label: t('sidebarThreadDelete'), icon: <Trash2 aria-hidden="true" />, danger: true,

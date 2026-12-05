@@ -26,6 +26,8 @@ const DEFAULT_MAX_TOTAL_BYTES = 256 * 1024 * 1024
 const DEFAULT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
 const DEFAULT_MAINTENANCE_INTERVAL_MS = 5 * 60 * 1000
 
+export type TraceFileLock = <T>(path: string, operation: () => Promise<T>) => Promise<T>
+
 /** Applies bounded, best-effort retention while the runtime remains alive. */
 export class ModelRequestTraceRetention {
   private readonly options: NormalizedRetentionOptions
@@ -35,7 +37,8 @@ export class ModelRequestTraceRetention {
     private readonly root: string,
     options: ModelRequestTraceRetentionOptions = {},
     /** Older trace directories that readers still consult and share the budget. */
-    private readonly extraRoots: readonly string[] = []
+    private readonly extraRoots: readonly string[] = [],
+    private readonly withFileLock: TraceFileLock = (_path, operation) => operation()
   ) {
     this.options = normalizeOptions(options)
   }
@@ -50,24 +53,35 @@ export class ModelRequestTraceRetention {
     return lists.flat()
   }
 
-  async afterAppend(path: string): Promise<boolean> {
+  /** Enforce only the per-thread byte/age cap on a path whose lock is already held. */
+  async trimPathUnlocked(path: string): Promise<boolean> {
     const now = this.options.now()
-    let changed = false
     const current = await stat(path)
-    if (current.size > this.options.maxBytesPerThread) {
-      changed = await trimTraceFile(
-        path,
-        this.options.maxBytesPerThread,
-        now - this.options.maxAgeMs
-      ) || changed
-    }
+    if (current.size <= this.options.maxBytesPerThread) return false
+    return trimTraceFile(path, this.options.maxBytesPerThread, now - this.options.maxAgeMs)
+  }
+
+  /** Fast check before chaining onto the shared maintenance tail. */
+  shouldSweepNow(): boolean {
+    const now = this.options.now()
     if (this.nextSweepAt === 0 && this.options.maintenanceIntervalMs > 0) {
       this.nextSweepAt = now + this.options.maintenanceIntervalMs
-      return changed
+      return false
     }
-    if (now < this.nextSweepAt) return changed
+    return now >= this.nextSweepAt
+  }
+
+  /** Run the periodic global sweep when due, locking one file at a time. */
+  async sweepIfDue(): Promise<boolean> {
+    if (!this.shouldSweepNow()) return false
+    const now = this.options.now()
     this.nextSweepAt = now + this.options.maintenanceIntervalMs
-    return await this.sweep(now) || changed
+    return this.sweep(now)
+  }
+
+  async afterAppend(path: string): Promise<boolean> {
+    const trimmed = await this.trimPathUnlocked(path)
+    return await this.sweepIfDue() || trimmed
   }
 
   private async sweep(now: number): Promise<boolean> {
@@ -75,11 +89,11 @@ export class ModelRequestTraceRetention {
     const cutoff = now - this.options.maxAgeMs
     let files = await this.listAllTraceFiles()
     for (const file of files) {
-      changed = await trimTraceFile(
+      changed = await this.withFileLock(file.path, () => trimTraceFile(
         file.path,
         this.options.maxBytesPerThread,
         cutoff
-      ) || changed
+      )) || changed
     }
 
     files = await this.listAllTraceFiles()
@@ -90,18 +104,18 @@ export class ModelRequestTraceRetention {
     // every recent trace belonging to quieter threads.
     const fairBudget = Math.max(1, Math.floor(this.options.maxTotalBytes / files.length))
     for (const file of files) {
-      changed = await trimTraceFile(
+      changed = await this.withFileLock(file.path, () => trimTraceFile(
         file.path,
         Math.min(this.options.maxBytesPerThread, fairBudget),
         cutoff
-      ) || changed
+      )) || changed
     }
 
     files = await this.listAllTraceFiles()
     let remaining = files.reduce((sum, file) => sum + file.size, 0)
     for (const file of files.sort((left, right) => left.mtimeMs - right.mtimeMs)) {
       if (remaining <= this.options.maxTotalBytes) break
-      await rm(file.path, { force: true })
+      await this.withFileLock(file.path, () => rm(file.path, { force: true }))
       remaining -= file.size
       changed = true
     }

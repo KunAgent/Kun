@@ -19,7 +19,7 @@ import type { HarnessTransport } from '../contracts/harness.js'
 import type { ApprovalRequest } from '../domain/approval.js'
 import { makeDelegatedAwaitApproval } from '../ade/delegated-approval.js'
 import { resolveTurnClientSurface } from '../loop/turn-context-resolver.js'
-import { resolveSessionUserInput, sessionUserItem, sessionUserTextWithDocuments } from './session-user-input.js'
+import { resolveSessionGuidanceInput, resolveSessionUserInput, sessionUserItem, sessionUserTextWithDocuments } from './session-user-input.js'
 import { buildClientSurfaceInstruction } from '../prompt/kun-prompt-context.js'
 import type { ApprovalGate } from '../ports/approval-gate.js'
 import type { ApprovalReviewPort } from '../ports/approval-review.js'
@@ -56,7 +56,8 @@ import { acpDiagnosticText } from '../runtime/acp/acp-diagnostic-text.js'
 import { maybeExternalSubagentRouting } from '../runtime/external-subagent-routing.js'
 
 import { HarnessAgentPool } from './harness-pool.js'
-import type { KunToolsMcpProvider } from '../runtime/acp/kun-tools-mcp.js'
+import { buildKunToolsMcpInstruction, type KunToolsMcpProvider } from '../runtime/acp/kun-tools-mcp.js'
+import { CODEX_KUN_TOOLS_SERVER_NAME } from '../runtime/codex/codex-kun-tools.js'
 import type { McpServer } from '../runtime/acp/acp-schema.js'
 import {
   resolveDelegatedCredentialContext
@@ -73,7 +74,7 @@ import {
   type DelegatedTrace
 } from './delegated-trace.js'
 import { KunTimelineTurnSink } from './turn-sink.js'
-import { followUpTurnInput, SessionLiveSteering } from './session-live-steering.js'
+import { SessionLiveSteering } from './session-live-steering.js'
 import { harnessTurnTiming } from '../runtime/harness-turn-timing.js'
 import {
   HarnessTransportError,
@@ -265,7 +266,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       turnId,
       // Only a kun-gateway route is metered by the loopback gateway; a native login
       // (which may carry its own API key in the environment) reports its own usage.
-      { gatewayMetered: ctx.credentialMode === 'kun-gateway' }
+      { gatewayMetered: ctx.credentialMode === 'kun-gateway', coalesceDeltas: true }
     )
     const approveCore = makeDelegatedAwaitApproval(
       {
@@ -345,7 +346,10 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       typeof session.steer === 'function' && typeof this.deps.turns.openDelegatedSteering === 'function'
       ? new SessionLiveSteering({
           steering: this.deps.turns.openDelegatedSteering(threadId, turnId),
-          steer: (text) => session.steer!(text),
+          steer: (text, images) => session.steer!(text, images),
+          resolveEntries: (entries) => resolveSessionGuidanceInput({
+            entries, attachmentStore: this.deps.attachmentStore, threadId, workspace: ctx.workspace, imageCapable: this.deps.imageCapable === true
+          }),
           diagnostic: (summary) => this.debug(summary)
         })
       : undefined
@@ -372,7 +376,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
         if (late.length && result.status === 'completed' && !signal.aborted) {
           harnessTurnTiming(threadId, turnId).requestStarted()
           live.begin()
-          result = await session.runTurn(followUpTurnInput(input, late), sink, signal)
+          result = await session.runTurn(await live.followUpInput(input, late), sink, signal)
         } else if (live.sealIfEmpty()) break
       }
       await sink.flush()
@@ -436,6 +440,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       await this.failFromError(threadId, turnId, error, false)
       return 'failed'
     } finally {
+      sink.dispose()
       live?.dispose()
       if (interruptTimer) clearTimeout(interruptTimer)
       signal.removeEventListener('abort', onAbort)
@@ -482,6 +487,14 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       allowNativeCapabilityResume: this.deps.transport === 'codex-app-server',
       priorItems: priorItemsForDelegatedTurn(ctx.items, ctx.turn.id)
     })
+    const clientSurface = resolveTurnClientSurface(ctx.turn)
+    const kunTools = this.kunToolServers(ctx)
+    const kunToolsInstruction = kunTools.kunToolServers?.length
+      ? buildKunToolsMcpInstruction(
+          ctx.definition.id === 'codex' ? CODEX_KUN_TOOLS_SERVER_NAME : kunTools.kunToolServers[0]!.name,
+          clientSurface
+        )
+      : undefined
     const input = {
       threadId: ctx.thread.id,
       turnId: ctx.turn.id,
@@ -496,10 +509,11 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       items: ctx.items,
       systemInstructions: [
         ...ctx.instructionBlocks.filter((block) => !ctx.turnDynamicContext?.instructions?.includes(block)),
-        buildClientSurfaceInstruction(resolveTurnClientSurface(ctx.turn))
+        buildClientSurfaceInstruction(clientSurface),
+        ...(kunToolsInstruction ? [kunToolsInstruction] : [])
       ],
       preparation,
-      ...this.kunToolServers(ctx),
+      ...kunTools,
       signal
     }
     const validateSession = async (): Promise<void> => {

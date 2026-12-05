@@ -49,9 +49,19 @@ func loginwindowOwnsSecureInput() -> Bool {
     info[kCGSessionLoginDoneKey as String] as? Bool == true,
     info["CGSSessionScreenIsLocked"] as? Bool == true,
     IsSecureEventInputEnabled(),
-    let pid = info["kCGSSessionSecureInputPID"] as? Int32,
+    let pid = (info["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value,
+    pid > 0,
     processExecutableName(pid) == "loginwindow" else { return false }
   return true
+}
+func waitForSecureLockInput(timeout: Double) -> Bool {
+  let begin = ProcessInfo.processInfo.systemUptime
+  while ProcessInfo.processInfo.systemUptime - begin < timeout {
+    if loginwindowOwnsSecureInput() { return true }
+    if currentLockState() != "locked" { return false }
+    usleep(50_000)
+  }
+  return loginwindowOwnsSecureInput()
 }
 func verifyMacPassword(_ password: String) -> Bool {
   let user = NSUserName()
@@ -108,26 +118,28 @@ func runUnlockFromStdin() -> Never {
   let declared = IOPMAssertionDeclareUserActivity("Kun remote unlock" as CFString, kIOPMUserActiveLocal, &assertion)
   defer { if declared == kIOReturnSuccess { IOPMAssertionRelease(assertion) } }
   let wakeBegin = ProcessInfo.processInfo.systemUptime
-  while CGDisplayIsAsleep(CGMainDisplayID()) != 0 && ProcessInfo.processInfo.systemUptime - wakeBegin < 3.0 {
+  while CGDisplayIsAsleep(CGMainDisplayID()) != 0 && !loginwindowOwnsSecureInput() && ProcessInfo.processInfo.systemUptime - wakeBegin < 2.0 {
+    if currentLockState() != "locked" { break }
     usleep(50_000)
   }
-  for _ in 0..<8 where !loginwindowOwnsSecureInput() && currentLockState() == "locked" {
-    usleep(50_000)
-  }
-  if !loginwindowOwnsSecureInput() && currentLockState() == "locked" {
-    _ = postLockScreenKey(53)
-    let focusBegin = ProcessInfo.processInfo.systemUptime
-    while !loginwindowOwnsSecureInput() && currentLockState() == "locked" && ProcessInfo.processInfo.systemUptime - focusBegin < 2.0 {
-      usleep(50_000)
+  // Give loginwindow time to claim SecureInput after display wake. Never send Escape on an
+  // awake lock screen: macOS treats Escape there as "cancel prompt and sleep display".
+  if !waitForSecureLockInput(timeout: 1.0) && currentLockState() == "locked" {
+    _ = postLockScreenKey(51)
+    if !waitForSecureLockInput(timeout: 0.8) && currentLockState() == "locked" {
+      _ = postLockScreenKey(49)
+      _ = waitForSecureLockInput(timeout: 1.2)
     }
   }
   if !loginwindowOwnsSecureInput() {
-    unlockReply(currentLockState() == "unlocked" ? nil : "DESKTOP_UNLOCK_UNAVAILABLE")
+    let state = currentLockState()
+    unlockReply(state == "unlocked" ? nil : state == "inactive" ? "DESKTOP_HOST_INACTIVE" : "DESKTOP_UNLOCK_FAILED")
   }
-  // Clear any stray characters already sitting in the lock-screen field before typing.
+  // Clear any stray characters (including a wake Space) sitting in the lock-screen field before typing.
   if loginwindowOwnsSecureInput() {
     _ = postLockScreenKey(0, flags: .maskCommand)
     usleep(20_000)
+    if loginwindowOwnsSecureInput() { _ = postLockScreenKey(51, flags: .maskCommand); usleep(20_000) }
     if loginwindowOwnsSecureInput() { _ = postLockScreenKey(51); usleep(30_000) }
   }
   for character in password {
@@ -150,7 +162,7 @@ func runUnlockFromStdin() -> Never {
   }
   guard postLockScreenKey(36) else { unlockReply("DESKTOP_UNLOCK_FAILED") }
   let waitBegin = ProcessInfo.processInfo.systemUptime
-  while ProcessInfo.processInfo.systemUptime - waitBegin < 6.0 {
+  while ProcessInfo.processInfo.systemUptime - waitBegin < 5.5 {
     let state = currentLockState()
     if state == "unlocked" { unlockReply() }
     if state == "inactive" { unlockReply("DESKTOP_HOST_INACTIVE") }
