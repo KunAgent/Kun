@@ -14,6 +14,7 @@ import { exerciseViewerGameSwitch } from './computer-viewer-game'
 import { relay, startRouteTest } from './computer-route-recovery'
 import { exerciseAudioRecovery } from './computer-audio-recovery'
 import { exerciseViewerQuality } from './computer-viewer-quality'
+import { DesktopPerformance } from './computer-performance'
 import { exerciseDisplayRecovery } from './computer-display-recovery'
 import { exerciseControlCenter } from './computer-control-center'
 import { exerciseViewerSession } from './computer-viewer-session'
@@ -41,11 +42,16 @@ const testViewer = process.env.KUN_FIXTURE_VIEWER === '1'
 const testQuality = process.env.KUN_FIXTURE_QUALITY === '1'
 const testRoutes = process.env.KUN_FIXTURE_ROUTES === '1'
 const testAudio = process.env.KUN_FIXTURE_AUDIO_FAILURE === '1'
+const dropHello = process.env.KUN_FIXTURE_DROP_HELLO === '1'
+let droppedHello = false
 let routeTest: Awaited<ReturnType<typeof startRouteTest>> | undefined
-let audioRelay: Awaited<ReturnType<typeof relay>> | undefined
+let fallbackRelay: Awaited<ReturnType<typeof relay>> | undefined
 let pulse: ReturnType<typeof setInterval> | undefined
 let audioStarts = 0, loseAudio: (() => void) | undefined
-const fullHd = measureSeconds > 0 || testQuality
+const benchmark = process.env.KUN_FIXTURE_PERFORMANCE === '1'
+  ? new DesktopPerformance(process.env.KUN_FIXTURE_MEASURE_TURN === '1', process.env.KUN_FIXTURE_ACCELERATE_RENEWAL === '1')
+  : undefined
+const fullHd = measureSeconds > 0 || testQuality || !!benchmark
 if (testViewer) app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 const iceServers = turnPort ? [{urls:'turn:127.0.0.1:' + turnPort,username:'fixture',credential:'loopback-test'}] : []
 const authority={accountId:'fixture-owner',deviceId:'fixture-controller',hostId:'fixture-host',...(privacy ? {} : {purpose:'desktop' as const}),
@@ -54,12 +60,12 @@ const authority={accountId:'fixture-owner',deviceId:'fixture-controller',hostId:
     if(privacy && (value as any).event !== 'desktop.signal.ice') states.push(value)
     if(receiver&&!receiver.isDestroyed()) receiver.webContents.send(testViewer ? viewer.event : 'fixture:event', testViewer ? {type:'desktop',value} : value)
   }}
-const smokeTimeout = testRoutes || testQuality ? 105000 : testViewer || reconnect ? 55000 : 30000
+const smokeTimeout = testRoutes || testQuality || benchmark ? 105000 : testViewer || reconnect ? 55000 : 30000
 const timeout=setTimeout(()=>finish(Error('computer smoke timed out')),measureSeconds*1000+smokeTimeout)
 async function finish(error?:unknown) {
   clearTimeout(timeout); clearInterval(pulse)
   await routeTest?.stop()
-  await audioRelay?.stop()
+  await fallbackRelay?.stop()
   await service?.stopAll('fixture_ended').catch(()=>{})
   await controlProcess?.stop()
   await privacyDisplay?.stop()
@@ -70,9 +76,9 @@ async function finish(error?:unknown) {
 app.whenReady().then(async()=>{
   if (privacy) privacyDisplay = process.platform === 'win32' ? await createWindowsPrivacyDisplay() : await createPrivacyDisplay()
   if (testRoutes) routeTest = await startRouteTest(process.env.KUN_FIXTURE_TURN_BINARY!)
-  if (testAudio) {
-    audioRelay = await relay(process.env.KUN_FIXTURE_TURN_BINARY!)
-    iceServers.push(audioRelay.config)
+  if (!testRoutes && process.env.KUN_FIXTURE_TURN_BINARY) {
+    fallbackRelay = await relay(process.env.KUN_FIXTURE_TURN_BINARY!)
+    iceServers.push(fallbackRelay.config)
   }
   const deps:DesktopEngineDependencies={supported:()=>true, privacySupported:()=>privacy, gameSupported:()=>gaming, systemAudioAllowed:()=>gaming, permissions:async()=>({screenRecording:'granted',accessibility:'granted'}),
     displays:()=>[{id:privacyDisplay?.id ?? (nativeGuard ? screen.getPrimaryDisplay().id : 1),primary:true,fingerprint:'synthetic',label:'Synthetic display',pixelWidth:fullHd?1920:320,pixelHeight:fullHd?1080:200,rotation:0},
@@ -89,7 +95,8 @@ app.whenReady().then(async()=>{
         lease: async ms => { await guard?.lease(ms); leaseRenewals++ },
         input: async value => {
           assert.ok(['key','text.commit','pointer.relative','pointer.gameButton'].includes(String(value.type)) ||
-            (testRoutes && value.type === 'pointer.move'))
+            ((testRoutes || benchmark) && value.type === 'pointer.move'))
+          if (benchmark && value.type === 'pointer.move') benchmark.arrive(Number(value.x))
           inputCount++
           if (privacyDisplay) await privacyDisplay.green()
         },
@@ -112,7 +119,16 @@ app.whenReady().then(async()=>{
         },
         detach:()=>clearInterval(frames)
       } : undefined
-      const capture=new ElectronDesktopCapture(id,receive,()=>join(app.getAppPath(),'control'),portal, (samples, lost)=>{
+      const capture=new ElectronDesktopCapture(id,event=>{
+        if (dropHello && !droppedHello && event.event === 'data') {
+          const data = event.value as { label: string; raw: string }
+          if (data.label === 'kun.desktop.control.v1' && JSON.parse(data.raw).type === 'hello') {
+            droppedHello = true
+            return
+          }
+        }
+        receive(event)
+      },()=>join(app.getAppPath(),'control'),portal, (samples, lost)=>{
         let timer: ReturnType<typeof setInterval> | undefined, phase=0
         return { async start() {
           if (testAudio && ++audioStarts === 1) { lost(); throw Error('DESKTOP_AUDIO_UNAVAILABLE') }
@@ -182,13 +198,13 @@ app.whenReady().then(async()=>{
             window.RTCPeerConnection=class extends Peer {
               constructor(...args){super(...args);window.fixturePc=this}
             }
-          } else setInterval(draw,100)
+          } else setInterval(draw,${benchmark ? 33 : 100})
         })()`)
       }
       return capture
     }
   }
-  if (privacy || windowsGuard || reconnect || testQuality || testRoutes || testAudio) {
+  if (privacy || windowsGuard || reconnect || testQuality || testRoutes || testAudio || benchmark) {
     const directory = join(app.getAppPath(), 'control')
     const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'))
     const host = new ControlDesktop(deps, async () => controlProcess!.rpc)
@@ -209,7 +225,7 @@ app.whenReady().then(async()=>{
   const testLocked = testFullscreen && !testRelay && readFileSync(join(app.getAppPath(), 'control/viewer/index.html'), 'utf8').includes('id="login-recovery"')
   let locked = testLocked
   const title = await viewerTitleBar(join(app.getAppPath(), 'control/viewer/index.html'))
-  receiver=new BrowserWindow({...(testViewer ? title.options : {}),width:1180,height:780,show:testFullscreen,webPreferences:{partition:'computer-fixture-receiver',preload:join(app.getAppPath(),'receiver-preload.cjs'),sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}})
+  receiver=new BrowserWindow({...(testViewer ? title.options : {}),width:1180,height:780,show:testFullscreen || !!benchmark,webPreferences:{partition:'computer-fixture-receiver',preload:join(app.getAppPath(),'receiver-preload.cjs'),sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}})
   receiver.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false))
   receiver.webContents.session.setPermissionCheckHandler(()=>false)
   receiver.webContents.session.setDisplayMediaRequestHandler((_request,callback)=>callback({}))
@@ -222,6 +238,7 @@ app.whenReady().then(async()=>{
     routeTest?.signal(method)
     return service.invoke(method, params, authority)
   })
+  ipcMain.handle('fixture:ice', () => iceServers)
   ipcMain.handle('fixture:local-color', (event, kind) => { assert.equal(event.sender,receiver.webContents); return privacyDisplay!.requireColor(kind) })
   ipcMain.handle('fixture:stats',()=>({inputCount,releases,leaseRenewals}))
   ipcMain.handle('fixture:sender-stats', async()=>!captureWindow || captureWindow.isDestroyed() ? null : captureWindow.webContents.executeJavaScript(`(async()=>{
@@ -257,6 +274,7 @@ app.whenReady().then(async()=>{
   })
   if(testViewer){
     const config = {titleBar:title.frame, hostId:'fixture-host', name:'Studio-Mac.local', gameSupported:true, fullscreen:false, systemLogin:title.frame ? 'vnc' : 'rdp'}
+    if (benchmark?.relay) Object.assign(config, { forceRelay: true })
     // Create the stand-in before the viewer starts its short foreground lease.
     const loginClient = testLocked && title.frame ? new BrowserWindow({ show: false, width: 320, height: 220, title: 'Sign-in fixture' }) : undefined
     ipcMain.handle(viewer.systemLogin, async (event, address) => {
@@ -281,7 +299,7 @@ app.whenReady().then(async()=>{
     ipcMain.handle(viewer.configuration, () => config)
     ipcMain.handle(viewer.ice, () => {
       if (firstIceFailure) { firstIceFailure = false; throw Error('DESKTOP_ICE_UNAVAILABLE') }
-      return {schemaVersion:1, iceServers:routeTest?.servers() ?? iceServers, expiresAt:Date.now()+(routeTest ? 70000 : 600000)}
+      return {schemaVersion:1, iceServers:routeTest?.servers() ?? iceServers, expiresAt:benchmark?.expiry() ?? Date.now()+(routeTest ? 70000 : 600000)}
     })
     let pauseHeartbeatsUntil = 0
     ipcMain.on(viewer.heartbeat, event => {
@@ -289,9 +307,11 @@ app.whenReady().then(async()=>{
     })
     ipcMain.handle(viewer.restart,async()=>{assert.equal((await service.status()).active,undefined);return config})
     await receiver.loadFile(join(app.getAppPath(),'control/viewer/index.html'))
-    if (testQuality || routeTest || testAudio) {
-      const result = routeTest ? await routeTest.exercise(receiver, () => inputCount) : testAudio ?
-        await exerciseAudioRecovery(receiver, () => loseAudio!()) : await exerciseViewerQuality(receiver, () => captureWindow)
+    if (testQuality || routeTest || testAudio || benchmark) {
+      const result = benchmark ? await benchmark.measure(receiver)
+        : routeTest ? await routeTest.exercise(receiver, () => inputCount)
+        : testAudio ? await exerciseAudioRecovery(receiver, () => loseAudio!())
+        : await exerciseViewerQuality(receiver, () => captureWindow)
       receiver.webContents.send(viewer.event, { type: 'close', reason: 'user_ended' })
       const deadline = Date.now() + 10000
       while ((await service.status()).active) {
@@ -299,7 +319,9 @@ app.whenReady().then(async()=>{
         await new Promise(resolve => setTimeout(resolve, 50))
       }
       assert.ok(releases > 0 && captureWindow?.isDestroyed())
-      console.log(JSON.stringify({computerDesktop:true, electron:process.versions.electron, hostCleanupConfirmed:true, ...result}))
+      if (dropHello) assert.ok(droppedHello, 'Expected to suppress the first desktop hello')
+      console.log(JSON.stringify({computerDesktop:true, electron:process.versions.electron, hostCleanupConfirmed:true, ...result,
+        ...(dropHello ? { recoveredLostHello: true } : {})}))
       await finish()
       return
     }

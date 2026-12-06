@@ -1,13 +1,12 @@
 export const BROWSER_PREVIEW_GAP = 12
 export const BROWSER_PREVIEW_RADIUS = 12
-export const BROWSER_PREVIEW_TITLEBAR = 44
-export const BROWSER_PREVIEW_NAVBAR = 44
-export const BROWSER_PREVIEW_FOOTER = 32
-export const BROWSER_PREVIEW_CHROME = BROWSER_PREVIEW_TITLEBAR + BROWSER_PREVIEW_NAVBAR + BROWSER_PREVIEW_FOOTER + 2
-export const BROWSER_PREVIEW_MIN_WIDTH = 482
+export const BROWSER_PREVIEW_CHROME = 0
+export const BROWSER_PREVIEW_MIN_WIDTH = 240
+export const BROWSER_PREVIEW_DEFAULT_WIDTH = 320
+export const BROWSER_PREVIEW_ATTENTION_WIDTH = 480
+export const BROWSER_PREVIEW_EXPANDED_WIDTH = 920
+export const BROWSER_PREVIEW_FIT_WIDTH = 1280
 const ASPECT_RATIO = 16 / 10
-const DEFAULT_WIDTH = 642
-const EXPANDED_WIDTH = 922
 
 export interface BrowserPreviewSize { width: number; height: number }
 export interface BrowserPreviewPosition { x: number; y: number }
@@ -20,9 +19,9 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 function sizeFor(width: number, container: BrowserPreviewSize): BrowserPreviewSize {
   const availableWidth = Math.max(1, container.width - BROWSER_PREVIEW_GAP * 2)
   const availableHeight = Math.max(1, container.height - BROWSER_PREVIEW_GAP * 2)
-  const maxWidth = Math.min(availableWidth, Math.max(0, availableHeight - BROWSER_PREVIEW_CHROME) * ASPECT_RATIO + 2)
+  const maxWidth = Math.min(availableWidth, availableHeight * ASPECT_RATIO)
   const fitted = Math.floor(clamp(width, Math.min(BROWSER_PREVIEW_MIN_WIDTH, maxWidth), maxWidth))
-  return { width: fitted, height: Math.min(availableHeight, Math.round((fitted - 2) / ASPECT_RATIO) + BROWSER_PREVIEW_CHROME) }
+  return { width: fitted, height: Math.min(availableHeight, Math.max(1, Math.round(fitted / ASPECT_RATIO))) }
 }
 
 export function moveBrowserPreview(
@@ -39,13 +38,13 @@ export function moveBrowserPreview(
 export function resolveBrowserPreviewFrame(
   container: BrowserPreviewSize, geometry?: BrowserPreviewGeometry, needsAttention = false, expanded = false
 ): BrowserPreviewFrame {
-  const size = sizeFor(expanded ? EXPANDED_WIDTH : Math.max(geometry?.width ?? DEFAULT_WIDTH, needsAttention ? DEFAULT_WIDTH : 0), container)
-  // Below the readable viewport minimum, reserve room for the expand/dock
-  // fallback instead of presenting an unusably small live webpage.
-  if (size.width < BROWSER_PREVIEW_MIN_WIDTH) {
-    size.width = Math.max(1, Math.min(DEFAULT_WIDTH, container.width - BROWSER_PREVIEW_GAP * 2))
-    size.height = Math.max(1, Math.min(422, container.height - BROWSER_PREVIEW_GAP * 2))
-  }
+  const targetWidth = expanded
+    ? BROWSER_PREVIEW_EXPANDED_WIDTH
+    : Math.max(
+        geometry?.width ?? BROWSER_PREVIEW_DEFAULT_WIDTH,
+        needsAttention ? BROWSER_PREVIEW_ATTENTION_WIDTH : 0
+      )
+  const size = sizeFor(targetWidth, container)
   const position = expanded ? { x: (container.width - size.width) / 2, y: (container.height - size.height) / 2 } : geometry?.position ?? {
     x: container.width - size.width - BROWSER_PREVIEW_GAP,
     y: container.height - size.height - BROWSER_PREVIEW_GAP

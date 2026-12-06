@@ -3,6 +3,7 @@ import type { BrowserUseViewState } from '@shared/browser-use'
 import { AgentBrowserPanel } from './AgentBrowserPanel'
 import { isBrowserUseSessionActive } from './agent-browser-preview-state'
 import { useAgentBrowserSurfaceStore } from './agent-browser-surface-store'
+import { BROWSER_PREVIEW_RADIUS } from './agent-browser-preview-layout'
 import { toLayoutPx } from '../lib/body-zoom'
 
 export function AgentBrowserSurfaceHost({ state, activeThreadId, occluded = false }: {
@@ -22,6 +23,7 @@ export function AgentBrowserSurfaceHost({ state, activeThreadId, occluded = fals
     aria-hidden={!visible}
     style={{ left: toLayoutPx(rect.x, layoutScale), top: toLayoutPx(rect.y, layoutScale),
       width: toLayoutPx(rect.width, layoutScale), height: toLayoutPx(rect.height, layoutScale),
+      borderRadius: variant === 'pip' ? BROWSER_PREVIEW_RADIUS : 0,
       visibility: visible ? 'visible' : 'hidden', pointerEvents: visible ? 'auto' : 'none' }}>
     <AgentBrowserPanel threadId={activeThreadId} expectedTurnId={state.turnId} active variant={variant}
       displayVisible={visible}

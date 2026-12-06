@@ -64,8 +64,13 @@ try {
   const command=async(operation,params={})=>{
     const id=randomUUID(), reply=Promise.withResolvers()
     replies.set(id,reply)
-    await capture.call('deliver',{id,operation,params})
-    return reply.promise
+    try {
+      const [,value] = await Promise.all([capture.call('deliver',{id,operation,params}),reply.promise])
+      return value
+    } catch (error) {
+      console.error('Capture operation failed', operation, error.message, params.label ?? '')
+      throw error
+    } finally { replies.delete(id) }
   }
   const noop=async()=>{}
   service=new RemoteDesktopService({

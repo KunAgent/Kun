@@ -31,6 +31,7 @@ vi.mock('node:os', () => ({ hostname: () => 'desktop',
   networkInterfaces: () => ({ en0: [{ address: mock.address, family: 'IPv4', internal: false }] }) }))
 vi.mock('../ipc/app-ipc-handler-utils', () => ({ assertTrustedWorkbenchSender: mock.trusted }))
 vi.mock('../logger', () => ({ logInfo: mock.info, logWarn: mock.warn }))
+vi.mock('./direct-register', () => ({ registerDirectLink: () => ({}) }))
 vi.mock('./files', () => ({ transferFiles: vi.fn() }))
 vi.mock('../computer-access/register', () => ({ registerComputerAccess: vi.fn() }))
 vi.mock('./share-file-services', () => ({ transferSharedFiles: vi.fn() }))
@@ -199,6 +200,17 @@ describe('desktop mobile recovery composition', () => {
     mock.handlers.get('mobile-link:confirm')!({}, 'pairing', ['groups.read'])
     expect(mock.confirm).toHaveBeenCalledWith('pairing', ['groups.read'])
   })
+  it('records reconnect timings without ticket contents, endpoints or absolute timestamps', () => {
+    registerMobileLink({ getMainWindow: () => null, acquireRuntimeRequestLease: vi.fn() } as any, account)
+    const details = { attempt: 3, delayMs: 4710, retryAt: Date.now() + 4710, url: 'private', ticket: 'secret' }
+    mock.deps!.diagnostic?.('TICKET_READY', { elapsedMs: 216 })
+    mock.deps!.diagnostic?.('RETRY_SCHEDULED', details)
+    mock.deps!.diagnostic?.('RECONNECT_REQUIRED')
+    expect(mock.info).toHaveBeenCalledWith('mobile-link', 'TICKET_READY', { elapsedMs: 216 })
+    expect(mock.warn).toHaveBeenCalledWith('mobile-link', 'RETRY_SCHEDULED', { attempt: 3, delayMs: 4710 })
+    expect(mock.warn).toHaveBeenCalledWith('mobile-link', 'RECONNECT_REQUIRED', undefined)
+  })
+
   it('requires the trusted workbench before status or start and logs only fixed diagnostic metadata', async () => {
     registerMobileLink({ getMainWindow: () => null, acquireRuntimeRequestLease: vi.fn() } as any, account)
     mock.trusted.mockImplementation(() => { throw new Error('untrusted') })

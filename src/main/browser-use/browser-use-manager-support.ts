@@ -100,6 +100,7 @@ export type BrowserUseManagerOptions = {
 
 export type BrowserMount = {
   cornerRadius?: number
+  fitWidth?: number
   expectedTurnId?: string
   window: BrowserWindow
   bounds: Rectangle
@@ -144,6 +145,8 @@ export type BrowserTab = {
   view: WebContentsView
   loading: boolean
   error?: string
+  userZoomPercent?: number
+  appliedFitWidth?: number
 }
 
 export type TurnBudget = {
@@ -426,9 +429,25 @@ export function axProperties(properties: AxProperty[] | undefined): Map<string, 
   ))
 }
 
-export function isNearViewport(rect: BrowserUseRect, bounds: Rectangle | undefined): boolean {
-  const width = bounds?.width ?? 1920
-  const height = bounds?.height ?? 1080
+export function computeEffectiveZoomFactor(
+  userZoomPercent: number,
+  mount?: Pick<BrowserMount, 'bounds' | 'fitWidth'>
+): number {
+  const userFactor = userZoomPercent / 100
+  const fitScale = mount?.fitWidth && mount.bounds.width > 0
+    ? Math.min(1, Math.max(0.25, mount.bounds.width / mount.fitWidth))
+    : 1
+  return Math.min(5, Math.max(0.25, userFactor * fitScale))
+}
+
+export function isNearViewport(
+  rect: BrowserUseRect,
+  bounds: Rectangle | undefined,
+  zoomFactor = 1
+): boolean {
+  const scale = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1
+  const width = (bounds?.width ?? 1920) / scale
+  const height = (bounds?.height ?? 1080) / scale
   const margin = Math.max(width, height)
   return rect.x + rect.width >= -margin &&
     rect.y + rect.height >= -margin &&

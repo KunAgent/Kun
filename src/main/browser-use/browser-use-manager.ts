@@ -19,6 +19,7 @@ import {
 import { BrowserUseManagerInteractions } from './browser-use-manager-interactions'
 import {
   abortableDelay,
+  computeEffectiveZoomFactor,
   isInteractionAction,
   MAX_BROWSER_USE_SESSIONS,
   normalizeBounds,
@@ -231,7 +232,8 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
     visible: boolean,
     supervisionActive = visible,
     expectedTurnId?: string,
-    cornerRadius = 0
+    cornerRadius = 0,
+    fitWidth?: number
   ): BrowserUseViewState {
     const entry = this.sessions.get(threadId)
     if (!entry) return this.defaultState()
@@ -255,6 +257,7 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
     }
     entry.mount = {
       cornerRadius,
+      ...(fitWidth !== undefined ? { fitWidth } : {}),
       expectedTurnId,
       window,
       bounds,
@@ -447,7 +450,8 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
     this.cancelActiveOperations(entry)
     // Page zoom affects the isolated page only, never the workbench zoom or
     // the DIP bounds of its native view. Retire pre-zoom observation refs.
-    contents.setZoomFactor(zoomPercent / 100)
+    tab.userZoomPercent = zoomPercent
+    contents.setZoomFactor(computeEffectiveZoomFactor(zoomPercent, entry.mount))
     this.invalidateDocument(entry, 'user-zoom')
     this.publish(entry)
     return this.state(entry)

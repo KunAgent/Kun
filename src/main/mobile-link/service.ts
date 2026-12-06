@@ -13,6 +13,7 @@ import {
   RemoteApi,
   RequestBudget,
   RemoteClient,
+  type ClientDependencies,
   type RelayNotice,
   type DeviceIdentity,
   type Frame
@@ -189,15 +190,15 @@ export class MobileLinkService {
   }
   reconnect(reason = 'NETWORK_RECOVERY') {
     if (!this.enabled || this.sessionEnding || !this.client) return
+    const networkHint = reason === 'NETWORK_CHANGED' || reason === 'NETWORK_ONLINE'
+    if (networkHint && this.suspended) return
     this.shared.recover(reason)
-    if (reason === 'NETWORK_ONLINE' && this.online) return
-    if (reason === 'NETWORK_CHANGED' && this.online) {
-      // USB/debug/VPN interfaces can churn while the active route is healthy.
-      // Probe it; the existing pong deadline decides whether recovery is needed.
-      this.deps.diagnostic?.('NETWORK_HINT_CHECK')
-      try { this.client.resume() }
-      catch { this.reconnect('NETWORK_RECOVERY') }
-      return
+    if (networkHint) {
+      // Interface churn can outpace ticket acquisition and hello. Let the transport
+      // keep their deadlines, wake a parked retry or probe an established socket.
+      this.deps.diagnostic?.(this.online ? 'NETWORK_HINT_CHECK' : reason)
+      try { this.client.resume(); return }
+      catch { reason = 'NETWORK_RECOVERY' }
     }
     if (!this.suspended && !this.online && Date.now() - this.lastRecoveryAt < 1000) return
     this.lastRecoveryAt = Date.now()
@@ -449,7 +450,7 @@ export class MobileLinkService {
       this.updateGrants(grants)
       peersListedAt = Date.now()
     }
-    const transport = {
+    const transport: ClientDependencies = {
       ticket: async (signal?: AbortSignal) => {
         const started = Date.now(), epoch = ++this.transportEpoch
         const [ticket] = await Promise.all([
@@ -514,7 +515,7 @@ export class MobileLinkService {
       frame: (frame: Frame) => {
         if (generation === this.generation) void this.receive(frame, generation)
       },
-      diagnostic: (code: string, details?: { attempt?: number; elapsedMs?: number }) => {
+      diagnostic: (code, details) => {
         if (generation === this.generation) this.deps.diagnostic?.(code, details)
       }
     }

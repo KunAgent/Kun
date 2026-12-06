@@ -355,6 +355,27 @@ describe('BrowserUseManager', () => {
     expect(() => h.manager.setZoom('thread-1', 100, 'turn-1')).toThrow()
   })
 
+  it('scales the page proportionally for frameless picture-in-picture bounds while preserving user zoom', async () => {
+    const h = fakeHarness()
+    await openAuthorized(h)
+    const pip320 = h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 320, height: 200 }, true, true, 'turn-1', 12, 1280)
+    expect(h.view.setBorderRadius).toHaveBeenLastCalledWith(12)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.25)
+    expect(pip320.tabs[0].zoomPercent).toBe(100)
+
+    h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 640, height: 400 }, true, true, 'turn-1', 12, 1280)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.5)
+
+    const zoomed = h.manager.setZoom('thread-1', 125, 'turn-1')
+    expect(zoomed.tabs[0].zoomPercent).toBe(125)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.625)
+
+    const docked = h.manager.mount('thread-1', h.window as never, { x: 0, y: 0, width: 700, height: 600 }, true, true, 'turn-1', 0)
+    expect(h.view.setBorderRadius).toHaveBeenLastCalledWith(0)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.25)
+    expect(docked.tabs[0].zoomPercent).toBe(125)
+  })
+
   it('keeps manual control when the preview is hidden but still supervised', async () => {
     const h = fakeHarness()
     await openAuthorized(h)

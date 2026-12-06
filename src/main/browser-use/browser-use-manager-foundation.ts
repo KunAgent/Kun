@@ -32,6 +32,7 @@ import {
   auditDecision,
   axProperties,
   axString,
+  computeEffectiveZoomFactor,
   createBrowserUseView,
   defaultBrowserUseViewState,
   isDisabledTarget,
@@ -304,7 +305,8 @@ export abstract class BrowserUseManagerFoundation {
       const name = axString(node?.name).slice(0, 512)
       const sensitive = isSensitiveTarget(role, name, description, attributes)
       const disabled = isDisabledTarget(axProperties(node?.properties), attributes)
-      if (!isNearViewport(box, entry.mount?.bounds)) return undefined
+      const zoomFactor = tab.view.webContents.getZoomFactor?.() || 1
+      if (!isNearViewport(box, entry.mount?.bounds, zoomFactor)) return undefined
       return {
         ...target,
         role,
@@ -462,6 +464,14 @@ export abstract class BrowserUseManagerFoundation {
     if (!children.includes(tab.view)) mount.window.contentView.addChildView(tab.view)
     tab.view.setBounds(mount.bounds)
     tab.view.setBorderRadius?.(mount.cornerRadius ?? 0)
+    if (mount.fitWidth !== undefined || tab.appliedFitWidth !== undefined) {
+      const nextZoom = computeEffectiveZoomFactor(tab.userZoomPercent ?? 100, mount)
+      const currentZoom = tab.view.webContents.getZoomFactor?.() ?? 1
+      if (Math.abs(currentZoom - nextZoom) > 0.001) {
+        tab.view.webContents.setZoomFactor?.(nextZoom)
+      }
+      tab.appliedFitWidth = mount.fitWidth
+    }
     tab.view.setVisible(mount.visible && tab.id === entry.activeTabId)
     tab.view.webContents.setIgnoreMenuShortcuts(entry.controlOwner !== 'manual')
   }
@@ -622,7 +632,9 @@ export abstract class BrowserUseManagerFoundation {
         loading: tab.loading,
         canGoBack: history.canGoBack(),
         canGoForward: history.canGoForward(),
-        zoomPercent: Math.round(tab.view.webContents.getZoomFactor() * 100)
+        zoomPercent: tab.userZoomPercent ?? (
+          entry.mount?.fitWidth !== undefined ? 100 : Math.round(tab.view.webContents.getZoomFactor() * 100)
+        )
       }
     })
     return {

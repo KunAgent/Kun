@@ -39,7 +39,7 @@ const networkKey = () => Object.entries(networkInterfaces()).flatMap(([name, add
   (addresses ?? []).filter((address) => !address.internal && !address.address.startsWith('fe80:'))
     .map((address) => name + ':' + address.family + ':' + address.address)).sort().join('|')
 const DIAGNOSTIC_CODES = new Set([
-  'CONNECTING', 'CONNECTED', 'RENEWED', 'RENEW_RETRY', 'APPLICATION_CALLBACK_FAILED',
+  'CONNECTING', 'TICKET_READY', 'CONNECTED', 'RETRY_SCHEDULED', 'RECONNECT_REQUIRED', 'RENEWED', 'RENEW_RETRY', 'APPLICATION_CALLBACK_FAILED',
   'CONNECT_TIMEOUT', 'CONNECT_FAILED', 'SEND_FAILED', 'HELLO_TIMEOUT', 'PROTOCOL_ERROR',
   'SOCKET_ERROR', 'SOCKET_CLOSED', 'LEASE_EXPIRED', 'AUTHORIZATION_REJECTED', 'VIP_REQUIRED',
   'PONG_TIMEOUT', 'HEARTBEAT_FAILED', 'HOST_SUSPENDED', 'HOST_RESUMED', 'HOST_CLOCK_GAP',
@@ -58,10 +58,10 @@ export function registerMobileLink(
     if (!/^[A-Z0-9_]{1,64}$/.test(code) ||
         (!DIAGNOSTIC_CODES.has(code) && !/^SOCKET_CLOSED_[1-4][0-9]{3}$/.test(code))) return
     const safe: Record<string, number> = {}
-    for (const key of ['attempt', 'elapsedMs'] as const)
+    for (const key of ['attempt', 'elapsedMs', 'delayMs'] as const)
       if (Number.isFinite(details?.[key]) && details![key]! >= 0)
         safe[key] = Math.min(1e9, details![key]!)
-    const log = ['CONNECTING', 'CONNECTED', 'RENEWED', 'WSS_PROXY', 'WSS_DIRECT', 'NETWORK_HINT_CHECK', 'RELAY_RESUMED'].includes(code) ? logInfo : logWarn
+    const log = ['CONNECTING', 'TICKET_READY', 'CONNECTED', 'RENEWED', 'WSS_PROXY', 'WSS_DIRECT', 'NETWORK_HINT_CHECK', 'RELAY_RESUMED'].includes(code) ? logInfo : logWarn
     log('mobile-link', code, Object.keys(safe).length ? safe : undefined)
   }
   registerControlPackage(options, account)

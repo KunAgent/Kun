@@ -115,6 +115,7 @@ export const BrowserUseMountInputSchema = z.object({
   visible: z.boolean(),
   supervisionActive: z.boolean(),
   cornerRadius: z.number().finite().min(0).max(32).optional(),
+  fitWidth: z.number().finite().min(320).max(2560).optional(),
   bounds: BrowserUseRectSchema
 }).strict()
 export type BrowserUseMountInput = z.infer<typeof BrowserUseMountInputSchema>

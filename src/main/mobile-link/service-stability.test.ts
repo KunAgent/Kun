@@ -137,7 +137,7 @@ describe('desktop mobile link under network disruption', () => {
     } finally { await cleanup(f) }
   })
 
-  it('ignores an OS online hint while healthy and uses it to recover an offline transport', async () => {
+  it('probes a healthy socket on an OS online hint and wakes an offline retry immediately', async () => {
     vi.useFakeTimers()
     const f = fixture()
     try {
@@ -145,14 +145,67 @@ describe('desktop mobile link under network disruption', () => {
       await settle()
       const socket = f.sockets[0]
       f.service.reconnect('NETWORK_ONLINE')
-      await settle()
+      await vi.advanceTimersByTimeAsync(10)
       expect(socket.close).not.toHaveBeenCalled()
+      expect(socket.send).toHaveBeenCalledWith('{"v":1,"kind":"ping"}')
       expect(f.sockets).toHaveLength(1)
       socket.onerror?.(new Error('network unavailable'))
       f.service.reconnect('NETWORK_ONLINE')
       await settle()
       expect(f.sockets).toHaveLength(2)
       expect((f.service as any).online).toBe(true)
+    } finally { await cleanup(f) }
+  })
+
+  it('preserves ticket acquisition and the pending hello across repeated network hints', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    let finishTicket!: () => void
+    const socket: Socket = { onopen: null, onmessage: null, onerror: null, onclose: null,
+      send: vi.fn(), close: vi.fn() }
+    const initialSocket = f.deps.socket
+    f.deps.socket = (...args) => f.sockets.length ? socket : initialSocket(...args)
+    try {
+      await f.service.enable(true); await settle()
+      const original = f.fetcher.getMockImplementation()!
+      f.fetcher.mockClear()
+      f.fetcher.mockImplementation(async (input, init) => {
+        if (String(input).endsWith('/relay-tickets')) await new Promise<void>(resolve => { finishTicket = resolve })
+        return original(input, init)
+      })
+      f.sockets[0].onclose?.({ code: 1006 })
+      f.service.reconnect('NETWORK_ONLINE')
+      await settle()
+      await vi.advanceTimersByTimeAsync(5000)
+      f.service.reconnect('NETWORK_CHANGED')
+      await settle()
+      expect(f.fetcher.mock.calls.filter(([url]) => String(url).endsWith('/relay-tickets'))).toHaveLength(1)
+      finishTicket(); await settle()
+      await vi.advanceTimersByTimeAsync(5000)
+      f.service.reconnect('NETWORK_ONLINE')
+      await vi.advanceTimersByTimeAsync(10)
+      expect(socket.close).not.toHaveBeenCalled()
+      socket.onmessage?.({ data: '{"v":1,"kind":"hello"}' })
+      await settle()
+      expect((await f.service.status()).online).toBe(true)
+      expect(f.fetcher.mock.calls.filter(([url]) => String(url).endsWith('/relay-tickets'))).toHaveLength(1)
+    } finally { await cleanup(f) }
+  })
+
+  it('keeps a suspended relay stopped on network hints until a power recovery', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    try {
+      await f.service.enable(true); await settle()
+      f.service.suspend()
+      f.service.reconnect('NETWORK_CHANGED')
+      f.service.reconnect('NETWORK_ONLINE')
+      await settle()
+      expect(f.sockets).toHaveLength(1)
+      f.service.reconnect('HOST_CLOCK_GAP')
+      await settle()
+      expect(f.sockets).toHaveLength(2)
+      expect((await f.service.status()).online).toBe(true)
     } finally { await cleanup(f) }
   })
 

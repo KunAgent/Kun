@@ -595,7 +595,8 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
     if (!role && !name) return undefined
     const box = await this.boxForNode(tab, axNode.backendDOMNodeId)
     this.assertOperationActive(entry, signal, tab, documentGeneration)
-    if (!box || !isNearViewport(box, entry.mount?.bounds)) return undefined
+    const zoomFactor = tab.view.webContents.getZoomFactor?.() || 1
+    if (!box || !isNearViewport(box, entry.mount?.bounds, zoomFactor)) return undefined
     const description = await this.describeNode(tab, axNode.backendDOMNodeId)
     this.assertOperationActive(entry, signal, tab, documentGeneration)
     const attributes = attributesRecord(description.node?.attributes)

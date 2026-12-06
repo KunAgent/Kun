@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useAgentBrowserPanelLifecycle } from './agent-browser-panel-lifecycle'
 import { AgentBrowserClearConfirmation } from './AgentBrowserClearConfirmation'
+import { BROWSER_PREVIEW_FIT_WIDTH, BROWSER_PREVIEW_RADIUS } from './agent-browser-preview-layout'
 import { browserPreviewStatusKey } from './agent-browser-preview-status'
 
 type AgentBrowserPanelProps = {
@@ -50,11 +51,16 @@ function ScopedAgentBrowserPanel({
   const { t } = useTranslation('common')
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
+  const compact = variant === 'pip'
   const { state, operationError, pendingOperation, run } = useAgentBrowserPanelLifecycle(
-    threadId, expectedTurnId, hostRef, { layoutVersion, displayVisible: displayVisible && !confirmClear }
+    threadId, expectedTurnId, hostRef, {
+      layoutVersion,
+      cornerRadius: compact ? BROWSER_PREVIEW_RADIUS : 0,
+      fitWidth: compact ? BROWSER_PREVIEW_FIT_WIDTH : undefined,
+      displayVisible: displayVisible && !confirmClear
+    }
   )
   const activeTab = state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0]
-  const compact = variant === 'pip'
   const busy = Boolean(pendingOperation)
   const consent = Boolean(state.pendingOriginConsent || state.pendingActionConsent)
   const pageActionsDisabled = busy || consent || state.lifecycle === 'stopped'
@@ -254,6 +260,7 @@ function ScopedAgentBrowserPanel({
       <div ref={hostRef} className="ds-sidebar-surface-body relative min-h-0 flex-1 overflow-hidden">
         {!state.sessionId ? (
           <BrowserEmptyState
+            compact={compact}
             icon={state.capabilityStatus === 'disabled' ? 'alert' : 'ready'}
             title={state.capabilityStatus === 'disabled'
               ? t('browserUseDisabledTitle')
@@ -264,18 +271,20 @@ function ScopedAgentBrowserPanel({
           />
         ) : !activeTab && state.lifecycle === 'loading' ? (
           <BrowserEmptyState
+            compact={compact}
             icon="loading"
             title={t('browserUseStartingTitle')}
             body={t('browserUseStartingBody')}
           />
         ) : state.lifecycle === 'stopped' ? (
-          <BrowserEmptyState icon="ready" title={t('browserUseStopped')} body={t('browserUseStoppedBody')} />
+          <BrowserEmptyState compact={compact} icon="ready" title={t('browserUseStopped')} body={t('browserUseStoppedBody')} />
         ) : state.lifecycle === 'error' || operationError ? (
           <BrowserEmptyState
+            compact={compact}
             icon="alert"
             title={t('browserUseInitializationFailed')}
             body={operationError || state.reason || t('browserUseUnavailable')}
-            action={threadId ? <div className="mt-4 flex flex-wrap justify-center gap-2">
+            action={threadId ? <div className="mt-3 flex flex-wrap justify-center gap-2">
               {activeTab ? <button type="button" onClick={() => navigate('reload')} disabled={busy}
                 className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-ds-border px-3 text-xs text-ds-ink disabled:opacity-35">
                 <RefreshCw size={14} />{t('browserReload')}
@@ -284,7 +293,7 @@ function ScopedAgentBrowserPanel({
                 type="button"
                 onClick={stop}
                 disabled={busy}
-                className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md border border-red-500/30 px-3 text-[11px] font-semibold text-red-600 hover:bg-red-500/10 dark:text-red-300"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-red-500/30 px-3 text-[11px] font-semibold text-red-600 hover:bg-red-500/10 dark:text-red-300"
               >
                 <Square className="h-3 w-3" />
                 {t('browserUseStop')}
@@ -293,6 +302,7 @@ function ScopedAgentBrowserPanel({
           />
         ) : !activeTab ? (
           <BrowserEmptyState
+            compact={compact}
             icon="ready"
             title={t('browserUseWaitingForAgent')}
             body={t('browserUseWaitingBody')}
@@ -379,25 +389,27 @@ function ScopedAgentBrowserPanel({
 }
 
 function BrowserEmptyState({
+  compact = false,
   icon,
   title,
   body,
   action
 }: {
+  compact?: boolean
   icon: 'alert' | 'loading' | 'ready'
   title: string
   body: string
   action?: ReactElement
 }): ReactElement {
   return (
-    <div className="absolute inset-0 flex flex-col items-center justify-center px-8 text-center">
+    <div className={`absolute inset-0 flex flex-col items-center justify-center overflow-auto text-center ${compact ? 'px-4 py-3' : 'px-8'}`}>
       {icon === 'loading'
-        ? <Loader2 className="h-10 w-10 animate-spin text-accent motion-reduce:animate-none" />
+        ? <Loader2 className={`${compact ? 'h-7 w-7' : 'h-10 w-10'} animate-spin text-accent motion-reduce:animate-none`} />
         : icon === 'alert'
-          ? <ShieldAlert className="h-12 w-12 text-red-500" />
-          : <ShieldCheck className="h-12 w-12 text-ds-faint" />}
-      <div className="mt-4 text-[13px] font-semibold text-ds-ink">{title}</div>
-      <div className="mt-2 max-w-sm text-[11px] leading-5 text-ds-muted">{body}</div>
+          ? <ShieldAlert className={`${compact ? 'h-7 w-7' : 'h-12 w-12'} text-red-500`} />
+          : <ShieldCheck className={`${compact ? 'h-7 w-7' : 'h-12 w-12'} text-ds-faint`} />}
+      <div className={`${compact ? 'mt-2 text-[12px]' : 'mt-4 text-[13px]'} font-semibold text-ds-ink`}>{title}</div>
+      <div className={`${compact ? 'mt-1 text-[10.5px] leading-4' : 'mt-2 text-[11px] leading-5'} max-w-sm text-ds-muted`}>{body}</div>
       {action}
     </div>
   )

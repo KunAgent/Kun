@@ -7,7 +7,7 @@ import { validateDesktopParams, validateDesktopResult, type DesktopMethod, type 
 const fixture=(window as any).fixture, video=document.querySelector('video')!
 let frames=0, measuredPeer: BrowserDesktopPeer | undefined
 const manager=new DesktopSessionManager(fixture.privacy ? {kind:'code',id:'fixture-thread'} : {kind:'device',id:'fixture-host'},{id:()=>crypto.randomUUID(),current:()=>true,
-  signal:{ice:async()=>({schemaVersion:1,iceServers:[],expiresAt:Date.now()+600000}),events:listener=>fixture.events(listener),
+  signal:{ice:async()=>({schemaVersion:1,iceServers:await fixture.ice(),expiresAt:Date.now()+600000}),events:listener=>fixture.events(listener),
     invoke:async<M extends DesktopMethod>(method:M,params:DesktopParams[M])=>{validateDesktopParams(method,params);return validateDesktopResult(method,await fixture.invoke(method,params))}},
   peer:(_session,servers,events)=>(measuredPeer=new BrowserDesktopPeer(servers,video,events, fixture.gaming))})
 const frame=()=>{frames++;if(manager.snapshot().phase==='negotiating')void manager.frameRendered({width:video.videoWidth,height:video.videoHeight});video.requestVideoFrameCallback(frame)}
