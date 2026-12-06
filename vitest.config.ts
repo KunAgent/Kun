@@ -2,6 +2,13 @@ import { availableParallelism } from 'node:os'
 import { resolve } from 'path'
 import { configDefaults, defineConfig } from 'vitest/config'
 
+const localMaxWorkers = Math.max(1, Math.min(3, Math.floor(availableParallelism() * 0.4)))
+const enableFsModuleCache = !process.env.CI && process.env.KUN_VITEST_FS_CACHE !== '0'
+const configuredPool =
+  process.env.KUN_VITEST_POOL === 'threads' || process.env.KUN_VITEST_POOL === 'forks'
+    ? process.env.KUN_VITEST_POOL
+    : undefined
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -11,8 +18,20 @@ export default defineConfig({
       '@kun/extension-api': resolve('packages/extension-api/src/index.ts')
     }
   },
+  // Skip Tailwind/Autoprefixer PostCSS compilation during unit tests;
+  // production builds use electron.vite.config.ts and remain untouched.
+  css: {
+    postcss: {
+      plugins: []
+    }
+  },
   test: {
     environment: 'node',
+    css: false,
+    ...(configuredPool ? { pool: configuredPool } : {}),
+    experimental: {
+      fsModuleCache: enableFsModuleCache
+    },
     // Newer Node versions expose their own storage on the globals jsdom populates.
     execArgv: process.allowedNodeEnvironmentFlags.has('--no-experimental-webstorage')
       ? ['--no-experimental-webstorage']
@@ -31,8 +50,8 @@ export default defineConfig({
             'src/main/services/latex/toolchain-install.integration.test.ts'
           ])
     ],
-    ...(!process.env.CI
-      ? { maxWorkers: Math.max(1, Math.min(6, Math.floor(availableParallelism() * 0.75))) }
+    ...(!process.env.CI && !process.env.VITEST_MAX_WORKERS && process.platform !== 'win32'
+      ? { maxWorkers: localMaxWorkers }
       : {}),
     ...(process.platform === 'win32' ? { maxWorkers: 2, testTimeout: 15_000 } : {})
   }

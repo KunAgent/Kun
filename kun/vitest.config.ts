@@ -2,6 +2,13 @@ import { availableParallelism } from 'node:os'
 import { resolve } from 'path'
 import { configDefaults, defineConfig } from 'vitest/config'
 
+const localMaxWorkers = Math.max(1, Math.min(3, Math.floor(availableParallelism() * 0.4)))
+const enableFsModuleCache = !process.env.CI && process.env.KUN_VITEST_FS_CACHE !== '0'
+const configuredPool =
+  process.env.KUN_VITEST_POOL === 'threads' || process.env.KUN_VITEST_POOL === 'forks'
+    ? process.env.KUN_VITEST_POOL
+    : undefined
+
 export default defineConfig({
   resolve: {
     // Match the internal alias exactly so public packages such as
@@ -10,6 +17,10 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    ...(configuredPool ? { pool: configuredPool } : {}),
+    experimental: {
+      fsModuleCache: enableFsModuleCache
+    },
     env: {
       KUN_DISABLE_OS_CREDENTIAL_STORE: '1'
     },
@@ -28,7 +39,7 @@ export default defineConfig({
     ],
     globals: false,
     ...(!process.env.CI && !process.env.VITEST_MAX_WORKERS && process.platform !== 'win32'
-      ? { maxWorkers: Math.max(1, Math.min(4, Math.floor(availableParallelism() * 0.5))) }
+      ? { maxWorkers: localMaxWorkers }
       : {}),
     ...(process.platform === 'win32'
       ? {
