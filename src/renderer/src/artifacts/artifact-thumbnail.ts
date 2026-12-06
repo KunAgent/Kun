@@ -63,13 +63,20 @@ async function loadPdfThumbnail(artifact: LibraryArtifact): Promise<string> {
   const read = await window.kunGui?.readWorkspacePdf?.({ workspaceRoot: artifact.workspaceRoot, path: artifact.path })
     .catch(() => null)
   if (!read?.ok) return ''
-  const [{ getDocument, GlobalWorkerOptions }, worker] = await Promise.all([
+  const [{ getDocument, GlobalWorkerOptions, PDFWorker }, worker, { acquireSharedPdfWorker }] = await Promise.all([
     import('pdfjs-dist/build/pdf.mjs'),
-    import('pdfjs-dist/build/pdf.worker.mjs?url')
+    import('pdfjs-dist/build/pdf.worker.mjs?url'),
+    import('../lib/pdf-worker-pool')
   ])
   if (!GlobalWorkerOptions.workerSrc) GlobalWorkerOptions.workerSrc = worker.default
-  const pdf = await getDocument({ data: bytesFromBase64(read.dataBase64), isEvalSupported: false }).promise
+  const workerLease = acquireSharedPdfWorker(PDFWorker)
+  let pdf: Awaited<ReturnType<typeof getDocument>['promise']> | null = null
   try {
+    pdf = await getDocument({
+      data: bytesFromBase64(read.dataBase64),
+      worker: workerLease.worker,
+      isEvalSupported: false
+    }).promise
     const page = await pdf.getPage(1)
     const base = page.getViewport({ scale: 1 })
     const viewport = page.getViewport({ scale: PDF_THUMBNAIL_WIDTH / base.width })
@@ -83,7 +90,8 @@ async function loadPdfThumbnail(artifact: LibraryArtifact): Promise<string> {
     await page.render({ canvasContext: context, viewport }).promise
     return canvas.toDataURL('image/webp', 0.82)
   } finally {
-    void pdf.destroy()
+    await pdf?.destroy().catch(() => undefined)
+    workerLease.release()
   }
 }
 

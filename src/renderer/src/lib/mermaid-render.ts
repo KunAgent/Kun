@@ -11,7 +11,9 @@ let mermaidPromise: Promise<MermaidModule> | null = null
 let queue: Promise<unknown> = Promise.resolve()
 
 const MERMAID_CACHE_MAX = 64
-const cache = new Map<string, string>()
+const MERMAID_CACHE_MAX_BYTES = 2 * 1024 * 1024
+const cache = new Map<string, { svg: string; bytes: number }>()
+let cacheBytes = 0
 
 function loadMermaid(): Promise<MermaidModule> {
   mermaidPromise ??= import('mermaid').then((m) => m.default)
@@ -29,7 +31,7 @@ export function renderMermaid(code: string, theme: 'light' | 'dark'): Promise<Me
     // Refresh LRU position.
     cache.delete(key)
     cache.set(key, hit)
-    return Promise.resolve({ ok: true, svg: hit })
+    return Promise.resolve({ ok: true, svg: hit.svg })
   }
   const task = queue
     .then(async (): Promise<MermaidRenderResult> => {
@@ -40,12 +42,21 @@ export function renderMermaid(code: string, theme: 'light' | 'dark'): Promise<Me
         theme: theme === 'dark' ? 'dark' : 'default'
       })
       const { svg } = await mermaid.render(`kun-mmd-${crypto.randomUUID()}`, code)
-      cache.delete(key)
-      cache.set(key, svg)
-      while (cache.size > MERMAID_CACHE_MAX) {
-        const oldest = cache.keys().next().value
-        if (oldest === undefined) break
-        cache.delete(oldest)
+      const bytes = (key.length + svg.length) * 2
+      const previous = cache.get(key)
+      if (previous) {
+        cacheBytes = Math.max(0, cacheBytes - previous.bytes)
+        cache.delete(key)
+      }
+      if (bytes <= MERMAID_CACHE_MAX_BYTES) {
+        cache.set(key, { svg, bytes })
+        cacheBytes += bytes
+        while (cache.size > MERMAID_CACHE_MAX || cacheBytes > MERMAID_CACHE_MAX_BYTES) {
+          const oldest = cache.entries().next().value
+          if (!oldest) break
+          cache.delete(oldest[0])
+          cacheBytes = Math.max(0, cacheBytes - oldest[1].bytes)
+        }
       }
       return { ok: true, svg }
     })
@@ -59,4 +70,5 @@ export function renderMermaid(code: string, theme: 'light' | 'dark'): Promise<Me
 
 export function clearMermaidCache(): void {
   cache.clear()
+  cacheBytes = 0
 }

@@ -14,6 +14,7 @@ import {
 import type { ParseWorkerRequest, ParseWorkerResponse } from './parse-worker'
 
 export const WORK_PARSE_WORKER_THRESHOLD = 50_000
+export const WORK_PARSE_WORKER_IDLE_TERMINATE_MS = 30_000
 
 type Pending = {
   resolve: (parsed: ParsedWorkDocument) => void
@@ -21,11 +22,35 @@ type Pending = {
 }
 
 let worker: Worker | null = null
+let idleTimer: ReturnType<typeof setTimeout> | null = null
 let requestId = 0
 const pending = new Map<number, Pending>()
 
+function cancelIdleTerminate(): void {
+  if (!idleTimer) return
+  clearTimeout(idleTimer)
+  idleTimer = null
+}
+
+function scheduleIdleTerminate(): void {
+  cancelIdleTerminate()
+  if (!worker || pending.size > 0) return
+  idleTimer = setTimeout(() => {
+    idleTimer = null
+    if (pending.size === 0) terminateWorkParseWorker()
+  }, WORK_PARSE_WORKER_IDLE_TERMINATE_MS)
+}
+
+export function terminateWorkParseWorker(): void {
+  cancelIdleTerminate()
+  if (!worker) return
+  worker.terminate()
+  worker = null
+}
+
 function getWorker(): Worker | null {
   if (typeof Worker === 'undefined') return null
+  cancelIdleTerminate()
   if (!worker) {
     try {
       worker = new Worker(new URL('./parse-worker.ts', import.meta.url), { type: 'module' })
@@ -37,6 +62,7 @@ function getWorker(): Worker | null {
       const entry = pending.get(response.id)
       if (!entry) return
       pending.delete(response.id)
+      if (pending.size === 0) scheduleIdleTerminate()
       if (!response.ok) {
         entry.reject(new Error(response.error))
         return
@@ -52,8 +78,7 @@ function getWorker(): Worker | null {
         entry.reject(new Error('Markdown parse worker failed'))
       }
       pending.clear()
-      worker?.terminate()
-      worker = null
+      terminateWorkParseWorker()
     }
   }
   return worker

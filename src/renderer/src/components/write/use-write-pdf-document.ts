@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist/build/pdf.mjs'
+import { getDocument, GlobalWorkerOptions, PDFWorker, type PDFDocumentProxy } from 'pdfjs-dist/build/pdf.mjs'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url'
+import { acquireSharedPdfWorker } from '../../lib/pdf-worker-pool'
 import { bytesFromBase64, emptyPdfSelection, type PageText } from './WritePdfPage'
 import type { WriteEditorSelectionState } from './WriteMarkdownEditor'
 
@@ -48,18 +49,23 @@ export function useWritePdfDocument(input: {
     setPdfDocument(null)
     setPageTexts([])
     publishSelection(emptyPdfSelection())
+    const workerLease = acquireSharedPdfWorker(PDFWorker)
     const task = getDocument({
       ...(url ? { url } : { data: bytesFromBase64(dataBase64) }),
+      worker: workerLease.worker,
       isEvalSupported: false
     })
+    let loadedPdf: PDFDocumentProxy | null = null
     void task.promise.then((pdf) => {
       if (cancelled) {
-        void pdf.destroy()
+        void pdf.destroy().finally(() => workerLease.release())
         return
       }
+      loadedPdf = pdf
       setPdfDocument(pdf)
       setLoading(false)
     }).catch((reason: unknown) => {
+      workerLease.release()
       if (!cancelled) {
         setError(reason instanceof Error ? reason.message : String(reason))
         setLoading(false)
@@ -67,15 +73,15 @@ export function useWritePdfDocument(input: {
     })
     return () => {
       cancelled = true
-      task.destroy()
+      const pdf = loadedPdf
+      loadedPdf = null
+      if (pdf) {
+        void pdf.destroy().finally(() => workerLease.release())
+      } else {
+        void Promise.resolve(task.destroy()).finally(() => workerLease.release())
+      }
     }
   }, [dataBase64, filePath, mtimeMs, publishSelection, url])
-
-  useEffect(() => {
-    return () => {
-      if (pdfDocument) void pdfDocument.destroy()
-    }
-  }, [pdfDocument])
 
   const updatePageText = useCallback((page: PageText): void => {
     setPageTexts((current) => {

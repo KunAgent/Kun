@@ -14,20 +14,16 @@ import { normalizeCodeLanguage } from '../../lib/code-highlighting'
 // Above this many lines a code block is rendered without highlighting.
 const MAX_HIGHLIGHT_LINES = 2000
 
-// Languages preloaded with the highlighter; anything else is loaded on
-// demand and repaints once ready.
-const PRELOAD_LANGUAGES = [
-  'bash', 'c', 'cpp', 'css', 'diff', 'go', 'html', 'ini', 'java',
-  'javascript', 'js', 'json', 'jsonc', 'jsx', 'kotlin', 'lua',
-  'markdown', 'php', 'python', 'rust', 'scss', 'shell', 'sql',
-  'swift', 'toml', 'ts', 'tsx', 'typescript', 'vue', 'xml', 'yaml'
-] as const
+// Load languages strictly on demand instead of hydrating 30+ grammars into
+// Shiki's Oniguruma WASM heap when the rich editor opens.
+const PRELOAD_LANGUAGES: readonly string[] = []
 
 const SHIKI_THEMES = { light: 'github-light', dark: 'github-dark' } as const
 
 type ShikiParser = ReturnType<typeof createShikiParser>
 
 let highlighterPromise: Promise<HighlighterGeneric<string, string>> | null = null
+let activeHighlighter: HighlighterGeneric<string, string> | null = null
 let parser: ShikiParser | null = null
 const loadedLanguages = new Set<string>()
 const languageLoads = new Map<string, Promise<void>>()
@@ -42,6 +38,7 @@ async function ensureHighlighter(): Promise<HighlighterGeneric<string, string>> 
       themes: [SHIKI_THEMES.light, SHIKI_THEMES.dark],
       langs: [...PRELOAD_LANGUAGES]
     }) as HighlighterGeneric<string, string>
+    activeHighlighter = highlighter
     for (const lang of PRELOAD_LANGUAGES) loadedLanguages.add(lang)
     parser = shikiHighlight.createParser(highlighter, {
       themes: SHIKI_THEMES,
@@ -50,6 +47,20 @@ async function ensureHighlighter(): Promise<HighlighterGeneric<string, string>> 
     return highlighter
   })()
   return highlighterPromise
+}
+
+export function disposeCodeHighlighter(): void {
+  const current = activeHighlighter
+  activeHighlighter = null
+  highlighterPromise = null
+  parser = null
+  loadedLanguages.clear()
+  languageLoads.clear()
+  try {
+    current?.dispose()
+  } catch {
+    // Ignore dispose errors if the highlighter was never fully initialized.
+  }
 }
 
 function ensureLanguage(language: string): Promise<void> | null {

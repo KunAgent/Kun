@@ -34,6 +34,7 @@ import {
 import { appBadgeInputFromChatState, syncAppBadgeCount } from './store/app-badge'
 import { useAdeEnabled } from './components/ade/use-ade-enabled'
 import { KunLoader } from './components/KunLoader'
+import { trimRendererMemoryCaches } from './lib/renderer-memory-caches'
 
 const extensionSettingsService = new RuntimeExtensionSettingsService()
 
@@ -152,6 +153,32 @@ export default function AppShell(): React.ReactElement {
     startPetActivityPublisher()
     return () => stopPetActivityPublisher()
   }, [surface])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const HIDDEN_TRIM_DELAY_MS = 60_000
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const cancel = (): void => {
+      if (!timer) return
+      clearTimeout(timer)
+      timer = null
+    }
+    const onVisibility = (): void => {
+      cancel()
+      if (!document.hidden) return
+      timer = setTimeout(() => {
+        timer = null
+        if (document.hidden && !useChatStore.getState().busy) {
+          trimRendererMemoryCaches()
+        }
+      }, HIDDEN_TRIM_DELAY_MS)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      cancel()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
 
   useEffect(() => {
     // Streaming updates touch unrelated state many times a second; only the

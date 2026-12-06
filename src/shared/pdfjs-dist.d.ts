@@ -61,6 +61,11 @@ declare module 'pdfjs-dist/build/pdf.mjs' {
     destroy: () => void
   }
   export const GlobalWorkerOptions: { workerSrc: string }
+  export class PDFWorker {
+    constructor(params?: { name?: string | null; port?: Worker | null; verbosity?: number })
+    destroyed: boolean
+    destroy(): void
+  }
   export class TextLayer {
     constructor(options: {
       textContentSource: TextContent
