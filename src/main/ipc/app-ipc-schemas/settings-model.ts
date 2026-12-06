@@ -447,6 +447,7 @@ export const kunRuntimePatchSchema = z.object({
     defaultsVersion: z.number().int().positive().max(KUN_RUNTIME_TUNING_DEFAULTS_VERSION).optional(),
     maxConcurrentTurns: z.number().int().positive().max(256).optional(),
     maxWallTimeMs: z.number().int().positive().max(86_400_000).optional(),
+    codexTransport: z.enum(['http', 'observe', 'websocket']).optional(),
     streamIdleTimeoutMs: z.number().int().min(0).max(3_600_000).optional(),
     toolStorm: z.object({
       enabled: z.boolean().optional()

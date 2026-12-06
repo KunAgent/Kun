@@ -148,6 +148,7 @@ export function buildModelClientRouterInput(
       : new CompatModelClient({
           providerId: activeProviderId,
           presetSource: activeProvider?.presetSource,
+          authType: activeProvider?.authType,
           baseUrl: options.baseUrl,
           apiKey: options.apiKey,
           modelProxyUrl: defaultModelProxyUrl,
@@ -169,6 +170,7 @@ export function buildModelClientRouterInput(
               }
             : {}),
           ...(llmDebug ? { debugSink: llmDebug } : {}),
+          codexTransport: options.runtime?.codexTransport,
           ...streamIdleOverride
         })
   const providerClients = new Map<string, ModelClient>()
@@ -219,6 +221,7 @@ export function buildModelClientRouterInput(
       : new CompatModelClient({
           providerId: trimmedId,
           presetSource: provider.presetSource,
+          authType: provider.authType,
           baseUrl: provider.baseUrl ?? options.baseUrl ?? '',
           apiKey: provider.apiKey,
           modelProxyUrl: Object.prototype.hasOwnProperty.call(provider, 'modelProxyUrl')
@@ -242,6 +245,7 @@ export function buildModelClientRouterInput(
               }
             : {}),
           ...(llmDebug ? { debugSink: llmDebug } : {}),
+          codexTransport: options.runtime?.codexTransport,
           ...streamIdleOverride
         })
     const observedClient = withDispatchIdentity(withModelVerification(client, trimmedId, getRegistry, (model) => kind !== 'http' ? kind :

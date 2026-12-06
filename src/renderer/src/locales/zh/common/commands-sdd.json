@@ -170,6 +170,7 @@
   "toolPermissionFullAccessDesc": "无需 Kun 审批即可访问任意本地文件、执行主机命令并使用可联网工具。",
   "runtimeChecking": "正在检查运行时…",
   "runtimeStreamRecovering": "正在恢复运行时事件流…",
+  "modelRequestSubmitted": "本轮请求已通过 {{transport}} 提交，等待模型响应…",
   "toolUploadWaitStatus": "已收到 {{count}} 个工具结果，正在等待模型继续…",
   "modelRequestRetryStatus": "模型请求返回 HTTP {{status}}，正在第 {{attempt}}/{{max}} 次重试，约 {{seconds}} 秒后继续…",
   "modelContextOverflowRetryStatus": "模型上下文已超限，已压缩历史并重试一次…",

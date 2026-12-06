@@ -63,7 +63,6 @@ import {
   shouldVerifyImmutablePrefix,
   verifyImmutablePrefix
 } from '../cache/immutable-prefix.js'
-import { buildToolCatalogFingerprint } from '../cache/tool-catalog-fingerprint.js'
 import { resolvePromptCachePhase } from '../cache/prompt-cache-partition.js'
 import { rewriteItemHistoryWithRetry } from '../services/history-commit-coordinator.js'
 import { TurnToolCatalogFreezer } from './turn-tool-catalog.js'
@@ -351,7 +350,7 @@ export abstract class ModelStepPreparationService {
     const toolProviderKinds = new Map(
       tools.map((tool) => [tool.name, tool.providerKind])
     )
-    const toolCatalog = buildToolCatalogFingerprint(toolSpecs)
+    const toolCatalog = frozenToolCatalog.snapshot
     const previousTurnDrift = this.deps.telemetry.recordToolCatalogFingerprint({
       threadId,
       workspace: thread?.workspace ?? '',

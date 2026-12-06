@@ -582,6 +582,12 @@ describe('app-ipc-schemas settings', () => {
     expect(payload.keyboardShortcuts?.bindings?.settings).toEqual(['Ctrl+,'])
   })
 
+  it('validates ChatGPT transport selection at the settings boundary', () => {
+    const patch = (codexTransport: string) => ({ agents: { kun: { runtimeTuning: { codexTransport } } } })
+    expect(settingsPatchSchema.parse(patch('websocket'))).toMatchObject(patch('websocket'))
+    expect(settingsPatchSchema.safeParse(patch('invalid')).success).toBe(false)
+  })
+
   it('accepts a configurable stream idle timeout in runtime tuning patches', () => {
     const payload = settingsPatchSchema.parse({
       agents: {

@@ -550,6 +550,7 @@ export type RuntimeStatusEventPayload = {
   createdAt?: string
   message?: string
   toolResultCount?: number
+  transport?: 'HTTP' | 'WebSocket'
   status?: number
   attempt?: number
   maxAttempts?: number

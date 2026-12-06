@@ -29,6 +29,21 @@ import {
 } from './kun-runtime-capability-config'
 
 describe('Kun runtime config service', () => {
+  it('propagates ChatGPT transport from persisted settings through hot apply', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-codex-transport-'))
+    try {
+      const settings = normalizeAppSettings({} as AppSettingsV1)
+      for (const mode of ['observe', 'websocket', 'http'] as const) {
+        settings.agents.kun.runtimeTuning.codexTransport = mode
+        await syncGuiManagedKunConfig(dataDir, resolveKunRuntimeSettings(settings), {
+          appSettings: settings, mcpConfigPath: join(dataDir, 'fixture-mcp.json')
+        })
+        const config = KunConfigSchema.parse(JSON.parse(await readFile(join(dataDir, 'config.json'), 'utf8')))
+        expect(buildManagedRuntimeHotApplyBody(settings, config).runtime?.codexTransport).toBe(mode)
+      }
+    } finally { await rm(dataDir, { recursive: true, force: true }) }
+  })
+
   it('does not repopulate removed DeepSeek profiles across settings normalisation and startup sync', async () => {
     const dataDir = await mkdtemp(join(tmpdir(), 'kun-runtime-profile-selection-'))
     const base = normalizeAppSettings({} as AppSettingsV1)

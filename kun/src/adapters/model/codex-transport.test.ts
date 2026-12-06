@@ -1,0 +1,382 @@
+import { once } from 'node:events'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { WebSocketServer, type WebSocket } from 'ws'
+import { makeAssistantTextItem, makeToolCallItem, makeToolResultItem, makeUserItem } from '../../domain/item.js'
+import { createImmutablePrefix } from '../../cache/immutable-prefix.js'
+import { composeModelRequest } from '../../loop/model-request-composer.js'
+import { kunAgentTransfer } from '../../ports/model-client.js'
+import type { ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
+import { bootstrapThread, makeHarness } from '../../../tests/loop-test-harness.js'
+import { LocalToolHost } from '../tool/local-tool-host.js'
+import { ContextCompactor } from '../../loop/context-compactor.js'
+import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
+import { TrajectoryQueryService } from '../../services/trajectory-query-service.js'
+import type { SessionStore } from '../../ports/session-store.js'
+import { CompatModelClient, type CompatModelClientConfig } from './compat-model-client.js'
+import { buildModelClientRouterInput } from '../../server/runtime-factory-model.js'
+import { MultiProviderModelClient } from './multi-provider-model-client.js'
+import * as wire from './codex-socket.js'
+import * as proxy from './proxy-fetch.js'
+import { codexCliRequestHeaders } from './provider-cli-identity.js'
+
+const endpoint = 'https://chatgpt.com/backend-api/codex/responses'
+const realOpen = wire.openCodexSocket
+const servers: WebSocketServer[] = []
+const ids = { threadId: 'thread', turnId: 'turn' }
+const config: CompatModelClientConfig = {
+  baseUrl: endpoint, model: 'gpt-6.2-sol', apiKey: 'fixture-secret', authType: 'oauth',
+  headers: codexCliRequestHeaders({ accountId: 'fixture-account', sessionId: 'fixture-session' }),
+  presetSource: 'codex', endpointFormat: 'custom_endpoint', codexTransport: 'websocket',
+  retry: { maxAttempts: 0 }
+}
+const tool = { name: 'read', description: 'Read', inputSchema: { type: 'object' } }
+const user = makeUserItem({ ...ids, id: 'user', text: 'stable history '.repeat(1000) })
+const request = (step = 0, images = false, commentary = true): ModelRequest => {
+  const history = [user]
+  for (let n = 0; n < step; n++) {
+    const fields = { ...ids, callId: 'c' + n, toolName: 'read' }
+    if (commentary) history.push(makeAssistantTextItem({ ...ids, id: 'text' + n, text: 'reading', status: 'completed' }))
+    history.push(makeToolCallItem({ ...fields, id: 'tool' + n, arguments: { n }, status: 'completed' }))
+    history.push(makeToolResultItem({ ...fields, id: 'out' + n, output: images
+      ? { kind: 'image', mime_type: 'image/png', data_base64: Buffer.from('fixture' + n).toString('base64') }
+      : 'answer ' + n }))
+  }
+  return {
+    ...composeModelRequest({
+      ...ids, model: config.model, history, tools: [tool], immutablePrefix: createImmutablePrefix({ systemPrompt: 'system' }),
+      contextInstructions: [], attachments: { imageAttachments: [], textFallbacks: [], documents: [] },
+      promptCachePartition: 'stable', signal: new AbortController().signal
+    }).request,
+    [kunAgentTransfer]: () => undefined, trace: { roundId: 'round' + step, purpose: 'assistant', step }
+  }
+}
+function output(n: number) {
+  return { type: 'function_call', id: 'fc' + n, name: 'read', arguments: JSON.stringify({ n }), call_id: 'c' + n, status: 'completed' }
+}
+function frames(n: number, commentary = true) {
+  return [
+    { type: 'response.created', response: { id: 'r' + n } },
+    ...(commentary ? [{ type: 'response.output_item.done', output_index: 0, item: {
+      type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'reading' }]
+    } }] : []),
+    { type: 'response.output_item.done', output_index: commentary ? 1 : 0, item: output(n) },
+    { type: 'response.completed', response: { id: 'r' + n, status: 'completed', output: [],
+      usage: { input_tokens: 500, output_tokens: 12, total_tokens: 512, input_tokens_details: { cached_tokens: 400 } } } }
+  ]
+}
+function respond(ws: WebSocket, n: number) {
+  for (const frame of frames(n)) ws.send(JSON.stringify(frame))
+}
+function httpStub() {
+  const bodies: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const n = bodies.length
+    bodies.push(JSON.parse(String(init.body)))
+    return new Response(frames(n).map(f => 'data: ' + JSON.stringify(f) + '\n\n').join(''),
+      { headers: { 'content-type': 'text/event-stream' } })
+  }))
+  return bodies
+}
+async function server(handler: (ws: WebSocket, n: number) => void = respond) {
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  servers.push(wss)
+  await once(wss, 'listening')
+  const address = wss.address()
+  if (!address || typeof address === 'string') throw new Error('missing fixture port')
+  const frames: Array<Record<string, unknown>> = []
+  const headers: Array<Record<string, unknown>> = []
+  wss.on('connection', (ws, req) => {
+    headers.push(req.headers)
+    ws.on('message', data => {
+      frames.push(JSON.parse(data.toString()))
+      handler(ws, frames.length - 1)
+    })
+  })
+  const open = vi.spyOn(wire, 'openCodexSocket').mockImplementation((url, ...args) => {
+    expect(url).toBe('wss://chatgpt.com/backend-api/codex/responses')
+    return realOpen('ws://127.0.0.1:' + address.port, ...args)
+  })
+  return { frames, headers, open }
+}
+async function run(client: Pick<CompatModelClient, 'stream'>, input: ModelRequest) {
+  const result: ModelStreamChunk[] = []
+  for await (const chunk of client.stream(input)) result.push(chunk)
+  return result
+}
+afterEach(async () => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  for (const s of servers.splice(0)) {
+    for (const socket of s.clients) socket.terminate()
+    await new Promise<void>(resolve => s.close(() => resolve()))
+  }
+})
+
+describe('Kun ChatGPT subscription transport', () => {
+  it('observes by default with byte-identical HTTP bodies and no extra generation', async () => {
+    const open = vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('unexpected connection'))
+    const recorder = new LlmDebugRecorder({ shouldCapture: () => false })
+    const http = httpStub()
+    const client = new CompatModelClient({ ...config, codexTransport: undefined, debugSink: recorder })
+    await run(client, request())
+    await run(client, request(1))
+    const baseline = httpStub()
+    const plain = new CompatModelClient({ ...config, codexTransport: 'http' })
+    await run(plain, request())
+    await run(plain, request(1))
+    expect(http.map(x => JSON.stringify(x))).toEqual(baseline.map(x => JSON.stringify(x)))
+    expect(http).toHaveLength(2)
+    expect(open).not.toHaveBeenCalled()
+    const record = recorder.snapshot()[0].exchanges[0]
+    expect(record.codexTransfer).toMatchObject({ strategy: 'observe', reason: 'append' })
+    expect(record.codexTransfer!.incrementalBytes).toBeLessThan(record.codexTransfer!.fullBytes)
+    expect(record.request?.body.text).toBe('')
+    expect(JSON.stringify(record.codexTransfer)).not.toContain('fixture-secret')
+    const query = new TrajectoryQueryService(recorder, { loadItems: async () => [] } as unknown as SessionStore)
+    expect(await query.detail(ids.threadId, 'request:' + record.id, 'timing')).toMatchObject({
+      state: 'available', content: { codexTransfer: { strategy: 'observe', reason: 'append' } }
+    })
+  })
+
+  it('runs a Kun tool once and completes the agent turn with the same logical history over WebSocket', async () => {
+    const ws = await server((socket, n) => {
+      if (n === 0) { respond(socket, n); return }
+      socket.send(JSON.stringify({ type: 'response.completed', response: {
+        id: 'final', status: 'completed', output: [{ type: 'message', role: 'assistant',
+          content: [{ type: 'output_text', text: 'finished' }] }]
+      } }))
+    })
+    const http = httpStub()
+    const execute = vi.fn(async () => ({ output: 'answer 0' }))
+    const h = makeHarness(new CompatModelClient(config), {
+      compactor: new ContextCompactor({ softThreshold: 100_000, hardThreshold: 200_000 }),
+      tools: [LocalToolHost.defineTool({
+        ...tool, inputSchema: { type: 'object', properties: { n: { type: 'number' } } },
+        toolKind: 'tool_call', policy: 'auto', execute
+      })]
+    })
+    await bootstrapThread(h, { request: { prompt: 'Read and report', model: config.model } })
+    expect(await h.loop.runTurn(h.threadId, h.turnId)).toBe('completed')
+    expect(execute).toHaveBeenCalledOnce()
+    expect(http).toHaveLength(0)
+    expect(ws.frames).toHaveLength(2)
+    expect(ws.frames[1].previous_response_id).toBe('r0')
+    expect(JSON.stringify(ws.frames[1].input)).toContain('answer 0')
+    expect(ws.frames[1].prompt_cache_key).toBe(ws.frames[0].prompt_cache_key)
+    expect(ws.frames[1].tools).toEqual(ws.frames[0].tools)
+  })
+
+  it('reuses one authenticated socket, sends only the suffix and counts tools and usage once', async () => {
+    const ws = await server()
+    const http = httpStub()
+    const debugSink = new LlmDebugRecorder({ shouldCapture: () => false })
+    const client = new CompatModelClient({ ...config, authType: 'subscription', debugSink })
+    const full = await run(client, request())
+    const next = await run(client, request(1))
+    expect(http).toHaveLength(0)
+    expect(ws.headers).toHaveLength(1)
+    expect(ws.headers[0]).toMatchObject({ authorization: 'Bearer fixture-secret', 'openai-beta': 'responses_websockets=2026-02-06' })
+    expect(ws.frames[0]).toMatchObject({ type: 'response.create', store: false, prompt_cache_key: 'thread:stable' })
+    expect(ws.frames[0].stream).toBeUndefined()
+    expect(ws.frames[1]).toMatchObject({ previous_response_id: 'r0', tools: ws.frames[0].tools,
+      input: [{ type: 'function_call_output', call_id: 'c0', output: 'answer 0' }] })
+    for (const chunks of [full, next]) {
+      expect(chunks.map(c => c.kind)).toEqual(['assistant_text_delta', 'tool_call_complete', 'usage', 'completed'])
+      expect(chunks[2]).toMatchObject({ usage: { promptTokens: 500, completionTokens: 12, cacheHitTokens: 400 } })
+    }
+    expect(debugSink.snapshot()[0].exchanges[0]).toMatchObject({
+      transport: 'websocket', request: { method: 'WS' }, codexTransfer: { strategy: 'ws-delta', firstEventMs: expect.any(Number) }
+    })
+  })
+
+  it.each([
+    ['API key at the same endpoint', { authType: 'api-key' }, {}],
+    ['missing ChatGPT account', { headers: {} }, {}],
+    ['unverified legacy credentials', { authType: undefined }, {}],
+    ['different preset', { presetSource: 'custom' }, {}],
+    ['ordinary OpenAI', { baseUrl: 'https://api.openai.com/v1/responses', endpointFormat: 'custom_endpoint' }, {}],
+    ['relay', { baseUrl: 'https://relay.invalid/v1/responses' }, {}],
+    ['other harness', {}, { [kunAgentTransfer]: undefined }],
+    ['auxiliary request', {}, { trace: { purpose: 'title', roundId: 'aux', step: 0 } }],
+    ['explicit HTTP', { codexTransport: 'http' }, {}],
+    ['provider proxy', { modelProxyUrl: 'http://127.0.0.1:1' }, {}]
+  ] as const)('keeps %s on HTTP', async (_name, override, extra) => {
+    const http = httpStub()
+    const open = vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('unexpected connection'))
+    vi.spyOn(proxy, 'createProxyFetch').mockReturnValue(null)
+    const client = new CompatModelClient({ ...config, ...override })
+    await run(client, { ...request(), ...extra })
+    expect(open).not.toHaveBeenCalled()
+    expect(http).toHaveLength(1)
+  })
+
+  it('routes through the production factory and limits the trial to the subscription profile', async () => {
+    const ws = await server()
+    const http = httpStub()
+    const provider = {
+      kind: 'http' as const, apiKey: config.apiKey, baseUrl: endpoint,
+      endpointFormat: 'custom_endpoint' as const, headers: config.headers, presetSource: 'codex',
+      models: [config.model]
+    }
+    const built = buildModelClientRouterInput({
+      host: '127.0.0.1', port: 0, dataDir: '/tmp/fixture', runtimeToken: 'fixture', apiKey: provider.apiKey,
+      baseUrl: endpoint, endpointFormat: provider.endpointFormat, headers: provider.headers, model: config.model,
+      approvalPolicy: 'on-request', sandboxMode: 'workspace-write', tokenEconomyMode: false, insecure: false,
+      activeProviderId: 'subscription', runtime: { codexTransport: 'websocket' },
+      providers: {
+        subscription: { ...provider, authType: 'oauth' },
+        key: { ...provider, authType: 'api-key' }
+      }
+    }, id => ({ id, inputModalities: ['text'], outputModalities: ['text'], messageParts: ['text'], supportsToolCalling: true }))
+    const router = new MultiProviderModelClient(built)
+    await run(router, { ...request(), providerId: 'subscription' })
+    await run(router, { ...request(), providerId: 'key', threadId: 'another', turnId: 'another' })
+    expect(ws.frames).toHaveLength(1)
+    expect(http).toHaveLength(1)
+  })
+
+  it('keeps concurrent threads on separate sockets and continues each own response', async () => {
+    const ws = await server((socket, n) => respond(socket, n < 2 ? 0 : 1))
+    httpStub()
+    const client = new CompatModelClient(config)
+    await Promise.all(['a', 'b'].map(threadId => run(client, { ...request(), threadId })))
+    await Promise.all(['a', 'b'].map(threadId => run(client, { ...request(1), threadId })))
+    expect(ws.headers).toHaveLength(2)
+    expect(ws.frames.map(frame => frame.previous_response_id)).toEqual([undefined, undefined, 'r0', 'r0'])
+  })
+
+  it('reports slow submission through the host hook and stops the timer after the response', async () => {
+    const waiting = vi.fn()
+    const http = httpStub()
+    const ws = await server(socket => { setTimeout(() => respond(socket, 0), 1_650) })
+    const result = await run(new CompatModelClient(config), { ...request(), [kunAgentTransfer]: waiting })
+    expect(result.at(-1)).toMatchObject({ kind: 'completed' })
+    expect(waiting).toHaveBeenCalledWith('WebSocket')
+    expect(ws.frames).toHaveLength(1)
+    expect(http).toHaveLength(0)
+  })
+
+  it('drops a staged tool if the response is incomplete', async () => {
+    await server(socket => {
+      for (const frame of frames(0).slice(0, 3)) socket.send(JSON.stringify(frame))
+      socket.send(JSON.stringify({ type: 'response.incomplete', response: { id: 'r0', status: 'incomplete' } }))
+    })
+    const http = httpStub()
+    const chunks = await run(new CompatModelClient(config), request())
+    expect(chunks.some(c => c.kind === 'tool_call_complete')).toBe(false)
+    expect(chunks.at(-1)).toMatchObject({ kind: 'error', failure: { failoverAllowed: false } })
+    expect(http).toHaveLength(0)
+  })
+
+  it('revalidates the selected account after the handshake and before generation', async () => {
+    const ws = await server()
+    const http = httpStub()
+    const check = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error('rotated'))
+    const result = await run(new CompatModelClient(config), { ...request(), beforeProviderDispatch: check })
+    expect(result.at(-1)).toMatchObject({ kind: 'error', code: 'provider_configuration_changed' })
+    expect(ws.frames).toHaveLength(0)
+    expect(http).toHaveLength(0)
+  })
+
+  it('uses a configured fetch unchanged even for a matching ChatGPT account', async () => {
+    const open = vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('unexpected connection'))
+    const http = httpStub()
+    await run(new CompatModelClient({ ...config, fetchImpl: globalThis.fetch }), request())
+    expect(open).not.toHaveBeenCalled()
+    expect(http).toHaveLength(1)
+  })
+
+  it('falls back before dispatch on handshake failure and cools down', async () => {
+    const http = httpStub()
+    const open = vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('upgrade rejected'))
+    const client = new CompatModelClient(config)
+    await run(client, request())
+    await run(client, request(1))
+    expect(open).toHaveBeenCalledOnce()
+    expect(http).toHaveLength(2)
+  })
+
+  it('preserves the empty assistant wrapper when the model returned only a tool', async () => {
+    const ws = await server((socket, n) => {
+      for (const frame of frames(n, false)) socket.send(JSON.stringify(frame))
+    })
+    const http = httpStub()
+    const client = new CompatModelClient(config)
+    await run(client, request())
+    await run(client, request(1, false, false))
+    expect(ws.headers).toHaveLength(1)
+    expect(ws.frames[1].previous_response_id).toBeUndefined()
+    expect(ws.frames[1].input).toContainEqual({ role: 'assistant', content: '' })
+    expect(http).toHaveLength(0)
+  })
+
+  it('keeps the original HTTP history when a fourth image changes the old input', async () => {
+    const ws = await server()
+    const http = httpStub()
+    const client = new CompatModelClient(config)
+    for (let n = 0; n <= 4; n++) await run(client, request(n, true))
+    expect(ws.frames).toHaveLength(4)
+    expect(ws.frames[3].previous_response_id).toBe('r2')
+    expect(http).toHaveLength(1)
+    expect(http[0].previous_response_id).toBeUndefined()
+    expect(JSON.stringify(http[0].input).match(/input_image/g)).toHaveLength(3)
+  })
+
+  it('rechecks a changed credential and never carries its predecessor across the boundary', async () => {
+    const ws = await server()
+    const http = httpStub()
+    let apiKey = 'one'
+    const client = new CompatModelClient({ ...config, resolveCredentials: async () => ({ apiKey, refreshable: false }) })
+    await run(client, request())
+    apiKey = 'two'
+    await run(client, request(1))
+    expect(ws.frames).toHaveLength(1)
+    expect(http).toHaveLength(1)
+    expect(http[0].previous_response_id).toBeUndefined()
+  })
+
+  it('retries a refused continuation once through normal HTTP admission', async () => {
+    const ws = await server((s, n) => n === 0 ? respond(s, n) :
+      s.send(JSON.stringify({ type: 'error', error: { code: 'previous_response_not_found' } })))
+    const http = httpStub()
+    const debugSink = new LlmDebugRecorder({ shouldCapture: () => false })
+    const client = new CompatModelClient({ ...config, debugSink })
+    await run(client, request())
+    const admitted = vi.fn()
+    const dispatched = vi.fn()
+    const result = await run(client, { ...request(1), beforeWireDispatch: admitted, onWireDispatch: dispatched })
+    expect(ws.frames).toHaveLength(2)
+    expect(http).toHaveLength(1)
+    expect(http[0].previous_response_id).toBeUndefined()
+    expect(admitted).toHaveBeenCalledTimes(2)
+    expect(dispatched).toHaveBeenCalledTimes(2)
+    expect(debugSink.snapshot()[0].exchanges.map(record => [record.transport, record.status]))
+      .toEqual([['websocket', 'failed'], ['http', 'completed']])
+    expect(result.filter(c => c.kind === 'tool_call_complete')).toHaveLength(1)
+  })
+
+  it.each([[false, false], [true, false], [true, true]])('never replays an ambiguous disconnect (partial %s, full capture %s)', async (partial, capture) => {
+    const ws = await server(s => {
+      if (!partial) { s.terminate(); return }
+      for (const frame of frames(0).slice(0, 3)) s.send(JSON.stringify(frame))
+      s.close()
+    })
+    const http = httpStub()
+    const client = new CompatModelClient({ ...config, debugSink: new LlmDebugRecorder({ shouldCapture: () => capture }), retry: { maxAttempts: 3, initialDelayMs: 0 } })
+    const chunks = await run(client, request())
+    expect(chunks.some(c => c.kind === 'tool_call_complete')).toBe(false)
+    expect(chunks.find(c => c.kind === 'error')).toMatchObject({ failure: { failoverAllowed: false } })
+    expect(ws.frames).toHaveLength(1)
+    expect(http).toHaveLength(0)
+  })
+
+  it('cancels an in-flight request without fallback', async () => {
+    const stop = new AbortController()
+    const ws = await server(() => stop.abort())
+    const http = httpStub()
+    const chunks = await run(new CompatModelClient(config), { ...request(), abortSignal: stop.signal })
+    expect(ws.frames).toHaveLength(1)
+    expect(http).toHaveLength(0)
+    expect(chunks).toEqual([])
+  })
+})

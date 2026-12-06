@@ -328,6 +328,22 @@ export function AgentsRuntimeSettingsPanel({ view }: { view: Record<string, any>
                     }
                   />
                   <SettingRow
+                    title={t('kunCodexTransport')}
+                    description={t('kunCodexTransportDesc')}
+                    control={
+                      <select
+                        className={selectControlClass}
+                        aria-label={t('kunCodexTransport')}
+                        value={runtimeTuning.codexTransport ?? 'observe'}
+                        onChange={(event) => updateRuntimeTuning({ codexTransport: event.target.value })}
+                      >
+                        <option value="observe">{t('kunCodexObserve')}</option>
+                        <option value="websocket">{t('kunCodexWebSocket')}</option>
+                        <option value="http">HTTP</option>
+                      </select>
+                    }
+                  />
+                  <SettingRow
                     title={t('kunStreamIdleTimeout')}
                     description={t('kunStreamIdleTimeoutDesc')}
                     control={

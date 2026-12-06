@@ -169,6 +169,7 @@
   "toolPermissionFullAccessDesc": "Runs without Kun approval with unrestricted file, command, and network access.",
   "runtimeChecking": "Проверка времени выполнения…",
   "runtimeStreamRecovering": "Восстановление потока событий времени выполнения…",
+  "modelRequestSubmitted": "Запрос отправлен через {{transport}}. Ждём ответа модели…",
   "toolUploadWaitStatus": "Ожидание модели после результатов инструмента ({{count}})…",
   "modelRequestRetryStatus": "Model request returned HTTP {{status}}; retrying {{attempt}}/{{max}} in about {{seconds}}s…",
   "modelContextOverflowRetryStatus": "Достигнут предел контекста модели; история сжата, выполняется одна повторная попытка…",

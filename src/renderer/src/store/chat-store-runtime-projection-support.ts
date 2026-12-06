@@ -298,6 +298,7 @@ export function compactGraphGateFailureSummary(value: string | undefined): strin
 
 export function runtimeStatusText(event: RuntimeStatusEventPayload): string {
   if (event.kind === 'tool_result_upload_wait') {
+    if (event.transport) return i18n.t('common:modelRequestSubmitted', { transport: event.transport })
     return i18n.t('common:toolUploadWaitStatus', { count: event.toolResultCount ?? 0 })
   }
   if (event.kind === 'model_request_retry') {

@@ -1,3 +1,4 @@
+import { codexTransferRows } from '../../agent/codex-transfer-rows'
 import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { AlertTriangle, Check, ChevronDown, Clipboard, RefreshCw, ScanSearch } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -43,7 +44,7 @@ export function ResponseDetail({ record }: { record: ModelRequestTraceRecord }):
       {record.response ? (
         <div className="flex items-center gap-2 rounded-lg border border-ds-border-muted bg-ds-surface-subtle px-2.5 py-2 text-[10px]">
           <StatusDot record={record} />
-          <span className="font-semibold">HTTP {record.response.status}</span>
+          <span className="font-semibold">{record.transport === 'websocket' ? 'WebSocket' : `HTTP ${record.response.status}`}</span>
           <span className="text-ds-muted">{record.response.statusText}</span>
         </div>
       ) : null}
@@ -87,6 +88,7 @@ export function TimingDetail({ record }: { record: ModelRequestTraceRecord }): R
   }
   if (record.responseStartedAt) rows.push([t('agentPerspectiveResponseStartedAt'), formatTimestamp(record.responseStartedAt, true)])
   if (record.finishedAt) rows.push([t('agentPerspectiveFinishedAt'), formatTimestamp(record.finishedAt, true)])
+  rows.push(...codexTransferRows(record.codexTransfer, t))
   if (record.timeToHeadersMs !== undefined) rows.push([t('agentPerspectiveTimeToHeaders'), `${Math.round(record.timeToHeadersMs)} ms`])
   if (record.durationMs !== undefined) rows.push([t('agentPerspectiveDuration'), `${Math.round(record.durationMs)} ms`])
   return (
@@ -227,7 +229,7 @@ export function StatusBadge({ record }: { record: ModelRequestTraceRecord }): Re
           ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
           : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
     }`}>
-      {failed ? t('agentPerspectiveTransportError') : pending ? t('agentPerspectivePending') : `HTTP ${record.response?.status ?? '200'}`}
+      {failed ? t('agentPerspectiveTransportError') : pending ? t('agentPerspectivePending') : record.transport === 'websocket' ? 'WebSocket' : `HTTP ${record.response?.status ?? '200'}`}
     </span>
   )
 }

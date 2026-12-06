@@ -169,6 +169,7 @@
   "toolPermissionFullAccessDesc": "Runs without Kun approval with unrestricted file, command, and network access.",
   "runtimeChecking": "런타임 확인 중…",
   "runtimeStreamRecovering": "런타임 이벤트 스트림을 복구하는 중…",
+  "modelRequestSubmitted": "{{transport}}로 요청을 보냈습니다. 모델 응답을 기다리는 중…",
   "toolUploadWaitStatus": "{{count}}개의 도구 결과 후 모델을 기다리는 중…",
   "modelRequestRetryStatus": "모델 요청이 HTTP {{status}}를 반환했습니다. 약 {{seconds}}초 후에 {{attempt}}/{{max}} 재시도 중…",
   "modelContextOverflowRetryStatus": "모델 컨텍스트 한도에 도달하여 기록을 압축한 뒤 한 번 재시도합니다…",

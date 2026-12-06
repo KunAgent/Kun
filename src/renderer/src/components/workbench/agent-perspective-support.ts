@@ -232,7 +232,7 @@ export function attemptLabel(
   reason: ModelRequestTraceRecord['attemptReason']
 ): string {
   if (reason === 'transport_retry') return t('agentPerspectiveTransportRetry')
-  if (reason === 'stream_options_fallback') return t('agentPerspectiveStreamFallback')
+  if (reason === 'stream_options_fallback' || reason === 'request_fallback') return t('agentPerspectiveStreamFallback')
   if (reason === 'credential_refresh') return t('agentPerspectiveCredentialRefresh')
   return t('agentPerspectiveInitial')
 }

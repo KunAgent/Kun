@@ -95,6 +95,16 @@ function settings(): AppSettingsV1 {
 }
 
 describe('mergeKunRuntimeSettings', () => {
+  it('can switch ChatGPT transport back to observation and preserve unrelated tuning', () => {
+    const original = defaultKunRuntimeSettings()
+    const trial = mergeKunRuntimeSettings(original, { runtimeTuning: { codexTransport: 'websocket' } })
+    expect(trial.runtimeTuning.codexTransport).toBe('websocket')
+    const next = mergeKunRuntimeSettings(trial, { runtimeTuning: { codexTransport: 'observe' } })
+    expect(next.runtimeTuning).toEqual({ ...original.runtimeTuning, codexTransport: 'observe' })
+    expect(mergeKunRuntimeSettings(next, { runtimeTuning: { codexTransport: 'http' } })
+      .runtimeTuning.codexTransport).toBe('http')
+  })
+
   it('preserves and independently patches the Memory distillation opt-in', () => {
     const current = defaultKunRuntimeSettings()
     const enabled = mergeKunRuntimeSettings(current, { memoryDistillationEnabled: true })

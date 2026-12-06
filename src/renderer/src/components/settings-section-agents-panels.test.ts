@@ -46,6 +46,25 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
     expect(html).not.toContain('<details open')
   })
 
+  it('defaults to measuring ChatGPT traffic and allows opting in or returning to HTTP', () => {
+    const updateKun = vi.fn()
+    let renderer!: ReactTestRenderer
+    act(() => {
+      renderer = createRenderer(createElement(AgentsSettingsSection, {
+        panel: 'runtime', ctx: { ...baseCtx(), kun: defaultKunRuntimeSettings(), updateKun }
+      }))
+    })
+    const select = renderer.root.findByProps({ 'aria-label': 'kunCodexTransport' })
+    expect(select.props.value).toBe('observe')
+    for (const value of ['websocket', 'http', 'observe']) {
+      act(() => select.props.onChange({ target: { value } }))
+      expect(updateKun).toHaveBeenLastCalledWith({
+        runtimeTuning: expect.objectContaining({ codexTransport: value })
+      })
+    }
+    act(() => renderer.unmount())
+  })
+
   it('does not render image generation settings inside the agent section', () => {
     const html = allAgentPanels(baseCtx())
 

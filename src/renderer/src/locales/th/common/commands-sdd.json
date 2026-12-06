@@ -169,6 +169,7 @@
   "toolPermissionFullAccessDesc": "Runs without Kun approval with unrestricted file, command, and network access.",
   "runtimeChecking": "กำลังตรวจสอบรันไทม์...",
   "runtimeStreamRecovering": "กำลังกู้คืนสตรีมเหตุการณ์รันไทม์...",
+  "modelRequestSubmitted": "ส่งคำขอผ่าน {{transport}} แล้ว กำลังรอโมเดลตอบกลับ…",
   "toolUploadWaitStatus": "กำลังรอโมเดลหลังจากผลลัพธ์เครื่องมือ {{count}} รายการ...",
   "modelRequestRetryStatus": "คำขอโมเดลส่งคืน HTTP {{status}}; กำลังลองอีกครั้ง {{attempt}}/{{max}} ในเวลาประมาณ {{seconds}}s...",
   "modelContextOverflowRetryStatus": "ถึงขีดจำกัดบริบทของโมเดลแล้ว บีบอัดประวัติและลองอีกครั้งหนึ่งครั้ง…",

@@ -99,6 +99,7 @@ export type LlmDebugRoundMeta = {
 export type LlmHttpAttemptReason = ModelRequestTraceRecord['attemptReason']
 
 export type LlmHttpAttemptMeta = {
+  codexTransfer?: ModelRequestTraceRecord['codexTransfer']
   endpointFormat: string
   attempt: number
   reason: LlmHttpAttemptReason

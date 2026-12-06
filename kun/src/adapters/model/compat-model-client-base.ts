@@ -1,3 +1,6 @@
+import { kunAgentTransfer } from '../../ports/model-client.js'
+import { beforeGenerationRefusal } from './codex-socket.js'
+import { CodexTransport } from './codex-transport.js'
 import { fitModelRequestOutput } from './model-request-capacity.js'
 import { modelInputHasNoTextBound } from './model-input-bound.js'
 import { protectInferenceHeaders, ProviderSecretScopeError } from '../../services/provider-request-security.js'
@@ -74,6 +77,7 @@ export class CompatModelClientBase {
   readonly provider = 'compat'
   readonly model: string
 
+  private readonly codexTransport = new CodexTransport()
   protected readonly config: CompatModelClientConfig
   protected readonly fetchImpl: typeof fetch
   protected readonly codexSessionId: string | undefined
@@ -149,6 +153,7 @@ export class CompatModelClientBase {
     body: Record<string, unknown>,
     signal: AbortSignal,
     trace: {
+      request: ModelRequest
       round: LlmDebugRound | null
       endpointFormat: ModelEndpointFormat
       attempt: number
@@ -214,6 +219,11 @@ export class CompatModelClientBase {
         failure: { category: 'request', reason: 'request', httpStatus: 403, failoverAllowed: false } }
     }
     const bodyText = JSON.stringify(body)
+    const transfer = trace.endpointFormat === 'responses' && this.codexSessionId
+      ? await this.codexTransport.prepare(this.config, trace.request, url, headers, body,
+          Buffer.byteLength(bodyText), trace.reason === 'initial')
+      : undefined
+    const socket = transfer?.socket
     const traceRound = trace.round
     const traceSink = this.config.debugSink
     const traceRecord = traceRound && traceSink
@@ -221,13 +231,26 @@ export class CompatModelClientBase {
           endpointFormat: trace.endpointFormat,
           attempt: trace.attempt,
           reason: trace.reason,
-          url,
-          headers,
-          bodyText,
+          url: socket?.url ?? url,
+          headers: socket?.headers ?? headers,
+          bodyText: socket?.text ?? bodyText,
+          codexTransfer: transfer?.metrics,
           secretValues: [trace.apiKey]
         }))
       : undefined
     try {
+      // Connecting can yield to credential or route replacement.
+      if (socket || transfer?.metrics.connectMs !== undefined) {
+        try { await trace.beforeProviderDispatch?.() } catch {
+          transfer?.finish(false)
+          const message = 'Provider configuration changed before dispatch. Retry with the current configuration.'
+          if (traceRound && traceSink && traceRecord) {
+            ignoreModelTraceFailure(() => traceSink.captureHttpError(traceRecord, new Error(message)))
+          }
+          return { kind: 'error', code: 'provider_configuration_changed', message,
+            failure: { category: 'request', failoverAllowed: false, requestSent: false, responseReceived: false } }
+        }
+      }
       trace.paperReadOnly?.assertCurrent()
       trace.googleWorkspaceData?.assertCurrent()
       trace.gatewayRouting?.assertCurrent?.()
@@ -248,23 +271,40 @@ export class CompatModelClientBase {
       trace.googleWorkspaceData?.assertCurrent()
       trace.gatewayRouting?.assertCurrent?.()
       signal.throwIfAborted()
+      if (socket && !socket.ready()) {
+        transfer?.finish(false)
+        const response = beforeGenerationRefusal('socket_closed_before_dispatch')
+        if (traceRound && traceSink && traceRecord) {
+          ignoreModelTraceFailure(() => traceSink.captureHttpError(traceRecord, new Error('Socket closed before dispatch')))
+        }
+        return { kind: 'response', response }
+      }
       trace.onWireDispatch?.()
       // The observer is synchronous but can revoke consent or replace credentials itself.
       trace.googleWorkspaceData?.assertCurrent()
-      const response = await this.fetchImpl(url, {
+      const pending = socket ? socket.send() : this.fetchImpl(url, {
         method: 'POST',
         redirect: 'error',
         headers,
         body: bodyText,
         signal
       })
+      // Delayed progress keeps fast requests off the persistence queue.
+      const waiting = transfer && setTimeout(() => {
+        if (!signal.aborted) trace.request[kunAgentTransfer]?.(socket ? 'WebSocket' : 'HTTP')
+      }, 1_500)
+      const response = await (waiting ? pending.finally(() => clearTimeout(waiting)) : pending)
       if (traceRound && traceSink && traceRecord) {
         ignoreModelTraceFailure(() => {
           traceSink.captureHttpResponse(traceRound, traceRecord, response)
         })
       }
+      // Full tracing clones the Response and replaces its body stream.
+      // Bind the continuation and replay guard to the decoder's final stream.
+      transfer?.observe(response)
       return { kind: 'response', response }
     } catch (error) {
+      transfer?.finish(false)
       if (error instanceof GatewayBudgetError) return budgetRefusalChunk(error)
       if (error instanceof GatewayRouteChangedError) {
         return { kind: 'error', code: 'gateway_route_changed', message: error.message,
@@ -272,6 +312,11 @@ export class CompatModelClientBase {
       }
       if (traceRecord) {
         ignoreModelTraceFailure(() => traceSink?.captureHttpError(traceRecord, error))
+      }
+      if (socket) {
+        return { kind: 'error', code: 'codex_websocket_interrupted',
+          message: 'Codex WebSocket request interrupted. Check the turn before retrying.',
+          failure: { category: 'network', failoverAllowed: false } }
       }
       const message = describeTransportFailure(error)
       // Only blame the proxy for genuine transport failures. A user-initiated

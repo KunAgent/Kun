@@ -1,3 +1,4 @@
+import { codexTransferRows } from '../../agent/codex-transfer-rows'
 import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { X } from 'lucide-react'
 import { diffLines } from 'diff'
@@ -175,6 +176,19 @@ function DetailContent({
   }
   if (detail.section === 'source') {
     return <div className={styles.sectionPayload}>{warning}<TrajectoryMessageSource content={detail.content} /></div>
+  }
+  if (detail.section === 'timing' && isRecord(detail.content) && detail.content.codexTransfer) {
+    const { codexTransfer, ...timing } = detail.content
+    return (
+      <>
+        <dl className={styles.summaryRows}>
+          {codexTransferRows(codexTransfer, t).map(([label, value]) => (
+            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+          ))}
+        </dl>
+        <div className={styles.payload}>{warning}<TrajectoryJsonTree value={timing} /></div>
+      </>
+    )
   }
   const markdown = markdownText(detail.content)
   return (

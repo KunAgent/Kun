@@ -314,6 +314,7 @@ export function runtimeStatusFromEvent(event: CoreRuntimeEventJson): RuntimeStat
       itemId: `runtime_status_${turnKey}_tool_upload_wait`,
       turnId: event.turnId,
       createdAt: event.timestamp,
+      ...(event.transport === 'HTTP' || event.transport === 'WebSocket' ? { transport: event.transport } : {}),
       toolResultCount: typeof event.toolResultCount === 'number' ? event.toolResultCount : 0
     }
   }

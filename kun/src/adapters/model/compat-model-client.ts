@@ -1,5 +1,6 @@
 import { GMAIL_CONVERSATION_RECIPIENT } from '../../contracts/gmail.js'
 import { modelRequestCapacityFailure } from './model-request-capacity.js'
+import { refusedBeforeGeneration } from './codex-socket.js'
 import { serialToolStream } from './serial-tool-stream.js'
 import { observeModelAttempts } from './model-attempt-observer.js'
 import type { GoogleWorkspaceModelFence, ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
@@ -226,6 +227,7 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       reason: 'initial' | 'transport_retry' | 'credential_refresh' | 'stream_options_fallback' | 'request_fallback'
     ) => this.postChatCompletion(url, headers, requestBody, request.abortSignal, {
       round,
+      request,
       endpointFormat,
       attempt: ++attemptOrdinal,
       reason,
@@ -239,6 +241,11 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       onWireDispatch: request.onWireDispatch
     })
     let result = await post(body, 'initial')
+    if (result.kind === 'response' && refusedBeforeGeneration(result.response) && !request.abortSignal.aborted) {
+      // Run the full admission, budget and trace path again only for an
+      // explicit pre-generation refusal. This attempt always uses HTTP.
+      result = await post(body, 'request_fallback')
+    }
     let transportRetryAttempt = 0
     let credentialRefreshAttempted = false
     let terminalErrorBody: { text: string; exceeded: boolean } | undefined

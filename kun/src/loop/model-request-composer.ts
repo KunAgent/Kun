@@ -13,7 +13,7 @@ import {
   type TokenEconomyConfig
 } from './token-economy.js'
 import { applyRequestHistoryHygiene } from './request-history-hygiene.js'
-import { estimateModelRequestInputTokens } from './model-request-estimator.js'
+import { estimateModelRequestInputTokenBreakdown, estimateModelRequestInputTokens, type ModelRequestInputTokenBreakdown } from './model-request-estimator.js'
 import { capToolResultImages } from './tool-result-image.js'
 import { buildThreadProfileInstruction } from '../prompt/kun-prompt-context.js'
 
@@ -82,6 +82,7 @@ export type ModelRequestComposerInput = Readonly<{
   threadSystemPrompt?: string
   modeInstruction?: string
   contextInstructions: readonly string[]
+  skillContextInstructions?: readonly string[]
   redactedRequestValues?: readonly string[]
   history: readonly TurnItem[]
   historyRoutesByTurnId?: Readonly<Record<string, ModelHistoryRoute>>
@@ -97,6 +98,7 @@ export type ComposedModelRequest = Readonly<{
   request: ModelRequest
   rawInputTokens: number
   sentInputTokens: number
+  breakdown: ModelRequestInputTokenBreakdown
   tokenEconomy: NormalizedTokenEconomyConfig
 }>
 
@@ -159,10 +161,16 @@ export function composeModelRequest(input: ModelRequestComposerInput): ComposedM
       { currentTurnId: input.turnId }
     )
   }
+  // The final projection already walks every history item and tool schema
+  // for the budget. Reuse that exact breakdown in the context snapshot.
+  const breakdown = estimateModelRequestInputTokenBreakdown(request, {
+    skillContextInstructions: input.skillContextInstructions
+  })
   return {
     request,
     rawInputTokens,
-    sentInputTokens: estimateModelRequestInputTokens(request),
+    sentInputTokens: breakdown.total,
+    breakdown,
     tokenEconomy
   }
 }

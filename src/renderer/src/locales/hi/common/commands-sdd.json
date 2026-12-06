@@ -169,6 +169,7 @@
   "toolPermissionFullAccessDesc": "Runs without Kun approval with unrestricted file, command, and network access.",
   "runtimeChecking": "रनटाइम जांचा जा रहा है...",
   "runtimeStreamRecovering": "रनटाइम इवेंट स्ट्रीम पुनर्प्राप्त किया जा रहा है...",
+  "modelRequestSubmitted": "अनुरोध {{transport}} से भेजा गया। मॉडल के उत्तर की प्रतीक्षा है…",
   "toolUploadWaitStatus": "Waiting for model after {{count}} tool result(s)…",
   "modelRequestRetryStatus": "Model request returned HTTP {{status}}; retrying {{attempt}}/{{max}} in about {{seconds}}s…",
   "modelContextOverflowRetryStatus": "मॉडल संदर्भ सीमा पूरी हुई; इतिहास संकुचित करके एक बार फिर प्रयास किया जा रहा है…",

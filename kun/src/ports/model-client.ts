@@ -81,7 +81,11 @@ export type ModelStreamChunk = (
  * A single model turn request: the immutable prefix items, the running
  * conversation history, and any tools that are currently advertised.
  */
+/** Host-only hook. A JSON request from a gateway or an external harness cannot opt in. */
+export const kunAgentTransfer = Symbol('kunAgentTransfer')
+
 export type ModelRequest = {
+  [kunAgentTransfer]?: (transport: 'HTTP' | 'WebSocket') => void
   /** Host-owned Google data fence; never accepted from public request JSON. */
   googleWorkspaceData?: { assertCurrent: () => void; assertEndpoint?: (url: string, protocol: string) => void; assertCredentials?: (apiKey: string, headers: Record<string, string>) => void }
   /** Host-only paper transport fence: single physical attempt and exact provider generation. */

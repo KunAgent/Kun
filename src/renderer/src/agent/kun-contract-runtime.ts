@@ -490,6 +490,7 @@ export type CoreRuntimeEventJson = {
   callId?: string
   readyCount?: number
   toolResultCount?: number
+  transport?: 'HTTP' | 'WebSocket'
   /** Public Agent dispatch intent, replayed through the parent thread stream. */
   dispatchIntent?: unknown
   taskSuggestion?: unknown

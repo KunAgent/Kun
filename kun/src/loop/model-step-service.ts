@@ -10,6 +10,7 @@ import type { ActingTurnModelRoute } from '../contracts/turns.js'
 import { makeErrorItem } from '../domain/item.js'
 import { repairModelHistoryItemsForModel } from '../domain/model-history-repair.js'
 import { memoryPreview } from '../shared/memory-preview.js'
+import { kunAgentTransfer } from '../ports/model-client.js'
 import type { IdGenerator } from '../ports/id-generator.js'
 import type { SessionStore } from '../ports/session-store.js'
 import type { ThreadStore } from '../ports/thread-store.js'
@@ -67,7 +68,6 @@ import {
   describeContextCapFailure,
   sourceResultBudgetTokensFor
 } from './context-cap-guard.js'
-import { estimateModelRequestInputTokenBreakdown } from './model-request-estimator.js'
 import type { ModelRoutingService } from './model-routing-service.js'
 import {
   PLAN_MODE_INSTRUCTION,
@@ -283,6 +283,7 @@ export class ModelStepService extends ModelStepPreparationService {
       serviceTier,
       modeInstruction,
       contextInstructions: [...contextInstructions, ...windowContextInstructions],
+      skillContextInstructions,
       redactedRequestValues,
       historyRoutesByTurnId,
       requestToolSpecs,
@@ -351,6 +352,7 @@ export class ModelStepService extends ModelStepPreparationService {
         serviceTier,
         modeInstruction,
         contextInstructions: [...contextInstructions, ...windowContextInstructions],
+        skillContextInstructions,
         redactedRequestValues,
         historyRoutesByTurnId,
         requestToolSpecs,
@@ -421,12 +423,18 @@ export class ModelStepService extends ModelStepPreparationService {
       fallbackCompactionApplied
     })
     const { request: composedModelRequest, rawInputTokens, sentInputTokens, tokenEconomy } = composedRequest
-    const request = { ...composedModelRequest, trace: {
-      roundId: this.deps.ids.next('round_model'), step: stepIndex, purpose: 'assistant' as const
-    } }
-    const requestContext = estimateModelRequestInputTokenBreakdown(request, {
-      skillContextInstructions
-    })
+    const request = {
+      ...composedModelRequest,
+      trace: { roundId: this.deps.ids.next('round_model'), step: stepIndex, purpose: 'assistant' as const },
+      [kunAgentTransfer]: (transport: 'HTTP' | 'WebSocket') => {
+        if (signal.aborted) return
+        void this.deps.events.record({
+          kind: 'tool_result_upload_wait', threadId, turnId, status: 'waiting', transport,
+          toolResultCount: history.filter(item => item.turnId === turnId && item.kind === 'tool_result').length
+        }).catch(() => undefined)
+      }
+    }
+    const requestContext = composedRequest.breakdown
     // Tool results become input to the *next* request. Reserve the bounded
     // ordinary reservation (not the possibly larger forwarded `max_tokens`) so
     // built-in source tools can return the largest honest page that has a

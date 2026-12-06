@@ -55,7 +55,15 @@ async function requestDetail(
   const { recorder, threadId, record, trace, section, items, requests } = input
   if (record.kind !== 'llm_request') return base
   if (section === 'usage') return { ...base, content: record.usage ?? null }
-  if (section === 'timing') return { ...base, content: timing(record) }
+  if (section === 'timing') return {
+    ...base,
+    state: 'available',
+    content: {
+      ...timing(record),
+      ...(trace?.timeToHeadersMs !== undefined ? { timeToHeadersMs: trace.timeToHeadersMs } : {}),
+      ...(trace?.codexTransfer ? { codexTransfer: trace.codexTransfer } : {})
+    }
+  }
   if (section === 'output' || section === 'result') {
     return {
       ...base,
@@ -204,7 +212,7 @@ function overview(record: TrajectoryRecord): unknown {
   return rest
 }
 
-function timing(record: TrajectoryRecord): unknown {
+function timing(record: TrajectoryRecord) {
   return {
     startedAt: record.startedAt,
     firstTokenAt: record.firstTokenAt,
