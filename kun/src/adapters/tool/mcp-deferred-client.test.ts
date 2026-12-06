@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { McpCapabilityConfig } from '../../contracts/capabilities.js'
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import { buildMcpToolProviders, type McpClientLike, type McpToolDescriptor } from './mcp-tool-provider.js'
+import { DeferredMcpClient } from './mcp-deferred-client.js'
 
 const dirs: string[] = []
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }) })
@@ -83,5 +84,44 @@ describe('deferred stdio MCP connects', () => {
     await expect(tool.execute({ toolId: 'mcp_docs_lookup', arguments: {} }, context))
       .resolves.toMatchObject({ output: { result: { ok: true } } })
     await deferred.close()
+  })
+
+  it('disconnects an idle stdio client and reconnects transparently on the next call', async () => {
+    vi.useFakeTimers()
+    try {
+      const firstClose = vi.fn(async () => undefined)
+      const secondClose = vi.fn(async () => undefined)
+      const firstCall = vi.fn(async () => ({ turn: 1 }))
+      const secondCall = vi.fn(async () => ({ turn: 2 }))
+      const clients: McpClientLike[] = [
+        { listTools: vi.fn(async () => ({ tools: [lookup] })), callTool: firstCall, close: firstClose },
+        { listTools: vi.fn(async () => ({ tools: [lookup] })), callTool: secondCall, close: secondClose }
+      ]
+      let index = 0
+      const connect = vi.fn(async () => clients[index++]!)
+      const client = new DeferredMcpClient(connect, [lookup], () => undefined, { idleDisconnectMs: 1_000 })
+
+      await expect(client.callTool({ name: 'lookup', arguments: {} })).resolves.toEqual({ turn: 1 })
+      expect(client.connected).toBe(true)
+      expect(connect).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(firstClose).toHaveBeenCalledTimes(1)
+      expect(client.connected).toBe(false)
+
+      // Cached tool listing still answers without respawning the subprocess.
+      await expect(client.listTools()).resolves.toEqual({ tools: [lookup] })
+      expect(connect).toHaveBeenCalledTimes(1)
+
+      // Next tool call reconnects transparently.
+      await expect(client.callTool({ name: 'lookup', arguments: {} })).resolves.toEqual({ turn: 2 })
+      expect(connect).toHaveBeenCalledTimes(2)
+      expect(secondCall).toHaveBeenCalledTimes(1)
+
+      await client.close()
+      expect(secondClose).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
