@@ -202,6 +202,11 @@ export class CompatModelClientBase {
       return { kind: 'error', code: 'route_attempt_budget_exhausted', message: 'Model routing attempt budget exhausted.',
         failure: { category: 'request', reason: 'request', failoverAllowed: false } }
     }
+    if (this.config.presetSource === 'stepthesis' &&
+        (trace.endpointFormat !== 'chat_completions' || url !== 'https://co.air-outer.com/v1/chat/completions')) {
+      return { kind: 'error', code: 'provider_secret_scope_denied', message: 'StepThesis requires its official Chat Completions endpoint.',
+        failure: { category: 'request', reason: 'request', requestSent: false, failoverAllowed: false } }
+    }
     try { headers = protectInferenceHeaders({ headers, apiKey: trace.apiKey, protocol: trace.endpointFormat,
       authProfile: this.config.authProfile, headerProfile: this.config.headerProfile, userHeaderNames: Object.keys(this.config.customHeaders ?? {}), requestUrl: url,
       fallbackUrls: [this.config.baseUrl, ...Object.values(this.config.endpoints ?? {})] }) } catch (error) {

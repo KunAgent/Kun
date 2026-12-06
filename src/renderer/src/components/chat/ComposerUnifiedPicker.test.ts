@@ -224,39 +224,76 @@ describe('unified composer capsule: Agent rail', () => {
     expect(document.querySelector('[data-composer-model-panel] [data-model-nav]')).not.toBeNull()
   })
 
-  it('switches the Agent in one click and keeps the panel open for the model pick', async () => {
+  const previewModel = (): HTMLButtonElement => document.querySelector<HTMLButtonElement>('[data-model-nav][title="sonnet"]')!
+  const seedCatalog = (): void => useHarnessStore.setState({ models: { 'claude-code': { models: ['sonnet'], loadedAt: Date.now(), loading: false } } })
+
+  it('browses another Agent without changing the composer, and resets the view on close', async () => {
+    seedCatalog()
     const agent = controls()
-    await renderPicker({ agentRail: { controls: agent, surface: 'code', disabled: false } })
+    const onPickModel = vi.fn(() => true)
+    const onComposerModelChange = vi.fn()
+    const onComposerReasoningEffortChange = vi.fn()
+    await renderPicker({ onComposerModelChange, onComposerReasoningEffortChange,
+      agentRail: { controls: agent, surface: 'code', disabled: false, onPickModel } })
     await openPanel()
     await act(async () => item('claude-code')!.click())
-    expect(agent.onSelect).toHaveBeenCalledWith('claude-code', 'code')
-    expect(document.querySelector('[data-composer-model-panel]')).not.toBeNull()
-  })
-
-  it('applies a started-thread pick at once: no confirmation, the composer shows the handoff', async () => {
-    const agent = controls({ needsConfirm: () => true })
-    await renderPicker({ agentRail: { controls: agent, surface: 'code', disabled: false } })
-    await openPanel()
-    await act(async () => item('claude-code')!.click())
-    expect(agent.onSelect).toHaveBeenCalledOnce()
-    expect(agent.onSelect).toHaveBeenCalledWith('claude-code', 'code')
-    expect(document.querySelector('[data-harness-switch-confirm]')).toBeNull()
-    expect(document.querySelector('[data-agent-workspace-blocked-notice]')).toBeNull()
-  })
-
-  it('only refuses an Agent that cannot host the thread scope, with the scope listed', async () => {
-    const agent = controls({ workspaceRoots: ['/a', '/b'], supportsAdditionalRoots: () => false })
-    await renderPicker({ agentRail: { controls: agent, surface: 'code', disabled: false } })
-    await openPanel()
-    await act(async () => item('claude-code')!.click())
+    expect(item('claude-code')?.getAttribute('aria-checked')).toBe('true')
+    expect(previewModel().getAttribute('aria-checked')).toBe('false')
+    expect(modelTrigger().title).toContain('deepseek-v4-pro')
+    expect(onComposerModelChange).not.toHaveBeenCalled()
+    expect(onComposerReasoningEffortChange).not.toHaveBeenCalled()
+    expect(onPickModel).not.toHaveBeenCalled()
     expect(agent.onSelect).not.toHaveBeenCalled()
-    const notice = document.querySelector('[data-agent-workspace-blocked-notice]')
-    expect(notice?.textContent).toContain('Claude Code')
-    expect(notice?.textContent).toContain('/b')
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-agent-mode-confirm-cancel]')!.click())
-    expect(document.querySelector('[data-agent-workspace-blocked-notice]')).toBeNull()
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })))
+    await openPanel()
+    expect(item('kun')?.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('only stages a started-thread handoff after an explicit model pick', async () => {
+    seedCatalog()
+    const agent = controls({ needsConfirm: () => true })
+    const onPickModel = vi.fn(() => true)
+    await renderPicker({ agentRail: { controls: agent, surface: 'code', disabled: false, onPickModel } })
+    await openPanel()
+    await act(async () => item('claude-code')!.click())
+    expect(onPickModel).not.toHaveBeenCalled()
+    await act(async () => previewModel().click())
+    expect(onPickModel).toHaveBeenCalledExactlyOnceWith('claude-code', 'sonnet', 'ade-cred:native-login')
+    expect(agent.onSelect).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-composer-model-panel]')).toBeNull()
+  })
+
+  it.each([false, true])('offers a native default only for a successful empty catalog (failed: %s)', async (failed) => {
+    await act(async () => useHarnessStore.setState({ models: { 'claude-code': {
+      models: [], loadedAt: Date.now(), loading: false, ...(failed ? { error: 'catalog failed' } : {})
+    } } }))
+    const onPickModel = vi.fn(() => true)
+    await renderPicker({ agentRail: { controls: controls(), surface: 'code', disabled: false, onPickModel } })
+    await openPanel()
+    await act(async () => item('claude-code')!.click())
+    const useDefault = document.querySelector<HTMLButtonElement>('[data-agent-default-model]')
+    expect(onPickModel).not.toHaveBeenCalled()
+    if (failed) expect(useDefault).toBeNull()
+    else {
+      await act(async () => useDefault!.click())
+      expect(onPickModel).toHaveBeenCalledExactlyOnceWith('claude-code', 'default', 'ade-cred:native-login')
+    }
+  })
+
+  it.each(['workspace', 'model lock'])('allows browsing but not selection with a %s restriction', async (restriction) => {
+    seedCatalog()
+    const workspace = restriction === 'workspace'
+    const agent = controls(workspace ? { workspaceRoots: ['/a', '/b'], supportsAdditionalRoots: () => false } : {})
+    const onPickModel = vi.fn(() => true)
+    await renderPicker({ canChangeModel: workspace, agentRail: { controls: agent, surface: 'code', disabled: false, onPickModel } })
+    await openPanel()
+    await act(async () => item('claude-code')!.click())
+    expect(previewModel().disabled).toBe(true)
+    expect(Boolean(document.querySelector('[data-agent-workspace-blocked]'))).toBe(workspace)
+    await act(async () => previewModel().click())
+    expect(onPickModel).not.toHaveBeenCalled()
     await act(async () => item('kun')!.click())
-    expect(agent.onSelect).toHaveBeenCalledWith('kun', 'code')
+    expect(document.querySelector('[data-agent-catalog-preview]')).toBeNull()
   })
 
   it('opens Agent settings from the rail and shows the executing engine on the trigger icon', async () => {
@@ -306,24 +343,25 @@ describe('unified composer panel: same-model engines, inline level and quota', (
   it('offers an Agent that already lists the same model and runs it there in one click', async () => {
     knowClaudeCatalog(['DeepSeek-V4-Pro'])
     const agent = controls()
-    const applyModel = vi.fn()
-    await renderPicker({ agentRail: { controls: agent, surface: 'code', disabled: false, applyModel } })
+    const onPickModel = vi.fn(() => true)
+    await renderPicker({ agentRail: { controls: agent, surface: 'code', disabled: false, onPickModel } })
     await openPanel()
     // Only the model the Agent lists gets an engine icon; its sibling stays plain.
     expect(document.querySelectorAll('[data-model-engine-switch]')).toHaveLength(1)
     await act(async () => engineButton()!.click())
-    expect(agent.onSelect).toHaveBeenCalledWith('claude-code', 'code')
-    expect(applyModel).toHaveBeenCalledWith('claude-code', 'DeepSeek-V4-Pro', undefined)
+    expect(agent.onSelect).not.toHaveBeenCalled()
+    expect(onPickModel).toHaveBeenCalledExactlyOnceWith('claude-code', 'DeepSeek-V4-Pro', 'ade-cred:native-login')
     expect(document.querySelector('[data-composer-model-panel]')).toBeNull()
   })
 
   it('shows no engine for a model the other Agent does not list, or when it cannot host the scope', async () => {
     knowClaudeCatalog(['sonnet'])
-    await renderPicker({ agentRail: { controls: controls(), surface: 'code', disabled: false } })
+    const onPickModel = vi.fn(() => true)
+    await renderPicker({ agentRail: { controls: controls(), surface: 'code', disabled: false, onPickModel } })
     await openPanel()
     expect(engineButton()).toBeNull()
     knowClaudeCatalog(['deepseek-v4-pro'])
-    await renderPicker({ agentRail: { controls: controls({ workspaceRoots: ['/a', '/b'], supportsAdditionalRoots: () => false }), surface: 'code', disabled: false } })
+    await renderPicker({ agentRail: { controls: controls({ workspaceRoots: ['/a', '/b'], supportsAdditionalRoots: () => false }), surface: 'code', disabled: false, onPickModel } })
     expect(engineButton()).toBeNull()
   })
 

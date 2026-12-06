@@ -49,6 +49,7 @@ export type ModelProviderPresetId =
   | 'opper'
   | 'vercel-ai-gateway'
   | 'stepfun'
+  | 'stepthesis'
   | 'openai-api'
   | 'anthropic-api'
   | 'gemini-api'

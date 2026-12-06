@@ -11,6 +11,7 @@
   "whatsNewResearchQuotaBody": "Antigravity now runs over ACP, with shared quota pools, Devin subscription quotas, and per-Agent usage.",
   "whatsNewResearchQuotaAction": "View Agents",
   "whatsNewResearchStableBody": "Fixes for external Agent approvals, ACP tool recovery, and cross-platform stability",
+  "whatsNewPlanningTitle": "Lists for your to-dos, a brief for shared work",
   "whatsNewEverydayTitle": "To-dos, mini-apps, and phone link — your whole day, connected.",
   "whatsNewEverydayBody": "Plan the day in local Markdown notes and hand tasks to Kun; install interactive widgets as desktop apps; link a phone without signing in and keep Code, Work, and remote control in your pocket.",
   "whatsNewEverydayDailyTitle": "Daily notes & to-dos",

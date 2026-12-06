@@ -300,13 +300,18 @@ export function useAdeComposerControls(input: {
       nextHarnessId
     })
 
-  const selectHarness = (nextId: string, nextCredentialMode?: string): void => {
+  const selectHarness = (nextId: string, nextCredentialMode?: string, modelPick?: {
+    modelId: string; groupId?: string
+  }): boolean => {
     const nextRow = rows.find((entry) => entry.definition.id === nextId)
     // Keep the current Agent instead of switching into a scope it cannot host.
-    if (nextId !== 'kun' && workspaceRoots.length > 1 && !supportsAdditionalRoots(nextId)) return
-    // picker rows are filtered, but a stale persisted pick can still
+    if (nextId !== 'kun' && workspaceRoots.length > 1 && !supportsAdditionalRoots(nextId)) return false
+    // Picker rows are filtered, but a stale persisted pick can still
     // call in with a terminal-only id — it cannot host turns.
-    if (nextId !== 'kun' && (!nextRow || !harnessRowRunsTurns(nextRow) || !harnessRowAvailable(nextRow))) return
+    if (nextId !== 'kun' && (!nextRow || !harnessRowRunsTurns(nextRow) || !harnessRowAvailable(nextRow))) return false
+    const picked = modelPick && nextId !== 'kun' ? credentialGroupFromKey(modelPick.groupId) : null
+    if (modelPick && nextId !== 'kun' && (!picked || !nextRow ||
+      !harnessProfileReady(nextRow, { harnessId: nextId, credentialMode: picked.mode, providerId: picked.providerId, gatewayBinding: picked.gatewayBinding }))) return false
     // the configured per-harness defaults supply whatever the user
     // did not pick explicitly on this switch.
     const defaults = harnessDefaults[nextId]
@@ -315,18 +320,26 @@ export function useAdeComposerControls(input: {
       ? defaults.credentialMode
       : undefined
     const readyProfiles = nextRow ? readyHarnessProfiles(nextRow) : []
-    if (nextId !== 'kun' && nextCredentialMode && !readyProfiles.some((profile) => profile.credentialMode === nextCredentialMode)) return
+    if (nextId !== 'kun' && nextCredentialMode && !readyProfiles.some((profile) => profile.credentialMode === nextCredentialMode)) return false
     const preferredProfiles = readyProfiles.filter((profile) => profile.credentialMode === (nextCredentialMode || defaultCred))
     const selectedProfile = preferredProfiles.find((profile) => profile.credentialMode === (nextCredentialMode || defaultCred) &&
       (defaults?.gatewayBinding ? JSON.stringify(profile.gatewayBinding) === JSON.stringify(defaults.gatewayBinding)
         : profile.providerId === defaults?.providerId && !profile.gatewayBinding)) ?? preferredProfiles[0] ?? readyProfiles[0]
-    const cred = selectedProfile?.credentialMode || nextCredentialMode?.trim() || defaultCred || defaultCredentialModeForRow(nextRow)
+    const cred = picked?.mode || selectedProfile?.credentialMode || nextCredentialMode?.trim() || defaultCred || defaultCredentialModeForRow(nextRow)
     const previousState = useChatStore.getState()
     const previous = { providerId: previousState.composerProviderId, model: previousState.composerModel }
     if (harnessId === 'kun' && nextId !== 'kun') previousKunSelection.current = previous
     pendingProvider.current = null
     setComposerHarness(nextId, nextId === 'kun' ? '' : cred)
-    if (nextId === 'kun') {
+    if (modelPick) {
+      if (nextId === 'kun') setComposerModel(modelPick.modelId, modelPick.groupId)
+      else if (picked) {
+        const providerId = picked.providerId ?? ''
+        setComposerModel(modelPick.modelId, providerId)
+        if (picked.gatewayBinding) setComposerGatewayBinding(picked.gatewayBinding)
+        else rememberHarnessLastModel(nextId, picked.mode, modelPick.modelId, providerId)
+      }
+    } else if (nextId === 'kun') {
       const groups = previousState.composerModelGroups.filter(isKunModelProviderGroup)
         .map((group) => ({ providerId: group.providerId, label: group.label, models: group.modelIds }))
       const remembered = previousKunSelection.current
@@ -386,6 +399,7 @@ export function useAdeComposerControls(input: {
     const permissionDefault = harnessPermissionDefault(nextRow?.definition, defaults)
     if (permissionDefault) setComposerExecutionSettings(permissionDefault)
     if (pendingProvider.current) pendingProvider.current.draft = useChatStore.getState().adeDraftRevision
+    return true
   }
 
   // Only an explicit pick counts: an unpinned thread resolves its Agent implicitly.
@@ -447,6 +461,8 @@ export function useAdeComposerControls(input: {
     harnessCommands,
     needsSwitchConfirm,
     selectHarness,
+    selectHarnessModel: (nextId: string, modelId: string, groupId?: string): boolean =>
+      selectHarness(nextId, undefined, { modelId, groupId }),
     /**
      * A pick that moves a started thread to another Agent. It only takes effect
      * on the next message (which carries the handoff brief), so it is shown and

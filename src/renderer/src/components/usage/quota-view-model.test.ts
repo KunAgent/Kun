@@ -27,6 +27,18 @@ function entry(providerId: string, patch: Partial<ProviderQuotaEntry>): Provider
 }
 
 describe('quota view model', () => {
+  it('shows unlimited and zero-limit StepThesis quotas as available without fabricating a percentage', () => {
+    const unlimited = entry('stepthesis', { presetId: 'stepthesis', summary: 'Unlimited',
+      metrics: [metric({ unit: 'EUR', used: 5 })] })
+    const zero = entry('stepthesis-2', { presetId: 'stepthesis',
+      metrics: [metric({ unit: 'EUR', used: 0, limit: 0, remaining: 0 })] })
+    const sections = classifyQuotaEntries([unlimited, zero])
+    expect(sections.allowances).toEqual([unlimited, zero])
+    expect(sections.problems).toEqual([])
+    expect(quotaPlanLabel(unlimited.summary)).toBe('Unlimited')
+    for (const item of sections.allowances) expect(quotaUsedPercent(item.metrics[0]!)).toBeUndefined()
+  })
+
   it('splits providers into allowances, balances, problems and unsupported', () => {
     const sections = classifyQuotaEntries([
       entry('loose', { metrics: [metric({ id: 'a', usedPercent: 10 })] }),

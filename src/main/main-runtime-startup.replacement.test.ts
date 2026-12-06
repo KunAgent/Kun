@@ -12,6 +12,8 @@ import {
 const harness = vi.hoisted(() => {
   let latest: unknown
   let childRunning = false
+  const child = { pid: 123 }
+  const probeOnce = vi.fn(async () => ({ healthy: false }))
   const stopAndWait = vi.fn(async () => undefined)
   const stopSharedAndWait = vi.fn(async () => undefined)
   const stopSharedForReplacementAndWait = vi.fn(async () => undefined)
@@ -43,7 +45,7 @@ const harness = vi.hoisted(() => {
   const probeRuntimeApi = vi.fn(async () => ({ ok: true as const }))
   const noteRuntimeHealthy = vi.fn()
   const waitForKunStartupSettled = vi.fn(async () => undefined)
-  const waitForRuntimeTurnsIdle = vi.fn<() => Promise<'idle' | 'timeout'>>(
+  const waitForRuntimeTurnsIdle = vi.fn<() => Promise<'idle' | 'timeout' | 'unavailable'>>(
     async () => 'idle'
   )
   const clearHistoricalKunServeProcesses = vi.fn(async (): Promise<{
@@ -68,9 +70,10 @@ const harness = vi.hoisted(() => {
     activeServiceManager: activeServiceManager as typeof activeServiceManager | null,
     assertCanonicalRuntimeMigrationReady: vi.fn(),
     settledRuntimeSettings: null as AppSettingsV1 | null,
-    store: { updateIf }
+    store: { updateIf, load: async () => latest ?? settings() }
   }
   const runtimeSupervisor = {
+    isHostLivenessPaused: vi.fn(() => false),
     latestOr: <Settings>(fallback: Settings): Settings => (latest ?? fallback) as Settings,
     noteLatest: vi.fn((settings: unknown) => { latest = settings }),
     setManagedRuntimeExpected: vi.fn(),
@@ -91,6 +94,8 @@ const harness = vi.hoisted(() => {
     clearHistoricalKunServeProcesses,
     drainKunOwnersForHandoff,
     childRunning: () => childRunning,
+    currentChild: () => childRunning ? child : null,
+    probeOnce,
     ensureReplacementRunning,
     ensureRunning,
     resolveAvailablePort,
@@ -139,13 +144,14 @@ vi.mock('./runtime/kun-startup-manager-recovery', () => ({
 vi.mock('./runtime/desktop-process-stack', () => ({
   desktopProcessStack: {
     assertCanStart: vi.fn(),
+    isStopping: () => false,
     recoverManager: vi.fn(async () => undefined),
     stopManager: vi.fn(async () => undefined)
   }
 }))
 vi.mock('./kun-process', () => ({
   configureKunManagerDataPlaneForCurrentProcess: (manager: unknown) => manager,
-  isKunChildRunning: () => false,
+  currentKunChild: harness.currentChild,
   waitForKunStartupSettled: harness.waitForKunStartupSettled
 }))
 vi.mock('./runtime/kun-serve-process-cleanup', () => ({
@@ -178,7 +184,7 @@ vi.mock('./main-app-context', () => ({
   runtimeJsonError: (code: string, message: string) => Object.assign(new Error(message), { code })
 }))
 vi.mock('./main-runtime-health', () => ({
-  kunRuntimeHealthMonitor: { waitForHealthy: harness.waitForHealthy },
+  kunRuntimeHealthMonitor: { waitForHealthy: harness.waitForHealthy, probeOnce: harness.probeOnce },
   noteRuntimeHealthy: harness.noteRuntimeHealthy,
   probeRuntimeApi: harness.probeRuntimeApi,
   RUNTIME_HUNG_CONFIRM_MS: 10_000,
@@ -237,7 +243,9 @@ beforeEach(() => {
   harness.resolveConnection.mockResolvedValue(false)
   harness.probeBundledBuildReplacement.mockReset()
   harness.probeBundledBuildReplacement.mockResolvedValue({ state: 'matched', ownership: 'none' })
-  harness.waitForHealthy.mockClear()
+  harness.waitForHealthy.mockReset().mockResolvedValue(true)
+  harness.probeOnce.mockReset().mockResolvedValue({ healthy: false })
+  harness.runtimeSupervisor.isHostLivenessPaused.mockReset().mockReturnValue(false)
   harness.probeRuntimeApi.mockClear()
   harness.noteRuntimeHealthy.mockClear()
   harness.waitForKunStartupSettled.mockClear()
@@ -429,7 +437,19 @@ describe('GUI Runtime startup preparation', () => {
     )).toBe(false)
   })
 
-  it('stops only the controller-held child when generating a token', async () => {
+  it('does not stop a child when only a stale snapshot is missing its token', async () => {
+    const current = settings()
+    const stale = settings()
+    stale.agents.kun.runtimeToken = ''
+    harness.setLatest(current)
+    harness.setChildRunning(true)
+    harness.resolveConnection.mockResolvedValueOnce(true)
+    await expect(ensureKunRuntime(stale)).resolves.toBe(current)
+    expect(harness.stopSharedAndWait).not.toHaveBeenCalled()
+    expect(harness.stopAndWait).not.toHaveBeenCalled()
+  })
+
+  it('uses the protected stop before rotating a missing token', async () => {
     const current = settings()
     current.agents.kun.runtimeToken = ''
     harness.setLatest(current)
@@ -437,8 +457,8 @@ describe('GUI Runtime startup preparation', () => {
 
     await ensureKunRuntime(current)
 
-    expect(harness.stopAndWait).toHaveBeenCalledOnce()
-    expect(harness.stopSharedAndWait).not.toHaveBeenCalled()
+    expect(harness.stopAndWait).not.toHaveBeenCalled()
+    expect(harness.stopSharedAndWait).toHaveBeenCalledWith(current)
     expect(harness.stopSharedForReplacementAndWait).not.toHaveBeenCalled()
   })
 })
@@ -564,6 +584,59 @@ describe('explicit Kun serve replacement', () => {
 })
 
 describe('startup Kun serve restart', () => {
+  function unresponsiveChild(): AppSettingsV1 {
+    const current = settings()
+    harness.setChildRunning(true)
+    harness.resolveConnection.mockResolvedValueOnce(true)
+    harness.waitForHealthy.mockResolvedValueOnce(false).mockResolvedValueOnce(false)
+    return current
+  }
+
+  it.each(['timeout', 'unavailable'] as const)('preserves a live child when activity is %s', async (idle) => {
+    const current = unresponsiveChild()
+    harness.waitForRuntimeTurnsIdle.mockResolvedValueOnce(idle)
+    await expect(ensureKunRuntime(current)).rejects.toMatchObject({ code: 'runtime_busy' })
+    expect(harness.waitForRuntimeTurnsIdle).toHaveBeenCalledWith({ settings: current, timeoutMs: 0 })
+    expect(harness.stopSharedAndWait).not.toHaveBeenCalled()
+    expect(harness.ensureRunning).not.toHaveBeenCalled()
+  })
+
+  it('reuses a child that recovered while checking for work', async () => {
+    const current = unresponsiveChild()
+    harness.probeOnce.mockResolvedValueOnce({ healthy: true })
+    await expect(ensureKunRuntime(current)).resolves.toBe(current)
+    expect(harness.stopSharedAndWait).not.toHaveBeenCalled()
+    expect(harness.ensureRunning).not.toHaveBeenCalled()
+  })
+
+  it('rechecks host liveness after the idle probe', async () => {
+    const current = unresponsiveChild()
+    harness.waitForRuntimeTurnsIdle.mockImplementationOnce(async () => {
+      harness.runtimeSupervisor.isHostLivenessPaused.mockReturnValue(true)
+      return 'idle'
+    })
+    await expect(ensureKunRuntime(current)).rejects.toMatchObject({ code: 'runtime_busy' })
+    expect(harness.stopSharedAndWait).not.toHaveBeenCalled()
+  })
+
+  it('routes a persistently unhealthy idle child through the protected stop', async () => {
+    const current = unresponsiveChild()
+    await ensureKunRuntime(current)
+    expect(harness.stopSharedAndWait).toHaveBeenCalledWith(current, expect.any(Function))
+    expect(harness.ensureRunning).toHaveBeenCalledOnce()
+  })
+
+  it('still relaunches when the child exits during confirmation', async () => {
+    const current = unresponsiveChild()
+    harness.waitForRuntimeTurnsIdle.mockImplementationOnce(async () => {
+      harness.setChildRunning(false)
+      return 'unavailable'
+    })
+    await ensureKunRuntime(current)
+    expect(harness.stopSharedAndWait).not.toHaveBeenCalled()
+    expect(harness.ensureRunning).toHaveBeenCalledOnce()
+  })
+
   it('defers an ordinary restart without stopping an active runtime', async () => {
     const current = settings()
     harness.setChildRunning(true)

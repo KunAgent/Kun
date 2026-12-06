@@ -30,20 +30,30 @@ type NormalizedOptions = {
   now: () => number
 }
 
-type WritableLike = { write: NodeJS.WriteStream['write'] }
+type WritableLike = {
+  write: NodeJS.WriteStream['write']
+  on?: (event: 'error', listener: (error: Error) => void) => unknown
+  removeListener?: (event: 'error', listener: (error: Error) => void) => unknown
+  listenerCount?: (event: 'error') => number
+}
 
 const DEFAULT_MAX_FILE_BYTES = 5 * 1024 * 1024
 const DEFAULT_MAX_ARCHIVES = 3
 const DEFAULT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const DEFAULT_MAINTENANCE_INTERVAL_MS = 60_000
 const OVERSIZED_CHUNK_MARKER = '[kun log chunk truncated]\n'
+const LOG_IO_ERRORS = new Set(['ENOSPC', 'EDQUOT', 'EIO', 'EROFS', 'EFBIG', 'EPIPE', 'ECONNRESET'])
+
+function isLogIoError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && LOG_IO_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')
+}
 
 /**
  * Keeps an inherited append-only stdout/stderr file descriptor on the same
  * inode while rotating its path during a live process.
  */
 export function installLiveProcessLog(input: {
-  logPath: string
+  logPath?: string
   stdout?: WritableLike
   stderr?: WritableLike
   options?: LiveProcessLogOptions
@@ -55,9 +65,10 @@ export function installLiveProcessLog(input: {
   const restoreStderr = stderr === stdout
     ? () => undefined
     : wrapWrite(stderr, input.logPath, options)
-  maintainLiveProcessLog(input.logPath, options)
-  const timer = options.maintenanceIntervalMs > 0
-    ? setInterval(() => maintainLiveProcessLog(input.logPath, options), options.maintenanceIntervalMs)
+  const path = input.logPath
+  if (path) maintainLiveProcessLog(path, options)
+  const timer = path && options.maintenanceIntervalMs > 0
+    ? setInterval(() => maintainLiveProcessLog(path, options), options.maintenanceIntervalMs)
     : undefined
   timer?.unref?.()
   let closed = false
@@ -88,32 +99,64 @@ export function maintainLiveProcessLog(
 
 function wrapWrite(
   stream: WritableLike,
-  logPath: string,
+  logPath: string | undefined,
   options: NormalizedOptions
 ): () => void {
-  const original = stream.write.bind(stream)
+  const previous = stream.write
+  const original = previous.bind(stream)
+  let failure: Error | undefined
+  let retryAt = 0
+  // SyncWriteStream reports disk failures on a later tick, outside write's
+  // try/catch. Never report the failure through the same broken descriptor.
+  // Drop output briefly without buffering it, then let the next write retry.
+  const onError = (error: Error): void => {
+    if (!isLogIoError(error)) {
+      if ((stream.listenerCount?.('error') ?? 1) <= 1) throw error
+      return
+    }
+    failure = error
+    retryAt = options.now() + 1_000
+  }
+  stream.on?.('error', onError)
   const wrapped = function (
     chunk: string | Uint8Array,
     encodingOrCallback?: BufferEncoding | ((error?: Error | null) => void),
     callback?: (error?: Error | null) => void
   ): boolean {
     const encoding = typeof encodingOrCallback === 'string' ? encodingOrCallback : undefined
-    let output: string | Uint8Array = boundChunk(chunk, encoding, options.maxFileBytes)
+    const done = typeof encodingOrCallback === 'function' ? encodingOrCallback : callback
+    const dropped = (error: Error): boolean => {
+      if (done) queueMicrotask(() => done(error))
+      // No buffered data means no future 'drain' event to wait for.
+      return true
+    }
+    if (failure && options.now() < retryAt) return dropped(failure)
+    failure = undefined
+    const output = logPath ? boundChunk(chunk, encoding, options.maxFileBytes) : chunk
     try {
-      const outputBytes = chunkBytes(output, encoding)
-      const currentBytes = fileSize(logPath)
-      if (currentBytes > 0 && currentBytes + outputBytes > options.maxFileBytes) {
-        rotateActiveLog(logPath, options)
+      if (logPath) {
+        const outputBytes = chunkBytes(output, encoding)
+        const currentBytes = fileSize(logPath)
+        if (currentBytes > 0 && currentBytes + outputBytes > options.maxFileBytes) {
+          rotateActiveLog(logPath, options)
+        }
       }
     } catch {
-      output = chunk
+      // Rotation is best effort. Still enforce the per-write bound.
     }
-    if (typeof encodingOrCallback === 'function') return original(output, encodingOrCallback)
-    return original(output, encodingOrCallback, callback)
+    try {
+      if (typeof encodingOrCallback === 'function') return original(output, encodingOrCallback)
+      return original(output, encodingOrCallback, callback)
+    } catch (error) {
+      if (!isLogIoError(error)) throw error
+      onError(error)
+      return dropped(error)
+    }
   } as NodeJS.WriteStream['write']
   stream.write = wrapped
   return () => {
-    if (stream.write === wrapped) stream.write = original
+    if (stream.write === wrapped) stream.write = previous
+    stream.removeListener?.('error', onError)
   }
 }
 
@@ -142,8 +185,14 @@ function rotateActiveLog(logPath: string, options: NormalizedOptions): void {
     else renameSync(source, `${logPath}.${index + 1}`)
   }
   const temporary = `${logPath}.rotate-${process.pid}-${Date.now()}`
-  copyBoundedTail(logPath, temporary, options.maxFileBytes)
-  renameSync(temporary, `${logPath}.1`)
+  try {
+    copyBoundedTail(logPath, temporary, options.maxFileBytes)
+    renameSync(temporary, `${logPath}.1`)
+  } catch (error) {
+    // A partial archive can consume the last free blocks on every retry.
+    rmSync(temporary, { force: true })
+    throw error
+  }
   truncateSync(logPath, 0)
   cleanupArchives(logPath, options)
 }

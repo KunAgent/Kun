@@ -2,7 +2,9 @@ import { startPlanWorktreeSweeper } from './services/plan-worktree-sweeper'
 import { registerArtProtocol } from './art-assets/protocol'
 import { registerPetAssetProtocol } from './pets/pet-protocol'
 import { sharedWorkspacePreviewProtocols } from './services/workspace-preview-protocol'
-import { app, dialog, protocol, type BrowserWindow } from 'electron'
+import { monitorManagerStorage, storageWarningText } from './runtime/manager-storage-warning'
+import { displayNotification } from './notification-display'
+import { app, dialog, Notification, protocol, type BrowserWindow } from 'electron'
 import { shouldStartHidden } from './desktop-behavior'
 import { disposeProxyAgents } from './proxy-fetch'
 import { maybePromptCliInstall } from './cli-install-service'
@@ -38,8 +40,7 @@ import {
   ensureKunServeFreshOnStartup,
   ensureRuntime,
   prepareGuiRuntimeForStartupRetry,
-  reconcileBundledRuntimeAfterInstall,
-  restartRuntime
+  reconcileBundledRuntimeAfterInstall
 } from './main-runtime-startup'
 import {
   createStartupSettingsApply,
@@ -90,7 +91,6 @@ export function startMainApp(): Promise<void> {
 
   mainState.createWindow = createWindow
   mainState.ensureRuntime = ensureRuntime
-  mainState.restartRuntime = restartRuntime
   mainState.assertCanonicalRuntimeMigrationReady = assertCanonicalRuntimeMigrationReady
   mainState.shutdownActiveServiceManagerForUpdate = shutdownActiveServiceManagerForUpdate
   mainState.stopDesktopServicesForRecovery = stopManagedRuntimes
@@ -262,6 +262,19 @@ export function startMainApp(): Promise<void> {
     if (!runningClawScheduleMcpServer) publishDesktopInstanceIdentity()
     const disposeHostPowerRecovery = installHostPowerRecovery()
     app.once('before-quit', disposeHostPowerRecovery)
+    app.once('before-quit', monitorManagerStorage(
+      () => mainState.activeServiceManager?.discovery,
+      async (kind, free) => {
+        const locale = mainState.settledRuntimeSettings?.locale || app.getLocale()
+        const message = storageWarningText(kind, locale.startsWith('zh'), free)
+        logWarn('manager-storage', message)
+        if (Notification.isSupported()) {
+          const result = await displayNotification(new Notification({ title: 'Kun', body: message }))
+          if (result.ok) return
+        }
+        await dialog.showMessageBox({ type: 'warning', title: 'Kun', message })
+      }
+    ))
     app.once('before-quit', () => disposeProxyAgents())
     app.once('before-quit', startPlanWorktreeSweeper())
     if (await recoverUpdateBeforeRuntimeStart()) return

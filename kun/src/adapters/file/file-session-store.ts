@@ -199,7 +199,17 @@ export class FileSessionStore implements SessionStore {
             verified: this.verifiedEventTails, threadId, path,
             evidencePath: join(this.threadDir(threadId), 'events.torn-tail.json')
           })
-          await appendFile(path, record, { encoding: 'utf-8', mode: 0o600 })
+          try {
+            await appendFile(path, record, { encoding: 'utf-8', mode: 0o600 })
+          } catch (error) {
+            // A rejected append can leave bytes behind. Recheck the tail even
+            // if the same Manager survives the outage.
+            this.verifiedEventTails.delete(threadId)
+            this.eventsSizeTracker.invalidate(threadId)
+            this.highestSeqCache.delete(threadId)
+            this.bumpEventHistoryRevision(threadId)
+            throw error
+          }
           this.verifiedEventTails.add(threadId)
           this.bumpEventHistoryRevision(threadId)
           const info = await this.eventsSizeTracker.observeAfterAppend(threadId, Buffer.byteLength(record))
@@ -218,6 +228,21 @@ export class FileSessionStore implements SessionStore {
     if (usageCompactionDue) this.scheduleUsageEventCompaction(threadId)
   }
 
+  private appendIndexedItem(threadId: string, item: TurnItem, record: string): Promise<void> {
+    return this.itemIndex.append({
+      sourcePath: this.messagesPath(threadId), indexPath: this.itemIndexPath(threadId),
+      statePath: this.itemIndexStatePath(threadId), evidencePath: this.itemTailEvidencePath(threadId),
+      threadId, item, record
+    }).catch((error) => {
+      // The failed write may even have committed a complete record. Cold-load
+      // it before allowing a stale snapshot to overwrite the recovered history.
+      this.itemsCache.remove(threadId)
+      this.bumpItemsVersion(threadId)
+      this.bumpItemHistoryRevision(threadId)
+      throw error
+    })
+  }
+
   async appendItem(threadId: string, item: TurnItem): Promise<void> {
     assertSafeThreadId(threadId)
     const path = this.messagesPath(threadId)
@@ -225,15 +250,7 @@ export class FileSessionStore implements SessionStore {
     await this.withThreadWrite(threadId, () => this.fileAccess.withRead(path, async () => {
       this.itemsCache.beforeDurableWrite(threadId, item.id)
       await mkdir(this.threadDir(threadId), { recursive: true, mode: 0o700 })
-      await this.itemIndex.append({
-        sourcePath: path,
-        indexPath: this.itemIndexPath(threadId),
-        statePath: this.itemIndexStatePath(threadId),
-        threadId,
-        evidencePath: this.itemTailEvidencePath(threadId),
-        item,
-        record
-      })
+      await this.appendIndexedItem(threadId, item, record)
       this.bumpItemsVersion(threadId)
       this.applyItemToCache(threadId, item)
       this.bumpItemHistoryRevision(threadId)
@@ -254,15 +271,7 @@ export class FileSessionStore implements SessionStore {
       const snapshot = this.itemsCache.takePromotionSnapshot(threadId)
       await mkdir(this.threadDir(threadId), { recursive: true, mode: 0o700 })
       await this.liveItems.stageFinal(this.liveItemsPath(threadId), threadId, item)
-      await this.itemIndex.append({
-        sourcePath: path,
-        indexPath: this.itemIndexPath(threadId),
-        statePath: this.itemIndexStatePath(threadId),
-        threadId,
-        evidencePath: this.itemTailEvidencePath(threadId),
-        item,
-        record
-      })
+      await this.appendIndexedItem(threadId, item, record)
       await this.liveItems.remove(this.liveItemsPath(threadId), threadId, item.id)
       this.itemsCache.completePromotion(threadId, snapshot, item)
       this.bumpItemsVersion(threadId)
@@ -338,15 +347,7 @@ export class FileSessionStore implements SessionStore {
       const record = serializeItemRecord(updated)
       this.itemsCache.beforeDurableWrite(threadId, itemId)
       await mkdir(this.threadDir(threadId), { recursive: true, mode: 0o700 })
-      await this.itemIndex.append({
-        sourcePath: this.messagesPath(threadId),
-        indexPath: this.itemIndexPath(threadId),
-        statePath: this.itemIndexStatePath(threadId),
-        threadId,
-        evidencePath: this.itemTailEvidencePath(threadId),
-        item: updated,
-        record
-      })
+      await this.appendIndexedItem(threadId, updated, record)
       await this.liveItems.remove(this.liveItemsPath(threadId), threadId, itemId)
       this.bumpItemsVersion(threadId)
       this.applyItemToCache(threadId, updated)

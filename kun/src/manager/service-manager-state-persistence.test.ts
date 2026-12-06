@@ -315,7 +315,65 @@ describe('Service Manager renewal flush coalescing', () => {
     }
   })
 
-  it('degrades persistence and rejects mutations before controlled shutdown', async () => {
+  it('keeps existing owners alive through ENOSPC, fences stale writers and resumes durable grants', async () => {
+    const test = await managerFixture()
+    let full = false
+    const shutdown = vi.fn()
+    const manager = await startServiceManager({
+      ...test, managerToken: 'test', instanceId: 'same-manager', startedAt: new Date().toISOString(),
+      stateWriteRetry: { attempts: 2, baseDelayMs: 5 },
+      stateWriter: async (path, snapshot) => {
+        if (full) throw Object.assign(new Error('private path'), { code: 'ENOSPC' })
+        await writePersistedManagerState(path, snapshot)
+      }
+    })
+    void manager.shutdownRequested.then(shutdown)
+    const call = (path: string, body?: unknown, method = body ? 'POST' : 'GET') =>
+      fetch(manager.discovery.baseUrl + path, {
+        method, headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+    const owner = { ownerFlavor: 'production', ownerInstanceId: 'runtime-1' }
+    const heartbeat = () => call('/v1/runtimes/production/heartbeat', { instanceId: owner.ownerInstanceId })
+    const thread = '/v1/leases/threads/t/'
+    const resource = '/v1/leases/resources/r/'
+    try {
+      expect((await call('/v1/runtimes/production/register', registration('runtime-1'), 'PUT')).status).toBe(200)
+      const turn = { ...owner, turnId: 'turn' }
+      const grant = await (await call(thread + 'acquire', turn)).json() as { lease: { fencingToken: number } }
+      const fence = { ...turn, fencingToken: grant.lease.fencingToken }
+      const grantR = await (await call(resource + 'acquire', owner)).json() as { lease: { fencingToken: number } }
+      const fenceR = { ...owner, fencingToken: grantR.lease.fencingToken }
+      expect((await call(resource + 'commits/c/begin', fenceR)).status).toBe(200)
+      full = true
+      expect((await heartbeat()).status).toBe(200)
+      await vi.waitFor(() => expect(manager.statePersistence().stats.consecutiveFailures).toBeGreaterThan(2))
+      expect(await (await call('/health')).json()).toMatchObject({
+        persistence: { state: 'degraded', recovering: true, errorCode: 'ENOSPC' }
+      })
+      expect((await call('/v1/runtimes/production/register', registration('other'), 'PUT')).status).toBe(503)
+      expect((await call('/v1/leases/threads/other/acquire', turn)).status).toBe(503)
+      expect((await call(resource + 'acquire', owner)).status).toBe(503)
+      expect((await heartbeat()).status).toBe(200)
+      expect((await call(thread + 'renew', fence)).status).toBe(200)
+      expect((await call(thread + 'renew', { ...fence, fencingToken: fence.fencingToken + 1 })).status).toBe(409)
+      expect((await call(resource + 'renew', fenceR)).status).toBe(200)
+      expect((await call(resource + 'commits/c/renew', fenceR)).status).toBe(200)
+      expect((await call(resource + 'commits/other/renew', fenceR)).status).toBe(409)
+      full = false
+      await vi.waitFor(() => expect(manager.statePersistence().durableLag).toBe(0))
+      const restored = await readPersistedManagerState(join(test.controlDir, 'manager-state.json'))
+      expect(restored.lease('t')).toEqual(manager.state.lease('t'))
+      expect(restored.lease('other')).toBeNull()
+      expect((await call('/v1/leases/threads/other/acquire', turn)).status).toBe(200)
+      expect(shutdown).not.toHaveBeenCalled()
+    } finally {
+      full = false
+      await manager.close()
+    }
+  })
+
+  it('rejects mutations before controlled shutdown for non-storage failures', async () => {
     const test = await managerFixture()
     const state = new ServiceManagerState()
     const manager = await startServiceManager({
@@ -327,7 +385,7 @@ describe('Service Manager renewal flush coalescing', () => {
       settingsPath: test.settingsPath,
       state,
       stateWriter: async () => {
-        throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+        throw new Error('invalid snapshot')
       },
       stateWriteRetry: { attempts: 3, baseDelayMs: 1 }
     })

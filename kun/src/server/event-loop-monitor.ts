@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks'
+import { requestStallSummary } from './event-loop-request-samples.js'
 
 export type EventLoopMonitorHandle = { stop: () => void }
 
@@ -7,12 +8,7 @@ export type EventLoopMonitorOptions = {
   intervalMs?: number
   /** Log when a heartbeat fires this much later than its scheduled interval. */
   stallThresholdMs?: number
-  /**
-   * Stalls at or above this magnitude are classified `hard` (the runtime was
-   * unresponsive for a long wall-clock window, typically a synchronous
-   * CPU-bound or blocking-I/O step) instead of `cpu` (short jitter that still
-   * suggests transient starvation).
-   */
+  /** Duration threshold for a hard stall. Duration alone cannot identify its cause. */
   hardStallThresholdMs?: number
   /**
    * Non-sensitive diagnostic context attached to every stall report (for
@@ -30,21 +26,20 @@ const DEFAULT_INTERVAL_MS = 1_000
 const DEFAULT_STALL_THRESHOLD_MS = 2_000
 const DEFAULT_HARD_STALL_THRESHOLD_MS = 60_000
 
-/**
- * Logs when the runtime's (single) event loop stalls — i.e. a heartbeat timer
- * fires much later than scheduled because synchronous work blocked the loop in
- * between. A stall is exactly the window during which `/health` probes and SSE
- * time out, so this disambiguates the two failure modes behind a watchdog
- * restart (KunAgent/Kun#621):
- *
- *   - a stall is logged and the runtime keeps going → CPU starvation: a heavy
- *     synchronous step blocked the loop; the magnitude is how long `/health`
- *     was unanswerable.
- *   - the GUI reports the runtime unhealthy but NO stall is ever logged (the
- *     heartbeat never fires again) → a hard hang / deadlock: the loop is wedged,
- *     not merely busy.
- *
- * Cheap: a single `unref`'d timer that only logs above the threshold.
+function cpuSample(): { scope: string; ms: number } {
+  try {
+    const cpu = process.threadCpuUsage?.()
+    if (cpu) return { scope: 'thread', ms: (cpu.user + cpu.system) / 1_000 }
+  } catch {
+    // Some platforms only expose process totals.
+  }
+  const cpu = process.cpuUsage()
+  return { scope: 'process', ms: (cpu.user + cpu.system) / 1_000 }
+}
+
+/** Sample the interval that just stalled. Capturing a stack after the timer
+ * resumes would show the monitor itself. CPU and active time include the
+ * entire interval, and pending routes are context rather than causal proof.
  */
 export function startEventLoopMonitor(options: EventLoopMonitorOptions = {}): EventLoopMonitorHandle {
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS
@@ -54,19 +49,39 @@ export function startEventLoopMonitor(options: EventLoopMonitorOptions = {}): Ev
   const log = options.log ?? ((line: string) => console.warn(line))
 
   let last = now()
+  let previousCpu = cpuSample()
+  let previousLoop = performance.eventLoopUtilization()
+  let previousSampleAt = performance.now()
   const timer = setInterval(() => {
     const current = now()
-    const stall = current - last - intervalMs
+    const elapsed = current - last
+    const stall = elapsed - intervalMs
+    const cpu = cpuSample()
+    const loop = performance.eventLoopUtilization()
+    const since = previousSampleAt
+    previousSampleAt = performance.now()
+    const cpuMs = cpu.ms - previousCpu.ms
+    const activeMs = loop.active - previousLoop.active
     last = current
-    if (stall >= stallThresholdMs) {
-      const stallClass = stall >= hardStallThresholdMs ? 'hard' : 'cpu'
-      const context = options.context?.() ?? []
-      const suffix = context.length ? `; ${context.join('; ')}` : ''
-      log(
-        `[kun] event loop stalled for ~${Math.round(stall)}ms — ` +
-          `health checks and SSE were unanswerable during this window ` +
-          `(stall=${stallClass}${suffix})`
-      )
+    previousCpu = cpu
+    previousLoop = loop
+    if (stall < stallThresholdMs) return
+    const stallClass = stall >= hardStallThresholdMs ? 'hard' : 'delay'
+    try {
+      const memory = process.memoryUsage()
+      const fields = [
+        `stall=${stallClass}`,
+        `window=${Math.round(elapsed)}ms`,
+        `${cpu.scope} CPU=${Math.round(cpuMs)}ms`,
+        `loop active=${Math.round(activeMs)}ms`,
+        `rss=${Math.round(memory.rss / 1048576)}MiB`,
+        `heap=${Math.round(memory.heapUsed / 1048576)}MiB`,
+        ...requestStallSummary(since),
+        ...(options.context?.() ?? []).slice(0, 8).map((field) => field.slice(0, 128))
+      ]
+      log(`[kun] event loop stalled for ~${Math.round(stall)}ms (${fields.join('; ')})`)
+    } catch {
+      // A diagnostic failure must never interrupt active turns.
     }
   }, intervalMs)
   // Never keep the process alive for the monitor alone.

@@ -416,5 +416,23 @@ export const MODEL_PROVIDER_PRESETS_EXTENDED: ModelProviderPreset[] = [
     },
     docsUrl: 'https://platform.stepfun.com/docs',
     apiKeyUrl: 'https://platform.stepfun.com/interface-key'
+  },
+  {
+    id: 'stepthesis',
+    name: 'StepFun StepThesis（阶跃科研助力计划）',
+    category: 'subscription',
+    subscriptionRegion: 'china',
+    baseUrl: 'https://co.air-outer.com/v1',
+    endpointFormat: 'chat_completions',
+    noList: true,
+    models: ['step-5'],
+    modelProfiles: {
+      'step-5': {
+        ...visionChatProfile(1_000_000, STEPFUN_REASONING, 'chat_completions'),
+        maxOutputTokens: 64_000
+      }
+    },
+    docsUrl: '',
+    apiKeyUrl: ''
   }
 ]

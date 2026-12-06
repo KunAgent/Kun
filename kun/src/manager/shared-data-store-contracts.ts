@@ -307,6 +307,15 @@ export function mutationTurnId(value: unknown): string | null {
   return null
 }
 
+// Admission during storage recovery and client transport retries must agree on
+// reads. New operations are writes until explicitly reviewed.
+export const managerHistoryReads: Record<'thread' | 'session', readonly string[]> = {
+  thread: ['list', 'listPage', 'get', 'getMetadata', 'hasHistoryReference'],
+  session: ['itemHistoryVersion', 'loadItemSnapshot', 'loadEventsSince', 'loadEventPage', 'eventReplayFloorSeq',
+    'loadItems', 'searchItemText', 'loadItemPage', 'loadSession', 'highestSeq',
+    'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestUsageSnapshots']
+}
+
 export function isThreadMutation(operation: ManagerThreadStoreOperation): boolean {
   return operation === 'touch' || operation === 'upsert' || operation === 'upsertIfRevision' || operation === 'delete'
 }

@@ -110,8 +110,9 @@ export function validateProviderCatalog(input: readonly unknown[]): readonly Pro
       throw new Error('Invalid provider credential requirement')
     }
     url(row.baseUrl, 'base', row.kind !== 'http')
-    link(row.docsUrl, 'documentation')
-    link(row.credentialUrl, 'credentials')
+    // Empty links mean there is no public page to offer in the UI.
+    if (row.docsUrl !== '') link(row.docsUrl, 'documentation')
+    if (row.credentialUrl !== '') link(row.credentialUrl, 'credentials')
     models(row.models)
     if (row.discovery !== undefined) discovery(row.discovery)
     if (row.tokenPlan !== undefined) validateTokenPlan(row.tokenPlan, version)

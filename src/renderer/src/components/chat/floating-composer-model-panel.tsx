@@ -47,6 +47,9 @@ type ComposerModelPanelProps = {
   panelRef: RefObject<HTMLDivElement | null>
   style: CSSProperties
   locked: boolean
+  modelsLocked?: boolean
+  catalogKey?: string
+  beforeModels?: ReactNode
   reasoningEnabled: boolean
   reasoningScope?: 'task'
   reasoningUnavailable?: 'unsupported' | 'unknown'
@@ -93,7 +96,8 @@ export function ComposerModelPanel(props: ComposerModelPanelProps): ReactElement
         </button>
       </div> : null}
       {showReasoning ? <ComposerReasoningSection {...props} /> : null}
-      <ComposerModelList {...props} />
+      {props.beforeModels ? <div className="shrink-0 border-b border-ds-border-muted">{props.beforeModels}</div> : null}
+      <ComposerModelList key={props.catalogKey} {...props} />
       {notice ? <div className="shrink-0 border-t border-ds-border-muted">{notice}</div> : null}
       {footer ? <div className="shrink-0 border-t border-ds-border-muted">{footer}</div> : null}
       {settings ? (
@@ -238,7 +242,7 @@ function ComposerReasoningSection({
 function ComposerModelList({
   t, groups, selectedProviderId, currentModel, emptyModelMessage, needsProviderSetup,
   onConfigureProviders, onPickModel, onClose, currentReasoning, reasoningOptions,
-  engines, inlineEffort, reasoningEnabled, onReasoningChange, locked
+  engines, inlineEffort, reasoningEnabled, onReasoningChange, locked, modelsLocked, beforeModels
 }: ComposerModelPanelProps): ReactElement {
   const [filter, setFilter] = useState('')
   const [expanded, setExpanded] = useState(() => initialExpandedModelGroups(groups, selectedProviderId))
@@ -255,7 +259,7 @@ function ComposerModelList({
   const collapsible = groups.length > 1 && !query
 
   useEffect(() => {
-    if (showFilter) searchRef.current?.focus({ preventScroll: true })
+    if (showFilter && !beforeModels) searchRef.current?.focus({ preventScroll: true })
     const selected = listRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')
     if (typeof selected?.scrollIntoView === 'function') selected.scrollIntoView({ block: 'nearest' })
     // Focus on open only; task-scoped selections keep this list mounted.
@@ -274,6 +278,7 @@ function ComposerModelList({
         type="button"
         role="menuitemradio"
         aria-checked={selected}
+        disabled={modelsLocked}
         data-model-nav
         title={fullName === id ? id : `${fullName} (${id})`}
         onClick={() => onPickModel(id, group.providerId === UNGROUPED_MODEL_PROVIDER_ID ? undefined : group.providerId)}
@@ -406,6 +411,7 @@ function ComposerModelList({
                   reasoningOptions={reasoningOptions}
                   maxHeight={380}
                   t={t}
+                  selectionDisabled={modelsLocked}
                   onPick={(id) => onPickModel(id, group.providerId)}
                 />
               ) : (() => {

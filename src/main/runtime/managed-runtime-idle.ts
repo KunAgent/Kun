@@ -21,22 +21,27 @@ export type WaitForRuntimeIdleOptions = {
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000
 const DEFAULT_IDLE_POLL_MS = 1_000
 
-export function runtimeThreadsListHasActiveTurn(body: string): boolean {
-  const parsed = parseJsonObject(body)
-  const threads = Array.isArray(parsed?.threads) ? parsed.threads : []
-  return threads.some((thread) => {
+/** Missing or malformed activity data cannot prove that a restart is safe. */
+export function runtimeThreadsListHasActiveTurn(body: string): boolean | null {
+  const threads = parseJsonObject(body)?.threads
+  if (!Array.isArray(threads)) return null
+  for (const thread of threads) {
     const record = asRecord(thread)
-    if (!record) return false
-    const threadStatus = asString(record.status)
-    if (isActiveStatus(threadStatus)) return true
-    const queueBlocked = Boolean(asRecord(record.queueControl))
-    const turns = Array.isArray(record.turns) ? record.turns : []
-    return turns.some((turn) => {
+    if (!record) return null
+    const status = asString(record.status)
+    if (isActiveStatus(status)) return true
+    if (!status || !['idle', 'archived', 'deleted'].includes(status)) return null
+    if (record.turns === undefined) continue
+    if (!Array.isArray(record.turns)) return null
+    for (const turn of record.turns) {
       const turnStatus = asString(asRecord(turn)?.status)
-      if (turnStatus === 'queued') return !queueBlocked
-      return isActiveStatus(turnStatus)
-    })
-  })
+      if (!turnStatus) return null
+      if (turnStatus === 'queued' && asRecord(record.queueControl)) continue
+      if (isActiveStatus(turnStatus)) return true
+      if (!['completed', 'failed', 'aborted'].includes(turnStatus)) return null
+    }
+  }
+  return false
 }
 
 export async function waitForRuntimeTurnsIdle(
@@ -56,7 +61,9 @@ export async function waitForRuntimeTurnsIdle(
       return 'unavailable'
     }
     if (!result.ok) return 'unavailable'
-    if (!runtimeThreadsListHasActiveTurn(result.body)) return 'idle'
+    const active = runtimeThreadsListHasActiveTurn(result.body)
+    if (active === null) return 'unavailable'
+    if (!active) return 'idle'
     if (Date.now() >= deadline) return 'timeout'
     await sleepMs(Math.min(intervalMs, Math.max(0, deadline - Date.now())))
   }

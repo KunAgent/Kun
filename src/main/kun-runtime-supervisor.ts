@@ -98,8 +98,6 @@ export type KunRuntimeSupervisorDeps<Settings> = {
   loadSettings: () => Promise<Settings>
   canAutoRestart: (settings: Settings) => boolean
   ensureRuntime: (settings: Settings) => Promise<unknown>
-  restartRuntime: (settings: Settings) => Promise<void>
-  restartUnresponsiveRuntime?: (settings: Settings) => Promise<void>
   checkHealth: (settings: Settings, timeoutMs: number) => Promise<boolean>
   isChildRunning: () => boolean
   isStopped: () => boolean
@@ -298,7 +296,7 @@ export class KunRuntimeSupervisor<Settings> {
       childRunning = this.deps.isChildRunning()
       if (!this.isHostEpochActive(hostEpoch)) return
       if (!childRunning) {
-        await this.recoverFromWatchdog('missing', hostEpoch)
+        await this.recoverFromWatchdog(hostEpoch)
         return
       }
 
@@ -309,7 +307,7 @@ export class KunRuntimeSupervisor<Settings> {
       )
       if (this.watchdogFailures < this.watchdogFailureThreshold) return
       this.watchdogFailures = 0
-      await this.recoverFromWatchdog('unresponsive', hostEpoch)
+      await this.recoverFromWatchdog(hostEpoch)
     } finally {
       this.watchdogTickInFlight = false
     }
@@ -324,7 +322,6 @@ export class KunRuntimeSupervisor<Settings> {
   }
 
   private async recoverFromWatchdog(
-    reason: 'missing' | 'unresponsive',
     hostEpoch = this.hostLivenessEpoch
   ): Promise<void> {
     if (!this.isHostEpochActive(hostEpoch)) return
@@ -332,14 +329,13 @@ export class KunRuntimeSupervisor<Settings> {
     if (this.recoveryInFlight) return
     this.recoveryInFlight = true
     try {
-      await this.recoverFromWatchdogOnce(reason, hostEpoch)
+      await this.recoverFromWatchdogOnce(hostEpoch)
     } finally {
       this.recoveryInFlight = false
     }
   }
 
   private async recoverFromWatchdogOnce(
-    reason: 'missing' | 'unresponsive',
     hostEpoch: number
   ): Promise<void> {
     if (!this.isHostEpochActive(hostEpoch)) return
@@ -387,30 +383,34 @@ export class KunRuntimeSupervisor<Settings> {
         return
       }
       recoveryAttempt = verdict.attempt
-      this.publish({
-        state: 'restarting',
-        source: 'watchdog',
-        attempt: verdict.attempt,
-        maxAttempts: this.restartBudget.limit,
-        message: reason === 'missing'
-          ? 'Kun is expected to be running but its process or discovery record is missing; recovering it.'
-          : 'Kun stopped responding to health checks; restarting it.'
-      })
-
+      // A live child's activity is still unknown. Publishing a restart here
+      // clears renderer diagnostics even if the next probe preserves the child.
       if (childRunning) {
-        if (!this.isHostEpochActive(hostEpoch)) return
-        await (this.deps.restartUnresponsiveRuntime ?? this.deps.restartRuntime)(currentSettings)
+        this.deps.warn('kun-watchdog', 'Checking whether the unresponsive Runtime can recover safely.')
       } else {
-        if (!this.isHostEpochActive(hostEpoch)) return
-        await this.deps.ensureRuntime(currentSettings)
+        this.publish({
+          state: 'restarting',
+          source: 'watchdog',
+          attempt: verdict.attempt,
+          maxAttempts: this.restartBudget.limit,
+          message: 'Kun is expected to be running but its process or discovery record is missing. Recovering it.'
+        })
       }
+
+      // A late health response can invalidate the watchdog decision. Use
+      // the same serialized, idle-verified recovery path as normal requests.
+      if (!this.isHostEpochActive(hostEpoch)) return
+      await this.deps.ensureRuntime(currentSettings)
       if (!this.isHostEpochActive(hostEpoch)) return
       if (!this.managedRuntimeExpected || this.deps.isStopped()) return
+      if (!this.currentStatus) this.publish({ state: 'running', source: 'watchdog' })
       this.noteHealthy('watchdog')
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      if (message.includes('restart was deferred')) {
+      if ((error as { code?: string } | null)?.code === 'runtime_busy') {
         this.restartBudget.refundLatest()
+        this.deps.warn('kun-watchdog', message)
+        return
       }
       if (!this.isHostEpochActive(hostEpoch) ||
           !this.managedRuntimeExpected || this.deps.isStopped()) return

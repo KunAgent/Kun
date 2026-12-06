@@ -28,9 +28,10 @@ export class ManagerMutationReplayCache {
   execute(
     replay: ManagerMutationReplay | undefined,
     payload: unknown,
-    run: () => Promise<JsonResponse>
+    run: () => Promise<JsonResponse>,
+    rejectAdmission?: JsonResponse
   ): Promise<JsonResponse> {
-    if (!replay) return run()
+    if (!replay) return rejectAdmission ? Promise.resolve(rejectAdmission) : run()
     const now = this.now()
     if (replay.managerInstanceId !== this.instanceId) {
       return Promise.resolve(failure('manager_generation_changed', 409))
@@ -47,6 +48,9 @@ export class ManagerMutationReplayCache {
       }
       return existing.pending ?? Promise.resolve(existing.response ?? failure('mutation_result_unavailable', 503))
     }
+    // A caller recovering a lost acknowledgement must still see the original
+    // result. Rejections before execution must never occupy a replay slot.
+    if (rejectAdmission) return Promise.resolve(rejectAdmission)
     if (this.entries.size >= this.limits.entries || this.bytes >= this.limits.bytes) {
       return Promise.resolve(failure('mutation_replay_capacity', 503))
     }

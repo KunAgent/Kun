@@ -171,7 +171,7 @@ export function QuotaAllowanceCard({
   return (
     <article className="kq-card" data-variant={variant} data-quota-provider={entry.providerId}>
       <CardHead entry={entry} onOpenDashboard={onOpenDashboard} />
-      {groups ? (
+      {entry.presetId === 'stepthesis' && !meters.length ? null : groups ? (
         <div className="kq-quota-groups">
           {groups.map((group) => (
             <section key={group.title} className="kq-quota-group" data-quota-group={group.title}>

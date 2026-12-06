@@ -283,6 +283,10 @@ function expandHomePath(path: string): string {
 export function isKunChildRunning(): boolean {
   return processController.isRunning()
 }
+/** An exact child identity to recheck after asynchronous idle probes. */
+export function currentKunChild(): { readonly pid?: number } | null {
+  return processController.isRunning() ? processController.child : null
+}
 function isCurrentKunChildPid(pid: number): boolean {
   return processController.isCurrentPid(pid)
 }

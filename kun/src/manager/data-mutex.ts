@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { RuntimeFlavorSchema, type RuntimeFlavor } from '../contracts/runtime-flavor.js'
 import type { ManagerResourceFence } from './resource-lease-state.js'
 import { openManagerRequestSignal } from './manager-client-lifetime.js'
+import { waitForManagerPersistence } from './manager-persistence-retry.js'
+import { managerErrorCode, ServiceManagerHttpError } from './usage-errors.js'
 import {
   currentManagerDataCommitId,
   currentManagerDataMutexContext,
@@ -64,8 +66,8 @@ async function withManagerDataMutexLocked<T>(
   const acquireDeadline = Date.now() + 30_000
   let acquired: z.infer<typeof LeaseSchema>
   for (;;) {
-    const result = AcquireResultSchema.parse(await managerRequest(
-      `${leasePath}/acquire`, manager.token, owner
+    const result = AcquireResultSchema.parse(await beginReservation(
+      `${leasePath}/acquire`, manager.token, owner, acquireDeadline
     ))
     if (result.acquired) {
       acquired = result.lease
@@ -147,9 +149,11 @@ async function withManagerDataMutexLocked<T>(
     const inheritedCommitId = currentManagerDataCommitId()
     if (inheritedCommitId) return commit(inheritedCommitId)
     const commitId = randomUUID()
-    const begun = RenewResultSchema.parse(await managerRequest(
-      `${leasePath}/commits/${encodeURIComponent(commitId)}/begin`, manager.token, fence
+    const begun = RenewResultSchema.parse(await beginReservation(
+      `${leasePath}/commits/${encodeURIComponent(commitId)}/begin`, manager.token, fence,
+      Date.now() + 30_000, controller.signal
     )).lease
+    if (leaseLostError) throw leaseLostError
     let commitRenewalInFlight = false
     const commitMaintenance = new Set<Promise<void>>()
     const commitTimer = setInterval(() => {
@@ -292,10 +296,25 @@ function managerRuntimeIdentity(): {
 
 class ManagerConflictError extends Error {}
 
-async function managerRequest(url: string, token: string, body: unknown): Promise<unknown> {
+// Retry only admission, never the caller's operation or commit callback.
+async function beginReservation(
+  url: string, token: string, body: unknown, deadline: number, signal?: AbortSignal
+): Promise<unknown> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await managerRequest(url, token, body, signal, Math.max(1, Math.min(5_000, deadline - Date.now())))
+    } catch (error) {
+      await waitForManagerPersistence(error, attempt, deadline, signal)
+    }
+  }
+}
+
+async function managerRequest(
+  url: string, token: string, body: unknown, signal?: AbortSignal, timeoutMs = 5_000
+): Promise<unknown> {
   // Lease renewals run every few seconds; a disposable signal is released as
   // soon as the request settles instead of when its 5 s timer would fire.
-  const request = openManagerRequestSignal(undefined, 5_000, { admission: false })
+  const request = openManagerRequestSignal(signal, timeoutMs, { admission: false })
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -310,7 +329,7 @@ async function managerRequest(url: string, token: string, body: unknown): Promis
       const detail = await response.text().catch(() => '')
       const message = `Kun Service Manager data mutex failed with HTTP ${response.status}: ${detail.slice(0, 512)}`
       if (response.status === 409) throw new ManagerConflictError(message)
-      throw new Error(message)
+      throw new ServiceManagerHttpError(response.status, managerErrorCode(detail), message, detail.slice(0, 512))
     }
     return await response.json()
   } finally {

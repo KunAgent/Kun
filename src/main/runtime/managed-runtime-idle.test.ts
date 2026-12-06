@@ -64,15 +64,22 @@ describe('runtimeThreadsListHasActiveTurn', () => {
     }))).toBe(true)
   })
 
-  it('treats idle or malformed lists as idle', () => {
+  it('distinguishes idle from malformed lists', () => {
     expect(runtimeThreadsListHasActiveTurn(JSON.stringify({
       threads: [{ id: 'thr_1', status: 'idle', turns: [{ id: 'turn_1', status: 'completed' }] }]
     }))).toBe(false)
-    expect(runtimeThreadsListHasActiveTurn('not json')).toBe(false)
+    expect(runtimeThreadsListHasActiveTurn('not json')).toBeNull()
   })
 })
 
 describe('waitForRuntimeTurnsIdle', () => {
+  it.each([{}, { threads: [null] }, { threads: [{}] }, { threads: [{ status: 'idle', turns: [{}] }] }])(
+    'defers on malformed successful responses %j', async (body) => {
+      await expect(waitForRuntimeTurnsIdle({ settings, fetchThreads: async () => ok(body) }))
+        .resolves.toBe('unavailable')
+    }
+  )
+
   it('waits until the runtime reports no active turns', async () => {
     const responses = [
       ok({ threads: [{ id: 'thr_1', status: 'running' }] }),

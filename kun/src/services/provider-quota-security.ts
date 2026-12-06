@@ -13,7 +13,8 @@ const hosts: Record<ProviderQuotaProbeKind, string[]> = {
   'devin-subscription': ['server.codeium.com', 'server-beta.codeium.com'],
   'gemini-cli-subscription': ['cloudcode-pa.googleapis.com', 'oauth2.googleapis.com'], 'opencode-go-local': ['opencode.ai'],
   'siliconflow-cn': ['api.siliconflow.cn'], 'siliconflow-global': ['api.siliconflow.com'],
-  'stepfun-cn': ['api.stepfun.com'], 'stepfun-global': ['api.stepfun.ai'], aihubmix: ['aihubmix.com'],
+  'stepfun-cn': ['api.stepfun.com'], 'stepfun-global': ['api.stepfun.ai'], stepthesis: ['co.air-outer.com'],
+  aihubmix: ['aihubmix.com'],
   // A new-api relay is asked on the provider's own host, which already receives its key; a user-named balance
   // endpoint may also use the one host the user confirmed for it.
   'new-api': [],

@@ -274,8 +274,7 @@ async function serveMain(argv: readonly string[]): Promise<number> {
     }
     process.stdout.write(`${KUN_READY_PREFIX}${JSON.stringify(startupInfo)}\n`)
     process.stdout.write(JSON.stringify(startupInfo, null, 2) + '\n')
-    // Watch for event-loop stalls so a hang that starves /health (and trips the
-    // GUI watchdog) is attributable to CPU starvation vs a hard deadlock (#621).
+    // Record the work overlapping stalls that can starve /health (#621).
     // Attach non-sensitive identity so multi-instance log streams stay traceable.
     const loopMonitor = startEventLoopMonitor({
       stallThresholdMs: resolveEventLoopStallThresholdMs(process.env),
@@ -451,10 +450,12 @@ export async function main(argv: readonly string[]): Promise<number> {
   })
 }
 
-const liveLog = process.env.KUN_RUNTIME_LOG_PATH?.trim()
-  ? installLiveProcessLog({ logPath: process.env.KUN_RUNTIME_LOG_PATH.trim() })
-  : undefined
-main(process.argv.slice(2)).finally(() => liveLog?.close()).then(
+// GUI-owned serve processes can inherit pipes without a log path. Protect
+// their diagnostic streams through shutdown, leaving other CLI output alone.
+if (process.argv[2] === 'serve' || process.env.KUN_RUNTIME_LOG_PATH?.trim()) {
+  installLiveProcessLog({ logPath: process.env.KUN_RUNTIME_LOG_PATH?.trim() })
+}
+main(process.argv.slice(2)).then(
   (code) => {
     process.exit(code)
   },

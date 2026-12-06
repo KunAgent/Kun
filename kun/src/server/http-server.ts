@@ -2,6 +2,7 @@ import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks'
 import type { Router } from './router.js'
 import type { JsonResponse } from './response.js'
 import { jsonResponse } from './response.js'
+import { beginRequestSample, endRequestSample, noteSynchronousDispatch } from './event-loop-request-samples.js'
 
 export type HttpServerOptions = {
   router: Router
@@ -66,7 +67,15 @@ export async function dispatchRequest(
   }
   if (loopDelay === undefined) eventLoopDelaySummary()
   const startedAt = performance.now()
-  const response = toResponse(await match.handler(request, { params: match.params }))
+  const sample = beginRequestSample(request.method, match.pattern, startedAt)
+  let response: Response
+  try {
+    const pending = match.handler(request, { params: match.params })
+    noteSynchronousDispatch(sample, performance.now())
+    response = toResponse(await pending)
+  } finally {
+    endRequestSample(sample)
+  }
   const elapsedMs = performance.now() - startedAt
   if (elapsedMs >= SLOW_REQUEST_LOG_MS && !isStreamingResponse(response)) {
     // Route-level signal for event-loop stalls (#621 family): names the

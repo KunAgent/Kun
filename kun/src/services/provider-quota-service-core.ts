@@ -58,6 +58,7 @@ export type ProviderQuotaProbeKind =
   | 'siliconflow-global'
   | 'stepfun-cn'
   | 'stepfun-global'
+  | 'stepthesis'
   | 'aihubmix'
   | 'new-api'
   | 'custom-balance'
@@ -66,7 +67,7 @@ export type ProviderQuotaProbeKind =
 export type ProviderQuotaProbe = {
   kind: ProviderQuotaProbeKind
   source: string
-  dashboardUrl: string
+  dashboardUrl?: string
 }
 
 export type ProviderQuotaSourceSnapshot = {
@@ -295,6 +296,11 @@ export function classifyProviderQuotaProbe(
   if (provider.kind === 'antigravity-cli') return null
   const stableId = provider.presetId || provider.id
   const hostname = exactHostname(provider.baseUrl)
+  if (stableId === 'stepthesis') {
+    return provider.kind === 'http' && provider.baseUrl?.replace(/\/$/, '') === 'https://co.air-outer.com/v1'
+      ? { kind: 'stepthesis', source: 'StepThesis usage API' }
+      : null
+  }
   if (stableId === 'claude-subscription' && provider.kind === 'agent-sdk') {
     return {
       kind: 'claude-subscription',

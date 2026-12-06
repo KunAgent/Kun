@@ -92,25 +92,23 @@ export async function startServiceManager(input: {
   const flushState = async () => {
     await stateQueue.flush()
   }
-  // Lease renewals (runtime heartbeat, thread lease, resource lease/commit)
-  // only extend a deadline inside its safe TTL window. They must not queue
-  // behind every full snapshot write, or a slow disk can starve renewal until
-  // the lease expires. The mutation is still durably persisted by the latest
-  // snapshot write; only the *response* stops waiting for it within the safe
-  // window.
+  // A renewal only extends an existing, validated fence. During a recoverable
+  // outage the sole Manager retains ownership, refuses new grants and keeps
+  // the latest deadlines queued. Never apply this exception to acquisition.
   const flushStateForRenewal = async (ttlMs: number) => {
+    if (stateQueue.recovering) return
     const safeWindow = Math.max(0, ttlMs - MANAGER_STATE_DEFERRED_FLUSH_SAFE_MS)
-    if (Date.now() - stateQueue.lastDurableFlushAt >= safeWindow) {
-      await flushState()
-      return
+    try {
+      if (Date.now() - stateQueue.lastDurableFlushAt >= safeWindow) {
+        await flushState()
+      } else {
+        await Promise.race([flushState(), new Promise<void>((resolve) => {
+          setTimeout(resolve, 25).unref?.()
+        })])
+      }
+    } catch (error) {
+      if (!stateQueue.recovering) throw error
     }
-    // Wait only for already-completed durability; an in-flight snapshot write
-    // must not block the renewal response inside the safe window. Durability
-    // is reported solely by the queue (durable revision / timestamp) once the
-    // write actually completes; the timeout path records nothing.
-    await Promise.race([stateQueue.flush(), new Promise<void>((resolve) => {
-      setTimeout(resolve, 25).unref?.()
-    })])
   }
   const statePersistence = () => {
     const stats = stateQueue.stats()
@@ -121,6 +119,7 @@ export async function startServiceManager(input: {
     sharedData = input.sharedData ?? await ManagerSharedDataStore.create(input.dataDir)
   } catch (error) {
     state.onMutation(undefined)
+    await stateQueue.close().catch(() => undefined)
     await dataDirLease.release().catch(() => undefined)
     throw error
   }
@@ -136,7 +135,7 @@ export async function startServiceManager(input: {
       })
     } catch (error) {
       state.onMutation(undefined)
-      await stateQueue.flush().catch(() => undefined)
+      await stateQueue.close().catch(() => undefined)
       await sharedData.close().catch(() => undefined)
       await dataDirLease.release().catch(() => undefined)
       throw error
@@ -154,8 +153,10 @@ export async function startServiceManager(input: {
     })
     reconciliationTimer = setInterval(() => {
       if (reconciliationInFlight) return
+      // Continue sampling the clock and expiring genuinely lost owners. Skipping
+      // the clock sample would mistake a storage outage for host sleep.
       const expired = state.expireStale()
-      if (expired.length === 0) return
+      if (expired.length === 0 || stateQueue.recovering) return
       reconciliationInFlight = true
       reconciliationWork = (async () => {
         await flushState()
@@ -216,7 +217,7 @@ export async function startServiceManager(input: {
   } catch (error) {
     if (reconciliationTimer) clearInterval(reconciliationTimer)
     await server?.close().catch(() => undefined)
-    await stateQueue.flush().catch(() => undefined)
+    await stateQueue.close().catch(() => undefined)
     state.onMutation(undefined)
     await sharedData.close().catch(() => undefined)
     await dataDirLease.release().catch(() => undefined)
@@ -243,10 +244,9 @@ export async function startServiceManager(input: {
         }
       }
       await settle(() => reconciliationWork)
-      state.onMutation(undefined)
       await settle(() => server.close())
-      await settle(() => stateQueue.flush())
       state.onMutation(undefined)
+      await settle(() => stateQueue.close())
       await settle(() => sharedData.close())
       await settle(() => removeManagerDiscovery(input.controlDir, input.instanceId, discovery))
       await settle(() => dataDirLease.release())

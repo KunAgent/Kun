@@ -313,6 +313,10 @@ export class ServiceManagerState {
     return this.slots.get(flavor)?.registration ?? null
   }
 
+  get activeThreadLeases(): number {
+    return this.leases.size
+  }
+
   snapshot(): Array<RuntimeSlot> {
     return [...this.slots.values()].map((slot) => ({
       registration: { ...slot.registration },

@@ -14,7 +14,7 @@ import {
   type SubscriptionQuotaRuntime
 } from './provider-subscription-quota.js'
 import { customBalanceUrl, MAX_RESPONSE_BYTES, type ProbeContext, type ProviderQuotaProbeKind, ProviderQuotaRequestError, QUOTA_TIMEOUT_MS } from './provider-quota-service-core.js'
-import { parseAiHubMixBalance, parseCustomBalance, parseNewApiKeyBalance, parseSiliconFlowBalance, parseStepFunBalance } from './provider-quota-balance-parsers.js'
+import { parseAiHubMixBalance, parseCustomBalance, parseNewApiKeyBalance, parseSiliconFlowBalance, parseStepFunBalance, parseStepThesisUsage } from './provider-quota-balance-parsers.js'
 import { parseDeepSeekQuota, parseKimiCodeQuota, parseMiniMaxQuota, parseMoonshotQuota, parseOpenAiQuota, parseOpenRouterQuota, parseZaiQuota } from './provider-quota-service-provider-parsers.js'
 
 export async function runProbe(
@@ -25,6 +25,9 @@ export async function runProbe(
 ): Promise<{ metrics: ProviderQuotaMetric[]; summary?: string; source?: string }> {
   if (isSubscriptionQuotaProbe(kind)) {
     return runSubscriptionQuotaProbe(kind, provider, { fetcher: context.fetcher, proxyUrl: context.proxyUrl }, subscriptionRuntime)
+  }
+  if (kind === 'stepthesis') {
+    return parseStepThesisUsage(await requestJson('https://co.air-outer.com/desk/v2/open/cost', context))
   }
   if (kind === 'deepseek') {
     return { metrics: parseDeepSeekQuota(await requestJson(

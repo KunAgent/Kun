@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "id": "stepthesis",
+  "name": "StepFun StepThesis（阶跃科研助力计划）",
+  "category": "subscription",
+  "kind": "http",
+  "authFlow": "api-key",
+  "authType": "subscription",
+  "baseUrl": "https://co.air-outer.com/v1",
+  "endpointFormat": "chat_completions",
+  "noList": true,
+  "models": ["step-5"],
+  "docsUrl": "",
+  "credentialUrl": ""
+}

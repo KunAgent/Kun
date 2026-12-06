@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { AppSessionOwner } from '../contracts/app-session-owner.js'
+import { addIdleStopRoute } from './service-manager-idle-stop.js'
 import { addIdleManagerRetirementRoute } from './service-manager-router-retirement.js'
 import {
   RuntimeFlavorSchema
@@ -46,7 +47,7 @@ import {
   ThreadLeaseBusyError,
   ThreadStoreOperationSchema
 } from './service-manager-state.js'
-import { ManagerDataRequestEnvelopeSchema } from './shared-data-store-contracts.js'
+import { ManagerDataRequestEnvelopeSchema, managerHistoryReads } from './shared-data-store-contracts.js'
 import { ManagerMutationReplayCache } from './manager-mutation-replay.js'
 import { guardManagerDataTurnFence } from './service-manager-router-turn-fencing.js'
 import {
@@ -99,7 +100,8 @@ export function buildServiceManagerRouter(input: {
   /**
    * Renewal-only durability: responds as soon as the in-memory mutation is
    * queued, within the safe TTL window; falls back to a full flush once the
-   * deferred window is exhausted so a persisted copy never lags the lease TTL.
+   * deferred window is exhausted. Recoverable outages allow only existing
+   * owners to renew in memory while new grants are suspended.
    */
   flushStateForRenewal?: (ttlMs: number) => Promise<void>
   statePersistence?: () => {
@@ -109,6 +111,10 @@ export function buildServiceManagerRouter(input: {
   }
 }): Router {
   const router = new Router()
+  const renewalBlocked = () => {
+    const persistence = input.statePersistence?.()
+    return persistence?.degraded && !persistence.stats?.recovering
+  }
   const mutationReplay = new ManagerMutationReplayCache(input.instanceId)
   const followUpWrites = new ManagerFollowUpWriteArbitration()
   if (input.sharedData) addManagerRoomRoutes(router, {
@@ -151,7 +157,11 @@ export function buildServiceManagerRouter(input: {
       capabilities,
       persistence: {
         state: persistence?.degraded ? 'degraded' : 'healthy',
-        durableLag: persistence?.durableLag ?? 0
+        durableLag: persistence?.durableLag ?? 0,
+        ...(persistence?.stats?.errorCode ? {
+          errorCode: persistence.stats.errorCode,
+          recovering: persistence.stats.recovering
+        } : {})
       }
     })
   })
@@ -167,6 +177,7 @@ export function buildServiceManagerRouter(input: {
       ...(input.appOwner ? { appOwner: input.appOwner } : {}),
       capabilities,
       slots: input.state.snapshot(),
+      activeThreadLeases: input.state.activeThreadLeases,
       ...(persistence?.stats ? { statePersistence: persistence.stats } : {})
     })
   }))
@@ -176,6 +187,7 @@ export function buildServiceManagerRouter(input: {
     return jsonResponse({ registration: input.state.registration(flavor.data) })
   }))
   addHostPowerRoute(router, input)
+  const idleStopReserved = addIdleStopRoute(router, input)
   router.add('GET', '/v1/leases/threads/:threadId', (request, context) => authorized(
     request,
     input.managerToken,
@@ -188,12 +200,16 @@ export function buildServiceManagerRouter(input: {
       if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
       const body = await readJsonBody(request)
       if (!body.ok) return body.response
+      if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
       const parsed = z.object({
         turnId: z.string().min(1).max(256),
         ownerFlavor: RuntimeFlavorSchema,
         ownerInstanceId: z.string().min(1).max(256)
       }).strict().safeParse(body.value)
       if (!parsed.success) return validation('invalid thread lease request', parsed.error.issues)
+      if (idleStopReserved(parsed.data.ownerInstanceId)) {
+        return jsonResponse({ code: 'runtime_stopping', message: 'Runtime is stopping while idle' }, 409)
+      }
       try {
         const lease = input.state.acquireLease({
           threadId: context.params.threadId,
@@ -221,7 +237,7 @@ export function buildServiceManagerRouter(input: {
     request,
     input.managerToken,
     async () => {
-      if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
+      if (renewalBlocked()) return managerPersistenceDegradedResponse()
       const body = await readJsonBody(request)
       if (!body.ok) return body.response
       const parsed = leaseOwnerBody(body.value)
@@ -257,6 +273,7 @@ export function buildServiceManagerRouter(input: {
       if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
       const body = await readJsonBody(request)
       if (!body.ok) return body.response
+      if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
       const parsed = z.object({
         ownerFlavor: RuntimeFlavorSchema,
         ownerInstanceId: z.string().min(1).max(256)
@@ -274,7 +291,7 @@ export function buildServiceManagerRouter(input: {
     request,
     input.managerToken,
     async () => {
-      if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
+      if (renewalBlocked()) return managerPersistenceDegradedResponse()
       const body = await readJsonBody(request)
       if (!body.ok) return body.response
       const parsed = resourceFenceBody(context.params.resource, body.value)
@@ -306,6 +323,7 @@ export function buildServiceManagerRouter(input: {
       if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
       const body = await readJsonBody(request)
       if (!body.ok) return body.response
+      if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
       const parsed = resourceFenceBody(context.params.resource, body.value)
       if (!parsed.success) return validation('invalid resource commit reservation', parsed.error.issues)
       const lease = input.state.beginResourceCommit(parsed.data, context.params.commitId)
@@ -318,7 +336,7 @@ export function buildServiceManagerRouter(input: {
     request,
     input.managerToken,
     async () => {
-      if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
+      if (renewalBlocked()) return managerPersistenceDegradedResponse()
       const body = await readJsonBody(request)
       if (!body.ok) return body.response
       const parsed = resourceFenceBody(context.params.resource, body.value)
@@ -362,7 +380,7 @@ export function buildServiceManagerRouter(input: {
     request,
     input.managerToken,
     async () => {
-      if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
+      if (renewalBlocked()) return managerPersistenceDegradedResponse()
       const flavor = RuntimeFlavorSchema.safeParse(context.params.flavor)
       if (!flavor.success) return validation('invalid runtime flavor')
       const body = await readJsonBody(request)
@@ -404,6 +422,12 @@ export function buildServiceManagerRouter(input: {
     }
   ))
   addIdleManagerRetirementRoute(router, input)
+  // Park history writes at admission while storage recovers. Fence validation
+  // still runs on every request, including retries against the same generation.
+  const historyRejection = (store: 'thread' | 'session', operation: string) =>
+    !managerHistoryReads[store].includes(operation) && input.statePersistence?.().stats?.recovering
+      ? managerPersistenceDegradedResponse()
+      : undefined
   if (input.sharedData) router.add('POST', '/v1/data/thread/:operation', (request, context) => authorizedAsync(
     request,
     input.managerToken,
@@ -430,7 +454,7 @@ export function buildServiceManagerRouter(input: {
             const result = await withThreadDeletionGuard(deleteGuard, () => withThreadAdmissionWriteGuard(guard, () =>
               input.sharedData!.executeThread(operation.data, envelope.value, assertCurrent)))
             return jsonResponse({ result })
-          })
+          }, historyRejection('thread', operation.data))
       } catch (error) {
         if (error instanceof z.ZodError) return validation('invalid thread-store request', error.issues)
         if (error instanceof ResourceFenceStaleError) return resourceFenceStale()
@@ -466,7 +490,7 @@ export function buildServiceManagerRouter(input: {
             const result = await input.sharedData!.executeSession(
               operation.data as ManagerSessionStoreOperation, envelope.value, assertCurrent)
             return jsonResponse({ result })
-          })
+          }, historyRejection('session', operation.data))
       } catch (error) {
         if (error instanceof z.ZodError) return validation('invalid session-store request', error.issues)
         if (error instanceof StaleTurnFenceError) {

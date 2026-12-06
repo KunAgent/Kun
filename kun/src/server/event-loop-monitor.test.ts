@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { dispatchRequest } from './http-server.js'
+import { Router } from './router.js'
+import {
+  beginRequestSample, endRequestSample, noteSynchronousDispatch, requestStallSummary
+} from './event-loop-request-samples.js'
 import {
   resolveEventLoopHardStallThresholdMs,
   resolveEventLoopStallThresholdMs,
@@ -96,7 +101,7 @@ describe('startEventLoopMonitor', () => {
     handle.stop()
   })
 
-  it('classifies a short stall as cpu and omits empty context', () => {
+  it('reports measured CPU and loop time without guessing why the timer was late', () => {
     vi.useFakeTimers()
     let clock = 0
     const logs: string[] = []
@@ -111,10 +116,52 @@ describe('startEventLoopMonitor', () => {
     clock = 7_000
     vi.advanceTimersByTime(1_000)
     expect(logs).toHaveLength(1)
-    expect(logs[0]).toContain('stall=cpu')
-    expect(logs[0]).not.toContain('stall=hard')
-    expect(logs[0]).not.toContain('; ')
+    expect(logs[0]).toContain('stall=delay')
+    expect(logs[0]).toContain('window=7000ms')
+    expect(logs[0]).toMatch(/(thread|process) CPU=\d+ms/)
+    expect(logs[0]).toMatch(/loop active=\d+ms/)
+    expect(logs[0]).toMatch(/rss=\d+MiB/)
 
+    handle.stop()
+  })
+
+  it('reports a pending route template without credentials, query or path values and drops failed requests', async () => {
+    const router = new Router()
+    let fail!: (error: Error) => void
+    router.add('GET', '/threads/:id/*tail', () => new Promise<Response>((_, reject) => { fail = reject }))
+    const pending = dispatchRequest(router, new Request('http://local/threads/private/secret?token=hidden', {
+      headers: { authorization: 'Bearer credential' }
+    }))
+    const summary = requestStallSummary(Infinity).join(' ')
+    fail(new Error('fixture'))
+    await expect(pending).rejects.toThrow('fixture')
+    expect(summary).toBe('pending routes GET /threads/:id/*tail')
+    expect(requestStallSummary(Infinity)).toEqual([])
+  })
+
+  it('bounds pending routes and attributes only recent synchronous work', () => {
+    const samples = Array.from({ length: 100 }, (_, index) => beginRequestSample('POST', `/route${index}`, 0))
+    try {
+      noteSynchronousDispatch(samples[0], 1_100)
+      noteSynchronousDispatch(samples[1], 850)
+      const fields = requestStallSummary(1_000)
+      expect(fields[0]).toBe('sync dispatch POST /route0 1100ms')
+      expect(fields[1].split(', ')).toHaveLength(4)
+      expect(requestStallSummary(1_101)).toHaveLength(1)
+    } finally {
+      samples.forEach(endRequestSample)
+    }
+  })
+
+  it('isolates diagnostic sink failures from the running service', () => {
+    vi.useFakeTimers()
+    let clock = 0
+    const handle = startEventLoopMonitor({
+      now: () => clock,
+      log: () => { throw new Error('log unavailable') }
+    })
+    clock = 8_000
+    expect(() => vi.advanceTimersByTime(1_000)).not.toThrow()
     handle.stop()
   })
 })

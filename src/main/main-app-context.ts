@@ -380,7 +380,6 @@ export const mainState = {
   startupState: desktopStartupState,
   createWindow: (_options: { suppressInitialShow?: boolean } = {}) => undefined as void,
   ensureRuntime: async (settings: AppSettingsV1) => settings,
-  restartRuntime: async (_settings: AppSettingsV1, _options?: { allowUnverified?: boolean }) => undefined as void,
   assertCanonicalRuntimeMigrationReady: () => undefined as void,
   shutdownActiveServiceManagerForUpdate: async () => undefined as void
 }

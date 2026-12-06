@@ -42,3 +42,21 @@ export class ServiceManagerHttpError extends Error {
     this.name = 'ServiceManagerHttpError'
   }
 }
+
+export function managerErrorCode(body: string): string | undefined {
+  try {
+    const parsed = JSON.parse(body) as { code?: unknown }
+    return typeof parsed.code === 'string' && parsed.code ? parsed.code : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function isManagerPersistenceRejection(error: unknown): error is ServiceManagerHttpError {
+  return error instanceof ServiceManagerHttpError &&
+    error.status === 503 && error.code === 'manager_persistence_degraded'
+}
+
+export function isManagerUnavailable(error: unknown): boolean {
+  return error instanceof ServiceManagerTransportError || isManagerPersistenceRejection(error)
+}

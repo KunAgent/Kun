@@ -40,7 +40,8 @@ export function classifyQuotaEntries(entries: readonly ProviderQuotaEntry[]): Qu
       sections.unsupported.push(entry)
     } else if (entry.status !== 'available') {
       sections.problems.push(entry)
-    } else if (entry.metrics.some(isMeterMetric)) {
+    } else if (entry.metrics.some(isMeterMetric) ||
+      (entry.presetId === 'stepthesis' && entry.metrics.length > 0)) {
       sections.allowances.push(entry)
     } else if (entry.metrics.some(isBalanceMetric)) {
       sections.balances.push(entry)

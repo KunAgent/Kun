@@ -21,7 +21,7 @@ const RETRYABLE_RENAME_ERROR_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
 export async function atomicWriteFile(
   path: string,
-  contents: string,
+  contents: string | Buffer,
   options: AtomicWriteFileOptions = {}
 ): Promise<void> {
   options.signal?.throwIfAborted()

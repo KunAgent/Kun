@@ -1,4 +1,4 @@
-import { ServiceManagerTransportError } from '../manager/usage-errors.js'
+import { isManagerUnavailable } from '../manager/usage-errors.js'
 import { redactSecretText } from '../config/secret-redaction.js'
 import type { DelegatedTurnRuntime } from '../runtime/delegated-turn-runtime.js'
 import type { HarnessId } from '../contracts/harness.js'
@@ -72,7 +72,7 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
         await this.opts.turns.finishTurn({
           threadId, turnId, status: 'failed',
           error: redactSecretText(error instanceof Error ? error.message : String(error)),
-          ...(error instanceof ServiceManagerTransportError ? { code: 'service_manager_unavailable' } : {})
+          ...(isManagerUnavailable(error) ? { code: 'service_manager_unavailable' } : {})
         }).catch(() => undefined)
         throw error
       })
@@ -428,7 +428,7 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
         // A slow or restarting local Manager is not a provider failure. Keep
         // the typed code so the renderer explains it as such and the turn stays
         // resumable instead of reporting a model-request timeout.
-        ...(error instanceof ServiceManagerTransportError ? { code: 'service_manager_unavailable' } : {})
+        ...(isManagerUnavailable(error) ? { code: 'service_manager_unavailable' } : {})
       })
       finalStatus = statusFromSettlement(settlement, 'failed')
       finalError = errorFromSettlement(settlement)

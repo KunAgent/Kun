@@ -546,7 +546,9 @@ export async function runStorageRelocationMaintenance(productionSettingsPath: st
         const body = await threads.json() as { threads?: unknown }
         if (!Array.isArray(body.threads)) throw new Error('Runtime thread verification returned invalid data.')
       } catch (error) {
-        if (settings) await kunRuntimeAdapter.stopSharedAndWait(settings).catch(() => undefined)
+        // Roll back the relocation verification child even if the failed
+        // endpoint cannot grant an ordinary idle restart.
+        if (settings) await kunRuntimeAdapter.stopAndWait().catch(() => undefined)
         if (manager) await shutdownServiceManagerAndWait(manager).catch(() => undefined)
         throw error
       }

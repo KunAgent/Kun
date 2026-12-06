@@ -72,7 +72,13 @@ export class FileSessionItemIndex {
     const generation = this.views.currentGeneration(input.sourcePath)
     const before = await stat(input.sourcePath).catch(() => null)
     const offset = before?.size ?? 0
-    await appendFile(input.sourcePath, `${input.record}\n`, { encoding: 'utf8', mode: 0o600 })
+    try {
+      await appendFile(input.sourcePath, `${input.record}\n`, { encoding: 'utf8', mode: 0o600 })
+    } catch (error) {
+      this.verifiedItemTails.delete(input.threadId)
+      this.views.clearSource(input.sourcePath)
+      throw error
+    }
     try {
       const state = await readIndexState(input.statePath)
       const canExtend = offset === 0

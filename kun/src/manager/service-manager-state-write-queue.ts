@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { writePersistedManagerState } from './service-manager-state-persistence.js'
 import type { ServiceManagerStateSnapshot } from './service-manager-state-snapshot.js'
 
@@ -9,9 +10,9 @@ export type ManagerStateWriter = (
 export type ManagerStateWriteQueueOptions = {
   /** Durable writer. Defaults to the real `writePersistedManagerState`. */
   writer?: ManagerStateWriter
-  /** Retry budget for a recoverable write failure. Defaults to 3 attempts. */
+  /** Foreground retry budget. Transient filesystem errors continue in the background. */
   retry?: { attempts: number; baseDelayMs: number }
-  /** Invoked exactly once when retries are exhausted (permanent failure). */
+  /** Invoked once if the failure requires controlled shutdown. */
   onPermanentFailure?: (error: unknown) => void
 }
 
@@ -30,6 +31,9 @@ export type ManagerStateWriteQueueStats = {
   lastDurableFlushAt: number
   /** True while a write failure is being retried or has become permanent. */
   degraded: boolean
+  errorCode?: string
+  recovering?: boolean
+  consecutiveFailures?: number
 }
 
 /** A snapshot, or a provider the drain calls once just before writing. */
@@ -39,41 +43,43 @@ export type ManagerStateSnapshotSource =
 
 type PendingSnapshot = { snapshot: ManagerStateSnapshotSource; seq: number }
 
-function delay(ms: number): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms)
-    timer.unref?.()
-  })
+// Only retry recognised storage failures indefinitely. Invariant/schema errors
+// still use the bounded failure path. Never expose a path or raw exception on /health.
+const retryable = new Set([
+  'ENOSPC', 'EDQUOT', 'EBUSY', 'EAGAIN', 'EINTR', 'EMFILE', 'ENFILE', 'EIO',
+  'EROFS', 'ETIMEDOUT', 'EPERM', 'EACCES'
+])
+
+function notePersistence(message: string): void {
+  // A broken log sink can share the failing volume. It must never change
+  // the outcome of a durable write or strand a flush waiter.
+  try { console.warn('[kun-manager]', message) } catch { /* best effort */ }
+}
+
+function storageCode(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return typeof code === 'string' && /^E[A-Z0-9_]{1,31}$/.test(code) ? code : 'UNKNOWN'
 }
 
 /**
- * Serialized durable-write queue for the Manager state file.
- *
- * A single drain worker consumes the latest pending snapshot. `enqueue()` only
- * overwrites that snapshot and starts the worker when it is not running, so a
- * burst of mutations collapses into at most two writes (the one already in
- * flight plus one trailing write). A provider is resolved by the drain right
- * before its write, so a burst also builds at most two snapshots. `flush()`
- * waits until the snapshot enqueued at call time has been durably persisted.
- *
- * A failed write marks the queue `degraded` and retries a bounded number of
- * times. If retries are exhausted the queue enters a permanent failure state:
- * `enqueue()` becomes a no-op, `flush()` rethrows, and `onPermanentFailure` is
- * called exactly once so the caller can trigger a controlled shutdown.
+ * Serialize writes and coalesce mutations into one trailing snapshot. During
+ * storage failure only the latest snapshot is retained. Foreground durability
+ * barriers fail after the short retry budget, while the sole writer keeps
+ * probing storage. No revision is acknowledged as durable until written.
  */
 export class ManagerStateWriteQueue {
   private readonly writer: ManagerStateWriter
   private readonly retryAttempts: number
   private readonly retryBaseDelayMs: number
   private readonly onPermanentFailure: ((error: unknown) => void) | undefined
-
+  private readonly closing = new AbortController()
   private pending: PendingSnapshot | undefined
   private lastEnqueuedSeq = 0
   private lastDurableSeq = 0
   private durableFlushAt = Date.now()
   private durableWrites = 0
   private lastWriteMs = 0
-  private degradedFlag = false
+  private failures = 0
   private failure: unknown
   private permanentFailure: unknown
   private workerRunning = false
@@ -90,23 +96,24 @@ export class ManagerStateWriteQueue {
   }
 
   enqueue(snapshot: ManagerStateSnapshotSource): void {
-    if (this.permanentFailure !== undefined) return
-    this.lastEnqueuedSeq += 1
-    this.pending = { snapshot, seq: this.lastEnqueuedSeq }
-    if (!this.workerRunning) {
-      this.workerRunning = true
-      void this.drain().finally(() => {
-        this.workerRunning = false
-        this.wakeWaiters()
-      })
-    }
+    if (this.closing.signal.aborted || this.permanentFailure !== undefined) return
+    this.pending = { snapshot, seq: ++this.lastEnqueuedSeq }
+    if (!this.workerRunning) void this.drain()
   }
 
   async flush(): Promise<void> {
-    if (this.permanentFailure !== undefined) throw this.permanentFailure
     const target = this.lastEnqueuedSeq
-    await this.waitUntilDurable(target)
-    if (this.permanentFailure !== undefined) throw this.permanentFailure
+    while (this.lastDurableSeq < target) {
+      if (this.permanentFailure !== undefined) throw this.permanentFailure
+      if (this.failures >= this.retryAttempts && !this.closing.signal.aborted) throw this.failure
+      await new Promise<void>((resolve) => { this.waiters.push(resolve) })
+    }
+  }
+
+  /** Stop backoff, attempt the final snapshot, and join the writer before releasing ownership. */
+  async close(): Promise<void> {
+    this.closing.abort()
+    await this.flush()
   }
 
   get failed(): unknown {
@@ -114,7 +121,11 @@ export class ManagerStateWriteQueue {
   }
 
   get degraded(): boolean {
-    return this.degradedFlag
+    return this.failures > 0
+  }
+
+  get recovering(): boolean {
+    return this.degraded && this.permanentFailure === undefined && retryable.has(storageCode(this.failure))
   }
 
   get lastDurableFlushAt(): number {
@@ -129,16 +140,12 @@ export class ManagerStateWriteQueue {
       durableLag: this.lastEnqueuedSeq - this.lastDurableSeq,
       lastWriteMs: this.lastWriteMs,
       lastDurableFlushAt: this.durableFlushAt,
-      degraded: this.degradedFlag
-    }
-  }
-
-  private async waitUntilDurable(target: number): Promise<void> {
-    while (this.lastDurableSeq < target && this.permanentFailure === undefined) {
-      if (!this.workerRunning) return
-      await new Promise<void>((resolve) => {
-        this.waiters.push(resolve)
-      })
+      degraded: this.degraded,
+      ...(this.degraded ? {
+        errorCode: storageCode(this.failure),
+        recovering: this.recovering,
+        consecutiveFailures: this.failures
+      } : {})
     }
   }
 
@@ -149,39 +156,45 @@ export class ManagerStateWriteQueue {
   }
 
   private async drain(): Promise<void> {
-    let attempt = 0
-    while (this.pending !== undefined) {
-      const item = this.pending
-      this.pending = undefined
-      const startedAt = performance.now()
-      try {
-        // Resolved synchronously after taking the item, so the state it reads
-        // is at least as new as `item.seq`.
-        const snapshot = typeof item.snapshot === 'function' ? item.snapshot() : item.snapshot
-        await this.writer(this.path, snapshot)
-        this.lastDurableSeq = item.seq
-        this.durableFlushAt = Date.now()
-        this.lastWriteMs = performance.now() - startedAt
-        this.durableWrites += 1
-        this.degradedFlag = false
-        this.failure = undefined
-        attempt = 0
-        this.wakeWaiters()
-      } catch (error) {
-        this.degradedFlag = true
-        this.failure = error
-        // Restore the failed snapshot only when no newer mutation arrived in
-        // the meantime; the next attempt then persists the latest state.
-        if (this.pending === undefined) this.pending = item
-        attempt += 1
-        if (attempt >= this.retryAttempts) {
-          this.permanentFailure = error
-          this.onPermanentFailure?.(error)
+    this.workerRunning = true
+    try {
+      while (this.pending) {
+        const item = this.pending
+        this.pending = undefined
+        const startedAt = performance.now()
+        try {
+          const snapshot = typeof item.snapshot === 'function' ? item.snapshot() : item.snapshot
+          await this.writer(this.path, snapshot)
+          this.lastDurableSeq = item.seq
+          this.durableFlushAt = Date.now()
+          this.lastWriteMs = performance.now() - startedAt
+          this.durableWrites += 1
+          const recovered = this.failures > 0
+          this.failures = 0
+          this.failure = undefined
           this.wakeWaiters()
-          return
+          if (recovered) notePersistence('state persistence recovered')
+        } catch (error) {
+          this.failure = error ?? new Error('Manager snapshot write failed')
+          this.pending ??= item
+          this.failures += 1
+          if (this.failures === 1) {
+            notePersistence('state persistence degraded (' + storageCode(this.failure) + ')')
+          }
+          const exhausted = this.failures >= this.retryAttempts
+          if (this.closing.signal.aborted || (exhausted && !this.recovering)) {
+            this.permanentFailure = this.failure
+            if (!this.closing.signal.aborted) this.onPermanentFailure?.(this.failure)
+            return
+          }
+          if (exhausted) this.wakeWaiters()
+          const delay = Math.min(5_000, Math.max(1, this.retryBaseDelayMs) * 2 ** Math.min(this.failures - 1, 13))
+          await sleep(delay, undefined, { signal: this.closing.signal, ref: false }).catch(() => undefined)
         }
-        await delay(this.retryBaseDelayMs * attempt)
       }
+    } finally {
+      this.workerRunning = false
+      this.wakeWaiters()
     }
   }
 }

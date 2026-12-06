@@ -8,8 +8,6 @@ import { useChatStore } from '../../store/chat-store'
 import { useHarnessStore } from '../../store/harness-store'
 import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'
 import { harnessAccountSettingsAction } from '../../lib/harness-account-settings'
-import { harnessProfileReady } from '@shared/harness-enablement'
-import type { ModelEngineAccount } from './composer-model-engines'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { ComposerInlineError } from './ComposerInlineError'
 import { ComposerPromptEnhanceButton, ComposerPromptEnhanceStatus } from './ComposerPromptEnhance'
@@ -104,15 +102,10 @@ export function FloatingComposerSurfaceView({
     else if (harnessId === 'kun' && !composerHarnessId) useChatStore.getState().setComposerHarness('kun', '')
     if (surface !== 'write' && (harnessId !== adeComposer.harnessId || surface !== taskSurface)) onTaskSurfaceChange?.(surface)
   }
-  const applyEngineModel = (harnessId: string, model: string, account?: ModelEngineAccount): void => {
-    const state = useChatStore.getState()
-    // The switch is refused for an Agent that cannot host the scope; only pin the model once it took effect.
-    if (state.composerHarnessId !== harnessId) return
-    const credentialMode = account?.credentialMode ?? 'native-login'
-    const row = useHarnessStore.getState().rows.find((entry) => entry.definition.id === harnessId)
-    if (!row || !harnessProfileReady(row, { harnessId, credentialMode, providerId: account?.providerId })) return
-    if (state.composerCredentialMode !== credentialMode || state.composerGatewayBinding) state.setComposerHarness(harnessId, credentialMode)
-    state.setComposerModel(model, account?.providerId ?? '')
+  const pickAgentModel = (harnessId: string, modelId: string, groupId?: string): boolean => {
+    if (!canChangeModel || !adeComposer?.selectHarnessModel(harnessId, modelId, groupId)) return false
+    if (!agentSwitcher && (harnessId !== adeComposer.harnessId || taskSurface !== 'code')) onTaskSurfaceChange?.('code')
+    return true
   }
   const manageAgent = (harnessId?: string): void => {
     useHarnessStore.setState({ settingsHarnessId: harnessId ?? adeComposer?.harnessId })
@@ -532,12 +525,14 @@ export function FloatingComposerSurfaceView({
                       agentRail={!hideModelPicker && agentSwitcherAvailable && mainAgentControls ? {
                         controls: mainAgentControls,
                         surface: agentSwitcher ? 'write' : taskSurface ?? 'code',
-                        disabled: !canCompose || busy,
-                        applyModel: applyEngineModel
+                        disabled: !canCompose,
+                        kunModelGroups: (rawModelGroups ?? []).filter(isKunModelProviderGroup),
+                        onPickModel: pickAgentModel
                       } : undefined}
-                      renderNotice={agentOnlyGroups.length && adeComposer ? (close: () => void) => (
+                      renderNotice={agentOnlyGroups.length && adeComposer ? (close: () => void, browseAgent?: (harnessId: string) => void) => (
                         <ComposerAgentOnlyProviders groups={agentOnlyGroups} close={close}
-                          onSwitch={(harnessId) => selectAgent(harnessId, agentSwitcher ? 'write' : 'code')} onManage={manageAgent} />
+                          {...(browseAgent ? { browseAgent } : {})}
+                          onSwitch={(harnessId) => { if (canChangeModel) selectAgent(harnessId, agentSwitcher ? 'write' : 'code') }} onManage={manageAgent} />
                       ) : undefined}
                     />
                   )}

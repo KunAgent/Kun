@@ -9,6 +9,7 @@ type Props = {
   /** Provider groups the Kun model list hides because an Agent runs their turns. */
   groups: readonly ModelProviderModelGroup[]
   onSwitch: (harnessId: string) => void
+  browseAgent?: (harnessId: string) => void
   onManage: (harnessId: string) => void
   close: () => void
 }
@@ -18,7 +19,7 @@ type Props = {
  * model list cannot offer them. Name them here with the way to reach them
  * instead of dropping the provider silently.
  */
-export function ComposerAgentOnlyProviders({ groups, onSwitch, onManage, close }: Props): ReactElement | null {
+export function ComposerAgentOnlyProviders({ groups, onSwitch, browseAgent, onManage, close }: Props): ReactElement | null {
   const { t } = useTranslation('common')
   const rows = useHarnessStore((state) => state.rows)
   const entries = groups.flatMap((group) => {
@@ -29,6 +30,7 @@ export function ComposerAgentOnlyProviders({ groups, onSwitch, onManage, close }
   })
   if (entries.length === 0) return null
   const switchTo = (harnessId: string): void => {
+    if (browseAgent) { browseAgent(harnessId); return }
     close()
     onSwitch(harnessId)
   }
@@ -50,7 +52,7 @@ export function ComposerAgentOnlyProviders({ groups, onSwitch, onManage, close }
             <button type="button" data-agent-only-switch={harnessId}
               onClick={() => switchTo(harnessId)}
               className="shrink-0 rounded-md px-2 py-1 font-medium text-accent hover:bg-ds-hover">
-              {t('composerAgentOnlyProviders.switch', { agent })}
+              {t(browseAgent ? 'adeHarnessPicker.browseCatalogs' : 'composerAgentOnlyProviders.switch', { agent })}
             </button>
           ) : (
             <button type="button" data-agent-only-enable={harnessId}
