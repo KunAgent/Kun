@@ -282,6 +282,11 @@ export type WorkspaceFileOpenResult =
 export type WorkspacePreviewLeaseTarget = {
   path: string
   workspaceRoot: string
+  /**
+   * For HTML entries, serves unsanitized markup with an interactive sandbox CSP
+   * allowing inline scripts and classic JS files within the HTML's directory.
+   */
+  allowScripts?: boolean
 }
 
 export type WorkspacePreviewLeaseResult =
@@ -293,6 +298,8 @@ export type WorkspacePreviewLeaseResult =
       size: number
       mtimeMs: number
       expiresAt: string
+      /** True only when the protocol actually granted interactive script execution. */
+      scriptsAllowed?: boolean
     }
   | { ok: false; message: string }
 

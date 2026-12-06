@@ -57,5 +57,6 @@
   "filePreviewLoadAll": "โหลดทั้งหมด",
   "filePreviewLoadMore": "โหลด 16 MB แรก",
   "filePreviewEncodingReadOnly": "แสดงเป็น {{encoding}} ไฟล์ที่ไม่ใช่ UTF-8 เป็นแบบอ่านอย่างเดียว เพื่อไม่ให้การบันทึกเปลี่ยนการเข้ารหัส",
-  "filePreviewEncodingMenu": "การเข้ารหัส {{encoding}}: เปิดใหม่ด้วยการเข้ารหัสอื่น"
+  "filePreviewEncodingMenu": "การเข้ารหัส {{encoding}}: เปิดใหม่ด้วยการเข้ารหัสอื่น",
+  "filePreviewAllowHtmlScripts": "อนุญาตให้รันสคริปต์ในการดูตัวอย่าง HTML"
 }

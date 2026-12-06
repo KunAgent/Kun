@@ -57,5 +57,6 @@
   "filePreviewLoadAll": "すべて読み込む",
   "filePreviewLoadMore": "先頭 16 MB まで読み込む",
   "filePreviewEncodingReadOnly": "{{encoding}} として表示しています。UTF-8 以外のファイルは、保存で文字コードが変わらないよう読み取り専用です。",
-  "filePreviewEncodingMenu": "文字コード {{encoding}}: 別の文字コードで開き直す"
+  "filePreviewEncodingMenu": "文字コード {{encoding}}: 別の文字コードで開き直す",
+  "filePreviewAllowHtmlScripts": "HTML プレビューでスクリプトを実行"
 }

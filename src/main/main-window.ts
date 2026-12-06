@@ -39,6 +39,20 @@ export function trustedWorkbenchRendererUrl(): string {
   return developmentRendererUrl() ?? pathToFileURL(join(__dirname, '../renderer/index.html')).href
 }
 
+const WORKSPACE_PREVIEW_URL_PREFIX = 'kun-workspace-preview:'
+
+function sameDocumentUrl(candidate: string, current: string): boolean {
+  try {
+    const nextUrl = new URL(candidate)
+    const currentUrl = new URL(current)
+    nextUrl.hash = ''
+    currentUrl.hash = ''
+    return nextUrl.href === currentUrl.href
+  } catch {
+    return false
+  }
+}
+
 export function hardenTrustedRendererWindow(window: BrowserWindow, surface: RendererSurface): void {
   const trustedRendererUrl = trustedWorkbenchRendererUrl()
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -49,6 +63,22 @@ export function hardenTrustedRendererWindow(window: BrowserWindow, surface: Rend
   }
   window.webContents.on('will-navigate', preventUntrustedNavigation)
   window.webContents.on('will-redirect', preventUntrustedNavigation)
+  window.webContents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame) {
+      if (!isTrustedRendererSurfaceUrl(event.url, trustedRendererUrl, surface)) {
+        event.preventDefault()
+      }
+      return
+    }
+    // Keep interactive HTML previews pinned to their leased document so inline
+    // scripts cannot navigate the iframe to external sites or sibling pages.
+    const frameUrl = event.frame?.url ?? ''
+    if (frameUrl.startsWith(WORKSPACE_PREVIEW_URL_PREFIX)) {
+      if (!sameDocumentUrl(event.url, frameUrl)) {
+        event.preventDefault()
+      }
+    }
+  })
 }
 
 export function createWindow(options: {

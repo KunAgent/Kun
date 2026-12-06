@@ -113,4 +113,50 @@ describe('auxiliary renderer window hardening', () => {
     electron.webListeners.get('will-redirect')?.({ preventDefault }, 'https://example.com')
     expect(preventDefault).toHaveBeenCalledOnce()
   })
+
+  it('keeps workspace preview subframes pinned to their leased HTML document', () => {
+    electron.BrowserWindow.mockClear()
+    electron.webListeners.clear()
+    createStorageRelocationWindow()
+
+    const onFrameNavigate = electron.webListeners.get('will-frame-navigate')
+    expect(onFrameNavigate).toBeTypeOf('function')
+    const leased = 'kun-workspace-preview://lease/token123/demo/index.html'
+
+    const externalPrevent = vi.fn()
+    onFrameNavigate?.({
+      isMainFrame: false,
+      url: 'https://example.com',
+      frame: { url: leased },
+      preventDefault: externalPrevent
+    })
+    expect(externalPrevent).toHaveBeenCalledOnce()
+
+    const siblingHtmlPrevent = vi.fn()
+    onFrameNavigate?.({
+      isMainFrame: false,
+      url: 'kun-workspace-preview://lease/token123/demo/other.html',
+      frame: { url: leased },
+      preventDefault: siblingHtmlPrevent
+    })
+    expect(siblingHtmlPrevent).toHaveBeenCalledOnce()
+
+    const hashPrevent = vi.fn()
+    onFrameNavigate?.({
+      isMainFrame: false,
+      url: `${leased}#section-2`,
+      frame: { url: leased },
+      preventDefault: hashPrevent
+    })
+    expect(hashPrevent).not.toHaveBeenCalled()
+
+    const initialLoadPrevent = vi.fn()
+    onFrameNavigate?.({
+      isMainFrame: false,
+      url: leased,
+      frame: { url: '' },
+      preventDefault: initialLoadPrevent
+    })
+    expect(initialLoadPrevent).not.toHaveBeenCalled()
+  })
 })

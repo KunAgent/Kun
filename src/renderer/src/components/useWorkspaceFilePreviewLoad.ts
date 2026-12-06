@@ -37,6 +37,8 @@ type LoadParams = {
   maxBytes: number | null
   /** Bumped to read the same file again. */
   reloadNonce: number
+  htmlRendered: boolean
+  htmlScriptsEnabled: boolean
   textDraftsRef: MutableRefObject<Map<string, CachedTextDraft>>
   setSvgRendered: Dispatch<SetStateAction<boolean>>
   setHtmlRendered: Dispatch<SetStateAction<boolean>>
@@ -59,6 +61,8 @@ export function useWorkspaceFilePreviewLoad({
   encoding,
   maxBytes,
   reloadNonce,
+  htmlRendered,
+  htmlScriptsEnabled,
   textDraftsRef,
   setSvgRendered,
   setHtmlRendered,
@@ -174,8 +178,12 @@ export function useWorkspaceFilePreviewLoad({
           workspaceRoot: readTarget.workspaceRoot ?? workspaceRoot
         })
         .then((next) => {
+          if (cancelled) {
+            if (next.ok) void window.kunGui.releaseWorkspacePreviewResource({ leaseId: next.leaseId })
+            return
+          }
           if (next.ok) leaseId = next.leaseId
-          if (!cancelled) setPreviewLease(next)
+          setPreviewLease(next)
         })
         .catch((error) => {
           if (!cancelled) setPreviewLease(failure(error))
@@ -189,31 +197,20 @@ export function useWorkspaceFilePreviewLoad({
       }
     }
 
-    let leaseId = ''
     const textBacked = isWorkspaceTextBackedPreviewKind(previewKind)
     void (async () => {
-      const [next, htmlLease] = await Promise.all([
-        window.kunGui.readWorkspaceFile({
-          ...readTarget,
-          ...(previewKind === 'binary' ? { maxBytes: BINARY_PROBE_BYTES } : {}),
-          ...(textBacked && maxBytes !== null ? { maxBytes } : {}),
-          ...(textBacked && encoding ? { encoding } : {})
-        }),
-        previewKind === 'html'
-          ? window.kunGui.openWorkspacePreviewResource({
-              path: readTarget.path,
-              workspaceRoot: readTarget.workspaceRoot ?? workspaceRoot
-            })
-          : Promise.resolve(null)
-      ])
-      if (htmlLease?.ok) leaseId = htmlLease.leaseId
+      const next = await window.kunGui.readWorkspaceFile({
+        ...readTarget,
+        ...(previewKind === 'binary' ? { maxBytes: BINARY_PROBE_BYTES } : {}),
+        ...(textBacked && maxBytes !== null ? { maxBytes } : {}),
+        ...(textBacked && encoding ? { encoding } : {})
+      })
       if (!cancelled) {
         setResult(next)
         if (next.ok) {
           const cached = textDraftsRef.current.get(activeTargetKey)
           setTextDraft(cached?.content ?? next.content)
         }
-        if (htmlLease) setPreviewLease(htmlLease)
       }
     })()
       .catch((error) => {
@@ -225,7 +222,6 @@ export function useWorkspaceFilePreviewLoad({
 
     return () => {
       cancelled = true
-      if (leaseId) void window.kunGui.releaseWorkspacePreviewResource({ leaseId })
     }
   }, [
     activeTargetKey,
@@ -244,6 +240,40 @@ export function useWorkspaceFilePreviewLoad({
     textDraftsRef,
     workspaceRoot
   ])
+
+  const htmlLeaseVersion = result?.ok && !result.truncated
+    ? `${result.path}:${result.mtimeMs ?? ''}:${result.size}:${reloadNonce}`
+    : ''
+
+  useEffect(() => {
+    if (previewKind !== 'html') return
+    if (!target || !htmlRendered || !htmlLeaseVersion) {
+      setPreviewLease(null)
+      return
+    }
+    let cancelled = false
+    let leaseId = ''
+    setPreviewLease(null)
+    void (async () => {
+      const next = await window.kunGui.openWorkspacePreviewResource({
+        path: target.path,
+        workspaceRoot: target.workspaceRoot ?? workspaceRoot,
+        allowScripts: htmlScriptsEnabled
+      })
+      if (cancelled) {
+        if (next.ok) void window.kunGui.releaseWorkspacePreviewResource({ leaseId: next.leaseId })
+        return
+      }
+      if (next.ok) leaseId = next.leaseId
+      setPreviewLease(next)
+    })().catch((error) => {
+      if (!cancelled) setPreviewLease(failure(error))
+    })
+    return () => {
+      cancelled = true
+      if (leaseId) void window.kunGui.releaseWorkspacePreviewResource({ leaseId })
+    }
+  }, [htmlLeaseVersion, htmlRendered, htmlScriptsEnabled, previewKind, target, workspaceRoot])
 
   return {
     result,

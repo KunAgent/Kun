@@ -57,5 +57,6 @@
   "filePreviewLoadAll": "모두 불러오기",
   "filePreviewLoadMore": "처음 16 MB까지 불러오기",
   "filePreviewEncodingReadOnly": "{{encoding}}(으)로 표시합니다. UTF-8이 아닌 파일은 저장 시 인코딩이 바뀌지 않도록 읽기 전용입니다.",
-  "filePreviewEncodingMenu": "인코딩 {{encoding}}: 다른 인코딩으로 다시 열기"
+  "filePreviewEncodingMenu": "인코딩 {{encoding}}: 다른 인코딩으로 다시 열기",
+  "filePreviewAllowHtmlScripts": "HTML 미리보기에서 스크립트 실행"
 }

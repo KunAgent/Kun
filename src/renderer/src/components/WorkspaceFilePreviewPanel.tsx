@@ -108,6 +108,7 @@ export function WorkspaceFilePreviewPanel({
   const [markdownRendered, setMarkdownRendered] = useState(true)
   const [svgRendered, setSvgRendered] = useState(true)
   const [htmlRendered, setHtmlRendered] = useState(false)
+  const [htmlScriptsEnabled, setHtmlScriptsEnabled] = useState(true)
   const [htmlSyncKey, setHtmlSyncKey] = useState<string>()
   const [tableRendered, setTableRendered] = useState(true)
   const [textDraft, setTextDraft] = useState('')
@@ -157,6 +158,8 @@ export function WorkspaceFilePreviewPanel({
     encoding: activeOptions?.encoding ?? null,
     maxBytes: activeOptions?.maxBytes ?? null,
     reloadNonce: activeOptions?.nonce ?? 0,
+    htmlRendered,
+    htmlScriptsEnabled,
     textDraftsRef,
     setSvgRendered,
     setHtmlRendered,
@@ -439,7 +442,7 @@ export function WorkspaceFilePreviewPanel({
     : isSvgFile
       ? renderedMode(t('filePreviewRendered'), svgRendered, setSvgRendered, textUnavailable || Boolean(result?.ok && result.truncated))
       : isHtmlFile
-        ? renderedMode(t('filePreviewRendered'), htmlRendered, setHtmlRendered, textUnavailable || Boolean(result?.ok && result.truncated) || !previewLease?.ok)
+        ? renderedMode(t('filePreviewRendered'), htmlRendered, setHtmlRendered, textUnavailable || Boolean(result?.ok && result.truncated))
         : tableDelimiter
           ? renderedMode(t('filePreviewTable'), tableRendered, setTableRendered, textUnavailable)
           : null
@@ -455,6 +458,12 @@ export function WorkspaceFilePreviewPanel({
   const syncKey = syncSelection ? JSON.stringify([syncSelection.root, syncSelection.path]) : undefined
   useEffect(() => setHtmlSyncKey(undefined), [syncKey])
   const moreItems: PreviewMenuItem[] = [
+    ...(isHtmlFile ? [{
+      kind: 'check' as const,
+      label: t('filePreviewAllowHtmlScripts', { defaultValue: 'Run scripts in HTML preview' }),
+      checked: htmlScriptsEnabled,
+      onSelect: () => setHtmlScriptsEnabled((value) => !value)
+    }] : []),
     ...(htmlSync && syncKey ? [{ kind: 'item' as const, label: t('htmlSyncTitle'), disabled: textDirty, onSelect: () => setHtmlSyncKey(syncKey) }] : []),
     { kind: 'item', label: t('filePreviewCopyPath'), disabled: !resolvedPath, onSelect: () => copyText(resolvedPath) },
     { kind: 'item', label: t('fileTreeCopyRelativePath'), disabled: !resolvedPath, onSelect: () => copyText(relativeWorkspacePath(resolvedPath, root)) },
@@ -585,6 +594,7 @@ export function WorkspaceFilePreviewPanel({
           loadMoreLabel={loadMoreLabel}
           isHtmlFile={isHtmlFile}
           htmlRendered={htmlRendered}
+          htmlScriptsEnabled={htmlScriptsEnabled}
           isSvgFile={isSvgFile}
           svgRendered={svgRendered}
           svgDataUrl={svgDataUrl}

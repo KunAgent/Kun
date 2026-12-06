@@ -81,6 +81,7 @@ export type WorkspaceFilePreviewBodyProps = {
   loadMoreLabel: string
   isHtmlFile: boolean
   htmlRendered: boolean
+  htmlScriptsEnabled: boolean
   isSvgFile: boolean
   svgRendered: boolean
   svgDataUrl: string
@@ -281,12 +282,29 @@ function TextPreview(props: WorkspaceFilePreviewBodyProps & { result: Extract<Wo
     if (!result.content && !result.truncated) {
       return <WorkspaceFileEmptyState t={t} onEdit={props.editableText ? () => props.setEditingText(true) : undefined} />
     }
-    if (props.isHtmlFile && props.htmlRendered && props.previewLease?.ok && !result.truncated) {
+    if (props.isHtmlFile && props.htmlRendered && !result.truncated) {
+      if (props.previewLease && !props.previewLease.ok) {
+        return (
+          <WorkspaceFileErrorCard
+            t={t}
+            path={result.path}
+            message={props.previewLease.message}
+            onRetry={props.onRetry}
+            onOpenSystem={props.onOpenSystem}
+            onReveal={props.onReveal}
+          />
+        )
+      }
+      if (!props.previewLease?.ok) {
+        return <WorkspaceFilePreviewSkeleton label={t('filePreviewLoading')} />
+      }
+      const allowScripts = Boolean(props.htmlScriptsEnabled && props.previewLease.scriptsAllowed)
       return (
         <iframe
+          key={`${props.previewLease.leaseId}:${allowScripts ? 'scripts' : 'static'}`}
           title={props.currentFileName}
           src={props.previewLease.url}
-          sandbox=""
+          sandbox={allowScripts ? 'allow-scripts' : ''}
           referrerPolicy="no-referrer"
           className="min-h-0 flex-1 border-0 bg-white"
         />

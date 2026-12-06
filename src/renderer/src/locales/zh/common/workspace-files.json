@@ -58,6 +58,7 @@
   "filePreviewLoadMore": "加载前 16 MB",
   "filePreviewEncodingReadOnly": "已按 {{encoding}} 编码显示。非 UTF-8 文件只读，避免保存时改掉编码。",
   "filePreviewEncodingMenu": "编码 {{encoding}}：换一种编码重新打开",
+  "filePreviewAllowHtmlScripts": "允许 HTML 预览运行脚本",
   "htmlSyncTitle": "同步到手机",
   "htmlSyncIntro": "只将这个文件及下方列出的已授权本地资源发送到你选择的手机，不会生成公开链接。",
   "htmlSyncLoading": "正在查看已配对手机和文件资源…",

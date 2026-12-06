@@ -266,7 +266,7 @@
       }
       var url = '/remote/file-preview?workspaceRoot=' + encodeURIComponent(options.workspaceRoot) +
         '&path=' + encodeURIComponent(options.path)
-      return Promise.resolve({ ok: true, leaseId: 'remote', url: url })
+      return Promise.resolve({ ok: true, leaseId: 'remote', url: url, scriptsAllowed: false })
     },
     releaseWorkspacePreviewResource: function () { return Promise.resolve({ ok: true }) },
     readLocalPdfText: invokePayload('file:read-local-pdf-text'),
