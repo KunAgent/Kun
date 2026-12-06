@@ -41,7 +41,8 @@ const manifestSchema = z.discriminatedUnion('transport', [
     registry: z.enum(['npm', 'pypi']),
     packageName: z.string().max(214),
     packageVersion: z.string().max(128),
-    args: z.array(z.string().max(1024).regex(/^[^\x00\r\n]*$/)).max(64),
+    args: z.array(z.string().max(1024).refine((arg) =>
+      !arg.includes('\0') && !/[\r\n]/.test(arg), 'Arguments cannot contain NUL or line breaks')).max(64),
     envNames: z.array(z.string().max(128).regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(64)
   })
 ])

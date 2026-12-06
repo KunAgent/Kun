@@ -95,7 +95,7 @@ export function parseAntigravityCliQuota(payload: unknown): ProviderQuotaMetric[
 
 function quotaLabel(value: unknown): string {
   const label = stringValue(value)
-  return label.length <= 120 && !/[\u0000-\u001f\u007f-\u009f]/u.test(label) ? label : ''
+  return label.length <= 120 && !/\p{Cc}/u.test(label) ? label : ''
 }
 
 function quotaPeriod(value: string): { title: string; windowSeconds?: number } {

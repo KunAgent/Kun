@@ -91,8 +91,8 @@ describe('cloud status and actions', () => {
     expect(kinds(input, { ...all, retry: false })).not.toContain('retry-status')
   })
 
-  it.each(['vip_expired', 'todo_service_not_ready', 'todo_client_not_allowed', 'arbitrary failure text'])
-    ('still lets the signed-in owner pause enabled sync on %s', error => {
+  it.each(['vip_expired', 'todo_service_not_ready', 'todo_client_not_allowed', 'arbitrary failure text'])(
+    'still lets the signed-in owner pause enabled sync on %s', error => {
       const input = { status: enabled, error }
       expect(kinds(input)).toContain('pause')
       expect(kinds(input)).not.toContain('enable')

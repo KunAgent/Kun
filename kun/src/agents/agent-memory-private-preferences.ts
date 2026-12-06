@@ -32,7 +32,7 @@ function isStandingPassage(text: string): boolean {
   const start = STANDING_EN.test(text) ? STANDING_EN : STANDING_ZH.test(text) ? STANDING_ZH : null
   if (!start || text.length > 512 || containsTransientRequest(text) || REFERENCE_OR_META.test(text)) return false
   const payload = text.replace(start, '')
-  return /[\p{L}\p{N}]/u.test(payload) && !/[()（）\[\]{}]|\b(?:today|tomorrow|this|current|now|once|temporar(?:y|ily))\b/iu.test(payload) &&
+  return /[\p{L}\p{N}]/u.test(payload) && !/[()（）[\]{}]|\b(?:today|tomorrow|this|current|now|once|temporar(?:y|ily))\b/iu.test(payload) &&
     !/(?:今天|明天|这周|本周|这份|这篇|暂时)/u.test(payload)
 }
 
