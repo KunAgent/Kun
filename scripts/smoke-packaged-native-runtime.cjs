@@ -17,39 +17,57 @@ function loadPackagedDependency(resources, requireFromPackage, name) {
   return requireFromPackage(name)
 }
 
-async function checkTerminal(spawn) {
-  const command = [
+async function checkTerminal(spawn, { platform = process.platform, timeoutMs = 12_000 } = {}) {
+  const windows = platform === 'win32'
+  // ConPTY needs a console executable. Packaged Kun.exe is a GUI executable
+  // even with ELECTRON_RUN_AS_NODE set; cmd also exits without needing input.
+  const executable = windows
+    ? process.env.ComSpec || join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe')
+    : process.execPath
+  const args = windows ? ['/d', '/q', '/c', 'echo', TERMINAL_OUTPUT] : ['-e', [
     'process.stdin.setRawMode?.(true)',
     'process.stdin.once("data", () => process.exit(0))',
     `process.stdout.write(${JSON.stringify(TERMINAL_OUTPUT)})`
-  ].join('; ')
-  await new Promise((resolve, reject) => {
-    const terminal = spawn(process.execPath, ['-e', command], {
-      cwd: process.cwd(),
-      env: process.env
-    })
-    let output = ''
-    let receivedOutput = false
-    const timeout = setTimeout(() => {
-      reject(new Error('Packaged terminal timed out waiting for the Electron child process'))
-      terminal.kill()
-    }, 12_000)
-    terminal.onData((data) => {
-      output = (output + data).slice(-8192)
-      if (!receivedOutput && output.includes(TERMINAL_OUTPUT)) {
+  ].join('; ')]
+  const terminal = spawn(executable, args, { cwd: process.cwd(), env: process.env, useConpty: true })
+  let timeout, dataListener, exitListener
+  let exited = false
+  try {
+    await new Promise((resolve, reject) => {
+      let output = ''
+      let receivedOutput = false
+      timeout = setTimeout(() => {
+        reject(new Error('Packaged terminal timed out waiting for probe output and exit'))
+      }, timeoutMs)
+      dataListener = terminal.onData((data) => {
+        output = (output + data).slice(-8192)
+        if (receivedOutput || !output.includes(TERMINAL_OUTPUT)) return
         receivedOutput = true
-        terminal.write('\r')
-      }
+        if (!windows) {
+          try { terminal.write('\r') } catch (error) { reject(error) }
+        }
+      })
+      exitListener = terminal.onExit(({ exitCode }) => {
+        exited = true
+        if (exitCode !== 0 || !receivedOutput) {
+          reject(new Error(`Packaged terminal probe failed (exit ${exitCode}): ${output}`))
+          return
+        }
+        resolve()
+      })
     })
-    terminal.onExit(({ exitCode }) => {
-      clearTimeout(timeout)
-      if (exitCode !== 0 || !receivedOutput) {
-        reject(new Error(`Packaged terminal probe failed (exit ${exitCode}): ${output}`))
-        return
+  } catch (error) {
+    if (!exited) {
+      try { terminal.kill() } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'Packaged terminal probe and cleanup failed')
       }
-      resolve()
-    })
-  })
+    }
+    throw error
+  } finally {
+    clearTimeout(timeout)
+    dataListener?.dispose()
+    exitListener?.dispose()
+  }
 }
 
 async function probePackagedNativeRuntime(resources, expectedElectronVersion) {
@@ -82,8 +100,10 @@ function assertPackagedNativeRuntime(executable, resources) {
 if (require.main === module) {
   probePackagedNativeRuntime(process.argv[2], process.argv[3]).then(
     result => process.stdout.write(`${JSON.stringify(result)}\n`),
-    error => { console.error(error); process.exitCode = 1 }
+    // node-pty can leave native handles open if ConPTY never emits its first
+    // data event (it defers kill until then). This probe owns its own process.
+    error => process.stderr.write(`${require('node:util').inspect(error)}\n`, () => process.exit(1))
   )
 }
 
-module.exports = { assertPackagedNativeRuntime }
+module.exports = { assertPackagedNativeRuntime, checkTerminal }
