@@ -13,11 +13,11 @@ import {
 } from '../domain/design-task-profile.js'
 import { legacyThreadCanClaimWrite } from '../domain/thread.js'
 import { resolveThreadLockedTaskSurface } from '../domain/task-surface-lock.js'
+import { TurnConflictError } from './turn-conflict-error.js'
 import {
   DesignProfileLockedError,
-  TaskSurfaceLockedError,
-  TurnConflictError
-} from './turn-service-core.js'
+  TaskSurfaceLockedError
+} from './turn-service-lock-errors.js'
 
 export type DesignTurnAdmission = {
   effectiveSurface?: 'code' | 'write' | 'design'
