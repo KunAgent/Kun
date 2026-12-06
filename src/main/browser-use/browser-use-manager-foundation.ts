@@ -23,6 +23,7 @@ import {
   sanitizeBrowserUseUrl
 } from './network-policy'
 import { resolveBrowserUseUpstreamProxy } from './browser-use-upstream-proxy'
+import { attachBrowserUseView, detachBrowserUseView } from './browser-use-mounted-view'
 import {
   ACTION_DECISION_TIMEOUT_MS, BrowserUseOperationAbortedError, MAX_AUDIT_ENTRIES,
   MOUNT_TIMEOUT_MS, NAVIGATION_TIMEOUT_MS, ORIGIN_DECISION_TIMEOUT_MS,
@@ -32,7 +33,6 @@ import {
   auditDecision,
   axProperties,
   axString,
-  computeEffectiveZoomFactor,
   createBrowserUseView,
   defaultBrowserUseViewState,
   isDisabledTarget,
@@ -104,19 +104,19 @@ export abstract class BrowserUseManagerFoundation {
       if (previous) previous.view.setVisible(false)
       entry.activeTabId = tabId
       const active = entry.tabs.get(tabId)!
-      this.attachView(entry, active)
+      attachBrowserUseView(entry, active)
       this.invalidateDocument(entry, 'tab-switch')
     } else if (operation === 'close') {
       if (!tabId || !entry.tabs.has(tabId)) {
         return resultError('tab_not_found', 'The requested tab does not belong to this session.', entry)
       }
       const tab = entry.tabs.get(tabId)!
-      this.detachView(entry, tab)
+      detachBrowserUseView(entry, tab)
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
       entry.tabs.delete(tabId)
       if (entry.activeTabId === tabId) entry.activeTabId = entry.tabs.keys().next().value
       const active = this.activeTab(entry)
-      if (active) this.attachView(entry, active)
+      if (active) attachBrowserUseView(entry, active)
       this.invalidateDocument(entry, 'tab-close')
     }
     return BrowserUseToolResult.parse({
@@ -455,33 +455,6 @@ export abstract class BrowserUseManagerFoundation {
     })
     this.assertOperationActive(entry, signal)
     return isVisibleMount(entry.mount)
-  }
-
-  protected attachView(entry: BrowserSessionEntry, tab: BrowserTab): void {
-    const mount = entry.mount
-    if (!mount || mount.window.isDestroyed()) return
-    const children = mount.window.contentView.children
-    if (!children.includes(tab.view)) mount.window.contentView.addChildView(tab.view)
-    tab.view.setBounds(mount.bounds)
-    tab.view.setBorderRadius?.(mount.cornerRadius ?? 0)
-    if (mount.fitWidth !== undefined || tab.appliedFitWidth !== undefined) {
-      const nextZoom = computeEffectiveZoomFactor(tab.userZoomPercent ?? 100, mount)
-      const currentZoom = tab.view.webContents.getZoomFactor?.() ?? 1
-      if (Math.abs(currentZoom - nextZoom) > 0.001) {
-        tab.view.webContents.setZoomFactor?.(nextZoom)
-      }
-      tab.appliedFitWidth = mount.fitWidth
-    }
-    tab.view.setVisible(mount.visible && tab.id === entry.activeTabId)
-    tab.view.webContents.setIgnoreMenuShortcuts(entry.controlOwner !== 'manual')
-  }
-
-  protected detachView(entry: BrowserSessionEntry, tab: BrowserTab): void {
-    tab.view.setVisible(false)
-    const window = entry.mount?.window
-    if (window && !window.isDestroyed() && window.contentView.children.includes(tab.view)) {
-      window.contentView.removeChildView(tab.view)
-    }
   }
 
   protected invalidateDocument(entry: BrowserSessionEntry, _reason: string): void {

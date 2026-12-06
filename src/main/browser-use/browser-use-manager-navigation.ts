@@ -18,6 +18,7 @@ import {
   sanitizeBrowserUseUrl
 } from './network-policy'
 import { BrowserUseManagerFoundation } from './browser-use-manager-foundation'
+import { attachBrowserUseView, detachBrowserUseView } from './browser-use-mounted-view'
 import {
   BACKGROUND_VIEW_BOUNDS,
   BrowserUseOperationAbortedError,
@@ -272,18 +273,18 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
       entry.activeTabId = id
       inserted = true
       if (previous) previous.view.setVisible(false)
-      if (entry.mount) this.attachView(entry, tab)
+      if (entry.mount) attachBrowserUseView(entry, tab)
       this.publish(entry)
       return tab
     } catch (error) {
       if (inserted) {
-        this.detachView(entry, tab)
+        detachBrowserUseView(entry, tab)
         entry.tabs.delete(id)
         entry.activeTabId = previousActiveId && entry.tabs.has(previousActiveId)
           ? previousActiveId
           : entry.tabs.keys().next().value
         const restored = this.activeTab(entry)
-        if (restored) this.attachView(entry, restored)
+        if (restored) attachBrowserUseView(entry, restored)
       }
       if (!view.webContents.isDestroyed()) view.webContents.close()
       throw error

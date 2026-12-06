@@ -170,7 +170,6 @@
   "toolPermissionFullAccessDesc": "Runs without Kun approval and can access any local file, execute host commands, and use network-capable tools.",
   "runtimeChecking": "Checking runtime…",
   "runtimeStreamRecovering": "Recovering runtime event stream…",
-  "modelRequestSubmitted": "Request submitted over {{transport}}. Waiting for the model…",
   "toolUploadWaitStatus": "Waiting for model after {{count}} tool result(s)…",
   "modelRequestRetryStatus": "Model request returned HTTP {{status}}; retrying {{attempt}}/{{max}} in about {{seconds}}s…",
   "modelContextOverflowRetryStatus": "Model context limit reached; compacted history and retrying once…",

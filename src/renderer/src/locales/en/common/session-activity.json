@@ -17,6 +17,7 @@
   "workingDive": "Organizing…",
   "workingToolAction": "{{action}}",
   "waitingForModelResponse": "Waiting for model response…",
+  "modelRequestSubmitted": "Request submitted over {{transport}}. Waiting for the model…",
   "scheduleTabTasks": "Scheduled tasks",
   "scheduleTabDaemons": "Session daemons",
   "daemonSubtitle": "Keep monitoring, checking and alerting after you leave the chat.",

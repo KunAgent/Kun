@@ -17,6 +17,7 @@
   "workingDive": "整理中…",
   "workingToolAction": "正在{{action}}",
   "waitingForModelResponse": "正在等待模型回复…",
+  "modelRequestSubmitted": "本轮请求已通过 {{transport}} 提交，等待模型响应…",
   "scheduleTabTasks": "定时任务",
   "scheduleTabDaemons": "会话守护",
   "daemonSubtitle": "在你离开对话后，继续执行巡检、监控和异常提醒。",

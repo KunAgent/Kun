@@ -17,6 +17,7 @@ import {
   type BrowserUseToolResult as BrowserUseResult
 } from '../../../kun/src/contracts/browser-use.js'
 import { BrowserUseManagerInteractions } from './browser-use-manager-interactions'
+import { attachBrowserUseView, detachBrowserUseView } from './browser-use-mounted-view'
 import {
   abortableDelay,
   computeEffectiveZoomFactor,
@@ -277,7 +278,7 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
       }
     }
     const tab = this.activeTab(entry)
-    if (tab) this.attachView(entry, tab)
+    if (tab) attachBrowserUseView(entry, tab)
     if (entry.mount.visible) {
       for (const waiter of entry.mountWaiters) waiter()
       entry.mountWaiters.clear()
@@ -371,7 +372,7 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
     if (entry.proxyStart) await entry.proxyStart.catch(() => undefined)
     for (const tab of entry.tabs.values()) {
-      this.detachView(entry, tab)
+      detachBrowserUseView(entry, tab)
       const targetSession = tab.view.webContents.session
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
       await Promise.allSettled([
