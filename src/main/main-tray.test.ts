@@ -80,7 +80,12 @@ vi.mock('./main-app-context', () => ({
 import { mainState } from './main-app-context'
 import { runtimeShutdown } from './main-lifecycle'
 import { notifyApplicationQuitting } from './app-quit-signal'
-import { handleMainWindowClose, syncTray } from './main-tray'
+import {
+  handleMainWindowClose,
+  hideTrayQuotaPopover,
+  syncTray,
+  TRAY_QUOTA_IDLE_DESTROY_MS
+} from './main-tray'
 import { buildTrayMenuTemplate } from './tray-session-menu'
 import { resolveMainWindowCloseDecision } from './window-close-behavior'
 
@@ -158,5 +163,30 @@ describe('syncTray', () => {
     expect(tray.popUpContextMenu).toHaveBeenCalledWith(menu)
     vi.mocked(buildTrayMenuTemplate).mock.lastCall![0].actions.openDailyNotes()
     expect(mainState.openDailyNotes).toHaveBeenCalledOnce()
+  })
+
+  it('destroys the hidden tray quota window after the idle delay', () => {
+    vi.useFakeTimers()
+    try {
+      const quotaWindow = {
+        isDestroyed: () => false,
+        isVisible: () => false,
+        hide: vi.fn(),
+        destroy: vi.fn(),
+        webContents: { isDevToolsOpened: () => false }
+      }
+      mainState.trayQuotaWindow = quotaWindow as never
+
+      hideTrayQuotaPopover()
+      expect(quotaWindow.hide).toHaveBeenCalledOnce()
+      vi.advanceTimersByTime(TRAY_QUOTA_IDLE_DESTROY_MS - 1)
+      expect(quotaWindow.destroy).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(1)
+      expect(quotaWindow.destroy).toHaveBeenCalledOnce()
+      expect(mainState.trayQuotaWindow).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

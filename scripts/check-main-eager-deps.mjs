@@ -28,6 +28,9 @@ export const MAIN_LAZY_PACKAGES = [
   '@trycua/cua-driver',
   '@modelcontextprotocol/sdk',
   '@google/design.md',
+  '@kun/control-host',
+  'diff',
+  'ws',
   'tar-stream',
   'yauzl',
   'yazl'

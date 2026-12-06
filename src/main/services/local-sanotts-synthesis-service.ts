@@ -16,7 +16,7 @@ import {
 import { resolveSanottsWorkerEntry } from './local-sanotts-worker-lookup'
 import { SanottsWorkerHost } from './local-sanotts-worker-host'
 
-export const LOCAL_SANOTTS_SESSION_IDLE_RELEASE_MS = 5 * 60_000
+export const LOCAL_SANOTTS_SESSION_IDLE_RELEASE_MS = 90_000
 const host = new SanottsWorkerHost(() => new Worker(new URL(resolveSanottsWorkerEntry(import.meta.url))))
 const active = new Map<string, { canceled: boolean }>()
 const capturing = new Set<string>()

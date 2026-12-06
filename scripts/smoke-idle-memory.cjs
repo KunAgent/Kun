@@ -23,7 +23,7 @@
 
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
-const { constants, existsSync } = require('node:fs')
+const { constants, existsSync, readFileSync } = require('node:fs')
 const { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
@@ -41,29 +41,55 @@ const {
 const { findWorkbenchWindow } = require('./smoke-packaged-video-editor-desktop.cjs')
 
 /** External Agent CLIs that readiness probes used to spawn while idle. */
-const AGENT_CLI_PATTERN = /(?:^|\/)(?:claude|codex|agy|devin|opencode|cursor-agent)(?:\s|$)/u
+const AGENT_CLI_PATTERN = /(?:^|[/\\])(?:claude|codex|agy|devin|opencode|cursor-agent)(?:\.exe)?(?:\s|$)/iu
 
-function processTree(rootPid) {
-  const rows = execFileSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,rss=,command='], { encoding: 'utf8' })
+function listOsProcesses() {
+  if (process.platform === 'win32') {
+    const command =
+      'Get-CimInstance Win32_Process | ' +
+      'Select-Object ProcessId,ParentProcessId,WorkingSetSize,PrivatePageCount,CommandLine | ' +
+      'ConvertTo-Json -Compress'
+    const raw = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], {
+      encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true
+    }).trim()
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    const items = Array.isArray(parsed) ? parsed : [parsed]
+    return items.map((item) => ({
+      pid: Number(item.ProcessId),
+      ppid: Number(item.ParentProcessId),
+      rssKb: Math.round(Number(item.WorkingSetSize || 0) / 1024),
+      privateMb: Number.isFinite(Number(item.PrivatePageCount)) ? Number(item.PrivatePageCount) / (1024 * 1024) : undefined,
+      command: String(item.CommandLine || '')
+    }))
+  }
+  const ps = existsSync('/bin/ps') ? '/bin/ps' : 'ps'
+  return execFileSync(ps, ['-axww', '-o', 'pid=,ppid=,rss=,command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
     .split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
       const [pid, ppid, rss, ...command] = line.split(/\s+/u)
       return { pid: Number(pid), ppid: Number(ppid), rssKb: Number(rss), command: command.join(' ') }
     })
+}
+
+function processTree(rootPid) {
+  const rows = listOsProcesses()
   const children = new Map()
   for (const row of rows) children.set(row.ppid, [...(children.get(row.ppid) ?? []), row])
   const tree = []
   const queue = rows.filter((row) => row.pid === rootPid)
   while (queue.length) {
     const row = queue.shift()
-    tree.push({ ...row, kind: processKind(row.command), footprintMb: footprintMb(row.pid) })
+    tree.push({ ...row, kind: processKind(row.command), footprintMb: row.privateMb ?? footprintMb(row.pid) })
     queue.push(...(children.get(row.pid) ?? []))
   }
   return tree
 }
 
 function processKind(command) {
-  if (/^kun(?:-dv)?-service-manager\b/u.test(command)) return 'service-manager'
-  if (/^kun(?:-dv)?-runtime\b/u.test(command)) return 'runtime'
+  if (/^kun(?:-dv)?-service-manager\b/u.test(command) || /[/\\]manager-entry\.js\b/iu.test(command)) return 'service-manager'
+  if (/^kun(?:-dv)?-runtime\b/u.test(command) || /[/\\]serve-(?:entry|main)\.js\b/iu.test(command)) return 'runtime'
+  if (command.includes('--kun-owned-process-guard')) return 'native-process-guard'
+  if (/kun-owned-launcher\.exe\b/iu.test(command)) return 'windows-process-launcher'
   if (command.includes('KUN_PROCESS_STACK_OWNER_PID')) return 'process-guard'
   if (command.includes('claw-schedule-mcp-node-entry')) return 'schedule-mcp'
   if (command.includes('--type=renderer')) return 'renderer'
@@ -73,8 +99,17 @@ function processKind(command) {
   return 'other'
 }
 
-/** macOS phys_footprint (what Activity Monitor reports); RSS elsewhere. */
+/** macOS phys_footprint, Linux PSS (/proc/<pid>/smaps_rollup), Windows PrivatePageCount; RSS fallback. */
 function footprintMb(pid) {
+  if (process.platform === 'linux') {
+    try {
+      const smaps = readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8')
+      const match = /^Pss:\s+(\d+)\s+kB/mu.exec(smaps)
+      return match ? Number(match[1]) / 1024 : undefined
+    } catch {
+      return undefined
+    }
+  }
   if (process.platform !== 'darwin') return undefined
   try {
     const output = execFileSync('/usr/bin/footprint', ['-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
@@ -207,7 +242,11 @@ async function main() {
   const electronPathFile = join(repositoryRoot, 'node_modules', 'electron', 'path.txt')
   assert(appBundle || existsSync(electronPathFile), 'Electron binary is not installed')
   const electronExecutable = appBundle
-    ? join(resolve(appBundle), 'Contents', 'MacOS', 'Kun')
+    ? (process.platform === 'darwin'
+        ? join(resolve(appBundle), 'Contents', 'MacOS', 'Kun')
+        : process.platform === 'win32'
+          ? (appBundle.toLowerCase().endsWith('.exe') ? resolve(appBundle) : join(resolve(appBundle), 'Kun.exe'))
+          : (existsSync(resolve(appBundle, 'kun-gui')) ? join(resolve(appBundle), 'kun-gui') : resolve(appBundle)))
     : join(repositoryRoot, 'node_modules', 'electron', 'dist', (await readFile(electronPathFile, 'utf8')).trim())
   assert(existsSync(electronExecutable), `Missing ${electronExecutable}`)
   const temporaryRoot = await realpath(await mkdtemp(join(tmpdir(), 'kun-idle-memory-smoke-')))

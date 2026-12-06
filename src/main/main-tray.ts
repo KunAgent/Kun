@@ -137,6 +137,34 @@ function createTrayMenu(settings: AppSettingsV1, threads: TrayThreadSummary[]): 
 const TRAY_QUOTA_WINDOW_WIDTH = 420
 const TRAY_QUOTA_WINDOW_HEIGHT = 660
 const TRAY_QUOTA_WINDOW_MARGIN = 8
+export const TRAY_QUOTA_IDLE_DESTROY_MS = 25_000
+
+let trayQuotaIdleDestroyTimer: ReturnType<typeof setTimeout> | null = null
+
+function cancelTrayQuotaIdleDestroy(): void {
+  if (!trayQuotaIdleDestroyTimer) return
+  clearTimeout(trayQuotaIdleDestroyTimer)
+  trayQuotaIdleDestroyTimer = null
+}
+
+function scheduleTrayQuotaIdleDestroy(window: BrowserWindow): void {
+  cancelTrayQuotaIdleDestroy()
+  trayQuotaIdleDestroyTimer = setTimeout(() => {
+    trayQuotaIdleDestroyTimer = null
+    if (mainState.trayQuotaWindow !== window || window.isDestroyed()) return
+    if (window.isVisible() || window.webContents.isDevToolsOpened()) return
+    // On Windows/Linux app.on('window-all-closed') quits immediately; never let
+    // idle tray popover reclamation become the sole closing BrowserWindow.
+    const openWindows = typeof BrowserWindow.getAllWindows === 'function'
+      ? BrowserWindow.getAllWindows()
+      : null
+    if (openWindows && openWindows.length > 0 && openWindows.every((candidate) => candidate === window || candidate.isDestroyed())) {
+      return
+    }
+    destroyTrayQuotaPopover()
+  }, TRAY_QUOTA_IDLE_DESTROY_MS)
+  trayQuotaIdleDestroyTimer.unref?.()
+}
 
 function positionTrayQuotaWindow(window: BrowserWindow): void {
   if (!mainState.tray || mainState.tray.isDestroyed() || window.isDestroyed()) return
@@ -202,9 +230,16 @@ async function ensureTrayQuotaWindow(): Promise<BrowserWindow> {
     })
   })
   window.on('blur', () => {
-    if (!window.webContents.isDevToolsOpened()) window.hide()
+    if (!window.webContents.isDevToolsOpened()) {
+      window.hide()
+      scheduleTrayQuotaIdleDestroy(window)
+    }
+  })
+  window.on('show', () => {
+    cancelTrayQuotaIdleDestroy()
   })
   window.on('closed', () => {
+    cancelTrayQuotaIdleDestroy()
     if (mainState.trayQuotaWindow === window) {
       mainState.trayQuotaWindow = null
       mainState.trayQuotaWindowReady = null
@@ -232,10 +267,14 @@ async function ensureTrayQuotaWindow(): Promise<BrowserWindow> {
 
 export function hideTrayQuotaPopover(): void {
   mainState.trayQuotaToggleGeneration += 1
-  if (mainState.trayQuotaWindow && !mainState.trayQuotaWindow.isDestroyed()) mainState.trayQuotaWindow.hide()
+  if (mainState.trayQuotaWindow && !mainState.trayQuotaWindow.isDestroyed()) {
+    mainState.trayQuotaWindow.hide()
+    scheduleTrayQuotaIdleDestroy(mainState.trayQuotaWindow)
+  }
 }
 
 export function destroyTrayQuotaPopover(): void {
+  cancelTrayQuotaIdleDestroy()
   mainState.trayQuotaToggleGeneration += 1
   if (mainState.trayQuotaWindow && !mainState.trayQuotaWindow.isDestroyed()) mainState.trayQuotaWindow.destroy()
   mainState.trayQuotaWindow = null
@@ -254,6 +293,7 @@ async function toggleTrayQuotaPopover(): Promise<void> {
     return
   }
   const generation = ++mainState.trayQuotaToggleGeneration
+  cancelTrayQuotaIdleDestroy()
   const window = await ensureTrayQuotaWindow()
   if (
     generation !== mainState.trayQuotaToggleGeneration ||

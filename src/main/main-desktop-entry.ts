@@ -1,6 +1,3 @@
-import { stopBuiltinDesktopEngines } from './remote-desktop/engine'
-import { stopBuiltinTerminalEngines } from './remote-terminal/engine'
-import { stopBuiltinSimulatorEngines } from './remote-simulator/engine'
 import { app } from 'electron'
 import {
   gotSingleInstanceLock,
@@ -76,9 +73,12 @@ export function startDesktopMainEntry(): void {
     console.info('[kun-gui] application quit: cleanup starting')
     quitBarrierPromise = (async () => {
       try {
-        await stopBuiltinSimulatorEngines().catch(() => console.warn('[kun-gui] simulator cleanup was not confirmed'))
-        await stopBuiltinTerminalEngines().catch(error => console.warn('[kun-gui] terminal cleanup was not confirmed; process guard will retry:', error))
-        await stopBuiltinDesktopEngines().catch(error => console.warn('[kun-gui] desktop cleanup was not confirmed:', error))
+        await import('./remote-simulator/engine').then((m) => m.stopBuiltinSimulatorEngines())
+          .catch(() => console.warn('[kun-gui] simulator cleanup was not confirmed'))
+        await import('./remote-terminal/engine').then((m) => m.stopBuiltinTerminalEngines())
+          .catch(error => console.warn('[kun-gui] terminal cleanup was not confirmed; process guard will retry:', error))
+        await import('./remote-desktop/engine').then((m) => m.stopBuiltinDesktopEngines())
+          .catch(error => console.warn('[kun-gui] desktop cleanup was not confirmed:', error))
         try {
           mainState.protectedCredentialSurface?.dispose()
         } catch (error) {

@@ -38,19 +38,6 @@ import {
   logWarn
 } from './logger'
 import {
-  cleanupUnusedGitCheckpointsIfDue
-} from './services/git-checkpoint-service'
-import { evictForQuota } from './services/git-checkpoint-quota'
-import {
-  stopWeixinBridgeRuntime
-} from './weixin-bridge-runtime'
-import {
-  shutdownLocalWhisperService
-} from './services/local-whisper-service'
-import { shutdownLocalSanottsDownloads } from './services/local-sanotts-download-service'
-import { shutdownDesktopPets } from './pets/pet-service'
-import { shutdownLocalSanottsSynthesis } from './services/local-sanotts-synthesis-service'
-import {
   ManagedRuntimeShutdownCoordinator
 } from './runtime/managed-runtime-shutdown-coordinator'
 import {
@@ -77,7 +64,6 @@ import {
 import {
   stopComputerUseHost
 } from './computer-use/computer-use-host'
-import { shutdownColabHost } from './colab/colab-host'
 import {
   developmentRendererUrl,
   extensionViewSessions,
@@ -126,6 +112,7 @@ export async function runCheckpointCleanup(
       ? expandHomePath(settings.checkpointCleanup.directory.trim())
       : undefined
     const maxPerThread = settings.checkpointCleanup.maxPerThread
+    const { cleanupUnusedGitCheckpointsIfDue } = await import('./services/git-checkpoint-service')
     const cleanup = await cleanupUnusedGitCheckpointsIfDue({
       dataDir,
       intervalDays,
@@ -140,6 +127,7 @@ export async function runCheckpointCleanup(
     // referenced or not — until the store fits maxTotalBytes. This is what
     // finally reclaims stores that grew to tens of GB before the hard caps.
     if (checkpointsRoot) {
+      const { evictForQuota } = await import('./services/git-checkpoint-quota')
       const quotaEviction = await evictForQuota({
         root: checkpointsRoot,
         ...(settings.checkpointCleanup.maxTotalBytes !== undefined
@@ -192,9 +180,9 @@ export const runtimeShutdown = new ManagedRuntimeShutdownCoordinator(async () =>
   })
   let browserUseBinding: ReturnType<typeof beginBrowserUseHostShutdown> | undefined
   await cleanup.group([
-    { name: 'desktop-pets', run: shutdownDesktopPets },
+    { name: 'desktop-pets', run: () => import('./pets/pet-service').then((m) => m.shutdownDesktopPets()) },
     { name: 'browser-admission', run: () => { browserUseBinding = beginBrowserUseHostShutdown() } },
-    { name: 'sanotts-downloads', run: shutdownLocalSanottsDownloads }
+    { name: 'sanotts-downloads', run: () => import('./services/local-sanotts-download-service').then((m) => m.shutdownLocalSanottsDownloads()) }
   ], cleanup.deadline(1_000))
   await cleanup.settle({
     name: 'browser-authority',
@@ -219,11 +207,11 @@ export const runtimeShutdown = new ManagedRuntimeShutdownCoordinator(async () =>
     { name: 'workflow', run: () => workflow?.stop() },
     { name: 'phone', run: () => phone?.stop() },
     { name: 'telegram', run: () => telegram?.stop() },
-    { name: 'weixin', run: stopWeixinBridgeRuntime },
+    { name: 'weixin', run: () => import('./weixin-bridge-runtime').then((m) => m.stopWeixinBridgeRuntime()) },
     { name: 'daemon', run: () => daemon?.stop() },
     { name: 'terminal', run: () => terminalPty?.disposeAllAndWait() },
-    { name: 'whisper', run: shutdownLocalWhisperService },
-    { name: 'sanotts', run: shutdownLocalSanottsSynthesis },
+    { name: 'whisper', run: () => import('./services/local-whisper-service').then((m) => m.shutdownLocalWhisperService()) },
+    { name: 'sanotts', run: () => import('./services/local-sanotts-synthesis-service').then((m) => m.shutdownLocalSanottsSynthesis()) },
     { name: 'browser-startup', run: waitForBrowserUseHostLifecycle },
     { name: 'runtime-operations', run: () => mainState.waitForRuntimeOperationsIdle?.() },
     { name: 'runtime', run: () => kunRuntimeAdapter.stopAndWait({ deadline: cleanup.deadline(20_000) }) }
@@ -243,7 +231,7 @@ export const runtimeShutdown = new ManagedRuntimeShutdownCoordinator(async () =>
   await cleanup.group([
     { name: 'browser', run: stopBrowserUseHost },
     { name: 'computer', run: stopComputerUseHost },
-    { name: 'colab', run: shutdownColabHost }
+    { name: 'colab', run: () => import('./colab/colab-host').then((m) => m.shutdownColabHost()) }
   ], cleanup.deadline(20_000))
   // A live execution process must not lose its data writer or let another
   // application claim that data directory. Keep ownership if containment failed.

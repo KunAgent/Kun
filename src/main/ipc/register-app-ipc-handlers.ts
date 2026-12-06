@@ -9,29 +9,74 @@ import { join } from 'node:path'
 import { registerBuiltinGitHubMcpAuthorizationIpc } from '../github-mcp-authorization-ipc'
 import { ensureBundledSkills } from '../skill-bundled'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
+import { registerLazyIpcGroup } from './lazy-ipc-group'
 import { registerAppContentIpcHandlers } from './register-app-content-ipc-handlers'
-import { registerAppLatexIpcHandlers } from './register-app-latex-ipc-handlers'
 import { registerAppFileIpcHandlers } from './register-app-file-ipc-handlers'
 import { registerAppGitIpcHandlers } from './register-app-git-ipc-handlers'
-import { registerAppGitCommitIpcHandlers } from './register-app-git-commit-ipc-handlers'
-import { registerAppGitTurnUndoIpcHandlers } from './register-app-git-turn-undo-ipc-handlers'
-import { registerAppStorageCleanupIpcHandlers } from './register-app-storage-cleanup-ipc-handlers'
 import { registerAppKunConfigIpcHandlers } from './register-app-kun-config-ipc-handlers'
-import { registerAppMarketIpcHandlers } from './register-app-market-ipc-handlers'
-import { registerAppPaperIpcHandlers } from './register-app-paper-ipc-handlers'
-import { registerAppPaperLibraryIpcHandlers } from './register-app-paper-library-ipc-handlers'
-import { registerAppPaperWorkspaceIpcHandlers } from './register-app-paper-workspace-ipc-handlers'
-import { registerAppPaperEvidenceIpcHandlers } from './register-app-paper-evidence-ipc-handlers'
-import { registerAppPaperReaderIpcHandlers } from './register-app-paper-reader-ipc-handlers'
 import { registerAppRuntimeIpcHandlers } from './register-app-runtime-ipc-handlers'
 import { registerAppSettingsIpcHandlers } from './register-app-settings-ipc-handlers'
-import { registerAppUiPluginIpcHandlers } from './register-app-ui-plugin-ipc-handlers'
 import { registerAppWorkspaceIpcHandlers } from './register-app-workspace-ipc-handlers'
 import { configureRuntimeModelExecutor } from '../services/runtime-model-requests'
 import { registerAgentIntegrationIpcHandlers } from './register-agent-integration-ipc-handlers'
 import { registerKunAccountIpc } from './register-kun-account-ipc'
 import { registerAppSandboxIpcHandlers } from '../app-sandbox/app-sandbox-host'
 import { registerAppColabIpcHandlers } from './register-app-colab-ipc-handlers'
+
+const MARKET_CHANNELS = [
+  'market:list-sources', 'market:get-catalog', 'market:install-skill', 'market:plan-mcp-install'
+] as const
+const UI_PLUGIN_CHANNELS = [
+  'ui-plugin:list', 'ui-plugin:install', 'ui-plugin:remove', 'ui-plugin:load',
+  'ui-plugin:theme:activate', 'ui-plugin:theme:deactivate'
+] as const
+const GIT_COMMIT_CHANNELS = [
+  'git:working-state', 'git:branch-comparison', 'git:file-diff', 'git:stage',
+  'git:unstage', 'git:discard', 'git:commit', 'git:push', 'git:commit-message'
+] as const
+const GIT_TURN_UNDO_CHANNELS = [
+  'git:turn-undo:preflight', 'git:turn-undo:undo', 'git:turn-undo:reapply', 'git:turn-undo:status'
+] as const
+const STORAGE_CLEANUP_CHANNELS = [
+  'storage-cleanup:status', 'storage-cleanup:scan', 'storage-cleanup:enable', 'storage-cleanup:disable',
+  'storage-cleanup:update-config', 'storage-cleanup:preview', 'storage-cleanup:run',
+  'storage-cleanup:clear-caches', 'storage-cleanup:remove-migration-backups',
+  'storage-cleanup:skip-pending', 'storage-cleanup:history', 'storage-cleanup:restore-trash-run',
+  'storage-cleanup:empty-trash', 'storage-cleanup:reveal'
+] as const
+const LATEX_CHANNELS = [
+  'latex:toolchain-status', 'latex:install-tools', 'latex:cancel-tool-install',
+  'latex:choose-tool-directory', 'latex:read-project', 'latex:configure', 'latex:create',
+  'latex:import', 'latex:read-source', 'latex:save', 'latex:detect-tools', 'latex:pick-tools',
+  'latex:build', 'latex:abort-build', 'latex:read-pdf', 'latex:sync', 'latex:propose-fix',
+  'latex:export'
+] as const
+const PAPER_CHANNELS = [
+  'paper:import', 'paper:import-batch', 'paper:read-unit', 'paper:list-units',
+  'paper:fetch-cool-notes', 'paper:preprocess', 'paper:record-interpretation', 'paper:cancel'
+] as const
+const PAPER_LIBRARY_CHANNELS = [
+  'paper-library:list', 'paper-library:detect', 'paper-library:update-meta',
+  'paper-library:create-group', 'paper-library:move-to-group', 'paper-library:trash',
+  'paper-library:download-pdf', 'paper-library:reading-activity',
+  'paper-library:local-state-read', 'paper-library:local-state-write'
+] as const
+const PAPER_WORKSPACE_CHANNELS = ['paper-workspace:ensure'] as const
+const PAPER_READER_CHANNELS = [
+  'paper-reader:marks-read', 'paper-reader:marks-write', 'paper-reader:save-visual-mark',
+  'paper-reader:translate-selection', 'paper-reader:translate-document',
+  'paper-reader:translate-blocks', 'paper-reader:references',
+  'paper-library:export-bibtex', 'paper-library:import-bibtex',
+  'paper-discover:search-title', 'paper-discover:resolve-doi', 'paper-discover:url-meta',
+  'paper-discover:identify-pdf', 'paper-discover:feed', 'paper-discover:arxiv-today',
+  'paper-discover:venue', 'paper-discover:venue-catalog', 'paper-discover:search',
+  'paper-discover:test-source', 'paper-discover:paper-detail'
+] as const
+const PAPER_EVIDENCE_CHANNELS = [
+  'paper-evidence:read', 'paper-evidence:material', 'paper-evidence:source',
+  'paper-evidence:promote', 'paper-evidence:update', 'paper-matrices:read',
+  'paper-matrices:create', 'paper-matrices:update'
+] as const
 
 export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): void {
   const accountAccess = registerKunAccountIpc(options.getMainWindow, (path, method, body) =>
@@ -64,20 +109,97 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   registerAppRuntimeIpcHandlers(options)
   registerAgentIntegrationIpcHandlers(options)
   registerAppWorkspaceIpcHandlers(options)
-  registerAppMarketIpcHandlers({ account: accountAccess })
-  registerAppUiPluginIpcHandlers(options)
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: MARKET_CHANNELS,
+    register: async () => {
+      const { registerAppMarketIpcHandlers } = await import('./register-app-market-ipc-handlers')
+      registerAppMarketIpcHandlers({ account: accountAccess })
+    }
+  })
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: UI_PLUGIN_CHANNELS,
+    register: async () => {
+      const { registerAppUiPluginIpcHandlers } = await import('./register-app-ui-plugin-ipc-handlers')
+      registerAppUiPluginIpcHandlers(options)
+    }
+  })
   registerAppKunConfigIpcHandlers(options)
   registerAppGitIpcHandlers(options)
-  registerAppGitCommitIpcHandlers(options)
-  registerAppGitTurnUndoIpcHandlers(options)
-  registerAppStorageCleanupIpcHandlers(options)
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: GIT_COMMIT_CHANNELS,
+    register: async () => {
+      const { registerAppGitCommitIpcHandlers } = await import('./register-app-git-commit-ipc-handlers')
+      registerAppGitCommitIpcHandlers(options)
+    }
+  })
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: GIT_TURN_UNDO_CHANNELS,
+    register: async () => {
+      const { registerAppGitTurnUndoIpcHandlers } = await import('./register-app-git-turn-undo-ipc-handlers')
+      registerAppGitTurnUndoIpcHandlers(options)
+    }
+  })
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: STORAGE_CLEANUP_CHANNELS,
+    register: async () => {
+      const { registerAppStorageCleanupIpcHandlers } = await import('./register-app-storage-cleanup-ipc-handlers')
+      registerAppStorageCleanupIpcHandlers(options)
+    }
+  })
   registerAppFileIpcHandlers(options)
-  registerAppLatexIpcHandlers(options)
-  registerAppPaperIpcHandlers(options)
-  registerAppPaperLibraryIpcHandlers(options)
-  registerAppPaperWorkspaceIpcHandlers(options)
-  registerAppPaperReaderIpcHandlers(options)
-  registerAppPaperEvidenceIpcHandlers(options)
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: LATEX_CHANNELS,
+    register: async () => {
+      const { registerAppLatexIpcHandlers } = await import('./register-app-latex-ipc-handlers')
+      registerAppLatexIpcHandlers(options)
+    }
+  })
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: PAPER_CHANNELS,
+    register: async () => {
+      const { registerAppPaperIpcHandlers } = await import('./register-app-paper-ipc-handlers')
+      registerAppPaperIpcHandlers(options)
+    }
+  })
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: PAPER_LIBRARY_CHANNELS,
+    register: async () => {
+      const { registerAppPaperLibraryIpcHandlers } = await import('./register-app-paper-library-ipc-handlers')
+      registerAppPaperLibraryIpcHandlers(options)
+    }
+  })
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: PAPER_WORKSPACE_CHANNELS,
+    register: async () => {
+      const { registerAppPaperWorkspaceIpcHandlers } = await import('./register-app-paper-workspace-ipc-handlers')
+      registerAppPaperWorkspaceIpcHandlers(options)
+    }
+  })
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: PAPER_READER_CHANNELS,
+    register: async () => {
+      const { registerAppPaperReaderIpcHandlers } = await import('./register-app-paper-reader-ipc-handlers')
+      registerAppPaperReaderIpcHandlers(options)
+    }
+  })
+  registerLazyIpcGroup({
+    ipcMain,
+    channels: PAPER_EVIDENCE_CHANNELS,
+    register: async () => {
+      const { registerAppPaperEvidenceIpcHandlers } = await import('./register-app-paper-evidence-ipc-handlers')
+      registerAppPaperEvidenceIpcHandlers(options)
+    }
+  })
   registerAppContentIpcHandlers(options)
   registerAppColabIpcHandlers(options)
   registerAppSandboxIpcHandlers({

@@ -1,14 +1,6 @@
 import { startQuotaReminderNotifications } from './quota-reminder-notification'
-import { relaunchApp } from './relaunch-app'
 import { requestRuntimeProviderQuotas } from './runtime-provider-quota'
-import {
-  app,
-  ipcMain,
-  nativeTheme,
-  systemPreferences
-} from 'electron'
-import { createHash } from 'node:crypto'
-import { homedir } from 'node:os'
+import { app, ipcMain, nativeTheme, systemPreferences } from 'electron'
 import { dirname, join } from 'node:path'
 import {
   applySettingsPatchToSnapshot
@@ -34,20 +26,13 @@ import {
   resolveKunMcpJsonPath,
   syncClawScheduleMcpConfig
 } from './claw-schedule-mcp-config'
+import { registerMainLazyDomains } from './ipc/register-main-lazy-domains'
 import { registerAppIpcHandlers } from './ipc/register-app-ipc-handlers'
 import { registerAdeCollaborationSettingsIpc } from './ipc/register-ade-collaboration-settings-ipc'
 import { createAdeCollaborationSettingsService } from './ade-collaboration-settings-service'
 import { registerAdeProjectDefaultsIpc } from './ipc/register-ade-project-defaults-ipc'
 import { createAdeProjectDefaultsService } from './ade-project-defaults-service'
 import { registerDevPreviewCaptureIpc } from './dev-preview-capture'
-import { DataMigrationController } from './data-migration/data-migration-controller'
-import { resolveDataMigrationFeatureEnabled } from './data-migration/feature-policy'
-import {
-  pollFeishuInstall,
-  pollWeixinInstall,
-  startFeishuInstallQrcode,
-  startWeixinInstallQrcode
-} from './claw-platform-install'
 import { registerRuntimeSseIpc } from './runtime-sse-ipc'
 import { registerRemoteAccessIpc } from './remote/remote-ipc-handlers'
 import { RemoteAccessService } from './remote/remote-access-service'
@@ -55,9 +40,6 @@ import { registerTerminalPtyIpc } from './terminal/terminal-pty-ipc'
 import { registerTerminalDockIpc } from './terminal/terminal-dock-ipc'
 import { ensureKunCliLaunch } from './terminal/terminal-agent-cli-env'
 import { resolveKunExecutable } from './resolve-kun-binary'
-import { JsonRemoteSshHostStore } from './remote-ssh/host-store'
-import { RemoteSshKnownHostStore } from './remote-ssh/known-host-store'
-import { registerRemoteSshIpc } from './remote-ssh/register-remote-ssh-ipc'
 import { registerCliInstallIpc } from './cli-install-service'
 import { resetUnreadableWindowsCredentials } from './credential-recovery'
 import { resolveSettingsDataDir } from './legacy-provider-settings-migration'
@@ -72,10 +54,6 @@ import { registerWidgetAppIpc } from './widget-apps/ipc'
 import { registerBrowserUseIpc } from './browser-use/register-browser-use-ipc'
 import { updateComputerUseHostSettings } from './computer-use/computer-use-host'
 import { browserUseCleanupForRuntimeRequest } from './browser-use/thread-lifecycle'
-import { StorageRelocationController } from './storage-relocation/controller'
-import { StorageRelocationEngine } from './storage-relocation/engine'
-import { storageRelocationFeatureEnabled } from './storage-relocation/feature-policy'
-import { UninstallController } from './uninstall/controller'
 import { configureLogger, logError, logInfo, logWarn } from './logger'
 import { resolveLogDirectory } from './main-paths'
 import {
@@ -97,10 +75,7 @@ import {
   syncCheckpointCleanupTimer
 } from './main-lifecycle'
 import {
-  assertCanonicalRuntimeMigrationReady,
-  interruptStorageRelocationWork,
-  listStorageRelocationActiveWork,
-  shutdownServiceManagerAndWait
+  assertCanonicalRuntimeMigrationReady
 } from './main-migrations'
 import {
   queueRuntimeMcpConfigApply,
@@ -389,10 +364,10 @@ export function registerMainIpc(services: MainServices): void {
       getScheduleRuntime: () => mainState.scheduleRuntime,
       getDaemonRuntime: () => mainState.daemonRuntime,
       getWorkflowRuntime: () => mainState.workflowRuntime,
-      startFeishuInstallQrcode,
-      pollFeishuInstall,
-      startWeixinInstallQrcode,
-      pollWeixinInstall,
+      startFeishuInstallQrcode: async (isLark) => (await import('./claw-platform-install')).startFeishuInstallQrcode(isLark),
+      pollFeishuInstall: async (id) => (await import('./claw-platform-install')).pollFeishuInstall(id),
+      startWeixinInstallQrcode: async () => (await import('./claw-platform-install')).startWeixinInstallQrcode(),
+      pollWeixinInstall: async (id) => (await import('./claw-platform-install')).pollWeixinInstall(id),
       resolveKunConfigPath: resolveKunMcpJsonPath,
       resolveSettingsConfigPath: () => serviceManager.discovery.settingsPath,
       onKunMcpConfigWritten: async () => {
@@ -445,76 +420,10 @@ export function registerMainIpc(services: MainServices): void {
       manager: browserUseManager,
       getMainWindow: () => mainState.mainWindow
     })
-    const dataMigrationController = new DataMigrationController({
-      userDataPath: app.getPath('userData'),
-      store: mainState.store,
-      getMainWindow: () => mainState.mainWindow,
-      runtimeFetch: async (path, init = {}) => {
-        const settings = await mainState.store.load()
-        const ensured = await ensureRuntime(settings)
-        const requestSettings = ensured ?? settings
-        const headers = runtimeAuthHeaders(requestSettings)
-        new Headers(init.headers).forEach((value, key) => headers.set(key, value))
-        const normalizedPath = path.startsWith('/') ? path : `/${path}`
-        return fetch(`${getRuntimeBaseUrlForSettings(requestSettings)}${normalizedPath}`, {
-          ...init,
-          headers
-        } as RequestInit)
-      },
-      sourceInstallationId: `installation_${createHash('sha256').update(app.getPath('userData')).digest('hex').slice(0, 24)}`,
-      sourceAppVersion: app.getVersion(),
-      sourceRuntimeVersion: app.getVersion(),
-      featureEnabled: resolveDataMigrationFeatureEnabled()
+    registerMainLazyDomains({
+      productionSettingsUserDataPath,
+      serviceManager
     })
-    dataMigrationController.registerIpc()
-    const storageRelocationEngine = new StorageRelocationEngine({
-      homeDir: homedir(),
-      userDataPath: productionSettingsUserDataPath,
-      installPath: dirname(process.execPath),
-      platform: process.platform,
-      featureEnabled: storageRelocationFeatureEnabled({
-        platform: process.platform,
-        flavor: appEnvironment.flavor,
-        isPackaged: app.isPackaged,
-        environment: process.env
-      }),
-      listActiveWork: () => listStorageRelocationActiveWork(serviceManager),
-      onProgress: (progress) => {
-        if (mainState.mainWindow && !mainState.mainWindow.isDestroyed()) {
-          mainState.mainWindow.webContents.send('storage-relocation:progress', progress)
-        }
-      }
-    })
-    new StorageRelocationController({
-      engine: storageRelocationEngine,
-      getMainWindow: () => mainState.mainWindow,
-      loadSettings: () => mainState.store.load(),
-      prepareForRestart: async () => {
-        await interruptStorageRelocationWork(serviceManager)
-        runtimeShutdown.setStorageRelocationQuit(true)
-        await runtimeShutdown.stopForQuit()
-        await shutdownServiceManagerAndWait(serviceManager)
-        if (mainState.activeServiceManager === serviceManager) mainState.activeServiceManager = null
-        mainState.mainWindow?.destroy()
-        relaunchApp()
-        app.exit(0)
-      }
-    }).registerIpc()
-    new UninstallController({
-      getMainWindow: () => mainState.mainWindow,
-      getUserDataPath: () => app.getPath('userData'),
-      getExecPath: () => process.execPath,
-      isPackaged: () => app.isPackaged,
-      getAppImageEnv: () => process.env.APPIMAGE,
-      loadSettings: () => mainState.store.load(),
-      prepareForUninstall: async () => {
-        await interruptStorageRelocationWork(serviceManager)
-        await runtimeShutdown.stopForQuit()
-        await shutdownServiceManagerAndWait(serviceManager)
-        if (mainState.activeServiceManager === serviceManager) mainState.activeServiceManager = null
-        mainState.mainWindow?.destroy()
-      }
-    }).registerIpc()
     const extensionIpcOptions: RegisterExtensionIpcHandlersOptions = {
       getMainWindow: () => mainState.mainWindow,
       runtimeRequest: async (path, method, body, headers) => {
@@ -591,8 +500,21 @@ export function registerMainIpc(services: MainServices): void {
       void remoteAccessService.destroy()
     })
 
-    void loadGuiUpdaterModule().catch((error) => {
-      console.warn('[kun-gui updater] failed to initialize on startup:', error)
+    let guiUpdaterWarmTimer: ReturnType<typeof setTimeout> | null = null
+    if (app.isPackaged) {
+      guiUpdaterWarmTimer = setTimeout(() => {
+        guiUpdaterWarmTimer = null
+        void loadGuiUpdaterModule().catch((error) => {
+          console.warn('[kun-gui updater] failed to initialize on startup:', error)
+        })
+      }, 20_000)
+      guiUpdaterWarmTimer.unref?.()
+    }
+    app.once('before-quit', () => {
+      if (guiUpdaterWarmTimer) {
+        clearTimeout(guiUpdaterWarmTimer)
+        guiUpdaterWarmTimer = null
+      }
     })
 
     registerRuntimeSseIpc({
@@ -637,14 +559,6 @@ export function registerMainIpc(services: MainServices): void {
       }
     })
     registerTerminalDockIpc(ipcMain, mainState.terminalPtyController)
-    const remoteSshDataDir = join(app.getPath('userData'), 'remote-ssh')
-    mainState.remoteSshController = registerRemoteSshIpc({
-      ipcMain,
-      getMainWindow: () => mainState.mainWindow,
-      hosts: new JsonRemoteSshHostStore(join(remoteSshDataDir, 'hosts.json')),
-      knownHosts: new RemoteSshKnownHostStore(join(remoteSshDataDir, 'known-hosts.json')),
-      logError
-    })
 
     registerRemoteAccessIpc({
       ipcMain,

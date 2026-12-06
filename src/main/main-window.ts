@@ -231,6 +231,17 @@ export function createWindow(options: {
     if (window.isDestroyed() || window.isVisible()) return
     window.show()
   }
+  const isMac = process.platform === 'darwin'
+  const suspendVisualEffects = (): void => {
+    if (isMac && !window.isDestroyed()) window.setVibrancy(null)
+  }
+  const restoreVisualEffects = (): void => {
+    if (isMac && !window.isDestroyed()) window.setVibrancy('under-window')
+  }
+  window.on('hide', suspendVisualEffects)
+  window.on('minimize', suspendVisualEffects)
+  window.on('show', restoreVisualEffects)
+  window.on('restore', restoreVisualEffects)
   window.on('close', (event) => {
     if (window.isDestroyed()) return
     handleMainWindowClose(window, event)

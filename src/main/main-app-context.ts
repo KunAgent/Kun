@@ -281,6 +281,20 @@ process.env.KUN_RUNTIME_FLAVOR = appIdentity.runtimeFlavor
 // Renderer and utility processes start after this point and inherit the cap on
 // V8's young generation (the main process heap is already configured).
 app.commandLine.appendSwitch('js-flags', KUN_NODE_CHILD_V8_FLAGS.join(' '))
+// Bound Skia/GPU caches so idle chat windows do not hoard GPU RAM, while
+// preserving full hardware acceleration and avoiding shader-cache thrash on
+// Windows D3D11/ANGLE and Linux Mesa drivers. Respect explicit CLI overrides.
+const MEMORY_CACHE_SWITCHES: ReadonlyArray<readonly [string, string]> = [
+  ['skia-font-cache-limit-mb', '16'],
+  ['skia-resource-cache-limit-mb', '48'],
+  ['gpu-program-cache-size-kb', process.platform === 'darwin' ? '4096' : '6144'],
+  ['disk-cache-size', String(50 * 1024 * 1024)]
+]
+for (const [name, value] of MEMORY_CACHE_SWITCHES) {
+  if (!app.commandLine.hasSwitch(name)) {
+    app.commandLine.appendSwitch(name, value)
+  }
+}
 if (appIdentity.flavor === 'development') {
   process.title = appIdentity.appName
   app.commandLine.appendSwitch('kun-app-flavor', appIdentity.flavor)
