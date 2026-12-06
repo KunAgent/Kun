@@ -636,6 +636,10 @@ async function afterPack(context) {
   await maybeSignBundledOfficeCli(context)
   prunePackedWhisperResources(context)
   ensureNodePtyHelpersExecutable(unpackedAppRoot(context))
+  const packedNativeGuard = join(packedResourcesDir(context), 'native', 'owned-process-guard')
+  if (process.platform !== 'win32' && existsSync(packedNativeGuard)) {
+    chmodSync(packedNativeGuard, 0o755)
+  }
   validateNoBundledControlPayload(packedResourcesDir(context))
   writeRuntimeIntegrityManifest(context, packedResourcesDir(context))
   installCliLaunchers(context)

@@ -6,9 +6,9 @@ const { existsSync, lstatSync, statSync, readdirSync, readFileSync, readlinkSync
 const { dirname, join, resolve } = require('node:path')
 
 const outputs = ['out', 'kun/dist', 'resources/bundled-extensions',
-  ...(process.platform === 'darwin' ? ['resources/native/remote-desktop-input', 'resources/native/pet-activity'] : []),
+  ...(process.platform === 'darwin' ? ['resources/native/remote-desktop-input', 'resources/native/pet-activity', 'resources/native/owned-process-guard'] : []),
   ...(process.platform === 'win32' ? ['resources/native/remote-desktop-input.exe'] : []),
-  ...(process.platform === 'linux' ? ['resources/native/linux-desktop'] : []),
+  ...(process.platform === 'linux' ? ['resources/native/linux-desktop', 'resources/native/owned-process-guard'] : []),
   ...['provider-catalog', 'extension-api', 'extension-react', 'extension-test']
     .map(name => `packages/${name}/dist`)]
 

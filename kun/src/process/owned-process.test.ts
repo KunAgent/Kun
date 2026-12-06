@@ -43,7 +43,9 @@ function guardPid(): number {
   const rows = execFileSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,command='], { encoding: 'utf8' }).split('\n')
   for (const row of rows) {
     const [pidText, ppidText, ...command] = row.trim().split(/\s+/)
-    if (Number(ppidText) === process.pid && command.join(' ').includes('KUN_PROCESS_STACK_OWNER_PID')) {
+    const cmd = command.join(' ')
+    if (Number(ppidText) === process.pid &&
+      (cmd.includes('KUN_PROCESS_STACK_OWNER_PID') || cmd.includes('--kun-owned-process-guard'))) {
       return Number(pidText)
     }
   }

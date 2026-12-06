@@ -269,9 +269,13 @@ module.exports = {
   ],
   extraResources: [
     ...(process.platform === 'darwin' ? [{ from: 'resources/native/remote-desktop-input', to: 'native/remote-desktop-input' },
-      { from: 'resources/native/pet-activity', to: 'native/pet-activity' }] : []),
+      { from: 'resources/native/pet-activity', to: 'native/pet-activity' },
+      { from: 'resources/native/owned-process-guard', to: 'native/owned-process-guard' }] : []),
     ...(process.platform === 'win32' ? [{ from: 'resources/native/remote-desktop-input.exe', to: 'native/remote-desktop-input.exe' }] : []),
-    ...(process.platform === 'linux' ? [{ from: 'resources/native/linux-desktop', to: 'native/linux-desktop' }] : []),
+    ...(process.platform === 'linux' ? [
+      { from: 'resources/native/linux-desktop', to: 'native/linux-desktop' },
+      { from: 'resources/native/owned-process-guard', to: 'native/owned-process-guard' }
+    ] : []),
     {
       // Ship third-party prompt attribution with packaged applications, not
       // only in source checkouts.

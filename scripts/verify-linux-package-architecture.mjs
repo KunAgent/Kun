@@ -138,6 +138,10 @@ export async function verifyLinuxPackageArchitecture({ distDirectory, version, a
   const electron = await regularFile(join(unpacked, 'kun-gui.electron-bin'), 'Electron executable')
   const resources = join(unpacked, 'resources')
   const officeCli = await regularFile(join(resources, 'officecli', 'officecli'), 'OfficeCLI executable')
+  const ownedProcessGuard = await regularFile(
+    join(resources, 'native', 'owned-process-guard'),
+    'owned-process-guard executable'
+  )
   const whisper = await regularFile(
     join(resources, 'whisper', `linux-${arch}`, 'whisper-cli'),
     'Whisper executable'
@@ -150,6 +154,7 @@ export async function verifyLinuxPackageArchitecture({ distDirectory, version, a
     [appImage, 'AppImage runtime'],
     [electron, 'Electron executable'],
     [officeCli, 'OfficeCLI executable'],
+    [ownedProcessGuard, 'owned-process-guard executable'],
     [whisper, 'Whisper executable'],
     ...selectedNativeModules.map((path) => [path, `native module ${basename(path)}`])
   ]) {
