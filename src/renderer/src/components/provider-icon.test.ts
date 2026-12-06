@@ -27,6 +27,7 @@ describe('provider icon resolution', () => {
     ['ollama', 'ollama'],
     ['opencode-go', 'opencodego'],
     ['stepfun', 'stepfun'],
+    ['stepthesis', 'stepfun'],
     ['volcengine', 'doubao'],
     ['volcengine-agent-plan', 'doubao'],
     ['volcengine-coding-plan', 'doubao'],

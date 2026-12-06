@@ -9,9 +9,9 @@ import {
 describe('provider catalog', () => {
   it('publishes every GUI base preset and Token Plan as stable entries', () => {
     const entries = providerCatalogEntries()
-    expect(PROVIDER_CATALOG).toHaveLength(58)
-    expect(entries).toHaveLength(66)
-    expect(entries.filter((entry) => entry.category === 'subscription')).toHaveLength(21)
+    expect(PROVIDER_CATALOG).toHaveLength(59)
+    expect(entries).toHaveLength(67)
+    expect(entries.filter((entry) => entry.category === 'subscription')).toHaveLength(22)
     expect(entries.filter((entry) => entry.category === 'api')).toHaveLength(45)
     expect(entries.filter((entry) => entry.category === 'free')).toEqual([])
     expect(entries.find((entry) => entry.profileId === 'zenmux'))
@@ -21,6 +21,7 @@ describe('provider catalog', () => {
       'gemini-cli-subscription',
       'cursor-subscription',
       'ollama',
+      'stepthesis',
       'volcengine',
       'volcengine-agent-plan',
       'zenmux',

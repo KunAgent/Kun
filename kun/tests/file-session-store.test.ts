@@ -6,13 +6,7 @@ import { join } from 'node:path'
 import type { UsageSnapshot } from '../src/contracts/usage.js'
 import type { TurnItem } from '../src/contracts/items.js'
 
-const atomicWriteFileMock = vi.hoisted(() => vi.fn())
 const compactUsageEventsJsonlFileMock = vi.hoisted(() => vi.fn())
-
-vi.mock('../src/adapters/file/atomic-write.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../src/adapters/file/atomic-write.js')>(),
-  atomicWriteFile: atomicWriteFileMock
-}))
 
 vi.mock('../src/adapters/file/file-session-jsonl.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/adapters/file/file-session-jsonl.js')>()
@@ -33,8 +27,6 @@ describe('FileSessionStore', () => {
 
   beforeEach(async () => {
     dataDir = await mkdtemp(join(tmpdir(), 'kun-session-'))
-    atomicWriteFileMock.mockReset()
-    atomicWriteFileMock.mockResolvedValue(undefined)
     compactUsageEventsJsonlFileMock.mockReset()
     compactUsageEventsJsonlFileMock.mockImplementation(jsonl.compactUsageEventsJsonlFile)
     warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)

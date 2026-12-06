@@ -98,10 +98,10 @@ function assertPackagedNativeRuntime(executable, resources) {
 }
 
 if (require.main === module) {
+  // node-pty can leave native ConPTY handles open even after a successful probe
+  // or failed kill. This probe owns its own process, so exit once output flushes.
   probePackagedNativeRuntime(process.argv[2], process.argv[3]).then(
-    result => process.stdout.write(`${JSON.stringify(result)}\n`),
-    // node-pty can leave native handles open if ConPTY never emits its first
-    // data event (it defers kill until then). This probe owns its own process.
+    result => process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0)),
     error => process.stderr.write(`${require('node:util').inspect(error)}\n`, () => process.exit(1))
   )
 }

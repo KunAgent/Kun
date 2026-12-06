@@ -1,5 +1,6 @@
 'use strict'
 
+const { createHash } = require('node:crypto')
 const { readFileSync, writeFileSync } = require('node:fs')
 const { createRequire } = require('node:module')
 const { buildSync } = require('esbuild')
@@ -53,6 +54,24 @@ function patchSource(source, replacements, name) {
   return replacements.reduce((result, [before, after]) => result.replace(before, after), source)
 }
 
+function readAssistantDefines(root, pkg) {
+  const installer = readFileSync(join(root, 'dist/install.sh'))
+  const text = installer.toString('utf8')
+  const version = /^KUN_AGENT_VERSION='([^']+)'/m.exec(text)?.[1]
+  const sha = /^KUN_AGENT_SHA256='([a-f0-9]{64})'/m.exec(text)?.[1]
+  if (version !== pkg.version || !sha) {
+    throw new Error(`Unexpected ${pkg.name} installer metadata; review the tar compatibility patch.`)
+  }
+  return {
+    __KUN_AGENT_INSTALLER__: JSON.stringify({
+      version,
+      releaseId: `${version}-${sha.slice(0, 16)}`,
+      installerSha256: createHash('sha256').update(installer).digest('hex')
+    }),
+    __KUN_UPDATE_TRUST__: 'null'
+  }
+}
+
 function patchVendoredTar() {
   const packages = [
     ['@kun/control-host', '0.1.7', 'src/archive.js', controlHostReplacements],
@@ -80,7 +99,8 @@ function patchVendoredTar() {
         packages: 'external',
         platform: 'node',
         format: 'esm',
-        target: 'node22'
+        target: 'node22',
+        define: readAssistantDefines(root, pkg)
       })
     }
   }
