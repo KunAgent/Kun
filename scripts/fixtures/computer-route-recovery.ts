@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import type { BrowserWindow } from 'electron'
 
-async function relay(binary: string) {
+export async function relay(binary: string) {
   const credential = randomUUID()
   const child = spawn(binary, [], { env: { ...process.env, KUN_FIXTURE_TURN_SECRET: credential }, stdio: ['pipe', 'pipe', 'inherit'] })
   const exited = once(child, 'exit')

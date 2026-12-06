@@ -78,10 +78,11 @@ async function main() {
     await build({entryPoints:[join(__dirname,'fixtures/computer-desktop-main.ts')],bundle:true,platform:'node',format:'cjs',external:['electron'],outfile:join(temporary,'main.cjs')})
     await build({entryPoints:[join(__dirname,'fixtures/computer-desktop-receiver.ts')],bundle:true,platform:'browser',format:'iife',target:'chrome128',outfile:join(temporary,'receiver.js')})
     const turnBinary = join(temporary, process.platform === 'win32' ? 'turn-fixture.exe' : 'turn-fixture')
-    if (testRoutes) {
+    if (testRoutes || testAudio) {
       const built = spawnSync('go', ['build', '-o', turnBinary, '.'], {
         cwd: join(root, 'scripts/fixtures/turn-relay'), stdio: 'inherit'
       })
+      if (built.error) throw built.error
       assert.equal(built.status, 0, 'Failed to build the local TURN fixture')
     }
     const env = {
@@ -90,7 +91,8 @@ async function main() {
       KUN_FIXTURE_PRIVACY: privacy ? '1' : '0',
       KUN_FIXTURE_SECONDS: String(duration),
       KUN_FIXTURE_VIEWER: testViewer ? '1' : '0',
-      KUN_FIXTURE_TURN_BINARY: testRoutes ? turnBinary : '',
+      KUN_FIXTURE_TURN_BINARY: testRoutes || testAudio ? turnBinary : '',
+      KUN_FIXTURE_ROUTES: testRoutes ? '1' : '0',
       KUN_FIXTURE_AUDIO_FAILURE: testAudio ? '1' : '0',
       KUN_FIXTURE_QUALITY: testQuality ? '1' : '0',
       KUN_FIXTURE_RECOVERY: testRecovery ? '1' : '0',

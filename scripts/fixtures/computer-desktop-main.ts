@@ -11,7 +11,7 @@ import { NativeDesktopInput } from '../../src/main/remote-desktop/native-input'
 import { createWindowsPrivacyDisplay } from './windows-privacy-display'
 import { createPrivacyDisplay } from './mac-privacy-display'
 import { exerciseViewerGameSwitch } from './computer-viewer-game'
-import { startRouteTest } from './computer-route-recovery'
+import { relay, startRouteTest } from './computer-route-recovery'
 import { exerciseAudioRecovery } from './computer-audio-recovery'
 import { exerciseViewerQuality } from './computer-viewer-quality'
 import { exerciseDisplayRecovery } from './computer-display-recovery'
@@ -39,9 +39,10 @@ const measureSeconds=Number(process.env.KUN_FIXTURE_SECONDS)||0
 const turnPort = Number(process.env.KUN_FIXTURE_TURN_PORT) || 0
 const testViewer = process.env.KUN_FIXTURE_VIEWER === '1'
 const testQuality = process.env.KUN_FIXTURE_QUALITY === '1'
-const testRoutes = !!process.env.KUN_FIXTURE_TURN_BINARY
+const testRoutes = process.env.KUN_FIXTURE_ROUTES === '1'
 const testAudio = process.env.KUN_FIXTURE_AUDIO_FAILURE === '1'
 let routeTest: Awaited<ReturnType<typeof startRouteTest>> | undefined
+let audioRelay: Awaited<ReturnType<typeof relay>> | undefined
 let pulse: ReturnType<typeof setInterval> | undefined
 let audioStarts = 0, loseAudio: (() => void) | undefined
 const fullHd = measureSeconds > 0 || testQuality
@@ -58,6 +59,7 @@ const timeout=setTimeout(()=>finish(Error('computer smoke timed out')),measureSe
 async function finish(error?:unknown) {
   clearTimeout(timeout); clearInterval(pulse)
   await routeTest?.stop()
+  await audioRelay?.stop()
   await service?.stopAll('fixture_ended').catch(()=>{})
   await controlProcess?.stop()
   await privacyDisplay?.stop()
@@ -68,6 +70,10 @@ async function finish(error?:unknown) {
 app.whenReady().then(async()=>{
   if (privacy) privacyDisplay = process.platform === 'win32' ? await createWindowsPrivacyDisplay() : await createPrivacyDisplay()
   if (testRoutes) routeTest = await startRouteTest(process.env.KUN_FIXTURE_TURN_BINARY!)
+  if (testAudio) {
+    audioRelay = await relay(process.env.KUN_FIXTURE_TURN_BINARY!)
+    iceServers.push(audioRelay.config)
+  }
   const deps:DesktopEngineDependencies={supported:()=>true, privacySupported:()=>privacy, gameSupported:()=>gaming, systemAudioAllowed:()=>gaming, permissions:async()=>({screenRecording:'granted',accessibility:'granted'}),
     displays:()=>[{id:privacyDisplay?.id ?? (nativeGuard ? screen.getPrimaryDisplay().id : 1),primary:true,fingerprint:'synthetic',label:'Synthetic display',pixelWidth:fullHd?1920:320,pixelHeight:fullHd?1080:200,rotation:0},
       ...(testViewer && !privacy ? [{id:2,primary:false,fingerprint:'secondary',label:'Second display',pixelWidth:320,pixelHeight:200,rotation:0}] : [])],
