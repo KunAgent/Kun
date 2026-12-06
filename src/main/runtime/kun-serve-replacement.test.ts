@@ -302,4 +302,57 @@ describe('stopSharedRuntimeForReplacement', () => {
       instanceId: target.discovery.instanceId
     })
   })
+
+  it('stops a Runtime co-hosted in Service Manager by waiting for unregistration without killing Manager', async () => {
+    const target = inspection({ pid: manager.discovery.pid })
+    const requestShutdown = vi.fn(async () => undefined)
+    const waitForExit = vi.fn(async () => false)
+    const terminate = vi.fn(async () => true)
+    const removeDiscovery = vi.fn(async () => true)
+    const unregister = vi.fn(async () => true)
+    let reads = 0
+
+    await expect(stopSharedRuntimeForReplacement(dataDir, fetch, {
+      runtimeFlavor: 'production',
+      manager
+    }, {
+      inspect: vi.fn(async () => (++reads <= 2 ? target : null)),
+      requestShutdown,
+      waitForExit,
+      commandLine: vi.fn(async () => 'kun-service-manager'),
+      listenerPids: vi.fn(async () => [manager.discovery.pid]),
+      processIdentity: vi.fn(async () => null),
+      terminate,
+      removeDiscovery,
+      withAncillaryWriter: async (_dataDir, action) => action(),
+      unregister
+    })).resolves.toEqual({ stopped: true, forced: false })
+
+    expect(requestShutdown).toHaveBeenCalledTimes(1)
+    expect(waitForExit).not.toHaveBeenCalled()
+    expect(terminate).not.toHaveBeenCalled()
+  })
+
+  it('never terminates the shared Service Manager PID when a co-hosted Runtime shutdown fails', async () => {
+    const target = inspection({ pid: manager.discovery.pid })
+    const terminate = vi.fn(async () => true)
+
+    await expect(stopSharedRuntimeForReplacement(dataDir, fetch, {
+      runtimeFlavor: 'production',
+      manager
+    }, {
+      inspect: vi.fn(async () => target),
+      requestShutdown: vi.fn(async () => { throw new Error('shutdown refused') }),
+      waitForExit: vi.fn(async () => false),
+      commandLine: vi.fn(async () => 'kun-service-manager'),
+      listenerPids: vi.fn(async () => [manager.discovery.pid]),
+      processIdentity: vi.fn(async () => null),
+      terminate,
+      removeDiscovery: vi.fn(async () => true),
+      withAncillaryWriter: async (_dataDir, action) => action(),
+      unregister: vi.fn(async () => true)
+    })).rejects.toThrow(/shutdown refused/)
+
+    expect(terminate).not.toHaveBeenCalled()
+  })
 })
