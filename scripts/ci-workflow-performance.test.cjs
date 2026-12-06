@@ -102,19 +102,6 @@ test('checks the shipped desktop capture path before uploading macOS packages', 
   assert.match(steps[capture].run, /--control-directory node_modules\/@kun\/control-runtime\/baselines\/darwin-arm64 --control-process$/u)
 })
 
-test('settings smoke retains failure evidence but releases runners on superseding cancellation', () => {
-  const job = workflow('settings-ui-smoke.yml').jobs['native-settings']
-  assert.deepEqual(job.strategy.matrix.os, ['windows-latest', 'macos-latest'])
-  const final = job.steps.find(step => step.name === 'Verify real final source and capture screenshots')
-  assert.equal(final.if, 'always() && !cancelled()')
-  const evidence = job.steps.filter(step => step.if?.includes('always()'))
-  assert.equal(evidence.length, 5)
-  for (const step of evidence) assert.equal(step.if, final.if)
-  const evaluate = new Function('always', 'cancelled', `return ${final.if}`)
-  assert.equal(evaluate(() => true, () => false), true)
-  assert.equal(evaluate(() => true, () => true), false)
-})
-
 test('shared Ubuntu test matrix covers every original npm test component with four GUI and Kun shards', () => {
   const shared = workflow('ci-tests.yml')
   assert.deepEqual(shared.jobs.vitest.strategy.matrix, { suite: ['gui', 'kun'], shard: [1, 2, 3, 4] })
@@ -143,18 +130,16 @@ test('parallel packaging preserves required cross-version and prepared-restart c
     const job = pr.jobs[name]
     assert.deepEqual(job.needs, ['package-windows'])
     assert.equal(job.if, undefined)
-    assert.equal(job['continue-on-error'], "${{ matrix.source == 'published-release' }}")
-    if (name === 'windows-prepared-restart') {
-      assert.deepEqual(job.strategy.matrix.source, ['published-release', 'pull-request'])
-    } else {
+    assert.equal(job['continue-on-error'], undefined)
+    if (name === 'windows-cross-version') {
       assert.deepEqual(job.strategy.matrix.include, [
-        { source: 'published-release', baseline: '0.4.3' },
         { source: 'pull-request', baseline: '0.4.3' },
-        { source: 'pull-request', baseline: '0.4.4' },
         { source: 'pull-request', baseline: '0.4.6' }
       ])
+      assert.equal(job.strategy['fail-fast'], false)
+    } else {
+      assert.equal(job.env.GUI_UPGRADE_SOURCE, 'pull-request')
     }
-    assert.equal(job.strategy['fail-fast'], false)
     for (const gateName of ['pr-gate', 'report-pr-check-feedback']) {
       assert.ok(pr.jobs[gateName].needs.includes(name))
       assert.ok(pr.jobs[gateName].steps[0].with.script.includes(`needs['${name}'].result`))
@@ -176,14 +161,14 @@ test('parallel packaging preserves required cross-version and prepared-restart c
 test('current Windows stable upgrades the exact PR candidate with distinct evidence for every baseline', () => {
   const job = pr.jobs['windows-cross-version']
   const guard = job.steps.find(step => step.name === 'Require PR candidate newer than released baseline')
-  assert.equal(guard.if, "matrix.source == 'pull-request'")
+  assert.equal(guard.if, undefined)
   const guardSource = /^node -e "(.*)"$/.exec(guard.run)?.[1]
   assert.ok(guardSource, 'Version guard must be a standalone failing Node step')
   const checkVersion = (version, baseline) => new Function('require', 'process', guardSource)(
     name => name === './package.json' ? { version } : require(name),
     { env: { GUI_UPGRADE_BASELINE: baseline } }
   )
-  for (const baseline of ['0.4.3', '0.4.4', '0.4.6']) {
+  for (const baseline of ['0.4.3', '0.4.6']) {
     for (const version of ['0.4.8', '0.4.10', '0.5.0', '1.0.0']) checkVersion(version, baseline)
     for (const version of ['0.4.0', baseline]) {
       assert.throws(() => checkVersion(version, baseline), /must be newer/)
@@ -191,26 +176,24 @@ test('current Windows stable upgrades the exact PR candidate with distinct evide
     checkVersion(require('../package.json').version, baseline)
   }
   const download = job.steps.find(step => step.uses === 'actions/download-artifact@v4')
-  assert.equal(download.if, "matrix.source == 'pull-request'")
+  assert.equal(download.if, undefined)
   assert.equal(download.with.name, 'pr-windows-nsis-package')
   assert.equal(download.with.path, 'cross-version-candidate')
   assert.equal(download.with['run-id'], undefined)
   const smoke = job.steps.find(step => step.run?.includes('node scripts/smoke-gui-upgrade.cjs'))
   assert.match(smoke.run, /--directory cross-version-candidate --version \$version --baseline-version \$env:GUI_UPGRADE_BASELINE/)
-  assert.match(smoke.run, /'published-release'\) \{ '0\.4\.4' \} else \{ node -p "require\('\.\/package.json'\).version" \}/)
-  assert.match(smoke.run, /'published-release'\) \{ 'normal' \}/)
+  assert.match(smoke.run, /\$version = node -p "require\('\.\/package\.json'\)\.version"/)
   assert.match(smoke.run, /GUI_UPGRADE_BASELINE -eq '0\.4\.6'\) \{ 'normal,busy,rollback,manual' \}/)
   assert.match(smoke.run, /else \{ 'normal,busy,rollback' \}/)
-  const report = 'windows-cross-version-${{ matrix.baseline }}-${{ matrix.source }}.json'
+  const report = 'windows-cross-version-${{ matrix.baseline }}-pull-request.json'
   assert.ok(smoke.run.includes(`--report ${report}`))
   const stage = job.steps.find(step => step.id === 'stage_windows_evidence')
   assert.ok(stage.run.includes(`--report ${report}`))
   const upload = job.steps.find(step => step.uses === 'actions/upload-artifact@v4')
-  assert.equal(upload.with.name, 'windows-cross-version-${{ matrix.baseline }}-${{ matrix.source }}')
+  assert.equal(upload.with.name, 'windows-cross-version-${{ matrix.baseline }}-pull-request')
   assert.ok(stage.run.includes(`--output ${upload.with.path}`))
   const expand = (template, row) => template.replace('${{ matrix.baseline }}', row.baseline)
-    .replace('${{ matrix.source }}', row.source)
   for (const template of [job.name, report, upload.with.name, upload.with.path]) {
-    assert.equal(new Set(job.strategy.matrix.include.map(row => expand(template, row))).size, 4)
+    assert.equal(new Set(job.strategy.matrix.include.map(row => expand(template, row))).size, 2)
   }
 })

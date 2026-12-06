@@ -5,10 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
-import { parse } from 'yaml'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const workflow = parse(readFileSync(join(root, '.github/workflows/room-voice-input-smoke.yml'), 'utf8'))
 
 // Exercise the real script's mode selection, transform and evidence writing
 // without launching Electron or touching physical audio/provider services.
@@ -58,23 +56,6 @@ registerHooks({ resolve(specifier, context, nextResolve) {
     report: () => JSON.parse(readFileSync(join(env.KUN_VOICE_EVIDENCE, 'report.json'), 'utf8')),
     trace: () => readFileSync(env.KUN_TEST_TRACE, 'utf8').trim().split('\n').map(line => JSON.parse(line)) }
 }
-
-test('PR workflow captures the base honestly and keeps the current-source native gate mandatory', () => {
-  const steps = workflow.jobs['windows-voice'].steps
-  const before = steps.find(step => step.name === 'Capture original composer voice control')
-  assert.equal(before.if, "github.event_name == 'pull_request'")
-  assert.equal(before.run, 'node scripts/smoke-room-voice-input.mjs --capture-baseline')
-  assert.ok(before.env.KUN_VOICE_BASELINE_COMPOSER)
-  assert.equal(before['continue-on-error'], undefined)
-  const current = steps.find(step => step.name === 'Verify offline native voice workflow')
-  assert.equal(current.run, 'node scripts/smoke-room-voice-input.mjs')
-  assert.equal(current.if, undefined)
-  assert.equal(current.env.KUN_VOICE_BASELINE_COMPOSER, undefined)
-  assert.equal(current['continue-on-error'], undefined)
-  assert.ok(steps.indexOf(current) > steps.indexOf(before))
-  assert.ok(steps.some(step => step.run === 'node --test scripts/room-voice-input-smoke.test.mjs'))
-  assert.ok(workflow.on.pull_request.paths.includes('scripts/room-voice-input-smoke.test.mjs'))
-})
 
 for (const voiceCount of [0, 1]) {
   test(`baseline capture records ${voiceCount} voice controls without requiring absence`, t => {

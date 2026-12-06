@@ -25,7 +25,12 @@ function runtimeProbeEndpoint(discovery) {
 }
 async function probeAutomaticRuntime(discovery, expected, fetchApi = fetch) {
   const base = runtimeProbeEndpoint(discovery)
-  if (!base || !Number.isSafeInteger(discovery.pid) || discovery.pid <= 0 || discovery.pid === expected.oldRuntimePid ||
+  // Windows aggressively recycles numeric PIDs after a process exits; prefer
+  // the unique runtime instanceId whenever the caller captured it.
+  const samePreviousRuntime = expected.oldRuntimeInstanceId
+    ? discovery.instanceId === expected.oldRuntimeInstanceId
+    : discovery.pid === expected.oldRuntimePid
+  if (!base || !Number.isSafeInteger(discovery.pid) || discovery.pid <= 0 || samePreviousRuntime ||
       discovery.serviceVersion !== expected.version || typeof discovery.instanceId !== 'string' || !discovery.instanceId ||
       typeof discovery.buildId !== 'string' || !discovery.buildId ||
       !Number.isFinite(Date.parse(discovery.startedAt)) || Date.parse(discovery.startedAt) < Date.parse(expected.guiCreatedAt)) return null

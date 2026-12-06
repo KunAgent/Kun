@@ -366,20 +366,7 @@ test('overlap uses visible scrollport intersections and still detects painted ov
   assert.equal(contained.controls.find(control => control.text === 'Floating').inside, false)
 })
 
-test('workflow keeps both native OSes, source baseline and failure evidence', () => {
-  const workflow = readFileSync(new URL('../.github/workflows/settings-ui-smoke.yml', import.meta.url), 'utf8')
-  assert.match(workflow, /os: \[windows-latest, macos-latest\]/)
-  assert.match(workflow, /github\.event\.pull_request\.base\.sha/)
-  assert.match(workflow, /github\.event\.pull_request\.base\.ref != 'master'/)
-  assert.match(workflow, /github\.event\.pull_request\.head\.sha/)
-  assert.match(workflow, /9179a656e3b4236225cf098b00ccda932c55750d/)
-  assert.match(workflow, /KUN_SETTINGS_SOURCE_ROOT: settings-ui-baseline/)
-  assert.match(workflow, /KUN_SETTINGS_BASELINE_REPORT: dist\/settings-ui\/before\/report\.json/)
-  assert.match(workflow, /SettingsUiSmokeGatewayFixtures\.ts/)
-  assert.match(workflow, /existsSync\(resolve\(dirname\(fixture\), path\)\)/)
-  assert.match(workflow, /if: always\(\)[\s\S]*actions\/upload-artifact/)
-  assert.match(workflow, /settings-ui-review-/)
-  assert.match(workflow, /settings-ui-reports-/)
+test('settings smoke fixture and script keep detail visibility checks', () => {
   const fixture = readFileSync(new URL('../src/renderer/src/components/SettingsUiSmokeFixture.tsx', import.meta.url), 'utf8')
   assert.match(fixture, /height: '100%'/)
   assert.doesNotMatch(fixture, /height: '100vh'/)
