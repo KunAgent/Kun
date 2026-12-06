@@ -38,6 +38,7 @@ export const RUNTIME_BUNDLE_ENTRIES = [
 // still address the same emitted paths.
 export const EXTERNAL_RUNTIME_MODULES = [
   '../tui/*',
+  '../cli/serve-main.js',
   './host-cli.js',
   './manager-retire.js',
   './extension-cli.js',

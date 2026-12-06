@@ -27,6 +27,7 @@ import { ManagerSharedDataStore } from './shared-data-store.js'
 import { sameAppSessionOwner, type AppSessionOwner } from '../contracts/app-session-owner.js'
 import { assertManagerSessionReservation, assertNoAppSessionReservation, recordAppSessionParticipant } from './app-session-reservation.js'
 import { runtimeProcessIsAlive } from '../server/runtime-process-identity.js'
+import { runInPhysicalManagerScope } from './physical-owner-context.js'
 
 export const MANAGER_STATE_DEFERRED_FLUSH_SAFE_MS = 2_000
 
@@ -49,6 +50,28 @@ export async function startServiceManager(input: {
   /** Test seam: override the durable writer backing the state queue. */
   stateWriter?: ManagerStateWriter
   /** Test seam: tune the write-failure retry budget. */
+  stateWriteRetry?: { attempts: number; baseDelayMs: number }
+}): Promise<ServiceManagerHandle> {
+  return runInPhysicalManagerScope(() => startServiceManagerInScope(input))
+}
+
+async function startServiceManagerInScope(input: {
+  controlDir: string
+  managerToken: string
+  host?: string
+  port?: number
+  instanceId: string
+  startedAt: string
+  buildId?: string
+  appOwner?: AppSessionOwner
+  reservationPath?: string
+  logPath?: string
+  state?: ServiceManagerState
+  dataDir: string
+  sharedData?: ManagerSharedDataStore
+  settingsPath: string
+  documents?: RevisionedDocumentStore
+  stateWriter?: ManagerStateWriter
   stateWriteRetry?: { attempts: number; baseDelayMs: number }
 }): Promise<ServiceManagerHandle> {
   if (input.appOwner) {
@@ -151,7 +174,7 @@ export async function startServiceManager(input: {
       settingsPath: input.settingsPath,
       clientStatePath: `${input.controlDir}/shared-client-state.json`
     })
-    reconciliationTimer = setInterval(() => {
+    reconciliationTimer = setInterval(() => runInPhysicalManagerScope(() => {
       if (reconciliationInFlight) return
       // Continue sampling the clock and expiring genuinely lost owners. Skipping
       // the clock sample would mistake a storage outage for host sleep.
@@ -172,7 +195,7 @@ export async function startServiceManager(input: {
       })().catch((error) => {
         console.warn('[kun-manager] lease reconciliation cycle failed:', error)
       }).finally(() => { reconciliationInFlight = false })
-    }, 1_000)
+    }), 1_000)
     reconciliationTimer.unref?.()
     const router = buildServiceManagerRouter({
       managerToken: input.managerToken,
@@ -196,7 +219,8 @@ export async function startServiceManager(input: {
     server = await startNodeHttpServer({
       router,
       host: input.host ?? '127.0.0.1',
-      port: input.port ?? 0
+      port: input.port ?? 0,
+      wrapRequest: runInPhysicalManagerScope
     })
     discovery = await publishManagerDiscovery(input.controlDir, {
       instanceId: input.instanceId,
@@ -232,7 +256,7 @@ export async function startServiceManager(input: {
     beginDrain: () => { draining = true },
     shutdownRequested,
     statePersistence,
-    close: async () => {
+    close: () => runInPhysicalManagerScope(async () => {
       if (closed) return
       closed = true
       if (shutdownTimer) clearTimeout(shutdownTimer)
@@ -251,6 +275,6 @@ export async function startServiceManager(input: {
       await settle(() => removeManagerDiscovery(input.controlDir, input.instanceId, discovery))
       await settle(() => dataDirLease.release())
       if (firstError !== undefined) throw firstError
-    }
+    })
   }
 }

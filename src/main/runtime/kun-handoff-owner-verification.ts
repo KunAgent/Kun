@@ -4,8 +4,10 @@ import type { ManagerHandoffDiscoveryRecord } from '../../../kun/src/manager/man
 import type { RuntimeHandoffDiscoveryRecord } from '../../../kun/src/server/runtime-discovery.js'
 import {
   MAX_RUNTIME_STARTED_AT_DIFFERENCE_MS,
+  commandLooksLikeExpectedManager,
   identityMatchesExpectedManager,
-  identityMatchesExpectedRuntime
+  identityMatchesExpectedRuntime,
+  looksLikeRuntimeExecutable
 } from '../kun-process-identity'
 import type { ProcessIdentity } from '../kun-process-ports'
 
@@ -41,9 +43,17 @@ export async function verifyRuntimeOwner(
 ): Promise<OwnerVerification> {
   const identity = await readIdentity(record.pid, deps)
   if (identity !== 'unreadable') {
-    return identityMatchesExpectedRuntime(identity, record, dataDir, flavor)
-      ? 'verified_owner'
-      : 'verified_mismatch'
+    if (identityMatchesExpectedRuntime(identity, record, dataDir, flavor)) {
+      return 'verified_owner'
+    }
+    // A consolidated desktop Runtime runs inside the standing Service Manager
+    // process, so OS inspection observes Manager's command line and an earlier
+    // or equal process start time. Cross-verify over the token-authenticated
+    // endpoint before deciding whether the slot is still live.
+    if (identityCouldHostRuntimeInManager(identity, record)) {
+      return crossVerifyRuntimeOwner(record, dataDir, deps)
+    }
+    return 'verified_mismatch'
   }
   return crossVerifyRuntimeOwner(record, dataDir, deps)
 }
@@ -138,6 +148,20 @@ async function crossVerifyManagerOwner(
   } catch {
     return 'unknown'
   }
+}
+
+function identityCouldHostRuntimeInManager(
+  identity: ProcessIdentity,
+  record: RuntimeHandoffDiscoveryRecord,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (identity.pid !== record.pid) return false
+  if (!commandLooksLikeExpectedManager(identity.commandLine)) return false
+  if (platform === 'win32' && !looksLikeRuntimeExecutable(identity.executablePath)) return false
+  const recordStartedAtMs = Date.parse(record.startedAt)
+  return Number.isFinite(recordStartedAtMs) &&
+    identity.startedAtMs !== null &&
+    identity.startedAtMs <= recordStartedAtMs + MAX_RUNTIME_STARTED_AT_DIFFERENCE_MS
 }
 
 function sameStartedAt(actual: unknown, expected: string): boolean {

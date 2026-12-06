@@ -4,6 +4,11 @@ import { rememberManagerStartupInput } from './runtime/kun-startup-manager-recov
 import { desktopProcessStack } from './runtime/desktop-process-stack'
 import { app } from 'electron'
 import { spawnOwnedProcess, stopOwnedProcess } from '../../kun/src/process/owned-process.js'
+import {
+  isHostedRuntimeChild,
+  stopHostedRuntimeChild,
+  tryLaunchHostedRuntimeInManager
+} from './runtime/hosted-runtime-child'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -567,20 +572,33 @@ async function startKunChildOnce(
   }
   const launch = await prepareKunLaunch(settings, runtime)
   desktopProcessStack.assertCanStart()
-  const startedChild = await spawnOwnedProcess(launch.command, launch.args, {
-    env: {
-      ...launch.env,
-      KUN_RUNTIME_TOKEN: runtime.runtimeToken,
-      KUN_RUNTIME_LAUNCH_MODE: 'gui',
-      [KUN_RUNTIME_CLIENT_OWNER_KIND_ENV]: 'gui'
-    },
+  const runtimeEnv: NodeJS.ProcessEnv = {
+    ...launch.env,
+    KUN_RUNTIME_TOKEN: runtime.runtimeToken,
+    KUN_RUNTIME_LAUNCH_MODE: 'gui',
+    [KUN_RUNTIME_CLIENT_OWNER_KIND_ENV]: 'gui'
+  }
+  const hostedChild = tryLaunchHostedRuntimeInManager({
+    binaryPath: runtime.binaryPath,
+    hasManagerBinding: Boolean(mainManagerBinding),
+    managerChild: desktopProcessStack.managerChild(),
+    launchArgs: launch.args,
+    env: runtimeEnv,
+    timeoutMs: desktopProcessStack.startupAttempt
+      ? Math.max(5_000, desktopProcessStack.startupAttempt.workDeadline - performance.now())
+      : 60_000
+  })
+  const startedChild = hostedChild ?? await spawnOwnedProcess(launch.command, launch.args, {
+    env: runtimeEnv,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     beforeLaunch: async () => desktopProcessStack.assertCanStart(),
     ownerLossGraceMs: 20_000
   })
   processController.child = startedChild
   try { desktopProcessStack.assertCanStart() } catch (error) {
-    await stopOwnedProcess(startedChild, { graceMs: 0, timeoutMs: 3_000 })
+    if (!await stopHostedRuntimeChild(startedChild, 3_000)) {
+      await stopOwnedProcess(startedChild, { graceMs: 0, timeoutMs: 3_000 })
+    }
     processController.clearChild(startedChild)
     throw error
   }
@@ -589,7 +607,7 @@ async function startKunChildOnce(
   const startedLogCapture = createKunChildLogCapture(startedChild.pid)
   processController.logCapture = startedLogCapture
   processController.stderrTail = ''
-  startedLogCapture.logLifecycle(`spawned on port ${runtime.port} using data dir ${launch.dataDir}`)
+  startedLogCapture.logLifecycle(`${hostedChild ? 'hosted in service-manager' : 'spawned'} on port ${runtime.port} using data dir ${launch.dataDir}`)
   startedChild.stdout?.on('data', startedLogCapture.captureStdout)
   startedChild.stderr?.on('data', (chunk: Buffer | string) => {
     processController.stderrTail = appendTail(
@@ -651,19 +669,23 @@ export async function stopKunChildAndWait(options: { deadline?: number } = {}): 
   processController.markIntentionalStop(stoppingChild)
   const capture = processController.logCapture
   const deadline = options.deadline ?? Date.now() + 15_000
-  if (stoppingChild.exitCode === null && stoppingChild.signalCode === null) {
-    try {
-      if (stoppingChild.connected) {
-        stoppingChild.send({ type: 'kun-runtime-stop' }, () => undefined)
+  if (isHostedRuntimeChild(stoppingChild)) {
+    await stopHostedRuntimeChild(stoppingChild, Math.max(1_000, Math.min(10_000, deadline - Date.now())))
+  } else {
+    if (stoppingChild.exitCode === null && stoppingChild.signalCode === null) {
+      try {
+        if (stoppingChild.connected) {
+          stoppingChild.send({ type: 'kun-runtime-stop' }, () => undefined)
+        }
+        if (process.platform !== 'win32') stoppingChild.kill('SIGTERM')
+      } catch {
+        /* already gone */
       }
-      if (process.platform !== 'win32') stoppingChild.kill('SIGTERM')
-    } catch {
-      /* already gone */
     }
+    await waitForKunChildExit(stoppingChild, Math.max(0, Math.min(10_000, deadline - Date.now() - 1_000)))
+    // A direct child's exit is not proof that its shell/helper descendants died.
+    await stopOwnedProcess(stoppingChild, { graceMs: 0, timeoutMs: Math.max(1, deadline - Date.now()) })
   }
-  await waitForKunChildExit(stoppingChild, Math.max(0, Math.min(10_000, deadline - Date.now() - 1_000)))
-  // A direct child's exit is not proof that its shell/helper descendants died.
-  await stopOwnedProcess(stoppingChild, { graceMs: 0, timeoutMs: Math.max(1, deadline - Date.now()) })
   processController.clearChild(stoppingChild)
   if (capture) {
     processController.logCapture = null

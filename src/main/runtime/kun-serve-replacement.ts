@@ -56,6 +56,7 @@ export type KunServeReplacementDependencies = {
   removeDiscovery: typeof removeRuntimeDiscovery
   withAncillaryWriter: typeof withRuntimeDataDirAncillaryWriter
   unregister: typeof unregisterRuntimeWithManager
+  hostedInManagerPid?: number
 }
 
 const defaultDependencies: KunServeReplacementDependencies = {
@@ -128,6 +129,17 @@ async function stopExactSharedRuntimeForReplacementWithDependencies(
       return settleChangedRuntimeOwner(dataDir, target, scope, deps)
     }
     await deps.requestShutdown(target, fetchImpl)
+    if (isCoHostedWithManager(target, scope, deps)) {
+      if (await waitForHostedRuntimeUnregistered(dataDir, target, fetchImpl, scope, deps, 15_000)) {
+        await removeExactOwnership(dataDir, target, scope, deps)
+        return { stopped: true, forced: false }
+      }
+      throw replacementFailure(
+        runtimeFlavorFor(target, scope),
+        target.discovery.pid,
+        new Error(`timed out waiting for hosted Kun runtime inside Manager PID ${target.discovery.pid} to unregister`)
+      )
+    }
     if (await deps.waitForExit(target.discovery.pid, 15_000)) {
       await removeExactOwnership(dataDir, target, scope, deps)
       return { stopped: true, forced: false }
@@ -160,6 +172,9 @@ async function forceVerifiedReplacement(
   if (!current.ok) throw replacementFailure(runtimeFlavorFor(target, scope), target.discovery.pid, originalError)
   if (!sameRuntimeOwner(target, current.value)) {
     return settleChangedRuntimeOwner(dataDir, target, scope, deps, originalError)
+  }
+  if (isCoHostedWithManager(target, scope, deps)) {
+    throw replacementFailure(runtimeFlavorFor(target, scope), target.discovery.pid, originalError)
   }
 
   const flavor = runtimeFlavorFor(target, scope)
@@ -204,6 +219,7 @@ async function targetStillMatches(
   const current = await inspectTarget(dataDir, fetchImpl, scope, deps)
   if (!current.ok || !current.value || !sameRuntimeOwner(target, current.value)) return false
   if (target.discovery.pid === process.pid) return false
+  if (isCoHostedWithManager(target, scope, deps)) return false
   const identity = await deps.processIdentity(target.discovery.pid).catch(() => null)
   return identityMatchesExpectedRuntime(
     identity,
@@ -227,7 +243,7 @@ async function settleChangedRuntimeOwner(
   deps: KunServeReplacementDependencies,
   originalError: unknown = new Error('Runtime ownership changed before shutdown')
 ): Promise<KunServeReplacementReport> {
-  if (!(await deps.waitForExit(target.discovery.pid, 0))) {
+  if (!isCoHostedWithManager(target, scope, deps) && !(await deps.waitForExit(target.discovery.pid, 0))) {
     throw replacementFailure(
       runtimeFlavorFor(target, scope),
       target.discovery.pid,
@@ -236,6 +252,33 @@ async function settleChangedRuntimeOwner(
   }
   await removeExactOwnership(dataDir, target, scope, deps)
   return { stopped: true, forced: false }
+}
+
+function isCoHostedWithManager(
+  target: SharedRuntimeReplacementInspection,
+  scope: SharedRuntimeScope,
+  deps: KunServeReplacementDependencies
+): boolean {
+  const managerPid = deps.hostedInManagerPid ?? scope.manager?.discovery.pid
+  return managerPid !== undefined && target.discovery.pid === managerPid
+}
+
+async function waitForHostedRuntimeUnregistered(
+  dataDir: string,
+  target: SharedRuntimeReplacementInspection,
+  fetchImpl: typeof fetch,
+  scope: SharedRuntimeScope,
+  deps: KunServeReplacementDependencies,
+  timeoutMs: number
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const current = await inspectTarget(dataDir, fetchImpl, scope, deps)
+    if (current.ok && !sameRuntimeOwner(target, current.value)) return true
+    await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, 50))
+  }
+  const finalCheck = await inspectTarget(dataDir, fetchImpl, scope, deps)
+  return finalCheck.ok && !sameRuntimeOwner(target, finalCheck.value)
 }
 
 function runtimeFlavorFor(

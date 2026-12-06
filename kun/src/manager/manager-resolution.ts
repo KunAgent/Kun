@@ -9,7 +9,7 @@ import {
   managerDiscoveryPath,
   type ManagerDiscoveryRecord
 } from './manager-discovery.js'
-import { KUN_MANAGER_CAPABILITIES } from './service-manager.js'
+import { KUN_MANAGER_CAPABILITIES } from './manager-capabilities.js'
 import { processIsAlive, safeManagerUrl } from './manager-client-support.js'
 import { AppSessionOwnerSchema, sameAppSessionOwner } from '../contracts/app-session-owner.js'
 

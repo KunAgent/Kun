@@ -29,6 +29,7 @@ import {
 import type { RuntimeClientOwnerKind } from '../../../kun/src/contracts/runtime-owner.js'
 import type { RuntimeDiscoveryRecord } from '../../../kun/src/server/runtime-discovery.js'
 import { stopSharedRuntimeForReplacement } from './kun-serve-replacement'
+import { isHostedRuntimeChild } from './hosted-runtime-child'
 import {
   resolveCliRuntimeFlavor,
   runtimeBuildIdForFlavor
@@ -133,6 +134,9 @@ export const kunRuntimeAdapter = {
    * use a narrowly verified termination fallback when graceful shutdown fails.
    */
   async stopSharedForReplacementAndWait(settings: AppSettingsV1): Promise<void> {
+    if (isHostedRuntimeChild(currentKunChild())) {
+      await stopKunChildAndWait()
+    }
     const dataDir = expandDataDir(getKunRuntimeSettings(settings).dataDir)
     await stopSharedRuntimeForReplacement(dataDir, fetch, sharedRuntimeScope(dataDir))
     await stopKunChildAndWait()

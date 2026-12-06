@@ -22,6 +22,7 @@ import {
   monitorManagerOwner,
   stopManagerAfterOwnerLoss
 } from './manager-owner-channel.js'
+import { attachHostedRuntimeIpc } from './manager-hosted-runtime.js'
 
 export const KUN_MANAGER_READY_PREFIX = 'KUN_MANAGER_READY '
 
@@ -63,6 +64,7 @@ export async function main(): Promise<number> {
       : {})
   })
   process.title = 'kun-service-manager'
+  const hostedRuntime = attachHostedRuntimeIpc(handle)
   process.stdout.write(`${KUN_MANAGER_READY_PREFIX}${JSON.stringify({
     pid: process.pid,
     instanceId,
@@ -75,7 +77,9 @@ export async function main(): Promise<number> {
     const stop = (ownerLost = false) => {
       if (stopping) return
       stopping = true
+      hostedRuntime.dispose()
       void (async () => {
+        await hostedRuntime.stopActive(10_000).catch(() => undefined)
         if (ownerLost) {
           await stopManagerAfterOwnerLoss(handle)
           return

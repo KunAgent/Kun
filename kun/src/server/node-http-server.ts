@@ -19,10 +19,13 @@ export async function startNodeHttpServer(input: {
   faultInjection?: FaultInjectionController
   /** Pre-dispatch credential fence (kgw_ harness tokens) run before routing. */
   requestGuard?: KgwRequestGuard
+  /** Optional context wrapper applied around each incoming HTTP request. */
+  wrapRequest?: <T>(fn: () => T) => T
 }): Promise<NodeHttpServerHandle> {
   const activeRequests = new Set<Promise<void>>()
   const server = createServer((request, response) => {
-    const active = handleNodeRequest(input.router, request, response, input.faultInjection, input.requestGuard)
+    const run = () => handleNodeRequest(input.router, request, response, input.faultInjection, input.requestGuard)
+    const active = (input.wrapRequest ? input.wrapRequest(run) : run())
       .finally(() => activeRequests.delete(active))
     activeRequests.add(active)
   })

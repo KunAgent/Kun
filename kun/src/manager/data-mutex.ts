@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { RuntimeFlavorSchema, type RuntimeFlavor } from '../contracts/runtime-flavor.js'
+import { isInPhysicalManagerScope } from './physical-owner-context.js'
 import type { ManagerResourceFence } from './resource-lease-state.js'
 import { openManagerRequestSignal } from './manager-client-lifetime.js'
 import { waitForManagerPersistence } from './manager-persistence-retry.js'
@@ -286,6 +287,7 @@ function managerRuntimeIdentity(): {
   flavor: RuntimeFlavor
   instanceId: string
 } | null {
+  if (isInPhysicalManagerScope()) return null
   const baseUrl = process.env.KUN_MANAGER_BASE_URL?.trim().replace(/\/+$/u, '')
   const token = process.env.KUN_MANAGER_TOKEN?.trim()
   const instanceId = process.env.KUN_RUNTIME_INSTANCE_ID?.trim()
