@@ -1,7 +1,7 @@
 import { clearHighlightCodeCache } from './code-highlighting'
 import { clearMermaidCache } from './mermaid-render'
 import { disposeIdlePdfWorker } from './pdf-worker-pool'
-import { terminateWorkParseWorker } from '../write/markdown/parse-work-async'
+import { disposeIdleWorkParseWorker } from '../write/markdown/parse-work-async'
 
 /**
  * Releases rebuildable renderer caches and idle workers when the window hides
@@ -11,5 +11,5 @@ export function trimRendererMemoryCaches(): void {
   clearHighlightCodeCache()
   clearMermaidCache()
   disposeIdlePdfWorker()
-  terminateWorkParseWorker()
+  disposeIdleWorkParseWorker()
 }

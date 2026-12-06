@@ -23,6 +23,7 @@ type Pending = {
 
 let worker: Worker | null = null
 let idleTimer: ReturnType<typeof setTimeout> | null = null
+let terminateWhenIdle = false
 let requestId = 0
 const pending = new Map<number, Pending>()
 
@@ -41,16 +42,42 @@ function scheduleIdleTerminate(): void {
   }, WORK_PARSE_WORKER_IDLE_TERMINATE_MS)
 }
 
+/**
+ * Terminates the shared worker immediately when idle, or marks it for
+ * immediate teardown once in-flight parse requests finish so callers never
+ * see a stalled promise.
+ */
+export function disposeIdleWorkParseWorker(): void {
+  if (!worker) return
+  if (pending.size === 0) {
+    terminateWorkParseWorker()
+    return
+  }
+  cancelIdleTerminate()
+  terminateWhenIdle = true
+}
+
 export function terminateWorkParseWorker(): void {
   cancelIdleTerminate()
-  if (!worker) return
-  worker.terminate()
-  worker = null
+  terminateWhenIdle = false
+  if (worker) {
+    worker.terminate()
+    worker = null
+  }
+  if (pending.size > 0) {
+    const error = new Error('Markdown parse worker terminated')
+    const entries = [...pending.values()]
+    pending.clear()
+    for (const entry of entries) {
+      entry.reject(error)
+    }
+  }
 }
 
 function getWorker(): Worker | null {
   if (typeof Worker === 'undefined') return null
   cancelIdleTerminate()
+  terminateWhenIdle = false
   if (!worker) {
     try {
       worker = new Worker(new URL('./parse-worker.ts', import.meta.url), { type: 'module' })
@@ -62,7 +89,10 @@ function getWorker(): Worker | null {
       const entry = pending.get(response.id)
       if (!entry) return
       pending.delete(response.id)
-      if (pending.size === 0) scheduleIdleTerminate()
+      if (pending.size === 0) {
+        if (terminateWhenIdle) terminateWorkParseWorker()
+        else scheduleIdleTerminate()
+      }
       if (!response.ok) {
         entry.reject(new Error(response.error))
         return
@@ -74,11 +104,13 @@ function getWorker(): Worker | null {
       })
     }
     worker.onerror = () => {
-      for (const entry of pending.values()) {
-        entry.reject(new Error('Markdown parse worker failed'))
-      }
+      const error = new Error('Markdown parse worker failed')
+      const entries = [...pending.values()]
       pending.clear()
       terminateWorkParseWorker()
+      for (const entry of entries) {
+        entry.reject(error)
+      }
     }
   }
   return worker

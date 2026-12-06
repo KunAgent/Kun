@@ -10,6 +10,7 @@ import { registerBuiltinGitHubMcpAuthorizationIpc } from '../github-mcp-authoriz
 import { ensureBundledSkills } from '../skill-bundled'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
 import { registerLazyIpcGroup } from './lazy-ipc-group'
+import { scheduleStorageCleanupAutostart } from './storage-cleanup-autostart'
 import { registerAppContentIpcHandlers } from './register-app-content-ipc-handlers'
 import { registerAppFileIpcHandlers } from './register-app-file-ipc-handlers'
 import { registerAppGitIpcHandlers } from './register-app-git-ipc-handlers'
@@ -143,13 +144,16 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       registerAppGitTurnUndoIpcHandlers(options)
     }
   })
-  registerLazyIpcGroup({
+  const storageCleanupGroup = registerLazyIpcGroup({
     ipcMain,
     channels: STORAGE_CLEANUP_CHANNELS,
     register: async () => {
       const { registerAppStorageCleanupIpcHandlers } = await import('./register-app-storage-cleanup-ipc-handlers')
       registerAppStorageCleanupIpcHandlers(options)
     }
+  })
+  scheduleStorageCleanupAutostart({
+    ensureLoaded: () => storageCleanupGroup.ensureLoaded()
   })
   registerAppFileIpcHandlers(options)
   registerLazyIpcGroup({

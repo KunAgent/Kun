@@ -137,6 +137,7 @@ export class DeferredMcpClient implements McpClientLike {
   private readonly idleDisconnectMs: number
   private activeCalls = 0
   private idleTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly intentionallyClosed = new WeakSet<McpClientLike>()
 
   constructor(
     private readonly connect: () => Promise<McpClientLike>,
@@ -164,6 +165,24 @@ export class DeferredMcpClient implements McpClientLike {
     this.idleTimer = undefined
   }
 
+  private attachLifecycle(client: McpClientLike): void {
+    if (!this.handlers) return
+    const handlers = this.handlers
+    client.setLifecycleHandlers?.({
+      onError: (error) => {
+        if (this.intentionallyClosed.has(client) || this.real !== client) return
+        handlers.onError?.(error)
+      },
+      onClose: () => {
+        if (this.intentionallyClosed.has(client) || this.real !== client) return
+        this.real = undefined
+        this.connecting = undefined
+        this.cancelIdleDisconnect()
+        handlers.onClose?.()
+      }
+    })
+  }
+
   private scheduleIdleDisconnect(): void {
     this.cancelIdleDisconnect()
     if (this.closed || !this.real || this.activeCalls > 0 || this.idleDisconnectMs <= 0) return
@@ -172,8 +191,10 @@ export class DeferredMcpClient implements McpClientLike {
       this.idleTimer = undefined
       if (this.closed || this.activeCalls > 0 || !this.real) return
       const client = this.real
+      this.intentionallyClosed.add(client)
       this.real = undefined
       this.connecting = undefined
+      client.setLifecycleHandlers?.({ onError: () => undefined, onClose: () => undefined })
       void client.close().catch(() => undefined)
     }, this.idleDisconnectMs)
     this.idleTimer.unref?.()
@@ -237,7 +258,7 @@ export class DeferredMcpClient implements McpClientLike {
 
   setLifecycleHandlers(handlers: McpClientLifecycleHandlers): void {
     this.handlers = handlers
-    this.real?.setLifecycleHandlers?.(handlers)
+    if (this.real) this.attachLifecycle(this.real)
   }
 
   async close(): Promise<void> {
@@ -247,6 +268,10 @@ export class DeferredMcpClient implements McpClientLike {
     this.connecting = undefined
     const real = this.real ?? await pending?.catch(() => undefined)
     this.real = undefined
+    if (real) {
+      this.intentionallyClosed.add(real)
+      real.setLifecycleHandlers?.({ onError: () => undefined, onClose: () => undefined })
+    }
     await real?.close()
   }
 
@@ -255,11 +280,13 @@ export class DeferredMcpClient implements McpClientLike {
     if (this.closed) return Promise.reject(new Error('MCP client is closed'))
     this.connecting ??= this.connect().then(async (client) => {
       if (this.closed) {
+        this.intentionallyClosed.add(client)
+        client.setLifecycleHandlers?.({ onError: () => undefined, onClose: () => undefined })
         await client.close().catch(() => undefined)
         throw new Error('MCP client is closed')
       }
       this.real = client
-      if (this.handlers) client.setLifecycleHandlers?.(this.handlers)
+      this.attachLifecycle(client)
       // Refresh the cached catalog for the next start; this session keeps the
       // catalog it already advertised.
       void refreshCatalog(client, this.recordCatalog).catch(() => undefined)

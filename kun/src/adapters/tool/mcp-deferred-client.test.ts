@@ -124,4 +124,65 @@ describe('deferred stdio MCP connects', () => {
       vi.useRealTimers()
     }
   })
+
+  it('does not trigger lifecycle error or close diagnostics on intentional idle disconnect, while still reporting unexpected crashes', async () => {
+    vi.useFakeTimers()
+    try {
+      type TestClient = McpClientLike & {
+        emitClose: () => void
+        emitError: (error: Error) => void
+      }
+      const makeClient = (turn: number): TestClient => {
+        let handlers: Parameters<NonNullable<McpClientLike['setLifecycleHandlers']>>[0] = {}
+        const client: TestClient = {
+          listTools: vi.fn(async () => ({ tools: [lookup] })),
+          callTool: vi.fn(async () => ({ turn })),
+          setLifecycleHandlers: (next) => { handlers = next },
+          // Simulate SDK stdio transport firing onClose when close() tears down the child.
+          close: vi.fn(async () => { handlers.onClose?.() }),
+          emitClose: () => { handlers.onClose?.() },
+          emitError: (error) => { handlers.onError?.(error) }
+        }
+        return client
+      }
+
+      const first = makeClient(1)
+      const second = makeClient(2)
+      const pool = [first, second]
+      let index = 0
+      const connect = vi.fn(async () => pool[index++]!)
+      const onClose = vi.fn()
+      const onError = vi.fn()
+
+      const deferred = new DeferredMcpClient(connect, [lookup], () => undefined, { idleDisconnectMs: 1_000 })
+      deferred.setLifecycleHandlers({ onClose, onError })
+
+      await expect(deferred.callTool({ name: 'lookup', arguments: {} })).resolves.toEqual({ turn: 1 })
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(first.close).toHaveBeenCalledTimes(1)
+      expect(deferred.connected).toBe(false)
+      expect(onClose).not.toHaveBeenCalled()
+      expect(onError).not.toHaveBeenCalled()
+
+      // Even a late transport event from the idle-closed child is ignored.
+      first.emitClose()
+      first.emitError(new Error('late EOF'))
+      expect(onClose).not.toHaveBeenCalled()
+      expect(onError).not.toHaveBeenCalled()
+
+      // After reconnecting, an unexpected transport crash still notifies the outer lifecycle handler.
+      await expect(deferred.callTool({ name: 'lookup', arguments: {} })).resolves.toEqual({ turn: 2 })
+      expect(deferred.connected).toBe(true)
+      second.emitError(new Error('broken pipe'))
+      second.emitClose()
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(deferred.connected).toBe(false)
+
+      await deferred.close()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
