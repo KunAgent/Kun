@@ -1,7 +1,9 @@
 const { spawnSync } = require('node:child_process')
 const { patchElectronBuilderKeychain } = require('./patch-electron-builder-keychain.cjs')
+const { patchVendoredTar } = require('./patch-control-host-tar.cjs')
 
 patchElectronBuilderKeychain()
+patchVendoredTar()
 
 function run(command, args, options = {}) {
   return spawnSync(command, args, {

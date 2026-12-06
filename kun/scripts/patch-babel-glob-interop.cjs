@@ -20,12 +20,12 @@ function patchInstalledModule(entry = require.resolve('babel-plugin-module-resol
   const packageRoot = dirname(dirname(entry))
   const plugin = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'))
   const glob = createRequire(entry)('glob/package.json')
-  if (plugin.version !== '5.0.2' || glob.version !== '14.0.3') {
+  if (plugin.version !== '5.0.2' || glob.version !== '15.0.0') {
     throw new Error(`Unexpected module-resolver/glob versions: ${plugin.version}/${glob.version}`)
   }
 
-  // glob 14 is required for the production security fix. Unlike glob 9 it
-  // marks its CommonJS namespace as __esModule but has no default export.
+  // Unlike glob 9, glob 15 marks its CommonJS namespace as __esModule
+  // but has no default export.
   const target = join(dirname(entry), 'normalizeOptions.js')
   const source = readFileSync(target, 'utf8')
   const patched = patchSource(source)

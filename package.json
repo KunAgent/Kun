@@ -207,7 +207,7 @@
     "unified": "11.0.5",
     "unist-util-visit": "^5.1.0",
     "vfile": "^6.0.3",
-    "ws": "8.21.1",
+    "ws": "8.23.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yaml": "2.9.0",
     "yauzl": "^3.4.0",
@@ -307,12 +307,20 @@
   },
   "overrides": {
     "@hono/node-server": "2.1.8",
+    "@kun/assistant-agent": {
+      "tar": "8.1.3"
+    },
+    "@kun/control-host": {
+      "tar": "8.1.3"
+    },
     "@tufjs/models": {
-      "minimatch": "11.0.3"
+      "minimatch": "11.0.10"
     },
     "adm-zip": "0.6.0",
     "basic-ftp": "6.2.6",
     "body-parser": "2.4.0",
+    "cross-spawn@^6": "6.0.10",
+    "cross-spawn@^7": "7.1.2",
     "fast-uri": "3.1.9",
     "hono": "4.13.18",
     "ip-address": "10.7.4",
@@ -323,6 +331,7 @@
     },
     "proxy-addr": "2.0.8",
     "qs": "6.16.1",
+    "terser": "5.51.4",
     "zod": "$zod"
   },
   "author": "Kun Contributors",

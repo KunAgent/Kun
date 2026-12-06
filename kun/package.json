@@ -137,11 +137,16 @@
   "overrides": {
     "@hono/node-server": "2.1.8",
     "babel-plugin-module-resolver": {
-      "glob": "14.0.3"
+      "glob": "15.0.0"
     },
     "basic-ftp": "6.2.6",
     "body-parser": "2.4.0",
+    "cross-spawn@^6": "6.0.10",
+    "cross-spawn@^7": "7.1.2",
     "fast-uri": "3.1.9",
+    "glob@15.0.0": {
+      "minimatch": "11.0.10"
+    },
     "hono": "4.13.18",
     "ip-address": "10.7.4",
     "proxy-addr": "2.0.8",
