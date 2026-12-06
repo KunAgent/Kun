@@ -12,6 +12,7 @@ import { createWindowsPrivacyDisplay } from './windows-privacy-display'
 import { createPrivacyDisplay } from './mac-privacy-display'
 import { exerciseViewerGameSwitch } from './computer-viewer-game'
 import { startRouteTest } from './computer-route-recovery'
+import { exerciseAudioRecovery } from './computer-audio-recovery'
 import { exerciseViewerQuality } from './computer-viewer-quality'
 import { exerciseDisplayRecovery } from './computer-display-recovery'
 import { exerciseControlCenter } from './computer-control-center'
@@ -42,6 +43,7 @@ const testRoutes = !!process.env.KUN_FIXTURE_TURN_BINARY
 const testAudio = process.env.KUN_FIXTURE_AUDIO_FAILURE === '1'
 let routeTest: Awaited<ReturnType<typeof startRouteTest>> | undefined
 let pulse: ReturnType<typeof setInterval> | undefined
+let audioStarts = 0, loseAudio: (() => void) | undefined
 const fullHd = measureSeconds > 0 || testQuality
 if (testViewer) app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 const iceServers = turnPort ? [{urls:'turn:127.0.0.1:' + turnPort,username:'fixture',credential:'loopback-test'}] : []
@@ -80,7 +82,8 @@ app.whenReady().then(async()=>{
         setupLease: async ms => { await guard?.setupLease(ms) },
         lease: async ms => { await guard?.lease(ms); leaseRenewals++ },
         input: async value => {
-          assert.ok(['key','text.commit','pointer.relative','pointer.gameButton'].includes(String(value.type)))
+          assert.ok(['key','text.commit','pointer.relative','pointer.gameButton'].includes(String(value.type)) ||
+            (testRoutes && value.type === 'pointer.move'))
           inputCount++
           if (privacyDisplay) await privacyDisplay.green()
         },
@@ -103,9 +106,11 @@ app.whenReady().then(async()=>{
         },
         detach:()=>clearInterval(frames)
       } : undefined
-      const capture=new ElectronDesktopCapture(id,receive,()=>join(app.getAppPath(),'control'),portal, samples=>{
+      const capture=new ElectronDesktopCapture(id,receive,()=>join(app.getAppPath(),'control'),portal, (samples, lost)=>{
         let timer: ReturnType<typeof setInterval> | undefined, phase=0
         return { async start() {
+          if (testAudio && ++audioStarts === 1) { lost(); throw Error('DESKTOP_AUDIO_UNAVAILABLE') }
+          loseAudio = () => { clearInterval(timer); lost() }
           timer=setInterval(()=>{
             const pcm=new Float32Array(960*2)
             for(let frame=0;frame<960;frame++) pcm[frame*2]=pcm[frame*2+1]=Math.sin(phase++*Math.PI/55)*0.2
@@ -191,7 +196,8 @@ app.whenReady().then(async()=>{
     service = host
   } else service=new RemoteDesktopService(deps)
   const configured = await service.configureRemoteAccess(true)
-  if (testViewer && !privacy) await service.configure({ enabled: true, displayTokens: configured.displays.map(display => display.token) })
+  if (testViewer && !privacy) await service.configure({ enabled: true, displayTokens: configured.displays.map(display => display.token),
+    ...(testAudio ? { allowGame: true, allowSystemAudio: true } : {}) })
   const testFullscreen = process.env.KUN_FIXTURE_FULLSCREEN === '1'
   const testRelay = process.env.KUN_FIXTURE_RELAY === '1'
   const testLocked = testFullscreen && !testRelay && readFileSync(join(app.getAppPath(), 'control/viewer/index.html'), 'utf8').includes('id="login-recovery"')
@@ -277,8 +283,9 @@ app.whenReady().then(async()=>{
     })
     ipcMain.handle(viewer.restart,async()=>{assert.equal((await service.status()).active,undefined);return config})
     await receiver.loadFile(join(app.getAppPath(),'control/viewer/index.html'))
-    if (testQuality || routeTest) {
-      const result = routeTest ? await routeTest.exercise(receiver) : await exerciseViewerQuality(receiver, () => captureWindow)
+    if (testQuality || routeTest || testAudio) {
+      const result = routeTest ? await routeTest.exercise(receiver, () => inputCount) : testAudio ?
+        await exerciseAudioRecovery(receiver, () => loseAudio!()) : await exerciseViewerQuality(receiver, () => captureWindow)
       receiver.webContents.send(viewer.event, { type: 'close', reason: 'user_ended' })
       const deadline = Date.now() + 10000
       while ((await service.status()).active) {

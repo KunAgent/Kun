@@ -21,12 +21,13 @@ export async function startRouteTest(binary: string) {
   const first = await relay(binary)
   const second = await relay(binary).catch(async error => { await first.stop(); throw error })
   let selected = first
+  let rejectRelay = false
   const calls: string[] = []
   return {
-    servers: () => [selected.config],
+    servers: () => [rejectRelay ? { ...selected.config, credential: 'unavailable' } : selected.config],
     signal(method: string) { if (method !== 'desktop.signal.ice') calls.push(method) },
     stop: async () => { await Promise.all([first.stop(), second.stop()]) },
-    async exercise(window: BrowserWindow) {
+    async exercise(window: BrowserWindow, inputs: () => number) {
       const evaluate = (code: string) => window.webContents.executeJavaScript(code)
       const wait = async (name: string, condition: string, signal: () => boolean = () => true) => {
         const until = Date.now() + 19000
@@ -67,19 +68,37 @@ export async function startRouteTest(binary: string) {
           error: el('overlay-detail').textContent, button: el('switch-route').textContent
         })
         window.switchRoute = () => el('switch-route').click()
+        window.movePointer = () => {
+          const rect = el('video').getBoundingClientRect()
+          el('video').dispatchEvent(new PointerEvent('pointermove', { clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2 }))
+        }
       })()`)
+      const checkInput = async () => {
+        const before = inputs()
+        await evaluate('movePointer()')
+        await wait('input delivery', 'routeState().control', () => inputs() > before)
+      }
       await wait('first direct frame', "routeState().ready && routeState().link.includes('直连')")
       await evaluate("window.originalStream = document.getElementById('video').srcObject; document.getElementById('control').click()")
       await wait('acquire', 'routeState().control')
       await wait('direct renewal', 'routeState().control', () => calls.includes('desktop.session.get'))
       assert.equal(calls.filter(value => value === 'desktop.session.reconnect').length, 0)
+      await checkInput()
+      rejectRelay = true
+      await evaluate('switchRoute()')
+      await wait('unavailable relay preserves direct', "routeState().control && routeState().link.includes('直连') && document.getElementById('error-message').textContent.includes('新线路暂时不可用')")
+      await checkInput()
+      rejectRelay = false
       await evaluate('switchRoute()')
       await wait('direct to TURN', "routeState().control && routeState().link.includes('TURN 中继')")
+      await checkInput()
       const before = await evaluate('routeState()')
+      await evaluate('window.firstRelayTrack = window.originalStream.getVideoTracks()[0]; void 0')
       const restarts = () => calls.filter(value => value === 'desktop.session.reconnect').length
       const count = restarts()
       await wait('scheduled TURN renewal', "routeState().control && routeState().link.includes('TURN 中继')", () => restarts() > count)
-      await wait('relay answer', 'routeState().ready', () => calls.filter(value => value === 'desktop.session.answer').length >= 3)
+      await wait('relay handoff', 'routeState().ready && routeState().control && originalStream.getVideoTracks()[0] !== firstRelayTrack && routeState().frames > ' + (before.frames + 12),
+        () => calls.filter(value => value === 'desktop.session.answer').length >= 3)
       selected = second
       const cut = Date.now(), beforeCut = await evaluate('routeState()')
       await first.stop()
@@ -89,10 +108,15 @@ export async function startRouteTest(binary: string) {
       const recovered = await evaluate('routeState()')
       assert.equal(recovered.control, false, 'an interrupted connection must require explicit control')
       assert.ok(recovered.frames > before.frames)
+      await evaluate("document.getElementById('control').click()")
+      await wait('explicit reacquisition', 'routeState().control')
+      await checkInput()
       await evaluate('switchRoute()')
       await wait('return to direct', "routeState().ready && routeState().link.includes('直连')")
+      await checkInput()
       assert.equal(await evaluate("document.getElementById('video').srcObject === window.originalStream"), true)
-      return { directRenewal: true, turnRenewal: true, replacementRelay: true, recoveredMs, returnedDirect: true, sameStream: true }
+      return { directRenewal: true, failedRoutePreserved: true, turnRenewal: true, replacementRelay: true,
+        recoveredMs, returnedDirect: true, sameStream: true, inputs: inputs() }
     }
   }
 }
