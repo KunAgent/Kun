@@ -364,7 +364,7 @@ export function createKunToolBridgeHost(deps: KunToolBridgeHostDeps): KunToolBri
       abortSignal: opts.signal,
       ...deps.toolContextBoundary,
       ...(turn.orchestration ? { orchestration: turn.orchestration } : {}),
-      ...(turn.harnessId ? { harnessId: turn.harnessId } : {}),
+      ...((turn.harnessId ?? thread.harnessId) ? { harnessId: turn.harnessId ?? thread.harnessId } : {}),
       managerToolBridgeAvailable: Boolean(deps.toolHost),
       agentSurface: turn.agentSurface ?? thread.agentSurface ?? 'code',
       collaborationEnabled: turn.collaborationEnabled ?? thread.collaboration?.enabled ?? thread.workspaceMode === 'ade',

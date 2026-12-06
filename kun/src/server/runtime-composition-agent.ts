@@ -37,6 +37,7 @@ import { COMPONENT_DESIGN_TOOL_NAME } from '../adapters/tool/component-design-to
 import { CONVERSATION_VISUALIZATION_TOOL_NAME } from '../adapters/tool/conversation-visualization-tool-provider.js'
 import { DESIGN_OPEN_TOOL_NAME } from '../adapters/tool/design-open-tool.js'
 import { DIAGRAM_VISUALIZATION_TOOL_NAME } from '../adapters/tool/diagram-visualization-tool-provider.js'
+import { FAST_CONTEXT_TOOL_NAME } from '../adapters/tool/fast-context-tool-provider.js'
 import { REPORT_OPEN_TOOL_NAME } from '../adapters/tool/report-open-tool.js'
 import { FileTeamStore } from '../ade/team-store.js'
 import { handleAdeThreadDeleted } from '../ade/team-lifecycle.js'
@@ -191,6 +192,7 @@ export async function createRuntimeAgentComposition(
     // ACP and Codex transcripts only carry their own MCP call items; record
     // Kun's card/visual tool results and MCP App / Gen UI sidebands so GUI cards and panels still open.
     recordResultItemTools: new Set([
+      FAST_CONTEXT_TOOL_NAME,
       DESIGN_OPEN_TOOL_NAME,
       COMPONENT_DESIGN_TOOL_NAME,
       REPORT_OPEN_TOOL_NAME,

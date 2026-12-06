@@ -23,7 +23,9 @@ import {
   FAST_CONTEXT_PROVIDER_ID,
   FAST_CONTEXT_QUEUE_TIMEOUT_MS,
   FAST_CONTEXT_TOOL_NAME,
-  buildFastContextToolProvider
+  buildFastContextToolProvider,
+  createFastContextModelRouteSupport,
+  FAST_CONTEXT_DIRECT_MODEL_REQUIRED_ERROR
 } from './fast-context-tool-provider.js'
 
 function makeRuntime(dir: string, executor: ChildRunExecutor): DelegationRuntime {
@@ -325,5 +327,92 @@ describe('fast_context Fast Context provider', () => {
     for (const forbidden of ['bash', 'web_search', 'web_fetch', 'repo_map', 'find', 'ls', 'write', 'edit', 'delegate_task']) {
       expect(FAST_CONTEXT_ALLOWED_TOOLS).not.toContain(forbidden)
     }
+  })
+
+  it('falls back to a direct Kun HTTP model for third-party native-login turns in inherit mode', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'fast-context-tool-'))
+    let received: Record<string, unknown> | undefined
+    const runtime = makeRuntime(dir, async (input) => {
+      received = { ...input, signal: undefined }
+      return { summary: 'done', evidencePack: evidencePack(input.fastContextTasks ?? []) }
+    })
+    const routeSupport = createFastContextModelRouteSupport({
+      options: () => ({
+        model: 'deepseek-chat',
+        activeProviderId: 'deepseek',
+        providers: {
+          deepseek: { kind: 'http', apiKey: 'sk-test', selectedModel: 'deepseek-chat' },
+          'claude-sub': { kind: 'agent-sdk', selectedModel: 'claude-opus-5' }
+        }
+      })
+    })
+    const tool = buildFastContextToolProvider(runtime, () => ({ enabled: true }), routeSupport)[0]!.tools[0]!
+
+    // Antigravity ACP native-login (no providerId, foreign model id).
+    const agyContext = {
+      ...baseContext,
+      harnessId: 'antigravity',
+      actingModelRoute: { model: 'gemini-4-neon' },
+      reasoningEffort: 'xhigh',
+      serviceTier: 'priority' as const
+    }
+    expect(tool.shouldAdvertise?.(agyContext)).toBe(true)
+    const agyResult = await tool.execute({ tasks: tasks(1) }, agyContext)
+    expect(agyResult.isError).toBe(false)
+    expect(received).toMatchObject({ model: 'deepseek-chat', providerId: 'deepseek' })
+    expect(received?.serviceTier).toBeUndefined()
+    expect(received?.reasoningEffort).toBeUndefined()
+
+    // Claude Code native-login (non-HTTP providerId).
+    received = undefined
+    const claudeContext = {
+      ...baseContext,
+      harnessId: 'claude-code',
+      actingModelRoute: { model: 'claude-opus-5', providerId: 'claude-sub' }
+    }
+    expect(tool.shouldAdvertise?.(claudeContext)).toBe(true)
+    await tool.execute({ tasks: tasks(1) }, claudeContext)
+    expect(received).toMatchObject({ model: 'deepseek-chat', providerId: 'deepseek' })
+
+    // Third-party kun-gateway mode (direct HTTP providerId) preserves parent route.
+    received = undefined
+    const gatewayContext = {
+      ...baseContext,
+      harnessId: 'opencode',
+      actingModelRoute: { model: 'deepseek-reasoner', providerId: 'deepseek' },
+      reasoningEffort: 'high'
+    }
+    expect(tool.shouldAdvertise?.(gatewayContext)).toBe(true)
+    await tool.execute({ tasks: tasks(1) }, gatewayContext)
+    expect(received).toMatchObject({ model: 'deepseek-reasoner', providerId: 'deepseek', reasoningEffort: 'high' })
+  })
+
+  it('hides and refuses fast_context on third-party native-login turns when no direct Kun model is configured', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'fast-context-tool-'))
+    let runs = 0
+    const runtime = makeRuntime(dir, async () => {
+      runs += 1
+      return { summary: 'unreachable' }
+    })
+    const routeSupport = createFastContextModelRouteSupport({
+      options: () => ({
+        model: 'claude-opus-5',
+        activeProviderId: 'claude-sub',
+        providers: {
+          'claude-sub': { kind: 'agent-sdk', selectedModel: 'claude-opus-5' }
+        }
+      })
+    })
+    const tool = buildFastContextToolProvider(runtime, () => ({ enabled: true }), routeSupport)[0]!.tools[0]!
+    const agyContext = {
+      ...baseContext,
+      harnessId: 'antigravity',
+      actingModelRoute: { model: 'gemini-4-neon' }
+    }
+    expect(tool.shouldAdvertise?.(agyContext)).toBe(false)
+    const result = await tool.execute({ tasks: tasks(1) }, agyContext)
+    expect(result.isError).toBe(true)
+    expect(result.output).toEqual({ error: FAST_CONTEXT_DIRECT_MODEL_REQUIRED_ERROR })
+    expect(runs).toBe(0)
   })
 })

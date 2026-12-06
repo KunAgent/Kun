@@ -127,8 +127,8 @@ export const ANTIGRAVITY_CAPABILITIES: HarnessCapabilities = {
 
 /**
  * Codex app-server (`codex app-server`, P6): native thread/turn lifecycle,
- * steer/interrupt, fork/rollback, approvals and requestUserInput. Kun Tools
- * MCP and mediated fs/terminal are not wired for this transport yet.
+ * steer/interrupt, fork/rollback, approvals, requestUserInput, and turn-scoped
+ * Kun Tools MCP (`/mcp/kun`, narrowed off when `kunToolsMcp` is absent).
  */
 export const CODEX_APP_SERVER_CAPABILITIES: HarnessCapabilities = {
   statuses: {
@@ -138,7 +138,7 @@ export const CODEX_APP_SERVER_CAPABILITIES: HarnessCapabilities = {
     sameTurnSteer: { supported: true },
     switchModelMidSession: todo(),
     manualCompact: { supported: true },
-    kunTools: todo(),
+    kunTools: { supported: true },
     nativeToolInterception: { supported: true },
     fsMediated: up('codex app-server writes files directly'),
     terminalMediated: up('codex app-server runs commands directly'),
@@ -153,9 +153,9 @@ export const CODEX_APP_SERVER_CAPABILITIES: HarnessCapabilities = {
 /**
  * Pi rpc (`pi --mode rpc`): native session-file lifecycle
  * (switch_session/fork), steer/follow_up, abort, get_state handshake,
- * get_session_stats usage/context. Approvals ride the generated
- * kun-pi-bridge extension's `tool_call` interception; Kun Tools MCP and
- * mediated fs/terminal are not wired for this transport.
+ * get_session_stats usage/context. Approvals and turn-scoped Kun Tools
+ * (`/mcp/kun`) ride the generated kun-pi-bridge extension (narrowed off when
+ * `kunToolsMcp` is absent).
  */
 export const PI_RPC_CAPABILITIES: HarnessCapabilities = {
   statuses: {
@@ -168,7 +168,7 @@ export const PI_RPC_CAPABILITIES: HarnessCapabilities = {
     effort: { supported: true }, // set_thinking_level
     planMode: todo(),
     manualCompact: { supported: true },
-    kunTools: todo(), // Kun-tools MCP bridge not wired yet
+    kunTools: { supported: true },
     fsMediated: up('pi writes files directly'),
     terminalMediated: up('pi runs commands directly'),
     nativeContextTelemetry: { supported: true }, // get_session_stats.contextUsage

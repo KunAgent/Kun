@@ -19,6 +19,7 @@ import {
   DEFAULT_APPROVAL_REVIEWER,
   mergeBuiltinSubagentProfiles,
   buildFastContextToolProvider,
+  createFastContextModelRouteSupport,
   DelegationRuntime,
   FileDelegationStore,
   createChildAgentExecutor,
@@ -467,6 +468,12 @@ export function createRuntimeRegistry(
       reason: services.browserUseProviders.reason
     }
   })
+  const fastContextRouteSupport = createFastContextModelRouteSupport({
+    options: () => core.activeOptions,
+    defaultIsDelegated: () =>
+      services.defaultIsAgentSdk || services.defaultIsCursorSdk || services.defaultIsAntigravity,
+    registeredDirectProviderIds: () => model.directModelClient.registeredProviderIds()
+  })
   let registry = new CapabilityRegistry([
     buildHistoryReferenceToolProvider(core.historyReferences),
     roomResultProvider(threadStore),
@@ -486,7 +493,8 @@ export function createRuntimeRegistry(
     ...buildDelegationToolProviders(delegationRuntime, subagentRouter),
     ...buildFastContextToolProvider(
       delegationRuntime,
-      () => core.activeOptions.fastContext
+      () => core.activeOptions.fastContext,
+      fastContextRouteSupport
     ),
     ...buildComponentDesignToolProviders(delegationRuntime),
     ...buildDiagramVisualizationToolProvider(
@@ -511,6 +519,7 @@ export function createRuntimeRegistry(
     services,
     createChildDelegatedRuntime,
     delegationRuntime,
+    fastContextRouteSupport,
     get capabilities() { return capabilities },
     set capabilities(value: typeof capabilities) { capabilities = value },
     get registry() { return registry },

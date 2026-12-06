@@ -11,6 +11,7 @@ import { isDesignOpenBlock } from '../../agent/design-open-request'
 import { isReportOpenBlock } from '../../agent/report-open-request'
 import { isPendingRenderChartTool } from '../../agent/chart-spec-adapter'
 import { isPendingPaperReportTool } from '../../agent/paper-list-adapter'
+import { isRedundantBridgedFastContextBlock } from './fast-context-card-copy'
 import { latestComponentPrototypeBlocks } from './component-prototype-blocks'
 import {
   isAppendedUserBlock,
@@ -291,6 +292,8 @@ export function deriveTurnSections({
     if (isDesignOpenBlock(block)) continue
     // The report card renders the whole report; its arguments carry the data.
     if (isReportOpenBlock(block)) continue
+    // Suppress duplicate completed raw MCP/ACP/Pi wrapper rows when `/mcp/kun` recorded the canonical fast_context result.
+    if (isRedundantBridgedFastContextBlock(block, timelineBlocks)) continue
     if (isProcessBlock(block)) {
       processBlocks.push(block)
       processTimelineBlocks.push(block)

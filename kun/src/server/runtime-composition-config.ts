@@ -403,7 +403,8 @@ export function createRuntimeConfigController(
 	      ...buildDelegationToolProviders(nextDelegationRuntime, subagentRouter),
 	      ...buildFastContextToolProvider(
 	        nextDelegationRuntime,
-	        () => activeOptions.fastContext
+	        () => activeOptions.fastContext,
+	        registryComposition.fastContextRouteSupport
 	      ),
 	      ...buildComponentDesignToolProviders(delegationRuntime),
 	      ...buildDiagramVisualizationToolProvider(

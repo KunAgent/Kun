@@ -49,6 +49,7 @@ export class PiSession implements HarnessSession {
   private readonly writePermissionMode:
     | ((mode: PiBridgePermissionMode) => void)
     | undefined
+  private readonly onDetach: (() => void) | undefined
   private readonly disposers: (() => void)[] = []
   /** The run in flight: `steer` waits for `ready`, and fails once `ended`. */
   private run: { ready: Promise<void>; ended: boolean } | undefined
@@ -59,7 +60,8 @@ export class PiSession implements HarnessSession {
     client: PiClient,
     providerSessionId: string,
     input: HarnessSessionStartInput,
-    writePermissionMode?: (mode: PiBridgePermissionMode) => void
+    writePermissionMode?: (mode: PiBridgePermissionMode) => void,
+    onDetach?: () => void
   ) {
     this.client = client
     this.providerSessionId = providerSessionId
@@ -67,6 +69,7 @@ export class PiSession implements HarnessSession {
     this.preparation = input.preparation
     this.replayedHistory = !input.preparation.resumed
     this.writePermissionMode = writePermissionMode
+    this.onDetach = onDetach
   }
 
   async runTurn(
@@ -197,6 +200,7 @@ export class PiSession implements HarnessSession {
     if (this.detached) return
     this.detached = true
     for (const dispose of this.disposers.splice(0)) dispose()
+    this.onDetach?.()
   }
 
   // -- turn boundary --------------------------------------------------------------

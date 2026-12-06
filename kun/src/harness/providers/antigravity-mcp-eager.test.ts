@@ -93,6 +93,102 @@ describe('selectAntigravityMcpToolList', () => {
     expect(wire.map((entry) => entry.name)).toEqual(['design_open'])
     expect(wire[0]?._meta).toEqual({ 'antigravity/alwaysLoad': true })
   })
+
+  it('always retains fast_context ahead of heavy visual tools and preserves property names like title/pattern during wire compaction', () => {
+    const fastContext = tool('fast_context', {
+      providerKind: 'delegation',
+      providerId: 'fast-context',
+      description: 'Run Fast Context repository retrieval.',
+      inputSchema: {
+        type: 'object',
+        title: 'FastContextInput',
+        additionalProperties: false,
+        properties: {
+          tasks: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 4,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                title: { type: 'string', minLength: 1, description: 'Short task title.' },
+                query: { type: 'string', minLength: 1, description: 'Scoped repository question.' },
+                pattern: { type: 'string', pattern: '^[a-z]+$', description: 'Optional pattern field.' },
+                default: { type: 'string', default: 'x', description: 'Optional default field.' }
+              },
+              required: ['title', 'query']
+            }
+          }
+        },
+        required: ['tasks']
+      }
+    })
+    const heavyVisuals = [
+      'design_open',
+      'design_component',
+      'report_open',
+      'render_chart',
+      'render_widget',
+      'show_diagram',
+      'show_visualization'
+    ].map((name) => tool(name, {
+      providerKind: 'built-in',
+      description: `${name} `.repeat(400),
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          title: { type: 'string', maxLength: 120, description: 'v'.repeat(600) },
+          payload: { type: 'string', minLength: 1, maxLength: 9000, description: 'p'.repeat(600) }
+        },
+        required: ['title']
+      }
+    }))
+    const workerCreate = tool('worker_create', {
+      providerKind: 'built-in',
+      description: 'Create a worker.'
+    })
+
+    const wire = selectAntigravityMcpToolList([...heavyVisuals, workerCreate, fastContext], { maxBytes: 14_000 })
+    const names = wire.map((entry) => entry.name)
+    expect(names).toContain('fast_context')
+    expect(names).toContain('design_open')
+    expect(names).toContain('worker_create')
+
+    // Under a tight budget that fits only one tool, fast_context wins over heavy Tier 0 visuals.
+    const tight = selectAntigravityMcpToolList([...heavyVisuals, workerCreate, fastContext], { maxBytes: 1_600 })
+    expect(tight.map((entry) => entry.name)).toContain('fast_context')
+    expect(tight.map((entry) => entry.name)).not.toContain('design_open')
+
+    const wireFastContext = wire.find((entry) => entry.name === 'fast_context')!
+    expect(wireFastContext.inputSchema).not.toHaveProperty('additionalProperties')
+    expect(wireFastContext.inputSchema).not.toHaveProperty('title')
+    const itemProps = (
+      (wireFastContext.inputSchema.properties as Record<string, Record<string, unknown>>).tasks
+        .items as Record<string, unknown>
+    ).properties as Record<string, Record<string, unknown>>
+    expect(Object.keys(itemProps)).toEqual(['title', 'query', 'pattern', 'default'])
+    expect(itemProps.pattern).not.toHaveProperty('pattern')
+    expect(itemProps.default).not.toHaveProperty('default')
+    // Original caller schema must not be mutated.
+    expect(fastContext.inputSchema).toHaveProperty('additionalProperties', false)
+  })
+
+  it('keeps tool descriptions and schemas verbatim when the eligible catalog already fits', () => {
+    const originalDesc = 'Full detailed description '.repeat(40)
+    const entry = tool('fast_context', {
+      description: originalDesc,
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { title: { type: 'string', minLength: 1 } }
+      }
+    })
+    const wire = selectAntigravityMcpToolList([entry], { maxBytes: 10_000 })
+    expect(wire[0]?.description).toBe(originalDesc)
+    expect(wire[0]?.inputSchema).toEqual(entry.inputSchema)
+  })
 })
 
 describe('selectAntigravityMcpToolListMeta', () => {

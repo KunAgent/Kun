@@ -78,7 +78,7 @@ import {
   type SessionUpdate
 } from './acp-schema.js'
 import type { AcpDebugLog } from './acp-jsonrpc.js'
-import { buildKunToolsMcpInstruction, type AcpMcpCapabilities, type KunToolsMcpProvider } from './kun-tools-mcp.js'
+import { buildKunToolsMcpInstruction, isFastContextAdvertisedForTurn, type AcpMcpCapabilities, type KunToolsMcpProvider } from './kun-tools-mcp.js'
 
 /** How long the runtime waits for prompt settlement after session/cancel. */
 export const ACP_CANCEL_SETTLE_MS = 5_000
@@ -488,8 +488,13 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       delivery = acpDesignDelivery(this.deps.designDelivery, thread, turn, kunToolsServers.length > 0, items, definition.id)
       const designInstruction = await delivery?.instructions(userItem.text)
       const clientSurface = resolveTurnClientSurface(turn)
+      const toolBridge = this.deps.kunToolBridge ?? this.deps.designDelivery?.bridge
       const kunToolsInstruction = kunToolsServers.length > 0
-        ? buildKunToolsMcpInstruction(kunToolsServers[0]!.name, clientSurface)
+        ? buildKunToolsMcpInstruction(kunToolsServers[0]!.name, clientSurface, {
+            fastContext: await isFastContextAdvertisedForTurn(toolBridge, {
+              threadId, turnId, harnessId: definition.id, actingModelRoute
+            })
+          })
         : undefined
       const prompt = buildAcpPromptBlocks({
         handoffBrief: turnHandoff?.brief.text,
@@ -676,6 +681,7 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       // Release the turn-scoped bridge listener/authorization even when a
       // preflight capability error fired before the prompt exchange existed.
       delivery?.close()
+      ;(this.deps.kunToolBridge ?? this.deps.designDelivery?.bridge)?.releaseTurn(threadId, turnId)
       void childSessions?.stop().catch(() => undefined)
       companions?.stop()
       if (cancelTimer) clearTimeout(cancelTimer)

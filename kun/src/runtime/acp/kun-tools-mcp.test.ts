@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildKunToolsMcpInstruction, KunToolsMcpProvider } from './kun-tools-mcp.js'
+import { buildKunToolsMcpInstruction, isFastContextAdvertisedForTurn, KunToolsMcpProvider } from './kun-tools-mcp.js'
 import { HarnessTokenService } from '../../harness/harness-token-service.js'
 import type { HarnessId } from '../../contracts/harness.js'
 
@@ -199,5 +199,55 @@ describe('KunToolsMcpProvider', () => {
     expect(tui).toContain('"kun-tools"')
     expect(tui).not.toContain('mcp_kun_canvas_canvas_create')
     expect(tui).not.toContain('Kun canvas')
+    expect(tui).not.toContain('fast_context')
+
+    const withFastContext = buildKunToolsMcpInstruction('kun-tools', 'gui', { fastContext: true })
+    expect(withFastContext).toContain('fast_context')
+    expect(withFastContext).toContain('mcp_list_tools')
+    expect(withFastContext).toContain('hintPaths')
+
+    const directPi = buildKunToolsMcpInstruction('kun-tools', 'gui', { fastContext: true, directTools: true })
+    expect(directPi).toContain('fast_context')
+    expect(directPi).toContain('registered directly')
+    expect(directPi).not.toContain('mcp_list_tools')
+  })
+
+  it('checks fast_context advertisement after harness wire projection', async () => {
+    const bridge = {
+      listTools: async () => [
+        {
+          name: 'design_open',
+          providerId: 'built-in',
+          providerKind: 'built-in' as const,
+          description: 'd'.repeat(100),
+          inputSchema: { type: 'object', properties: {} }
+        },
+        {
+          name: 'fast_context',
+          providerId: 'fast-context',
+          providerKind: 'built-in' as const,
+          description: 'Retrieve repo context',
+          inputSchema: { type: 'object', properties: {} }
+        }
+      ]
+    }
+    await expect(isFastContextAdvertisedForTurn(bridge, {
+      threadId: 'thr_1', turnId: 'turn_1', harnessId: 'antigravity'
+    })).resolves.toBe(true)
+
+    const withoutFastContext = {
+      listTools: async () => [
+        {
+          name: 'design_open',
+          providerId: 'built-in',
+          providerKind: 'built-in' as const,
+          description: 'open',
+          inputSchema: { type: 'object', properties: {} }
+        }
+      ]
+    }
+    await expect(isFastContextAdvertisedForTurn(withoutFastContext, {
+      threadId: 'thr_1', turnId: 'turn_1', harnessId: 'antigravity'
+    })).resolves.toBe(false)
   })
 })

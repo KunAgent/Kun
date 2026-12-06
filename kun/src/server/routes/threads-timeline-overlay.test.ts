@@ -359,6 +359,49 @@ describe('getThreadTimeline child-backed tool overlay', () => {
     expect(item.output).toMatchObject({ status: 'queued', detached: false })
   })
 
+  it('overlays bridged mcp__kun__fast_context JSON string and mcp:kun/fast_context CallToolResult outputs', async () => {
+    const baseItem = fastContextResult('thr_bridged_fc', 'thr_bridged_fc_turn', 'queued') as Extract<
+      TurnItem,
+      { kind: 'tool_result' }
+    >
+    const basePayload = baseItem.output
+    const setup = await timelineSetup('thr_bridged_fc', [
+      {
+        ...baseItem,
+        id: 'item_fc_claude',
+        toolName: 'mcp__kun__fast_context',
+        callId: 'call_fc_claude',
+        output: JSON.stringify(basePayload)
+      },
+      {
+        ...baseItem,
+        id: 'item_fc_codex',
+        toolName: 'mcp:kun/fast_context',
+        callId: 'call_fc_codex',
+        output: {
+          content: [{ type: 'text', text: JSON.stringify(basePayload) }]
+        }
+      }
+    ], [childRun('thr_bridged_fc', 'running', {
+      id: 'child_fast_context',
+      launcher: 'fast_context',
+      profile: 'explore',
+      detached: false
+    })])
+
+    const { body } = await timelineItem(setup)
+    expect(body.turns[0].items[0].output).toMatchObject({
+      childId: 'child_fast_context',
+      status: 'running',
+      child: { childId: 'child_fast_context', status: 'running' }
+    })
+    expect(body.turns[0].items[1].output).toMatchObject({
+      childId: 'child_fast_context',
+      status: 'running',
+      child: { childId: 'child_fast_context', status: 'running' }
+    })
+  })
+
   it('does not load child runs when no delegate result is on the page', async () => {
     const setup = await timelineSetup('thr_plain', [{
       id: 'item_plain_result', turnId: 'thr_plain_turn', threadId: 'thr_plain',

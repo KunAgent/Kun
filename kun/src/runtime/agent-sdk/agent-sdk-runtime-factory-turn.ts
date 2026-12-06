@@ -45,7 +45,12 @@ import {
 import { resolveTurnHandoff, type TurnHandoff } from '../../handoff/turn-handoff.js'
 import { userMessageTextWithComposerContexts } from '../../domain/composer-context.js'
 import { mkdir } from 'node:fs/promises'
-import { buildAdditionalWorkspacesInstruction, buildClientSurfaceInstruction } from '../../prompt/kun-prompt-context.js'
+import { FAST_CONTEXT_TOOL_NAME } from '../../adapters/tool/fast-context-tool-provider.js'
+import {
+  buildAdditionalWorkspacesInstruction,
+  buildClientSurfaceInstruction,
+  buildDelegatedFastContextInstruction
+} from '../../prompt/kun-prompt-context.js'
 import { projectTurnDynamicContext } from '../../prompt/turn-persona-context.js'
 import {
   assertAdditionalRootsSupported,
@@ -335,6 +340,7 @@ export function createAgentSdkTurnRuntimeDeps(
         graphPolicy?.phase === 'planning'
           ? await deps.graphHarnessSummary?.().catch(() => undefined)
           : undefined
+      const hasFastContext = bridgedTools.some((tool) => tool.name === FAST_CONTEXT_TOOL_NAME)
       const contextInstructions = [
         ...historyReferenceInstructions(thread),
         ...dispatchGuidanceForTools(bridgedTools, thread.id),
@@ -355,7 +361,8 @@ export function createAgentSdkTurnRuntimeDeps(
         ...turnDynamicContext.instructions,
         ...(skillResolution?.catalogInstruction ? [skillResolution.catalogInstruction] : []),
         ...(skillResolution?.instructions ?? []),
-        ...(bridgedTools.length ? [CLAUDE_KUN_TOOL_INSTRUCTION] : [])
+        ...(bridgedTools.length ? [CLAUDE_KUN_TOOL_INSTRUCTION] : []),
+        ...(hasFastContext ? [buildDelegatedFastContextInstruction({ toolName: `mcp__kun__${FAST_CONTEXT_TOOL_NAME}` })] : [])
       ]
 
       let preparation: DelegatedSessionPreparation | undefined

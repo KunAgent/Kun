@@ -29,9 +29,9 @@ export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
 ] as const
 
 export const KUN_TOOLS_MCP_INSTRUCTIONS = [
-  'Kun host tools for the active turn, including the built-in editable Kun canvas (mcp_kun_canvas_canvas_create, mcp_kun_canvas_canvas_open, mcp_kun_canvas_canvas_read, mcp_kun_canvas_canvas_apply, mcp_kun_canvas_canvas_list, mcp_kun_canvas_canvas_export),',
+  'Kun host tools for the active turn, including budgeted repository retrieval (fast_context, when advertised), the built-in editable Kun canvas (mcp_kun_canvas_canvas_create, mcp_kun_canvas_canvas_open, mcp_kun_canvas_canvas_read, mcp_kun_canvas_canvas_apply, mcp_kun_canvas_canvas_list, mcp_kun_canvas_canvas_export),',
   'UI design boards (design_open), interactive widgets (render_widget), and other Kun-managed capabilities.',
-  'If your client loads MCP tools lazily, list the tools on kun-tools before concluding a Kun canvas or desktop capability is unavailable.'
+  'If your client loads MCP tools lazily, list the tools on kun-tools before concluding fast_context, a Kun canvas, or a desktop capability is unavailable.'
 ].join(' ')
 
 // Must accommodate multi-screen design_open HTML payloads (up to 6 x 400 KB plus JSON escaping).

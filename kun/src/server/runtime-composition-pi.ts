@@ -62,6 +62,8 @@ export function buildPiRpcDeps(
       harnesses.detector.recordLaunchFailure(id, detail),
     ...(deps.debugSink ? { debugSink: deps.debugSink } : {}),
     nowIso: deps.nowIso,
+    ...(deps.kunToolsMcp ? { kunToolsMcp: deps.kunToolsMcp } : {}),
+    ...(deps.kunToolBridge ? { kunToolBridge: deps.kunToolBridge } : {}),
     ...(deps.taskWorkspaces ? { taskWorkspaces: deps.taskWorkspaces } : {})
   }
 }

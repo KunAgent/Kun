@@ -50,6 +50,7 @@ export class PiAgent implements HarnessAgent {
   private readonly client: PiClient
   private readonly process: HarnessProcess
   private readonly permissionFile: string | undefined
+  private readonly toolsFile: string | undefined
   /** 'kun' under kun-gateway (generated models.json); undefined otherwise. */
   private readonly gatewayProviderId: string | undefined
   private sessionOwner: string | undefined
@@ -60,12 +61,14 @@ export class PiAgent implements HarnessAgent {
     proc: HarnessProcess,
     info: HarnessAgentInfo,
     permissionFile: string | undefined,
-    gatewayProviderId: string | undefined
+    gatewayProviderId: string | undefined,
+    toolsFile?: string | undefined
   ) {
     this.client = client
     this.process = proc
     this.info = info
     this.permissionFile = permissionFile
+    this.toolsFile = toolsFile
     this.gatewayProviderId = gatewayProviderId
   }
 
@@ -90,6 +93,7 @@ export class PiAgent implements HarnessAgent {
     const bridgePath = join(bridgeDir, KUN_PI_BRIDGE_FILENAME)
     writeFileSync(bridgePath, kunPiBridgeSource(), { mode: 0o600 })
     const permissionFile = join(runDir, 'kun-permission.json')
+    const toolsFile = join(runDir, 'kun-tools.json')
 
     const args = [
       '--mode',
@@ -106,7 +110,7 @@ export class PiAgent implements HarnessAgent {
       validateLaunch: input.validateLaunch,
       command: input.command,
       args,
-      env: { ...input.env, KUN_PI_PERMISSION_FILE: permissionFile },
+      env: { ...input.env, KUN_PI_PERMISSION_FILE: permissionFile, KUN_PI_TOOLS_FILE: toolsFile },
       secretEnv: input.secretEnv,
       credentialEnv: input.credentialEnv,
       stripEnv: input.stripEnv,
@@ -124,7 +128,8 @@ export class PiAgent implements HarnessAgent {
         proc,
         { protocolName: 'pi-rpc', requiresAuthentication: undefined },
         permissionFile,
-        gatewayProviderId
+        gatewayProviderId,
+        toolsFile
       )
     } catch (error) {
       await proc.stop().catch(() => undefined)
@@ -255,11 +260,13 @@ export class PiAgent implements HarnessAgent {
     }
     this.sessionOwner = input.threadId
     this.sessionPath = state.sessionFile ?? input.preparation.nativeSessionId
+    this.writeKunToolsConfig(input.kunToolServers)
     return new PiSession(
       this.client,
       state.sessionFile ?? input.preparation.nativeSessionId ?? '',
       input,
-      (mode) => this.writePermissionMode(mode)
+      (mode) => this.writePermissionMode(mode),
+      () => this.clearKunToolsConfig()
     )
   }
 
@@ -289,7 +296,35 @@ export class PiAgent implements HarnessAgent {
     }
   }
 
+  /** Write the turn-scoped `/mcp/kun` HTTP descriptor inside the protected run dir (mode 0o600). */
+  writeKunToolsConfig(servers: HarnessSessionStartInput['kunToolServers']): void {
+    if (!this.toolsFile) return
+    const http = (servers ?? []).find(
+      (entry): entry is Extract<NonNullable<HarnessSessionStartInput['kunToolServers']>[number], { type: 'http' }> =>
+        'type' in entry && entry.type === 'http' && 'url' in entry
+    )
+    const auth = http?.headers.find((h) => h.name.toLowerCase() === 'authorization')?.value ?? ''
+    const match = /^Bearer ([^\s]+)$/.exec(auth)
+    const payload = http && match?.[1] ? { url: http.url, token: match[1] } : {}
+    try {
+      writeFileSync(this.toolsFile, JSON.stringify(payload), { mode: 0o600 })
+    } catch {
+      // Fail closed: without a valid config file the bridge deactivates Kun tools.
+    }
+  }
+
+  /** Clear the per-turn bearer from disk when the session detaches. */
+  clearKunToolsConfig(): void {
+    if (!this.toolsFile) return
+    try {
+      writeFileSync(this.toolsFile, '{}', { mode: 0o600 })
+    } catch {
+      // Server-side turn grant revocation still fences the token.
+    }
+  }
+
   async close(): Promise<void> {
+    this.clearKunToolsConfig()
     await this.client.close()
   }
 }
@@ -305,7 +340,7 @@ export function makePiAgentFactory(options: PiAgentOptions = {}): HarnessAgentFa
 export const PI_RPC_LEGACY_CAPABILITIES = {
   nativeResume: true,
   structuredStreaming: true,
-  kunTools: false,
+  kunTools: true,
   externalApproval: true,
   /** `steer` queues mid-run input (delivered after the current tool batch). */
   liveSteering: true,

@@ -219,7 +219,7 @@ export function buildMainDelegatedRuntime(
     sessionManager: core.acpSessionManager,
     approvalGate, approvalReview: approvalReviewService,
     userInputGate, workerCallbacks: services.workerCallbacks,
-    kunToolsMcp: services.kunToolsMcp, credentialEnv: services.acpCredentialEnv,
+    kunToolsMcp: services.kunToolsMcp, kunToolBridge: ctx.designDelivery.bridge, credentialEnv: services.acpCredentialEnv,
     designDelivery: ctx.designDelivery,
     ...(input.attachmentStore ? { attachmentStore: input.attachmentStore } : {}),
     deterministicHandoff: input.options.ade?.deterministicHandoff !== false,
@@ -257,6 +257,7 @@ export function buildMainDelegatedRuntime(
       taskWorkspaces: input.taskWorkspaces,
       debugSink: llmDebug,
       kunToolsMcp: services.kunToolsMcp,
+      kunToolBridge: ctx.designDelivery.bridge,
       nowIso
     }),
     // native `pi --mode rpc` transport on the shared session layer;
@@ -276,6 +277,8 @@ export function buildMainDelegatedRuntime(
       attachmentStore: input.attachmentStore,
       taskWorkspaces: input.taskWorkspaces,
       debugSink: llmDebug,
+      kunToolsMcp: services.kunToolsMcp,
+      kunToolBridge: ctx.designDelivery.bridge,
       nowIso
     }),
     // External-agent usage is folded into the same cumulative ledger as
