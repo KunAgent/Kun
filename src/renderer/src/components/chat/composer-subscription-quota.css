@@ -46,12 +46,17 @@
 
 .ds-composer-subscription-account,
 .ds-composer-subscription-plan,
+.ds-composer-subscription-count,
 .ds-composer-subscription-reset,
 .ds-composer-subscription-updated {
   margin: 3px 0 0;
   color: var(--ds-text-muted);
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.ds-composer-subscription-count {
+  font-variant-numeric: tabular-nums;
 }
 
 .ds-composer-subscription-account {

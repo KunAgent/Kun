@@ -20,6 +20,8 @@ export type ComposerAgentModeControls = {
   harnessLabel: string
   /** Credential mode of the executing Agent; decides whether its subscription quota applies. */
   credentialMode?: string
+  /** Selected account/provider id of the executing Agent (used for multi-account Cursor quota). */
+  providerId?: string
   rows: AdeHarnessRow[]
   loading: boolean
   /** The active thread's full scope, primary first (host-resolved mirror). */

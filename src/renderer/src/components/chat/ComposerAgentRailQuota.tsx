@@ -4,8 +4,8 @@ import { useComposerSubscriptionQuota } from '../../hooks/use-composer-subscript
 import { composerQuotaWindows } from './composer-subscription-quota-model'
 import { composerSubscriptionSelection } from './composer-subscription-selection'
 
-/** Agents whose subscription limits the quota service can read for a native sign-in. */
-export const SUBSCRIPTION_QUOTA_AGENTS: readonly string[] = ['codex', 'claude-code', 'devin', 'antigravity']
+/** Agents whose subscription limits the quota service can read. */
+export const SUBSCRIPTION_QUOTA_AGENTS: readonly string[] = ['codex', 'claude-code', 'devin', 'antigravity', 'cursor']
 
 /** `ok` above half the allowance, `low` under half, `critical` under a fifth. */
 export function railQuotaLevel(remainingPercent: number): 'ok' | 'low' | 'critical' {
@@ -14,12 +14,28 @@ export function railQuotaLevel(remainingPercent: number): 'ok' | 'low' | 'critic
 
 /**
  * Thin bar at the foot of a rail cell: the tightest remaining subscription window
- * of that Agent's native sign-in. It is read from the shared quota cache for that
+ * of that Agent's account. It is read from the shared quota cache for that
  * exact account, so it stays absent until a real answer exists.
  */
-export function ComposerAgentRailQuota({ harnessId, t }: { harnessId: string; t: TFunction<'common'> }): ReactElement | null {
-  const selection = composerSubscriptionSelection({ enabled: true, harnessId, credentialMode: 'native-login', model: '' })
-  const { result } = useComposerSubscriptionQuota(selection, `agent-rail:${harnessId}`)
+export function ComposerAgentRailQuota({
+  harnessId,
+  credentialMode = 'native-login',
+  providerId,
+  t
+}: {
+  harnessId: string
+  credentialMode?: 'native-login' | 'provider'
+  providerId?: string
+  t: TFunction<'common'>
+}): ReactElement | null {
+  const selection = composerSubscriptionSelection({
+    enabled: true,
+    harnessId,
+    credentialMode,
+    ...(providerId ? { providerId } : {}),
+    model: ''
+  })
+  const { result } = useComposerSubscriptionQuota(selection, `agent-rail:${harnessId}:${providerId ?? ''}`)
   const windows = composerQuotaWindows(result?.entry)
   if (windows.length === 0) return null
   const remaining = Math.round(Math.min(...windows.map((window) => window.remainingPercent)))

@@ -418,6 +418,48 @@ describe('unified composer panel: same-model engines, inline level and quota', (
   it('grades the remaining allowance', () => {
     expect([100, 50, 49, 20, 19, 0].map(railQuotaLevel)).toEqual(['ok', 'ok', 'low', 'low', 'critical', 'critical'])
   })
+
+  it('shows Cursor subscription rail quota for a single ready account or the active selected account', async () => {
+    const cursorSingle = withHarnessReadiness({
+      definition: { id: 'cursor', displayName: 'Cursor', transport: 'cursor-sdk', credentialModes: ['provider'],
+        permissionModes: [], modelSource: 'provider', staticModels: [], builtin: true },
+      status: { harnessId: 'cursor', installed: 'yes', login: 'signed-in', checkedAt: '' }
+    }, [{ harnessId: 'cursor', credentialMode: 'provider' as const, providerId: 'cursor-a' }])
+    const cursorMulti = withHarnessReadiness({
+      definition: cursorSingle.definition,
+      status: cursorSingle.status
+    }, [
+      { harnessId: 'cursor', credentialMode: 'provider' as const, providerId: 'cursor-a' },
+      { harnessId: 'cursor', credentialMode: 'provider' as const, providerId: 'cursor-b' }
+    ])
+    quotaState.entry = {
+      providerId: 'cursor-a',
+      providerName: 'Cursor',
+      presetId: 'cursor-subscription',
+      status: 'available',
+      metrics: [
+        { id: 'included-plan', label: 'Included plan usage', unit: 'USD', used: 14, limit: 20, remaining: 6, usedPercent: 70 },
+        { id: 'auto-composer', label: 'Auto + Composer usage', unit: 'percent', usedPercent: 20 }
+      ]
+    }
+    await renderPicker({ agentRail: { controls: controls({ rows: [cursorSingle] }), surface: 'code', disabled: false } })
+    await openPanel()
+    const singleBar = document.querySelector<HTMLElement>('[data-agent-rail-quota="cursor"]')
+    expect(singleBar?.getAttribute('data-quota-level')).toBe('low')
+    expect(singleBar?.style.getPropertyValue('--ds-rail-quota')).toBe('30%')
+
+    await renderPicker({ agentRail: { controls: controls({ rows: [cursorMulti] }), surface: 'code', disabled: false } })
+    expect(document.querySelector('[data-agent-rail-quota="cursor"]')).toBeNull()
+
+    await renderPicker({
+      agentRail: {
+        controls: controls({ harnessId: 'cursor', harnessLabel: 'Cursor', credentialMode: 'provider', providerId: 'cursor-b', rows: [cursorMulti] }),
+        surface: 'code',
+        disabled: false
+      }
+    })
+    expect(document.querySelector('[data-agent-rail-quota="cursor"]')).not.toBeNull()
+  })
 })
 
 describe('composer handoff notice', () => {

@@ -6,6 +6,7 @@ import { providerQuotaIdentity } from './provider-quota-security.js'
 import { validClaudeToken } from './provider-subscription-quota-metrics.js'
 import { parseStoredCodexOAuthCredentials } from './codex-oauth-credential-refresher.js'
 import { isAntigravitySubscriptionProfile } from './antigravity-native-quota-profile.js'
+import { CURSOR_SUBSCRIPTION_METER_IDS } from './cursor-subscription-quota.js'
 
 export type NativeSubscriptionProfileResolver = (harnessId: 'claude-code' | 'codex' | 'devin') => Promise<ProviderQuotaProbeProfile | undefined>
 type Selection = { profile: ProviderQuotaProbeProfile; supported: boolean }
@@ -19,7 +20,7 @@ export async function queryComposerSubscriptionQuota(query: ComposerSubscription
   publicScopeKey: (identity: string) => string
 }): Promise<ComposerSubscriptionQuotaResponse> {
   const empty = (): ComposerSubscriptionQuotaResponse => ({ entry: null, refreshedAt: deps.nowIso() })
-  if (!['kun', 'claude-code', 'codex', 'devin', 'antigravity'].includes(query.harnessId) ||
+  if (!['kun', 'claude-code', 'codex', 'devin', 'antigravity', 'cursor'].includes(query.harnessId) ||
     query.gatewayBinding || query.credentialMode === 'kun-gateway') return empty()
   const select = async (): Promise<Selection | undefined> => {
     const source = await deps.loadSource()
@@ -46,9 +47,11 @@ export async function queryComposerSubscriptionQuota(query: ComposerSubscription
       if (native && query.harnessId === 'claude-code' && profile?.kind !== 'agent-sdk') return undefined
     }
     if (query.harnessId === 'antigravity' && profile?.kind !== 'antigravity-cli') return undefined
+    if (query.harnessId === 'cursor' && profile?.kind !== 'cursor-sdk') return undefined
     // Legacy single-engine defaults predate preset metadata. Their SDK kind
     // and OAuth credential still identify the exact official account route.
     if (profile?.kind === 'agent-sdk' && !profile.presetId) profile = { ...profile, presetId: 'claude-subscription' }
+    if (profile?.kind === 'cursor-sdk' && !profile.presetId) profile = { ...profile, presetId: 'cursor-subscription' }
     // A configured SDK route without an explicit/protected credential uses
     // the local Claude login, exactly as the turn factory does. A missing
     // managed credential must never fall through to another account.
@@ -88,9 +91,13 @@ export async function queryComposerSubscriptionQuota(query: ComposerSubscription
     try { current = await select() } catch { return empty() }
     if (!current?.supported || providerQuotaIdentity(current.profile) !== identity) continue
     // Only official renewing subscription windows can reach this surface.
-    const metrics = entry.metrics.filter((metric) => metric.unit === 'percent' &&
-      typeof metric.usedPercent === 'number' && Number.isFinite(metric.usedPercent) &&
-      metric.usedPercent >= 0 && metric.usedPercent <= 100)
+    const metrics = entry.metrics.filter((metric) => {
+      const allowedUnit = metric.unit === 'percent' ||
+        (entry.presetId === 'cursor-subscription' && metric.unit === 'USD' && CURSOR_SUBSCRIPTION_METER_IDS.has(metric.id))
+      return allowedUnit &&
+        typeof metric.usedPercent === 'number' && Number.isFinite(metric.usedPercent) &&
+        metric.usedPercent >= 0 && metric.usedPercent <= 100
+    })
     return { entry: { ...entry, metrics, localCost: undefined }, refreshedAt: entry.updatedAt ?? deps.nowIso(), scopeKey: deps.publicScopeKey(identity) }
   }
   return empty()
@@ -115,6 +122,13 @@ function officialSubscriptionProfile(profile: ProviderQuotaProbeProfile): boolea
       officialHost(profile.baseUrl, 'server-beta.codeium.com'))
   ) {
     return Boolean(profile.apiKey.trim())
+  }
+  if (preset === 'cursor-subscription' && profile.kind === 'cursor-sdk') {
+    if (profile.baseUrl &&
+      !officialHost(profile.baseUrl, 'cursor.com') &&
+      !officialHost(profile.baseUrl, 'www.cursor.com') &&
+      !officialHost(profile.baseUrl, 'api2.cursor.sh')) return false
+    return true
   }
   return false
 }

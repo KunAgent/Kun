@@ -408,9 +408,11 @@ export function grokQuotaCredential(credentials: GrokOAuthCredentials): GrokQuot
 export async function resolveCursorSession(): Promise<CursorQuotaSession | undefined> {
   const dbPath = process.platform === 'darwin'
     ? join(homedir(), 'Library', 'Application Support', 'Cursor', 'User', 'globalStorage', 'state.vscdb')
-    : process.platform === 'linux'
-      ? join(homedir(), '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb')
-      : ''
+    : process.platform === 'win32'
+      ? join(process.env.APPDATA?.trim() || join(homedir(), 'AppData', 'Roaming'), 'Cursor', 'User', 'globalStorage', 'state.vscdb')
+      : process.platform === 'linux'
+        ? join(homedir(), '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb')
+        : ''
   if (!dbPath) return undefined
   const accessToken = await readSqliteValue(dbPath, 'cursorAuth/accessToken')
   if (!accessToken) return undefined

@@ -26,6 +26,10 @@ import {
   OpenCodeGoWebQuotaError,
   type OpenCodeGoWebQuotaResult
 } from '../../kun/src/services/opencode-go-web-quota.js'
+import {
+  CursorQuotaMissingCredentialError,
+  probeCursorSubscriptionQuota
+} from '../../kun/src/services/cursor-subscription-quota.js'
 import { probeDevinSubscriptionQuota } from '../../kun/src/services/devin-subscription-quota.js'
 import {
   codexUserAgent,
@@ -51,8 +55,7 @@ import {
 } from './provider-subscription-quota-credentials'
 import {
   parseClaudeSubscriptionQuota,
-  parseCodexSubscriptionQuota,
-  parseCursorSubscriptionQuota
+  parseCodexSubscriptionQuota
 } from './provider-subscription-quota-parsers'
 import {
   requestCodexRateLimitResetCredits,
@@ -166,22 +169,21 @@ export async function runSubscriptionQuotaProbe(
     }
   }
   if (kind === 'cursor-subscription') {
-    const session = await runtime.resolveCursorSession()
-    if (!session) {
-      throw new ProviderQuotaMissingCredentialError(
-        'Sign in to Cursor.app on this computer before refreshing quota.'
-      )
-    }
-    return parseCursorSubscriptionQuota(await requestSubscriptionJson(
-      'https://cursor.com/api/usage-summary',
-      {
-        headers: {
-          Accept: 'application/json',
-          Cookie: session.cookieHeader
+    try {
+      return await probeCursorSubscriptionQuota(
+        { apiKey: provider.apiKey ?? '' },
+        {
+          requestJson: (url, input) => requestSubscriptionJson(url, input, context),
+          resolveCursorSession: () => runtime.resolveCursorSession(),
+          isAuthError: (error) => error instanceof ProviderQuotaAuthorizationError
         }
-      },
-      context
-    ))
+      )
+    } catch (error) {
+      if (error instanceof CursorQuotaMissingCredentialError) {
+        throw new ProviderQuotaMissingCredentialError(error.message)
+      }
+      throw error
+    }
   }
   if (kind === 'devin-subscription') {
     const credential = await runtime.resolveDevinCredential(provider)

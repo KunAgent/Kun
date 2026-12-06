@@ -39,8 +39,13 @@ import {
 } from './chromium-browser-cookies.js'
 import { defaultRuntime, probeGoogleCodeAssistQuota, probeGrokSubscriptionQuota, resolveClaudeToken, resolveCursorSession } from './provider-subscription-quota-credentials.js'
 import { grpcWebDataFrames, looksLikeProtobufPayload, mergeProtobufScan, type ProtobufScan, requestCodexSubscriptionQuota, requestJson, sameNumberPath, scanProtobuf, startsWithNumberPath } from './provider-subscription-quota-transport.js'
-import { codexAdditionalLimitLabel, codexWindowMetric, cursorMoneyMetric, firstUsageRecord, googleQuotaMetric, percentageMetric, percentageWindowMetric } from './provider-subscription-quota-metrics.js'
+import { codexAdditionalLimitLabel, codexWindowMetric, googleQuotaMetric, percentageWindowMetric } from './provider-subscription-quota-metrics.js'
 import { clearOpenCodeGoCookieCache, getOpenCodeGoCookieFailureReason, OPENCODE_GO_KEYCHAIN_MESSAGE, OPENCODE_GO_SIGN_IN_MESSAGE, resolveOpenCodeGoCookie } from './provider-subscription-quota-opencode-cookie.js'
+import {
+  CursorQuotaMissingCredentialError,
+  parseCursorSubscriptionQuota as parseCursorSubscriptionQuotaImpl,
+  probeCursorSubscriptionQuota
+} from './cursor-subscription-quota.js'
 import {
   probeDevinSubscriptionQuota,
   type DevinQuotaCredential
@@ -244,17 +249,18 @@ export async function runSubscriptionQuotaProbe(
     }
   }
   if (kind === 'cursor-subscription') {
-    const session = await runtime.resolveCursorSession()
-    if (!session) {
-      throw new ProviderQuotaMissingCredentialError(
-        'Sign in to Cursor.app on this computer before refreshing quota.'
-      )
+    try {
+      return await probeCursorSubscriptionQuota(provider, {
+        requestJson: (url, input) => requestJson(url, input, context),
+        resolveCursorSession: () => runtime.resolveCursorSession(),
+        isAuthError: (error) => error instanceof ProviderQuotaAuthorizationError
+      })
+    } catch (error) {
+      if (error instanceof CursorQuotaMissingCredentialError) {
+        throw new ProviderQuotaMissingCredentialError(error.message)
+      }
+      throw error
     }
-    return parseCursorSubscriptionQuota(await requestJson(
-      'https://cursor.com/api/usage-summary',
-      { headers: { Accept: 'application/json', Cookie: session.cookieHeader } },
-      context
-    ))
   }
   if (kind === 'devin-subscription') {
     const credential = await runtime.resolveDevinCredential(provider)
@@ -473,48 +479,7 @@ export function parseCursorSubscriptionQuota(payload: unknown): {
   metrics: ProviderQuotaMetric[]
   summary?: string
 } {
-  const root = requireRecord(payload, 'Cursor returned an invalid usage response.')
-  const individual = optionalRecord(root.individualUsage)
-  const team = optionalRecord(root.teamUsage)
-  const plan = optionalRecord(individual?.plan)
-  const overall = optionalRecord(individual?.overall)
-  const pooled = optionalRecord(team?.pooled)
-  const reset = isoDateValue(root.billingCycleEnd)
-  const metrics: ProviderQuotaMetric[] = []
-  const primary = firstUsageRecord(plan, overall, pooled)
-  const primaryMetric = cursorMoneyMetric('included-plan', 'Included plan usage', primary, reset)
-  if (primaryMetric) {
-    const explicitPercent = numberValue(plan?.totalPercentUsed)
-    metrics.push({
-      ...primaryMetric,
-      ...(explicitPercent === undefined ? {} : { usedPercent: clampPercentage(explicitPercent) })
-    })
-  }
-  const autoPercent = numberValue(plan?.autoPercentUsed)
-  if (autoPercent !== undefined) {
-    metrics.push(percentageMetric('auto-composer', 'Auto + Composer usage', autoPercent, reset))
-  }
-  const apiPercent = numberValue(plan?.apiPercentUsed)
-  if (apiPercent !== undefined) {
-    metrics.push(percentageMetric('api-models', 'Named model usage', apiPercent, reset))
-  }
-  const onDemand = cursorMoneyMetric(
-    'on-demand',
-    'On-demand usage',
-    optionalRecord(individual?.onDemand),
-    reset
-  )
-  const teamOnDemand = cursorMoneyMetric(
-    'team-on-demand',
-    'Team on-demand usage',
-    optionalRecord(team?.onDemand),
-    reset
-  )
-  if (onDemand) metrics.push(onDemand)
-  if (teamOnDemand) metrics.push(teamOnDemand)
-  if (!metrics.length) throw new Error('Cursor did not return a recognized plan allowance.')
-  const summary = stringValue(root.membershipType)
-  return { metrics, ...(summary ? { summary } : {}) }
+  return parseCursorSubscriptionQuotaImpl(payload)
 }
 
 export function parseGoogleCodeAssistQuota(payload: unknown): ProviderQuotaMetric[] {

@@ -154,9 +154,10 @@ export class ProviderQuotaService {
   }
 
   async subscription(query: ComposerSubscriptionQuotaQuery, native: NativeSubscriptionProfileResolver): Promise<ComposerSubscriptionQuotaResponse> {
+    const loadHarnessAccount = (query.harnessId === 'claude-code' || query.harnessId === 'cursor') &&
+      query.credentialMode !== 'kun-gateway'
     return queryComposerSubscriptionQuota(query, {
-      loadSource: () => this.options.loadSource(query.harnessId === 'claude-code' &&
-        query.credentialMode !== 'kun-gateway' ? query.providerId : undefined), native,
+      loadSource: () => this.options.loadSource(loadHarnessAccount ? query.providerId : undefined), native,
       refresh: (profile) => this.cachedRefreshProfile(profile, query.forceRefresh === true),
       nowIso: this.nowIso,
       publicScopeKey: (identity) => {

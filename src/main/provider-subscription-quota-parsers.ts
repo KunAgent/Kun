@@ -7,6 +7,7 @@ import { validateClaudeSubscriptionToken } from '../shared/claude-subscription-a
 import type { ModelProviderProfileV1 } from '../shared/app-settings'
 import type { ProviderQuotaMetric } from '../shared/provider-quota'
 import { parseAntigravityQuotaSummary } from '../../kun/src/services/antigravity-quota-pools.js'
+import { parseCursorSubscriptionQuota as parseCursorSubscriptionQuotaImpl } from '../../kun/src/services/cursor-subscription-quota.js'
 import {
   GeminiCliOAuthSource
 } from '../../kun/src/adapters/model/gemini-cli-oauth.js'
@@ -171,61 +172,7 @@ export function parseCursorSubscriptionQuota(payload: unknown): {
   metrics: ProviderQuotaMetric[]
   summary?: string
 } {
-  const root = requireRecord(payload, 'Cursor returned an invalid usage response.')
-  const individual = optionalRecord(root.individualUsage)
-  const team = optionalRecord(root.teamUsage)
-  const plan = optionalRecord(individual?.plan)
-  const overall = optionalRecord(individual?.overall)
-  const pooled = optionalRecord(team?.pooled)
-  const metrics: ProviderQuotaMetric[] = []
-  const reset = isoDateValue(root.billingCycleEnd)
-
-  const primary = firstUsageRecord(plan, overall, pooled)
-  const primaryMetric = cursorMoneyMetric('included-plan', 'Included plan usage', primary, reset)
-  if (primaryMetric) {
-    const explicitPercent = numberValue(plan?.totalPercentUsed)
-    metrics.push({
-      ...primaryMetric,
-      ...(explicitPercent === undefined ? {} : { usedPercent: clampPercentage(explicitPercent) })
-    })
-  }
-  const autoPercent = numberValue(plan?.autoPercentUsed)
-  if (autoPercent !== undefined) {
-    metrics.push({
-      id: 'auto-composer',
-      label: 'Auto + Composer usage',
-      unit: 'percent',
-      usedPercent: clampPercentage(autoPercent),
-      ...(reset ? { resetsAt: reset } : {})
-    })
-  }
-  const apiPercent = numberValue(plan?.apiPercentUsed)
-  if (apiPercent !== undefined) {
-    metrics.push({
-      id: 'api-models',
-      label: 'Named model usage',
-      unit: 'percent',
-      usedPercent: clampPercentage(apiPercent),
-      ...(reset ? { resetsAt: reset } : {})
-    })
-  }
-  const onDemand = cursorMoneyMetric(
-    'on-demand',
-    'On-demand usage',
-    optionalRecord(individual?.onDemand),
-    reset
-  )
-  if (onDemand) metrics.push(onDemand)
-  const teamOnDemand = cursorMoneyMetric(
-    'team-on-demand',
-    'Team on-demand usage',
-    optionalRecord(team?.onDemand),
-    reset
-  )
-  if (teamOnDemand) metrics.push(teamOnDemand)
-  if (metrics.length === 0) throw new Error('Cursor did not return a recognized plan allowance.')
-  const summary = stringValue(root.membershipType)
-  return { metrics, ...(summary ? { summary } : {}) }
+  return parseCursorSubscriptionQuotaImpl(payload)
 }
 
 export function parseGrokSubscriptionQuota(

@@ -24,7 +24,7 @@ import { ComposerHandoffBanner } from './ComposerHandoffBanner'
 import { FloatingComposerNativeAgentPicker } from './FloatingComposerNativeAgentPicker'
 import { FloatingComposerAgentSettings } from './FloatingComposerAgentSettings'
 import { composerToolbarFitRef } from './composer-toolbar-fit'
-import { composerSubscriptionSelection } from './composer-subscription-selection'
+import { composerSubscriptionSelection, singleReadyProviderAccountId } from './composer-subscription-selection'
 import { FloatingComposerPrimaryAction } from './FloatingComposerPrimaryAction'
 import { FloatingComposerInterruptSlot } from './FloatingComposerInterruptSlot'
 import { FloatingComposerModeBadges } from './FloatingComposerModeBadges'
@@ -83,14 +83,21 @@ export function FloatingComposerSurfaceView({
   const gatewayBinding = useChatStore((state) => state.composerGatewayBinding)
   const fallbackWorkspaceRoot = useChatStore((state) => state.workspaceRoot)
   const quotaWorkspaceRoot = activeThread?.workspace || effectiveWorkspaceRoot || fallbackWorkspaceRoot
+  const harnessRows = useHarnessStore((state) => state.rows)
+  const quotaProviderId = useMemo(() => {
+    const trimmed = rawProviderId?.trim() ?? ''
+    if (adeComposer?.harnessId === 'cursor' && adeComposer.credentialMode === 'provider' && (!trimmed || trimmed === 'default')) {
+      return singleReadyProviderAccountId((harnessRows ?? []).find((row) => row.definition.id === 'cursor')) ?? trimmed
+    }
+    return trimmed
+  }, [adeComposer?.credentialMode, adeComposer?.harnessId, harnessRows, rawProviderId])
   const quotaSelection = useMemo(() => composerSubscriptionSelection({
     enabled: runtimeReady && adeComposerEnabled === true && !side && ['chat', 'ade', 'write'].includes(route),
     harnessId: adeComposer?.harnessId, credentialMode: adeComposer?.credentialMode,
-    providerId: rawProviderId, model: composerModel, modelGroups: rawModelGroups, gatewayBinding, workspaceRoot: quotaWorkspaceRoot
-  }), [runtimeReady, adeComposerEnabled, side, route, adeComposer?.harnessId, adeComposer?.credentialMode, rawProviderId, composerModel, rawModelGroups, gatewayBinding, quotaWorkspaceRoot])
+    providerId: quotaProviderId, model: composerModel, modelGroups: rawModelGroups, gatewayBinding, workspaceRoot: quotaWorkspaceRoot
+  }), [runtimeReady, adeComposerEnabled, side, route, adeComposer?.harnessId, adeComposer?.credentialMode, quotaProviderId, composerModel, rawModelGroups, gatewayBinding, quotaWorkspaceRoot])
   const runtimeOffline = useChatStore((state) => state.runtimeConnection === 'offline')
   const modelCatalogStatus = useChatStore((state) => state.composerModelCatalogStatus)
-  const harnessRows = useHarnessStore((state) => state.rows)
   // Re-render the permission preview when the native Agent choice changes.
   useHarnessNativeAgentStore((state) => state.selected)
   const kunComposer = adeComposerEnabled && !side && adeComposer?.harnessId === 'kun'
@@ -134,6 +141,7 @@ export function FloatingComposerSurfaceView({
     harnessId: adeComposer.harnessId,
     harnessLabel: adeComposer.harnessLabel,
     credentialMode: adeComposer.credentialMode,
+    ...(quotaProviderId ? { providerId: quotaProviderId } : {}),
     rows: adeComposer.rows,
     loading: adeComposer.rowsLoading,
     workspaceRoots: adeComposer.workspaceRoots,
