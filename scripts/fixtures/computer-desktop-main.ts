@@ -11,6 +11,8 @@ import { NativeDesktopInput } from '../../src/main/remote-desktop/native-input'
 import { createWindowsPrivacyDisplay } from './windows-privacy-display'
 import { createPrivacyDisplay } from './mac-privacy-display'
 import { exerciseViewerGameSwitch } from './computer-viewer-game'
+import { startRouteTest } from './computer-route-recovery'
+import { exerciseViewerQuality } from './computer-viewer-quality'
 import { exerciseDisplayRecovery } from './computer-display-recovery'
 import { exerciseControlCenter } from './computer-control-center'
 import { exerciseViewerSession } from './computer-viewer-session'
@@ -35,6 +37,12 @@ const gaming=process.env.KUN_FIXTURE_GAME==='1'
 const measureSeconds=Number(process.env.KUN_FIXTURE_SECONDS)||0
 const turnPort = Number(process.env.KUN_FIXTURE_TURN_PORT) || 0
 const testViewer = process.env.KUN_FIXTURE_VIEWER === '1'
+const testQuality = process.env.KUN_FIXTURE_QUALITY === '1'
+const testRoutes = !!process.env.KUN_FIXTURE_TURN_BINARY
+const testAudio = process.env.KUN_FIXTURE_AUDIO_FAILURE === '1'
+let routeTest: Awaited<ReturnType<typeof startRouteTest>> | undefined
+let pulse: ReturnType<typeof setInterval> | undefined
+const fullHd = measureSeconds > 0 || testQuality
 if (testViewer) app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 const iceServers = turnPort ? [{urls:'turn:127.0.0.1:' + turnPort,username:'fixture',credential:'loopback-test'}] : []
 const authority={accountId:'fixture-owner',deviceId:'fixture-controller',hostId:'fixture-host',...(privacy ? {} : {purpose:'desktop' as const}),
@@ -43,9 +51,11 @@ const authority={accountId:'fixture-owner',deviceId:'fixture-controller',hostId:
     if(privacy && (value as any).event !== 'desktop.signal.ice') states.push(value)
     if(receiver&&!receiver.isDestroyed()) receiver.webContents.send(testViewer ? viewer.event : 'fixture:event', testViewer ? {type:'desktop',value} : value)
   }}
-const timeout=setTimeout(()=>finish(Error('computer smoke timed out')),measureSeconds*1000+(testViewer||reconnect?55000:30000))
+const smokeTimeout = testRoutes || testQuality ? 105000 : testViewer || reconnect ? 55000 : 30000
+const timeout=setTimeout(()=>finish(Error('computer smoke timed out')),measureSeconds*1000+smokeTimeout)
 async function finish(error?:unknown) {
-  clearTimeout(timeout)
+  clearTimeout(timeout); clearInterval(pulse)
+  await routeTest?.stop()
   await service?.stopAll('fixture_ended').catch(()=>{})
   await controlProcess?.stop()
   await privacyDisplay?.stop()
@@ -55,10 +65,11 @@ async function finish(error?:unknown) {
 }
 app.whenReady().then(async()=>{
   if (privacy) privacyDisplay = process.platform === 'win32' ? await createWindowsPrivacyDisplay() : await createPrivacyDisplay()
+  if (testRoutes) routeTest = await startRouteTest(process.env.KUN_FIXTURE_TURN_BINARY!)
   const deps:DesktopEngineDependencies={supported:()=>true, privacySupported:()=>privacy, gameSupported:()=>gaming, systemAudioAllowed:()=>gaming, permissions:async()=>({screenRecording:'granted',accessibility:'granted'}),
-    displays:()=>[{id:privacyDisplay?.id ?? (nativeGuard ? screen.getPrimaryDisplay().id : 1),primary:true,fingerprint:'synthetic',label:'Synthetic display',pixelWidth:measureSeconds?1920:320,pixelHeight:measureSeconds?1080:200,rotation:0},
+    displays:()=>[{id:privacyDisplay?.id ?? (nativeGuard ? screen.getPrimaryDisplay().id : 1),primary:true,fingerprint:'synthetic',label:'Synthetic display',pixelWidth:fullHd?1920:320,pixelHeight:fullHd?1080:200,rotation:0},
       ...(testViewer && !privacy ? [{id:2,primary:false,fingerprint:'secondary',label:'Second display',pixelWidth:320,pixelHeight:200,rotation:0}] : [])],
-    id:randomUUID,now:()=>performance.now(),ice:async()=>iceServers,arbiter:new DesktopInputArbiter(),diagnostic:value=>states.push(value),
+    id:randomUUID,now:()=>performance.now(),ice:async()=>routeTest?.servers() ?? iceServers,arbiter:new DesktopInputArbiter(),diagnostic:value=>states.push(value),
     authorizeOrigin:async(actor,origin)=>{assert.equal(actor.purpose,privacy ? undefined : 'desktop');assert.deepEqual(origin,privacy ? {kind:'code',id:'fixture-thread'} : {kind:'device',id:'fixture-host'})},
     input: lost => {
       // Exercise the Windows helper's lease decoder. Test keystrokes only update the fixture window.
@@ -108,7 +119,7 @@ app.whenReady().then(async()=>{
         captureWindow=BrowserWindow.getAllWindows().find(window=>window.webContents.getURL().endsWith('/capture/index.html'))
         assert.ok(captureWindow)
         const scale = screen.getDisplayMatching(captureWindow.getBounds()).scaleFactor
-        captureWindow.setContentSize(measureSeconds ? Math.round(1920 / scale) : 320, measureSeconds ? Math.round(1080 / scale) : 200)
+        captureWindow.setContentSize(fullHd ? Math.round(1920 / scale) : 320, fullHd ? Math.round(1080 / scale) : 200)
         if (reconnect) await captureWindow.webContents.executeJavaScript(`(() => {
           const replace = RTCRtpSender.prototype.replaceTrack
           RTCRtpSender.prototype.replaceTrack = async function(track) {
@@ -121,7 +132,7 @@ app.whenReady().then(async()=>{
           assert.equal(request.frame,captureWindow!.webContents.mainFrame);callback({video:request.frame!, ...(request.audioRequested ? { audio:request.frame! } : {})})
         })
         await captureWindow.webContents.executeJavaScript(`(()=>{
-          const c=document.createElement('canvas');c.width=${measureSeconds?1920:320};c.height=${measureSeconds?1080:200}
+          const c=document.createElement('canvas');c.width=${fullHd?1920:320};c.height=${fullHd?1080:200}
           document.body.style.margin='0';Object.assign(c.style,{position:'fixed',inset:'0',width:'100vw',height:'100vh'})
           document.body.appendChild(c)
           const x=c.getContext('2d');let n=0
@@ -166,7 +177,7 @@ app.whenReady().then(async()=>{
       return capture
     }
   }
-  if (privacy || windowsGuard || reconnect) {
+  if (privacy || windowsGuard || reconnect || testQuality || testRoutes || testAudio) {
     const directory = join(app.getAppPath(), 'control')
     const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'))
     const host = new ControlDesktop(deps, async () => controlProcess!.rpc)
@@ -176,6 +187,7 @@ app.whenReady().then(async()=>{
         if (name === 'desktop.diagnostic') states.push(value.value)
       }, () => {})
     await host.attach(controlProcess.rpc)
+    pulse = setInterval(() => host.pulse(), 1000)
     service = host
   } else service=new RemoteDesktopService(deps)
   const configured = await service.configureRemoteAccess(true)
@@ -195,6 +207,7 @@ app.whenReady().then(async()=>{
       locked = false
       return { state: 'ended', startId: params.startId, confirmed: true, reason: 'host_inactive' }
     }
+    routeTest?.signal(method)
     return service.invoke(method, params, authority)
   })
   ipcMain.handle('fixture:local-color', (event, kind) => { assert.equal(event.sender,receiver.webContents); return privacyDisplay!.requireColor(kind) })
@@ -256,7 +269,7 @@ app.whenReady().then(async()=>{
     ipcMain.handle(viewer.configuration, () => config)
     ipcMain.handle(viewer.ice, () => {
       if (firstIceFailure) { firstIceFailure = false; throw Error('DESKTOP_ICE_UNAVAILABLE') }
-      return {schemaVersion:1, iceServers, expiresAt:Date.now()+600000}
+      return {schemaVersion:1, iceServers:routeTest?.servers() ?? iceServers, expiresAt:Date.now()+(routeTest ? 70000 : 600000)}
     })
     let pauseHeartbeatsUntil = 0
     ipcMain.on(viewer.heartbeat, event => {
@@ -264,6 +277,19 @@ app.whenReady().then(async()=>{
     })
     ipcMain.handle(viewer.restart,async()=>{assert.equal((await service.status()).active,undefined);return config})
     await receiver.loadFile(join(app.getAppPath(),'control/viewer/index.html'))
+    if (testQuality || routeTest) {
+      const result = routeTest ? await routeTest.exercise(receiver) : await exerciseViewerQuality(receiver, () => captureWindow)
+      receiver.webContents.send(viewer.event, { type: 'close', reason: 'user_ended' })
+      const deadline = Date.now() + 10000
+      while ((await service.status()).active) {
+        if (Date.now() > deadline) throw Error('Quality test session did not end')
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      assert.ok(releases > 0 && captureWindow?.isDestroyed())
+      console.log(JSON.stringify({computerDesktop:true, electron:process.versions.electron, hostCleanupConfirmed:true, ...result}))
+      await finish()
+      return
+    }
     if (process.env.KUN_FIXTURE_RECOVERY === '1') {
       await exerciseDisplayRecovery(receiver, async () => {
         await service.stopAll('host_inactive')
