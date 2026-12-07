@@ -11,7 +11,6 @@ import {
 } from '../../src/extensions/index.js'
 import { ExtensionViewSessionService } from '../../src/services/extension-view-session-service.js'
 import { extensionProviderId } from '../../src/services/extension-provider-account-store.js'
-import type { ExtensionAgentEvent } from '../../src/services/extension-agent-service.js'
 import type { ServerRuntime } from '../../src/server/routes/server-runtime.js'
 import {
   buildExtensionPublicRouter,

@@ -3,7 +3,6 @@ import type { ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../store/chat-store'
-import type { RightPanelMode } from './chat/WorkbenchTopBar'
 import { useWorkbenchComposerCapabilities } from './workbench/useWorkbenchComposerCapabilities'
 import { useWorkbenchFileTreeController } from './workbench/useWorkbenchFileTreeController'
 import { useWorkbenchSddThreadController } from './workbench/useWorkbenchSddThreadController'
@@ -32,7 +31,6 @@ import { useWorkbenchDevPreviewContexts } from './workbench/useWorkbenchDevPrevi
 import { useWorkbenchShellRuntime } from './workbench/useWorkbenchShellRuntime'
 import { useWorkbenchTaskRuntime } from './workbench/useWorkbenchTaskRuntime'
 import { WorkbenchContent } from './workbench/WorkbenchContent'
-import { isWriteThreadId } from '../write/write-thread-registry'
 import { useSddDraftStore } from '../sdd/sdd-draft-store'
 import { sddDraftRefForThreadId } from '../sdd/sdd-chat-transcript'
 import { resolveLinkedSddDraft } from '../sdd/sdd-linked-draft'
@@ -44,57 +42,10 @@ import { useAutoPlanBuildController } from '../plan/use-auto-plan-build-controll
 import { useProjectBoardEnabled } from '../project-board/use-project-board-enabled'
 import { useAdeEnabled } from './ade/use-ade-enabled'
 import { useWorkbenchModeGuards } from './workbench/useWorkbenchModeGuards'
-import { normalizeWorkspaceRoot, workspaceRootScopeKey } from '../lib/workspace-path'
-import { relativeWorkspacePath } from '../lib/composer-file-references'
+import { normalizeWorkspaceRoot } from '../lib/workspace-path'
 import { useDesignWorkspaceStore } from '../design/design-workspace-store'
-import { useCodeCanvasDesignSurface } from '../design/code-canvas-design-surface'
 import { useWorkbenchWhiteboardRouters } from './workbench/useWorkbenchWhiteboardRouters'
 import { designDocumentComposerFileReferences } from '../design/design-document-file-reference'
-import {
-  BUILTIN_RIGHT_PANEL_IDS,
-  isExtensionContributionId,
-  type RightPanelContributionId
-} from '../extensions/contribution-ids'
-import {
-  isExtensionContributionSnapshotReady,
-  refreshExtensionContributionSnapshot,
-  useCommittedExtensionContributionLoadContext,
-  useExtensionRightRailViewEntries,
-  useExtensionContributionLoadState,
-  useWorkbenchContributions,
-  workbenchContextForRoute
-} from '../extensions/use-contributions'
-import {
-  sameExtensionContributionLoadContext,
-  type ExtensionContributionLoadContext
-} from '../extensions/contribution-load-coordinator'
-import {
-  extensionWorkbenchClient,
-  ExtensionWorkbenchClientError
-} from '../extensions/extension-workbench-client'
-import { resolveActiveExtensionWorkspaceRoot } from '../extensions/active-extension-workspace'
-import {
-  canOpenHostContextMenuForTarget,
-  DeclarativeContextMenuOverlay,
-  ExtensionViewOutlet
-} from '../extensions/ControlledContributionSurfaces'
-import {
-  isExtensionWorkbenchView,
-  readStoredExtensionSurfaceId,
-  resolveCommandOpenView,
-  type ExtensionWorkbenchView,
-  writeStoredExtensionSurfaceId
-} from '../extensions/ExtensionWorkbenchSurfaces'
-import {
-  workbenchContributionRegistry,
-  type ExtensionRightRailViewEntry
-} from '../extensions/contribution-registry'
-import { graphNodeLiveness } from '../graph/graph-liveness'
-import { openGraphChildThread } from '../graph/graph-child-navigation'
-import { formatSubagentElapsed } from './subagents/SubagentLiveness'
-import { MAX_COMPOSER_CONTEXT_ATTACHMENTS } from '@kun/extension-api'
-import type { DevPreviewContextDraft } from './DevBrowserPanel'
-import { createDevPreviewComposerContextAttachment } from '../lib/dev-preview-composer-context'
 import { useWorkbenchFocusedCanvasController } from './workbench/useWorkbenchFocusedCanvasController'
 import { useWorkbenchGraphRuntimeState } from './workbench/useWorkbenchGraphRuntimeState'
 import { readComposerDraft, setComposerDraft } from '../store/composer-draft-store'

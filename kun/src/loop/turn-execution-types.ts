@@ -7,8 +7,7 @@ import type { MemoryRelationContextResult } from '../contracts/memory-working-co
 import type {
   ModelDocumentAttachment,
   ModelInputAttachment,
-  ModelTextAttachmentFallback,
-  ModelToolSpec
+  ModelTextAttachmentFallback
 } from '../ports/model-client.js'
 import type { InstructionTurnResolution } from '../instructions/instruction-runtime.js'
 import type { SkillTurnResolution } from '../skills/skill-runtime.js'

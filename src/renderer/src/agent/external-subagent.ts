@@ -43,11 +43,6 @@ export const EXTERNAL_SUBAGENT_SOURCE_LABELS: Record<ExternalSubagentSource, str
 const SOURCES = new Set(Object.keys(EXTERNAL_SUBAGENT_SOURCE_LABELS))
 const STATUSES = new Set(['queued', 'running', 'awaiting', 'completed', 'failed', 'aborted'])
 
-/** Side threads created for external subagents carry the source Agent as `harnessId`. */
-export function externalSubagentSourceForHarness(harnessId: string | undefined | null): ExternalSubagentSource | undefined {
-  return harnessId && SOURCES.has(harnessId) ? harnessId as ExternalSubagentSource : undefined
-}
-
 export function readExternalSubagentMeta(meta: unknown): ExternalSubagentView | undefined {
   const record = asRecord(asRecord(meta)?.externalSubagent)
   if (!record || record.version !== 1) return undefined

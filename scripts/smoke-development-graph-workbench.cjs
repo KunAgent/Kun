@@ -2,10 +2,18 @@
 
 'use strict'
 
+const {
+  argumentValue,
+  availablePort,
+  isPortOpen,
+  positiveIntegerArgument,
+  releaseChildProcessHandles,
+  waitForPortOpen,
+  withTimeout
+} = require('./lib/smoke-process-utils.cjs')
 const { spawn } = require('node:child_process')
 const { existsSync } = require('node:fs')
 const { mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises')
-const { createConnection, createServer } = require('node:net')
 const { tmpdir } = require('node:os')
 const { dirname, extname, join, resolve } = require('node:path')
 const { _electron } = require('playwright-core')
@@ -440,89 +448,6 @@ async function main() {
   }
   if (primaryError) throw primaryError
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-}
-
-function releaseChildProcessHandles(child) {
-  child?.stdout?.destroy()
-  child?.stderr?.destroy()
-  child?.unref?.()
-}
-
-async function withTimeout(operation, timeoutMs, description) {
-  let timeout
-  try {
-    return await Promise.race([
-      operation,
-      new Promise((_, reject) => {
-        timeout = setTimeout(
-          () => reject(new Error(`Timed out while ${description}`)),
-          timeoutMs
-        )
-      })
-    ])
-  } finally {
-    if (timeout) clearTimeout(timeout)
-  }
-}
-
-async function availablePort() {
-  const server = createServer()
-  await new Promise((resolvePromise, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolvePromise)
-  })
-  const address = server.address()
-  const port = typeof address === 'object' && address ? address.port : 0
-  await new Promise((resolvePromise, reject) => {
-    server.close((error) => error ? reject(error) : resolvePromise())
-  })
-  if (!port) throw new Error('Could not allocate a Graph workbench smoke port')
-  return port
-}
-
-async function waitForPortOpen(port, timeoutMs, process) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (process.exitCode !== null || process.signalCode !== null) {
-      throw new Error(`Renderer exited before port ${port} opened`)
-    }
-    if (await isPortOpen(port)) return
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
-  }
-  throw new Error(`Timed out waiting for renderer port ${port}`)
-}
-
-function isPortOpen(port) {
-  return new Promise((resolvePromise) => {
-    const socket = createConnection({ host: '127.0.0.1', port })
-    let settled = false
-    const finish = (open) => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      resolvePromise(open)
-    }
-    socket.setTimeout(250, () => finish(false))
-    socket.once('connect', () => finish(true))
-    socket.once('error', () => finish(false))
-    socket.unref()
-  })
-}
-
-function argumentValue(name) {
-  const index = process.argv.indexOf(name)
-  if (index < 0) return undefined
-  const value = process.argv[index + 1]
-  if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`)
-  return value
-}
-
-function positiveIntegerArgument(name, fallback) {
-  const raw = argumentValue(name)
-  if (raw === undefined) return fallback
-  const value = Number(raw)
-  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`)
-  return value
 }
 
 if (require.main === module) {

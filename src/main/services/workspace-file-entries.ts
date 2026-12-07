@@ -1,56 +1,26 @@
-import { BrowserWindow, clipboard, dialog } from 'electron'
 import {
   lstat,
-  mkdir,
-  open as openFile,
-  readFile,
   readdir,
   rename,
   rm,
   stat,
-  unlink,
-  writeFile
+  unlink
 } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
-import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type {
-  WorkspaceClipboardImageSavePayload,
-  WorkspaceClipboardImageSaveResult,
-  ClipboardImageReadResult,
-  WorkspaceDirectoryCreatePayload,
-  WorkspaceDirectoryCreateResult,
-  WorkspaceDirectoryListResult,
-  WorkspaceDirectoryTarget,
   WorkspaceEntryDeletePayload,
   WorkspaceEntryDeleteResult,
   WorkspaceEntryRenamePayload,
   WorkspaceEntryRenameResult,
-  WorkspaceFileCreatePayload,
-  WorkspaceFileCreateResult,
-  WorkspaceFileReadResult,
   WorkspaceFileResolveResult,
-  WorkspaceFileTarget,
-  WorkspaceFileWritePayload,
-  WorkspaceFileWriteResult,
-  WorkspaceImageBytesSavePayload,
-  WorkspaceImageBytesSaveResult,
-  WorkspaceImagePickPayload,
-  WorkspaceImagePickResult,
-  WorkspaceImageReadResult,
-  WorkspacePdfReadResult
+  WorkspaceFileTarget
 } from '../../shared/workspace-file'
 import {
   canonicalPath,
-  compareWorkspaceEntries,
   expandHomePath,
-  extensionFromName,
-  normalizePathSeparators,
   normalizeUserPath,
-  pathExists,
   resolveOpenTargetPath,
   resolveTargetPathWithinWorkspace,
-  resolveWorkspaceDirectory,
   validateEntryName
 } from './workspace-paths'
 

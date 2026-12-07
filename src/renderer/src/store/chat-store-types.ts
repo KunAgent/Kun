@@ -27,7 +27,6 @@ import type {
   ClawImPlatformCredentialV1,
   ClawImProvider,
   ClawImSettingsV1,
-  ClawModel,
   CodeAgentPresetV1,
   ModelReasoningEffort,
   SandboxMode

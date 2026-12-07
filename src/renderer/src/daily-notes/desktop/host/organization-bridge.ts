@@ -30,8 +30,6 @@ export const EMPTY_ORGANIZATION: OrganizationDocument = {
   revision: 0
 }
 
-export type OrganizationTaskRef = { line: number; text: string }
-
 export type OrganizationBridge = {
   readOrganization: (input: { scope: string }) => Promise<unknown>
   mutateOrganization: (input: {

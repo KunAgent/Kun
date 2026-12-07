@@ -1,7 +1,6 @@
 import { app } from 'electron'
 import { refreshNativeAgentNetworkBeforeProbe } from './native-agent-network'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
 import {
   DEFAULT_KUN_DATA_DIR,
   getKunRuntimeSettings,

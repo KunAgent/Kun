@@ -6,8 +6,7 @@ import {
   useRef,
   useState,
   type MutableRefObject,
-  type ReactElement,
-  type ReactNode
+  type ReactElement
 } from 'react'
 import { Editor, Extension, type AnyExtension } from '@tiptap/core'
 import { useTranslation } from 'react-i18next'
@@ -21,9 +20,6 @@ import type { WriteBlockType } from '../block-type'
 import type { WriteInlineFormatKind } from '../inline-format'
 import type { WriteRecentEdit } from '../recent-edits'
 import { buildWriteRichExtensions, workCodecSchema } from './markdown-manager'
-import {
-  buildWriteRichMarkdownProjection
-} from './markdown-projection'
 import { selectionStateFromEditor } from './rich-selection-state'
 import {
   createWorkDocContext,

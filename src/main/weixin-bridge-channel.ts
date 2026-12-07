@@ -17,16 +17,13 @@ import {
   RETRY_DELAY_MS,
   runtimeAbortController,
   WEIXIN_API_BASE_URL,
-  WEIXIN_CDN_BASE_URL,
   WEIXIN_DEFAULT_BOT_TYPE,
   weixinBridgeState,
   activeLogins,
   type JsonRecord,
   type WeixinAccount,
   type WeixinLoginSession,
-  type WeixinMessage,
-  type WeixinMessageItem,
-  type WeixinMonitor
+  type WeixinMessage
 } from './weixin-bridge-state'
 import {
   apiGet,
@@ -34,12 +31,10 @@ import {
   asRecord,
   buildBaseInfo,
   clearStaleAccountsForUserId,
-  clearWeixinAccount,
   contextTokensPath,
   listIndexedWeixinAccountIds,
   loadWeixinAccountData,
   normalizeAccountId,
-  readBridgeConfig,
   readJsonResponse,
   readJsonFile,
   readWeixinPackageInfo,

@@ -64,12 +64,7 @@ import {
 import {
   stopComputerUseHost
 } from './computer-use/computer-use-host'
-import {
-  developmentRendererUrl,
-  extensionViewSessions,
-  mainState,
-  type GuiUpdaterModule
-} from './main-app-context'
+import { extensionViewSessions, mainState, type GuiUpdaterModule } from './main-app-context'
 
 export function emitClawChannelActivity(payload: { channelId: string; threadId: string }): void {
   if (!mainState.mainWindow || mainState.mainWindow.isDestroyed()) return

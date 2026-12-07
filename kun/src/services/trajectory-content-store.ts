@@ -18,7 +18,6 @@ const decompress = promisify(brotliDecompress)
 
 export const TRAJECTORY_MAX_TOTAL_DETAIL_BYTES = 512 * 1024 * 1024
 export const TRAJECTORY_MAX_THREAD_DETAIL_BYTES = 64 * 1024 * 1024
-export const TRAJECTORY_INLINE_PREVIEW_BYTES = 16 * 1024
 export const TRAJECTORY_SEARCH_PREVIEW_BYTES = 2 * 1024
 export const TRAJECTORY_MAX_BLOB_BYTES = 8 * 1024 * 1024
 export const TRAJECTORY_BLOB_HEAD_BYTES = 512 * 1024

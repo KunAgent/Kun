@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  buildPrototypeNavigationCaptureScript,
-  extractPrototypeHashRouteHref,
-  extractPrototypeNavigationHref,
   hasPrototypePlayback,
-  isPrototypeBackNavigation,
-  prototypeBackNavigationSteps,
   prototypeMissingScreenPromptValues,
   prototypePlayerGoBack,
   prototypePlayerNavigateTo,
@@ -16,8 +11,7 @@ import {
   resolvePrototypeScreens,
   resolvePrototypeViewportFrame,
   suggestedPrototypeScreenTitleFromHref,
-  shouldInitializePrototypePlayerCurrentId,
-  shouldCapturePrototypeNavigationHref
+  shouldInitializePrototypePlayerCurrentId
 } from './prototype-player'
 import type { DesignArtifact } from './design-types'
 

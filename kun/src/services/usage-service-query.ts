@@ -1,20 +1,10 @@
-import { UsageCounter } from '../telemetry/usage-counter.js'
-import { CacheTelemetry } from '../telemetry/cache-telemetry.js'
-import {
-  diagnoseCacheUsage,
-  type CacheRequestSignature
-} from '../cache/cache-diagnostics.js'
-import { analyzeCacheRegression, cacheRegressionSeverityRank } from '../cache/cache-regression.js'
 import type {
   AgentUsageBucket,
   DailyUsageBucket,
   DailyUsageCounters,
-  DailyUsageResponse,
   ModelUsageBucket,
-  ModelUsageResponse,
   ModelUsageScope,
   ThreadUsageBucket,
-  ThreadUsageResponse,
   UsageSnapshot
 } from '../contracts/usage.js'
 import type { ThreadRelation } from '../contracts/threads.js'

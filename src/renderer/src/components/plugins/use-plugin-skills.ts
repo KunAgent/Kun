@@ -126,4 +126,3 @@ export function usePluginSkills({ t, workspaceRoot, active }: { t: Translate; wo
   }
 }
 
-export type PluginSkillsState = ReturnType<typeof usePluginSkills>

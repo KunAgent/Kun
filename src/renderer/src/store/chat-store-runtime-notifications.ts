@@ -1,85 +1,12 @@
-import type {
-  AgentProvider,
-  ChatBlock,
-  CompactionBlock,
-  NormalizedThread,
-  ReviewBlock,
-  ReviewEventPayload,
-  RuntimeStatusEventPayload,
-  ThreadEventSink,
-  ToolBlock,
-  ToolEventPayload,
-  UserInputQuestion
-} from '../agent/types'
-import { getProvider } from '../agent/registry'
+import type { ChatBlock, NormalizedThread, UserInputQuestion } from '../agent/types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
-import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
-import {
-  isClawWorkspacePath,
-  isInternalDeepSeekGuiWorkspace,
-  isInternalTemporaryWorkspace,
-  normalizeWorkspaceRoot
-} from '../lib/workspace-path'
-import type { ClawImChannelV1 } from '@shared/app-settings'
+import { describeRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
+import { normalizeWorkspaceRoot } from '../lib/workspace-path'
 import type { TurnCompleteNotificationSource } from '@shared/kun-gui-api'
-import { isBackgroundShellNoticeUserMessage } from '@shared/background-shell-notice'
 import type { ChatState, WriteAssistantMessageContext } from './chat-store-types'
-import { isPendingQueuedMessage } from './queued-message-persistence'
-import { hydrateBlockModelLabels, isClawThread } from './chat-store-helpers'
-import {
-  collectAssistantTextForTurn,
-  isOptimisticUserBlockId,
-  reconcileOptimisticUserBlock,
-  settlePendingRuntimeWorkAfterInterrupt,
-  threadLooksRunning,
-  threadSnapshotLooksRunning,
-  upsertUserBlock
-} from './chat-store-runtime-helpers'
-import {
-  clearUnreadCompletion,
-  completionIsCurrentlyVisible,
-  markUnreadCompletion
-} from './unread-completions'
 import { activityFeedCoversThread } from './activity-store'
 import { isAutoPlanIntermediatePlanCompletion } from '../plan/auto-plan-build-intents'
-import { invalidateThreadSnapshot } from './thread-snapshot-cache'
-import {
-  isWriteAssistantThread,
-  type WriteThreadRegistry
-} from '../write/write-thread-registry'
-import {
-  isSddAssistantThread,
-  type SddThreadRegistry
-} from '../sdd/sdd-thread-registry'
-import { isDesignThreadId, type DesignThreadRegistry } from '../design/design-thread-registry'
-import { readThreadWorktreeRegistry, saveThreadWorktreeRegistry, forgetThreadWorktree } from '../lib/thread-worktree-registry'
-import { notifySddChatTranscriptMirror } from '../sdd/sdd-chat-transcript'
-import { notifyDesignChatTranscriptMirror } from '../design/design-chat-transcript'
-import { useWriteWorkspaceStore } from '../write/write-workspace-store'
-import {
-  flushLiveProjection,
-  mergeToolProjectionEvents,
-  reduceChatProjection,
-  toolBlockChildId,
-  toolEventChildId
-} from './chat-projection-reducer'
-import {
-  completionProjectionEffects,
-  terminalFailureProjectionEffects,
-  type ChatProjectionEffect
-} from './chat-projection-effects'
-import {
-  receiveGraphChildRuntimeEvent,
-  receiveGraphPlanningRuntimeEvent,
-  receiveGraphRuntimeEvent
-} from '../graph/graph-store'
-import {
-  armBusyWatchdog as armBusyWatchdogImpl,
-  clearBusyWatchdog,
-  resetBusyRecoveryAttempts,
-  syncTurnCompletionPoll as syncTurnCompletionPollImpl
-} from './chat-store-schedulers'
 
 export const BUSY_WATCHDOG_MS = 180_000
 export const MAX_BUSY_RECOVERY_ATTEMPTS = 3

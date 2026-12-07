@@ -10,12 +10,7 @@
 import type { ChildProcess } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { redactApprovalSensitiveText } from '../domain/approval.js'
-import {
-  isOwnedProcess,
-  spawnOwnedProcess,
-  stopOwnedProcess,
-  type SpawnOwnedProcessOptions
-} from '../process/owned-process.js'
+import { isOwnedProcess, spawnOwnedProcess, stopOwnedProcess } from '../process/owned-process.js'
 import { buildHarnessEnv } from '../harness/harness-env.js'
 import { harnessExecutableEnv } from '../harness/harness-executable-env.js'
 import type { HarnessSpawnFn } from './harness-session.js'

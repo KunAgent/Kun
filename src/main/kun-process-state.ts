@@ -4,8 +4,6 @@ import { appendManagedLogLine } from './logger'
 import { KunProcessController } from './runtime/kun-process-controller'
 
 export const execFileAsync = promisify(execFile)
-export const KUN_STOP_GRACE_MS = 15_000
-export const KUN_STOP_FORCE_MS = 1_000
 export const STDERR_TAIL_MAX_CHARS = 32_768
 export const MAX_TCP_PORT = 65_535
 

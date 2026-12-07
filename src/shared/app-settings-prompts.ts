@@ -32,17 +32,6 @@ export type ClawUserPromptDisplay = {
   mentions?: string
 }
 
-export function defaultClawImAgentProfile(): ClawImAgentProfileV1 {
-  return {
-    name: '',
-    description: '',
-    identity: '',
-    personality: '',
-    userContext: '',
-    replyRules: ''
-  }
-}
-
 const TELEGRAM_PROXY_PROTOCOLS = new Set(['http:', 'https:', 'socks:', 'socks4:', 'socks5:'])
 
 export type TelegramProxyValidationResult =
@@ -324,10 +313,6 @@ export function unwrapClawRuntimePromptForDisplay(text: string): string {
     prefix.includes('Additional local skill directories configured in the GUI:')
   if (!looksManaged) return text
   return text.slice(markerIndex + CLAW_CURRENT_USER_REQUEST_HEADING.length).trimStart()
-}
-
-export function unwrapClawUserPromptForDisplay(text: string): string {
-  return parseClawUserPromptForDisplay(text).text
 }
 
 export function parseClawUserPromptForDisplay(text: string): ClawUserPromptDisplay {

@@ -1,32 +1,12 @@
 import { migrateRegistryModelMetadata } from './registry-model-metadata.js'
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
-import { z } from 'zod'
-import { assertManagerAtomicJsonPath, AtomicJsonFile } from '../extensions/atomic-json.js'
-import type { ServeProviderConfig } from '../config/kun-config.js'
-import type { ModelCapabilityMetadata } from '../contracts/capabilities.js'
 import {
   ModelConnectionConnectRequestSchema,
-  ModelConnectionCredentialCommitRequestSchema,
-  ModelConnectionCredentialFenceRequestSchema,
-  ModelConnectionCredentialPrepareRequestSchema,
-  ModelConnectionCredentialRequestSchema,
-  ModelConnectionGlobalsRequestSchema,
-  ModelConnectionPatchRequestSchema,
-  ModelConnectionSelectRequestSchema,
-  ModelConnectionSnapshotSchema,
-  type ModelConnectionConnectRequest,
-  type ModelConnectionCredentialErrorCode,
-  type ModelConnectionCredentialStatus,
-  type ModelConnectionProfile,
   type ModelConnectionSnapshot
 } from '../contracts/model-connections.js'
-import { materializeLegacyProviderCredential } from './legacy-provider-credential-migration.js'
 import { harnessOwnsAccountKind } from '../contracts/harness-accounts.js'
 import { migrateHarnessAccountCredentials } from './harness-account-storage.js'
-import type { ExtensionCredentialStore } from './extension-credential-store.js'
-import { createProxyFetch } from '../adapters/model/proxy-fetch.js'
-import { type ModelConnectionRegistry, StoredProfileSchema, DeletedProfileTombstoneSchema, CredentialTransactionPreviousSchema, CredentialTransactionSchema, CredentialRefCleanupEntrySchema, RegistryDocumentSchema, type RegistryDocument, type StoredProfile, type CredentialTransaction, type PreparedCredentialSecret, type ModelConnectionSeed, type AuthenticatedModelConnectionInput, MODEL_CONNECTION_CREDENTIAL_SOURCE_PREFIX, isModelConnectionCredentialSourceId, modelConnectionCredentialSourceId, providerIdFromCredentialSource, ModelConnectionConflictError, type MaterializedModelConnections, type ProjectedCredentialHealth, credentialHealth, readLatestIfChanged, parseCredentialOperationToken, previousCredentialState, boundedCredentialHighWater, appendCredentialRefs, requireCredentialTransaction, credentialReferenceIsLive, processIsAlive, emptyDocument, configuredFallback, reconcileSeedProfile, sameStoredProfile, project, isProfileUsable, isAnonymousHttpProfile, isRetiredOpenCodeFreeConnection, mergeProjectedCapability, assertRevision, requireProfile, capabilitiesForModels, sameCapabilities, allocateId, normalizeProviderId, preparedCredentialSecretTimerKey, uniqueModels, sameModels, probeModels, modelsUrl } from './model-connection-registry-core.js'
+import { type ModelConnectionRegistry, StoredProfileSchema, type RegistryDocument, type StoredProfile, type ModelConnectionSeed, type AuthenticatedModelConnectionInput, ModelConnectionConflictError, credentialHealth, readLatestIfChanged, previousCredentialState, appendCredentialRefs, emptyDocument, reconcileSeedProfile, sameStoredProfile, project, isAnonymousHttpProfile, isRetiredOpenCodeFreeConnection, assertRevision, requireProfile, capabilitiesForModels, allocateId, normalizeProviderId, uniqueModels } from './model-connection-registry-core.js'
 import { repairRegistryModelCapabilityLimits } from './model-capability-limits.js'
 import { migrateProviderHeaders, prepareProviderHeaders, providerHeadersPatch, readProviderHeaders, settleProviderHeaders } from './provider-protected-headers.js'
 

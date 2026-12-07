@@ -39,13 +39,6 @@ export function formatProviderLocalCostRate(
   return `${symbol}${new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(value)}`
 }
 
-export function formatProviderLocalCostCount(value: number, locale?: string): string {
-  return new Intl.NumberFormat(locale, {
-    notation: Math.abs(value) >= 10_000 ? 'compact' : 'standard',
-    maximumFractionDigits: 1
-  }).format(Math.max(0, Math.trunc(Number.isFinite(value) ? value : 0)))
-}
-
 function isChineseLocale(locale?: string): boolean {
   const normalized = (locale ?? '').trim().toLowerCase()
   return normalized === 'zh' || normalized.startsWith('zh-')

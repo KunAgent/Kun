@@ -486,10 +486,6 @@ export function parseCodexCredentials(apiKey: string): CodexOAuthCredentials | n
   return parsed
 }
 
-export function encodeCodexCredentials(creds: CodexOAuthCredentials): string {
-  return JSON.stringify(creds)
-}
-
 export function codexRequestHeaders(creds: CodexOAuthCredentials): Record<string, string> {
   return codexCliRequestHeaders({
     accountId: creds.accountId,

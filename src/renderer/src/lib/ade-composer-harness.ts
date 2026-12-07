@@ -92,11 +92,6 @@ export function effectiveHarnessId(
   return composerHarnessId.trim() || threadHarnessId?.trim() || agentHarnessIdForProviderKind(providerKind) || 'kun'
 }
 
-/** The native Kun loop keeps the provider-registry model groups untouched. */
-export function harnessUsesProviderGroups(harnessId: string): boolean {
-  return effectiveHarnessId(harnessId, undefined) === 'kun'
-}
-
 /** A named Claude account never needs the system CLI catalog to populate its picker. */
 export function offersSystemLoginModels(row: AdeHarnessRow): boolean {
   return row.definition.credentialModes.includes('native-login') && (row.definition.id !== 'claude-code' ||

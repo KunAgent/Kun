@@ -1,18 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  auditDesignHtmlQuality,
-  buildDesignHtmlQualityRepairPrompt,
-  buildDesignRuntimeQualityAuditScript,
-  clearDesignRuntimeQualityFindings,
-  formatDesignHtmlQualityFindings,
-  getDesignRuntimeQualityFindings,
-  mergeDesignHtmlQualityFindings,
-  normalizeRuntimeQualityFindings,
-  setDesignRuntimeQualityFindings,
-  shouldAutoRepairDesignHtmlFinding,
-  summarizeDesignHtmlQualityDetails,
-  summarizeDesignHtmlQualityStatus
-} from './design-html-quality'
+import { auditDesignHtmlQuality } from './design-html-quality'
 
 describe("auditDesignHtmlQuality marketing conversion sections", () => {
     it('flags marketing heroes that fill the viewport and hide the next section', () => {

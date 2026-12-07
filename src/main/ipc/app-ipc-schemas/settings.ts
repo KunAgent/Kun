@@ -10,8 +10,6 @@ import {
 import { COLOR_PALETTE_IDS } from '../../../shared/app-settings-color-palette'
 import { GUI_UPDATE_CHANNELS } from '../../../shared/gui-update'
 import { KEYBOARD_SHORTCUT_COMMANDS } from '../../../shared/keyboard-shortcuts'
-import { kunGraphPatchSchema } from './settings-graph'
-import { kunLabPatchSchema } from './settings-lab'
 import { writePaperModePatchSchema } from './settings-paper-mode'
 import {
   MAX_BODY_BYTES,
@@ -20,11 +18,9 @@ import {
   MAX_PATH_LENGTH,
   MAX_URL_LENGTH,
   defaultPathSchema,
-  optionalTrimmedString,
   trimmedString
 } from './common'
 import {
-  approvalPolicySchema,
   chatContentMaxWidthSchema,
   clawImProviderSchema,
   clawRunModeSchema,

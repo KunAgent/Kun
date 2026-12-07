@@ -1,50 +1,20 @@
-import type {
-  DragEvent as ReactDragEvent,
-  FormEvent,
-  MouseEvent as ReactMouseEvent,
-  ReactElement
-} from 'react'
+import type { ReactElement } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ChevronDown,
-  ChevronRight,
-  Folder,
-  FolderPlus,
-  FolderOpen,
-  Plus,
-  Search
-} from 'lucide-react'
 import type { NormalizedThread } from '../../agent/types'
-import { getProvider } from '../../agent/registry'
-import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { useChatStore } from '../../store/chat-store'
 import { useSidebarBackgroundActivity } from './useSidebarBackgroundActivity'
-import { rememberCodeWorkspaceRoots } from '../../store/chat-store-helpers'
-import { workspaceLabelFromPath } from '../../lib/workspace-label'
 import { removedWorkspaceIdentityKeys } from '../../lib/removed-code-workspaces'
 import {
   normalizeWorkspaceRoot,
   workspaceRootIdentityKey
 } from '../../lib/workspace-path'
-import {
-  SidebarIconButton,
-  SidebarSearchField,
-  SidebarTreeRow
-} from '../sidebar/SidebarPrimitives'
 import { readThreadWorktreeRegistry } from '../../lib/thread-worktree-registry'
-import {
-  SidebarEmpty,
-  ThreadRow
-} from './SidebarProjectRows'
+import { ThreadRow } from './SidebarProjectRows'
 export { SddDraftHistoryRows, ThreadRow, ThreadRunningIndicator } from './SidebarProjectRows'
 import {
-  FolderContextMenu,
   MoveThreadDialog,
   SidebarActionDialog,
-  SidebarFolderDialog,
-  ThreadContextMenu,
   ThreadRenameDialog,
-  WorkspaceContextMenu,
   type FolderContextMenuState,
   type MoveThreadDialogState,
   type RenameThreadDialogState,
@@ -60,7 +30,6 @@ export {
   ThreadRenameDialog
 } from './SidebarProjectOverlays'
 export type { RenameThreadDialogState } from './SidebarProjectOverlays'
-import { threadLooksRunning } from '../../store/chat-store-runtime-helpers'
 import {
   buildSidebarDraftWorkspacePaths,
   buildSidebarThreadMoveTargets,
@@ -71,41 +40,27 @@ import {
   mergeSidebarWorkspaceGroupsWithDraftHistory,
   prioritizeSidebarThreadActivity,
   sidebarThreadActivity,
-  sidebarWorkspacePathForThread,
   sidebarWorkspaceResolutionCandidates,
   sortSidebarThreads,
-  worktreeRecordForSidebarThread,
-  type SidebarThreadWorktreeRecord,
   type SidebarThreadWorktrees
 } from './sidebar-project-selectors'
 import { createSidebarThreadOrderTracker } from './sidebar-thread-order-tracker'
 import {
-  SIDEBAR_THREAD_DRAG_DATA_KEY,
-  SIDEBAR_WORKSPACE_DRAG_DATA_KEY,
   readSidebarOrderRegistry,
-  reconcileSidebarThreadOrder,
   reconcileSidebarWorkspaceOrder,
-  reorderSidebarThreadIds,
-  reorderSidebarWorkspacePaths,
   saveSidebarOrderRegistry,
-  setSidebarThreadOrder,
-  setSidebarWorkspaceOrder,
-  sidebarDropPosition,
   sidebarThreadOrderScope,
-  type SidebarDropPosition,
   type SidebarOrderRegistry
 } from './sidebar-order'
 import {
   isSidebarWorkspaceCollapsed,
   readSidebarCollapseRegistry,
   saveSidebarCollapseRegistry,
-  setSidebarWorkspaceCollapsed,
   setSidebarWorkspacesCollapsed,
   type SidebarCollapseRegistry
 } from './sidebar-collapse'
 import {
   readSidebarFolderRegistry,
-  removeSidebarThreadAssignments,
   saveSidebarFolderRegistry,
   type SidebarFolderRegistry
 } from './sidebar-folders'

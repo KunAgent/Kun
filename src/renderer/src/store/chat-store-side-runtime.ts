@@ -7,21 +7,11 @@ import type {
   ToolEventPayload
 } from '../agent/types'
 import { DEFAULT_KUN_MODEL, MODEL_REASONING_EFFORTS } from '@shared/app-settings'
-import type {
-  ChatState,
-  SideConversation,
-  SideConversationDraftOptions,
-  SidePanelState
-} from './chat-store-types'
-import {
-  accountIdForComposerSelection,
-  providerIdForComposerModel
-} from './chat-store-helpers'
+import type { ChatState, SideConversation, SidePanelState } from './chat-store-types'
+import { providerIdForComposerModel } from './chat-store-helpers'
 import { upsertUserBlock } from './chat-store-runtime-helpers'
 import { createBatchedStoreAccess } from './chat-store-batch'
 import { liveBufferMatchesTurn, monotonicToolStatus } from './chat-projection-reducer'
-import { invalidateThreadSnapshot } from './thread-snapshot-cache'
-import { serviceTierForComposerSelection } from '../components/chat/composer-fast-mode'
 import {
   clearUnreadCompletion,
   completionIsCurrentlyVisible,

@@ -6,27 +6,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
-import { InMemoryEventBus } from '../../adapters/in-memory-event-bus.js'
 import { InMemorySessionStore } from '../../adapters/in-memory-session-store.js'
 import { InMemoryThreadStore } from '../../adapters/in-memory-thread-store.js'
 import type { RuntimeEvent } from '../../contracts/events.js'
 import { TurnSchema } from '../../contracts/turns.js'
-import { createRuntimeEventProjection, replayRuntimeEvents } from '../../domain/runtime-event-reducer.js'
 import { makeUserItem } from '../../domain/item.js'
 import { createThreadRecord } from '../../domain/thread.js'
-import { ContextCompactor } from '../../loop/context-compactor.js'
-import { InflightTracker } from '../../loop/inflight-tracker.js'
-import { SteeringQueue } from '../../loop/steering-queue.js'
-import { SequentialIdGenerator } from '../../ports/id-generator.js'
 import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import { RuntimeEventRecorder } from '../../services/runtime-event-recorder.js'
 import { TurnService } from '../../services/turn-service.js'
 import {
   AntigravityCliRuntime,
   antigravityCapabilities,
-  buildAntigravityArgs,
-  normalizeAntigravityEffort,
-  normalizeAntigravityModel
+  buildAntigravityArgs
 } from './antigravity-cli-runtime.js'
 import {
   DelegatedSessionCoordinator,

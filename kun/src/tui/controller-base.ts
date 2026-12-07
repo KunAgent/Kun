@@ -2,39 +2,17 @@ import type {
   AttachmentMetadata,
   GraphOrchestrationStrategy,
   GraphRunV1,
-  ThreadGoalStatus,
-  ThreadSummary,
-  ThreadTodoItem,
-  ThreadTodoStatus
+  ThreadSummary
 } from '../contracts/index.js'
-import {
-  kunToolPermissionModeFromSettings,
-  type ApprovalPolicy,
-  type ApprovalReviewer,
-  type SandboxMode
-} from '../contracts/policy.js'
-import {
-  isModelConnectionProfileUsable,
-  type ModelConnectionProfile,
-  type ModelConnectionSnapshot
-} from '../contracts/model-connections.js'
+import { type ModelConnectionSnapshot } from '../contracts/model-connections.js'
 import type { ModelReasoningEffort, ModelReasoningCapabilityMetadata } from '../contracts/capabilities.js'
-import { redactSecretText } from '../config/secret-redaction.js'
 import {
-  cp,
-  lstat,
-  mkdir,
   open,
-  readdir,
   readFile,
   realpath,
-  rename as renameFile,
-  rm,
-  stat,
-  writeFile
+  stat
 } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { UserInputAnswer } from './client.js'
+import { basename, resolve } from 'node:path'
 import { execFile as execFileCallback } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -44,14 +22,7 @@ import {
   type TuiConnection
 } from './client.js'
 import type { TuiOptions } from './options.js'
-import {
-  applyRuntimeEvent,
-  hydrateProjectedChildRuns,
-  matchingRequestContextSnapshot,
-  projectThreadSnapshot,
-  setProjectionRunningTurn,
-  type ThreadProjection
-} from './state.js'
+import { type ThreadProjection } from './state.js'
 import {
   emptyTuiPersistentState,
   modelStateKey,
@@ -62,22 +33,9 @@ import {
 } from './persistence.js'
 import { modelCapabilitiesForProviderModel } from '../loop/model-context-profile.js'
 import { setVisualTheme, type TuiThemeName } from './visual-system.js'
-import {
-  KunProjectConfigSchema,
-  loadKunProjectConfig,
-  writeKunProjectConfig
-} from '../config/project-config.js'
-import { readRuntimeDiscovery } from '../server/runtime-discovery.js'
-import { parsePastedFilePaths } from './pasted-paths.js'
 import type { ClipboardImage } from './clipboard-image.js'
-import {
-  isTerminalGraphRun,
-  latestTuiGraphRun,
-  summarizeTuiGraphRun
-} from './graph-mode.js'
-import { parseTuiFileMentions } from './file-mentions.js'
 const execFile = promisify(execFileCallback)
-import { safeMessage, modelConnectionUnavailableMessage, isRefreshConflict, isMissingThread, replaceGraphRun, splitWords, extensionGrantArguments, todoInput, resolveTodo, attachmentIdsFromProjection, mergeAttachmentMetadata, attachmentMimeType, isLikelyUtf8Text, isVideoPath, formatBytes, normalizeSkillId, skillTemplate, assertPathMissing, writeTextAtomically, isPathInside, validateSkillImportTree } from './controller-utils.js'
+import { safeMessage, replaceGraphRun, attachmentMimeType } from './controller-utils.js'
 
 export type ControllerView = 'threads' | 'chat' | 'help'
 export type ControllerConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'

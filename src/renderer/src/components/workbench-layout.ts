@@ -29,8 +29,7 @@ import {
   emptyCodeRightTabsState,
   expandCodeRightTabs,
   openCodeRightTab,
-  type CodeRightTabsState,
-  type StoredCodeRightTabsRegistry
+  type CodeRightTabsState
 } from './workbench/code-right-tabs-state'
 import {
   advancePreviewAutoOpenTracker,

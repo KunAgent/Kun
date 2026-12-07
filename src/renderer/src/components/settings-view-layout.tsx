@@ -1,5 +1,5 @@
 import { settingsButtonClass } from './settings-button'
-import type { ComponentProps, ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { Suspense, lazy, useRef } from 'react'
 import { CircleAlert, RotateCw } from 'lucide-react'
 import { ExtensionDeclarativeSettingsPane } from '../extensions/ExtensionDeclarativeSettingsPane'

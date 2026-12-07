@@ -11,7 +11,6 @@ import { gfmToMarkdown } from 'mdast-util-gfm'
 import { mathToMarkdown } from 'mdast-util-math'
 import { frontmatterToMarkdown } from 'mdast-util-frontmatter'
 import type { Node } from 'unist'
-import type { PhrasingContent } from 'mdast'
 
 type LooseNode = Node & {
   type: string

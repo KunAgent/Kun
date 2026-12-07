@@ -3,15 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { dispatchRequest } from '../../src/server/http-server.js'
-import { createApprovalRequest } from '../../src/domain/approval.js'
 import { makeAssistantTextItem, makeToolCallItem, makeToolResultItem } from '../../src/domain/item.js'
-import { encodeSseEvent } from '../../src/server/sse.js'
 import { buildHarness, readJson, readSseEvents, usageSnapshot } from '../http-server-test-harness.js'
 import type { TurnItem } from '../../src/contracts/items.js'
-import {
-  createApprovalConsentToken,
-  KUN_APPROVAL_CONSENT_HEADER
-} from '../../src/server/approval-consent.js'
+import { createApprovalConsentToken } from '../../src/server/approval-consent.js'
 
 describe('HTTP server', () => {
   let dataDir = ''

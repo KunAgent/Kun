@@ -4,36 +4,17 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { ChatBlock, NormalizedThread, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import {
-  ConversationTurn,
   MessageTimeline,
-  TimelineRuntimeError,
   liveTurnProgressClass,
-  timelineBottomPaddingClass,
-  resultPreviewSourcesForTurn,
-  summarizeToolBlock,
-  timelineTurnIsProcessing
+  timelineBottomPaddingClass
 } from './MessageTimeline'
 import {
-  GeneratedFilesPanel,
   MessageBubble,
-  generatedMediaScrollAvailability,
   assistantActionRowClass,
   settledTurnMetrics,
   turnMetricsLabel
 } from './message-timeline-bubbles'
 import { WorkMetaRow } from './message-timeline-cards'
-import {
-  describeProcessSection,
-  ProcessSectionRow,
-  groupProcessSections,
-  summarizeProcessWork
-} from './message-timeline-process'
-import {
-  TimelineFilePreviewWorkspaceProvider,
-  timelineFilePreviewWorkspaceRoot,
-  useTimelineFilePreviewWorkspaceRoot
-} from './timeline-file-preview-workspace'
-import { readGeneratedWorkspaceImagePreview } from './generated-media-preview'
 
 const labels: Record<string, string> = {
   toolActionCommand: 'Ran command',

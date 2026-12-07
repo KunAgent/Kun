@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { HarnessUpdateState, HarnessUpdateJob } from '../../../../kun/src/contracts/harness-update'
+import type { HarnessUpdateState } from '../../../../kun/src/contracts/harness-update'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 const STORAGE = 'kun.agent-updates.v1'
 type Entry = { info?: HarnessUpdateState; loading?: boolean; checkedAt?: number; error?: string; dismissedVersion?: string; remindAfter?: number }
@@ -61,4 +61,3 @@ export function hasHarnessUpdate(id: string): boolean {
   const version = updateVersion(entry.info)
   return Boolean(version && version !== entry.dismissedVersion && (entry.info.status === 'available' || entry.info.candidate))
 }
-export const harnessUpdateBusy = (job?: HarnessUpdateJob): boolean => Boolean(job && ['waiting', 'running', 'verifying', 'ready'].includes(job.status))

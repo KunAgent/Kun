@@ -1,6 +1,5 @@
 import type { RuntimeEventDraft } from '../../services/runtime-event-recorder.js'
 import type { TurnItem } from '../../contracts/items.js'
-import type { SdkTurnContext } from './agent-sdk-runtime-contracts.js'
 
 export function shouldPersist(item: TurnItem): boolean {
   return item.status === 'completed' || item.status === 'failed' || item.kind === 'tool_call'

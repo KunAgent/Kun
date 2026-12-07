@@ -2,27 +2,20 @@ import { createMarkdownReview } from './write-markdown-editor-review'
 import { markdownSelectionHold } from './write-markdown-selection-hold'
 import { useEffect, useRef, useState, type MutableRefObject, type ReactElement } from 'react'
 import { ListOrdered, WrapText } from 'lucide-react'
-import { Annotation, Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState } from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { bracketMatching, indentOnInput } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, type ViewUpdate } from '@codemirror/view'
+import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
 import { getChunks } from '@codemirror/merge'
 import i18n from '../../i18n'
-import {
-  applyWriteBlockTypeToLines,
-  detectWriteBlockTypeFromLine,
-  type WriteBlockType
-} from '../../write/block-type'
+import { applyWriteBlockTypeToLines } from '../../write/block-type'
 import { buildInlineCompletionExtension, buildInlineCompletionPayload } from '../../write/inline-completion'
-import { createWriteRecentEdit, type WriteRecentEdit } from '../../write/recent-edits'
-import { isSelectableRasterImageSrc, parseImageMarkdownLine } from '../../write/selected-image'
-import { buildWriteTemplateShortcutExpansion } from '../../write/template-shortcuts'
+import { type WriteRecentEdit } from '../../write/recent-edits'
 import {
   buildWriteCanonicalTermPropagationChanges,
-  buildWriteTermPropagationChanges,
-  type WriteTermReplacementSeed
+  buildWriteTermPropagationChanges
 } from '../../write/term-propagation'
 import { writeSelectionStatesEqual } from '../../write/write-selection'
 import { writeDocumentContextMatches } from '../../write/write-document-context'

@@ -44,13 +44,6 @@ export function paperResearchStageOnStage(
   return !assistantMain && paperResearchStageActive(state)
 }
 
-/** Research session the conversation resource resolves to (null = new research). */
-export function paperResearchSessionId(
-  state: Partial<Pick<WriteWorkspaceState, 'paperResearch'>>
-): string | null {
-  return state.paperResearch?.sessionId ?? null
-}
-
 /** Focused paper view tab id ('library' / 'discover:*') or null when reading. */
 export function focusedPaperViewId(
   state: Pick<WriteWorkspaceState, 'editorLayout'>

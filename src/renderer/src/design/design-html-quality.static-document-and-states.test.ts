@@ -1,18 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  auditDesignHtmlQuality,
-  buildDesignHtmlQualityRepairPrompt,
-  buildDesignRuntimeQualityAuditScript,
-  clearDesignRuntimeQualityFindings,
-  formatDesignHtmlQualityFindings,
-  getDesignRuntimeQualityFindings,
-  mergeDesignHtmlQualityFindings,
-  normalizeRuntimeQualityFindings,
-  setDesignRuntimeQualityFindings,
-  shouldAutoRepairDesignHtmlFinding,
-  summarizeDesignHtmlQualityDetails,
-  summarizeDesignHtmlQualityStatus
-} from './design-html-quality'
+import { auditDesignHtmlQuality } from './design-html-quality'
 
 describe("auditDesignHtmlQuality document readiness and states", () => {
     it('flags incomplete documents, placeholder copy, and missing product-design affordances', () => {

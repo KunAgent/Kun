@@ -1,4 +1,4 @@
-import { link, mkdtemp, mkdir, open, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 
 import { tmpdir } from 'node:os'
 
@@ -8,21 +8,16 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { LocalToolHost, echoTool, userInputTool } from '../../src/adapters/tool/local-tool-host.js'
 
-import type { ToolCallLike, ToolHostContext } from '../../src/ports/tool-host.js'
+import type { ToolHostContext } from '../../src/ports/tool-host.js'
 
-import { InMemoryArtifactStore } from '../../src/artifacts/artifact-store.js'
 
-import { createEditLocalTool, createWriteLocalTool } from '../../src/adapters/tool/builtin-file-tools.js'
+import { createWriteLocalTool } from '../../src/adapters/tool/builtin-file-tools.js'
 
-import { createReadLocalTool } from '../../src/adapters/tool/builtin-read-tool.js'
 
 import { resolveWorkspacePath, withToolBoundary } from '../../src/adapters/tool/builtin-tool-utils.js'
 
-import { CapabilityRegistry } from '../../src/adapters/tool/capability-registry.js'
 
-import type { HookInvocation } from '../../src/hooks/hook-engine.js'
 
-import type { ApprovalRequest } from '../../src/domain/approval.js'
 
 describe('LocalToolHost approval policy', () => {
 

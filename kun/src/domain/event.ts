@@ -1,7 +1,5 @@
 import type { RuntimeEvent, RuntimeEventKind } from '../contracts/events.js'
 
-export type EventEntity = RuntimeEvent
-
 /**
  * Compare two events by their monotonically increasing `seq` number.
  * Used by SSE replay and the inflight tracker to determine ordering.

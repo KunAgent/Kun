@@ -4,7 +4,6 @@ import { randomUUID } from 'node:crypto'
 import { URL } from 'node:url'
 import type {
   AppSettingsV1,
-  ClawImChannelV1,
   ScheduleReasoningEffort,
   ScheduleRunMode,
   ScheduleRunResult,
@@ -12,19 +11,13 @@ import type {
   ScheduleTaskFromTextResult,
   ScheduledTaskV1
 } from '../shared/app-settings'
-import {
-  DEFAULT_SCHEDULE_MODEL,
-  DEFAULT_SCHEDULE_REASONING_EFFORT,
-  buildClawRuntimePrompt,
-  buildScheduleRuntimePrompt
-} from '../shared/app-settings'
+import { DEFAULT_SCHEDULE_MODEL, DEFAULT_SCHEDULE_REASONING_EFFORT } from '../shared/app-settings'
 import {
   buildScheduledTaskFromDetectedRequest,
   detectClawScheduledTaskRequest
 } from './claw-scheduled-task-detector'
 import {
   SCHEDULER_INTERVAL_MS,
-  TASK_RESPONSE_TIMEOUT_MS,
   asString,
   computeScheduleNextRunAt,
   hasEnabledScheduledTask,
@@ -33,20 +26,11 @@ import {
   parseJsonObject,
   readRequestBody,
   resolveScheduleModelConfig,
-  runPromptViaRuntime,
-  summarizeTaskResult,
-  waitForAssistantTextViaRuntime,
   writeJson,
   type PowerSaveControllerLike,
-  type RunPromptOptions,
   type ScheduleModelConfig,
   type ScheduleRuntimeDeps
 } from './schedule-runtime-helpers'
-import {
-  acquireWorktree,
-  findAvailablePoolIndex,
-  releaseWorktree
-} from './services/worktree-service'
 import { PowerSaveController } from './power-save-controller'
 
 export { computeScheduleNextRunAt } from './schedule-runtime-helpers'

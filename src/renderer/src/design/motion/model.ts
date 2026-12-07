@@ -319,19 +319,3 @@ export function pruneMotionDocument(
   return { version: CANVAS_MOTION_VERSION, timelines }
 }
 
-export function pruneMotionDocumentForShapeIds(
-  motion: CanvasMotionDocument | undefined,
-  shapeIds: Iterable<string>
-): CanvasMotionDocument {
-  const removed = new Set(shapeIds)
-  const normalized = normalizeMotionDocument(motion)
-  const timelines: Record<string, CanvasMotionTimeline> = {}
-  for (const timeline of Object.values(normalized.timelines)) {
-    if (removed.has(timeline.frameId)) continue
-    const tracks = timeline.tracks.filter((track) => !removed.has(track.targetShapeId))
-    timelines[timeline.frameId] = { ...timeline, tracks }
-  }
-  return { version: CANVAS_MOTION_VERSION, timelines }
-}
-
-export const resolveOwningFrameId = resolveOwningMotionFrameId

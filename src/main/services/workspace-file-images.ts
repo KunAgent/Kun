@@ -4,57 +4,32 @@ import {
   mkdir,
   open as openFile,
   readFile,
-  readdir,
   rename,
-  rm,
   stat,
   unlink,
   writeFile
 } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import type {
   WorkspaceClipboardImageSavePayload,
   WorkspaceClipboardImageSaveResult,
   ClipboardImageReadResult,
   ClipboardImageWritePayload,
   ClipboardImageWriteResult,
-  WorkspaceDirectoryCreatePayload,
-  WorkspaceDirectoryCreateResult,
-  WorkspaceDirectoryListResult,
-  WorkspaceDirectoryTarget,
-  WorkspaceEntryDeletePayload,
-  WorkspaceEntryDeleteResult,
-  WorkspaceEntryRenamePayload,
-  WorkspaceEntryRenameResult,
-  WorkspaceFileCreatePayload,
-  WorkspaceFileCreateResult,
-  WorkspaceFileReadResult,
-  WorkspaceFileResolveResult,
-  WorkspaceFileTarget,
-  WorkspaceFileWritePayload,
-  WorkspaceFileWriteResult,
   WorkspaceImageBytesSavePayload,
   WorkspaceImageBytesSaveResult,
   WorkspaceImagePickPayload,
-  WorkspaceImagePickResult,
-  WorkspaceImageReadResult,
-  WorkspacePdfReadResult
+  WorkspaceImagePickResult
 } from '../../shared/workspace-file'
 import { KUN_GENERATED_IMAGE_DIR } from '../../shared/generated-image-path'
 import {
   canonicalPath,
-  compareWorkspaceEntries,
   expandHomePath,
   extensionFromName,
   normalizePathSeparators,
-  normalizeUserPath,
-  pathExists,
   resolveOpenTargetPath,
-  resolveTargetPathWithinWorkspace,
-  resolveWorkspaceDirectory,
-  validateEntryName
+  resolveTargetPathWithinWorkspace
 } from './workspace-paths'
 
 import {

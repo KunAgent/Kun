@@ -1,9 +1,6 @@
 import { antigravityTestOutput } from './antigravity-test-output.js'
 import type { ChildProcess, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtemp } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 import { InMemoryEventBus } from '../../adapters/in-memory-event-bus.js'
@@ -24,16 +21,10 @@ import { RuntimeEventRecorder } from '../../services/runtime-event-recorder.js'
 import { TurnService } from '../../services/turn-service.js'
 import {
   AntigravityCliRuntime,
-  antigravityCapabilities,
   buildAntigravityArgs,
   normalizeAntigravityEffort,
   normalizeAntigravityModel
 } from './antigravity-cli-runtime.js'
-import {
-  DelegatedSessionCoordinator,
-  FileDelegatedSessionBindingStore,
-  delegatedCapabilityFingerprint
-} from '../delegated-session-binding.js'
 
 class BlockingAntigravityDeltaSessionStore extends InMemorySessionStore {
   readonly order: string[] = []

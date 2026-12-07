@@ -23,29 +23,23 @@ import {
   MODEL_SERVICE_TIERS,
   MAX_MODEL_CONTEXT_WINDOW_TOKENS,
   MAX_MODEL_OUTPUT_TOKENS,
-  MAX_WRITE_AUTOSAVE_DELAY_MS,
-  MIN_WRITE_AUTOSAVE_DELAY_MS,
   MIN_KUN_LOCAL_PORT,
   KUN_CONTEXT_COMPACTION_DEFAULTS_VERSION,
   KUN_RUNTIME_TUNING_DEFAULTS_VERSION,
   KUN_PROMPT_OPTIMIZATION_DEFAULTS_VERSION,
   MODEL_REQUEST_RETRY_DEFAULTS_VERSION,
   PROVIDER_PROXY_ROUTING_VERSION,
-  SCHEDULE_MODEL_IDS,
   SCHEDULE_REASONING_EFFORT_IDS,
   SPEECH_TO_TEXT_PROTOCOLS,
   TEXT_TO_SPEECH_PROTOCOLS,
   VIDEO_GENERATION_PROTOCOLS,
   WRITE_INLINE_COMPLETION_MODEL_IDS,
-  WINDOW_CLOSE_ACTIONS,
   CHAT_CONTENT_MAX_WIDTH_MIN,
   CHAT_CONTENT_MAX_WIDTH_MAX,
   UI_FONT_SCALE_MIN,
   UI_FONT_SCALE_MAX,
   type ModelProviderModelProfilePatchV1
 } from '../../../shared/app-settings'
-import { GUI_UPDATE_CHANNELS } from '../../../shared/gui-update'
-import { KEYBOARD_SHORTCUT_COMMANDS } from '../../../shared/keyboard-shortcuts'
 import { LOCAL_WHISPER_DOWNLOAD_SOURCES, LOCAL_WHISPER_MODELS } from '../../../shared/local-whisper'
 import type { LocalWhisperDownloadSourceId } from '../../../shared/local-whisper'
 import {
@@ -62,13 +56,10 @@ import { kunGraphPatchSchema } from './settings-graph'
 import { kunFastContextPatchSchema, kunLabPatchSchema } from './settings-lab'
 import {
   MAX_BODY_BYTES,
-  MAX_CHANNEL_TEXT_LENGTH,
-  MAX_ID_LENGTH,
   MAX_MODEL_ID_LENGTH,
   MAX_PATH_LENGTH,
   MAX_URL_LENGTH,
   defaultPathSchema,
-  optionalTrimmedString,
   trimmedString
 } from './common'
 export const localeSchema = z.enum(APP_LOCALES)

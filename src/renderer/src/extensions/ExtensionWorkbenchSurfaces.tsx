@@ -128,16 +128,3 @@ export function firstViewForContainer(
   return candidates.find((view) => viewBelongsToContainer(container, view))
 }
 
-export function firstRightRailEntryForContainer(
-  container: ExtensionRightRailContainerEntry,
-  views: readonly ExtensionRightRailViewEntry[]
-): ExtensionRightRailViewEntry | undefined {
-  if (container.owner.kind !== 'extension') return undefined
-  const extensionId = container.owner.extensionId
-  return views.find((view) => {
-    if (view.owner.kind !== 'extension' || view.owner.extensionId !== extensionId) {
-      return false
-    }
-    return view.payload.container === container.payload.id || view.payload.container === container.id
-  })
-}

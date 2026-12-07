@@ -111,11 +111,6 @@ export function fastContextRipgrepWalkArgs(bounds: EffectiveFastContextSearchBou
   ]
 }
 
-/** fd equivalents for hosts that configure an explicit fd executable. */
-export function fastContextFdExcludes(bounds: EffectiveFastContextSearchBounds): string[] {
-  return bounds.walkExcludedDirectoryNames.flatMap((name) => ['--exclude', name])
-}
-
 function truncateFastContextText(
   text: string,
   maximumCharacters: number

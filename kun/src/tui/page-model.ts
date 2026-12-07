@@ -122,10 +122,6 @@ export function sectionBlock(label: string, right?: string): PageBlock {
   return { kind: 'section', label, ...(right ? { right } : {}) }
 }
 
-export function lineBlocks(lines: readonly string[]): PageBlock[] {
-  return lines.map((text) => (text === '' ? { kind: 'spacer' } : { kind: 'line', text }))
-}
-
 /** Plain-text rendering of a page, used by tests and accessibility checks. */
 export function pageText(view: PageView): string {
   const lines: string[] = [view.path.join(' / ')]

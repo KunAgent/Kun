@@ -1,48 +1,21 @@
 import type { HarnessGatewayBinding } from '../contracts/harness-gateway-binding.js'
 import { runWithoutTurnMutationFence } from '../manager/turn-mutation-context.js'
-import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { createHash } from 'node:crypto'
-import { z } from 'zod'
+import { ModelReasoningEffort, SubagentProfileConfig } from '../contracts/capabilities.js'
 import {
-  ModelReasoningEffort,
-  SubagentProfileConfig,
-  SubagentToolPolicy,
-  type SubagentMode,
-  type SubagentsCapabilityConfig
-} from '../contracts/capabilities.js'
-import {
-  ApprovalPolicySchema,
-  ApprovalReviewerSchema,
   DEFAULT_APPROVAL_REVIEWER,
-  SandboxModeSchema,
   type ApprovalPolicy,
   type ApprovalReviewer,
   type SandboxMode
 } from '../contracts/policy.js'
-import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
-import type { UsageSnapshot } from '../contracts/usage.js'
 import type { TurnClientSurface } from '../contracts/turns.js'
 import type { HarnessCredentialMode, HarnessId } from '../contracts/harness.js'
 import type { ThreadExecutionUnit } from '../contracts/threads.js'
-import {
-  ChildRunActivity,
-  type ChildRunActivity as ChildRunActivityValue,
-  type RuntimeEvent
-} from '../contracts/events.js'
-import type { EventBus } from '../ports/event-bus.js'
-import type { ThreadStore } from '../ports/thread-store.js'
-import type { TurnService } from '../services/turn-service.js'
+import { ChildRunActivity } from '../contracts/events.js'
 import {
   applyWorkspaceAgentSurfaceFallback,
   loadWorkspaceAgentProfiles
 } from './workspace-agents.js'
-import type { SubagentRoutingDocument } from './subagent-router.js'
 import { BUILTIN_SUBAGENT_PROFILES } from './builtin-profiles.js'
-import { BUILTIN_AGENT_CATALOG_BY_ID } from './builtin-agent-catalog.js'
-import { resolveTurnClientSurface } from '../loop/turn-context-resolver.js'
-import { AtomicJsonFile, isManagerAtomicJsonPath } from '../extensions/atomic-json.js'
-import { withManagerDataMutex } from '../manager/data-mutex.js'
 import {
   ChildRunRecord,
   ChildRoutingMetadata,
@@ -60,21 +33,11 @@ import {
   type ForegroundChildControl
 } from './delegation-runtime-base.js'
 import {
-  addChildUsage,
-  childActivityFromEvent,
-  childContractError,
   childLifecycleMetadata,
-  completeModelProviderPair,
-  defaultExecutor,
-  elapsedMs,
-  errorMessage,
-  executeWithParentSignal,
   fingerprintProfile,
-  isNotFound,
   normalizeInheritedReasoningEffort,
   notifyLifecycle,
   resolveChildModelSelection,
-  sameChildActivity,
   sameModelRoute
 } from './delegation-runtime-support.js'
 import { hasResumableChildSnapshot } from './delegation-proactive-retry.js'

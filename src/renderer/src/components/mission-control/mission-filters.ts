@@ -30,16 +30,6 @@ export function projectOfRow(row: ActivityRow): string {
   return tail[tail.length - 1] ?? normalized
 }
 
-/** Display text for the row's preview line. */
-export function missionPreviewOf(row: ActivityRow): string | undefined {
-  if (row.progressNote) return row.progressNote
-  if (row.state === 'waiting' && row.waitingReason) {
-    return `waiting:${row.waitingReason}`
-  }
-  if (row.state === 'failed') return row.lastOutcome ?? 'failed'
-  return row.lastMessagePreview
-}
-
 export function missionFiltered(filters: MissionFilters): boolean {
   return Boolean(filters.search || filters.project || filters.harness || filters.verdict)
 }

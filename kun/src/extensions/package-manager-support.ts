@@ -1,29 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { chmod, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
-import {
-  extractKunxArchive,
-  inspectDevelopmentDirectory,
-  makePackageTreeReadOnly,
-  verifyExtractedExtension,
-  type ArchiveValidationOptions,
-  type ExtractedKunx
-} from './archive.js'
+import { chmod, lstat, mkdir, readdir, rename } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { type ExtractedKunx } from './archive.js'
 import { extensionError } from './errors.js'
-import {
-  assertManifestCompatible,
-  manifestCompatibilityReport,
-  manifestId
-} from './manifest.js'
-import { ExtensionPaths } from './paths.js'
+import { manifestId } from './manifest.js'
 import { ExtensionRegistry } from './registry.js'
 import type {
   DevelopmentExtensionRecord,
-  ExtensionManifest,
   ExtensionSource,
   InstalledExtensionVersion,
-  ResolvedExtension,
-  ExtensionAdmission
+  ResolvedExtension
 } from './types.js'
 
 import type { ExpectedIndexedPackage, ExtensionPackageLifecycle, VersionSwitchContext } from './package-manager.js'

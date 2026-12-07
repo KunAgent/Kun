@@ -26,7 +26,6 @@ import { rewriteItemHistoryWithRetry } from './history-commit-coordinator.js'
 import {
   collectWindowRecords,
   itemHistoryText,
-  WINDOW_ZERO_ID,
   type WindowRecord
 } from './context-window-index.js'
 import { decodeOffsetCursor, encodeOffsetCursor } from './context-window-cursor.js'

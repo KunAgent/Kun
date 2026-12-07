@@ -1,8 +1,4 @@
-import { currentDesignArtifactVersion, type DesignArtifact, type DesignPrototypeLink } from "../design-types"
-import {
-  defaultFrameSizeForDesignTarget,
-  defaultPreviewNodeSizeForDesignTarget
-} from "../design-context"
+import { currentDesignArtifactVersion, type DesignArtifact } from "../design-types"
 import type { PrototypeMissingScreenPromptValues, PrototypePlayerLink, PrototypePlayerNavigationState, PrototypePlayerScreen } from './routing'
 import { PROTOTYPE_BACK_HASH_PREFIX, PROTOTYPE_NAV_HASH_PREFIX, PROTOTYPE_NAV_SELECTOR, buildRelativePrototypeHref, cleanPrototypePath, decodePathSegment, extractPrototypeHashRouteHref, fuzzyTitleMatch, humanizeRouteSegment, normalizeTitle } from './routing'
 

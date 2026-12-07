@@ -1,4 +1,3 @@
-import { DESIGN_RESIZE_RESPONSIVE_LINES, formatDesignContextLines, type DesignContext } from '../design-context'
 import type { DesignHtmlQualityAuditSibling, DesignHtmlQualityDetails, DesignHtmlQualityFinding, DesignHtmlQualityStatus } from './types'
 import { BODY_TEXT_SELECTOR_RE, CSS_RULE_BLOCK_RE, EMOJI_RE, FIXED_DESKTOP_FRAME_RE, FLUID_MEDIA_RULE_RE, GLOBAL_BOX_SIZING_RE, HEADING_SELECTOR_RE, NEGATIVE_LETTER_SPACING_RE, SPACING_DECLARATION_RE, SPACING_TOKEN_RE, UNBOUNDED_VIEWPORT_FONT_RE, VIEWPORT_LOCK_RE, VISUAL_MEDIA_TAG_RE, normalizeQualityCode } from './patterns'
 import { matchingSiblingScreensForPrototypeTarget, normalizePath, prototypeTargetAttributeValues } from './interaction-and-accessibility'

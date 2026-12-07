@@ -1,14 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AdeStores } from './manager-controls-test-support.js'
 import {
   busyWorker,
-  commandAction,
-  fileAction,
-  INTERVAL_STAT,
   makeHarness,
   managerCtx,
-  pendingApproval,
-  seedDispatch,
   seedWorker,
   setupAdeStores,
   teardownAdeStores,

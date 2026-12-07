@@ -6,7 +6,6 @@ import {
   IM_COMPLETED_NO_TEXT_REPLY,
   createDeferredCloseHandle,
   subscribeRuntimeThreadEvents,
-  type RuntimeSseEvent,
   type ThreadDetailJson,
   type TurnItemJson
 } from './claw-runtime-helpers'

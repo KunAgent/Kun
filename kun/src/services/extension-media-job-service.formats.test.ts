@@ -9,13 +9,9 @@ import type { CreateGeneratedArtifactInput } from './extension-artifact-service.
 import { ExtensionArtifactService } from './extension-artifact-service.js'
 import { ExtensionJobService } from './extension-job-service.js'
 import { ExtensionJobStore } from './extension-job-store.js'
-import {
-  ExtensionMediaFfmpegError,
-  ExtensionMediaFfmpegService
-} from './extension-media-ffmpeg-service.js'
+import { ExtensionMediaFfmpegService } from './extension-media-ffmpeg-service.js'
 import { ExtensionMediaHandleService } from './extension-media-handle-service.js'
 import { ExtensionMediaJobService } from './extension-media-job-service.js'
-import { ExtensionMediaProcessError } from './extension-media-process-service.js'
 
 const roots: string[] = []
 

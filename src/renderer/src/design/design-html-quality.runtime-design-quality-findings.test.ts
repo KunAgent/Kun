@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  auditDesignHtmlQuality,
-  buildDesignHtmlQualityRepairPrompt,
   buildDesignRuntimeQualityAuditScript,
   clearDesignRuntimeQualityFindings,
-  formatDesignHtmlQualityFindings,
   getDesignRuntimeQualityFindings,
   mergeDesignHtmlQualityFindings,
   normalizeRuntimeQualityFindings,

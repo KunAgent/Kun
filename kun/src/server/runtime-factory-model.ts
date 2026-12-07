@@ -16,7 +16,6 @@ import {
   type ModelClient,
   LlmDebugRecorder,
   DEFAULT_MODEL_ENDPOINT_FORMAT,
-  type ModelEndpointFormat,
   LegacyProviderCredentialMigrationService,
   materializeLegacyProviderCredential,
   providerIdFromCredentialSource,
@@ -355,30 +354,6 @@ export function providerScopedModelCapabilities(
         : {})
     }
   }
-}
-
-export function shouldUpgradeProviderReasoning(
-  providerId: string,
-  endpointFormat: ModelEndpointFormat | undefined,
-  model: string,
-  configured: ReturnType<typeof modelCapabilitiesForModel>['reasoning'],
-  fallback: ReturnType<typeof modelCapabilitiesForModel>['reasoning']
-): boolean {
-  if (!configured || !fallback) return false
-  const placeholder = configured.requestProtocol === 'none' &&
-    fallback.requestProtocol !== 'none' &&
-    configured.defaultEffort === 'auto' &&
-    configured.supportedEfforts.every((effort) => effort === 'auto' || effort === 'off')
-  const chatResponsesMismatch =
-    endpointFormat === 'chat_completions' &&
-    configured.requestProtocol === 'openai-responses' &&
-    fallback.requestProtocol === 'openai-chat-completions' &&
-    (
-      (providerId.toLowerCase().includes('kimi-code') && model.trim().toLowerCase() === 'k3') ||
-      (providerId.toLowerCase().includes('opencode-go') &&
-        model.trim().toLowerCase().endsWith('grok-4.5'))
-    )
-  return placeholder || chatResponsesMismatch
 }
 
 export function agentSdkProviderIdsForOptions(options: KunServeRuntimeOptions): Set<string> {

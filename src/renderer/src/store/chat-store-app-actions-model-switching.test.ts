@@ -9,9 +9,7 @@ import {
   persistComposerFastMode,
   persistComposerReasoningEffort,
   rememberThreadComposerMode,
-  readStoredComposerFastMode,
-  readStoredComposerModel,
-  readStoredComposerReasoningEffort
+  readStoredComposerModel
 } from './chat-store-helpers'
 import { createAppActions } from './chat-store-app-actions'
 

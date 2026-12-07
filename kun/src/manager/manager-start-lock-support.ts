@@ -19,7 +19,6 @@ export class ManagerStartLockError extends Error {
   }
 }
 
-export const MANAGER_START_LOCK_TIMEOUT_MS = 40_000
 export function lockErrorCode(error: unknown): string {
   return String((error as { code?: unknown })?.code ?? '')
 }

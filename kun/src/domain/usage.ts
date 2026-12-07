@@ -1,8 +1,6 @@
 import type { UsageSnapshot } from '../contracts/usage.js'
 import { emptyUsageSnapshot } from '../contracts/usage.js'
 
-export type UsageEntity = UsageSnapshot
-
 export function zeroUsage(): UsageSnapshot {
   return emptyUsageSnapshot()
 }

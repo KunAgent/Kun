@@ -8,4 +8,3 @@ export const RewindPreviewParams = z.object({ threadId: Id, turnId: Id,
 export const RewindCommitParams = z.object({ threadId: Id, token: z.string().regex(/^[a-f0-9]{64}$/) }).strict()
 export const CodeHistoryParamSchemas = { 'code.fork': CodeForkParams,
   'code.rewind.preview': RewindPreviewParams, 'code.rewind.commit': RewindCommitParams } as const
-export const CODE_HISTORY_READ_METHODS = new Set<string>()

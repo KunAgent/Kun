@@ -11,7 +11,6 @@ import {
   normalizeDesignUpdateShapeOps,
   normalizeScreenSpecs,
   normalizeStructuredDesignSystemOps,
-  numberArg,
   oneOf,
   safeCanvasExportStem,
   stringArg
@@ -55,25 +54,8 @@ export const DESIGN_VALIDATE_TOOL_NAME = 'design_validate'
 export const DESIGN_SVG_CREATE_TOOL_NAME = 'design_svg_create'
 export const WORK_RENAME_WHITEBOARD_TOOL_NAME = 'work_rename_whiteboard'
 
-export const DESIGN_CANVAS_MUTATION_TOOL_NAMES = [
-  DESIGN_CANVAS_TOOL_NAME,
-  DESIGN_CREATE_SCREEN_TOOL_NAME,
-  DESIGN_CREATE_DIAGRAM_TOOL_NAME,
-  DESIGN_UPDATE_SHAPES_TOOL_NAME,
-  DESIGN_ARRANGE_TOOL_NAME,
-  DESIGN_EXPORT_CANVAS_TOOL_NAME,
-  DESIGN_SYSTEM_TEMPLATE_TOOL_NAME,
-  DESIGN_VALIDATE_TOOL_NAME,
-  DESIGN_SVG_CREATE_TOOL_NAME,
-  DESIGN_APPLY_EXCALIDRAW_TOOL_NAME,
-  DESIGN_OPEN_EXCALIDRAW_TOOL_NAME,
-  WORK_RENAME_WHITEBOARD_TOOL_NAME
-] as const
-
-
 const SHOULD_ADVERTISE_DESIGN_TOOL = (context: { guiDesignCanvas?: boolean }) =>
   context.guiDesignCanvas === true
-
 
 const finiteNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined

@@ -45,12 +45,6 @@ export function memberModelTargetId(providerId: string, modelId: string): string
   return `member:${providerId}:${modelId}`
 }
 
-export function memberHealthTargetIds(providerId: string, modelId: string): string[] {
-  const account = memberAccountTargetId(providerId)
-  const model = memberModelTargetId(providerId, modelId)
-  return account === model ? [account] : [account, model]
-}
-
 /** Health-write target for a member failure: account-wide vs model-scoped. */
 export function memberFailureTargetId(providerId: string, modelId: string, reason?: string): string {
   return reason === 'credit' || reason === 'auth'

@@ -185,8 +185,3 @@ export function serializeProjectDesignSystem(document: ProjectDesignSystemV1): s
   return `${JSON.stringify(document, null, 2)}\n`
 }
 
-export function projectDesignSystemHash(content: string): string {
-  let hash = 5381
-  for (let index = 0; index < content.length; index += 1) hash = ((hash << 5) + hash + content.charCodeAt(index)) | 0
-  return (hash >>> 0).toString(36)
-}

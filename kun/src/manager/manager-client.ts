@@ -5,8 +5,6 @@ import { ServiceManagerHttpError } from './usage-errors.js'
 import { ManagerRuntimeSlotBusyError } from './manager-runtime-heartbeat-request.js'
 export { ManagerRuntimeSlotBusyError, heartbeatRuntimeWithManager } from './manager-runtime-heartbeat-request.js'
 import { restoreManagerMemoryError } from './manager-memory-errors.js'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { z } from 'zod'
 import {
   RuntimeFlavorSchema,
@@ -27,7 +25,6 @@ import {
   KUN_MANAGER_PROTOCOL_VERSION,
   defaultKunControlDir,
   defaultProductionSettingsPath,
-  readManagerDiscovery,
   readManagerHandoffDiscoveryStrict,
   removeManagerDiscovery,
   withManagerStartLock,

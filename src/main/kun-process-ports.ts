@@ -271,37 +271,6 @@ export function packagedUpdateHandoffInspectionDenied(
     env.KUN_PACKAGED_UPDATE_HANDOFF_DENY_INSPECTION === '1'
 }
 
-/** Terminate a positively-identified stale kun process. */
-export async function terminateStalePid(pid: number): Promise<boolean> {
-  if (process.platform === 'win32') {
-    try {
-      await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-        windowsHide: true,
-        timeout: 5_000
-      })
-      return true
-    } catch {
-      // taskkill exits non-zero when the PID is already gone — treat the
-      // port as reclaimed only if the process really is no longer alive.
-      return await waitForPidExit(pid, 0)
-    }
-  }
-  try {
-    process.kill(pid, 'SIGTERM')
-  } catch {
-    return false
-  }
-  if (!(await waitForPidExit(pid, 2_000))) {
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {
-      /* already gone */
-    }
-    await waitForPidExit(pid, 1_000)
-  }
-  return true
-}
-
 /**
  * Terminate a process only while a caller can still prove that its identity is
  * the intended target. A PID can be reused between a graceful signal and a

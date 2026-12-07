@@ -20,7 +20,7 @@ export const GUI_PLAN_ACCEPTED_RELATIVE_DIRS = [
 export const GUI_PLAN_CREATE_PLAN_TOOL_NAME = 'create_plan'
 
 export function isGuiPlanRelativePath(value: string): boolean {
-  const normalized = value.replaceAll('\\', '/').replace(/\/+/g, '/').replace(/^\.\//, '').toLowerCase()
+  const normalized = value.trim().replaceAll('\\', '/').replace(/\/+/g, '/').replace(/^\.\//, '').toLowerCase()
   if (!normalized.endsWith('.md')) return false
   const matchedDir = GUI_PLAN_ACCEPTED_RELATIVE_DIRS.find((dir) =>
     normalized.startsWith(`${dir}/`)
@@ -32,7 +32,7 @@ export function isGuiPlanRelativePath(value: string): boolean {
 }
 
 export function isGuiPlanCurrentRelativePath(value: string): boolean {
-  const normalized = value.replaceAll('\\', '/').replace(/\/+/g, '/').replace(/^\.\//, '').toLowerCase()
+  const normalized = value.trim().replaceAll('\\', '/').replace(/\/+/g, '/').replace(/^\.\//, '').toLowerCase()
   if (!normalized.endsWith('.md')) return false
   if (!normalized.startsWith(`${GUI_PLAN_RELATIVE_DIR}/`)) return false
   const rest = normalized.slice(GUI_PLAN_RELATIVE_DIR.length + 1)

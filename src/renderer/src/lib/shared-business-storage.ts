@@ -8,7 +8,6 @@ import {
   sharedEntriesFrom,
   updateJournalForMutation,
   writeSharedBusinessStorageJournal,
-  type SharedBusinessStorageJournal,
   type SharedEntries
 } from './shared-business-storage-journal'
 
@@ -57,10 +56,6 @@ export function resetSharedBusinessStorageInstallForTests(): void {
   activeFlush = null
   installPromise = null
   setBrowserStorageMutationObserver(null)
-}
-
-export function flushSharedBusinessStorage(): Promise<void> {
-  return activeFlush?.() ?? Promise.resolve()
 }
 
 const delay = (ms: number): Promise<void> =>

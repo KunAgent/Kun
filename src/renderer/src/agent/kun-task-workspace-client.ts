@@ -201,4 +201,3 @@ export function createKunTaskWorkspaceClient() {
   }
 }
 
-export type KunTaskWorkspaceClient = ReturnType<typeof createKunTaskWorkspaceClient>

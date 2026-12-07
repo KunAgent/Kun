@@ -3,9 +3,7 @@ import {
   type ClawImAgentProfileV1,
   type ClawImChannelV1,
   type ClawImPlatformCredentialV1,
-  type ClawImProvider,
-  type ClawImSettingsV1,
-  type ClawModel
+  type ClawImProvider
 } from '@shared/app-settings'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'

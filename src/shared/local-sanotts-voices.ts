@@ -8,13 +8,6 @@ import type { AppLocale } from './app-locales'
 
 export type LocalSanottsSpeechScript = 'han' | 'cyrillic' | 'devanagari'
 export type LocalSanottsVoiceLanguage = 'en' | 'zh' | 'ru' | 'hi'
-export type LocalSanottsVoiceFile = {
-  fileName: string
-  sizeBytes: number
-  sha256: string
-  maxBytes: number
-}
-
 export const LOCAL_SANOTTS_VOICES = [
   {
     id: 'amy',
@@ -155,8 +148,6 @@ export type LocalSanottsVoiceId = LocalSanottsVoice['id']
 export const LOCAL_SANOTTS_VOICE_AUTO_ID = 'auto' as const
 export type LocalSanottsVoiceSetting = typeof LOCAL_SANOTTS_VOICE_AUTO_ID | LocalSanottsVoiceId
 export const LOCAL_SANOTTS_DEFAULT_VOICE_ID: LocalSanottsVoiceId = 'amy'
-export const LOCAL_SANOTTS_VOICE_LANGUAGES = ['en', 'zh', 'ru', 'hi'] as const
-
 export function isLocalSanottsVoiceId(value: unknown): value is LocalSanottsVoiceId {
   return LOCAL_SANOTTS_VOICES.some((voice) => voice.id === value)
 }

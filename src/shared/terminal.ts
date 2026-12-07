@@ -17,8 +17,6 @@ export const TERMINAL_DEFAULT_COLS = 80
 export const TERMINAL_DEFAULT_ROWS = 24
 export const TERMINAL_MAX_COLS = 500
 export const TERMINAL_MAX_ROWS = 200
-export const TERMINAL_MAIN_SESSION_ID = 'main'
-
 /** ADE terminal-agent launch request bundled onto `terminal:create`. */
 export type TerminalAgentCreate = {
   harnessId: string

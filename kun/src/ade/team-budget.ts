@@ -5,7 +5,6 @@
  * worker_send work without interrupting anything already running.
  */
 import type { TeamRecord, WorkerRecord } from '../contracts/ade.js'
-import type { UsageSnapshot } from '../contracts/usage.js'
 
 export type TeamUsageReport = {
   /** Summed worker-thread usage across the whole roster. */

@@ -1,13 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import {
-  CompatModelClient,
-  DEFAULT_STREAM_IDLE_TIMEOUT_MS
-} from '../../src/adapters/model/compat-model-client.js'
+import { CompatModelClient } from '../../src/adapters/model/compat-model-client.js'
 
 import {
-  makeAssistantReasoningItem,
-  makeAssistantTextItem,
   makeCompactionItem,
   makeToolCallItem,
   makeToolResultItem,

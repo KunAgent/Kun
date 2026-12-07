@@ -256,8 +256,3 @@ function errorText(error: unknown): string {
 
 const HOSTS = new WeakMap<object, GatewayMiddlewareHost>()
 
-export function gatewayMiddlewareHost(owner: object, directory: string, configured: () => readonly GatewayMiddlewareConfig[]): GatewayMiddlewareHost {
-  let host = HOSTS.get(owner)
-  if (!host) { host = new GatewayMiddlewareHost(directory, configured); HOSTS.set(owner, host) }
-  return host
-}

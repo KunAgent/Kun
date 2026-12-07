@@ -29,7 +29,6 @@ import { clientGuardFor, clientRouteTargets, clientDirectTargets, combinedGatewa
 import { gatewaySessionHint } from './gateway-caller-agent.js'
 import { GATEWAY_SESSION_HEADER, gatewaySessionId } from '../../services/gateway-usage-service.js'
 import type { ServerRuntime } from './server-runtime.js'
-import { gatewayRetryHeaders, rateLimitedMessage, withResponseHeaders } from './gateway-retry.js'
 import { rawGatewayCredential, splitAttributedKey } from './gateway-caller-agent.js'
 
 export { exposableProvider } from '../../domain/model-gateway-export-policy.js'
@@ -73,15 +72,6 @@ export async function nextGatewayChunk(
       (error) => { cleanup(); reject(error) }
     )
   })
-}
-
-export function authorizePublicGateway(runtime: ServerRuntime, request: Request): JsonResponse | null {
-  const guard = guardFor(runtime)
-  if (!guard || !guard.authorize(request)) return openAiError('Invalid gateway API key.', 'invalid_api_key', 401)
-  if (!guard.consumeToken()) {
-    return withResponseHeaders(openAiError(rateLimitedMessage(guard.retryAfterMs()), 'rate_limit_exceeded', 429), gatewayRetryHeaders(guard.retryAfterMs()))
-  }
-  return null
 }
 
 /**

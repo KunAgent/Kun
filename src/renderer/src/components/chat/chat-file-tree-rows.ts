@@ -2,7 +2,6 @@ import type { GitFileStatusCode, GitFileStatusEntry } from '@shared/git-file-sta
 import type { WorkspaceEntry } from '@shared/workspace-file'
 import {
   chatFileTreeDisplayName,
-  chatFileTreePathKey,
   isChatFileTreeHiddenDirectory,
   normalizeChatFileTreePath,
   owningChatFileTreeRoot,
@@ -257,6 +256,3 @@ export function rankChatFileTreeSearch(
     .map((item) => item.hit)
 }
 
-export function chatFileTreeRowKey(path: string): string {
-  return chatFileTreePathKey(path)
-}

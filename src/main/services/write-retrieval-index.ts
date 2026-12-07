@@ -1,6 +1,5 @@
 import { open as openFile, readdir, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import type { WriteInlineCompletionRequest } from '../../shared/write-inline-completion'
 import type {
   WriteRetrievalContext,
   WriteRetrievalRequest,

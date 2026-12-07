@@ -46,11 +46,6 @@ function activeInstall(userDataDir: string, readBinaryHash?: (path: string) => s
   })
 }
 
-/** Compatibility API: returns the active path, or the historical unmanaged location when unavailable. */
-export function agentSdkBinaryPath(userDataDir: string): string {
-  return activeInstall(userDataDir)?.binaryPath ?? join(userDataDir, 'agent-sdk', claudeBinaryName())
-}
-
 function bundledClaudeBinary(kunDirs: readonly string[]): string | undefined {
   const pkg = platformBinaryPackage()
   if (!pkg) return undefined

@@ -2,9 +2,7 @@ import type {
   ChatBlock,
   RuntimeErrorEventPayload,
   RuntimeStatusEventPayload,
-  ThreadDeltaEvent,
-  ToolBlock,
-  ToolEventPayload
+  ToolBlock
 } from '../agent/types'
 import type { RuntimeProjectionAction } from '../agent/runtime-projection-actions'
 import { parseRendererChartSpec } from '../agent/chart-spec-adapter'

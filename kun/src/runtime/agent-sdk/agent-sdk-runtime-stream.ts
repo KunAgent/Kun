@@ -1,7 +1,6 @@
 import type { DelegatedRuntimeCapabilities } from '../delegated-turn-runtime.js'
 import { utf8PrefixWithinBytes } from '../../shared/utf8-text-blocks.js'
 import type { SdkMessage } from './sdk-protocol.js'
-import type { SdkRuntimeDeps } from './agent-sdk-runtime-contracts.js'
 import {
   SDK_ASSISTANT_DELTA_EVENT_MAX_BYTES,
   SDK_ASSISTANT_DELTA_EVENT_MAX_DELAY_MS,

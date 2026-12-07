@@ -261,10 +261,6 @@ function hasOwnIcon(
   return Object.prototype.hasOwnProperty.call(registry, key)
 }
 
-export function providerIconAssetUrl(identity: ProviderIconIdentity): string {
-  return PROVIDER_ICON_ASSETS[resolveProviderIconKey(identity)]
-}
-
 export type ProviderIconProps = ProviderIconIdentity &
   Omit<ComponentPropsWithoutRef<'span'>, 'children'> & {
     label?: string

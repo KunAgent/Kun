@@ -7,7 +7,6 @@ import { mkdir, readFile, writeFile, unlink, rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { DEFAULT_WEIXIN_BRIDGE_RPC_URL } from '../shared/app-settings'
 import {
-  DEFAULT_API_TIMEOUT_MS,
   runtimeAbortController,
   WEIXIN_API_BASE_URL,
   WEIXIN_CDN_BASE_URL,
@@ -257,10 +256,6 @@ export function configPath(): string {
   return join(stateRoot(), 'weixin-bridge.json')
 }
 
-export function legacyOpenClawConfigPath(): string {
-  return join(stateRoot(), 'openclaw.json')
-}
-
 export function isBlockedObjectKey(value: string): boolean {
   return value === '__proto__' || value === 'prototype' || value === 'constructor'
 }
@@ -415,20 +410,6 @@ export async function resolveWeixinAccount(accountId: string): Promise<WeixinAcc
     token,
     configured: Boolean(token),
     userId: data?.userId?.trim() || undefined
-  }
-}
-
-export async function readBridgeConfig(): Promise<JsonRecord> {
-  try {
-    const parsed = await readJsonFile(configPath())
-    return asRecord(parsed)
-  } catch {
-    try {
-      const parsed = await readJsonFile(legacyOpenClawConfigPath())
-      return asRecord(parsed)
-    } catch {
-      return {}
-    }
   }
 }
 

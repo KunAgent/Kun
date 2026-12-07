@@ -1,24 +1,16 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import type {
   ExtensionAccountProjection,
   ExtensionAccountRecord,
   ExtensionProviderDefinition
 } from '../contracts/extension-providers.js'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
-import {
-  assertBrokeredNetworkUrl,
-  createSafeNetworkFetch,
-  normalizedBrokerHostname
-} from '../extensions/safe-network-fetch.js'
+import { createSafeNetworkFetch } from '../extensions/safe-network-fetch.js'
 import {
   ExtensionCredentialStore,
-  redactExtensionSecrets,
   type ExtensionCredentialPayload
 } from './extension-credential-store.js'
-import {
-  ExtensionProviderAccountStore,
-  projectExtensionAccount
-} from './extension-provider-account-store.js'
+import { ExtensionProviderAccountStore } from './extension-provider-account-store.js'
 import { installServiceOperations } from './service-operation-install.js'
 import { extensionAccountBrokerApiKeyOperations } from './extension-account-broker-api-key-operations.js'
 import { extensionAccountBrokerPkceOperations } from './extension-account-broker-pkce-operations.js'

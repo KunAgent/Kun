@@ -42,8 +42,6 @@ export const StorageRelocationErrorCodeSchema = z.enum([
   'operation_conflict',
   'cancelled'
 ])
-export type StorageRelocationErrorCode = z.infer<typeof StorageRelocationErrorCodeSchema>
-
 export const StorageRelocationErrorSchema = z.object({
   code: StorageRelocationErrorCodeSchema,
   message: z.string().min(1).max(4_000),
@@ -120,8 +118,6 @@ const StorageRelocationJournalRootSchema = z.object({
   activated: z.boolean(),
   cleaned: z.boolean()
 }).strict()
-export type StorageRelocationJournalRoot = z.infer<typeof StorageRelocationJournalRootSchema>
-
 export const StorageRelocationOperationJournalSchema = z.object({
   schemaVersion: z.literal(STORAGE_RELOCATION_SCHEMA_VERSION),
   operationId: z.string().uuid(),

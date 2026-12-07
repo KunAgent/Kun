@@ -1,25 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { parseExtensionManifest } from '@kun/extension-api'
-import {
-  ExtensionPaths,
-  ExtensionRegistry,
-  manifestCompatibilityReport,
-  type DevelopmentExtensionRecord
-} from '../../src/extensions/index.js'
-import { ExtensionViewSessionService } from '../../src/services/extension-view-session-service.js'
-import { extensionProviderId } from '../../src/services/extension-provider-account-store.js'
+import { describe, expect, it, vi } from 'vitest'
 import type { ExtensionAgentEvent } from '../../src/services/extension-agent-service.js'
-import type { ServerRuntime } from '../../src/server/routes/server-runtime.js'
+import { buildExtensionPublicRouter } from '../../src/server/routes/extension-public.js'
 import {
-  buildExtensionPublicRouter,
-  EXTENSION_SESSION_ID_HEADER,
-  EXTENSION_SESSION_NONCE_HEADER
-} from '../../src/server/routes/extension-public.js'
-import {
-  WORKSPACE_ROOT,
   createFixture,
   createSession,
   dispatchJson,

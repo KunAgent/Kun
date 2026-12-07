@@ -1,10 +1,3 @@
-import { randomUUID } from 'node:crypto'
-import { isAbsolute } from 'node:path'
-import { JobErrorSchema, JobProgressSchema, JobResultSchema } from '@kun/extension-api'
-import { redactSecrets, redactSecretText } from '../config/secret-redaction.js'
-import { extensionWorkspaceKey } from '../extensions/paths.js'
-import type { JsonValue } from '../extensions/types.js'
-import { ExtensionJobStore } from './extension-job-store.js'
 import { ExtensionJobSubscription } from './extension-job-subscription.js'
 import {
   EXTENSION_JOB_SCHEMA_VERSION,
@@ -13,14 +6,12 @@ import {
   type ExtensionJobCheckpoint,
   type ExtensionJobErrorData,
   type ExtensionJobFilter,
-  type ExtensionJobOwner,
   type ExtensionJobPage,
   type ExtensionJobProgress,
   type ExtensionJobResult,
-  type ExtensionJobSnapshot,
-  type StoredExtensionJob
+  type ExtensionJobSnapshot
 } from './extension-job-types.js'
-import { type ExtensionJobService, DEFAULT_EXTENSION_JOB_PROGRESS_INTERVAL_MS, DEFAULT_EXTENSION_JOB_CANCELLATION_DEADLINE_MS, DEFAULT_EXTENSION_JOB_RESULT_BYTES, DEFAULT_EXTENSION_JOB_ERROR_BYTES, DEFAULT_EXTENSION_JOB_CHECKPOINT_BYTES, DEFAULT_EXTENSION_JOB_SUBSCRIBER_EVENTS, DEFAULT_EXTENSION_JOB_SUBSCRIBER_BYTES, type ExtensionJobQuotaOptions, type ExtensionJobServiceOptions, type ExtensionJobCreateInput, type ExtensionJobCreateResult, type ExtensionJobCancelResult, type ExtensionJobExecutionContext, type ExtensionJobRecoveryDecision, type ExtensionJobRecoveryContext, type ExtensionJobCoreExecutor, type ExtensionJobDiagnostic, type ExtensionJobRecoverySummary, type ExtensionJobLifecycleSummary, type ActiveExecution, type PendingProgress, ExtensionJobServiceError, validateCreateInput, validateBoundedString, containsAsciiControl, callerOwns, matchesFilter, encodePageCursor, decodePageCursor, normalizeProgress, finiteNonNegative, finitePositive, finiteRange, normalizeResult, normalizeError, cancellationError, interruptionError, normalizeJobErrorCode, isJobErrorCategory, isPlainRecord, sanitizeJson, toJsonValue, walkStrings, sanitizeText, enforceJsonBound, jsonBytes, workspaceFenceKey, compareRecoveryPriority, runWithDeadline, positiveInteger, nonNegativeInteger } from './extension-job-service-core.js'
+import { type ExtensionJobService, type ExtensionJobCreateInput, type ExtensionJobCreateResult, type ExtensionJobCancelResult, type ExtensionJobCoreExecutor, type ExtensionJobRecoverySummary, type PendingProgress, ExtensionJobServiceError, validateCreateInput, validateBoundedString, callerOwns, matchesFilter, encodePageCursor, decodePageCursor, normalizeProgress, normalizeResult, normalizeError, enforceJsonBound } from './extension-job-service-core.js'
 
 export const extensionJobServiceApiOperations = {
 registerCoreExecutor(this: ExtensionJobService, executor: ExtensionJobCoreExecutor): () => void {

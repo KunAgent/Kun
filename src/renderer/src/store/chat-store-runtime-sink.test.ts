@@ -1,36 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ChatBlock, NormalizedThread } from '../agent/types'
-import { KunRuntimeProvider } from '../agent/kun-runtime'
-import {
-  armBusyWatchdog,
-  buildThreadEventSink,
-  clearWatchedCompletionNotification,
-  clearWatchedCompletionNotifications,
-  clearPendingClawFeishuMirrors,
-  completionNotificationDedupeKeyForWatchedThread,
-  isCodeSidebarThread,
-  isCodeThread,
-  MAX_PENDING_CLAW_FEISHU_MIRRORS,
-  MAX_WATCHED_COMPLETION_NOTIFICATIONS,
-  rememberPendingClawFeishuMirror,
-  takePendingClawFeishuMirror,
-  turnCompleteNotificationSource,
-  watchTurnCompletionNotification
-} from './chat-store-runtime'
-import { clearBusyWatchdog, resetBusyRecoveryAttempts } from './chat-store-schedulers'
+import { buildThreadEventSink } from './chat-store-runtime'
 import type { ChatState, ChatStoreSet } from './chat-store-types'
-import { emptyDesignThreadRegistry, markDesignThread } from '../design/design-thread-registry'
-import {
-  WRITE_ASSISTANT_THREAD_TITLE,
-  emptyWriteThreadRegistry,
-  markWriteThread
-} from '../write/write-thread-registry'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import { LIVE_OFFICE_PREVIEW_EVENT } from '../lib/live-office-preview'
-import {
-  markSddAssistantThread,
-  normalizeSddThreadRegistry
-} from '../sdd/sdd-thread-registry'
 import {
   createAutoPlanBuildIntent,
   patchAutoPlanBuildIntent,

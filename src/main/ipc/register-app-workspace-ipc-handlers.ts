@@ -1,9 +1,5 @@
 import { captureDesktopAnalytics } from '../product-analytics/report'
-import {
-  dialog,
-  ipcMain,
-  type WebContents
-} from 'electron'
+import { dialog, ipcMain } from 'electron'
 import {
   randomBytes
 } from 'node:crypto'

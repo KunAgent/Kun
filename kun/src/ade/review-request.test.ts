@@ -18,8 +18,7 @@ import {
   makeHarness,
   turnRecord,
   workerRecord,
-  workerThread,
-  type AdeStores
+  workerThread
 } from './manager-controls-test-support.js'
 import type { ManagerRuntimeDeps } from './manager-runtime.js'
 

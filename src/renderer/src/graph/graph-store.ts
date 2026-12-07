@@ -13,9 +13,7 @@ import {
 import type {
   GraphAgentProfile,
   GraphEventEnvelope,
-  GraphPlanningDraftView,
-  GraphPlanningLifecycleEvent,
-  GraphRun
+  GraphPlanningLifecycleEvent
 } from './graph-types'
 import {
   applyThreadSnapshot,

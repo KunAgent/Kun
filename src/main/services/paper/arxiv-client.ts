@@ -5,7 +5,6 @@
  * `paper-http`.
  */
 import { gunzipSync } from 'node:zlib'
-import type { PaperFigureSource } from '../../../shared/paper/paper-types'
 import {
   PAPER_EPRINT_MAX_BYTES,
   PAPER_HTML_MAX_BYTES,
@@ -270,4 +269,3 @@ export async function fetchArxivHtmlPage(
   }
 }
 
-export const ARXIV_FIGURE_SOURCE: PaperFigureSource = 'arxiv-html'

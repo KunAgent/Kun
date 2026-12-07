@@ -1,9 +1,6 @@
 import type { DelegatedRuntimeCapabilities, DelegatedTurnRuntime } from '../delegated-turn-runtime.js'
 import type { TurnRunOutcome } from '../../loop/turn-execution-types.js'
-import {
-  type CursorSdkRuntimeDeps,
-  CursorTurnInterruptedError
-} from './cursor-sdk-runtime-support.js'
+import { type CursorSdkRuntimeDeps } from './cursor-sdk-runtime-support.js'
 import { cursorSdkCapabilities } from './cursor-sdk-runtime-trace.js'
 import { runCursorSdkTurnOwned } from './cursor-sdk-runtime-lifecycle.js'
 

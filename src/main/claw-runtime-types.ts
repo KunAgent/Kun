@@ -1,6 +1,5 @@
 import type {
   AppSettingsV1,
-  ClawGeneratedFileV1,
   ClawImChannelV1,
   ClawRunMode,
   ScheduleReasoningEffort,

@@ -12,7 +12,6 @@ import {
   Image,
   Layers3,
   LayoutGrid,
-  LockKeyhole,
   Monitor,
   Palette,
   PanelsTopLeft,

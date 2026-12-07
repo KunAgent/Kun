@@ -6,12 +6,6 @@ import {
   type ModelStreamLimits
 } from '../../src/adapters/model/compat-model-client.js'
 
-import {
-  ModelStreamResourceBudget,
-  ModelStreamResourceStateError,
-  TOOL_ARGUMENT_PART_COMPACTION_WINDOW,
-  type PendingToolCall
-} from '../../src/adapters/model/model-stream-resource-budget.js'
 
 import type { ModelCapabilityMetadata } from '../../src/contracts/capabilities.js'
 

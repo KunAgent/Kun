@@ -12,7 +12,6 @@ import {
   type AppSettingsV1
 } from '@shared/app-settings'
 import { KunRuntimeProvider } from './kun-runtime'
-import { getProvider, resetProviderCacheForTests } from './registry'
 import { rendererRuntimeClient } from './runtime-client'
 import type { ThreadEventSink } from './types'
 import { resubscribeAllRemoteStreams } from '../lib/remote-stream-resubscribers'

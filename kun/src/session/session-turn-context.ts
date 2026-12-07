@@ -55,15 +55,11 @@ import type { TurnService } from '../services/turn-service.js'
 import { defaultCredentialMode } from '../harness/resolve-turn-harness.js'
 import { harnessTurnNativeAgent, harnessTurnPermissionMode } from '../harness/harness-turn-permissions.js'
 import { isUnattendedTurn } from '../harness/usage-for-turn.js'
-import type { DelegatedSessionCoordinator } from '../runtime/delegated-session-binding.js'
 import { parkDelegatedGraphTurnAfterRecovery } from '../runtime/delegated-graph-turn-policy.js'
 import type { HarnessSecretRefResolver } from '../harness/harness-secret-env.js'
 import type { HarnessDefaultsEntry } from '../config/kun-config-application.js'
 import type { ActingTurnModelRoute } from '../contracts/turns.js'
-import type {
-  DelegatedCredentialEnvInput,
-  DelegatedCredentialResolver
-} from './delegated-credentials.js'
+import type { DelegatedCredentialResolver } from './delegated-credentials.js'
 
 export type SessionTurnContextDeps = {
   readiness?: {

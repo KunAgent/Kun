@@ -1,26 +1,7 @@
 import type { FormEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  ArrowLeft,
-  ArrowRight,
-  ChevronDown,
-  CircleAlert,
-  Crosshair,
-  ExternalLink,
-  Globe2,
-  Loader2,
-  MonitorSmartphone,
-  MoreHorizontal,
-  PanelRightClose,
-  RefreshCw,
-  RotateCcw,
-  Sparkles,
-  Trash2,
-  X
-} from 'lucide-react'
 import type { JsonObject } from '@kun/extension-api'
-import type { ChatBlock } from '../agent/types'
 import {
   devPreviewUrlRejectionReason,
   normalizeDevPreviewUrlInput
@@ -36,18 +17,13 @@ import {
   type DevPreviewRect
 } from '@shared/dev-preview-context'
 import type { DevPreviewCaptureResult } from '@shared/dev-preview-capture'
-import { DEV_PREVIEW_PARTITION } from '@shared/dev-preview-capture'
-import {
-  extractDetectedDevPreviewUrls,
-  formatDevPreviewUrlLabel
-} from '../lib/dev-preview-detection'
+import { extractDetectedDevPreviewUrls } from '../lib/dev-preview-detection'
 import {
   DEV_PREVIEW_VIEWPORTS,
   devPreviewViewportScale,
   readDevPreviewWorkspaceState,
   rememberDevPreviewUrl,
   writeDevPreviewWorkspaceState,
-  type DevPreviewViewportPreset,
   type DevPreviewWorkspaceState
 } from '../lib/dev-preview-state'
 import {

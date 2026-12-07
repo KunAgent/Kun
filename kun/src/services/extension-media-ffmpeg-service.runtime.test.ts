@@ -5,15 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
 import { ExtensionMediaHandleService } from './extension-media-handle-service.js'
 import {
-  EXTENSION_MEDIA_INPUT_FORMAT_WHITELIST,
-  EXTENSION_MEDIA_INPUT_PROTOCOL_WHITELIST,
   ExtensionMediaProcessService,
   runBoundedProcess
 } from './extension-media-process-service.js'
-import {
-  ExtensionMediaFfmpegService,
-  validateAndSubstituteFfmpegArguments
-} from './extension-media-ffmpeg-service.js'
+import { ExtensionMediaFfmpegService } from './extension-media-ffmpeg-service.js'
 
 const roots: string[] = []
 

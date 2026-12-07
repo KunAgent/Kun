@@ -7,7 +7,6 @@ import { ExtensionCredentialStore } from './extension-credential-store.js'
 import { configureManagerAtomicJsonClient } from '../extensions/atomic-json.js'
 import {
   isModelConnectionCredentialSourceId,
-  ModelConnectionConflictError,
   ModelConnectionRegistry
 } from './model-connection-registry.js'
 import { CodexOAuthCredentialRefresher } from './codex-oauth-credential-refresher.js'

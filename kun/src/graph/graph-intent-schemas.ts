@@ -13,8 +13,6 @@ export const GraphIntentStrategySchema = z.union([
   z.literal('auto'),
   GraphExecutionStrategyKindSchema
 ])
-export type GraphIntentStrategy = z.infer<typeof GraphIntentStrategySchema>
-
 const GraphPlanIntentV2DataInputSchema = z.object({
   taskKey: GraphIdentifierSchema,
   name: z.string().trim().min(1).max(256)

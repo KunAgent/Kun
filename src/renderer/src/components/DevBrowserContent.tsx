@@ -27,10 +27,7 @@ import {
 import { MAX_DEV_PREVIEW_ELEMENTS, type DevPreviewIssue, type DevPreviewRect } from '@shared/dev-preview-context'
 import { DEV_PREVIEW_PARTITION } from '@shared/dev-preview-capture'
 import { formatDevPreviewUrlLabel } from '../lib/dev-preview-detection'
-import {
-  DEV_PREVIEW_VIEWPORTS,
-  type DevPreviewWorkspaceState
-} from '../lib/dev-preview-state'
+import { type DevPreviewWorkspaceState } from '../lib/dev-preview-state'
 import type { DevWebviewTag } from './dev-browser-types'
 import { iconButtonClass, viewportLabel } from './dev-browser-support'
 

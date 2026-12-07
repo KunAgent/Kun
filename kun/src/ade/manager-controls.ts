@@ -34,8 +34,6 @@ export const WorkerSendInputSchema = z
     mode: z.enum(['queue', 'interrupt']).optional()
   })
   .strict()
-export type WorkerSendInput = z.infer<typeof WorkerSendInputSchema>
-
 export const WorkerStopInputSchema = z
   .object({ workerId: z.string().min(1).max(256) })
   .strict()

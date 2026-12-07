@@ -7,18 +7,11 @@ import type {
   Run,
   SDKAgent
 } from '@cursor/sdk'
-import type { RuntimeEvent } from '../../contracts/events.js'
 import type { TurnItem } from '../../contracts/items.js'
-import {
-  applyRuntimeEvent,
-  createRuntimeEventProjection
-} from '../../domain/runtime-event-reducer.js'
 import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import {
   CursorSdkRuntime,
   cursorSdkCapabilities,
-  cursorAgentExecutionOptions,
-  sanitizeCursorSdkError,
   type CursorSdkApi,
   type CursorKunTurnContext,
   type CursorSdkRuntimeDeps

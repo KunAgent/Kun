@@ -1,17 +1,13 @@
-import { app, nativeImage, shell } from 'electron'
-import { execFile } from 'node:child_process'
-import { readFile, stat, unlink } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, posix } from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
-import { promisify } from 'node:util'
+import { shell } from 'electron'
+import { readFile, stat } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { createHash } from 'node:crypto'
 import type {
-  EditorInfo,
   EditorListResult,
   EditorOpenResult,
   OpenEditorPathOptions
 } from '../../shared/editor'
-import { pathExists, resolveOpenTargetPath } from './workspace-paths'
+import { resolveOpenTargetPath } from './workspace-paths'
 
 import {
   DEFAULT_EDITOR_ID,

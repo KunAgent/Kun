@@ -6,7 +6,7 @@ import type { AssistantTextTurnItem, TurnItem, UserTurnItem } from '../contracts
 import type { FileTeamStore } from '../ade/team-store.js'
 import type { FileDispatchStore } from '../ade/dispatch-store.js'
 import type { FileQuestionStore } from '../ade/question-store.js'
-import type { FileWorkerNoticeStore, WorkerNoticeSink } from '../ade/worker-notice-store.js'
+import type { WorkerNoticeSink } from '../ade/worker-notice-store.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { SessionStore } from '../ports/session-store.js'
 

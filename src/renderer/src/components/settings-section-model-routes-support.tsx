@@ -43,10 +43,6 @@ export function EmptyRoutePoolState({ onAdd, t }: { onAdd: () => void; t: TFunct
   )
 }
 
-export function ApiCompatibilityPill({ children }: { children: string }): ReactElement {
-  return <span className="rounded-full bg-ds-main px-2 py-1 font-mono text-[10px] text-ds-muted">{children}</span>
-}
-
 export function LocalGatewayApiDialog({
   baseUrl,
   modelId,

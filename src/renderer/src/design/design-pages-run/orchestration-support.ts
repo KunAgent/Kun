@@ -5,42 +5,20 @@ import {
 } from "../../store/chat-store-runtime-helpers"
 import type { ChatBlock, ToolBlock } from "../../agent/types"
 import type { SendMessageOverrides } from "../../store/chat-store-types"
+import { type DesignContext } from "../design-context"
+import { type DesignFoundationRole, type DesignFoundationStep } from "../design-foundation"
 import {
-  defaultPreviewNodeSizeForDesignTarget,
-  type DesignContext
-} from "../design-context"
-import { buildStitchDesignMarkdown, STITCH_DESIGN_MD_PATH } from "../design-md-compat"
-import {
-  buildDesignLogoPrompt,
-  buildDesignSpecPrompt,
-  buildDesignSpecStub,
-  buildFoundationFollowLines,
-  designSpecPath,
-  findFoundationArtifact,
-  type DesignFoundationRole,
-  type DesignFoundationStep
-} from "../design-foundation"
-import {
-  DESIGN_PAGES_MAX,
-  buildDesignPlanPrompt,
-  buildHtmlSiblingManifest,
   buildPrototypeLinksForPage,
   extractAgentDesignSummary,
-  parsePagesPlan,
   type DesignPagePlanEntry
 } from "../design-pages"
 import { prepareDesignPreviewFile } from "../design-preview-file"
 import { writeDesignWorkspaceFile } from "../design-persistence-coordinator"
-import {
-  buildDesignTurnPrompt,
-  buildParallelDesignPagesPrompt,
-  type ParallelDesignPageJob
-} from "../design-turn-prompt"
+import { type ParallelDesignPageJob } from "../design-turn-prompt"
 import {
   createDesignArtifactId,
   defaultDesignArtifactNode,
-  type DesignArtifact,
-  type DesignDirection
+  type DesignArtifact
 } from "../design-types"
 import type { ParallelDesignPageState } from "../design-workspace-store-types"
 import { useDesignWorkspaceStore } from "../design-workspace-store"

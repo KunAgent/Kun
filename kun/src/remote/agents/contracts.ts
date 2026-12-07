@@ -56,4 +56,3 @@ export const AgentParamSchemas = {
   ])
 } as const
 export const AGENT_READ_METHODS = new Set(['agent.lifecycle.get', 'agent.get', 'agent.memory.list', 'agent.commitments.list', ...AGENT_APPEARANCE_READ_METHODS, ...AGENT_HISTORY_READ_METHODS, ...AGENT_LIBRARY_READ_METHODS, ...REMINDER_READ_METHODS])
-export type AgentMethod = keyof typeof AgentParamSchemas

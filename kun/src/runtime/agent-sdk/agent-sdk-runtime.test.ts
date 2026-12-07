@@ -4,13 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
-  AgentSdkCredentialUnavailableError,
   AgentSdkRuntime,
   decideSdkBuiltinSandbox,
   type SdkRuntimeDeps,
   type SdkTurnContext
 } from './agent-sdk-runtime.js'
-import type { SdkApi, SdkCanUseTool, SdkMessage, SdkQueryResult } from './sdk-protocol.js'
+import type { SdkApi, SdkMessage, SdkQueryResult } from './sdk-protocol.js'
 import type { RuntimeEventDraft } from '../../services/runtime-event-recorder.js'
 import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import type { TurnItem } from '../../contracts/items.js'

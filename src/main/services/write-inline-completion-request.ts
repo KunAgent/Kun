@@ -3,45 +3,24 @@ import { routesTextThroughRuntime } from './runtime-model-requests'
 import { requestWriteInlineThroughRuntime } from './write-inline-runtime'
 import {
   DEFAULT_WRITE_INLINE_COMPLETION_MAX_TOKENS,
-  isCustomModelEndpointFormat,
-  modelEndpointPath,
   resolveProviderProxyUrl,
   resolveWriteInlineCompletionEndpointFormat,
   resolveWriteInlineCompletionApiKey,
   resolveWriteInlineCompletionEndpointBaseUrl,
-  resolveWriteInlineCompletionModel,
   resolveWriteInlineCompletionProviderProfile,
   modelProviderModelProfile,
   resolveModelEndpointFormat,
-  type ModelEndpointFormat,
   type AppSettingsV1
 } from '../../shared/app-settings'
 import { openCodeSessionRuntimeHeaders } from '../../shared/opencode-session'
-import {
-  upstreamDeepSeekFimCompletionsUrl,
-  upstreamOpenAiCustomEndpointUrl,
-  upstreamOpenAiChatCompletionsUrl
-} from '../../shared/openai-compat-url'
+import { upstreamDeepSeekFimCompletionsUrl } from '../../shared/openai-compat-url'
 import type {
-  WriteInlineCompletionAction,
-  WriteInlineCompletionMode,
-  WriteInlineCompletionDebugEntry,
   WriteInlineCompletionRequest,
   WriteInlineCompletionResult
 } from '../../shared/write-inline-completion'
-import type { WriteInlineEditRecentEdit } from '../../shared/write-inline-edit'
-import {
-  retrieveWriteInlineCompletionContext,
-  type WriteRetrievalContext,
-  type WriteRetrievalSnippet
-} from './write-retrieval-service'
+import { retrieveWriteInlineCompletionContext } from './write-retrieval-service'
 import { fetchWithOptionalProxy } from '../proxy-fetch'
-import {
-  codexResponsesLiteInput,
-  resolveCodexResponsesRequestAuth,
-  usesCodexResponsesLite,
-  withCodexResponsesLiteHeader
-} from '../codex-responses-lite'
+import { resolveCodexResponsesRequestAuth, usesCodexResponsesLite } from '../codex-responses-lite'
 
 import {
   extractWriteInlineAction

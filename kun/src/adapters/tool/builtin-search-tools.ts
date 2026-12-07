@@ -266,9 +266,6 @@ function createFileGlobLocalTool(name: 'glob' | 'find', options: FindLocalToolOp
 
 export const createFindTool = createFindLocalTool
 export const createFindToolDefinition = createFindLocalTool
-export const createGlobTool = createGlobLocalTool
-export const createGlobToolDefinition = createGlobLocalTool
-
 type CursorPayload = { query: string; index: number }
 
 function parseCursor(value: unknown, query: string): number | Error {

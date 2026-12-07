@@ -5,7 +5,6 @@ import {
   readFile,
   readdir,
   realpath,
-  rename,
   rm,
   stat,
   symlink,
@@ -13,13 +12,12 @@ import {
   utimes,
   writeFile
 } from 'node:fs/promises'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   canonicalKunRuntimeMigrationRequiresExclusiveAccess,
-  markCanonicalKunRuntimeMigrationRuntimeVerified,
   runCanonicalKunRuntimeDataMigration as runCanonicalKunRuntimeDataMigrationImpl
 } from './runtime-data-dir-migration'
 

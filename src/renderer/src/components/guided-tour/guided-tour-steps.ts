@@ -94,8 +94,6 @@ export const GUIDED_TOURS: Record<GuidedTourId, GuidedTourDefinition> = {
   }
 }
 
-export const GUIDED_MODE_TOURS: readonly GuidedModeTourId[] = ['code', 'work', 'chats']
-
 /** The mode pill's own names for the three modes. */
 const MODE_BY_PILL: Record<string, GuidedModeTourId> = { chat: 'code', write: 'work', chats: 'chats' }
 const PILL_BY_MODE: Record<GuidedModeTourId, string> = { code: 'chat', work: 'write', chats: 'chats' }

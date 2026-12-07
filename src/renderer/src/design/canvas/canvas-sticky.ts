@@ -7,8 +7,6 @@ import {
   type CanvasStickyColor,
   type CanvasStickyStatus
 } from './canvas-types'
-import { collectDescendants } from './canvas-shape-tree'
-
 export const STICKY_WIDTH = 220
 export const STICKY_HEIGHT = 150
 
@@ -111,17 +109,6 @@ export function buildStickyKunPrompt(options: {
     target,
     `Note: ${instruction || options.text.trim()}`
   ].join('\n')
-}
-
-export function stickyShapeIds(doc: CanvasDocument): string[] {
-  return Object.values(doc.objects)
-    .filter((shape) => Boolean(shape.sticky))
-    .map((shape) => shape.id)
-}
-
-/** Ids of every shape under `rootId`, used when a section moves its stickies along. */
-export function stickyDescendants(doc: CanvasDocument, rootId: string): string[] {
-  return collectDescendants(doc.objects, rootId).filter((id) => Boolean(doc.objects[id]?.sticky))
 }
 
 export const STICKY_REQUEST_EVENT = 'kun:design-sticky-request'

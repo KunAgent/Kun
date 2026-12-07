@@ -1,6 +1,6 @@
 import { isIP, type LookupFunction } from 'node:net'
 import type { KunCapabilitiesConfig, WebCapabilityConfig } from '../../contracts/capabilities.js'
-import type { WebFetchResult, WebProvider, WebSearchResult } from '../../ports/web-provider.js'
+import type { WebFetchResult, WebProvider } from '../../ports/web-provider.js'
 import { sourceIdFor, UnavailableWebProvider } from '../../ports/web-provider.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
 import { resolveDeepSeekWebProvider } from './deepseek-web-provider.js'

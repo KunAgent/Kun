@@ -1,7 +1,6 @@
 import { createPaperTurnContext } from '@shared/paper/paper-turn-context'
 import { codeDefaultRouteError } from './chat-store-code-default-route'
 import { designSubmissionMatchesCodeThread, kunWorkflowSendBlocked } from './chat-store-kun-capability-guard'
-import type { ChatBlock, NormalizedThread, ReviewTarget } from '../agent/types'
 import { getProvider } from '../agent/registry'
 import { adeWorkerNoticeSendExtras } from '../agent/ade-notices'
 import { rendererRuntimeClient } from '../agent/runtime-client'
@@ -12,159 +11,24 @@ import {
   workspaceMissingError
 } from '../lib/workspace-availability'
 import i18n from '../i18n'
-import { applyTheme, applyUiFontScale } from '../lib/apply-theme'
-import { formatWorkspacePickerError } from '../lib/format-workspace-picker-error'
-import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
-import {
-  deriveThreadTitleFromPrompt,
-  getDefaultThreadTitle,
-  shouldAutoTitleThread
-} from '../lib/thread-title'
-import { filterThreadsForSidebar } from '../lib/thread-sidebar-visibility'
-import {
-  enrichThreadsWithForkInfo,
-  forgetThreadFork,
-  hydrateThreadForkRegistry,
-  markThreadFork,
-  readThreadForkRegistry,
-  saveThreadForkRegistry
-} from '../lib/thread-fork-registry'
-import {
-  markThreadWorktree,
-  saveThreadWorktreeRegistry
-} from '../lib/thread-worktree-registry'
-import { workspaceLabelFromPath } from '../lib/workspace-label'
+import { deriveThreadTitleFromPrompt, shouldAutoTitleThread } from '../lib/thread-title'
 import { writeConversationResourcePath } from '../paper/paper-mode-actions'
-import {
-  isInternalTemporaryWorkspace,
-  normalizeWorkspaceRoot,
-  workspaceRootScopeKey
-} from '../lib/workspace-path'
-import {
-  buildClawRuntimePrompt,
-  buildCodeRuntimePrompt,
-  getActiveAgentApiKey,
-  getKunRuntimeSettings
-} from '@shared/app-settings'
-import type {
-  ChatState,
-  ChatStoreGet,
-  ChatStoreSet,
-  QueuedUserMessage,
-  WriteAssistantMessageContext
-} from './chat-store-types'
-import { queuedMessageGuidancePayload } from './queued-message-guidance'
+import { normalizeWorkspaceRoot } from '../lib/workspace-path'
+import type { ChatState } from './chat-store-types'
 import { threadWorkspaceBlocksSend, useTaskWorkspaceStore } from './task-workspace-store'
 import { queuedTaskWorkspaceRequirement } from './task-workspace-queue-identity'
-import { currentTurnStartGeneration } from './turn-start-fence'
-import {
-  isPendingQueuedMessage,
-  queuedMessagesForThread,
-  reconcileQueuedMessages,
-  saveQueuedMessagesForThread
-} from './queued-message-persistence'
-import {
-  activeClawChannel,
-  compactCodeWorkspaceRoots,
-  composerReasoningEffortForSelection,
-  forgetCodeWorkspaceRoot,
-  hydrateBlockModelLabels,
-  isClawThread,
-  optimisticUserModelLabel,
-  readCodeWorkspaceRoots,
-  composerModeForThread,
-  readThreadComposerMode,
-  rememberCodeWorkspaceRoots,
-  rememberThreadComposerSelection,
-  rememberTurnModel
-} from './chat-store-helpers'
-import {
-  clearedThreadSelection,
-  collectAssistantTextForTurn,
-  findLatestUserBlockId,
-  findReusableEmptyThreadId,
-  reconcileOptimisticUserBlock,
-  settlePendingRuntimeWorkAfterInterrupt,
-  threadHasPendingRuntimeWork,
-  threadSnapshotLooksRunning,
-  threadBelongsToWorkspace
-} from './chat-store-runtime-helpers'
-import {
-  WRITE_ASSISTANT_THREAD_TITLE,
-  activeWriteThreadForWorkspace,
-  forgetWriteThread,
-  hydrateWriteThreadRegistry,
-  isWriteThreadId,
-  markWriteThread,
-  pruneWriteThreadRegistry,
-  readWriteThreadRegistry,
-  saveWriteThreadRegistry,
-  writeFileKey,
-  writeThreadBelongsToWorkspace,
-  writeWorkspaceForThreadId
-} from '../write/write-thread-registry'
-import { useWriteWorkspaceStore } from '../write/write-workspace-store'
-import { useGraphStore } from '../graph/graph-store'
-import {
-  clearBusyWatchdog,
-  resetBusyRecoveryAttempts,
-  scheduleStartupRuntimeProbe,
-  stopTurnCompletionPoll
-} from './chat-store-schedulers'
-import {
-  armBusyWatchdog,
-  buildFollowupMessageFromUserInput,
-  buildThreadEventSink,
-  clearWatchedCompletionNotification,
-  finalizeTurnTiming,
-  flushLiveBlocks,
-  forkedMessageCount,
-  forkedTurnCount,
-  isCodeSidebarThread,
-  isCodeThread,
-  latestThread,
-  looksLikeActiveTurnError,
-  readWriteWorkspaceRoots,
-  rememberPendingClawFeishuMirror,
-  runtimeErrorDetail,
-  runtimeStreamRecoveringMessage,
-  shouldOpenSettingsForError,
-  syncTurnCompletionPoll,
-  turnCompleteNotificationSource,
-  watchTurnCompletionNotification
-} from './chat-store-runtime'
+import { optimisticUserModelLabel } from './chat-store-helpers'
+import { threadHasPendingRuntimeWork } from './chat-store-runtime-helpers'
 import { resolveSendWorkspaceRoot } from './chat-store-runtime-notifications'
-import {
-  getThreadSnapshot,
-  invalidateThreadSnapshot,
-  snapshotThreadProjection
-} from './thread-snapshot-cache'
-import {
-  composerSelectionForThread,
-  ensureRuntimeProviderForSend,
-  subscribeThreadEventsWithRecovery
-} from './chat-store-thread-action-helpers'
-import { GitCheckpointAvailabilityCache } from '../lib/git-checkpoint-availability'
-import { readSddThreadRegistry } from '../sdd/sdd-thread-registry'
-import type { ComposerContextAttachment } from '@kun/extension-api'
 import {
   mergeTurnComposerContexts,
   routeComposerContexts
 } from './chat-store-composer-context-routing'
-import { mergeChatBlocks } from '../agent/kun-mapper'
 import {
-  activeChatWorkspaceRoot,
   activeWriteMessageContextMatches,
   createClientTurnRequestId,
-  createWorkspaceCheckpointRequestId,
-  hasRuntimeUserBlockForGuidance,
-  localConversationErrorBlock,
   pendingComposerContexts,
   pendingQueuedMessage,
-  prependOlderHistoryBlocks,
-  startingQueuedSubmission,
-  threadActionSharedState,
-  turnAdmissionOutcomeMayBeUnknown,
   upsertQueuedSubmission,
   waitForRuntimeTurnAdmission,
   settleRuntimeTurnAdmission,
@@ -181,8 +45,6 @@ import {
 } from './chat-store-ade-send-snapshot'
 import { composerSelectionNeedsProvider, resolveDirectSendComposerSelection, sendFollowsComposerAgent } from './chat-store-send-composer-selection'
 import { submitToRuntimeQueue } from './chat-store-thread-send-enqueue'
-import { runtimePromptForSurface } from './chat-store-send-prompt'
-import { startWorkspaceCheckpointSnapshot } from './chat-store-thread-send-checkpoint'
 
 export const routeComposerContextsForTests = routeComposerContexts
 

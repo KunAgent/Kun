@@ -1,12 +1,9 @@
-import { cp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import type { Dirent } from 'node:fs'
-import { dirname, basename, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { cp, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { dirname, basename, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { runGit, resolveGitCwd } from './git-service'
 import {
   createCheckpointManifestV1,
-  type GitCheckpointManifestV1,
-  validateCheckpointRestoreContext
+  type GitCheckpointManifestV1
 } from './git-checkpoint-manifest'
 import type {
   GitCheckpointCreateResult,
@@ -125,10 +122,6 @@ export function resolveCheckpointsRoot(dataDir: string, configured?: string): st
 
 export function checkpointDir(root: string, checkpointId: string): string {
   return join(root, checkpointId)
-}
-
-export function checkpointRootDir(root: string): string {
-  return root
 }
 
 export function checkpointCleanupStatePath(root: string): string {

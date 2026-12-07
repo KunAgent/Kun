@@ -19,9 +19,6 @@ import {
   join
 } from 'node:path'
 import {
-  access
-} from 'node:fs/promises'
-import {
   type AppSettingsPatch,
   type AppSettingsV1
 } from '../../shared/app-settings'

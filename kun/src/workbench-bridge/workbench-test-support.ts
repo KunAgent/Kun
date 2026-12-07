@@ -19,8 +19,6 @@ import { workbenchCodeTools } from './code-tools.js'
 import { workbenchDailyNotesTools } from './daily-notes-tools.js'
 import { workbenchWorkTools } from './work-tools.js'
 
-export type StubThread = Pick<ThreadRecord, 'id' | 'workspace' | 'title' | 'status' | 'updatedAt'> & Partial<ThreadRecord>
-
 /** Doubles for the runtime services the bridge touches; each test scripts what it needs. */
 export function stubServices() {
   const threads = new Map<string, ThreadRecord>()

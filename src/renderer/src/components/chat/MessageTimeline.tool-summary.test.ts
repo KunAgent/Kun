@@ -1,27 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { ChatBlock, NormalizedThread, ToolBlock } from '../../agent/types'
-import { useChatStore } from '../../store/chat-store'
-import {
-  ConversationTurn,
-  MessageTimeline,
-  TimelineRuntimeError,
-  liveTurnProgressClass,
-  timelineBottomPaddingClass,
-  resultPreviewSourcesForTurn,
-  summarizeToolBlock,
-  timelineTurnIsProcessing
-} from './MessageTimeline'
-import {
-  GeneratedFilesPanel,
-  MessageBubble,
-  generatedMediaScrollAvailability,
-  turnMetricsLabel
-} from './message-timeline-bubbles'
+import type { NormalizedThread, ToolBlock } from '../../agent/types'
+import { MessageTimeline, summarizeToolBlock } from './MessageTimeline'
 import {
   describeProcessSection,
-  ProcessSectionRow,
   groupProcessSections,
   summarizeProcessWork
 } from './message-timeline-process'

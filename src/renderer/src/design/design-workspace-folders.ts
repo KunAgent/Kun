@@ -64,13 +64,6 @@ export function createDesignWorkspaceFolderId(): string {
   return Math.random().toString(36).slice(2, 10)
 }
 
-export function designChildFolders(
-  folders: readonly DesignWorkspaceFolder[],
-  parentId: string | null
-): DesignWorkspaceFolder[] {
-  return folders.filter((folder) => folder.parentId === parentId)
-}
-
 export function designFolderNameExists(
   folders: readonly DesignWorkspaceFolder[],
   name: string,

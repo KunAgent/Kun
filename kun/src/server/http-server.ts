@@ -4,10 +4,6 @@ import type { JsonResponse } from './response.js'
 import { jsonResponse } from './response.js'
 import { beginRequestSample, endRequestSample, noteSynchronousDispatch } from './event-loop-request-samples.js'
 
-export type HttpServerOptions = {
-  router: Router
-}
-
 /** Warn once a non-streaming request exceeds this budget; SSE streams opt out. */
 const SLOW_REQUEST_LOG_MS = 500
 

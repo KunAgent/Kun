@@ -7,14 +7,8 @@
  * only renames the lease field to `connection` and restores the
  * `AcpConnectionExit` payload the connection's own `onExit` supplies.
  */
-import {
-  HarnessAgentPool,
-  HARNESS_POOL_IDLE_RELEASE_MS,
-  type HarnessPoolAdmission
-} from '../../session/harness-pool.js'
+import { HarnessAgentPool, type HarnessPoolAdmission } from '../../session/harness-pool.js'
 import type { AcpConnection, AcpConnectionExit } from './acp-connection.js'
-
-export const ACP_POOL_IDLE_RELEASE_MS = HARNESS_POOL_IDLE_RELEASE_MS
 
 export type AcpConnectionLease = {
   readonly key: string

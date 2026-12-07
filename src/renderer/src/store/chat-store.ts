@@ -1,7 +1,5 @@
 import { create } from 'zustand'
-import type { NormalizedThread } from '../agent/types'
 import { getProvider } from '../agent/registry'
-import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
 import {
   applyChatContentMaxWidth,
@@ -13,105 +11,29 @@ import {
   applyUiFontScale,
   applyWriteTypography
 } from '../lib/apply-theme'
-import { formatWorkspacePickerError } from '../lib/format-workspace-picker-error'
-import { formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
-import {
-  deriveThreadTitleFromPrompt,
-  getDefaultThreadTitle,
-  shouldAutoTitleThread
-} from '../lib/thread-title'
-import { filterThreadsForSidebar } from '../lib/thread-sidebar-visibility'
-import {
-  enrichThreadsWithForkInfo,
-  forgetThreadFork,
-  hydrateThreadForkRegistry,
-  markThreadFork,
-  readThreadForkRegistry,
-  saveThreadForkRegistry
-} from '../lib/thread-fork-registry'
+import { formatRuntimeError } from '../lib/format-runtime-error'
 import { workspaceLabelFromPath } from '../lib/workspace-label'
-import { isInternalTemporaryWorkspace, normalizeWorkspaceRoot } from '../lib/workspace-path'
-import { buildClawRuntimePrompt, getActiveAgentApiKey } from '@shared/app-settings'
-import type {
-  AppRoute,
-  ChatState,
-  InitialSetupMode,
-  PluginHostRoute,
-  QueuedUserMessage,
-  SendMessageOverrides,
-  SettingsRouteSection
-} from './chat-store-types'
+import { normalizeWorkspaceRoot } from '../lib/workspace-path'
+import type { AppRoute, ChatState, SettingsRouteSection } from './chat-store-types'
 import { createAppActions } from './chat-store-app-actions'
 import { createClawActions } from './chat-store-claw-actions'
 import { createSideActions } from './chat-store-side-actions'
 import {
   activeClawChannel,
-  compactCodeWorkspaceRoots,
   fallbackComposerModel,
-  forgetCodeWorkspaceRoot,
-  hydrateBlockModelLabels,
-  isClawThread,
   mergeComposerPickList,
   newClawChannel,
   normalizeClawComposerModel,
-  optimisticUserModelLabel,
   persistComposerMode,
   persistComposerModel,
   persistComposerFastMode,
   persistComposerReasoningEffort,
   rememberThreadComposerMode,
-  readCodeWorkspaceRoots,
-  readStoredComposerModel,
-  rememberCodeWorkspaceRoots,
-  rememberTurnModel
+  readStoredComposerModel
 } from './chat-store-helpers'
-import {
-  clearedThreadSelection,
-  collectAssistantTextForTurn,
-  findLatestUserBlockId,
-  findReusableEmptyThreadId,
-  threadBelongsToWorkspace
-} from './chat-store-runtime-helpers'
-import {
-  WRITE_ASSISTANT_THREAD_TITLE,
-  activeWriteThreadForWorkspace,
-  forgetWriteThread,
-  hydrateWriteThreadRegistry,
-  isWriteThreadId,
-  markWriteThread,
-  pruneWriteThreadRegistry,
-  readWriteThreadRegistry,
-  saveWriteThreadRegistry,
-  writeThreadBelongsToWorkspace,
-  writeWorkspaceForThreadId
-} from '../write/write-thread-registry'
-import {
-  clearBusyWatchdog,
-  resetBusyRecoveryAttempts,
-  scheduleStartupRuntimeProbe,
-  stopTurnCompletionPoll
-} from './chat-store-schedulers'
-import {
-  armBusyWatchdog,
-  buildFollowupMessageFromUserInput,
-  buildThreadEventSink,
-  clearWatchedCompletionNotification,
-  finalizeTurnTiming,
-  flushLiveBlocks,
-  forkedMessageCount,
-  forkedTurnCount,
-  isCodeThread,
-  latestThread,
-  looksLikeActiveTurnError,
-  readActiveWriteWorkspace,
-  readWriteWorkspaceRoots,
-  rememberPendingClawFeishuMirror,
-  runtimeErrorDetail,
-  runtimeStreamRecoveringMessage,
-  shouldOpenSettingsForError,
-  syncTurnCompletionPoll,
-  watchTurnCompletionNotification
-} from './chat-store-runtime'
+import { clearedThreadSelection } from './chat-store-runtime-helpers'
+import { clearBusyWatchdog } from './chat-store-schedulers'
+import { shouldOpenSettingsForError } from './chat-store-runtime'
 import { createNavigationActions } from './chat-store-navigation-actions'
 import { activeThreadMayHaveUsage } from './active-thread-usage-gate'
 import { createThreadActions } from './chat-store-thread-actions'

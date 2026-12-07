@@ -10,14 +10,12 @@ export const DEFAULT_BASH_TIMEOUT_SECONDS = 15 * 60
 export const DEFAULT_BACKGROUND_BASH_TIMEOUT_SECONDS = 24 * 60 * 60
 export const DEFAULT_SEARCH_LIMIT = 100
 export const DEFAULT_LIST_LIMIT = 500
-export const DEFAULT_FIND_LIMIT = 1000
 /** Hard input cap before the read tool creates a full in-memory buffer. */
 export const DEFAULT_READ_MAX_FILE_BYTES = 4 * 1024 * 1024
 /** Per-file and per-call budgets for the grep fallback/context reader. */
 export const DEFAULT_GREP_MAX_FILE_BYTES = 2 * 1024 * 1024
 export const DEFAULT_GREP_MAX_TOTAL_BYTES = 8 * 1024 * 1024
 export const DEFAULT_GREP_MAX_CONTEXT_LINES = 20
-export const DEFAULT_GREP_MAX_MATCHES = 1_000
 /** Fast Context is deliberately much smaller than normal source-tool pages. */
 export const FAST_CONTEXT_GREP_MAX_MATCHES = 30
 export const FAST_CONTEXT_GLOB_MAX_MATCHES = 100
@@ -324,22 +322,6 @@ export type BuiltinLocalToolsOptions = {
   ls?: LsLocalToolOptions
 }
 export type ToolsOptions = BuiltinLocalToolsOptions
-
-/**
- * Construction-time companion to the per-call `ToolHostContext.fastContext`
- * marker. A dedicated child host can use this while the marker keeps shared
- * hosts from applying these limits to ordinary agent source tools.
- */
-export const FAST_CONTEXT_SOURCE_TOOL_OPTIONS = {
-  read: {
-    maxLines: FAST_CONTEXT_READ_MAX_LINES,
-    maxBytes: FAST_CONTEXT_READ_MAX_CONTENT_BYTES,
-    maxFileBytes: FAST_CONTEXT_READ_MAX_FILE_BYTES
-  },
-  grep: { fastContext: {} },
-  glob: { fastContext: {} },
-  find: { fastContext: {} }
-} satisfies Pick<BuiltinLocalToolsOptions, 'read' | 'grep' | 'glob' | 'find'>
 
 export interface ReadLocalToolOperations {
   stat?: (path: string) => Promise<FsStats>

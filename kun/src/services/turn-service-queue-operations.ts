@@ -24,8 +24,6 @@ import { withManagerDataMutex } from '../manager/data-mutex.js'
 import {
   type TurnService,
   TurnConflictError,
-  TurnCapacityError,
-  ThreadClosingError,
   TaskSurfaceLockedError,
   DesignProfileLockedError,
   threadStatusAfterTurnTransition,

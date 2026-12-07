@@ -46,11 +46,6 @@ export function truncateCells(value: string, width: number, suffix = '…'): str
   return output + (suffixWidth <= width ? suffix : '')
 }
 
-export function padCells(value: string, width: number): string {
-  const clipped = truncateCells(value, width, '')
-  return clipped + ' '.repeat(Math.max(0, width - cellWidth(clipped)))
-}
-
 export function wrapText(value: string, width: number): string[] {
   const safeWidth = Math.max(1, width)
   const lines: string[] = []

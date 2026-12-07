@@ -4,7 +4,7 @@ import type {
   AppSettingsV1,
   RemoteAccessSettingsPatchV1
 } from '../../shared/app-settings'
-import type { RemoteAccessConfigPatch, RemoteAccessStatus } from '../../shared/remote-access'
+import type { RemoteAccessConfigPatch } from '../../shared/remote-access'
 import { hashRemoteAccessPassword } from './remote-auth'
 import { detectTailscaleAccess } from './remote-tailscale'
 import type { RemoteAccessService } from './remote-access-service'

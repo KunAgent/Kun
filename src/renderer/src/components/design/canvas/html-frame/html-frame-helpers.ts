@@ -225,12 +225,6 @@ export function qualityFindingClasses(severity: DesignHtmlQualityFinding['severi
   return 'border-sky-200 bg-sky-50/75 text-sky-700 dark:border-sky-400/30 dark:bg-sky-950/70 dark:text-sky-200'
 }
 
-export function qualityFindingLabel(severity: DesignHtmlQualityFinding['severity']): string {
-  if (severity === 'critical') return 'critical'
-  if (severity === 'warning') return 'warning'
-  return 'note'
-}
-
 export function shouldRenderHtmlFrameWebview({
   fileUrl,
   previewState,

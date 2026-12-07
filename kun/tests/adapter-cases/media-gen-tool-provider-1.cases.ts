@@ -17,7 +17,6 @@ import {
   buildSpeechGenToolProviders,
   buildVideoGenToolProviders,
   createVideoGenClient,
-  GrokImagineVideoClient,
   MimoSpeechClient,
   MiniMaxMusicClient,
   MiniMaxSpeechClient,

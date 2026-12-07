@@ -67,8 +67,6 @@ export const RuntimeDataRecoveryStateSchema = z.enum([
   'completed',
   'failed'
 ])
-export type RuntimeDataRecoveryState = z.infer<typeof RuntimeDataRecoveryStateSchema>
-
 export const RuntimeDataRecoveryStatusSchema = z.object({
   schemaVersion: z.literal(RUNTIME_DATA_RECOVERY_SCHEMA_VERSION),
   generation: z.string().uuid(),

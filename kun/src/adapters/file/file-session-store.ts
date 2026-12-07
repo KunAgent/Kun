@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { appendFile, mkdir, stat } from 'node:fs/promises'
 import { bindItemHistoryVersion, advanceItemHistoryVersion } from './file-session-history-version.js'
 import type { FileSessionStoreOptions } from './file-session-store-options.js'
 import { readLatestContextSnapshot } from './file-session-context-snapshot.js'

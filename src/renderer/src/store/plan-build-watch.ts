@@ -34,11 +34,6 @@ export function takePlanBuildReview(threadId: string): string | null {
   return workspaceId
 }
 
-export function unwatchPlanBuildReview(threadId: string): void {
-  watchers.get(threadId)?.abort()
-  watchers.delete(threadId)
-}
-
 /**
  * Watch the build thread's activity row; on first settle, mark the review as
  * pending and refresh the diff so the panel opens with current contents.

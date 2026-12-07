@@ -287,23 +287,6 @@ export function insertAttachmentsAtCursor(view: EditorView, ids: string[]): bool
   return true
 }
 
-export function appendNoteAttachments(markdown: string, ids: string[]): string {
-  if (!ids.length) return markdown
-  const eol = markdown.includes('\r\n') ? '\r\n' : '\n'
-  const separator = markdown && !markdown.endsWith('\n') ? eol : ''
-  return markdown + separator + ids.map(dailyNoteAttachmentLine).join(eol) + eol
-}
-
-export function noteAttachmentIds(markdown: string): string[] {
-  return [...new Set(markdown.split(/\r?\n/).map(line => /^\S/.test(line) ? readDailyNoteAttachmentId(line) : null)
-    .filter(id => id !== null))]
-}
-
-export function removeNoteAttachment(markdown: string, id: string): string {
-  return markdown.replace(/[^\r\n]+(?:\r?\n|\n|$)/g, line =>
-    /^\S/.test(line) && readDailyNoteAttachmentId(line) === id ? '' : line)
-}
-
 export function appendTaskAttachments(task: NoteTask, markdown: string, ids: string[]): NoteChange {
   const eol = markdown.includes('\r\n') ? '\r\n' : '\n'
   const pad = ' '.repeat(task.indent + 2)

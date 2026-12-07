@@ -1,7 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
-import { createServer, type AddressInfo } from 'node:net'
-import { homedir, tmpdir } from 'node:os'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import './kun-process'
@@ -26,14 +25,7 @@ import {
   type ModelProviderModelProfileV1
 } from '../shared/app-settings'
 import { KunConfigSchema } from '../../kun/src/config/kun-config.js'
-import {
-  configureManagerAtomicJsonClient,
-  isManagerAtomicJsonPath
-} from '../../kun/src/extensions/atomic-json.js'
-import {
-  ManagerResourceLeaseClient,
-  ManagerRevisionedDocumentClient
-} from '../../kun/src/manager/manager-client.js'
+import { configureManagerAtomicJsonClient } from '../../kun/src/extensions/atomic-json.js'
 
 vi.mock('electron', () => ({
   app: {

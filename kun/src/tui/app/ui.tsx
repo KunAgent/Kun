@@ -1,7 +1,6 @@
 import { StyledText, TextAttributes, type RGBA, type TextChunk } from '@opentui/core'
 import { Show, type JSX } from 'solid-js'
 import { cellWidth } from '../layout.js'
-import { ansiToStyled } from './ansi.js'
 import { useApp } from './context.js'
 import { tone, type KunTheme, type ToneName } from './theme.js'
 import { Txt } from './txt.js'
@@ -111,19 +110,6 @@ export function Paragraph(props: { text: string; tone?: ToneName; italic?: boole
     <box paddingLeft={props.indent ?? 0} flexShrink={0}>
       <Txt content={styled(app.theme(), [{ text: props.text, tone: props.tone ?? 'normal', italic: props.italic ?? false }])} wrapMode="word" />
     </box>
-  )
-}
-
-/** SGR-styled single line from the line-based report formatters. */
-export function AnsiLine(props: { text: string; wrap?: boolean; onMouseDown?: () => void }): JSX.Element {
-  return (
-    <Txt
-      content={ansiToStyled(props.text)}
-      wrapMode={props.wrap ? 'word' : 'none'}
-      truncate={!props.wrap}
-      flexShrink={0}
-      {...(props.onMouseDown ? { onMouseDown: props.onMouseDown } : {})}
-    />
   )
 }
 

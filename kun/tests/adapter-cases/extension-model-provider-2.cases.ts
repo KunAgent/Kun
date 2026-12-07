@@ -6,11 +6,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import type {
-  ModelProviderAdapter,
-  ModelProviderRequest,
-  ModelProviderStreamEvent
-} from '@kun/extension-api'
+import type { ModelProviderAdapter } from '@kun/extension-api'
 
 import { makeUserItem } from '../../src/domain/item.js'
 

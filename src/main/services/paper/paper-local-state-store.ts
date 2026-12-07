@@ -112,10 +112,3 @@ export async function writePaperLocalUnitState(
   return merged
 }
 
-/** Test + shutdown helper: flush any pending writes for a library file. */
-export async function flushPaperLocalLibraryState(
-  userDataDir: string,
-  libraryRoot: string
-): Promise<void> {
-  await flushNow(userDataDir, libraryRoot)
-}

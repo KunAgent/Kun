@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { kunToolPermissionModeSettings } from '../contracts/policy.js'
-import type { ToolHostContext } from '../ports/tool-host.js'
 import { KUN_NATIVE_CAPABILITIES } from '../harness/builtin-harnesses.js'
 import { workspaceRecord } from './manager-runtime-fixtures.js'
 import { shouldAdvertiseManagerTools } from '../domain/manager-tools.js'

@@ -1,5 +1,4 @@
 import type { ContextSnapshotEvent } from '../../../../kun/src/contracts/context-snapshot'
-import { GUI_PLAN_CREATE_PLAN_TOOL_NAME } from '@shared/gui-plan'
 import type { RoomThreadSource } from '@shared/rooms-api'
 import type { ComposerContextAttachment } from '@kun/extension-api'
 import type { CoreTurnJson } from './kun-contract-runtime'

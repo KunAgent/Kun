@@ -78,11 +78,9 @@ import {
 import { webhookUrl } from './claw-runtime-helpers'
 import { syncClawScheduleMcpConfig } from './claw-schedule-mcp-config'
 import {
-  appEnvironment,
   appIdentity,
   extensionViewSessions,
   getClawScheduleMcpLaunchConfig,
-  gotSingleInstanceLock,
   mainState,
   nativeDialogCoordinator,
   parseSharedClientState,

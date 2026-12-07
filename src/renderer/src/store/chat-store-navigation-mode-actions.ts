@@ -1,85 +1,28 @@
-import type { NormalizedThread } from '../agent/types'
 import { getProvider } from '../agent/registry'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
-import {
-  applyChatContentMaxWidth,
-  applyCursorSpotlight,
-  applyCursorSpotlightColor,
-  applyTheme,
-  applyUiFontScale,
-  applyWriteTypography
-} from '../lib/apply-theme'
-import { formatWorkspacePickerError } from '../lib/format-workspace-picker-error'
-import { formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
-import {
-  deriveThreadTitleFromPrompt,
-  getDefaultThreadTitle,
-  shouldAutoTitleThread
-} from '../lib/thread-title'
-import { filterThreadsForSidebar } from '../lib/thread-sidebar-visibility'
-import {
-  enrichThreadsWithForkInfo,
-  forgetThreadFork,
-  hydrateThreadForkRegistry,
-  markThreadFork,
-  readThreadForkRegistry,
-  saveThreadForkRegistry
-} from '../lib/thread-fork-registry'
-import { workspaceLabelFromPath } from '../lib/workspace-label'
+import { formatRuntimeError } from '../lib/format-runtime-error'
 import {
   showWorkspaceMissingDialog,
   workspaceDirectoryExists,
   workspaceMissingError
 } from '../lib/workspace-availability'
-import {
-  isConversationWorkspacePath,
-  isInternalDeepSeekGuiWorkspace,
-  isInternalTemporaryWorkspace,
-  normalizeWorkspaceRoot,
-  workspaceRootIdentityKey
-} from '../lib/workspace-path'
-import { resolveProjectWorkspacePath } from '../lib/worktree-project-path'
+import { normalizeWorkspaceRoot, workspaceRootIdentityKey } from '../lib/workspace-path'
 import { readThreadWorktreeRegistry } from '../lib/thread-worktree-registry'
-import { buildClawRuntimePrompt } from '@shared/app-settings'
 import { primaryAgentAvailableOnSurface } from '../lib/subagent-profile-surface'
 import { threadBelongsToRemovedCodeProject } from './chat-store-navigation-workspace-removal'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import { invalidateThreadSnapshot } from './thread-snapshot-cache'
-import {
-  activeClawChannel,
-  forgetCodeWorkspaceRoot,
-  hydrateBlockModelLabels,
-  isClawThread,
-  optimisticUserModelLabel,
-  readCodeWorkspaceRoots,
-  rememberCodeWorkspaceRoots,
-  rememberThreadComposerSelection,
-  rememberTurnModel,
-  reconcileCodeWorkspaceRoots,
-  saveCodeWorkspaceRoots
-} from './chat-store-helpers'
-import {
-  clearedThreadSelection,
-  collectAssistantTextForTurn,
-  findLatestUserBlockId,
-  findReusableEmptyThreadId,
-  reconcileOptimisticUserBlock,
-  threadLooksRunning,
-  threadSnapshotLooksRunning,
-  threadBelongsToWorkspace
-} from './chat-store-runtime-helpers'
+import { rememberThreadComposerSelection } from './chat-store-helpers'
+import { clearedThreadSelection, threadBelongsToWorkspace } from './chat-store-runtime-helpers'
 import {
   WRITE_ASSISTANT_THREAD_TITLE,
-  forgetWriteThread,
   hydrateWriteThreadRegistry,
-  isWriteAssistantThread,
   markWriteThread,
   pruneWriteThreadRegistry,
   readWriteThreadRegistry,
   saveWriteThreadRegistry,
-  writeThreadBelongsToWorkspace,
-  writeWorkspaceForThreadId
+  writeThreadBelongsToWorkspace
 } from '../write/write-thread-registry'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import { beginWorkSessionTransition, currentWorkSessionId, useWorkSessionStore } from '../write/work-session-store'
@@ -93,48 +36,19 @@ import {
   saveDesignThreadRegistry
 } from '../design/design-thread-registry'
 import { persistDesignChatMetaForDoc } from '../design/design-chat-transcript'
+import { readSddThreadRegistry } from '../sdd/sdd-thread-registry'
+import { clearBusyWatchdog } from './chat-store-schedulers'
 import {
-  isSddAssistantThread,
-  readSddThreadRegistry
-} from '../sdd/sdd-thread-registry'
-import {
-  clearBusyWatchdog,
-  resetBusyRecoveryAttempts,
-  scheduleStartupRuntimeProbe,
-  stopTurnCompletionPoll
-} from './chat-store-schedulers'
-import {
-  armBusyWatchdog,
-  buildFollowupMessageFromUserInput,
-  buildThreadEventSink,
-  clearWatchedCompletionNotification,
-  completionNotificationDedupeKeyForWatchedThread,
-  currentCompletionWatchToken,
-  finalizeTurnTiming,
-  flushLiveBlocks,
-  forkedMessageCount,
-  forkedTurnCount,
   isCodeSidebarThread,
   isCodeThread,
   latestThread,
-  looksLikeActiveTurnError,
-  notifyTurnComplete,
   readActiveWriteWorkspace,
   readWriteWorkspaceRoots,
-  rememberPendingClawFeishuMirror,
-  runtimeErrorDetail,
-  runtimeStreamRecoveringMessage,
   shouldOpenSettingsForError,
   syncTurnCompletionPoll,
   turnCompleteNotificationSource,
   watchTurnCompletionNotification
 } from './chat-store-runtime'
-import {
-  clearUnreadCompletion,
-  completionIsCurrentlyVisible,
-  markUnreadCompletion,
-  retainUnreadCompletions
-} from './unread-completions'
 
 type SseAbortRef = { current: AbortController | null }
 

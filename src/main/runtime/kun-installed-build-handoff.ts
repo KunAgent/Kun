@@ -18,8 +18,7 @@ import {
   sameRuntimeIdentity,
   settleStaleHandoffOwners,
   type DiscoveredHandoffOwners,
-  type HandoffDependencies,
-  type RuntimeOwner
+  type HandoffDependencies
 } from './kun-installed-build-handoff-discovery'
 
 const MANAGED_RUNTIME_FLAVORS = ['production', 'development'] as const

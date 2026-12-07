@@ -3,7 +3,6 @@ import type {
 } from '../../shared/browser-use'
 import type {
   BrowserUseActionInput as BrowserUseAction,
-  BrowserUseKunApprovalGrant,
   BrowserUseKunApprovalMode,
   BrowserUseToolResult as BrowserUseResult
 } from '../../../kun/src/contracts/browser-use.js'
@@ -18,7 +17,6 @@ import {
   errorMessage,
   isForbiddenCommitTarget,
   isLowRiskAutomaticAction,
-  isSensitiveTarget,
   randomToken,
   resultError,
   resultOk,

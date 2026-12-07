@@ -16,20 +16,17 @@ import {
   rateLimitRecoverySuffix,
   retryDelayForBudget
 } from './failure-reason.js'
-import type { ChatCompletionResponse, CompatModelClientConfig, CompatPostResult } from './compat-model-types.js'
+import type { ChatCompletionResponse, CompatModelClientConfig } from './compat-model-types.js'
 import {
-  buildChatCompletionsUrl,
   buildModelEndpointUrl,
   ignoreModelTraceFailure,
   isCodexEndpoint,
   isStreamRequiredError,
   normalizeCodexResponsesUrl,
   normalizeModelStreamLimits,
-  normalizeStreamIdleTimeoutMs,
   openCodeSessionRuntimeHeaders,
   readLimitedResponseJson,
   readLimitedResponseText,
-  reasoningFromMessage,
   shouldDropUnreplayableToolRounds,
   shouldRetryWithoutSamplingParams,
   shouldRetryWithoutStreamUsage,
@@ -37,7 +34,7 @@ import {
   stripSamplingFromBody,
   warnModelTraceFailure
 } from './compat-model-support.js'
-import { resolveModelEndpointFormat, usesChatCompletionsShape, type ModelEndpointFormat } from '../../contracts/model-endpoint-format.js'
+import { resolveModelEndpointFormat, usesChatCompletionsShape } from '../../contracts/model-endpoint-format.js'
 import { gatewaySafeModelChunk, gatewaySafeThrownError } from './gateway-model-privacy.js'
 
 export { redactUrlForLog } from './compat-http-diagnostics.js'

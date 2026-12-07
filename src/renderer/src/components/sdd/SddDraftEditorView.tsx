@@ -1,19 +1,13 @@
 import { useSelectionEdit } from '../write/selection-menu/use-selection-edit'
 import { useFrozenSelection } from '../write/selection-menu/use-frozen-selection'
 import { SelectionEditLayer } from '../write/selection-menu/SelectionEditLayer'
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { ArrowRight, FileText, Loader2, Palette, Save, Sparkles, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { sddUnitImageDir, sddUnitProtoDir } from '@shared/sdd'
-import { parseSddRequirementBlocks } from '@shared/sdd-trace'
-import { WRITE_INFOGRAPHIC_MAX_TEXT_CHARS, type WriteInfographicKind } from '@shared/write-infographic'
-import { WRITE_PROTOTYPE_MAX_TEXT_CHARS } from '@shared/write-prototype'
 import { useSddTrace } from '../../sdd/use-sdd-trace'
-import { useSddDraftStore, type SddDesignContext } from '../../sdd/sdd-draft-store'
-import { SDD_DESIGN_TONE_OPTIONS } from '../../sdd/sdd-design-context'
+import { useSddDraftStore } from '../../sdd/sdd-draft-store'
 import { saveActiveSddDraftToDisk, syncActiveSddDraftFromDisk } from '../../sdd/sdd-draft-actions'
-import { buildSddPrototypeTurnPrompt } from '../../sdd/sdd-prototype-prompt'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { startWriteWorkspaceFileWatch } from '../../write/write-file-watch'
 import { toggleWriteInlineFormat, type WriteInlineFormatKind } from '../../write/inline-format'
@@ -22,44 +16,20 @@ import { resolveWriteQuickActions, type ResolvedWriteQuickAction } from '../../w
 import {
   quotedSelectionFromEditor
 } from '../../write/quoted-selection'
-import { parseImageMarkdownLine } from '../../write/selected-image'
-import { resolveWriteMarkdownResourcePath } from '@shared/write-markdown-resource'
-import {
-  beginPendingInfographic,
-  buildPendingInfographicMarkdown,
-  finishPendingInfographic,
-  lineEndAfter,
-  replacePendingInfographicInText,
-  type PendingInfographicKind
-} from '../../write/infographic-pending'
-import {
-  WriteMarkdownEditor,
-  type WriteMarkdownEditorHandle,
-  type WriteSelectedImage
-} from '../write/WriteMarkdownEditor'
+import { WriteMarkdownEditor, type WriteMarkdownEditorHandle } from '../write/WriteMarkdownEditor'
 import { WriteRichEditor, type WriteRichEditorHandle } from '../../write/tiptap/WriteRichEditor'
 import { WriteInlineAgent } from '../write/WriteInlineAgent'
 import {
-  INLINE_EDIT_RECENT_CONTEXT_CHARS,
   inlineAgentPosition,
   WRITE_EXPORT_NOTICE_MS,
   type WriteNotice
 } from '../write/write-workspace-view-utils'
-import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 import type { WriteEditorSelectionState } from '../write/WriteMarkdownEditor'
 
 export { SddAssistantToggleButton } from './SddDraftEditorParts'
 import { SddDraftEditorContent } from './SddDraftEditorContent'
 import { createSddDraftGenerationController } from './sdd-draft-generation-controller'
-import {
-  PROTOTYPE_POLL_INTERVAL_MS,
-  PROTOTYPE_POLL_TIMEOUT_MS,
-  SDD_AUTOSAVE_MS,
-  designReferenceTextFromImage,
-  randomPrototypeFileName,
-  statusKey,
-  type Props
-} from './SddDraftEditorParts'
+import { SDD_AUTOSAVE_MS, statusKey, type Props } from './SddDraftEditorParts'
 
 export function prepareSddAssistantSelection(input: {
   prompt: string

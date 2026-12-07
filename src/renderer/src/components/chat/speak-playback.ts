@@ -11,12 +11,6 @@ import { createPetPresenceSource } from '../../pets/pet-presence-client'
 /** Lead time before the first buffer so scheduling never lands in the past. */
 const SCHEDULE_LEAD_SECONDS = 0.08
 
-export type SpeakPlayerState = {
-  /** Seconds of audio scheduled but not yet played. */
-  bufferedSeconds: number
-  playing: boolean
-}
-
 export class SpeakPlayer {
   private context: AudioContext | null = null
   private gain: GainNode | null = null

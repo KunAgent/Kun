@@ -14,8 +14,6 @@ export const BUILTIN_GITHUB_MCP_SERVER_ID = 'github'
 export const BUILTIN_GITHUB_MCP_URL = KUN_MANAGED_GITHUB_MCP_URL
 export const BUILTIN_GITHUB_MCP_MANAGED_BY = KUN_MANAGED_GITHUB_MCP_MARKER
 export const GITHUB_MCP_PAT_ENV_VAR = KUN_GITHUB_PAT_ENV_VAR
-export const BUILTIN_GITHUB_MCP_TOOLSETS = ['context', 'repos', 'issues', 'pull_requests', 'users'] as const
-
 export const BUILTIN_GITHUB_MCP_PLAN_READ_ONLY_TOOLS = [
   'get_me', 'get_team_members', 'get_teams', 'get_commit', 'get_file_contents',
   'get_latest_release', 'get_release_by_tag', 'get_tag', 'list_branches', 'list_commits',

@@ -16,8 +16,6 @@ import type {
   DesignTaskProfile
 } from '../contracts/design-task-profile.js'
 
-export type ItemEntity = TurnItem
-
 export function makeUserItem(input: {
   id: string
   turnId: string

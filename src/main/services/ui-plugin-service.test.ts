@@ -3,13 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { UI_PLUGIN_LIMITS } from '../../shared/ui-plugin'
 import {
   installUiPluginFromDirectory,
   listUiPlugins,
   loadUiPluginFigures,
-  removeUiPlugin,
-  seedUiPlugin,
   uiPluginsRootDir
 } from './ui-plugin-service'
 

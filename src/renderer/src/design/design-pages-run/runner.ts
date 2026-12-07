@@ -1,11 +1,6 @@
 import { useChatStore } from "../../store/chat-store"
-import { collectAssistantTextForTurn } from "../../store/chat-store-runtime-helpers"
-import type { ChatBlock, ToolBlock } from "../../agent/types"
 import type { SendMessageOverrides } from "../../store/chat-store-types"
-import {
-  defaultPreviewNodeSizeForDesignTarget,
-  type DesignContext
-} from "../design-context"
+import { defaultPreviewNodeSizeForDesignTarget } from "../design-context"
 import { buildStitchDesignMarkdown, STITCH_DESIGN_MD_PATH } from "../design-md-compat"
 import {
   buildDesignLogoPrompt,
@@ -13,9 +8,7 @@ import {
   buildDesignSpecStub,
   buildFoundationFollowLines,
   designSpecPath,
-  findFoundationArtifact,
-  type DesignFoundationRole,
-  type DesignFoundationStep
+  findFoundationArtifact
 } from "../design-foundation"
 import {
   DESIGN_PAGES_MAX,
@@ -27,13 +20,8 @@ import {
   type DesignPagePlanEntry
 } from "../design-pages"
 import { prepareDesignPreviewFile } from "../design-preview-file"
-import {
-  buildDesignTurnPrompt,
-  buildParallelDesignPagesPrompt,
-  type ParallelDesignPageJob
-} from "../design-turn-prompt"
+import { buildParallelDesignPagesPrompt, type ParallelDesignPageJob } from "../design-turn-prompt"
 import { createDesignArtifactId, defaultDesignArtifactNode, type DesignDirection } from "../design-types"
-import type { ParallelDesignPageState } from "../design-workspace-store-types"
 import { useDesignWorkspaceStore } from "../design-workspace-store"
 import { useDesignSystemStore } from "../canvas/design-system-store"
 import { PROJECT_DESIGN_MD_PATH } from '../design-md/design-md-paths'

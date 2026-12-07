@@ -2,11 +2,7 @@ import { settingsButtonClass } from './settings-button'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, LoaderCircle, ShieldAlert, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type {
-  UninstallOptions,
-  UninstallPathItem,
-  UninstallStatus
-} from '@shared/uninstall'
+import type { UninstallOptions, UninstallStatus } from '@shared/uninstall'
 
 const CONFIRM_WORD = 'UNINSTALL'
 

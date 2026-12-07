@@ -1,11 +1,6 @@
 import { parseHistoryMigrationState } from './runtime-migration-history-references.js'
-import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { appendFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import type { AttachmentStore } from '../attachments/attachment-store.js'
-import type { ArtifactStore } from '../artifacts/artifact-store.js'
-import { artifactId } from '../artifacts/artifact-summary.js'
+import { join } from 'node:path'
 import { RuntimeEvent } from '../contracts/events.js'
 import { TurnItem } from '../contracts/items.js'
 import {
@@ -14,19 +9,12 @@ import {
   RuntimeMigrationImportResult,
   RuntimeMigrationSnapshotRecord,
   type RuntimeMigrationImportControl as RuntimeMigrationImportControlType,
-  type RuntimeMigrationImportPreflight as RuntimeMigrationImportPreflightType,
-  type RuntimeMigrationImportResult as RuntimeMigrationImportResultType,
   type RuntimeMigrationSnapshotRecord as RuntimeMigrationSnapshotRecordType
 } from '../contracts/migrations.js'
-import { ThreadSchema, type ThreadRecord } from '../contracts/threads.js'
-import { MemoryCreateRequest, MemoryRecord } from '../contracts/memory.js'
+import { ThreadSchema } from '../contracts/threads.js'
+import { MemoryRecord } from '../contracts/memory.js'
 import { AttachmentMetadata as AttachmentMetadataSchema, type AttachmentMetadata } from '../contracts/attachments.js'
 import type { AgentSession } from '../domain/session.js'
-import type { MemoryStore } from '../memory/memory-store.js'
-import type { ScopedMigrationMaintenanceLock } from '../ports/migration-maintenance-lock.js'
-import type { SessionStore } from '../ports/session-store.js'
-import type { ThreadStore } from '../ports/thread-store.js'
-import { sanitizeMigrationValue } from './runtime-migration-service.js'
 import { type ImportState, MAX_IMPORT_RECORD_BYTES } from './runtime-migration-import-service-core.js'
 import { isRecord, isWorkspacePathKey, rewriteWorkspace } from './runtime-migration-import-service-content-support.js'
 

@@ -1,16 +1,11 @@
-import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Database as BetterSqliteDatabase } from 'better-sqlite3'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { HybridThreadDocumentRepository } from '../../src/adapters/hybrid/hybrid-thread-documents.js'
-import { HybridThreadStore } from '../../src/adapters/hybrid/hybrid-thread-store.js'
-import type { ThreadRecord } from '../../src/contracts/threads.js'
 import { createThreadRecord } from '../../src/domain/thread.js'
 import { createTurnRecord } from '../../src/domain/turn.js'
 import { scanThreadStore } from '../../src/services/thread-store-doctor.js'
-import { NOW, createCanonicalSqliteSchema, createSqliteVariant, expectDoctorSchemaMismatch, insertCanonicalIndexRow, makeRoot, readSqliteRow, roots, snapshotFiles, withRuntimeStore, writeAttachment, writeCanonicalThread } from '../support/thread-store-doctor-fixtures.js'
+import { NOW, createCanonicalSqliteSchema, insertCanonicalIndexRow, makeRoot, roots, writeAttachment, writeCanonicalThread } from '../support/thread-store-doctor-fixtures.js'
 
 describe('scanThreadStore', () => {
   afterEach(async () => {

@@ -187,11 +187,6 @@ export function overlaySystemManagedMcpDiagnostics(
   })
 }
 
-export function skillNameLooksValid(raw: string): boolean {
-  const value = raw.trim()
-  return !!value && value !== '.' && value !== '..' && !/[\\/]/.test(value)
-}
-
 export const RECOMMENDED_ITEMS: MarketplaceItem[] = [
   {
     id: GUI_SCHEDULE_MCP_SERVER_ID,

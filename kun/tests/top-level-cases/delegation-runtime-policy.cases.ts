@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -8,19 +8,10 @@ import { CapabilityRegistry } from '../../src/adapters/tool/capability-registry.
 import { buildDelegationToolProviders } from '../../src/adapters/tool/delegation-tool-provider.js'
 import { LocalToolHost } from '../../src/adapters/tool/local-tool-host.js'
 import { KunCapabilitiesConfig, type SubagentProfileConfig } from '../../src/contracts/capabilities.js'
-import { emptyUsageSnapshot } from '../../src/contracts/usage.js'
 import { BUILTIN_SUBAGENT_PROFILES } from '../../src/delegation/builtin-profiles.js'
-import {
-  ChildRunRecord,
-  DelegationRuntime,
-  FileDelegationStore,
-  type ChildRunExecutor
-} from '../../src/delegation/delegation-runtime.js'
-import { SubagentRouter } from '../../src/delegation/subagent-router.js'
-import type { ModelClient, ModelRequest, ModelStreamChunk } from '../../src/ports/model-client.js'
-import type { ToolHostContext } from '../../src/ports/tool-host.js'
+import { DelegationRuntime, FileDelegationStore } from '../../src/delegation/delegation-runtime.js'
 import { RuntimeEventRecorder } from '../../src/services/runtime-event-recorder.js'
-import { StaticRouterModel, deferred, waitFor } from '../support/delegation-runtime-fixtures.js'
+import { deferred, waitFor } from '../support/delegation-runtime-fixtures.js'
 
 describe('DelegationRuntime', () => {
   let dir = ''

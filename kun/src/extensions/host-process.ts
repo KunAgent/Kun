@@ -2,39 +2,16 @@ import type { ChildProcess } from 'node:child_process'
 import { spawnOwnedProcess, stopOwnedProcess } from '../process/owned-process.js'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runtimeFileUrl } from '../runtime/runtime-file-paths.js'
-import {
-  CompatibilityReportSchema,
-  type CompatibilityReport,
-  type WorkspaceContext
-} from '@kun/extension-api'
+import { type CompatibilityReport, type WorkspaceContext } from '@kun/extension-api'
 import { z } from 'zod'
 import { asExtensionError, extensionError, type ExtensionErrorDetails } from './errors.js'
-import { redactSecrets, redactSecretText } from '../config/secret-redaction.js'
-import {
-  DEFAULT_EXTENSION_CONCURRENT_REQUESTS,
-  DEFAULT_EXTENSION_MESSAGE_BYTES,
-  DEFAULT_EXTENSION_REQUEST_TIMEOUT_MS,
-  DEFAULT_EXTENSION_STREAM_BUFFER_BYTES,
-  DEFAULT_EXTENSION_STREAM_WINDOW,
-  JsonRpcPeer,
-  type RpcEnvelope,
-  type RpcRequestContext
-} from './host-protocol.js'
-import {
-  DEFAULT_EXTENSION_LOG_BYTES,
-  DEFAULT_EXTENSION_LOG_RETENTION,
-  ExtensionLogWriter
-} from './log-writer.js'
+import { JsonRpcPeer, type RpcEnvelope, type RpcRequestContext } from './host-protocol.js'
+import { ExtensionLogWriter } from './log-writer.js'
 import { ExtensionPaths } from './paths.js'
-import {
-  EXTENSION_RPC_VERSION,
-  type JsonValue,
-  type ResolvedExtension
-} from './types.js'
+import { type JsonValue, type ResolvedExtension } from './types.js'
 
 export const DEFAULT_EXTENSION_ACTIVATION_TIMEOUT_MS = 15_000
 export const DEFAULT_EXTENSION_CANCELLATION_GRACE_MS = 2_000

@@ -104,10 +104,6 @@ export function defaultWriteSelectionAssistSettings(): WriteSelectionAssistSetti
   }
 }
 
-export function isBuiltinWriteQuickActionId(id: string): boolean {
-  return (WRITE_QUICK_ACTION_BUILTIN_IDS as readonly string[]).includes(id)
-}
-
 /**
  * Structural normalization only (ids, dedupe, caps). Labels and prompts are
  * intentionally not trimmed and empty custom actions are kept: this runs on

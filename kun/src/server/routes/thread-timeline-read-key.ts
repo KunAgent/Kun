@@ -21,8 +21,6 @@ export const ThreadTimelineQuerySchema = z.object({
   message: 'An item anchor requires its turnId'
 })
 
-export type ThreadTimelineQuery = z.infer<typeof ThreadTimelineQuerySchema>
-
 export function parseThreadTimelineQuery(url: URL) {
   return ThreadTimelineQuerySchema.safeParse({
     historyRevision: url.searchParams.get('historyRevision') ?? undefined,

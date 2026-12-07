@@ -1,29 +1,12 @@
 import type {
-  ChatBlock,
-  CompactionBlock,
-  NormalizedThread,
-  ReviewBlock,
   ReviewEventPayload,
-  RuntimeStatusEventPayload,
   ThreadEventSink,
-  ToolBlock,
   ToolEventPayload,
-  TurnTerminalEvent,
-  UserInputQuestion
+  TurnTerminalEvent
 } from '../agent/types'
 import { getProvider } from '../agent/registry'
-import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
 import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
-import {
-  isClawWorkspacePath,
-  isInternalDeepSeekGuiWorkspace,
-  isInternalTemporaryWorkspace,
-  normalizeWorkspaceRoot
-} from '../lib/workspace-path'
-import type { ClawImChannelV1 } from '@shared/app-settings'
-import type { TurnCompleteNotificationSource } from '@shared/kun-gui-api'
-import { isBackgroundShellNoticeUserMessage } from '@shared/background-shell-notice'
 import type { ChatState } from './chat-store-types'
 import { drainBackgroundQueuedMessage } from './chat-store-background-queue'
 import { isPendingQueuedMessage, pauseQueuedMessagesForInterrupt, saveQueuedMessagesForThread } from './queued-message-persistence'
@@ -36,16 +19,12 @@ import {
 import { reconcileCompletedTurnFromThreadDetail } from './chat-store-runtime-reconcile'
 import { applyThreadRuntimeState, runtimeStateMatchesThread } from './chat-store-thread-activity-reconcile'
 import { createBatchedStoreAccess } from './chat-store-batch'
-import { hydrateBlockModelLabels, isClawThread } from './chat-store-helpers'
 import {
   bindReadyTaskWorkspace,
   collectAssistantTextForTurn,
-  isOptimisticUserBlockId,
-  reconcileOptimisticUserBlock,
   settlePendingRuntimeWorkAfterInterrupt,
   threadLooksRunning,
-  threadSnapshotLooksRunning,
-  upsertUserBlock
+  threadSnapshotLooksRunning
 } from './chat-store-runtime-helpers'
 import {
   clearUnreadCompletion,
@@ -57,20 +36,8 @@ import {
 import { invalidateThreadSnapshot } from './thread-snapshot-cache'
 import { receiveHarnessSessionState } from './harness-store'
 import { receiveTaskWorkspaceThreadEvent } from './task-workspace-store'
-import {
-  isWriteAssistantThread,
-  type WriteThreadRegistry
-} from '../write/write-thread-registry'
-import {
-  isSddAssistantThread,
-  type SddThreadRegistry
-} from '../sdd/sdd-thread-registry'
-import { isDesignThreadId, type DesignThreadRegistry } from '../design/design-thread-registry'
-import { readThreadWorktreeRegistry, saveThreadWorktreeRegistry, forgetThreadWorktree } from '../lib/thread-worktree-registry'
-import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import { recordCanvasTurnTerminal } from '../design/canvas/canvas-turn-terminal-registry'
 import {
-  flushLiveProjection,
   findMatchingToolBlockIndex,
   mergeToolProjectionEvents,
   reduceChatProjection,

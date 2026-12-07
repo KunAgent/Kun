@@ -143,8 +143,6 @@ export const CodexTurnStatusSchema = z.enum([
   'failed',
   'inProgress'
 ])
-export type CodexTurnStatus = z.infer<typeof CodexTurnStatusSchema>
-
 /**
  * codex 0.145+ serializes `thread.status`/`turn.status` as `{type: <name>}`
  * objects while older builds sent a bare string — normalize both to the name.
@@ -165,8 +163,6 @@ export const CodexTurnErrorSchema = z
     codexErrorInfo: z.unknown().nullable().optional()
   })
   .passthrough()
-export type CodexTurnError = z.infer<typeof CodexTurnErrorSchema>
-
 /** ThreadItem variants Kun maps; unknown variants pass through as opaque. */
 export const CodexThreadItemSchema = z
   .object({
@@ -248,16 +244,6 @@ export type CodexTurnInterruptParams = {
   turnId: string
 }
 
-export type CodexThreadStartResponse = {
-  thread: CodexThread
-  model: string
-  modelProvider: string
-  cwd: string
-  approvalPolicy: CodexAskForApproval
-}
-
-export type CodexTurnStartResponse = { turn: CodexTurn }
-
 // ---- approvals & user input --------------------------------------------------
 
 export const CodexCommandExecutionApprovalParamsSchema = z
@@ -273,16 +259,6 @@ export const CodexCommandExecutionApprovalParamsSchema = z
     networkApprovalContext: z.unknown().nullable().optional()
   })
   .passthrough()
-export type CodexCommandExecutionApprovalParams = z.infer<
-  typeof CodexCommandExecutionApprovalParamsSchema
->
-
-export type CodexCommandExecutionApprovalDecision =
-  | 'accept'
-  | 'acceptForSession'
-  | 'decline'
-  | 'cancel'
-
 export const CodexFileChangeApprovalParamsSchema = z
   .object({
     threadId: z.string(),
@@ -292,16 +268,6 @@ export const CodexFileChangeApprovalParamsSchema = z
     reason: z.string().nullable().optional()
   })
   .passthrough()
-export type CodexFileChangeApprovalParams = z.infer<
-  typeof CodexFileChangeApprovalParamsSchema
->
-
-export type CodexFileChangeApprovalDecision =
-  | 'accept'
-  | 'acceptForSession'
-  | 'decline'
-  | 'cancel'
-
 export const CodexPermissionsApprovalParamsSchema = z
   .object({
     threadId: z.string(),
@@ -312,10 +278,6 @@ export const CodexPermissionsApprovalParamsSchema = z
     permissions: z.unknown()
   })
   .passthrough()
-export type CodexPermissionsApprovalParams = z.infer<
-  typeof CodexPermissionsApprovalParamsSchema
->
-
 export const CodexToolRequestUserInputQuestionSchema = z
   .object({
     header: z.string(),
@@ -343,93 +305,11 @@ export const CodexToolRequestUserInputParamsSchema = z
     autoResolutionMs: z.number().nullable().optional()
   })
   .passthrough()
-export type CodexToolRequestUserInputParams = z.infer<
-  typeof CodexToolRequestUserInputParamsSchema
->
-
 export type CodexToolRequestUserInputResponse = {
   answers: Record<string, { answers: string[] }>
 }
 
 // ---- notifications -------------------------------------------------------------
-
-export const CodexTurnScopedNotificationSchema = z
-  .object({ threadId: z.string(), turnId: z.string() })
-  .passthrough()
-
-export const CodexItemNotificationSchema = z
-  .object({
-    threadId: z.string(),
-    turnId: z.string(),
-    item: CodexThreadItemSchema
-  })
-  .passthrough()
-
-export const CodexDeltaNotificationSchema = z
-  .object({
-    threadId: z.string(),
-    turnId: z.string(),
-    itemId: z.string(),
-    delta: z.string()
-  })
-  .passthrough()
-
-export const CodexTurnCompletedNotificationSchema = z
-  .object({ threadId: z.string(), turn: CodexTurnSchema })
-  .passthrough()
-
-export const CodexTurnPlanUpdatedNotificationSchema = z
-  .object({
-    threadId: z.string(),
-    turnId: z.string(),
-    explanation: z.string().nullable().optional(),
-    plan: z.array(
-      z
-        .object({
-          step: z.string(),
-          status: z.enum(['pending', 'inProgress', 'completed'])
-        })
-        .passthrough()
-    )
-  })
-  .passthrough()
-
-export const CodexTokenUsageNotificationSchema = z
-  .object({
-    threadId: z.string(),
-    turnId: z.string(),
-    tokenUsage: z
-      .object({
-        last: z.object({
-          inputTokens: z.number(),
-          cachedInputTokens: z.number(),
-          outputTokens: z.number(),
-          reasoningOutputTokens: z.number(),
-          totalTokens: z.number()
-        }).passthrough(),
-        total: z
-          .object({
-            inputTokens: z.number(),
-            cachedInputTokens: z.number(),
-            outputTokens: z.number(),
-            reasoningOutputTokens: z.number(),
-            totalTokens: z.number()
-          })
-          .passthrough(),
-        modelContextWindow: z.number().nullable().optional()
-      })
-      .passthrough()
-  })
-  .passthrough()
-
-export const CodexErrorNotificationSchema = z
-  .object({
-    threadId: z.string(),
-    turnId: z.string(),
-    error: CodexTurnErrorSchema,
-    willRetry: z.boolean()
-  })
-  .passthrough()
 
 // ---- account / models -----------------------------------------------------------
 

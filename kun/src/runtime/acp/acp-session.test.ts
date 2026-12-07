@@ -10,8 +10,7 @@ import { makeAssistantReasoningItem, makeToolCallItem, makeToolResultItem } from
 import { resolveTurnHandoff } from '../../handoff/turn-handoff.js'
 import {
   DelegatedSessionCoordinator,
-  FileDelegatedSessionBindingStore,
-  delegatedCredentialIdentity
+  FileDelegatedSessionBindingStore
 } from '../delegated-session-binding.js'
 import { AcpConnection } from './acp-connection.js'
 import { AcpConnectionPool } from './acp-connection-pool.js'

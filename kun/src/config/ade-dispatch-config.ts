@@ -18,8 +18,6 @@ export const AdeDispatchConfigSchema = z
   })
   .strict()
   .default({ autoStartSeconds: 60, autoStartWhenConfirmationRequired: true, preferencePrompt: '' })
-export type AdeDispatchConfig = z.infer<typeof AdeDispatchConfigSchema>
-
 /**
  * Suggestion cards (`suggest_tasks`): `autoStartSeconds` 0 keeps every card
  * waiting for the user; `worktree` and `inheritContext` are the per-task
@@ -33,4 +31,3 @@ export const AdeTasksConfigSchema = z
   })
   .strict()
   .default({ autoStartSeconds: 0, worktree: true, inheritContext: false })
-export type AdeTasksConfig = z.infer<typeof AdeTasksConfigSchema>

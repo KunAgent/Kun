@@ -11,7 +11,6 @@ import {
 
 export type Quadrant = DailyNoteQuadrant
 export type NoteTask = DailyNoteTask
-export type NoteTaskLink = DailyNoteTaskLink
 export type NoteLinkSpec = DailyNoteLinkSpec
 export type NoteChange = DailyNoteTextChange
 export type DaySummary = { done: number; total: number; hasContent: boolean }

@@ -1,23 +1,16 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { lstat, open, opendir } from 'node:fs/promises'
 import type { BigIntStats } from 'node:fs'
-import type { FileHandle } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
 import { TextDecoder } from 'node:util'
-import type { Database as BetterSqliteDatabase } from 'better-sqlite3'
-import { AttachmentMetadata, type AttachmentMetadata as AttachmentMetadataType } from '../contracts/attachments.js'
-import { RuntimeEvent } from '../contracts/events.js'
-import { TurnItem } from '../contracts/items.js'
+import { AttachmentMetadata } from '../contracts/attachments.js'
 import {
   ThreadStoreDiagnostic,
-  ThreadStoreDiagnosticReport,
   type ThreadStoreArtifactStatus,
   type ThreadStoreDiagnosticIssue,
-  type ThreadStoreDoctorLimits,
-  type ThreadStoreMetadataSource
+  type ThreadStoreDoctorLimits
 } from '../contracts/thread-store-diagnostics.js'
 import { isSafeThreadId } from '../contracts/thread-id.js'
-import { ThreadSchema, type ThreadRecord } from '../contracts/threads.js'
+import { type ThreadRecord } from '../contracts/threads.js'
 import { DEFAULT_THREAD_STORE_DOCTOR_LIMITS, HARD_LIMITS } from './thread-store-doctor-scan.js'
 import { samePathSnapshot, ScanStabilityTracker } from './thread-store-doctor-stability.js'
 import { type WalState } from './thread-store-doctor-attachments.js'

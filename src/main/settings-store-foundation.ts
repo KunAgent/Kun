@@ -1,11 +1,7 @@
 import { chmod, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { atomicWriteFile } from '../../kun/src/adapters/file/atomic-write.js'
-import {
-  SETTINGS_FILE_NAME,
-  settingsReadCandidates
-} from './settings-file-paths'
+import { settingsReadCandidates } from './settings-file-paths'
 import {
   applyKunRuntimePatch,
   DEFAULT_GUI_UPDATE_CHANNEL,
@@ -26,7 +22,6 @@ import {
   defaultScheduleSettings,
   defaultWorkflowSettings,
   getKunRuntimeSettings,
-  kunRuntimeTuningDefaultsMigrationNeeded,
   mergeModelProviderSettings,
   defaultWriteSettings,
   mergeClawSettings,
@@ -47,7 +42,6 @@ import {
   DEFAULT_UI_FONT_SCALE,
   normalizeAppBehaviorSettings,
   normalizeCheckpointCleanupSettings,
-  normalizeGitBranchPrefix,
   normalizeKeyboardShortcuts,
   normalizeAppSettings,
   type AppSettingsPatch,

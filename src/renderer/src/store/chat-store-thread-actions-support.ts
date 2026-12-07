@@ -1,46 +1,8 @@
-import type { ChatBlock, ReviewTarget } from '../agent/types'
-import { getProvider } from '../agent/registry'
-import { rendererRuntimeClient } from '../agent/runtime-client'
-import {
-  showWorkspaceMissingDialog,
-  workspaceDirectoryExists,
-  workspaceMissingError
-} from '../lib/workspace-availability'
+import type { ChatBlock } from '../agent/types'
 import i18n from '../i18n'
-import { applyTheme, applyUiFontScale } from '../lib/apply-theme'
-import { formatWorkspacePickerError } from '../lib/format-workspace-picker-error'
-import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
+import { describeRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import { isDeterministicKunRejection } from '@shared/runtime-error'
-import {
-  deriveThreadTitleFromPrompt,
-  getDefaultThreadTitle,
-  shouldAutoTitleThread
-} from '../lib/thread-title'
-import { filterThreadsForSidebar } from '../lib/thread-sidebar-visibility'
-import {
-  enrichThreadsWithForkInfo,
-  forgetThreadFork,
-  hydrateThreadForkRegistry,
-  markThreadFork,
-  readThreadForkRegistry,
-  saveThreadForkRegistry
-} from '../lib/thread-fork-registry'
-import {
-  markThreadWorktree,
-  saveThreadWorktreeRegistry
-} from '../lib/thread-worktree-registry'
-import { workspaceLabelFromPath } from '../lib/workspace-label'
-import {
-  isInternalTemporaryWorkspace,
-  normalizeWorkspaceRoot,
-  workspaceRootScopeKey
-} from '../lib/workspace-path'
-import {
-  buildClawRuntimePrompt,
-  buildCodeRuntimePrompt,
-  getActiveAgentApiKey,
-  getKunRuntimeSettings
-} from '@shared/app-settings'
+import { workspaceRootScopeKey } from '../lib/workspace-path'
 import type {
   ChatState,
   ChatStoreGet,
@@ -48,101 +10,10 @@ import type {
   QueuedUserMessage,
   WriteAssistantMessageContext
 } from './chat-store-types'
-import { queuedMessageGuidancePayload } from './queued-message-guidance'
-import { currentTurnStartGeneration } from './turn-start-fence'
 import { copyLiveProjection, type LiveProjectionState } from './chat-store-live-projection'
-import {
-  isPendingQueuedMessage,
-  queuedMessagesForThread,
-  reconcileQueuedMessages,
-  saveQueuedMessagesForThread
-} from './queued-message-persistence'
-import {
-  accountIdForComposerSelection,
-  activeClawChannel,
-  compactCodeWorkspaceRoots,
-  composerReasoningEffortForSelection,
-  forgetCodeWorkspaceRoot,
-  hydrateBlockModelLabels,
-  isClawThread,
-  optimisticUserModelLabel,
-  readCodeWorkspaceRoots,
-  composerModeForThread,
-  readThreadComposerMode,
-  rememberCodeWorkspaceRoots,
-  rememberThreadComposerSelection,
-  rememberTurnModel
-} from './chat-store-helpers'
-import {
-  clearedThreadSelection,
-  collectAssistantTextForTurn,
-  findLatestUserBlockId,
-  findReusableEmptyThreadId,
-  reconcileOptimisticUserBlock,
-  settlePendingRuntimeWorkAfterInterrupt,
-  threadHasPendingRuntimeWork,
-  threadSnapshotLooksRunning,
-  threadBelongsToWorkspace
-} from './chat-store-runtime-helpers'
-import {
-  WRITE_ASSISTANT_THREAD_TITLE,
-  activeWriteThreadForWorkspace,
-  forgetWriteThread,
-  hydrateWriteThreadRegistry,
-  isWriteThreadId,
-  markWriteThread,
-  pruneWriteThreadRegistry,
-  readWriteThreadRegistry,
-  saveWriteThreadRegistry,
-  writeFileKey,
-  writeThreadBelongsToWorkspace,
-  writeWorkspaceForThreadId
-} from '../write/write-thread-registry'
+import { writeFileKey } from '../write/write-thread-registry'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
-import { useGraphStore } from '../graph/graph-store'
-import {
-  clearBusyWatchdog,
-  resetBusyRecoveryAttempts,
-  scheduleStartupRuntimeProbe,
-  stopTurnCompletionPoll
-} from './chat-store-schedulers'
-import {
-  armBusyWatchdog,
-  buildFollowupMessageFromUserInput,
-  buildThreadEventSink,
-  clearWatchedCompletionNotification,
-  finalizeTurnTiming,
-  flushLiveBlocks,
-  forkedMessageCount,
-  forkedTurnCount,
-  isCodeSidebarThread,
-  isCodeThread,
-  latestThread,
-  looksLikeActiveTurnError,
-  readActiveWriteWorkspace,
-  readWriteWorkspaceRoots,
-  rememberPendingClawFeishuMirror,
-  runtimeErrorDetail,
-  runtimeStreamRecoveringMessage,
-  shouldOpenSettingsForError,
-  syncTurnCompletionPoll,
-  turnCompleteNotificationSource,
-  watchTurnCompletionNotification
-} from './chat-store-runtime'
-import {
-  getThreadSnapshot,
-  invalidateThreadSnapshot,
-  snapshotThreadProjection
-} from './thread-snapshot-cache'
-import {
-  composerSelectionForThread,
-  ensureRuntimeProviderForSend,
-  fallbackComposerProviderIdForSend,
-  subscribeThreadEventsWithRecovery
-} from './chat-store-thread-action-helpers'
 import { GitCheckpointAvailabilityCache } from '../lib/git-checkpoint-availability'
-import { readDesignThreadRegistry } from '../design/design-thread-registry'
-import { readSddThreadRegistry } from '../sdd/sdd-thread-registry'
 import type { ComposerContextAttachment } from '@kun/extension-api'
 export { prependOlderHistoryBlocks } from './chat-projection-history-merge'
 

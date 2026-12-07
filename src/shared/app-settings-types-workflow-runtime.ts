@@ -1,17 +1,3 @@
-import type { AppLocale } from './app-locales'
-import type { GuiUpdateChannel } from './gui-update'
-import type { KeyboardShortcutsConfigV1 } from './keyboard-shortcuts'
-import type { LocalWhisperDownloadSourceId } from './local-whisper'
-import type {
-  ApprovalPolicy,
-  ApprovalReviewer,
-  SandboxMode
-} from '../../kun/src/contracts/policy.js'
-import type { ComputerUseMode } from '../../kun/src/contracts/capabilities.js'
-import type { BrowserUseMode } from './browser-use'
-import type { ModelEndpointFormat } from '../../kun/src/contracts/model-endpoint-format.js'
-import type { ToolOutputLimitsConfig } from '../../kun/src/contracts/tool-output-limits.js'
-
 import {
   ScheduleRunMode
 } from './app-settings-types-provider'

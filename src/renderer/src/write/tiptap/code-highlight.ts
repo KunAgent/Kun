@@ -49,20 +49,6 @@ async function ensureHighlighter(): Promise<HighlighterGeneric<string, string>> 
   return highlighterPromise
 }
 
-export function disposeCodeHighlighter(): void {
-  const current = activeHighlighter
-  activeHighlighter = null
-  highlighterPromise = null
-  parser = null
-  loadedLanguages.clear()
-  languageLoads.clear()
-  try {
-    current?.dispose()
-  } catch {
-    // Ignore dispose errors if the highlighter was never fully initialized.
-  }
-}
-
 function ensureLanguage(language: string): Promise<void> | null {
   if (loadedLanguages.has(language)) return null
   const pending = languageLoads.get(language)

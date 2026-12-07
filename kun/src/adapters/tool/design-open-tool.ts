@@ -265,6 +265,3 @@ export function createDesignOpenTool(): LocalTool {
   })
 }
 
-export function buildDesignOpenLocalTools(): LocalTool[] {
-  return [createDesignOpenTool()]
-}

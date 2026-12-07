@@ -10,9 +10,6 @@ import { capToolResultImages } from './tool-result-image.js'
 
 export const DEFAULT_COMPACTION_SUMMARY_TIMEOUT_MS = 45_000
 export const DEFAULT_COMPACTION_SUMMARY_MAX_TOKENS = 2_048
-/** @deprecated The compaction-mode path feeds real conversation messages, not a byte-capped transcript. Kept for config back-compat. */
-export const DEFAULT_COMPACTION_SUMMARY_INPUT_MAX_BYTES = 96 * 1024
-
 /**
  * System prompt for the dedicated "compaction mode" turn. Ported from
  * opencode's compaction agent (`agent/prompt/compaction.txt`) and adapted

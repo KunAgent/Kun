@@ -118,14 +118,6 @@ export const DESIGN_SYSTEM_DISPLAY: Record<DesignSystemPreset, string> = {
   editorial: 'Editorial'
 }
 
-
-
-
-/** Token option lists for the selectors ('' = unset / let the agent decide). */
-export const DESIGN_RADIUS_OPTIONS = ['', 'sharp', 'soft', 'rounded', 'pill'] as const
-export const DESIGN_DENSITY_OPTIONS = ['', 'compact', 'cozy', 'spacious'] as const
-export const DESIGN_FONT_OPTIONS = ['', 'system', 'geometric', 'humanist', 'serif', 'mono'] as const
-
 const RADIUS_LABEL: Record<'sharp' | 'soft' | 'rounded' | 'pill', string> = {
   sharp: 'sharp corners (0–2px)',
   soft: 'soft corners (6–10px)',

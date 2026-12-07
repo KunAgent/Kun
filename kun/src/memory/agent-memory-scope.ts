@@ -17,7 +17,6 @@ export const AgentMemoryAccessSchema = z.object({
   expectedFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional()
 }).strict()
 export type AgentMemoryAccess = z.infer<typeof AgentMemoryAccessSchema>
-export type AgentMemoryOwnership = z.infer<typeof AgentMemoryOwnershipSchema>
 export type AgentMemoryScope = { agent?: AgentMemoryAccess; workspace?: string; project?: string; projectIdentity?: string }
 
 /** Ownership is checked even for list(all), mutations by ID and filesystem fallback. */

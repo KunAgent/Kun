@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 
-import { existsSync } from 'node:fs'
 
 import { tmpdir } from 'node:os'
 
@@ -21,9 +20,7 @@ import {
   GrokImagineImageClient,
   MiniMaxImageClient,
   minimaxImageDimensionFields,
-  OpenAiCompatImageClient,
   openAiCompatImageUrl,
-  protocolSupportsImageEdit,
   VolcengineArkImageClient,
   volcengineArkImageUrl,
   type ImageGenClient
@@ -33,12 +30,8 @@ import { FileAttachmentStore } from '../../src/attachments/attachment-store.js'
 
 import { codexModelCatalogResponse, isCodexModelCatalogRequest } from './image-gen-codex-catalog.fixture.js'
 
-import {
-  buildRuntimeCapabilityManifest,
-  KunCapabilitiesConfig
-} from '../../src/contracts/capabilities.js'
+import { KunCapabilitiesConfig } from '../../src/contracts/capabilities.js'
 
-import { modelCapabilitiesForModel } from '../../src/loop/model-context-profile.js'
 
 import type { ToolHostContext } from '../../src/ports/tool-host.js'
 

@@ -1,54 +1,26 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { InMemoryEventBus } from '../../src/adapters/in-memory-event-bus.js'
 import { InMemorySessionStore } from '../../src/adapters/in-memory-session-store.js'
 import { InMemoryThreadStore } from '../../src/adapters/in-memory-thread-store.js'
-import { LocalToolHost, echoTool, type LocalTool } from '../../src/adapters/tool/local-tool-host.js'
-import { InMemoryArtifactStore } from '../../src/artifacts/artifact-store.js'
+import { LocalToolHost } from '../../src/adapters/tool/local-tool-host.js'
 import { createImmutablePrefix } from '../../src/cache/immutable-prefix.js'
-import { DEFAULT_GRAPH_RUNTIME_CONFIG } from '../../src/config/kun-config.js'
-import { emptyUsageSnapshot } from '../../src/contracts/usage.js'
 import { createThreadRecord } from '../../src/domain/thread.js'
-import type { ApprovalRequest } from '../../src/domain/approval.js'
 import { InflightTracker } from '../../src/loop/inflight-tracker.js'
 import { SteeringQueue } from '../../src/loop/steering-queue.js'
 import { ContextCompactor } from '../../src/loop/context-compactor.js'
 import { modelRequestContextText } from '../../src/loop/model-request-context.js'
-import {
-  AgentLoop,
-  buildRuntimeContextInstruction,
-  isStalePlanContext,
-  resolvePlanModeToolSpecs,
-  shouldInjectInitialRuntimeContext,
-  svgArtifactCompletionState,
-  turnHasUnverifiedSourceChanges
-} from '../../src/loop/agent-loop.js'
+import { AgentLoop } from '../../src/loop/agent-loop.js'
 import { SequentialIdGenerator } from '../../src/ports/id-generator.js'
-import type { ModelClient, ModelRequest, ModelStreamChunk, ModelToolSpec } from '../../src/ports/model-client.js'
-import type { UserInputGate, UserInputRequest, UserInputResolution } from '../../src/ports/user-input-gate.js'
-import { GraphRuntimeComposition } from '../../src/server/graph-runtime-factory.js'
 import { RuntimeEventRecorder } from '../../src/services/runtime-event-recorder.js'
 import { TurnService } from '../../src/services/turn-service.js'
 import { UsageService } from '../../src/services/usage-service.js'
 import {
-  AbortAwareModel,
   AllowApprovalGate,
-  AlternatingGraphLeadToolModel,
   CapturingCompleteModel,
-  FinalResponseGateModel,
   HangingGraphLeadModel,
   NoopUserInputGate,
   RecoverableGraphStreamModel,
-  RepeatingToolModel,
-  RoutedFailureModel,
-  ScriptedGraphModel,
-  ScriptedInvalidGraphModel,
-  ScriptedSvgModel,
-  TruncatedRawGraphPlanModel,
-  svgGateTool,
-  svgLoopHarness
+  ScriptedInvalidGraphModel
 } from './agent-loop-support.cases.js'
 
 describe('AgentLoop interruption', () => {

@@ -2,34 +2,20 @@ import { updateExecutionTask } from './kun-runtime-execution-tasks'
 import { submitKunApprovalDecision } from './kun-runtime-approval'
 import type {
   AgentProvider,
-  ChatBlock,
   NormalizedThread,
   KnowledgeBaseMount,
   KnowledgeBaseIndexStatus,
   ReviewTarget,
-  ThreadEventSink,
-  ThreadUsageSnapshot,
   UserInputAnswer
 } from './types'
-import { getKunRuntimeSettings, type ModelReasoningEffort } from '@shared/app-settings'
+import { type ModelReasoningEffort } from '@shared/app-settings'
 import {
-  KUN_ATTACHMENT_DIAGNOSTICS_PATH,
-  KUN_ATTACHMENTS_PATH,
-  KUN_MEMORY_DIAGNOSTICS_PATH,
-  KUN_MEMORY_PATH,
-  KUN_MCP_OAUTH_PATH,
-  KUN_MODEL_CONNECTIONS_PATH,
-  KUN_RUNTIME_INFO_PATH,
-  KUN_RUNTIME_TOOLS_PATH,
-  KUN_SKILLS_PATH,
   KUN_THREAD_STATES_PATH,
   KUN_THREADS_BULK_DELETE_PATH,
   kunThreadCancelQueuedPath,
   kunThreadCompactPath,
   kunThreadQueuePositionPath,
   kunThreadQueueResumePath,
-  kunThreadEventsPath,
-  kunThreadForkPath,
   kunThreadGoalPath,
   kunThreadReviewPath,
   kunThreadRewindPath,
@@ -42,51 +28,19 @@ import {
   kunThreadPath,
   kunThreadSummaryPath,
   kunThreadStatePath,
-  kunThreadTimelinePath,
   kunThreadSteerPath,
-  kunThreadTurnsPath,
-  kunAttachmentContentPath,
-  kunUserInputPath,
-  kunMemoryRecordPath,
-  kunMcpOAuthServerPath,
-  kunSessionResumePath,
-  normalizeThreadMode,
-  type KunThreadMode
+  kunUserInputPath
 } from '@shared/kun-endpoints'
-import { parseRuntimeErrorBody, runtimeErrorToError, type RuntimeError } from '@shared/runtime-error'
-import {
-  workspaceDirectoryExists,
-  workspaceMissingError
-} from '../lib/workspace-availability'
+import { runtimeErrorToError } from '@shared/runtime-error'
 import type {
-  CoreAttachmentDiagnosticsJson,
-  CoreAttachmentContentResponseJson,
-  CoreAttachmentMetadataJson,
-  CoreAttachmentTextFallbackJson,
-  CoreAttachmentUploadResponseJson,
-  CoreMemoryDiagnosticsJson,
-  CoreMemoryListResponseJson,
-  CoreMemoryRecordJson,
-  CoreMcpOAuthClearResponseJson,
-  CoreMcpOAuthAuthorizeResponseJson,
-  CoreMcpOAuthDiagnosticJson,
-  CoreMcpOAuthDiagnosticsResponseJson,
-  CoreResumeSessionResponseJson,
-  CoreRuntimeInfoJson,
-  CoreRuntimeEventJson,
-  CoreRuntimeSkillJson,
-  CoreRuntimeSkillsResponseJson,
-  CoreRuntimeToolDiagnosticsJson,
   CoreStartReviewResponseJson,
   CoreClearThreadGoalResponseJson,
   CoreClearThreadTodosResponseJson,
   CoreCancelToolCallResponseJson,
-  CoreStartTurnResponseJson,
   CoreThreadGoalResponseJson,
   CoreThreadJson,
   CoreThreadRuntimeStateJson,
   CoreThreadRuntimeStateBatchResponseJson,
-  CoreThreadTimelineJson,
   CoreThreadSummaryJson,
   CoreThreadTodosResponseJson
 } from './kun-contract'
@@ -94,17 +48,8 @@ import type {
   ThreadRuntimeState,
   ThreadRuntimeStateBatchResult
 } from './provider-types'
-import {
-  buildQuery,
-  chatBlockFromItem,
-  dispatchKunRuntimeEvents,
-  goalFromCore,
-  mergeChatBlocks,
-  todosFromCore,
-  threadFromCore
-} from './kun-mapper'
+import { goalFromCore, todosFromCore, threadFromCore } from './kun-mapper'
 import { rendererRuntimeClient } from './runtime-client'
-import type { ComposerContextAttachment } from '@kun/extension-api'
 import { updateKunThreadCollaboration } from './kun-runtime-collaboration'
 
 import {

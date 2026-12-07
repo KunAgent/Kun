@@ -7,7 +7,7 @@ import {
   GRAPH_CONTRACT_VERSION,
   GraphNodeAttemptV1Schema
 } from '../contracts/graph.js'
-import { FileGraphRunStore, GraphRunConflictError } from './graph-run-store.js'
+import { FileGraphRunStore } from './graph-run-store.js'
 import { GraphControlService } from './graph-control-service.js'
 import {
   TEST_GRAPH_NOW,

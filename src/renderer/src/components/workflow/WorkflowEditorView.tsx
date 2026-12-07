@@ -696,4 +696,3 @@ export function WorkflowEditorView(props: Props): ReactElement {
   )
 }
 
-export type WorkflowEditorProps = Props

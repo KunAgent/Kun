@@ -4,12 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ExtensionCredentialStore } from './extension-credential-store.js'
 import { configureManagerAtomicJsonClient } from '../extensions/atomic-json.js'
-import {
-  isModelConnectionCredentialSourceId,
-  ModelConnectionConflictError,
-  ModelConnectionRegistry
-} from './model-connection-registry.js'
-import { CodexOAuthCredentialRefresher } from './codex-oauth-credential-refresher.js'
+import { ModelConnectionRegistry } from './model-connection-registry.js'
 
 // These fixtures isolate account discovery; background public catalog enrichment
 // has separate tests and must not outlive this fixture's temporary data directory.

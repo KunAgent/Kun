@@ -89,4 +89,3 @@ export function createKunReviewClient() {
   }
 }
 
-export type KunReviewClient = ReturnType<typeof createKunReviewClient>

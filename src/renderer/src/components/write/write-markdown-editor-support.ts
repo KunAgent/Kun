@@ -1,29 +1,12 @@
 import { Annotation, EditorSelection, EditorState, type Extension } from '@codemirror/state'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { bracketMatching, indentOnInput } from '@codemirror/language'
-import { languages } from '@codemirror/language-data'
-import {
-  drawSelection,
-  EditorView,
-  highlightActiveLine,
-  keymap,
-  lineNumbers,
-  type ViewUpdate
-} from '@codemirror/view'
+import { markdown } from '@codemirror/lang-markdown'
+import { EditorView, lineNumbers, type ViewUpdate } from '@codemirror/view'
 import i18n from '../../i18n'
-import {
-  applyWriteBlockTypeToLines,
-  detectWriteBlockTypeFromLine
-} from '../../write/block-type'
+import { detectWriteBlockTypeFromLine } from '../../write/block-type'
 import { createWriteRecentEdit, type WriteRecentEdit } from '../../write/recent-edits'
 import { isSelectableRasterImageSrc, parseImageMarkdownLine } from '../../write/selected-image'
 import { buildWriteTemplateShortcutExpansion } from '../../write/template-shortcuts'
-import {
-  buildWriteCanonicalTermPropagationChanges,
-  buildWriteTermPropagationChanges,
-  type WriteTermReplacementSeed
-} from '../../write/term-propagation'
+import { type WriteTermReplacementSeed } from '../../write/term-propagation'
 import type {
   WriteEditorSelectionState,
   WriteSelectedImage,

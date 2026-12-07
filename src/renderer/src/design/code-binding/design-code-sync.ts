@@ -25,13 +25,6 @@ export type ApplyLatestDesignCodeChangesResult = LatestDesignCodeChangePlan & {
   result: ReactTailwindWorkspaceApplyResult
 }
 
-export function latestDesignOperationJournalEntry(
-  doc: CanvasDocument
-): DesignOperationJournalEntry | null {
-  const journal = doc.operationJournal ?? []
-  return journal[journal.length - 1] ?? null
-}
-
 export function buildLatestDesignCodeChangePlan(doc: CanvasDocument): LatestDesignCodeChangePlan {
   const journal = doc.operationJournal ?? []
   if (journal.length === 0) {

@@ -27,10 +27,6 @@ export function artifactDirPath(docId: string, artifactId: string): string {
   return `${DESIGN_DIR}/${docId}/${artifactId}`
 }
 
-export function artifactMetaPath(docId: string, artifactId: string): string {
-  return `${artifactDirPath(docId, artifactId)}/meta.json`
-}
-
 export function artifactDesignMdPath(docId: string, artifactId: string): string {
   return `${artifactDirPath(docId, artifactId)}/DESIGN.md`
 }

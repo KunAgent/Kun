@@ -1,36 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ChatBlock, NormalizedThread, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
-import {
-  ConversationTurn,
-  MessageTimeline,
-  TimelineRuntimeError,
-  liveTurnProgressClass,
-  timelineBottomPaddingClass,
-  resultPreviewSourcesForTurn,
-  summarizeToolBlock,
-  timelineTurnIsProcessing
-} from './MessageTimeline'
+import { ConversationTurn, MessageTimeline, resultPreviewSourcesForTurn } from './MessageTimeline'
 import {
   GeneratedFilesPanel,
   MessageBubble,
-  generatedMediaScrollAvailability,
-  turnMetricsLabel
+  generatedMediaScrollAvailability
 } from './message-timeline-bubbles'
-import {
-  describeProcessSection,
-  ProcessSectionRow,
-  groupProcessSections,
-  summarizeProcessWork
-} from './message-timeline-process'
-import {
-  TimelineFilePreviewWorkspaceProvider,
-  timelineFilePreviewWorkspaceRoot,
-  useTimelineFilePreviewWorkspaceRoot
-} from './timeline-file-preview-workspace'
-import { readGeneratedWorkspaceImagePreview } from './generated-media-preview'
+import { ProcessSectionRow, groupProcessSections } from './message-timeline-process'
 
 const labels: Record<string, string> = {
   toolActionCommand: 'Ran command',

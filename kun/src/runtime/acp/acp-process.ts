@@ -5,14 +5,8 @@
  * are transport-agnostic. ACP keeps its names so call sites stay readable.
  */
 import { prepareDeepSeekHarnessLaunch } from '../../harness/deepseek-harness-launch.js'
-import {
-  HarnessProcess,
-  HARNESS_STDERR_TAIL_BYTES,
-  startHarnessProcess
-} from '../../session/harness-process.js'
+import { HarnessProcess, startHarnessProcess } from '../../session/harness-process.js'
 import type { HarnessSpawnFn } from '../../session/harness-session.js'
-
-export const ACP_STDERR_TAIL_BYTES = HARNESS_STDERR_TAIL_BYTES
 
 export type AcpSpawnFn = HarnessSpawnFn
 

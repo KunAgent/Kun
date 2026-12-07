@@ -4,13 +4,10 @@ import {
   ProviderQuotaListResponseSchema,
   type ProviderLocalCostSummary,
   type ProviderQuotaEntry,
-  type ProviderQuotaListResponse,
-  type ProviderQuotaMetric
+  type ProviderQuotaListResponse
 } from '../contracts/provider-quota.js'
-import { createProxyFetch } from '../adapters/model/proxy-fetch.js'
 import {
   ProviderQuotaMissingCredentialError,
-  runSubscriptionQuotaProbe,
   type ProviderQuotaFetch,
   type ProviderQuotaProbeProfile,
   type SubscriptionQuotaProbeKind,

@@ -4,7 +4,7 @@ import { isPublicTurnItem, type TurnItem } from '../contracts/items.js'
 import type { SessionStore } from '../ports/session-store.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import { decodeOffsetCursor, encodeOffsetCursor } from './context-window-cursor.js'
-import { fitUtf8, utf8Bytes } from '../handoff/utf8-budget.js'
+import { utf8Bytes } from '../handoff/utf8-budget.js'
 
 /**
  * `read_thread_history` backing reader. Lets a delegated

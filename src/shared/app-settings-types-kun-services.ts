@@ -1,18 +1,7 @@
 import type { ScheduledTaskHarnessV1 } from './schedule-task-harness'
-import type { AppLocale } from './app-locales'
-import type { GuiUpdateChannel } from './gui-update'
-import type { KeyboardShortcutsConfigV1 } from './keyboard-shortcuts'
 import type { LocalWhisperDownloadSourceId } from './local-whisper'
 import type { LocalSanottsDownloadSourceId } from './local-sanotts'
 import type { LocalSanottsVoiceSetting } from './local-sanotts-voices'
-import type {
-  ApprovalPolicy,
-  ApprovalReviewer,
-  SandboxMode
-} from '../../kun/src/contracts/policy.js'
-import type { ComputerUseMode } from '../../kun/src/contracts/capabilities.js'
-import type { BrowserUseMode } from './browser-use'
-import type { ModelEndpointFormat } from '../../kun/src/contracts/model-endpoint-format.js'
 import type { ToolOutputLimitsConfig } from '../../kun/src/contracts/tool-output-limits.js'
 import type { KunGitHubMcpSettingsPatchV1 } from './github-mcp-authorization'
 import type { KunColabSettingsPatchV1 } from './app-settings-colab'
@@ -316,9 +305,6 @@ export type KunLlmDebugSettingsV1 = {
 export type KunSettingsEnvelopeV1 = {
   kun: KunRuntimeSettingsV1
 }
-
-/** @deprecated Use `KunSettingsEnvelopeV1`. */
-export type AgentRuntimeSettingsMapV1 = KunSettingsEnvelopeV1
 
 export type KunRuntimeTuningSettingsPatchV1 = {
   defaultsVersion?: number

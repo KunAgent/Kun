@@ -1,15 +1,10 @@
-import { open as openFile, readdir, stat } from 'node:fs/promises'
-import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { join } from 'node:path'
 import type { WriteInlineCompletionRequest } from '../../shared/write-inline-completion'
 import type {
   WriteRetrievalContext,
   WriteRetrievalRequest,
-  WriteRetrievalSnippet,
-  WriteRetrievalSnippetLocation
+  WriteRetrievalSnippet
 } from '../../shared/write-retrieval'
-import { isWritePdfFileExtension, isWriteTextFileExtension } from '../../shared/write-text-file'
-import { expandHomePath } from './workspace-service'
-import { readWritePdfText, type WritePdfTextPage } from './write-pdf-text-service'
 
 import {
   DEFAULT_MAX_SNIPPETS,

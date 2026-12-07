@@ -3,20 +3,7 @@ import type { NormalizedThread } from '../agent/types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import type { BrowserStorageLike } from '../lib/browser-storage'
-import {
-  emptyDesignThreadRegistry,
-  markDesignThread,
-  readDesignThreadRegistry,
-  saveDesignThreadRegistry
-} from '../design/design-thread-registry'
-import {
-  activeWriteThreadForWorkspace,
-  emptyWriteThreadRegistry,
-  markWriteThread,
-  readWriteThreadRegistry,
-  saveWriteThreadRegistry
-} from '../write/write-thread-registry'
-import { useWriteWorkspaceStore } from '../write/write-workspace-store'
+import { readDesignThreadRegistry } from '../design/design-thread-registry'
 import {
   isSddAssistantThread,
   markSddAssistantThread,

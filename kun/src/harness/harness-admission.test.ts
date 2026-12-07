@@ -7,7 +7,6 @@ import {
 import { usageForTurn, isUnattendedTurn } from './usage-for-turn.js'
 import { HarnessRouter } from './harness-router.js'
 import { HarnessCatalog } from './harness-catalog.js'
-import { effectiveCapabilitiesForRoute } from './effective-capabilities.js'
 import {
   ANTIGRAVITY_CAPABILITIES,
   BUILTIN_HARNESSES,

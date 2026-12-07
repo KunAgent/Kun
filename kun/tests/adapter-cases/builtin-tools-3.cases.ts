@@ -9,44 +9,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocalToolHost, defaultLocalTools } from '../../src/adapters/tool/local-tool-host.js'
 
 import {
-  allBuiltinToolNames,
-  allToolNames,
   buildCodingBuiltinLocalTools,
-  buildBuiltinLocalToolRecord,
-  buildReadOnlyBuiltinLocalTools,
   createBashTool,
-  createBashToolDefinition,
-  createToolDefinition,
-  createAllToolDefinitions,
-  createAllTools,
   createEditTool,
-  createEditToolDefinition,
   createFindTool,
-  createFindToolDefinition,
   createGrepTool,
-  createGrepToolDefinition,
-  createLocalBashOperations,
-  defaultFindLocalToolOperations,
-  defaultGrepLocalToolOperations,
-  defaultReadLocalToolOperations,
-  defaultWriteLocalToolOperations,
-  defaultEditLocalToolOperations,
-  defaultLsLocalToolOperations,
   createBashLocalTool,
-  createCodingToolDefinitions,
-  createCodingTools,
-  createFindLocalTool,
-  createGrepLocalTool,
   createReadLocalTool,
   createReadTool,
-  createReadToolDefinition,
-  createReadOnlyToolDefinitions,
-  createReadOnlyTools,
-  createTool,
   createWriteTool,
-  createWriteToolDefinition,
-  createLsTool,
-  createLsToolDefinition
+  createLsTool
 } from '../../src/adapters/tool/builtin-tools.js'
 
 import { createBackgroundShellTool } from '../../src/adapters/tool/background-shell-tool.js'
@@ -56,35 +28,22 @@ import {
   stopBashSessionById
 } from '../../src/adapters/tool/builtin-bash-tool.js'
 
-import { createReadTool as createReadToolFromModule } from '../../src/adapters/tool/read.js'
 
-import { createBashTool as createBashToolFromModule } from '../../src/adapters/tool/bash.js'
 
-import { createEditTool as createEditToolFromModule } from '../../src/adapters/tool/edit.js'
 
-import { createFindTool as createFindToolFromModule } from '../../src/adapters/tool/find.js'
 
-import { createGrepTool as createGrepToolFromModule } from '../../src/adapters/tool/grep.js'
 
-import { createLsTool as createLsToolFromModule } from '../../src/adapters/tool/ls.js'
 
-import { createWriteTool as createWriteToolFromModule } from '../../src/adapters/tool/write.js'
 
 import { computeEditDiff } from '../../src/adapters/tool/edit-diff.js'
 
 import { withFileMutationQueue } from '../../src/adapters/tool/file-mutation-queue.js'
 
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from '../../src/adapters/tool/truncate.js'
+import { DEFAULT_MAX_BYTES } from '../../src/adapters/tool/truncate.js'
 
-import { BackgroundShellOutputWriter } from '../../src/services/background-shell-output.js'
 
 import type { TurnItem } from '../../src/contracts/items.js'
 
-import {
-  DEFAULT_BACKGROUND_BASH_TIMEOUT_SECONDS,
-  DEFAULT_BASH_TIMEOUT_SECONDS,
-  type FsStats
-} from '../../src/adapters/tool/builtin-tool-types.js'
 
 import type { ToolHostContext } from '../../src/ports/tool-host.js'
 

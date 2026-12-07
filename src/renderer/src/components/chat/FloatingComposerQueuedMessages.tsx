@@ -11,23 +11,9 @@ import {
   type QueueGuidanceTarget
 } from './composer-queue-row-state'
 import { useQueuedMessageReorder, type QueueDropPosition } from './composer-queue-reorder'
-import {
-  calculateComposerPopoverPlacement,
-  type ComposerPopoverAnchorRect,
-  type ComposerPopoverPlacement
-} from './floating-composer-popover-placement'
 import css from './FloatingComposerQueuedMessages.module.css'
 
 export { canGuideQueuedComposerMessage } from './composer-queue-row-state'
-
-const LEGACY_MENU_WIDTH = 176
-const LEGACY_MENU_HEIGHT = 48
-const LEGACY_MENU_MARGIN = 8
-const LEGACY_MENU_GAP = 6
-const LEGACY_POPOVER_WIDTH = 640
-const LEGACY_POPOVER_MAX_HEIGHT = 360
-const LEGACY_POPOVER_MARGIN = 12
-const LEGACY_POPOVER_GAP = 8
 
 /** Rows shown before the "n more" disclosure folds the rest away. */
 export const QUEUE_COLLAPSED_ROW_LIMIT = 3
@@ -246,66 +232,3 @@ export function FloatingComposerQueuedMessages({
   )
 }
 
-/* Retained pure exports keep downstream placement callers source-compatible;
-   the queue itself is inline in the tray and never creates a body portal. */
-export type QueuedMessagesPopoverPlacement = ComposerPopoverPlacement
-
-export function calculateQueuedMessagesPopoverPlacement({
-  anchorRect,
-  popoverHeight,
-  viewportHeight,
-  viewportWidth,
-  coordinateScale = 1
-}: {
-  anchorRect: ComposerPopoverAnchorRect
-  popoverHeight: number
-  viewportHeight: number
-  viewportWidth: number
-  coordinateScale?: number
-}): QueuedMessagesPopoverPlacement {
-  return calculateComposerPopoverPlacement({
-    anchorRect,
-    popoverHeight,
-    viewportHeight,
-    viewportWidth,
-    coordinateScale,
-    preferredWidth: LEGACY_POPOVER_WIDTH,
-    maximumHeight: LEGACY_POPOVER_MAX_HEIGHT,
-    margin: LEGACY_POPOVER_MARGIN,
-    gap: LEGACY_POPOVER_GAP
-  })
-}
-
-export type QueuedMessageMenuPlacement = { left: number; top: number; width: number }
-
-export function calculateQueuedMessageMenuPlacement({
-  anchorRect,
-  viewportHeight,
-  viewportWidth,
-  coordinateScale = 1
-}: {
-  anchorRect: Pick<DOMRect, 'bottom' | 'right' | 'top'>
-  viewportHeight: number
-  viewportWidth: number
-  coordinateScale?: number
-}): QueuedMessageMenuPlacement {
-  const scale = Number.isFinite(coordinateScale) && coordinateScale > 0 ? coordinateScale : 1
-  const normalizedViewportHeight = viewportHeight / scale
-  const normalizedViewportWidth = viewportWidth / scale
-  const normalizedRight = anchorRect.right / scale
-  const normalizedTop = anchorRect.top / scale
-  const normalizedBottom = anchorRect.bottom / scale
-  const width = Math.min(
-    LEGACY_MENU_WIDTH,
-    Math.max(1, normalizedViewportWidth - LEGACY_MENU_MARGIN * 2)
-  )
-  const left = Math.min(
-    Math.max(LEGACY_MENU_MARGIN, normalizedRight - width),
-    Math.max(LEGACY_MENU_MARGIN, normalizedViewportWidth - LEGACY_MENU_MARGIN - width)
-  )
-  const belowTop = normalizedBottom + LEGACY_MENU_GAP
-  const top = belowTop + LEGACY_MENU_HEIGHT <= normalizedViewportHeight - LEGACY_MENU_MARGIN
-    ? belowTop
-    : Math.max(LEGACY_MENU_MARGIN, normalizedTop - LEGACY_MENU_GAP - LEGACY_MENU_HEIGHT)
-  return { left, top, width }
-}

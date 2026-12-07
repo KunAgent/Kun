@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 
 import { createServer, get as httpGet } from 'node:http'
 
@@ -10,26 +10,14 @@ import { tmpdir } from 'node:os'
 
 import { join } from 'node:path'
 
-import { CapabilityRegistry } from '../../src/adapters/tool/capability-registry.js'
 
-import { LocalToolHost } from '../../src/adapters/tool/local-tool-host.js'
 
 import {
   FileMcpOAuthProvider,
-  buildMcpStdioEnvironment,
   buildMcpToolProviders,
-  clearMcpOAuthCredentials,
-  createMcpOAuthProvider,
-  formatMcpConnectionError,
-  isMcpServerTrusted,
-  isMcpServerVisible,
-  listMcpOAuthDiagnostics,
-  McpAuthorizationRequiredError,
-  resolveMcpServerCwd,
   type McpClientLike
 } from '../../src/adapters/tool/mcp-tool-provider.js'
 
-import { REDACTED_SECRET } from '../../src/config/secret-redaction.js'
 
 import { KunCapabilitiesConfig, type McpServerConfig } from '../../src/contracts/capabilities.js'
 

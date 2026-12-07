@@ -8,7 +8,6 @@ import {
   it,
   modelProviderPresetProfile,
   modelProvidersSettingsPatch,
-  t,
   type ModelProviderProfileV1
 } from './settings-section-agents.test-support'
 

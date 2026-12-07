@@ -8,7 +8,6 @@
  * (NOT `agent_end`, which fires mid-turn) — the session owns that boundary;
  * this mapper only produces drafts.
  */
-import type { TurnItem } from '../../contracts/items.js'
 import type { RuntimeEventDraft } from '../../services/runtime-event-recorder.js'
 import {
   makeAssistantReasoningItem,

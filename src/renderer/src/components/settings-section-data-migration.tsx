@@ -1,5 +1,5 @@
 import { settingsButtonClass } from './settings-button'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   AlertTriangle,

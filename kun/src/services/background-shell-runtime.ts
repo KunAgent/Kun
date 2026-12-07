@@ -1,4 +1,4 @@
-import type { BackgroundShellRecord, BackgroundShellStatus } from '../contracts/background-shell.js'
+import type { BackgroundShellRecord } from '../contracts/background-shell.js'
 import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { TurnService } from './turn-service.js'
@@ -400,38 +400,3 @@ export class BackgroundShellRuntime {
   }
 }
 
-export function toBackgroundShellRecord(input: {
-  id: string
-  threadId: string
-  turnId: string
-  command: string
-  cwd: string
-  shell: string
-  status: BackgroundShellStatus
-  startedAt: string
-  finishedAt?: string
-  exitCode: number | null
-  output: string
-  outputTruncated?: boolean
-  outputFilePath?: string
-  error?: string
-  detached: boolean
-}): BackgroundShellRecord {
-  return {
-    id: input.id,
-    threadId: input.threadId,
-    turnId: input.turnId,
-    command: input.command,
-    cwd: input.cwd,
-    shell: input.shell,
-    status: input.status,
-    startedAt: input.startedAt,
-    ...(input.finishedAt ? { finishedAt: input.finishedAt } : {}),
-    exitCode: input.exitCode,
-    output: input.output,
-    ...(input.outputTruncated ? { outputTruncated: true } : {}),
-    ...(input.outputFilePath ? { outputFilePath: input.outputFilePath } : {}),
-    ...(input.error ? { error: input.error } : {}),
-    detached: input.detached
-  }
-}

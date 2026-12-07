@@ -76,7 +76,3 @@ export const useSpeakStore = create<SpeakStoreState>((set) => ({
   reset: () => set({ ...IDLE })
 }))
 
-/** True when this block is the one currently being spoken. */
-export function speakBusyPhase(phase: SpeakPhase): boolean {
-  return phase !== 'idle'
-}

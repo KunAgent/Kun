@@ -204,19 +204,3 @@ export function isProcessBlock(block: ChatBlock): boolean {
   )
 }
 
-export function findTrailingAssistantContentStart(blocks: ChatBlock[]): number {
-  let start = blocks.length
-
-  for (let index = blocks.length - 1; index >= 0; index -= 1) {
-    const block = blocks[index]
-    // Completed reasoning may be persisted after final text; it should not hide the answer bubble.
-    if (block.kind === 'reasoning' && start === blocks.length) continue
-    if (block.kind !== 'assistant') break
-
-    const split = splitThink(block.text)
-    if (!split.content.trim()) break
-    start = index
-  }
-
-  return start
-}

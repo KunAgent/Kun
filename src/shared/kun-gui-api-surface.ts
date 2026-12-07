@@ -11,9 +11,7 @@ import type {
   DaemonActionResult,
   DaemonLogPage,
   DaemonRuntimeStatus,
-  ModelEndpointFormat,
   ModelProviderModelProfileV1,
-  ModelReasoningEffort,
   ScheduleRunResult,
   ScheduleRuntimeStatus,
   ScheduleTaskCreateInput,
@@ -133,13 +131,6 @@ import type {
 } from './speech-to-text'
 import type { KunGuiLocalSpeechApi } from './kun-gui-api-speech'
 import type { KunGuiPaperApi } from './paper/kun-gui-api-paper'
-import type {
-  UiPluginListItem,
-  UiPluginManifestV1,
-  UiPluginRuntimeBackgrounds,
-  UiPluginRuntimeFigures,
-  UiPluginRuntimeSceneAssets
-} from './ui-plugin'
 import type {
   WriteRetrievalRequest,
   WriteRetrievalResult

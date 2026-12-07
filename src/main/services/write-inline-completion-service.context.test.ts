@@ -18,8 +18,6 @@ import type { WriteInlineCompletionRequest } from '../../shared/write-inline-com
 import {
   buildWriteInlineCompletionPrompt,
   clearWriteInlineCompletionDebugEntries,
-  listWriteInlineCompletionDebugEntries,
-  parseWriteInlineAction,
   requestWriteInlineCompletion
 } from './write-inline-completion-service'
 import { clearWriteRetrievalCache } from './write-retrieval-service'

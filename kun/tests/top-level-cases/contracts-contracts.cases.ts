@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import {
-  ApprovalPolicySchema,
-  DEFAULT_APPROVAL_POLICY,
   CreateThreadRequest,
   ThreadGoalSchema,
   ThreadTodoListSchema,
@@ -16,25 +11,9 @@ import {
   AttachmentUploadRequest,
   MemoryRecord,
   KunErrorBody,
-  KunCapabilitiesConfig,
-  RuntimeCapabilityManifest,
-  DEFAULT_TOOL_OUTPUT_MAX_BYTES,
-  DEFAULT_TOOL_OUTPUT_MAX_LINES,
-  buildRuntimeCapabilityManifest,
   emptyUsageSnapshot,
   type RuntimeEvent as RuntimeEventType
 } from '../../src/contracts/index.js'
-import {
-  modelCapabilitiesForModel,
-  modelContextProfilesFromConfig
-} from '../../src/loop/model-context-profile.js'
-import {
-  parseServeOptionsSafe,
-  parseServeOptions,
-  validateServeOptions,
-  SERVE_USAGE,
-  ServeExitCode
-} from '../../src/cli/serve.js'
 
 describe('contracts', () => {
   it('round-trips a thread creation payload through zod', () => {

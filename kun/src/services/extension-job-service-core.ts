@@ -7,14 +7,11 @@ import type { JsonValue } from '../extensions/types.js'
 import { ExtensionJobStore } from './extension-job-store.js'
 import { ExtensionJobSubscription } from './extension-job-subscription.js'
 import {
-  EXTENSION_JOB_SCHEMA_VERSION,
-  isExtensionJobTerminal,
   type ExtensionJobCaller,
   type ExtensionJobCheckpoint,
   type ExtensionJobErrorData,
   type ExtensionJobFilter,
   type ExtensionJobOwner,
-  type ExtensionJobPage,
   type ExtensionJobProgress,
   type ExtensionJobResult,
   type ExtensionJobSnapshot,

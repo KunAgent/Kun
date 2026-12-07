@@ -2,64 +2,12 @@ import { dirname } from 'node:path'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import type { CacheRequestSignature } from '../cache/cache-diagnostics.js'
-import type { ImmutablePrefix } from '../cache/immutable-prefix.js'
-import type { PipelineStage } from '../contracts/events.js'
-import type { ModelCapabilityMetadata } from '../contracts/capabilities.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { ActingTurnModelRoute } from '../contracts/turns.js'
-import { makeErrorItem } from '../domain/item.js'
-import { repairModelHistoryItemsForModel } from '../domain/model-history-repair.js'
-import { memoryPreview } from '../shared/memory-preview.js'
 import { kunAgentTransfer } from '../ports/model-client.js'
-import type { IdGenerator } from '../ports/id-generator.js'
-import type { SessionStore } from '../ports/session-store.js'
-import type { ThreadStore } from '../ports/thread-store.js'
-import type { GuiPlanContext } from '../ports/tool-host.js'
-import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
-import type { TurnService } from '../services/turn-service.js'
-import type { ThreadItemProjectionService } from '../services/thread-item-projection.js'
-import { CREATE_PLAN_TOOL_NAME } from '../adapters/tool/create-plan-tool.js'
-import {
-  DESIGN_SVG_ANIMATE_TOOL_NAME,
-  DESIGN_SVG_EDIT_TOOL_NAME,
-  DESIGN_SVG_VALIDATE_TOOL_NAME
-} from '../adapters/tool/design-svg-tool.js'
-import { resolveWorkspacePath, shellRuntimeInstruction } from '../adapters/tool/builtin-tool-utils.js'
-import { VERIFY_CHANGES_TOOL_NAME } from '../adapters/tool/builtin-verify-tool.js'
-import { GRAPH_DEFINE_PLAN_TOOL_NAME } from '../adapters/tool/graph-define-plan-tool.js'
-import { GRAPH_LEAD_MODE_INSTRUCTION } from '../prompt/graph-lead-mode.js'
-import { buildToolPreferenceInstruction } from '../prompt/kun-system-prompt.js'
-import {
-  buildClientSurfaceInstruction,
-  buildKunTurnContextInstructions,
-  buildThreadProfileInstruction,
-  type KunTurnContextAuthority,
-  type KunTurnContextBlock
-} from '../prompt/kun-prompt-context.js'
-import { effectiveHistoryAfterLatestCompaction } from './compaction-history.js'
-import { resolveCoherentProviderAccount } from './compaction-summary.js'
-import {
-  EMPTY_POST_TOOL_FINAL_ANSWER_RECOVERY_STEP,
-  emptyPostToolRecoveryInstruction,
-  filterGoalContextsForActiveGoal,
-  hasSuccessfulCreatePlanResult,
-  POST_TOOL_FAILURE_FINAL_ANSWER_RECOVERY_STEP,
-  postToolFailureRecoveryInstruction,
-  TOOL_SUPPRESSION_FINAL_ANSWER_RECOVERY_STEP,
-  toolSuppressionRecoveryInstruction,
-  userInputUnavailableInstruction
-} from './continuation-instructions.js'
-import {
-  DESIGN_MODE_INSTRUCTION,
-  SVG_ARTIFACT_MODE_INSTRUCTION
-} from './design-mode.js'
-import type { GoalTurnCoordinator } from './goal-turn-coordinator.js'
-import type { HistoryCompactionService } from './history-compaction-service.js'
-import { healLoadedHistoryItems } from './history-healing.js'
-import type { LoopTelemetry } from './loop-telemetry.js'
-import { memoryInstructions } from './memory-instructions.js'
-import { modelCapabilitiesForModel } from './model-context-profile.js'
-import type { ModelRoundEngine } from './model-round-engine.js'
+import { resolveWorkspacePath } from '../adapters/tool/builtin-tool-utils.js'
+import { buildThreadProfileInstruction } from '../prompt/kun-prompt-context.js'
+import { filterGoalContextsForActiveGoal } from './continuation-instructions.js'
 import { modelClientDiagnostics } from './model-client-diagnostics.js'
 import { recoverModelContextOverflow } from './model-context-overflow-recovery.js'
 import { modelStepRequestBudget } from './model-step-request-budget.js'
@@ -68,52 +16,15 @@ import {
   describeContextCapFailure,
   sourceResultBudgetTokensFor
 } from './context-cap-guard.js'
-import type { ModelRoutingService } from './model-routing-service.js'
-import {
-  PLAN_MODE_INSTRUCTION,
-  resolvePlanModeToolSpecs,
-  turnHasUnverifiedSourceChanges,
-  verificationSuggestionInstruction
-} from './plan-mode.js'
-import {
-  buildRuntimeContextInstruction,
-  shouldInjectInitialRuntimeContext
-} from './runtime-context.js'
 import {
   collectWindowContextInstructions,
   composeWindowPreflightEstimates
 } from './context-window-instructions.js'
-import {
-  GRAPH_CREATE_RUN_TOOL_NAME,
-  type RoundOutcomeCoordinator
-} from './round-outcome-coordinator.js'
 import { svgArtifactCompletionState } from './svg-artifact-completion.js'
-import {
-  attachmentRequestPipelineDetails,
-  imageGenerationReferenceInstructions,
-  type TurnAttachmentService
-} from './turn-attachment-service.js'
-import type { TurnBudgetGate } from './turn-budget-gate.js'
-import type { TurnContextResolver } from './turn-context-resolver.js'
-import { resolveTurnModeContext } from './turn-context-resolver.js'
-import type {
-  ModelRoundOutcome,
-  PreparedTurnContext,
-  TurnExecutionFailure
-} from './turn-execution-types.js'
-import type { TokenEconomyConfig } from './token-economy.js'
-import { normalizeTurnLimits, type TurnLimitsConfig } from './turn-limits.js'
-import {
-  detectVolatilePrefixContent,
-  type PrefixVolatilityFinding
-} from '../cache/prefix-volatility.js'
-import {
-  shouldVerifyImmutablePrefix,
-  verifyImmutablePrefix
-} from '../cache/immutable-prefix.js'
+import { attachmentRequestPipelineDetails } from './turn-attachment-service.js'
+import type { ModelRoundOutcome, PreparedTurnContext } from './turn-execution-types.js'
+import { normalizeTurnLimits } from './turn-limits.js'
 import { buildPromptCachePartition } from '../cache/prompt-cache-partition.js'
-import { rewriteItemHistoryWithRetry } from '../services/history-commit-coordinator.js'
-import { TurnToolCatalogFreezer } from './turn-tool-catalog.js'
 import { ModelStepPreparationService } from './model-step-preparation-service.js'
 import type { ModelStepServiceDeps } from './model-step-service-types.js'
 import { isPoolAliasActingRoute, sameActingModelRoute } from './model-step-preparation-helpers.js'

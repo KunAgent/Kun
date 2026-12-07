@@ -2,7 +2,6 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { JobEventSchema, JobSnapshotSchema } from '@kun/extension-api'
 import { extensionWorkspaceKey } from '../extensions/paths.js'
 import { ExtensionJobStore } from './extension-job-store.js'
 import {

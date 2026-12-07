@@ -9,7 +9,6 @@ import {
   extractCanvasOpBlocksFromValue
 } from './apply-shape-ops'
 import {
-  applySvgArtifactToolBlock,
   shouldApplyDesignCanvasToolBlock,
   type SvgArtifactRequestHandler
 } from './svg-artifact-tool-replay'

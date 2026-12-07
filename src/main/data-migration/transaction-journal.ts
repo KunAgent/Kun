@@ -5,7 +5,6 @@ import { z } from 'zod'
 import {
   DataMigrationErrorSchema,
   DataMigrationImportPlanSchema,
-  type DataMigrationError,
   type DataMigrationImportPlan
 } from '../../shared/data-migration'
 
@@ -326,24 +325,6 @@ export function migrationMutationId(input: {
 }): string {
   const parts = [input.target, input.action, input.ownerId ?? 'operation', String(input.ordinal ?? 0)]
   return parts.map((part) => part.replace(/[^a-zA-Z0-9_.-]+/g, '_')).join(':')
-}
-
-export function migrationRecoveryError(input: {
-  phase: DataMigrationError['phase']
-  message: string
-  destinationEffect: DataMigrationError['destinationEffect']
-  manual: boolean
-}): DataMigrationError {
-  return DataMigrationErrorSchema.parse({
-    code: input.manual ? 'RECOVERY_MANUAL_INTERVENTION' : 'RECOVERY_REQUIRED',
-    phase: input.phase,
-    message: input.message,
-    destinationEffect: input.destinationEffect,
-    retryable: !input.manual,
-    nextActions: input.manual
-      ? ['Review the migration report and preserve every path marked as independently modified.']
-      : ['Resume the import or roll it back before starting another migration.']
-  })
 }
 
 async function atomicDurableJson(path: string, value: unknown): Promise<void> {

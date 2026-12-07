@@ -1,14 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import {
-  ExtensionManifestSchema,
-  MediaCreateCacheTargetResultSchema,
-  type MediaAnalyzeVisualFramesRequest,
-  type MediaEmbedVisualQueryRequest,
-  type ModelProviderAdapter
-} from '@kun/extension-api'
+import { resolve } from 'node:path'
+import { ExtensionManifestSchema, type ModelProviderAdapter } from '@kun/extension-api'
 import type { ExtensionToolHandler } from '../adapters/tool/extension-tool-provider.js'
 import type { ExtensionBrokerRequest, ExtensionPrincipal as HostPrincipal } from '../extensions/host-process.js'
 import { extensionWorkspaceKey } from '../extensions/paths.js'
@@ -16,7 +8,6 @@ import {
   ExtensionHostBroker,
   requiredExtensionBrokerPermission
 } from './extension-host-broker.js'
-import { ExtensionMediaHandleService } from './extension-media-handle-service.js'
 
 const WORKSPACE_ROOT = resolve('/tmp/workspace')
 

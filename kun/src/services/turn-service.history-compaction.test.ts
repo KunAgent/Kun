@@ -1,6 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
 import { createImmutablePrefix } from '../cache/immutable-prefix.js'
 import { InMemoryEventBus } from '../adapters/in-memory-event-bus.js'
@@ -19,18 +17,9 @@ import type { ModelClient, ModelRequest, ModelStreamChunk } from '../ports/model
 import { emptyUsageSnapshot } from '../contracts/usage.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { RuntimeEvent } from '../contracts/events.js'
-import type { GraphPlanningLifecycle, StartTurnRequest } from '../contracts/turns.js'
 import { RuntimeEventRecorder } from './runtime-event-recorder.js'
-import {
-  DEFAULT_MAX_CONCURRENT_TURNS,
-  TurnCapacityError,
-  TurnConflictError,
-  TurnService
-} from './turn-service.js'
-import { ThreadService } from './thread-service.js'
+import { TurnService } from './turn-service.js'
 import { UsageService } from './usage-service.js'
-import { FileAttachmentStore } from '../attachments/attachment-store.js'
-import { KunCapabilitiesConfig } from '../contracts/capabilities.js'
 
 function testPng(): Buffer {
   const buffer = Buffer.alloc(24)

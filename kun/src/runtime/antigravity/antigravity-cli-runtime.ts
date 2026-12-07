@@ -14,10 +14,7 @@ import { AntigravityTurnStream, persistAntigravityText } from './antigravity-tur
 import type { spawn } from 'node:child_process'
 import type { HarnessRoute } from '../../contracts/harness.js'
 import type { ServeProviderConfig } from '../../config/kun-config.js'
-import type {
-  ActingTurnModelRoute,
-  TurnReasoningEffort
-} from '../../contracts/turns.js'
+import type { ActingTurnModelRoute } from '../../contracts/turns.js'
 import type { AttachmentStore } from '../../attachments/attachment-store.js'
 import { goalContextTexts } from '../../contracts/items.js'
 import { resolveAntigravityTurnInput } from './antigravity-attachments.js'

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
-import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { expandCitationNumbers, findPaperCitations, type PaperCitationHit } from '../../../paper/pdf-citation-resolve'
 import { usePaperReaderServices } from './paper-reader-context'

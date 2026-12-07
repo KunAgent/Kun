@@ -3,21 +3,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { FileArtifactStore } from '../artifacts/artifact-store.js'
-import { GRAPH_CONTRACT_VERSION, GraphNodeAttemptV1Schema } from '../contracts/graph.js'
-import type { ChildRunRecord, DelegationRuntime } from '../delegation/delegation-runtime.js'
 import { GraphControlService } from './graph-control-service.js'
 import { GraphRecoveryService } from './graph-recovery-service.js'
 import { FileGraphRunStore } from './graph-run-store.js'
-import {
-  testAssignmentSnapshot,
-  testCompletedChild,
-  testGraphConfig,
-  testGraphPlan
-} from './graph-test-fixtures.test-support.js'
+import { testGraphConfig, testGraphPlan } from './graph-test-fixtures.test-support.js'
 import { FileGraphWriteCoordinator } from './graph-write-coordinator.js'
-import { effectiveRunAttemptCount } from './graph-scheduler-policy.js'
 import { checksumJson } from './graph-run-store-support.js'
 
 const roots: string[] = []

@@ -15,7 +15,6 @@ import {
   getThread,
   getThreadState,
   getThreadStates,
-  getThreadTimeline,
   loadThreadRuntimeState,
   listThreads,
   setThreadGoal,

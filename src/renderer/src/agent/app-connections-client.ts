@@ -1,6 +1,4 @@
 import {
-  KUN_APP_CATALOG_TEMPLATE,
-  KUN_APP_CONNECTION_ATTEMPT_TEMPLATE,
   KUN_APP_CONNECTION_CHECK_TEMPLATE,
   KUN_APP_CONNECTION_CONNECT_TEMPLATE,
   KUN_APP_CONNECTION_CREDENTIAL_TEMPLATE,
@@ -76,11 +74,6 @@ function safeParse(value: string): unknown {
 const presetPath = (presetId: string): string =>
   KUN_APP_CONNECTION_TEMPLATE.replace('{id}', encodeURIComponent(presetId))
 
-export async function fetchAppCatalog(): Promise<AppPresetView[]> {
-  const body = await request<{ presets: AppPresetView[] }>(KUN_APP_CATALOG_TEMPLATE, 'GET')
-  return body.presets
-}
-
 export async function fetchAppConnections(): Promise<AppConnectionView[]> {
   const body = await request<{ connections: AppConnectionView[] }>(KUN_APP_CONNECTIONS_TEMPLATE, 'GET')
   return body.connections
@@ -89,14 +82,6 @@ export async function fetchAppConnections(): Promise<AppConnectionView[]> {
 export async function connectApp(presetId: string): Promise<AppConnectionAttempt> {
   const path = KUN_APP_CONNECTION_CONNECT_TEMPLATE.replace('{id}', encodeURIComponent(presetId))
   const body = await request<{ attempt: AppConnectionAttempt }>(path, 'POST')
-  return body.attempt
-}
-
-export async function pollAppAttempt(presetId: string, attemptId: string): Promise<unknown> {
-  const path = KUN_APP_CONNECTION_ATTEMPT_TEMPLATE
-    .replace('{id}', encodeURIComponent(presetId))
-    .replace('{attemptId}', encodeURIComponent(attemptId))
-  const body = await request<{ attempt: unknown }>(path, 'GET')
   return body.attempt
 }
 

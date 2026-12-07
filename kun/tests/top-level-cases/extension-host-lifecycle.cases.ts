@@ -1,26 +1,17 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
-import { ExtensionApiError } from '@kun/extension-api'
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
-  ExtensionHostProcess,
   ExtensionLogWriter,
   ExtensionManager,
   ExtensionPaths,
-  JsonRpcPeer,
   isViewIdleDeactivationEligible,
   manifestCompatibilityReport,
-  parseExtensionManifest,
-  type ExtensionCompatibility,
   type ExtensionPackageManager,
-  type JsonValue,
-  type ResolvedExtension,
-  type RpcEnvelope
+  type ResolvedExtension
 } from '../../src/extensions/index.js'
-import { admissionFor, buildBuiltinRunner, eventually, fixturePackageManager, hostCompatibility, withFixtureActivation, writeFixtureRunner, writeHandshakeMismatchRunner, writeResolvedExtension } from '../support/extension-host-fixtures.js'
+import { admissionFor, buildBuiltinRunner, eventually, fixturePackageManager, hostCompatibility, withFixtureActivation, writeFixtureRunner, writeResolvedExtension } from '../support/extension-host-fixtures.js'
 
 describe('extension host processes', () => {
   let builtinRunnerPath: string

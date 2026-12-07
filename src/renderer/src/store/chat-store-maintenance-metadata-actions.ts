@@ -1,11 +1,7 @@
-import type { ThreadGoal, ThreadGoalStatus, ThreadTodoList, ThreadTodoStatus } from '../agent/types'
+import type { ThreadGoal, ThreadGoalStatus, ThreadTodoStatus } from '../agent/types'
 import { getProvider } from '../agent/registry'
-import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
-import { applyTheme, applyUiFontScale } from '../lib/apply-theme'
-import { confirmDialog } from '../lib/confirm-dialog'
-import { formatWorkspacePickerError } from '../lib/format-workspace-picker-error'
-import { formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
+import { formatRuntimeError } from '../lib/format-runtime-error'
 import { requestCodeCanvasPanelOpen } from '../lib/code-canvas-panel-event'
 import {
   prepareCodeCanvasResend,
@@ -13,30 +9,16 @@ import {
   type PreparedCodeCanvasResend
 } from '../design/canvas/code-canvas-resend'
 import {
-  deriveThreadTitleFromPrompt,
-  getDefaultThreadTitle,
-  shouldAutoTitleThread
-} from '../lib/thread-title'
-import { filterThreadsForSidebar } from '../lib/thread-sidebar-visibility'
-import {
-  enrichThreadsWithForkInfo,
-  forgetThreadFork,
-  hydrateThreadForkRegistry,
-  readThreadForkRegistry
-} from '../lib/thread-fork-registry'
-import {
   forgetThreadWorktree,
   readThreadWorktreeRegistry,
   saveThreadWorktreeRegistry
 } from '../lib/thread-worktree-registry'
 import {
-  forgetQueuedMessagesForThread,
   pauseQueuedMessagesForInterrupt,
   saveQueuedMessagesForThread
 } from './queued-message-persistence'
 import { invalidateThreadSnapshot } from './thread-snapshot-cache'
 import { applyTodosSnapshot } from './execution-task-actions'
-import { invalidatePendingTurnStarts } from './turn-start-fence'
 
 /**
  * Release the worktree pool slot owned by a thread when the task completes
@@ -57,85 +39,24 @@ function releaseThreadWorktreeIfNeeded(threadId: string | null): void {
   saveThreadWorktreeRegistry(forgetThreadWorktree(threadId))
 }
 
-import { workspaceLabelFromPath } from '../lib/workspace-label'
-import { isInternalTemporaryWorkspace, normalizeWorkspaceRoot } from '../lib/workspace-path'
-import { buildClawRuntimePrompt, getActiveAgentApiKey } from '@shared/app-settings'
+import { normalizeWorkspaceRoot } from '../lib/workspace-path'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import {
-  activeClawChannel,
-  compactCodeWorkspaceRoots,
-  forgetCodeWorkspaceRoot,
-  hydrateBlockModelLabels,
-  isClawThread,
-  optimisticUserModelLabel,
-  readCodeWorkspaceRoots,
-  readStoredComposerModel,
-  rememberCodeWorkspaceRoots,
-  rememberTurnModel
-} from './chat-store-helpers'
-import {
   clearedThreadSelection,
-  collectAssistantTextForTurn,
-  findLatestUserBlockId,
-  findReusableEmptyThreadId,
-  reconcileOptimisticUserBlock,
-  settlePendingRuntimeWorkAfterInterrupt,
-  threadLooksRunning,
-  threadSnapshotLooksRunning,
-  threadBelongsToWorkspace
+  settlePendingRuntimeWorkAfterInterrupt
 } from './chat-store-runtime-helpers'
 import {
-  WRITE_ASSISTANT_THREAD_TITLE,
-  activeWriteThreadForWorkspace,
-  forgetWriteThread,
-  hydrateWriteThreadRegistry,
-  isWriteThreadId,
-  markWriteThread,
-  pruneWriteThreadRegistry,
-  readWriteThreadRegistry,
-  saveWriteThreadRegistry,
-  writeThreadBelongsToWorkspace,
-  writeWorkspaceForThreadId
-} from '../write/write-thread-registry'
-import {
-  designDocKey,
-  forgetDesignThread,
-  readDesignThreadRegistry,
-  replaceDesignThreadsForDocument,
-  saveDesignThreadRegistry
-} from '../design/design-thread-registry'
-import {
-  beginDesignChatHistoryMutation,
   deleteDesignChatDirForDoc,
   deleteDesignChatTranscriptForThread,
-  endDesignChatHistoryMutation,
   persistDesignChatMetaForDoc
 } from '../design/design-chat-transcript'
 import { flushDesignPersistenceQueue } from '../design/design-persistence-coordinator'
+import { clearBusyWatchdog, resetBusyRecoveryAttempts } from './chat-store-schedulers'
 import {
-  clearBusyWatchdog,
-  resetBusyRecoveryAttempts,
-  scheduleStartupRuntimeProbe,
-  stopTurnCompletionPoll
-} from './chat-store-schedulers'
-import {
-  armBusyWatchdog,
-  buildFollowupMessageFromUserInput,
-  buildThreadEventSink,
   clearWatchedCompletionNotification,
   finalizeTurnTiming,
   flushLiveBlocks,
-  isCodeThread,
-  latestThread,
-  looksLikeActiveTurnError,
-  readActiveWriteWorkspace,
-  readWriteWorkspaceRoots,
-  rememberPendingClawFeishuMirror,
-  runtimeErrorDetail,
-  runtimeStreamRecoveringMessage,
-  shouldOpenSettingsForError,
-  syncTurnCompletionPoll,
-  watchTurnCompletionNotification
+  shouldOpenSettingsForError
 } from './chat-store-runtime'
 import {
   createForkActiveThreadWithOptions,

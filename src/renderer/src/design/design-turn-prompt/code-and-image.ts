@@ -1,19 +1,8 @@
-import { WRITE_PROTOTYPE_DEFAULT_PROMPT, WRITE_PROTOTYPE_MAX_TEXT_CHARS } from '@shared/write-prototype'
-import {
-  DESIGN_RESIZE_RESPONSIVE_LINES,
-  defaultFrameSizeForDesignTarget,
-  formatDesignContextLines,
-  normalizeDesignTarget,
-  type DesignContext
-} from "../design-context"
+import { WRITE_PROTOTYPE_MAX_TEXT_CHARS } from '@shared/write-prototype'
+import { formatDesignContextLines, type DesignContext } from "../design-context"
 import type { CanvasSnapshot } from "../canvas/canvas-snapshot"
-import { snapshotToCompactJson } from "../canvas/canvas-snapshot"
 import type { OpError } from "../canvas/shape-ops"
-import { useDesignSystemStore } from "../canvas/design-system-store"
-import type { DesignSystem, DesignToken } from "../canvas/design-system-types"
-import { takeLastLintFindings } from "../canvas/design-lint"
-import type { DesignContextLocation, DesignHtmlElementContext } from "../design-composer-context"
-import { formatDesignHtmlQualityFindings, type DesignHtmlQualityFinding } from "../design-html-quality"
+import type { DesignSystem } from "../canvas/design-system-types"
 import { formatExcalidrawScenePrompt } from "../../whiteboard/excalidraw-outbound"
 import { formatDesignTargetAssetLines } from './shared'
 import { buildCanvasTurnPrompt } from './html-and-canvas'

@@ -56,11 +56,6 @@ export function exactModelEndpointUrl(baseUrl: string): string {
   return resolveModelEndpointUrl(baseUrl, 'custom_endpoint', 'generate')
 }
 
-
-export function buildChatCompletionsUrl(baseUrl: string): string {
-  return buildModelEndpointUrl(baseUrl, 'chat_completions')
-}
-
 export function modelPayloadError(payload: Record<string, unknown>): { message: string; code?: string } | null {
   const rawError = payload.error
   if (typeof rawError === 'string' && rawError.trim()) {
@@ -264,13 +259,6 @@ export {
   shouldRetryWithoutSamplingParams,
   stripSamplingFromBody
 } from './fixed-sampling.js'
-
-export function reasoningFromMessage(message: ChatCompletionResponse['choices'][number]['message'] | undefined): string {
-  if (!message) return ''
-  const value = message.reasoning_content ??
-    (message as ChatMessage & { reasoning?: unknown }).reasoning
-  return typeof value === 'string' ? value : ''
-}
 
 export function normalizeStreamIdleTimeoutMs(value: number | undefined): number {
   if (value === undefined) return DEFAULT_STREAM_IDLE_TIMEOUT_MS

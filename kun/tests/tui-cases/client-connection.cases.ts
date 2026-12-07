@@ -7,8 +7,7 @@ import type { ClientOwnedRuntimeHandle } from '../../src/cli/client-owned-runtim
 import { RuntimeInfoResponse } from '../../src/contracts/runtime-info.js'
 import { ThreadSchema } from '../../src/contracts/threads.js'
 import { publishRuntimeDiscovery } from '../../src/server/runtime-discovery.js'
-import { KunTuiClient, TuiClientError, resolveTuiConnection } from '../../src/tui/client.js'
-import { testTuiGraphRun } from '../../src/tui/graph-mode.test-support.js'
+import { TuiClientError, resolveTuiConnection } from '../../src/tui/client.js'
 import type { TuiOptions } from '../../src/tui/options.js'
 
 const roots: string[] = []

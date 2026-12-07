@@ -2,12 +2,7 @@ import { parsePetInteractionPack, type PetInteractionPack } from '../../shared/p
 import { parseKuroCatSkinConfig, type KuroCatSkinConfig } from '../../shared/pets-kurocat'
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import {
-  PET_MANIFEST_MAX_BYTES,
-  PET_SPRITESHEET_MAX_BYTES,
-  type PetSource,
-  type PetSpriteVersion
-} from '../../shared/pets'
+import { PET_MANIFEST_MAX_BYTES, PET_SPRITESHEET_MAX_BYTES, type PetSpriteVersion } from '../../shared/pets'
 import { assertSpritesheetDimensions, decodePetImage } from './pet-image'
 import { isUnsafePetRelativePath, resolveContainedFile } from './pet-paths'
 
@@ -83,9 +78,3 @@ export function spritesheetFileName(sourcePath: string): 'spritesheet.png' | 'sp
   return path.extname(sourcePath).toLowerCase() === '.webp' ? 'spritesheet.webp' : 'spritesheet.png'
 }
 
-export function petSourceLabel(source: PetSource): string {
-  if (source === 'kun-builtin') return 'Built-in'
-  if (source === 'kun-local') return 'Local'
-  if (source === 'kurocat-custom') return 'KuroCat'
-  return 'Codex'
-}

@@ -30,7 +30,6 @@ import {
   type CursorSdkRuntimeDeps
 } from './cursor-sdk-runtime-support.js'
 import {
-  captureCursorMessage,
   cursorRunError,
   cursorSdkCapabilities,
   estimateDelegatedTokens,

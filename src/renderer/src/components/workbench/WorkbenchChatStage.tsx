@@ -2,7 +2,6 @@ import {
   lazy,
   Suspense,
   useEffect,
-  useMemo,
   useRef,
   type ComponentProps,
   type PointerEventHandler,

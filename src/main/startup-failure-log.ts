@@ -57,27 +57,3 @@ export function startupLogSource(message: string, logDir: string): StartupLogSou
   return latest ? { path: latest, referenced: false } : undefined
 }
 
-export function startupDiagnosticsReport(input: {
-  title: string
-  kind: string
-  message: string
-  appVersion: string
-  execPath: string
-  logDir: string
-  logTail: StartupFailureLogTail | null | undefined
-}): string {
-  return [
-    `Kun startup failure: ${input.title}`,
-    `Kind: ${input.kind}`,
-    `Version: ${input.appVersion}`,
-    `Platform: ${process.platform} ${process.arch} (${process.getSystemVersion?.() ?? 'unknown'})`,
-    `App path: ${input.execPath}`,
-    `Log directory: ${input.logDir}`,
-    '',
-    'Error:',
-    input.message,
-    ...(input.logTail
-      ? ['', `Log tail (${input.logTail.path}):`, ...(input.logTail.lines.length > 0 ? input.logTail.lines : ['(empty)'])]
-      : [])
-  ].join('\n')
-}

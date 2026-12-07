@@ -1,42 +1,28 @@
-import { BrowserWindow, clipboard, dialog } from 'electron'
 import {
   mkdir,
   open as openFile,
   readFile,
   readdir,
   rename,
-  rm,
   stat,
   unlink,
   writeFile
 } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import type {
-  WorkspaceClipboardImageSavePayload,
-  WorkspaceClipboardImageSaveResult,
-  ClipboardImageReadResult,
   WorkspaceDirectoryCreatePayload,
   WorkspaceDirectoryCreateResult,
   WorkspaceDirectoryListResult,
   WorkspaceDirectoryTarget,
-  WorkspaceEntryDeletePayload,
-  WorkspaceEntryDeleteResult,
-  WorkspaceEntryRenamePayload,
-  WorkspaceEntryRenameResult,
   WorkspaceFileCreatePayload,
   WorkspaceFileCreateResult,
   WorkspaceFileReadPayload,
   WorkspaceFileReadResult,
-  WorkspaceFileResolveResult,
   WorkspaceFileTarget,
   WorkspaceFileWritePayload,
   WorkspaceFileWriteResult,
-  WorkspaceImageBytesSavePayload,
-  WorkspaceImageBytesSaveResult,
-  WorkspaceImagePickPayload,
-  WorkspaceImagePickResult,
   WorkspaceImageReadResult,
   WorkspacePdfReadResult
 } from '../../shared/workspace-file'
@@ -51,17 +37,12 @@ import {
 } from './workspace-image-conversion'
 import { decodeWorkspaceText } from './workspace-text-decoding'
 import {
-  canonicalPath,
   compareWorkspaceEntries,
-  expandHomePath,
   extensionFromName,
-  normalizePathSeparators,
-  normalizeUserPath,
   pathExists,
   resolveOpenTargetPath,
   resolveTargetPathWithinWorkspace,
-  resolveWorkspaceDirectory,
-  validateEntryName
+  resolveWorkspaceDirectory
 } from './workspace-paths'
 
 export const MAX_FILE_PREVIEW_BYTES = WORKSPACE_TEXT_PREVIEW_HEAD_BYTES

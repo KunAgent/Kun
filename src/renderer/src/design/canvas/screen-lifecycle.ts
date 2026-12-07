@@ -6,7 +6,6 @@ import { useDesignWorkspaceStore } from '../design-workspace-store'
 import {
   createHtmlFrameShape,
   isArtifactFrame,
-  shapeBounds,
   type CanvasShape,
   type DevicePreset,
   type Rect

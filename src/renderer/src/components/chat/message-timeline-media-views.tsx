@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, ChevronLeft, ChevronRight, Download, File, ImageIcon, Loader2, Video } from 'lucide-react'
-import type { AttachmentReference, ChatBlock, GeneratedFileReference, RuntimeDisclosureMetadata, ToolBlock } from '../../agent/types'
+import type { AttachmentReference, GeneratedFileReference, RuntimeDisclosureMetadata, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import { openWorkspacePathInEditor } from '../../lib/open-workspace-path'
 import { ImagePreviewLightbox } from './ImagePreviewLightbox'
@@ -10,14 +10,12 @@ import { useTimelineFilePreviewWorkspaceRoot } from './timeline-file-preview-wor
 import { useDeferredRender } from '../../hooks/use-deferred-render'
 import { metaAttachmentReferences, metaStringArray } from './message-timeline-bubble-meta'
 import {
-  attachmentReferenceFromPreview,
   dataUrlPayload,
   formatByteSize,
   generatedMediaScrollAvailability,
   mediaIsImage,
   mediaIsVideo,
   mediaKey,
-  mediaMime,
   mediaName,
   mediaPath,
   mediaTileDisplaySize,

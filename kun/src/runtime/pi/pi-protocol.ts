@@ -138,33 +138,6 @@ export type PiExtensionUiRequest = {
   widgetLines?: readonly string[]
 }
 
-/** tool_execution_* event fields. */
-export type PiToolExecutionEvent = {
-  type: string
-  toolCallId?: string
-  toolName?: string
-  args?: Record<string, unknown>
-  partialResult?: unknown
-  result?: unknown
-  isError?: boolean
-}
-
-/**
- * `message_update.assistantMessageEvent` — delta-only on the wire; `text_end`/
- * `thinking_end` carry authoritative block content.
- */
-export type PiAssistantMessageEvent = {
-  type: string
-  contentIndex?: number
-  delta?: string
-  content?: string
-  id?: string
-  toolName?: string
-  toolCall?: unknown
-  reason?: string
-  error?: string
-}
-
 /** Assistant message on `message_end`; usage is the provider's final report. */
 export type PiAssistantMessage = {
   role?: string

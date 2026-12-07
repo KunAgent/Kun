@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 
 import { createServer, get as httpGet } from 'node:http'
 
@@ -16,16 +16,10 @@ import { LocalToolHost } from '../../src/adapters/tool/local-tool-host.js'
 
 import {
   FileMcpOAuthProvider,
-  buildMcpStdioEnvironment,
   buildMcpToolProviders,
   clearMcpOAuthCredentials,
   createMcpOAuthProvider,
-  formatMcpConnectionError,
-  isMcpServerTrusted,
-  isMcpServerVisible,
   listMcpOAuthDiagnostics,
-  McpAuthorizationRequiredError,
-  resolveMcpServerCwd,
   type McpClientLike
 } from '../../src/adapters/tool/mcp-tool-provider.js'
 

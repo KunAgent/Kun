@@ -3,7 +3,6 @@ import {
   createSideActions,
   teardownAllSideSubscriptions
 } from './chat-store-side-actions'
-import { DEFAULT_KUN_MODEL } from '@shared/app-settings'
 import type { ChatState } from './chat-store-types'
 import type { AgentProvider, NormalizedThread, ThreadEventSink } from '../agent/types'
 import { createMessageQuoteAttachment } from '../lib/message-quote'

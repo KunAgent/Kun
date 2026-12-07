@@ -1,15 +1,14 @@
 import * as enablement from './package-manager-enablement.js'
 import type { EnablementControl } from './enablement-control.js'
 import { randomUUID } from 'node:crypto'
-import { chmod, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import {
   extractKunxArchive,
   inspectDevelopmentDirectory,
   makePackageTreeReadOnly,
   verifyExtractedExtension,
-  type ArchiveValidationOptions,
-  type ExtractedKunx
+  type ArchiveValidationOptions
 } from './archive.js'
 import { extensionError } from './errors.js'
 import {

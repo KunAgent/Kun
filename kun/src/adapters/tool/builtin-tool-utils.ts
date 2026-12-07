@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import { effectiveSandboxMode, pathAllowedByScopes } from './sandbox-policy.js'
@@ -24,7 +24,6 @@ import {
 export { workspaceRoot } from './workspace-path.js'
 export * from './builtin-shell-utils.js'
 export * from './spawn-capture.js'
-
 
 export async function withToolBoundary(
   run: () => Promise<{ output: unknown; isError?: boolean; meta?: Record<string, unknown> }>
@@ -369,15 +368,6 @@ export function makeListEntry(path: string, root: string, fileStat: FsStats): Li
   }
 }
 
-export function compilePattern(pattern: string, literal: boolean): RegExp {
-  if (literal) {
-    const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    return new RegExp(escaped, 'i')
-  }
-  return new RegExp(pattern, 'i')
-}
-
-
 export function normalizeBoolean(value: unknown, fallback = false): boolean {
   return typeof value === 'boolean' ? value : fallback
 }
@@ -428,49 +418,3 @@ export function parseEditInstructions(args: Record<string, unknown>): EditInstru
     : []
 }
 
-export function findOccurrences(source: string, needle: string): number[] {
-  const matches: number[] = []
-  if (!needle) return matches
-  let index = 0
-  while (true) {
-    const next = source.indexOf(needle, index)
-    if (next === -1) return matches
-    matches.push(next)
-    index = next + Math.max(1, needle.length)
-  }
-}
-
-export function applyExactTextEdits(
-  source: string,
-  edits: EditInstruction[]
-): { next: string; replacements: number } {
-  const planned = edits.map((edit, index) => {
-    const matches = findOccurrences(source, edit.oldText)
-    if (matches.length === 0) {
-      throw new Error(`edits[${index}].oldText was not found in the target file`)
-    }
-    if (matches.length > 1) {
-      throw new Error(`edits[${index}].oldText matched ${matches.length} locations; each edit must be unique in the original file`)
-    }
-    return {
-      start: matches[0]!,
-      end: matches[0]! + edit.oldText.length,
-      newText: edit.newText
-    }
-  })
-
-  const sorted = [...planned].sort((a, b) => a.start - b.start)
-  for (let index = 1; index < sorted.length; index += 1) {
-    const previous = sorted[index - 1]!
-    const current = sorted[index]!
-    if (current.start < previous.end) {
-      throw new Error('edit ranges overlap in the original file; merge nearby changes into one edit')
-    }
-  }
-
-  let next = source
-  for (const patch of [...sorted].sort((a, b) => b.start - a.start)) {
-    next = `${next.slice(0, patch.start)}${patch.newText}${next.slice(patch.end)}`
-  }
-  return { next, replacements: sorted.length }
-}

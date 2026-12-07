@@ -1,7 +1,4 @@
-import { constants, type Dirent } from 'node:fs'
-import { open, readdir, realpath, stat, type FileHandle } from 'node:fs/promises'
-import { basename, extname, isAbsolute, join, resolve } from 'node:path'
-import { z } from 'zod'
+import { join } from 'node:path'
 import type { SkillsCapabilityConfig } from '../contracts/capabilities.js'
 import {
   loadKunProjectConfig,

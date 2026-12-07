@@ -56,29 +56,21 @@ export const dailyNotesOrganizationGroupSchema = z.strictObject({
   id: dailyNotesOrganizationIdSchema,
   name: organizationNameSchema
 })
-export type DailyNotesOrganizationGroup = z.infer<typeof dailyNotesOrganizationGroupSchema>
-
 export const dailyNotesOrganizationListSchema = z.strictObject({
   id: dailyNotesOrganizationIdSchema,
   name: organizationNameSchema,
   /** `null` means the list is not inside any group. */
   groupId: dailyNotesOrganizationIdSchema.nullable()
 })
-export type DailyNotesOrganizationList = z.infer<typeof dailyNotesOrganizationListSchema>
-
 export const dailyNotesOrganizationTagSchema = z.strictObject({
   id: dailyNotesOrganizationIdSchema,
   name: organizationNameSchema
 })
-export type DailyNotesOrganizationTag = z.infer<typeof dailyNotesOrganizationTagSchema>
-
 export const dailyNotesTaskOrganizationSchema = z.strictObject({
   /** `null` means the task is in the Inbox. */
   listId: dailyNotesOrganizationIdSchema.nullable(),
   tagIds: z.array(dailyNotesOrganizationIdSchema).max(50)
 })
-export type DailyNotesTaskOrganization = z.infer<typeof dailyNotesTaskOrganizationSchema>
-
 export const dailyNotesOrganizationSnapshotSchema = z.strictObject({
   version: z.literal(DAILY_NOTES_ORGANIZATION_VERSION),
   /** Monotonic local revision used for compare-and-swap writes. */

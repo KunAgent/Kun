@@ -1,9 +1,7 @@
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -13,20 +11,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  acceptRuntimeDataRecoveryCompletion,
-  RuntimeDataDirRecovery,
-  RuntimeDataRecoveryError,
-  runtimeDataRecoveryInternals,
-  validateAcceptedRuntimeDataRecovery,
-  validateRuntimeDataRecoveryCompletion
-} from './runtime-data-dir-recovery'
+import { RuntimeDataDirRecovery, runtimeDataRecoveryInternals } from './runtime-data-dir-recovery'
 import {
   canonicalCurrentKunDataDir,
   canonicalLegacyKunDataDir
 } from './kun-data-dir-paths'
 import {
-  canonicalKunRuntimeMigrationRequiresExclusiveAccess,
   markCanonicalKunRuntimeMigrationRuntimeVerified,
   runCanonicalKunRuntimeDataMigration
 } from './runtime-data-dir-migration'

@@ -1,7 +1,7 @@
 import { harnessGatewayStream } from './harness-gateway-stream.js'
 import { gatewayAttemptAccounting } from './gateway-attempt-accounting.js'
 import type { UsageSnapshot } from '../../contracts/usage.js'
-import type { ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
+import type { ModelRequest } from '../../ports/model-client.js'
 import { readJsonBody } from '../read-json-body.js'
 import type { JsonResponse } from '../response.js'
 import { gatewayJsonResponse as jsonResponse } from './gateway-json-response.js'
@@ -26,7 +26,6 @@ import {
   gatewayExportStatus,
   listGatewayModels,
   gatewayRunningTurnId,
-  guardFor,
   makeModelRequest,
   MAX_GATEWAY_BODY_BYTES,
   nextGatewayChunk,

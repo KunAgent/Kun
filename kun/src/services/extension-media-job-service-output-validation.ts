@@ -1,30 +1,10 @@
-import { createHash } from 'node:crypto'
 import {
   MediaStartFfmpegJobRequestSchema,
   type GeneratedArtifact,
-  type JobReference,
-  type MediaJobPriority,
   type MediaStartFfmpegJobRequest,
   type MediaProbeResult
 } from '@kun/extension-api'
 import type { JsonValue } from '../extensions/types.js'
-import { extensionWorkspaceKey } from '../extensions/paths.js'
-import type { ExtensionPrincipal } from './extension-agent-service.js'
-import {
-  ExtensionArtifactService,
-  type CreateGeneratedArtifactInput
-} from './extension-artifact-service.js'
-import { ExtensionJobService, type ExtensionJobCoreExecutor } from './extension-job-service.js'
-import type { ExtensionJobSnapshot } from './extension-job-types.js'
-import {
-  ExtensionMediaFfmpegService,
-  type ExtensionFfmpegOutputTransaction,
-  type ExtensionFfmpegProgress
-} from './extension-media-ffmpeg-service.js'
-import {
-  ExtensionMediaProcessError,
-  ExtensionMediaProcessService
-} from './extension-media-process-service.js'
 import { ExtensionMediaJobError } from './extension-media-job-service-core.js'
 import { invalidOutput } from './extension-media-job-service-execution-support.js'
 

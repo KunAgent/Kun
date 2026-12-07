@@ -18,53 +18,19 @@ import {
   AttachmentsCapabilityConfig,
   MemoryCapabilityConfig
 } from '../contracts/capabilities.js'
-import {
-  DEFAULT_GRAPH_RUNTIME_CONFIG,
-  GraphRuntimeConfigSchema,
-  type GraphRuntimeConfig
-} from '../config/kun-config.js'
+import { DEFAULT_GRAPH_RUNTIME_CONFIG, type GraphRuntimeConfig } from '../config/kun-config.js'
 import { RuntimeEvent, type RuntimeEvent as RuntimeEventValue } from '../contracts/events.js'
-import {
-  AttachmentMetadata,
-  AttachmentUploadRequest
-} from '../contracts/attachments.js'
-import {
-  GraphDomainEventV1Schema,
-  GraphPlanV1Schema,
-  GraphRunIdSchema,
-  GraphRunStatusSchema
-} from '../contracts/graph.js'
-import { TurnItem } from '../contracts/items.js'
 import { threadStatusForRecord } from '../domain/queue-execution-state.js'
-import {
-  MemoryCreateRequest,
-  MemoryUpdateRequest
-} from '../contracts/memory.js'
-import { ThreadSchema } from '../contracts/threads.js'
 import type { ThreadExecutionLease } from '../contracts/runtime-flavor.js'
-import type { AgentSession } from '../domain/session.js'
 import { makeErrorItem } from '../domain/item.js'
 import { finishTurn } from '../domain/turn.js'
-import {
-  type FinishedTurnStatus,
-  finalizeTurnItems
-} from '../domain/turn-item-finalization.js'
+import { finalizeTurnItems } from '../domain/turn-item-finalization.js'
 import type { MemoryStore } from '../memory/memory-store.js'
 import { FileGraphRunStore, type GraphRunStore } from '../graph/graph-run-store.js'
-import type {
-  ItemHistoryCommit,
-  ItemHistoryCompactionResult,
-  ItemHistoryPage,
-  ItemHistoryPageOptions,
-  ItemHistorySnapshot,
-  SessionLatestUsageSnapshot,
-  SessionStore,
-  SessionUsageRecord
-} from '../ports/session-store.js'
-import type { ThreadStore, ThreadStoreListOptions } from '../ports/thread-store.js'
+import type { SessionStore } from '../ports/session-store.js'
+import type { ThreadStore } from '../ports/thread-store.js'
 import { atomicWriteFile } from '../adapters/file/atomic-write.js'
 import { RevisionConflictError } from './revisioned-document-store.js'
-import { buildPublicItemHistoryPage } from '../services/item-history-page.js'
 import { ManagerMemoryFeedbackOwner } from './memory-feedback-owner.js'
 
 import {

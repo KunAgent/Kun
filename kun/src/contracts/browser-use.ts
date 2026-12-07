@@ -2,7 +2,6 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import {
   BROWSER_USE_BATCH_STEP_SCHEMAS,
-  BrowserUseExpectedTarget,
   BrowserUseRef,
   BrowserUseTabId,
   BrowserUseTopLevelUrl

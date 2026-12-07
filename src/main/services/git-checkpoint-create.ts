@@ -1,17 +1,9 @@
-import { cp, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import type { Dirent } from 'node:fs'
-import { dirname, basename, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
+import { cp, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { runGit, resolveGitCwd } from './git-service'
-import {
-  createCheckpointManifestV1,
-  type GitCheckpointManifestV1,
-  validateCheckpointRestoreContext
-} from './git-checkpoint-manifest'
-import type {
-  GitCheckpointCreateResult,
-  GitCheckpointRestoreResult
-} from '../../shared/git-checkpoint'
+import { runGit } from './git-service'
+import { createCheckpointManifestV1 } from './git-checkpoint-manifest'
+import type { GitCheckpointCreateResult } from '../../shared/git-checkpoint'
 
 import {
   collectReferencedCheckpointIds,

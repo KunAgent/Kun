@@ -1,34 +1,18 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { act, create as createRenderer, type ReactTestRenderer } from 'react-test-renderer'
 import { describe, expect, it, vi } from 'vitest'
 import type { NormalizedThread } from '../../agent/types'
 import type { SddDraftHistoryItem } from '../../sdd/sdd-draft-history'
 import { SidebarConversationsSection } from './SidebarConversationsSection'
 import {
-  buildSidebarThreadMoveTargets,
-  buildSidebarDraftWorkspacePaths,
-  buildSidebarWorkspaceGroups,
-  filterEmptySddAssistantThreadsFromSidebar,
-  filterSddDraftHistoryItems,
-  isSidebarThreadMoveBlocked,
-  mergeSidebarWorkspaceGroupsWithDraftHistory,
   MoveThreadDialog,
-  prioritizeSidebarThreadActivity,
   resolveThreadPreviewPosition,
-  sddDraftHistorySavedRevision,
-  sidebarThreadActivity,
   sidebarOverlayPortalHost,
   SidebarProjectsSection,
-  sortSidebarThreads,
-  SddDraftHistoryRows,
   SidebarActionDialog,
   ThreadRow,
   ThreadRenameDialog
 } from './SidebarProjectsSection'
-import { SIDEBAR_ORDER_STORAGE_KEY } from './sidebar-order'
-import { SIDEBAR_FOLDERS_STORAGE_KEY } from './sidebar-folders'
-import { SIDEBAR_COLLAPSE_STORAGE_KEY } from './sidebar-collapse'
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),

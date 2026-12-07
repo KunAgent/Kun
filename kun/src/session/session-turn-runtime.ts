@@ -13,7 +13,6 @@ import { sessionInstructions } from './session-instructions.js'
  * new native transports are built on (evaluates migrating ACP onto it).
  */
 import { resolveCodexExecutable } from '../harness/codex-executable.js'
-import type { TurnItem } from '../contracts/items.js'
 import { filterGoalContextsForGoalKey } from '../loop/continuation-instructions.js'
 import type { HarnessTransport } from '../contracts/harness.js'
 import type { ApprovalRequest } from '../domain/approval.js'
@@ -25,11 +24,8 @@ import type { ApprovalGate } from '../ports/approval-gate.js'
 import type { ApprovalReviewPort } from '../ports/approval-review.js'
 import type { AttachmentStore } from '../attachments/attachment-store.js'
 import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
-import type { TurnService } from '../services/turn-service.js'
 import type { UserInputGate } from '../ports/user-input-gate.js'
 import type { LlmDebugSink } from '../services/llm-debug-recorder.js'
-import type { ThreadStore } from '../ports/thread-store.js'
-import type { SessionStore } from '../ports/session-store.js'
 import type { TurnRunOutcome } from '../loop/turn-execution-types.js'
 import {
   recordHandoffInjected,
@@ -69,11 +65,7 @@ import {
   type SessionTurnContextDeps
 } from './session-turn-context.js'
 import { mapHarnessFailure } from './harness-failure.js'
-import {
-  finishDelegatedTrace,
-  startDelegatedTrace,
-  type DelegatedTrace
-} from './delegated-trace.js'
+import { finishDelegatedTrace, startDelegatedTrace } from './delegated-trace.js'
 import { KunTimelineTurnSink } from './turn-sink.js'
 import { SessionLiveSteering } from './session-live-steering.js'
 import { harnessTurnTiming } from '../runtime/harness-turn-timing.js'

@@ -88,13 +88,6 @@ export function relativePathSegments(path: string, workspaceRoot: string): strin
   return [fileNameFromPath(path)]
 }
 
-export function extensionBadge(path: string, language: string): string {
-  const fileName = fileNameFromPath(path)
-  const ext = fileName.includes('.') ? fileName.split('.').pop() ?? '' : ''
-  const value = ext || language || 'txt'
-  return value.slice(0, 3).toUpperCase()
-}
-
 export function targetKey(
   target: WorkspaceFileTarget | null | undefined,
   platform?: string

@@ -20,12 +20,7 @@ import {
 } from '../shared/app-settings'
 import { ScheduleExecutionQueue } from './schedule-runtime-queue'
 import * as worktrees from './services/worktree-service'
-import {
-  ScheduleRuntime,
-  computeScheduleNextRunAt,
-  hasTaskDependencyCycle,
-  scheduledThreadTitle
-} from './schedule-runtime'
+import { ScheduleRuntime } from './schedule-runtime'
 
 let testWorkspaceRoot = ''
 let clawWorkspaceRoot = ''

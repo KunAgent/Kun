@@ -15,7 +15,7 @@ import {
   attributeSdkContext,
   type SdkContextOccupancy
 } from './sdk-context-occupancy.js'
-import type { SdkRuntimeDeps, SdkTurnContext, TurnStatus } from './agent-sdk-runtime-contracts.js'
+import type { SdkTurnContext } from './agent-sdk-runtime-contracts.js'
 
 type AgentSdkTrace = {
   sink: LlmDebugSink

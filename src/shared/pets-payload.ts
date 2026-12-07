@@ -3,8 +3,7 @@ import {
   PET_ACTIVITY_MAX_ITEMS,
   clampMascotWidth,
   type PetActionRequest,
-  type PetActivitySnapshot,
-  type PetSettings
+  type PetActivitySnapshot
 } from './pets'
 
 const MAX_TEXT = 512
@@ -167,6 +166,3 @@ export function boundDismissedKeys(keys: readonly string[]): string[] {
   return unique.slice(-PET_DISMISSED_KEY_LIMIT)
 }
 
-export function settingsKeepSelection(settings: PetSettings, selectedPetId: string | null): boolean {
-  return settings.selectedPetId === selectedPetId
-}

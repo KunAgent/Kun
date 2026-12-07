@@ -254,12 +254,6 @@ export function composerReasoningEffortForRailKey(
   return undefined
 }
 
-export function composerReasoningRailThumbCenter(position: number): string {
-  const normalized = Math.min(1, Math.max(0, Number.isFinite(position) ? position : 0))
-  const pixelOffset = REASONING_RAIL_THUMB_RADIUS * (1 - normalized * 2)
-  return `calc(${normalized * 100}% + ${pixelOffset}px)`
-}
-
 export function calculateFloatingMenuPlacement({
   anchorRect,
   menuHeight,
@@ -447,14 +441,6 @@ export function fullModelLabel(model: string, autoLabel: string): string {
   const trimmed = model.trim()
   if (!trimmed || trimmed.toLowerCase() === 'auto') return autoLabel
   return trimmed
-}
-
-export function estimatedModelSubmenuHeight(modelCount: number): number {
-  return 34 + Math.max(1, modelCount) * 36 + 12
-}
-
-export function estimatedReasoningSubmenuHeight(optionCount: number): number {
-  return 34 + Math.max(1, optionCount) * 36 + 12
 }
 
 export function normalizeModelCapabilityKey(modelId: string): string {

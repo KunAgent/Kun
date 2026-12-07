@@ -2,14 +2,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  ServiceManagerState,
-  THREAD_EXECUTION_LEASE_TTL_MS
-} from './service-manager-state.js'
-import {
-  MANAGER_STATE_DEFERRED_FLUSH_SAFE_MS,
-  startServiceManager
-} from './service-manager-startup.js'
+import { ServiceManagerState } from './service-manager-state.js'
+import { startServiceManager } from './service-manager-startup.js'
 import { ServiceManagerStateSnapshotSchema } from './service-manager-state-snapshot.js'
 import {
   readPersistedManagerState,

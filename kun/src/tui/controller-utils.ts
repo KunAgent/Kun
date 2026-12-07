@@ -1,81 +1,22 @@
 import type {
   AttachmentMetadata,
-  GraphOrchestrationStrategy,
   GraphRunV1,
-  ThreadGoalStatus,
-  ThreadSummary,
   ThreadTodoItem,
   ThreadTodoStatus
 } from '../contracts/index.js'
-import {
-  kunToolPermissionModeFromSettings,
-  type ApprovalPolicy,
-  type ApprovalReviewer,
-  type SandboxMode
-} from '../contracts/policy.js'
-import {
-  isModelConnectionProfileUsable,
-  type ModelConnectionProfile,
-  type ModelConnectionSnapshot
-} from '../contracts/model-connections.js'
-import type { ModelReasoningEffort, ModelReasoningCapabilityMetadata } from '../contracts/capabilities.js'
+import { type ModelConnectionProfile } from '../contracts/model-connections.js'
 import { redactSecretText } from '../config/secret-redaction.js'
 import {
-  cp,
   lstat,
-  mkdir,
-  open,
   readdir,
-  readFile,
-  realpath,
   rename as renameFile,
-  rm,
-  stat,
   writeFile
 } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { UserInputAnswer } from './client.js'
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { execFile as execFileCallback } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
-import {
-  KunTuiClient,
-  TuiClientError,
-  type TuiConnection
-} from './client.js'
-import type { TuiOptions } from './options.js'
-import {
-  applyRuntimeEvent,
-  hydrateProjectedChildRuns,
-  matchingRequestContextSnapshot,
-  projectThreadSnapshot,
-  setProjectionRunningTurn,
-  type ThreadProjection
-} from './state.js'
-import {
-  emptyTuiPersistentState,
-  modelStateKey,
-  readTuiPersistentState,
-  writeTuiPersistentState,
-  type TuiPersistentState,
-  type TuiRecentModel
-} from './persistence.js'
-import { modelCapabilitiesForProviderModel } from '../loop/model-context-profile.js'
-import { setVisualTheme, type TuiThemeName } from './visual-system.js'
-import {
-  KunProjectConfigSchema,
-  loadKunProjectConfig,
-  writeKunProjectConfig
-} from '../config/project-config.js'
-import { readRuntimeDiscovery } from '../server/runtime-discovery.js'
-import { parsePastedFilePaths } from './pasted-paths.js'
-import type { ClipboardImage } from './clipboard-image.js'
-import {
-  isTerminalGraphRun,
-  latestTuiGraphRun,
-  summarizeTuiGraphRun
-} from './graph-mode.js'
-import { parseTuiFileMentions } from './file-mentions.js'
+import { TuiClientError } from './client.js'
+import { type ThreadProjection } from './state.js'
 const execFile = promisify(execFileCallback)
 
 export function safeMessage(error: unknown): string {
@@ -121,26 +62,6 @@ export function extensionGrantArguments(arguments_: string[]): string[] {
   return [...new Set(grant.slice('--grant='.length).split(',')
     .map((permission) => permission.trim())
     .filter(Boolean))]
-}
-
-export function todoInput(todo: ThreadTodoItem): {
-  id: string
-  content: string
-  status: ThreadTodoStatus
-  source?: ThreadTodoItem['source']
-} {
-  return {
-    id: todo.id,
-    content: todo.content,
-    status: todo.status,
-    ...(todo.source ? { source: todo.source } : {})
-  }
-}
-
-export function resolveTodo(items: ThreadTodoItem[], target: string): ThreadTodoItem | undefined {
-  const ordinal = Number(target)
-  if (Number.isSafeInteger(ordinal) && ordinal > 0) return items[ordinal - 1]
-  return items.find((item) => item.id === target)
 }
 
 export function attachmentIdsFromProjection(projection: ThreadProjection): string[] {

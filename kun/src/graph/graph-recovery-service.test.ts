@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -18,7 +18,6 @@ import {
 } from './graph-test-fixtures.test-support.js'
 import { FileGraphWriteCoordinator } from './graph-write-coordinator.js'
 import { effectiveRunAttemptCount } from './graph-scheduler-policy.js'
-import { checksumJson } from './graph-run-store-support.js'
 
 const roots: string[] = []
 const execFileAsync = promisify(execFile)

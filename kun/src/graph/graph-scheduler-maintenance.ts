@@ -1,6 +1,5 @@
 import type { GraphDomainEventV1, GraphRunV1 } from '../contracts/graph.js'
 import { budgetWarningKinds, errorMessage, maxBudgetRatio } from './graph-scheduler-policy.js'
-import type { GraphSupervisionPort } from './graph-scheduler-types.js'
 
 export async function recordGraphReconcileFailure(
   run: GraphRunV1,

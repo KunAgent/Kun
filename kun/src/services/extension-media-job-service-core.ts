@@ -1,11 +1,9 @@
-import { createHash } from 'node:crypto'
 import {
   MediaStartFfmpegJobRequestSchema,
   type GeneratedArtifact,
   type JobReference,
   type MediaJobPriority,
-  type MediaStartFfmpegJobRequest,
-  type MediaProbeResult
+  type MediaStartFfmpegJobRequest
 } from '@kun/extension-api'
 import type { JsonValue } from '../extensions/types.js'
 import { extensionWorkspaceKey } from '../extensions/paths.js'
@@ -15,16 +13,11 @@ import {
   type CreateGeneratedArtifactInput
 } from './extension-artifact-service.js'
 import { ExtensionJobService, type ExtensionJobCoreExecutor } from './extension-job-service.js'
-import type { ExtensionJobSnapshot } from './extension-job-types.js'
 import {
   ExtensionMediaFfmpegService,
-  type ExtensionFfmpegOutputTransaction,
-  type ExtensionFfmpegProgress
+  type ExtensionFfmpegOutputTransaction
 } from './extension-media-ffmpeg-service.js'
-import {
-  ExtensionMediaProcessError,
-  ExtensionMediaProcessService
-} from './extension-media-process-service.js'
+import { ExtensionMediaProcessService } from './extension-media-process-service.js'
 import { parseCheckpoint, safeProvenanceMetadata, validateGeneratedOtioOutput, validateGeneratedOutput } from './extension-media-job-service-output-validation.js'
 import { abortableDelay, assertAuthorized, boundIdempotencyKey, cancelledError, executionPrincipal, inferredPriority, isExplicitlyTransientMediaFailure, jobProgress, reference, retryDelayMs } from './extension-media-job-service-execution-support.js'
 

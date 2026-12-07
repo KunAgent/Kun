@@ -5,10 +5,7 @@ import {
   type HarnessRoute,
   type HarnessStatus
 } from '../../contracts/harness.js'
-import {
-  BUILTIN_HARNESSES,
-  KUN_NATIVE_CAPABILITIES
-} from '../../harness/builtin-harnesses.js'
+import { BUILTIN_HARNESSES } from '../../harness/builtin-harnesses.js'
 import { terminalAgentToDefinition } from '../../harness/harness-catalog.js'
 import {
   listHarnessesForManager,

@@ -2,60 +2,23 @@ import { REMOTE_FORK, REMOTE_FORK_LOCKED, remoteForkLocked, type RemoteForkOptio
 import { createHash } from 'node:crypto'
 import { inheritGoogleDataBeforeThreadWrite } from '../gmail/thread-data-state.js'
 import { ThreadRevisionConflict } from '../domain/thread-revision-conflict.js'
-import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { cloneExecutionTaskState } from '../tasks/execution-task-state.js'
-import { isAbsolute, relative, resolve } from 'node:path'
-import type { ThreadStore, ThreadStoreListOptions } from '../ports/thread-store.js'
-import type { SessionStore } from '../ports/session-store.js'
-import type { IdGenerator } from '../ports/id-generator.js'
+import { resolve } from 'node:path'
 import type {
-  CreateThreadRequest,
-  SetThreadGoalRequest,
-  SetThreadTodosRequest,
-  ThreadGoal,
-  ThreadMode,
   ThreadRecord,
   ThreadRelation,
-  ThreadStatus,
-  ThreadUpdateStatus,
-  ThreadTodoItem,
-  ThreadTodoList,
-  ThreadTodoSource,
-  ThreadTodoStatus,
   ThreadSummary,
   ResumeSessionMetadata
 } from '../contracts/threads.js'
-import type { ExtensionThreadMetadata } from '../contracts/threads.js'
-import type {
-  ApprovalPolicy,
-  ApprovalReviewer,
-  SandboxMode
-} from '../contracts/policy.js'
-import type { Turn } from '../contracts/turns.js'
 import { isPublicTurnItem, type TurnItem } from '../contracts/items.js'
 import {
   createThreadRecord,
   resolveThreadAgentSurface,
-  toThreadSummary,
-  touchThread
+  toThreadSummary
 } from '../domain/thread.js'
-import type { AgentSession } from '../domain/session.js'
-import { repairModelHistoryItems } from '../domain/model-history-repair.js'
-import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
-import type { ThreadLifecycleFence } from './thread-lifecycle-fence.js'
-import { withFileMutationQueue } from '../adapters/tool/file-mutation-queue.js'
 import { withThreadStoreMutation } from './thread-mutation-coordinator.js'
 import { DEFAULT_KUN_MODEL } from '../config/kun-config.js'
-import { isGuiPlanRelativePath } from '../shared/gui-plan.js'
-import {
-  extractPlanTodos,
-  mergePlanTodos,
-  normalizePlanRelativePath,
-  normalizeTodoContent,
-  patchPlanTodoStatus,
-  todoContentHash
-} from '../shared/todos.js'
-import { type ThreadService, type ThreadServiceOptions, type ListThreadsOptions, type ForkThreadOptions, type ResumeSessionOptions, type ResumeSessionResult, type SyncPlanTodosOptions, cloneTurnForThread, normalizeTodoItems, preserveToolTodoSources, normalizeTodoStatus, normalizeTodoSource, findExistingTodoForRaw, sameTodoSource, uniqueTodoId, cloneTodoListForThread, resolveWorkspaceRelativePath, cloneTurnForFork, cloneItemForThread, cloneSessionItemsForThread, matchesThreadSearch, threadStatusFromTurns, rebuildTurnsFromItems, attachmentIdsFromItems, toSessionSnapshot } from './thread-service-core.js'
+import { type ThreadService, type ForkThreadOptions, type ResumeSessionOptions, type ResumeSessionResult, cloneTurnForThread, cloneTodoListForThread, cloneTurnForFork, cloneSessionItemsForThread, rebuildTurnsFromItems, toSessionSnapshot } from './thread-service-core.js'
 import {
   retargetDesignTaskProfile,
   sameDesignDocumentTarget

@@ -177,11 +177,6 @@ export const CLAW_DIALOG_STEPS: Array<{
   }
 ]
 
-export function clawConnectionListLabelKey(mode: ClawConnectionMode): string {
-  void mode
-  return 'clawAddImOfficialQrBinding'
-}
-
 export function clawConnectionStatusKey(mode: ClawConnectionMode): string {
   void mode
   return 'clawAddImReadyForOfficialQrStatus'

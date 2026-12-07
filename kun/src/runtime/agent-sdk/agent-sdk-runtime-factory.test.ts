@@ -1,20 +1,14 @@
 import { describe, expect, test, vi } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAgentSdkRuntime, resolveTurnPlanContext, waitForGate } from './agent-sdk-runtime-factory.js'
-import { KunCapabilitiesConfig } from '../../contracts/capabilities.js'
 import type { TurnItem } from '../../contracts/items.js'
 import type { ThreadRecord } from '../../contracts/threads.js'
 import type { UserInputGate, UserInputRequest, UserInputResolution } from '../../ports/user-input-gate.js'
-import { InstructionRuntime } from '../../instructions/instruction-runtime.js'
 import { CapabilityRegistry } from '../../adapters/tool/capability-registry.js'
 import { LocalToolHost } from '../../adapters/tool/local-tool-host.js'
-import { InMemoryApprovalGate } from '../../adapters/in-memory-approval-gate.js'
-import { InMemoryUserInputGate } from '../../adapters/in-memory-user-input-gate.js'
-import { goalContextKey } from '../../loop/continuation-instructions.js'
 import { MemoryRecord } from '../../contracts/memory.js'
-import type { TurnRunOutcome } from '../../loop/turn-execution-types.js'
 import {
   DelegatedSessionCoordinator,
   FileDelegatedSessionBindingStore,

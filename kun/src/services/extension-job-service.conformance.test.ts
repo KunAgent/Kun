@@ -7,7 +7,6 @@ import { extensionWorkspaceKey } from '../extensions/paths.js'
 import { ExtensionJobStore } from './extension-job-store.js'
 import {
   ExtensionJobService,
-  ExtensionJobServiceError,
   type ExtensionJobCoreExecutor,
   type ExtensionJobCreateInput,
   type ExtensionJobExecutionContext

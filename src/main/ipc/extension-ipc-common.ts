@@ -1,9 +1,4 @@
-import {
-  webContents,
-  type BrowserWindow,
-  type IpcMainInvokeEvent,
-  type WebContents
-} from 'electron'
+import { type BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import type {
   ExtensionConsentRequest,
   ExtensionRuntimeRequestResult
@@ -15,10 +10,7 @@ import {
   ExtensionConsentError,
   type ExtensionConsentBinding
 } from '../extensions/extension-consent-service'
-import type {
-  RegisterExtensionIpcHandlersOptions,
-  RuntimeRequest
-} from './extension-ipc-handler-options'
+import type { RegisterExtensionIpcHandlersOptions } from './extension-ipc-handler-options'
 import { trustedRendererSenderIsCurrent } from '../renderer-trust-policy'
 import { trustedWorkbenchRendererUrl } from '../main-window'
 

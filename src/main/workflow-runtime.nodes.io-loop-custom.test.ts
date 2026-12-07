@@ -12,7 +12,7 @@
 // semantics (branch pruning, joins, the webhook server, secret redaction) live in
 // workflow-runtime.run.test.ts; this file does not duplicate them.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -38,12 +38,7 @@ import {
   type WorkflowRunV1,
   type WorkflowV1
 } from '../shared/app-settings'
-import {
-  computeWorkflowNextRunAt,
-  createWorkflowRuntime,
-  workflowHasScheduleTrigger,
-  type WorkflowRuntime
-} from './workflow-runtime'
+import { createWorkflowRuntime, type WorkflowRuntime } from './workflow-runtime'
 
 const imageGenerateMock = vi.hoisted(() => vi.fn(async () => ({
   data: Buffer.from('PNG-BYTES'),

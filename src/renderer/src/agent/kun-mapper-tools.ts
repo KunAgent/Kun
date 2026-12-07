@@ -3,37 +3,11 @@ import { mergeToolPresentations, toolPresentationFromItem } from './tool-present
 import { readToolFileState } from '../lib/turn-file-undo-inputs'
 import { externalSubagentChildMeta, readExternalSubagentMeta } from './external-subagent'
 import type {
-  ApprovalStatusPayload,
-  ApprovalReviewEventPayload,
   ChatBlock,
-  CompactionEventPayload,
   ComponentPrototypeMetadata,
   DiagramPrototypeMetadata,
-  DelegatedRuntimeState,
-  GeneratedFileReference,
-  NormalizedThread,
-  ReviewBlock,
-  ReviewEventPayload,
-  ReviewOutput,
-  ReviewTarget,
-  RequestContextSnapshot,
-  RuntimeChildMetadata,
-  RuntimeErrorEventPayload,
-  RuntimeStatusEventPayload,
-  ThreadGoal,
-  ThreadTodoList,
-  UserInputRequestPayload,
-  UserMessageEventPayload,
-  ThreadDeltaEvent,
-  ThreadEventSink,
-  ThreadUsageSnapshot,
-  ToolBlock,
-  ToolEventPayload,
-  UserInputAnswer,
-  UserInputQuestion
+  ToolBlock
 } from './types'
-import { normalizeKunRuntimeEvent, type KunEventNormalizerDeps } from './kun-event-normalizer'
-import type { RuntimeProjectionAction } from './runtime-projection-actions'
 import {
   paperDetailsFromToolItem,
   paperSearchMetaFromToolItem
@@ -42,30 +16,8 @@ import { dedupeTimelineTextBlocks } from './timeline-text-blocks'
 import { earliestSourceHistoryOrder, orderSourceHistoryBlocks } from './source-history-order'
 import { visualizationFromToolPayload } from './conversation-visualization'
 import { applyAppSurfaceToolMeta } from '../app-surfaces/app-surface-tool-meta'
-import { redactSecrets, redactSecretText } from '@shared/secret-redaction'
-import { applyClientUserMessageSourceMeta } from '@shared/background-shell-notice'
-import {
-  PRESENTATION_STUDIO_EXTENSION_ID,
-  PRESENTATION_STUDIO_WRITE_TOOL_NAMES,
-  presentationStudioCanonicalToolId,
-  presentationStudioModelAlias
-} from '@shared/presentation-artifact'
-import type {
-  CoreChildRuntimeMetadataJson,
-  CoreRuntimeEventJson,
-  CoreThreadGoalJson,
-  CoreThreadTodoListJson,
-  CoreThreadSummaryJson,
-  CoreTurnItemJson,
-  CoreReviewOutputJson,
-  CoreReviewTargetJson,
-  CoreUsageSnapshotJson
-} from './kun-contract'
-import {
-  ComposerContextAttachmentSchema,
-  MAX_COMPOSER_CONTEXT_ATTACHMENTS,
-  type ComposerContextAttachment
-} from '@kun/extension-api'
+import { PRESENTATION_STUDIO_EXTENSION_ID } from '@shared/presentation-artifact'
+import type { CoreChildRuntimeMetadataJson, CoreTurnItemJson } from './kun-contract'
 
 import {
   COMMAND_KEYS,

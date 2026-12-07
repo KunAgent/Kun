@@ -4,16 +4,13 @@ import {
   lstat,
   mkdir,
   open,
-  readFile,
   rename,
   rm,
-  stat,
-  writeFile
+  stat
 } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { Transform } from 'node:stream'
 import {
   DATA_MIGRATION_FORMAT_VERSION,
   DATA_MIGRATION_MAX_METADATA_BYTES,
@@ -438,15 +435,3 @@ async function publishWithoutOverwrite(temporaryPath: string, outputPath: string
   }
 }
 
-export async function writeCanonicalKunpackJson(path: string, value: unknown): Promise<void> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  await writeFile(path, serializeKunpackJson(value), { mode: 0o600, flag: 'wx' })
-}
-
-export async function readCanonicalKunpackJson(path: string): Promise<unknown> {
-  const details = await stat(path)
-  if (!details.isFile() || details.size > DATA_MIGRATION_MAX_METADATA_BYTES) {
-    throw new Error('Kunpack JSON metadata exceeds allowed size')
-  }
-  return JSON.parse(await readFile(path, 'utf8'))
-}

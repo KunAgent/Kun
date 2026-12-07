@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from 'r
 import type { AppRoute } from '../store/chat-store-types'
 import {
   workbenchContributionRegistry,
-  type ExtensionRightRailContainerEntry,
   type ExtensionRightRailViewEntry,
   type RegisteredContribution,
   type WorkbenchContributionPoint
@@ -191,14 +190,3 @@ export function useExtensionRightRailViewEntries(
   return ready ? workbenchContributionRegistry.listRightRailViewEntries(context) : []
 }
 
-export function useExtensionRightRailContainerEntries(
-  context: WorkbenchContext,
-  ready = true
-): ExtensionRightRailContainerEntry[] {
-  useSyncExternalStore(
-    workbenchContributionRegistry.subscribe,
-    workbenchContributionRegistry.getRevision,
-    workbenchContributionRegistry.getRevision
-  )
-  return ready ? workbenchContributionRegistry.listRightRailContainerEntries(context) : []
-}

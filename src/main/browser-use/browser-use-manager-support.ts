@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import {
   BrowserWindow,
   WebContentsView,
@@ -7,7 +7,6 @@ import {
 import type {
   BrowserUseActionConsentRequest,
   BrowserUseAuditEntry,
-  BrowserUseBudgetState,
   BrowserUseMode,
   BrowserUseOriginConsentRequest,
   BrowserUseRect,
@@ -17,18 +16,12 @@ import type { KunBrowserUseSettingsV1 } from '../../shared/app-settings'
 import {
   BrowserUseToolResult,
   type BrowserUseActionInput as BrowserUseAction,
-  type BrowserUseSnapshot,
-  type BrowserUseSnapshotNode,
   type BrowserUseToolResult as BrowserUseResult
 } from '../../../kun/src/contracts/browser-use.js'
 import {
   hardenedRemoteWebPreferences
 } from '../browser-security/web-contents-hardening'
-import {
-  BrowserUsePolicyProxy,
-  type BrowserUsePolicyEvent,
-  type BrowserUsePolicyProxy as BrowserUsePolicyProxyType
-} from './network-policy'
+import { BrowserUsePolicyProxy, type BrowserUsePolicyEvent } from './network-policy'
 
 export const ORIGIN_DECISION_TIMEOUT_MS = 60_000
 export const ACTION_DECISION_TIMEOUT_MS = 30_000

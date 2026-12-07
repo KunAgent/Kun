@@ -19,8 +19,6 @@ import { markdown } from '@codemirror/lang-markdown'
 import { parseWorkDocument } from '../../markdown/document-codec'
 import { loadWriteMarkdownImage } from '../../markdown-image'
 
-export type RawMarkdownReason = string
-
 export type RawMarkdownBlockOptions = {
   /** Current file path — relative images inside previews resolve via IPC. */
   getFilePath: () => string

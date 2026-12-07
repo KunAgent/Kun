@@ -1,25 +1,5 @@
-import { createHash } from 'node:crypto'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FileAttachmentStore } from '../../src/attachments/attachment-store.js'
-import { CompatModelClient } from '../../src/adapters/model/compat-model-client.js'
-import {
-  KunCapabilitiesConfig,
-  type AttachmentsCapabilityConfig,
-  type ModelCapabilityMetadata
-} from '../../src/contracts/capabilities.js'
-import { modelCapabilitiesForModel } from '../../src/loop/model-context-profile.js'
-import type { ModelClient, ModelRequest } from '../../src/ports/model-client.js'
+import { type ModelCapabilityMetadata } from '../../src/contracts/capabilities.js'
 import type { LocalTool } from '../../src/adapters/tool/local-tool-host.js'
-import { dispatchRequest } from '../../src/server/http-server.js'
-import {
-  _internal as attachmentRouteInternal,
-  MAX_ATTACHMENT_UPLOAD_BODY_BYTES
-} from '../../src/server/routes/attachments.js'
-import { bootstrapThread, makeHarness } from '../loop-test-harness.js'
-import { buildHarness, readJson } from '../http-server-test-harness.js'
 
 export function png(width: number, height: number): Buffer {
   const buffer = Buffer.alloc(24)

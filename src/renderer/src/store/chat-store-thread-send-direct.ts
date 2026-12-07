@@ -3,7 +3,6 @@ import { bindWorkAnalyticsTurn, noteWorkSubmissionOutcome } from '../product-ana
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
 import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
-import { normalizeWorkspaceRoot } from '../lib/workspace-path'
 import { currentCodeWorkspaceRoot } from './chat-store-current-workspace'
 import { saveQueuedMessagesForThread } from './queued-message-persistence'
 import { runtimePromptForSurface } from './chat-store-send-prompt'
@@ -42,7 +41,6 @@ import {
   scheduleUnknownOutcomeRetry,
   startingQueuedSubmission,
   settleRuntimeTurnAdmission,
-  threadActionSharedState,
   turnAdmissionOutcomeMayBeUnknown,
   upsertQueuedSubmission,
   withoutConsumedComposerContexts

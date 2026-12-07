@@ -44,7 +44,6 @@ import { app } from 'electron'
 import {
   LOCAL_SANOTTS_DOWNLOAD_SOURCES,
   LOCAL_SANOTTS_RUNTIME_FILES,
-  localSanottsRuntimeFileUrl,
   localSanottsVoiceFileUrl
 } from '../../shared/local-sanotts'
 import { LOCAL_SANOTTS_VOICES } from '../../shared/local-sanotts-voices'

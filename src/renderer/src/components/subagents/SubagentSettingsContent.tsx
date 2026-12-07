@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { Bot, ChevronRight, Plus, Sparkles, Wrench } from 'lucide-react'
+import { Bot, Plus, Sparkles, Wrench } from 'lucide-react'
 import { SettingsSubTabs, SettingsTabPanel, Toggle } from '../settings-controls'
 import {
   AgentCatalogToolbar,
@@ -7,7 +7,6 @@ import {
   CatalogPagination,
   CompactPolicySetting,
   EditorSettingsCard,
-  ExtensionAgentsControl,
   SurfaceTabs,
   agentCategoryLabel,
   categoryConfigurationSummary
@@ -19,7 +18,7 @@ import {
   CatalogAgentRow,
   EmptyCatalogState
 } from './SubagentCatalogViews'
-import { ModelSelect, ReasoningEffortPicker, Row, RowActions, SubagentPanelHeader } from './SubagentProfileControls'
+import { ModelSelect, ReasoningEffortPicker, Row } from './SubagentProfileControls'
 import { ProfileDialog } from './SubagentProfileDialog'
 import { SubagentPanelContent } from './SubagentPanelContent'
 import { SubagentRetryPolicyControls } from './SubagentRetryPolicyControls'

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   constants,
   createReadStream
@@ -17,51 +17,24 @@ import {
   stat,
   symlink,
   unlink,
-  utimes,
-  writeFile
+  utimes
 } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
-  STORAGE_RELOCATION_SCHEMA_VERSION,
   STORAGE_RELOCATION_PROGRESS_MESSAGE_MAX_LENGTH,
-  StorageRelocationOperationJournalSchema,
-  StorageRelocationPreflightPlanSchema,
   StorageRelocationProgressSchema,
-  StorageRelocationStatusSchema,
-  isStorageRelocationPhaseTransitionAllowed,
-  storageRelocationRequiredBytes,
-  type StorageRelocationActiveWork,
   type StorageRelocationError,
   type StorageRelocationOperationJournal,
-  type StorageRelocationPhase,
-  type StorageRelocationPreflightPlan,
   type StorageRelocationProgress,
-  type StorageRelocationReport,
-  type StorageRelocationRoot,
-  type StorageRelocationRootName,
-  type StorageRelocationStatus
+  type StorageRelocationRootName
 } from '../../shared/storage-relocation'
 import {
   STORAGE_RELOCATION_OWNERSHIP_MARKER,
-  STORAGE_RELOCATION_ROOT_NAMES,
-  backupRootPath,
-  copyWindowsAcls,
   hardenStorageDestinationAcl,
-  inspectStorageRoot,
-  inspectWindowsVolume,
-  stagingRootPath,
-  storageLogicalRoot,
-  targetRootPath,
-  uniqueSourceBytes,
-  validateDestinationPath,
-  type StorageRelocationVolumeInfo,
   type StorageTreeInventory
 } from './paths'
-import {
-  StorageRelocationStore,
-  type StorageRelocationLocationRecord
-} from './store'
+import { type StorageRelocationLocationRecord } from './store'
 
 export const TRANSIENT_RELATIVE_PATHS = new Set([
   'control/manager.json',

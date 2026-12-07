@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { ModelRouteEvent, RoutePoolHealthStore } from '../adapters/model/route-pool-model-client.js'
 import { LOCAL_MODEL_GATEWAY_PROVIDER_ID, type ModelRoutePoolConfig } from '../contracts/model-route-pool.js'
 import type { TurnItem } from '../contracts/items.js'
-import type { ModelClient, ModelRequest, ModelRouteTargetMetadata, ModelStreamChunk } from '../ports/model-client.js'
+import type { ModelClient, ModelRequest, ModelRouteTargetMetadata } from '../ports/model-client.js'
 
 export type RoutePoolTestStatus = 'queued' | 'running' | 'succeeded' | 'failed'
 export type RoutePoolTestAttemptStatus = 'running' | 'succeeded' | 'failed'

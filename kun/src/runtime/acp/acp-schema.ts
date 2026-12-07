@@ -166,8 +166,6 @@ export const AcpJsonRpcErrorObjectSchema = z
     data: z.unknown().optional()
   })
   .passthrough()
-export type AcpJsonRpcErrorObject = z.infer<typeof AcpJsonRpcErrorObjectSchema>
-
 /**
  * A parsed frame. The `jsonrpc` marker is validated when present but absent
  * markers are tolerated — classification is by field shape (method+id →

@@ -174,10 +174,6 @@ export function isKnownKunErrorCode(value: unknown): value is KunErrorCode {
   return typeof value === 'string' && (KNOWN_KUN_CODES as Set<string>).has(value)
 }
 
-export function isLegacyMainGuardCode(value: unknown): value is LegacyMainGuardCode {
-  return typeof value === 'string' && (KNOWN_LEGACY_CODES as Set<string>).has(value)
-}
-
 const DETERMINISTIC_REJECTION_CODES: ReadonlySet<KunErrorCode> = new Set<KunErrorCode>([
   'validation_error',
   'unauthorized',

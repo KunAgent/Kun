@@ -8,10 +8,7 @@ import {
   HARNESS_TOKEN_PREFIX,
   HarnessTokenService
 } from '../../harness/harness-token-service.js'
-import {
-  createKunToolBridgeHost,
-  type KunToolBridgeHost
-} from '../../harness/kun-tool-bridge-host.js'
+import { createKunToolBridgeHost } from '../../harness/kun-tool-bridge-host.js'
 import { createWorkerCallbackToolProvider } from '../../adapters/tool/worker-callback-tool-provider.js'
 import type { WorkerCallbackService } from '../../services/worker-callback-service.js'
 import type { CapabilityToolSpec } from '../../adapters/tool/capability-registry.js'

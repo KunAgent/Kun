@@ -1,15 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  buildUiPluginBackgroundCss,
-  buildUiPluginPresentationCss,
-  buildUiPluginSceneCss,
-  buildUiPluginTokenCss,
-  isSafeUiPluginBackgroundPath,
-  isSafeUiPluginFigurePath,
-  normalizeUiPluginManifest,
-  resolveUiPluginFigure,
-  UI_PLUGIN_LIMITS
-} from './ui-plugin'
+import { normalizeUiPluginManifest, UI_PLUGIN_LIMITS } from './ui-plugin'
 
 const validManifest = {
   id: 'starlight',

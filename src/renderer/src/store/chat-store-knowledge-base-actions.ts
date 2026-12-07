@@ -1,5 +1,4 @@
 import type { AgentProvider } from '../agent/provider-types'
-import type { KnowledgeBaseMount } from '../agent/types'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 
 type KnowledgeBaseActionContext = {

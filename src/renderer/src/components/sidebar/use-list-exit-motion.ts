@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-export const LIST_EXIT_CLEAR_MS = 150
-export const LIST_EXIT_COLLAPSE_DELAY_MS = 80
-export const LIST_EXIT_COLLAPSE_MS = 220
 /** Safety margin over DELAY + COLLAPSE (300ms) so the CSS animation settles at 0px before unmount. */
 export const LIST_EXIT_CLEANUP_MS = 340
 /** Cleanup timeout for slide-only exits (HTML table rows and virtualized cards). */

@@ -148,6 +148,3 @@ export async function openPaperSpaceAssistant(input: PaperSpaceAssistantInput): 
   }
 }
 
-export function submitPaperSpaceAssistantPrompt(workspaceRoot: string, prompt: string, unitDir?: string): Promise<string | null> {
-  return openPaperSpaceAssistant({ workspaceRoot, unitDir, prompt })
-}

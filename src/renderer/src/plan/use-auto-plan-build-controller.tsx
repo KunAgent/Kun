@@ -2,7 +2,6 @@ import { prepareIntentBuild } from './auto-plan-prepare-build'
 import { prepareAutomaticWorkspace } from './auto-plan-workspace'
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
 import type { AppSettingsV1 } from '@shared/app-settings'
-import { DEFAULT_GIT_BRANCH_PREFIX } from '@shared/app-settings'
 import type { ChatBlock } from '../agent/types'
 import { getProvider } from '../agent/registry'
 import { loadThreadStates } from '../agent/thread-state-loader'
@@ -17,7 +16,6 @@ import { emitRendererSettingsChanged } from '../lib/keyboard-shortcut-settings'
 import { AutoPlanBuildDialog } from '../components/plan/AutoPlanBuildDialog'
 import { GUI_PLAN_RELATIVE_DIR } from './plan-path'
 import { buildDraftGuiPlanTurnOverrides } from '../components/workbench-plan-controller'
-import type { GuiPlanArtifact } from './plan-store'
 import {
   extractPlanMetadataFromBlock,
   guiPlanMetaMatchesArtifact,

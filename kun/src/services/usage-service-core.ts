@@ -5,16 +5,7 @@ import {
   type CacheRequestSignature
 } from '../cache/cache-diagnostics.js'
 import { analyzeCacheRegression, cacheRegressionSeverityRank } from '../cache/cache-regression.js'
-import type {
-  DailyUsageBucket,
-  DailyUsageCounters,
-  DailyUsageResponse,
-  ModelUsageBucket,
-  ModelUsageResponse,
-  ThreadUsageBucket,
-  ThreadUsageResponse,
-  UsageSnapshot
-} from '../contracts/usage.js'
+import type { UsageSnapshot } from '../contracts/usage.js'
 import type { TurnModelTiming } from '../contracts/turn-model-timing.js'
 
 /**

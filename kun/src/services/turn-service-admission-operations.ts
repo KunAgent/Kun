@@ -5,71 +5,27 @@ import { restartSourceIsCurrent, insertRecoveryTurn } from '../domain/queue-exec
 import { runWithoutTurnMutationFence } from '../manager/turn-mutation-context.js'
 import { resolveTurnReviewRequests } from './review-composer-context.js'
 import { recoverWorkSessionTitle } from './work-session-title.js'
-import { createHash } from 'node:crypto'
 import { assertRoomTurnAdmission } from './room-thread-admission-policy.js'
 import { promotePendingExecutionConfig } from './thread-service-execution-config.js'
-import type { ThreadRecord, ThreadStatus } from '../contracts/threads.js'
-import { StartTurnRequest as StartTurnRequestSchema } from '../contracts/turns.js'
+import type { ThreadRecord } from '../contracts/threads.js'
 import type {
-  CompactRequest,
-  CompactResponse,
   RewindThreadResponse,
   StartTurnRequest,
   StartTurnResponse,
-  SteeringEntry,
-  Turn,
-  GraphPlanningLifecycle,
-  TurnStatus
+  Turn
 } from '../contracts/turns.js'
-import type { TurnItem, UserMessageSource } from '../contracts/items.js'
-import type { RuntimeErrorSeverity } from '../contracts/errors.js'
-import type { SessionStore } from '../ports/session-store.js'
-import type { ThreadStore } from '../ports/thread-store.js'
-import type { MigrationMaintenanceLock } from '../ports/migration-maintenance-lock.js'
 import { assertHistoryReferenceWorkspace } from './history-reference-workspace.js'
-import {
-  ThreadExecutionBusyError,
-  type ThreadExecutionLeasePort
-} from '../ports/thread-execution-lease.js'
-import type { IdGenerator } from '../ports/id-generator.js'
-import type { ModelClient } from '../ports/model-client.js'
-import type { ImmutablePrefix } from '../cache/immutable-prefix.js'
-import type { AttachmentStore } from '../attachments/attachment-store.js'
-import type { InflightTracker } from '../loop/inflight-tracker.js'
-import type { SteeringQueue } from '../loop/steering-queue.js'
-import { ContextCompactor, extractSkillPins } from '../loop/context-compactor.js'
-import {
-  effectiveHistoryAfterLatestCompaction,
-  insertCompactionIntoVisibleHistory
-} from '../loop/compaction-history.js'
-import {
-  resolveCoherentProviderAccount,
-  resolveCompactionModel,
-  summarizeCompactionWithModel
-} from '../loop/compaction-summary.js'
-import type { ContextCompactionConfig } from '../loop/model-context-profile.js'
-import { reserveExtensionModelRequest } from '../loop/turn-budget-gate.js'
-import { makeGoalContextItem, makeUserItem, makeErrorItem } from '../domain/item.js'
-import { appendTurnItem, createTurnRecord, finishTurn, replaceTurnItem, startTurn as startTurnRecord } from '../domain/turn.js'
+import { ThreadExecutionBusyError } from '../ports/thread-execution-lease.js'
+import { makeUserItem } from '../domain/item.js'
+import { appendTurnItem, createTurnRecord, finishTurn, startTurn as startTurnRecord } from '../domain/turn.js'
 import {
   defaultCredentialMode
 } from '../harness/resolve-turn-harness.js'
-import { finalizeTurnItems } from '../domain/turn-item-finalization.js'
 import { resolveThreadAgentSurface, touchThread } from '../domain/thread.js'
-import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
-import type { UsageService } from './usage-service.js'
-import { createImmutablePrefix } from '../cache/immutable-prefix.js'
 import { rewriteItemHistoryWithRetry } from './history-commit-coordinator.js'
-import { withThreadStoreMutation } from './thread-mutation-coordinator.js'
 import { withManagerDataMutex } from '../manager/data-mutex.js'
-import type { ThreadLifecycleFence } from './thread-lifecycle-fence.js'
-import { ThreadItemProjectionService } from './thread-item-projection.js'
 import { ComposerContextAttachmentSchema } from '../contracts/composer-context.js'
-import {
-  goalContextInstruction,
-  goalContextKey
-} from '../loop/continuation-instructions.js'
-import { type TurnService, type TurnServiceDeps, TurnConflictError, TurnInProgressError, ThreadClosingError, TurnCapacityError, type TerminalTurnStatus, type TurnSettlement, type GraphLeadSuspensionResult, type GraphLeadResumeResult, HOST_SHUTDOWN_TURN_SUSPENSION_CODE, hostShutdownTurnSuspensionReason, isHostShutdownTurnSuspension, DEFAULT_MAX_CONCURRENT_TURNS, fingerprintStartTurnRequest, canonicalizeFingerprintValue, isActiveTurn, terminalStatus, threadStatusFromTurns, threadStatusAfterTurnTransition, normalizeMaxConcurrentTurns, firstNonBlank, modelForManualCompaction, isPendingQueuedAdmission } from './turn-service-core.js'
+import { type TurnService, type TurnServiceDeps, TurnConflictError, TurnInProgressError, ThreadClosingError, TurnCapacityError, fingerprintStartTurnRequest, isActiveTurn, normalizeMaxConcurrentTurns, firstNonBlank, isPendingQueuedAdmission } from './turn-service-core.js'
 import { resolveDesignTurnAdmission } from './turn-service-design-admission.js'
 import { resolveSupportedAdmissionHarness } from './turn-harness-admission.js'
 import {

@@ -1,60 +1,4 @@
-import { z, type ZodType } from 'zod'
-import { randomUUID } from 'node:crypto'
-import {
-  ApprovalDecisionResponse,
-  AttachmentReleaseResponse,
-  AttachmentUploadRequest,
-  AttachmentUploadResponse,
-  BackgroundShellListResponse,
-  BackgroundShellRecord,
-  BackgroundShellStopResponse,
-  ClearThreadGoalResponse,
-  ClearThreadTodosResponse,
-  CompactResponse,
-  ClaudeSdkInstallStatusSchema,
-  CreateThreadRequest,
-  DeleteThreadResponse,
-  ForkThreadRequest,
-  GraphRunStatusSchema,
-  GraphRunV1Schema,
-  ListThreadsResponse,
-  ModelConnectionConnectRequestSchema,
-  ModelConnectionCliAuthRequestSchema,
-  ModelConnectionCredentialRequestSchema,
-  ModelConnectionOAuthStartRequestSchema,
-  ModelConnectionOAuthStatusSchema,
-  ModelConnectionOAuthSubmitRequestSchema,
-  ModelConnectionPatchRequestSchema,
-  ModelConnectionSelectRequestSchema,
-  ModelConnectionSnapshotSchema,
-  McpServerConfig,
-  MemoryCreateRequest,
-  MemoryRecord,
-  MemoryUpdateRequest,
-  RuntimeInfoResponse,
-  RuntimeConfigApplyRequest,
-  RuntimeConfigApplyResponse,
-  ReplaceSteeringRequest,
-  SetThreadGoalRequest,
-  SetThreadTodosRequest,
-  StartTurnRequest,
-  StartTurnResponse,
-  SteeringQueueResponse,
-  ThreadGoalResponse,
-  ThreadSchema,
-  ThreadTodosResponse,
-  ThreadUsageResponseSchema,
-  ProviderQuotaListResponseSchema,
-  UpdateThreadRequest,
-  UserInputAnswerSchema,
-  type ApprovalDecisionRequest,
-  type CreateThreadRequest as CreateThreadRequestValue,
-  type RuntimeEvent as RuntimeEventValue,
-  type StartTurnRequest as StartTurnRequestValue,
-  type ThreadRecord,
-  type ThreadSummary
-} from '../contracts/index.js'
-import { createApprovalConsentToken, KUN_APPROVAL_CONSENT_HEADER } from '../server/approval-consent.js'
+import { CreateThreadRequest, StartTurnRequest } from '../contracts/index.js'
 import { isLoopbackHost } from '../server/loopback-host.js'
 import { readRuntimeDiscovery, type RuntimeDiscoveryRecord } from '../server/runtime-discovery.js'
 import { runtimeDiscoveryDirectory } from '../cli/shared-runtime.js'
@@ -69,8 +13,6 @@ import {
 import { readRuntimeBuildIdForEntry } from '../server/runtime-build-identity.js'
 import type { TuiOptions } from './options.js'
 import { defaultKunControlDir } from '../manager/manager-discovery.js'
-import { ensureServiceManager } from '../manager/manager-client.js'
-import { IncrementalSseParser, parseRuntimeEventFrame } from './sse.js'
 import { TuiClientError, type TuiConnection } from './client-types.js'
 import { KunTuiClient } from './kun-tui-client.js'
 import { createOwnedServiceManagerSession } from '../manager/owned-service-manager-session.js'

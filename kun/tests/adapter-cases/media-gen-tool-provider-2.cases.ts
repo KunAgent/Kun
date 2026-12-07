@@ -8,28 +8,14 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { CapabilityRegistry } from '../../src/adapters/tool/capability-registry.js'
 
-import { LocalToolHost } from '../../src/adapters/tool/local-tool-host.js'
 
 import {
-  buildMusicGenToolProviders,
-  buildSpeechGenToolProviders,
-  buildVideoGenToolProviders,
   createVideoGenClient,
   GrokImagineVideoClient,
-  MimoSpeechClient,
-  MiniMaxMusicClient,
-  MiniMaxSpeechClient,
-  MiniMaxVideoClient,
-  VolcengineArkVideoClient,
-  volcengineArkVideoTasksUrl,
-  type MusicGenClient,
-  type SpeechGenClient,
-  type VideoGenClient
+  VolcengineArkVideoClient
 } from '../../src/adapters/tool/media-gen-tool-provider.js'
 
-import { KunCapabilitiesConfig } from '../../src/contracts/capabilities.js'
 
 import type { ToolExecutionUpdate, ToolHostContext } from '../../src/ports/tool-host.js'
 

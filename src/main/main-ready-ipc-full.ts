@@ -71,7 +71,6 @@ import {
 import {
   loadGuiUpdaterModule,
   readGuiUpdateState,
-  runtimeShutdown,
   syncCheckpointCleanupTimer
 } from './main-lifecycle'
 import {

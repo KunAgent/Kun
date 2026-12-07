@@ -29,10 +29,6 @@ let conversationSupplements: PetThreadSupplement[] = []
 let conversationLoadedAt = 0
 let conversationLoading = false
 
-export function petNavigationNotice(): string | null {
-  return navigationMessage
-}
-
 export function startPetActivityPublisher(): void {
   if (stopPublisher || typeof window === 'undefined' || !window.kunGui?.pets) return
   const pets = window.kunGui.pets

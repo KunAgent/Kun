@@ -258,7 +258,3 @@ export function pmBlocks(content: JSONContent[] | undefined): MdastBlock[] {
   return (content ?? []).map(pmBlockToMdast)
 }
 
-/** Top-level conversion for serialization. */
-export function pmDocToMdast(doc: JSONContent): MdastBlock[] {
-  return pmBlocks(doc.content)
-}

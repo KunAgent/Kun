@@ -8,7 +8,7 @@ import { usePaperModeStore } from '../../paper/paper-mode-store'
 import { ensurePaperSpace, openPaperSpaceItem, refreshPaperSpace, paperSpaceReadingSettings } from '../../paper/paper-space'
 import { paperSpaceItemKey } from '../../paper/paper-space-store'
 import { upgradePaperMeta } from '@shared/paper/paper-meta-v2'
-import { openPaperInterpretation, openPaperUnit } from './paper-open-layout'
+import { openPaperInterpretation } from './paper-open-layout'
 import { buildPaperInterpretPrompt } from './paper-interpret-prompt'
 import {
   nextInterpretationFileName,

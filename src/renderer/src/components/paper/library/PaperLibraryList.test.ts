@@ -4,7 +4,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PaperLibraryEntry } from '@shared/paper/paper-library-types'
 import { PaperLibraryTable } from './PaperLibraryTable'
-import { PaperLibraryDetailPanel } from './PaperLibraryDetailPanel'
 
 const t = (key: string, opts?: Record<string, unknown>): string => (opts?.count !== undefined ? `${key}:${opts.count}` : key)
 
@@ -87,31 +86,5 @@ describe('paper library list + detail', () => {
     })))
     await act(async () => host.querySelector<HTMLElement>('[data-paper-row="a"]')!.click())
     expect(onOpen).toHaveBeenCalledTimes(1)
-  })
-
-  it('detail panel shows the abstract and wires its actions', async () => {
-    const onOpen = vi.fn()
-    const onInterpret = vi.fn()
-    const onOpenSessions = vi.fn()
-    await act(async () => root.render(createElement(PaperLibraryDetailPanel, {
-      entry: entry('a', { abstract: 'We localize issues.', tags: ['agents'] }),
-      sessions: 3,
-      onOpen,
-      onInterpret,
-      onOpenSessions,
-      onClose: vi.fn(),
-      t
-    })))
-    const panel = host.querySelector('[data-testid="paper-detail-panel"]')!
-    expect(panel.textContent).toContain('We localize issues.')
-    expect(panel.textContent).toContain('paperRowSessions:3')
-    const button = (label: string): HTMLButtonElement =>
-      [...panel.querySelectorAll('button')].find((node) => node.textContent?.includes(label))!
-    await act(async () => button('paperDetailOpen').click())
-    await act(async () => button('paperDetailInterpret').click())
-    await act(async () => button('paperRowSessions').click())
-    expect(onOpen).toHaveBeenCalledTimes(1)
-    expect(onInterpret).toHaveBeenCalledTimes(1)
-    expect(onOpenSessions).toHaveBeenCalledTimes(1)
   })
 })

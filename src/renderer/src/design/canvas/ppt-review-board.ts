@@ -287,33 +287,6 @@ export function serializeActivePptReviewContexts(
   })
 }
 
-export function serializePptReviewContext(
-  bundle: PptReviewBundle,
-  shapes: readonly CanvasShape[],
-  userFeedback = ''
-): { workflowId: string; slides: Array<{ slideId: string; revision: number; feedback?: string; annotations?: string[]; imagePath?: string }> } {
-  const byName = new Map(shapes.map((shape) => [shape.name, shape]))
-  return {
-    workflowId: bundle.workflowId,
-    slides: bundle.slides.map((slide) => {
-      const prefix = `${reviewKey(bundle.workflowId, slide.slideId)}:`
-      const annotations = shapes
-        .filter((shape) => shape.name.startsWith(prefix) && shape.type === 'text' &&
-          shape.pptReviewRef?.role !== 'annotation' && !shape.name.endsWith(':title') && !shape.name.endsWith(':status'))
-        .map((shape) => shape.textContent?.trim() ?? '')
-        .filter(Boolean)
-      const image = byName.get(`${prefix}preview`)
-      return {
-        slideId: slide.slideId,
-        revision: slide.revision,
-        ...(userFeedback.trim() ? { feedback: userFeedback.trim() } : {}),
-        ...(annotations.length ? { annotations } : {}),
-        ...(image?.type === 'image' && image.imageUrl ? { imagePath: image.imageUrl } : {})
-      }
-    })
-  }
-}
-
 function reviewRef(
   bundle: PptReviewBundle,
   slide: PptReviewSlideBundle,

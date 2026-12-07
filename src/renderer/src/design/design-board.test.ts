@@ -12,7 +12,6 @@ import { createDefaultShape, createEmptyDocument, createHtmlFrameShape, isHtmlFr
 import { useCanvasUndoStore } from './canvas/canvas-undo-store'
 import { useCanvasViewportStore } from './canvas/canvas-viewport-store'
 import { defaultPreviewNodeSizeForDesignTarget } from './design-context'
-import { resolvePrototypeViewportFrame } from './prototype-player'
 import { useDesignWorkspaceStore } from './design-workspace-store'
 import { defaultDesignArtifactNode } from './design-types'
 import { artifact, createdAt, installDesignDocument } from './design-board.test-helpers'

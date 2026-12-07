@@ -3,38 +3,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  ApprovalPolicySchema,
-  DEFAULT_APPROVAL_POLICY,
-  CreateThreadRequest,
-  ThreadGoalSchema,
-  ThreadTodoListSchema,
-  SetThreadGoalRequest,
-  SetThreadTodosRequest,
   RuntimeEvent,
-  StartTurnRequest,
-  UsageSnapshotSchema,
-  AttachmentUploadRequest,
-  MemoryRecord,
-  KunErrorBody,
-  KunCapabilitiesConfig,
-  RuntimeCapabilityManifest,
   DEFAULT_TOOL_OUTPUT_MAX_BYTES,
-  DEFAULT_TOOL_OUTPUT_MAX_LINES,
-  buildRuntimeCapabilityManifest,
-  emptyUsageSnapshot,
-  type RuntimeEvent as RuntimeEventType
+  DEFAULT_TOOL_OUTPUT_MAX_LINES
 } from '../../src/contracts/index.js'
-import {
-  modelCapabilitiesForModel,
-  modelContextProfilesFromConfig
-} from '../../src/loop/model-context-profile.js'
-import {
-  parseServeOptionsSafe,
-  parseServeOptions,
-  validateServeOptions,
-  SERVE_USAGE,
-  ServeExitCode
-} from '../../src/cli/serve.js'
+import { parseServeOptions, validateServeOptions } from '../../src/cli/serve.js'
 
 describe('cli', () => {
   it('uses full access for a genuinely new serve profile', async () => {

@@ -88,12 +88,6 @@ export function adoptThreadCreationGuard(intentKey: string, guard: () => boolean
   if (entry) entry.guard = guard
 }
 
-/** Whether the shared creation may still take over the view. */
-export function threadCreationStillWanted(intentKey: string): boolean {
-  const entry = inFlightCreations.get(intentKey)
-  return entry ? entry.guard() : true
-}
-
 export function releaseThreadCreation(
   intentKey: string,
   creation: Promise<string | null>

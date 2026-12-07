@@ -3,8 +3,7 @@ import {
   MAX_CHART_SPEC_BYTES,
   type ChartAxisSpecV1,
   type ChartSeriesSpecV1,
-  type ChartSpecV1,
-  type ChartValue
+  type ChartSpecV1
 } from '@kun/extension-api'
 
 export type RendererChartFormat = NonNullable<ChartAxisSpecV1['format']>
@@ -91,6 +90,3 @@ export function chartSpecFromToolItem(item: {
   return parseRendererChartSpec(item.output)
 }
 
-export function displayChartValue(value: ChartValue): string {
-  return value === null ? '—' : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value)
-}

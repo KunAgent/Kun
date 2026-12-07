@@ -644,12 +644,6 @@ export function projectGraphVerifiedCheckResult(
   }
 }
 
-export function downstreamNodeIds(run: GraphRunV1, nodeId: string): string[] {
-  return [...new Set(run.plans.at(-1)!.edges
-    .filter((edge) => edge.from === nodeId)
-    .map((edge) => edge.to))]
-}
-
 export function findAttempt(
   run: GraphRunV1,
   nodeId: string,

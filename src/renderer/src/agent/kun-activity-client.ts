@@ -124,4 +124,3 @@ export function createKunActivityClient() {
   }
 }
 
-export type KunActivityClient = ReturnType<typeof createKunActivityClient>

@@ -1,73 +1,21 @@
-import { z, type ZodType } from 'zod'
-import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import {
-  ApprovalDecisionResponse,
   AttachmentReleaseResponse,
   AttachmentUploadRequest,
   AttachmentUploadResponse,
   BackgroundShellListResponse,
   BackgroundShellRecord,
   BackgroundShellStopResponse,
-  ClearThreadGoalResponse,
-  ClearThreadTodosResponse,
-  CompactResponse,
-  ClaudeSdkInstallStatusSchema,
   CreateThreadRequest,
-  DeleteThreadResponse,
-  ForkThreadRequest,
-  GraphRunStatusSchema,
-  GraphRunV1Schema,
-  ListThreadsResponse,
-  ModelConnectionConnectRequestSchema,
-  ModelConnectionCliAuthRequestSchema,
-  ModelConnectionCredentialRequestSchema,
-  ModelConnectionOAuthStartRequestSchema,
-  ModelConnectionOAuthStatusSchema,
-  ModelConnectionOAuthSubmitRequestSchema,
-  ModelConnectionPatchRequestSchema,
-  ModelConnectionSelectRequestSchema,
-  ModelConnectionSnapshotSchema,
   McpServerConfig,
   MemoryCreateRequest,
-  MemoryRecord,
   MemoryUpdateRequest,
   RuntimeInfoResponse,
   RuntimeConfigApplyRequest,
   RuntimeConfigApplyResponse,
-  ReplaceSteeringRequest,
-  SetThreadGoalRequest,
-  SetThreadTodosRequest,
-  StartTurnRequest,
-  StartTurnResponse,
-  SteeringQueueResponse,
-  ThreadGoalResponse,
-  ThreadSchema,
-  ThreadTodosResponse,
-  ThreadUsageResponseSchema,
-  ProviderQuotaListResponseSchema,
-  UpdateThreadRequest,
-  UserInputAnswerSchema,
-  type ApprovalDecisionRequest,
-  type CreateThreadRequest as CreateThreadRequestValue,
-  type RuntimeEvent as RuntimeEventValue,
-  type StartTurnRequest as StartTurnRequestValue,
-  type ThreadRecord,
-  type ThreadSummary
+  StartTurnRequest
 } from '../contracts/index.js'
-import { createApprovalConsentToken, KUN_APPROVAL_CONSENT_HEADER } from '../server/approval-consent.js'
-import { isLoopbackHost } from '../server/loopback-host.js'
-import { readRuntimeDiscovery, type RuntimeDiscoveryRecord } from '../server/runtime-discovery.js'
-import { ensureSharedRuntime, runtimeDiscoveryDirectory } from '../cli/shared-runtime.js'
-import {
-  allowsDevelopmentManagerBootstrap,
-  runtimeBuildIdForFlavor
-} from '../cli/runtime-flavor.js'
-import { readRuntimeBuildIdForEntry } from '../server/runtime-build-identity.js'
-import type { TuiOptions } from './options.js'
-import { defaultKunControlDir } from '../manager/manager-discovery.js'
-import { ensureServiceManager } from '../manager/manager-client.js'
-import { IncrementalSseParser, parseRuntimeEventFrame } from './sse.js'
-import { ThreadDetailResponse, UserInputResolutionResponse, RuntimeToolsResponse, SkillsResponse, DelegationDiagnosticsResponse, MemoryListResponse, MemoryResponse, DelegationAbortResponse, DelegationDetachResponse, McpOAuthServer, McpOAuthDiagnosticsResponse, McpOAuthAuthorizeResponse, McpOAuthClearResponse, McpConfigResponse, ExtensionVersion, ExtensionEntry, ExtensionListResponse, ExtensionChangedResponse, ExtensionVersionMutationResponse, ExtensionInspectionResponse, ExtensionDiagnosticResponse, ExtensionJob, ExtensionJobsResponse, ExtensionJobCancelResponse, GraphAvailabilityResponse, GraphRunSummary, GraphRunsResponse, PublicGraphRunResponse } from './client-schemas.js'
+import { RuntimeToolsResponse, SkillsResponse, DelegationDiagnosticsResponse, MemoryListResponse, MemoryResponse, DelegationAbortResponse, DelegationDetachResponse, McpOAuthDiagnosticsResponse, McpOAuthAuthorizeResponse, McpOAuthClearResponse, McpConfigResponse, ExtensionListResponse, ExtensionChangedResponse, ExtensionVersionMutationResponse, ExtensionInspectionResponse, ExtensionDiagnosticResponse, ExtensionJobsResponse, ExtensionJobCancelResponse } from './client-schemas.js'
 import { KunTuiClientCore } from './client-core.js'
 import { segment } from './client-utils.js'
 

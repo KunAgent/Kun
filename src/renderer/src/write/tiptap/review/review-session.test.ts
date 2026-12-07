@@ -6,10 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import { getSchema, type Editor } from '@tiptap/core'
 import { EditorState, type Transaction } from '@tiptap/pm/state'
-import type { Node as PMNode } from '@tiptap/pm/model'
 import { buildWriteRichExtensions } from '../markdown-manager'
 import {
-  createWorkDocContext,
   parseWorkDocument,
   serializeWorkDocument,
   type WorkDocContext

@@ -1,32 +1,13 @@
 import type {
-  AgentProvider,
-  ChatBlock,
-  CompactionBlock,
-  ThreadEventSink,
-  ToolBlock,
-  ToolEventPayload
-} from '../agent/types'
-import { DEFAULT_KUN_MODEL, MODEL_REASONING_EFFORTS } from '@shared/app-settings'
-import type {
   ChatState,
-  SideComposerConfigPatch,
   SideConversation,
   SideConversationDraftOptions,
   SidePanelState
 } from './chat-store-types'
-import {
-  accountIdForComposerSelection,
-  providerIdForComposerModel
-} from './chat-store-helpers'
-import { upsertUserBlock } from './chat-store-runtime-helpers'
-import { monotonicToolStatus } from './chat-projection-reducer'
+import { accountIdForComposerSelection } from './chat-store-helpers'
 import { invalidateThreadSnapshot } from './thread-snapshot-cache'
 import { serviceTierForComposerSelection } from '../components/chat/composer-fast-mode'
-import {
-  clearUnreadCompletion,
-  completionIsCurrentlyVisible,
-  markUnreadCompletion
-} from './unread-completions'
+import { clearUnreadCompletion } from './unread-completions'
 import {
   defaultSideModel,
   defaultSideProviderId,

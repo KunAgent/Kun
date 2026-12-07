@@ -381,10 +381,6 @@ export function embeddedArtifactOf(shape: CanvasShape): CanvasEmbeddedArtifact |
   return shape.htmlArtifactId ? { id: shape.htmlArtifactId, kind: 'html' } : null
 }
 
-export function htmlFrameVersionId(shape: CanvasShape): string | undefined {
-  return isHtmlFrame(shape) ? embeddedArtifactOf(shape)?.versionId : undefined
-}
-
 export function isRunningAppFrame(shape: CanvasShape): boolean {
   return shape.type === 'frame' && Boolean(shape.runningApp?.url)
 }

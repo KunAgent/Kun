@@ -1,34 +1,18 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import {
-  constants,
-  createReadStream
-} from 'node:fs'
-import {
-  chmod,
-  copyFile,
   lstat,
-  mkdir,
   readFile,
-  readdir,
-  readlink,
-  realpath,
   rename,
   rm,
-  stat,
-  symlink,
   unlink,
-  utimes,
   writeFile
 } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { dirname, join, relative, resolve } from 'node:path'
 import {
   STORAGE_RELOCATION_SCHEMA_VERSION,
-  STORAGE_RELOCATION_PROGRESS_MESSAGE_MAX_LENGTH,
   StorageRelocationOperationJournalSchema,
   StorageRelocationPreflightPlanSchema,
   StorageRelocationProgressSchema,
-  StorageRelocationStatusSchema,
   isStorageRelocationPhaseTransitionAllowed,
   storageRelocationRequiredBytes,
   type StorageRelocationActiveWork,
@@ -38,16 +22,13 @@ import {
   type StorageRelocationPreflightPlan,
   type StorageRelocationProgress,
   type StorageRelocationReport,
-  type StorageRelocationRoot,
-  type StorageRelocationRootName,
-  type StorageRelocationStatus
+  type StorageRelocationRoot
 } from '../../shared/storage-relocation'
 import {
   STORAGE_RELOCATION_OWNERSHIP_MARKER,
   STORAGE_RELOCATION_ROOT_NAMES,
   backupRootPath,
   copyWindowsAcls,
-  hardenStorageDestinationAcl,
   inspectStorageRoot,
   inspectWindowsVolume,
   stagingRootPath,

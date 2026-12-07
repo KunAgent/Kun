@@ -1,21 +1,10 @@
 import { describe, expect, test, vi } from 'vitest'
-import type {
-  AgentOptions,
-  Run,
-  RunResult,
-  SDKAgent,
-  SDKMessage
-} from '@cursor/sdk'
+import type { Run, RunResult, SDKMessage } from '@cursor/sdk'
 import { CapabilityRegistry } from '../../adapters/tool/capability-registry.js'
 import { InMemoryApprovalGate } from '../../adapters/in-memory-approval-gate.js'
 import { LocalToolHost } from '../../adapters/tool/local-tool-host.js'
 import { createCreatePlanTool } from '../../adapters/tool/create-plan-tool.js'
-import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
-import {
-  createCursorSdkRuntime,
-  type CursorSdkRuntimeFactoryDeps
-} from './cursor-sdk-runtime-factory.js'
-import type { CursorSdkApi } from './cursor-sdk-runtime.js'
+import { createCursorSdkRuntime } from './cursor-sdk-runtime-factory.js'
 
 function messages(values: SDKMessage[]): AsyncGenerator<SDKMessage, void> {
   return (async function* () {

@@ -286,4 +286,3 @@ export function advanceMotionPlayback(
   }
 }
 
-export const evaluateTimelineTarget = evaluateMotionTarget

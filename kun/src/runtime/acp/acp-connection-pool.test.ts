@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { AcpConnectionPool } from './acp-connection-pool.js'
 import type { AcpConnection } from './acp-connection.js'
 

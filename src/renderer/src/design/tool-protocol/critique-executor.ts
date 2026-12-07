@@ -1,6 +1,6 @@
 import { lintDesignSystem, type LintFinding } from '../canvas/design-lint'
 import { executeOps } from '../canvas/shape-ops'
-import type { CanvasDocument, CanvasShape } from '../canvas/canvas-types'
+import type { CanvasDocument } from '../canvas/canvas-types'
 import {
   invocationInputRecord,
   labelForInvocation,

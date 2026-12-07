@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { rm, stat, type FileHandle } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import { RuntimeEvent as RuntimeEventSchema, type RuntimeEvent } from '../../contracts/events.js'
 import { type TurnItem } from '../../contracts/items.js'
 import { yieldToEventLoop } from '../hybrid/hybrid-thread-support.js'
@@ -16,22 +16,6 @@ const DEFAULT_ITEM_HISTORY_MAX_RECORD_BYTES = 16 * 1024 * 1024
 export const DEFAULT_EVENT_REPLAY_MAX_RECORD_BYTES = 4 * 1024 * 1024
 /** Let lease/heartbeat timers run while parsing large append-only logs. */
 const YIELD_EVERY_LINES = 64
-
-export function compactUsageEvents(
-  events: RuntimeEvent[],
-  options: { nowIso: string; retentionDays: number }
-): RuntimeEvent[] {
-  const cutoffMs = Date.parse(options.nowIso) - options.retentionDays * MS_PER_DAY
-  if (!Number.isFinite(cutoffMs)) return events
-  const usageByIndex = new Map<number, RuntimeEvent>()
-  for (let index = 0; index < events.length; index += 1) {
-    const event = events[index]
-    if (event?.kind === 'usage') usageByIndex.set(index, event)
-  }
-  if (usageByIndex.size === 0) return events
-  const keepUsage = retainedUsageIndexes(usageByIndex, cutoffMs)
-  return events.filter((event, index) => event.kind !== 'usage' || keepUsage.has(index))
-}
 
 /**
  * Compact usage rows in an events.jsonl without materializing the whole file.

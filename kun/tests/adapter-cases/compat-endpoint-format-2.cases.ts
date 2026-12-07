@@ -8,16 +8,10 @@ import type { ModelEndpointFormat } from '../../src/contracts/model-endpoint-for
 
 import type { ModelRequest, ModelStreamChunk } from '../../src/ports/model-client.js'
 
-import {
-  makeAssistantTextItem,
-  makeCompactionItem,
-  makeGoalContextItem,
-  makeUserItem
-} from '../../src/domain/item.js'
+import { makeAssistantTextItem, makeGoalContextItem, makeUserItem } from '../../src/domain/item.js'
 
-import { GRAPH_DEFINE_PLAN_INPUT_JSON_SCHEMA } from '../../src/adapters/tool/graph-mode-tool-provider.js'
 
-import { createCompatRequestCodecs, normalizeToolSpecs } from '../../src/adapters/model/compat-request-builder.js'
+import { createCompatRequestCodecs } from '../../src/adapters/model/compat-request-builder.js'
 
 type CapturedCall = { url: string; body: Record<string, unknown> }
 

@@ -1,5 +1,10 @@
 import { execFile } from 'node:child_process'
-import { lstat, mkdir, readdir, realpath, statfs } from 'node:fs/promises'
+import {
+  lstat,
+  readdir,
+  realpath,
+  statfs
+} from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, parse, resolve, win32 } from 'node:path'
 import { promisify } from 'node:util'
@@ -147,14 +152,6 @@ async function nearestExistingPath(path: string): Promise<string> {
       if (parent === current) throw error
       current = parent
     }
-  }
-}
-
-export async function ensureDestinationIsEmpty(path: string): Promise<void> {
-  await mkdir(path, { recursive: true, mode: 0o700 })
-  const entries = await readdir(path)
-  if (entries.length > 0) {
-    throw new Error('destination_not_empty: Choose an empty folder reserved for Kun data.')
   }
 }
 

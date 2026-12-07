@@ -1,7 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import {
   defaultClawSettings,
   defaultDesignSettings,
@@ -16,10 +13,8 @@ import {
 } from '../../shared/app-settings'
 import type { WriteInlineCompletionRequest } from '../../shared/write-inline-completion'
 import {
-  buildWriteInlineCompletionPrompt,
   clearWriteInlineCompletionDebugEntries,
   listWriteInlineCompletionDebugEntries,
-  parseWriteInlineAction,
   requestWriteInlineCompletion
 } from './write-inline-completion-service'
 import { clearWriteRetrievalCache } from './write-retrieval-service'

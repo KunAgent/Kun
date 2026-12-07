@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SUPPORTED_EXTENSION_API_VERSIONS } from '@kun/extension-api'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { InMemorySessionStore } from '../../src/adapters/in-memory-session-store.js'
@@ -8,11 +8,10 @@ import { InMemoryThreadStore } from '../../src/adapters/in-memory-thread-store.j
 import { createThreadRecord } from '../../src/domain/thread.js'
 import { UsageService } from '../../src/services/usage-service.js'
 import { createKunServeRuntime, seedUsageCarryover } from '../../src/server/runtime-factory.js'
-import type { UsageSnapshot } from '../../src/contracts/usage.js'
 import type { SessionStore } from '../../src/ports/session-store.js'
 import { KunCapabilitiesConfig } from '../../src/contracts/capabilities.js'
 import { startLlmDebugRoundIfEnabled } from '../../src/services/llm-debug-recorder.js'
-import { usage, writeConfigurationExtension, writeConfigurationFixtureRunner, writeLazyFixtureRunner, writeLazyToolExtension } from '../support/runtime-factory-fixtures.js'
+import { usage } from '../support/runtime-factory-fixtures.js'
 
 describe('runtime factory usage carryover', () => {
   const tempDirs: string[] = []

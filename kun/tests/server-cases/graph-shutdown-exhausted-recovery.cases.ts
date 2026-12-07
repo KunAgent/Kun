@@ -3,8 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { InMemoryThreadStore } from '../../src/adapters/in-memory-thread-store.js'
-import { InMemoryEventBus } from '../../src/adapters/in-memory-event-bus.js'
-import { InMemorySessionStore } from '../../src/adapters/in-memory-session-store.js'
 import { InMemoryArtifactStore } from '../../src/artifacts/artifact-store.js'
 import {
   GRAPH_CONTRACT_VERSION,
@@ -13,12 +11,6 @@ import {
 } from '../../src/contracts/graph.js'
 import { createThreadRecord } from '../../src/domain/thread.js'
 import { createTurnRecord } from '../../src/domain/turn.js'
-import { ContextCompactor } from '../../src/loop/context-compactor.js'
-import { InflightTracker } from '../../src/loop/inflight-tracker.js'
-import { SteeringQueue } from '../../src/loop/steering-queue.js'
-import { SequentialIdGenerator } from '../../src/ports/id-generator.js'
-import { RuntimeEventRecorder } from '../../src/services/runtime-event-recorder.js'
-import { TurnService } from '../../src/services/turn-service.js'
 import type { GraphParentAuthority } from '../../src/graph/index.js'
 import {
   testAssignmentSnapshot,

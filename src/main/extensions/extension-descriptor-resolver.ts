@@ -1,7 +1,7 @@
 import { ExtensionManifestSchema, type ExtensionManifest } from '@kun/extension-api'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { z } from 'zod'
 import type { ExtensionRuntimeRequestResult, ExtensionHostSurface } from '../../shared/extension-ipc'
 import type { ExtensionResourceDescriptor } from './extension-resource-protocol'
@@ -216,7 +216,3 @@ export class ExtensionDescriptorResolver {
   }
 }
 
-export function viewEntryDirectory(entry: string): string {
-  const directory = dirname(entry).replace(/\\/g, '/')
-  return directory === '.' ? '' : directory
-}

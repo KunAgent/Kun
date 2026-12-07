@@ -1,6 +1,3 @@
-/** Legacy recipient label retained for isolated operator records; it does not gate model selection. */
-export const GOOGLE_WORKSPACE_MODEL_PROVIDER = 'DeepSeek API'
-
 export class GoogleWorkspaceModelPolicyError extends Error {
   readonly code = 'google_data_provider_not_approved'
   constructor(message = 'Enable Gmail sharing for this private conversation before using its email data.') {

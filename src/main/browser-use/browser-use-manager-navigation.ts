@@ -1,7 +1,3 @@
-import type { Rectangle } from 'electron'
-import type {
-  BrowserUseMode
-} from '../../shared/browser-use'
 import type { KunBrowserUseSettingsV1 } from '../../shared/app-settings'
 import {
   BrowserUseToolResult,
@@ -38,7 +34,6 @@ import {
   randomToken,
   resultError,
   resultOk,
-  roundRect,
   safeOrigin,
   sanitizePageTitle,
   withBrowserUseDeadline,

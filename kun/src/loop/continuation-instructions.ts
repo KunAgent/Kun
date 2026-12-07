@@ -400,16 +400,6 @@ export function hasSuccessfulCreatePlanResult(items: readonly TurnItem[], turnId
   return satisfied
 }
 
-export function latestUserMessageText(items: readonly TurnItem[], turnId: string): string {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index]
-    if (item?.turnId === turnId && item.kind === 'user_message' && item.text.trim()) {
-      return item.text.trim()
-    }
-  }
-  return ''
-}
-
 export function userInputUnavailableInstruction(): string {
   return [
     'The `user_input` and `request_user_input` tools are unavailable for this turn because the initiating client cannot answer structured prompts.',

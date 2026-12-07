@@ -599,19 +599,6 @@ export function rememberCodeWorkspaceRoots(
   return next
 }
 
-export function forgetCodeWorkspaceRoot(
-  currentRoots: readonly string[],
-  workspaceRoot: string
-): string[] {
-  const normalized = normalizeWorkspaceRoot(workspaceRoot)
-  const key = workspaceRootIdentityKey(normalized)
-  const next = compactCodeWorkspaceRoots(
-    currentRoots.filter((root) => workspaceRootIdentityKey(normalizeWorkspaceRoot(root)) !== key)
-  )
-  saveCodeWorkspaceRoots(next)
-  return next
-}
-
 export function mergeComposerPickList(upstreamOk: boolean, upstreamIds: string[]): string[] {
   const ordered = new Set<string>()
   for (const id of DEFAULT_COMPOSER_MODEL_IDS) {

@@ -1,16 +1,5 @@
 import type { PetActionRequest, PetActionResult, PetActivityItem, PetActivitySnapshot } from '../../shared/pets'
 
-export type PetThreadRecord = { id: string }
-
-export function resolvePetNavigation(input: {
-  request: Extract<PetActionRequest, { type: 'reply' | 'open' }>
-  threads: readonly PetThreadRecord[]
-}): { threadId: string } | { missing: true } {
-  const known = new Set(input.threads.map((thread) => thread.id))
-  if (!known.has(input.request.threadId)) return { missing: true }
-  return { threadId: input.request.threadId }
-}
-
 export function validatePetStop(input: {
   request: Extract<PetActionRequest, { type: 'stop' }>
   snapshot: PetActivitySnapshot | null

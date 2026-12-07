@@ -7,8 +7,6 @@
 import { BulletList } from '@tiptap/extension-list'
 import { TableCell, TableHeader } from '@tiptap/extension-table'
 import { Link } from '@tiptap/extension-link'
-import { mergeAttributes } from '@tiptap/core'
-
 export const WriteBulletList = BulletList.extend({
   addAttributes() {
     return {
@@ -56,9 +54,3 @@ export const WriteLink = Link.extend({
   }
 })
 
-/** Image attrs for `[![][id]]`-style reference images. */
-export const writeImageReferenceAttributes = {
-  identifier: { default: null, rendered: false },
-  label: { default: null, rendered: false },
-  reference: { default: null, rendered: false }
-}

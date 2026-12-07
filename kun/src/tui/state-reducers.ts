@@ -1,14 +1,7 @@
 import type { ContextSnapshotEvent, RuntimeEvent } from '../contracts/events.js'
-import type { UsageSnapshot } from '../contracts/usage.js'
-import type {
-  ApprovalTurnItem,
-  TurnItem,
-  UserInputQuestionSchema,
-  UserInputTurnItem
-} from '../contracts/items.js'
+import type { TurnItem } from '../contracts/items.js'
 import type { Turn } from '../contracts/turns.js'
-import type { DelegationDiagnostics, ThreadDetail } from './client.js'
-import type { z } from 'zod'
+import type { ThreadDetail } from './client.js'
 import type { ProjectedApprovalReview, ProjectedChildRun, ProjectedTurnActivity, ThreadProjection } from './state-types.js'
 
 export function normalizedSelection(value: string | undefined): string {

@@ -1,15 +1,6 @@
-import { createHash } from 'node:crypto'
-import { access, realpath, stat } from 'node:fs/promises'
-import { delimiter, isAbsolute, join } from 'node:path'
-import { constants } from 'node:fs'
-import { spawn, type ChildProcessByStdio } from 'node:child_process'
-import type { Readable } from 'node:stream'
-import { terminateSpawnTree } from '../adapters/tool/builtin-tool-utils.js'
+import { join } from 'node:path'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
-import {
-  ExtensionMediaHandleService,
-  type ResolvedMediaHandle
-} from './extension-media-handle-service.js'
+import { type ResolvedMediaHandle } from './extension-media-handle-service.js'
 import { ExtensionMediaProcessError, type MediaExecutableName, type MediaProbeMetadata } from './extension-media-process-service-contracts.js'
 
 export function normalizeProbeJson(stdout: Buffer, input: ResolvedMediaHandle): MediaProbeMetadata {

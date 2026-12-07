@@ -10,7 +10,6 @@ import {
 import {
   Pin,
   Plus,
-  ScanSearch,
   X,
   type LucideIcon
 } from 'lucide-react'
@@ -41,7 +40,6 @@ import {
 } from '../../extensions/contribution-registry'
 import {
   BUILTIN_RIGHT_PANEL_IDS,
-  isExtensionContributionId,
   workerIdFromSessionTab,
   type RightPanelContributionId
 } from '../../extensions/contribution-ids'
@@ -385,6 +383,3 @@ export function codeRightTabDomIds(prefix: string, id: RightPanelContributionId)
   }
 }
 
-export function isCodeRightExtensionTab(id: RightPanelContributionId): boolean {
-  return isExtensionContributionId(id)
-}

@@ -1,18 +1,3 @@
-import { useCanvasShapeStore } from "../canvas-shape-store"
-import { useCanvasViewportStore } from "../canvas-viewport-store"
-import {
-  createDefaultShape,
-  shapeGeometry,
-  type CanvasShape,
-  type Rect,
-  type ShapeType
-} from "../canvas-types"
-import { placeRectInViewportAvoiding } from "../canvas-placement"
-import { useDesignSystemStore } from "../design-system-store"
-import { resolveTokenPatch, type ComponentDef, type DesignToken, type TokenProp } from "../design-system-types"
-import type { OpError } from "../shape-ops"
-import { normalizeDesignTarget, type DesignTarget } from "../../design-context"
-import { useDesignWorkspaceStore } from "../../design-workspace-store"
 import { DEFAULT_SEED } from './foundation'
 
 export function normalizeHex(value: string | undefined): string | null {

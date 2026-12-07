@@ -1,7 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import {
   closeSync,
-  existsSync,
   fstatSync,
   lstatSync,
   openSync,
@@ -260,6 +259,3 @@ function readBinaryHashCached(input: BinaryHashCacheInput): string | undefined {
   return actualBinaryHash
 }
 
-export function isUnmanagedLegacyBinaryPresent(userDataDir: string, binaryName: string): boolean {
-  return existsSync(legacyAgentSdkBinaryPath(userDataDir, binaryName))
-}

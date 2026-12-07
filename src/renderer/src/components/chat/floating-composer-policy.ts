@@ -1,4 +1,3 @@
-import type { ReactElement } from 'react'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import type { KunSpeechToTextSettingsV1, CodeAgentPresetV1 } from '@shared/app-settings'
 import { isSpeechToTextConfigured } from '@shared/speech-to-text'
@@ -13,7 +12,7 @@ import type {
 } from './FloatingComposerExecutionPicker'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import type { ComposerReasoningEffort } from './FloatingComposerModelPicker'
-import type { PendingUserInputBlock, ResolveUserInput } from './use-composer-user-input'
+import type { ResolveUserInput } from './use-composer-user-input'
 import type { DesignTaskComposerProfile } from './FloatingComposerTaskProfile'
 import type { ComposerTaskSurface } from './FloatingComposerTaskSurfacePicker'
 import { queuedMessageGuidancePayload } from '../../store/queued-message-guidance'

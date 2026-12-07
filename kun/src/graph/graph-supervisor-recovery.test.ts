@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  GraphReviewResultV1Schema,
   GraphRunSummaryV1Schema,
   type GraphDomainEventV1,
   type GraphNodeAttemptV1,
@@ -11,7 +10,6 @@ import { applyGraphEvent } from './graph-reducer.js'
 import { GraphSupervisor } from './graph-supervisor.js'
 import {
   testAssignmentSnapshot,
-  testCompletedChild,
   testGraphConfig,
   testGraphEnvelope,
   testGraphPlan

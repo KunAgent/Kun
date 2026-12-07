@@ -1,18 +1,13 @@
-import { describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { InMemorySessionStore } from '../../src/adapters/in-memory-session-store.js'
 import { InMemoryEventBus } from '../../src/adapters/in-memory-event-bus.js'
 import { InMemoryThreadStore } from '../../src/adapters/in-memory-thread-store.js'
 import { SequentialIdGenerator } from '../../src/ports/id-generator.js'
 import { ThreadService } from '../../src/services/thread-service.js'
 import { RuntimeEventRecorder } from '../../src/services/runtime-event-recorder.js'
-import { createThreadRecord, touchThread } from '../../src/domain/thread.js'
+import { touchThread } from '../../src/domain/thread.js'
 import { createTurnRecord, startTurn } from '../../src/domain/turn.js'
-import { makeAssistantTextItem, makeToolCallItem, makeToolResultItem, makeUserItem } from '../../src/domain/item.js'
+import { makeAssistantTextItem, makeToolCallItem, makeUserItem } from '../../src/domain/item.js'
 import type { TurnItem } from '../../src/contracts/items.js'
-import { DEFAULT_KUN_MODEL } from '../../src/config/kun-config.js'
 
 export function buildService(): {
   service: ThreadService

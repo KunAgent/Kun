@@ -1,30 +1,18 @@
-import type { Dispatch, ReactElement, ReactNode, SetStateAction } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { TFunction } from 'i18next'
+import type { ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { managedAccountForRoute } from '../../../../../kun/src/contracts/harness-accounts'
-import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plug, Plus, Power, Search, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import type {
-  KunRuntimeSettingsPatchV1,
   KunRuntimeSettingsV1,
   KunSubagentProfileV1,
   KunSubagentSurfaceV1,
   KunSubagentsSettingsV1,
-  ModelProviderModelProfileV1,
   ModelReasoningEffort
 } from '@shared/app-settings'
-import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
-import { KUN_RUNTIME_TOOLS_PATH, kunDelegationProfilesPath } from '@shared/kun-endpoints'
-import type { CoreRuntimeToolDiagnosticsJson } from '../../agent/kun-contract'
-import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { confirmDialog } from '../../lib/confirm-dialog'
 import { useChatStore } from '../../store/chat-store'
-import { SettingsSubTabs, SettingsTabPanel, Toggle } from '../settings-controls'
 import { AgentKun } from './AgentKun'
-import {
-  BUILTIN_AGENT_CATALOG,
-  type BuiltinAgentCategory
-} from '../../../../../kun/src/delegation/builtin-agent-catalog'
+import { BUILTIN_AGENT_CATALOG } from '../../../../../kun/src/delegation/builtin-agent-catalog'
 
 export type { SubagentSettingsEditorProps } from './subagent-settings-support'
 import {
@@ -32,24 +20,15 @@ import {
   BUILTIN_AGENT_BY_ID,
   BUILTIN_AGENTS,
   BUILTIN_IDS,
-  BUILTIN_TOOL_NAMES,
   EMPTY_SUBAGENTS,
-  loadCapabilityCatalog,
   loadWorkspaceAgentCatalog,
-  newProfile,
-  normalizeStoredReasoning,
-  PRESET_COLORS,
   profileAvailableOnSurface,
   profileSurfaces,
-  REASONING_OPTIONS,
-  resolveReasoningOptions,
   SETTINGS_PAGE_SIZE,
-  SURFACE_TABS,
   workspaceProfileToKun,
   type AgentCatalogFilter,
   type AgentCategory,
   type AgentCategoryFilter,
-  type CapabilityCatalog,
   type CatalogAgent,
   type RoleSlot,
   type SubagentSettingsEditorProps,
@@ -57,33 +36,8 @@ import {
   type SurfaceTab,
   type WorkspaceAgentJson
 } from './subagent-settings-support'
-import {
-  AgentCatalogToolbar,
-  CategoryBatchControls,
-  CatalogPagination,
-  CompactPolicySetting,
-  EditorSettingsCard,
-  ExtensionAgentsControl,
-  SurfaceTabs,
-  agentCategoryLabel,
-  categoryConfigurationSummary
-} from './SubagentCatalogControls'
-import {
-  AgentCategorySection,
-  AgentDetailsPanel,
-  BoundedNumberInput,
-  CatalogAgentRow,
-  EmptyCatalogState
-} from './SubagentCatalogViews'
-import {
-  ModelSelect,
-  ReasoningEffortPicker,
-  Row,
-  RowActions,
-  SubagentPanelHeader
-} from './SubagentProfileControls'
+import { SubagentPanelHeader } from './SubagentProfileControls'
 export { SubagentPanelHeader } from './SubagentProfileControls'
-import { ProfileDialog } from './SubagentProfileDialog'
 import { SubagentSettingsContent } from './SubagentSettingsContent'
 import { LIST_EXIT_CLEAR_CLEANUP_MS, useListExitMotion } from '../sidebar/use-list-exit-motion'
 export function SubagentSettingsEditor({

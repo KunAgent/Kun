@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatBlock, NormalizedThread, ThreadGoal, ThreadGoalStatus } from '../agent/types'
+import type { NormalizedThread, ThreadGoal, ThreadGoalStatus } from '../agent/types'
 import type {
   ChatState,
   ChatStoreGet,

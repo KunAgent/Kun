@@ -1,16 +1,14 @@
 import { prepareExplicitProviderRemoval } from './provider-removal-test-helpers.js'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ExtensionCredentialStore } from './extension-credential-store.js'
 import { configureManagerAtomicJsonClient } from '../extensions/atomic-json.js'
 import {
-  isModelConnectionCredentialSourceId,
   ModelConnectionConflictError,
   ModelConnectionRegistry
 } from './model-connection-registry.js'
-import { CodexOAuthCredentialRefresher } from './codex-oauth-credential-refresher.js'
 
 const roots: string[] = []
 

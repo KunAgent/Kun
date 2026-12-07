@@ -139,8 +139,3 @@ export function MobileHome({
   )
 }
 
-export function MobileBackButton({ label, onBack }: { label: string; onBack: () => void }) {
-  return <button type="button" className="kun-mobile-icon-button" onClick={onBack} aria-label={label}>
-    <ArrowLeft size={20} aria-hidden />
-  </button>
-}

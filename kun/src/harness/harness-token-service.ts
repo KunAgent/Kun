@@ -15,13 +15,6 @@ import type { HarnessId } from '../contracts/harness.js'
  */
 export type HarnessTokenScope = 'gateway' | 'kun-tools' | 'worker-callback' | 'hook-ingest'
 
-export const HARNESS_TOKEN_SCOPES: readonly HarnessTokenScope[] = [
-  'gateway',
-  'kun-tools',
-  'worker-callback',
-  'hook-ingest'
-]
-
 export type HarnessTokenRoute = {
   providerId: string
   model: string

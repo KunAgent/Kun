@@ -178,20 +178,6 @@ export function contextWindowModeFor(modes: {
   return (context) => modes.modeFor(context.threadId, context.turnId)
 }
 
-export async function persistRuntimeMcpConfig(
-  dataDir: string,
-  mcp: KunCapabilitiesConfig['mcp']
-): Promise<void> {
-  const target = join(dataDir, 'config.json')
-  await updateRuntimeJson(target, (current) => ({
-    ...current,
-    capabilities: {
-      ...objectSection(current.capabilities),
-      mcp
-    }
-  }))
-}
-
 export async function persistRuntimeSkillsConfig(
   dataDir: string,
   skills: KunCapabilitiesConfig['skills']

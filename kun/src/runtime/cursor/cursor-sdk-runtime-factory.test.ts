@@ -7,9 +7,7 @@ import type {
   SDKMessage
 } from '@cursor/sdk'
 import { CapabilityRegistry } from '../../adapters/tool/capability-registry.js'
-import { InMemoryApprovalGate } from '../../adapters/in-memory-approval-gate.js'
 import { LocalToolHost } from '../../adapters/tool/local-tool-host.js'
-import { createCreatePlanTool } from '../../adapters/tool/create-plan-tool.js'
 import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import {
   createCursorSdkRuntime,

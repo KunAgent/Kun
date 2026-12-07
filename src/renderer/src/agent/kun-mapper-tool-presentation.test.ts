@@ -1,14 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
-import {
-  chatBlockFromItem,
-  dispatchKunRuntimeEvent,
-  dispatchKunRuntimeEvents,
-  mergeChatBlocks,
-  runtimeProjectionActionsFromEvent,
-  threadFromCore
-} from './kun-mapper'
-import type { CoreRuntimeEventJson, CoreTurnItemJson } from './kun-contract'
-import type { ThreadErrorOptions, ThreadEventSink } from './types'
+import { describe, expect, it } from 'vitest'
+import { chatBlockFromItem, mergeChatBlocks } from './kun-mapper'
+import type { ThreadEventSink } from './types'
 import {
   PRESENTATION_STUDIO_EXTENSION_ID,
   presentationStudioCanonicalToolId,

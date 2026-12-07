@@ -3,7 +3,6 @@ import {
   PruneCommitRequest,
   PrunePreviewRequest,
   PrunePreviewResponse,
-  PruneThreadRequest,
   PruneThreadResponse,
   RestoreSnapshotResponse,
   ThreadSnapshotsResponse,

@@ -2,7 +2,7 @@ import type { ProviderAuthProfile, ProviderHeaderProfile } from '../../contracts
 import type { ModelCapabilityMetadata } from '../../contracts/capabilities.js'
 import type { UsageSnapshot } from '../../contracts/usage.js'
 import type { ModelRequestRetryConfig } from '../../config/kun-config.js'
-import type { ModelClient, ModelStreamChunk } from '../../ports/model-client.js'
+import type { ModelStreamChunk } from '../../ports/model-client.js'
 import type { LlmDebugSink } from '../../services/llm-debug-recorder.js'
 import type { ModelEndpointFormat } from '../../contracts/model-endpoint-format.js'
 import type { ModelStreamLimits } from './model-stream-resource-budget.js'

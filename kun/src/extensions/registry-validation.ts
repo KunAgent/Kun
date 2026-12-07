@@ -4,7 +4,6 @@ import {
   ExtensionRegistrySchema as PublicExtensionRegistrySchema,
   type ExtensionRegistry as PublicExtensionRegistry
 } from '@kun/extension-api'
-import { AtomicJsonFile } from './atomic-json.js'
 import { extensionError } from './errors.js'
 import { assertCanonicalPackagePath, parseExtensionManifest, manifestId } from './manifest.js'
 import { assertExtensionId, ExtensionPaths } from './paths.js'
@@ -13,11 +12,10 @@ import {
   type DevelopmentExtensionRecord,
   type ExtensionRegistryDocument,
   type ExtensionRegistryEntry,
-  type InstalledExtensionVersion,
-  type ResolvedExtension
+  type InstalledExtensionVersion
 } from './types.js'
 
-import type { ExtensionRegistrySwitchSnapshot, ExtensionVersionSwitchTarget, RegisterVersionOptions } from './registry.js'
+import type { ExtensionRegistrySwitchSnapshot, ExtensionVersionSwitchTarget } from './registry.js'
 
 export function emptyRegistry(now: Date): ExtensionRegistryDocument {
   return {

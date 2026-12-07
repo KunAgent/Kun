@@ -2,20 +2,17 @@ import type { HandoffContinuationFailure } from './handoff-continuation'
 import type { CoreChildRuntimeMetadataJson } from './kun-contract-child'
 import type { MemoryRelationAnnotation } from '@shared/memory-working-context'
 export type { CoreChildRunActivityJson, CoreChildLauncher, CoreChildRuntimeMetadataJson } from './kun-contract-child'
-import { GUI_PLAN_CREATE_PLAN_TOOL_NAME } from '@shared/gui-plan'
 import type { AdeDelegatedTransport } from '@shared/ade-harnesses'
 import type { CoreApprovalActionJson } from './kun-contract-approval'
 import type {
   CoreAttachmentDiagnosticsJson,
   CoreAttachmentMetadataJson,
-  CoreAttachmentTextFallbackJson,
   CoreComposerContextAttachmentJson,
   CoreItemStatus,
   CoreMemoryDiagnosticsJson,
   CoreMemoryRecordJson,
   CoreRuntimeCapabilityManifestJson,
   CoreThreadGoalJson,
-  CoreThreadStatus,
   CoreThreadTodoListJson,
   CoreTurnStatus,
   CoreUserFileReferenceJson
@@ -149,13 +146,6 @@ export type CoreRuntimeSkillsResponseJson = {
   roots?: string[]
   skills?: CoreRuntimeSkillJson[]
   validationErrors?: Array<Record<string, unknown> | string>
-}
-
-export type CoreWebSourceJson = {
-  sourceId?: string
-  url?: string
-  title?: string
-  retrievedAt?: string
 }
 
 export type CoreModelRequestFailureJson = {
@@ -296,23 +286,6 @@ export type CoreTurnItemJson = {
   reviewText?: string
 }
 
-export type CoreComponentPrototypeJson = {
-  version: 1
-  status: 'preparing' | 'running' | 'completed' | 'failed'
-  artifactId: string
-  title: string
-  relativePath: string
-  viewport: { width: number; height: number }
-  /** Missing on historical component-designer payloads. */
-  producer?: 'main-agent' | 'component-designer'
-  profile?: 'component-designer'
-  childId?: string
-  byteSize?: number
-  contentHash?: string
-  summary?: string
-  error?: string
-}
-
 export type CoreReviewTargetJson =
   | { kind: 'uncommittedChanges' }
   | { kind: 'baseBranch'; branch: string }
@@ -335,24 +308,6 @@ export type CoreReviewOutputJson = {
   overallCorrectness: 'patch is correct' | 'patch is incorrect'
   overallExplanation: string
   overallConfidenceScore: number
-}
-
-/**
- * Structured plan metadata from a `create_plan` tool result; mirrors the Kun
- * output contract so the Plan panel reloads without parsing assistant prose.
- */
-export type CorePlanToolResultJson = {
-  summary?: string
-  plan_id: string
-  workspace_root: string
-  relative_path: string
-  absolute_path?: string
-  source_request?: string
-  title?: string
-  operation: 'draft' | 'refine'
-  saved_at: string
-  content_hash?: string
-  byte_size?: number
 }
 
 export type CoreStartTurnResponseJson = {
@@ -410,22 +365,6 @@ export type CoreResumeSessionMetadataJson = {
   sourceDesignDocumentTarget?: DesignDocumentTarget
   requiresIndependentDesignTarget: boolean
 }
-
-/** Optional plan context on a start-turn request for the `create_plan` tool. */
-export type CoreStartTurnPlanContextJson = {
-  operation: 'draft' | 'refine'
-  workspaceRoot: string
-  relativePath: string
-  planId: string
-  sourceRequest?: string
-  title?: string
-}
-
-/**
- * Native Kun plan tool name. Re-exported alongside the shared
- * constant for renderer consumers.
- */
-export const CORE_PLAN_TOOL_NAME = GUI_PLAN_CREATE_PLAN_TOOL_NAME
 
 export type CoreUsageSnapshotJson = {
   promptTokens?: number
@@ -634,14 +573,6 @@ export type CoreRuntimeEventJson = {
   modelRequestFailure?: CoreModelRequestFailureJson
   severity?: 'info' | 'warning' | 'error'
   child?: CoreChildRuntimeMetadataJson
-}
-
-export type RuntimeErrorJson = {
-  code?: string
-  error?: string | { message?: string; status?: number }
-  message?: string
-  details?: unknown
-  severity?: 'info' | 'warning' | 'error'
 }
 
 export type CoreQueuedTurnJson = {

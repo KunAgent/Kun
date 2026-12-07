@@ -23,10 +23,6 @@ async function loadListing(root: string, force: boolean): Promise<Listing | null
   return listing
 }
 
-export function clearWorkspaceFileSearchCache(): void {
-  listingCache.clear()
-}
-
 export type WorkspaceFileSearch = {
   loading: boolean
   hits: ChatFileTreeSearchHit[]

@@ -7,8 +7,7 @@ import {
   isSafeUiPluginBackgroundPath,
   isSafeUiPluginFigurePath,
   normalizeUiPluginManifest,
-  resolveUiPluginFigure,
-  UI_PLUGIN_LIMITS
+  resolveUiPluginFigure
 } from './ui-plugin'
 
 const validManifest = {

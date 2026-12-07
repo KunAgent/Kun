@@ -2,12 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { RuntimeEvent } from '../contracts/events.js'
 import {
   compareReplayReports,
-  evaluateReplayBudget,
-  evaluateReplayQuality,
-  formatReplayReportMarkdown,
   replaySuiteDefinitionHash,
   ReplaySuiteSchema,
-  runReplaySuite,
   SseMessageDecoder,
   summarizeReplayEvents,
   summarizeReplayRuns,
@@ -15,7 +11,6 @@ import {
   type ReplayReport,
   type ReplayRunResult
 } from './replay-benchmark.js'
-import { buildRuntimeCapabilityManifest } from '../contracts/capabilities.js'
 
 const baseTimestamp = Date.parse('2026-06-29T00:00:00.000Z')
 

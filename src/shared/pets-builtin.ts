@@ -26,6 +26,3 @@ export function isBuiltinPetId(value: unknown): value is BuiltinPetId {
   return typeof value === 'string' && (BUILTIN_PET_IDS as readonly string[]).includes(value)
 }
 
-export function isKunPetId(value: string): boolean {
-  return (KUN_PET_IDS as readonly string[]).includes(value)
-}

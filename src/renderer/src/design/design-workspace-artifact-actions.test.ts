@@ -2,11 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultDesignSettings, type AppSettingsV1 } from '@shared/app-settings'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { useDesignWorkspaceStore } from './design-workspace-store'
-import {
-  flushPendingDocumentsIndexes,
-  persistDocumentsIndex
-} from './design-document-persistence'
-import { flushDesignPersistenceQueue } from './design-persistence-coordinator'
 import { buildHtmlSiblingManifest } from './design-pages'
 import type { DesignArtifact, DesignDocument } from './design-types'
 

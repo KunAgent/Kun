@@ -187,12 +187,3 @@ export type PaperListMeta = {
   papers: PaperListEntryMeta[]
 }
 
-/** `paper_details` sideband: one fully resolved record. */
-export type PaperDetailsMeta = {
-  version: 1
-  paper: PaperSearchCardHit & {
-    tldr?: string
-    fieldsOfStudy?: string[]
-    openAccess?: boolean
-  }
-}

@@ -1,11 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { rm } from 'node:fs/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildRuntimeCapabilityManifest } from '../../src/contracts/capabilities.js'
 import { ThreadSchema } from '../../src/contracts/threads.js'
-import { publishRuntimeDiscovery } from '../../src/server/runtime-discovery.js'
-import { KunTuiClient, TuiClientError, resolveTuiConnection } from '../../src/tui/client.js'
+import { KunTuiClient } from '../../src/tui/client.js'
 import { testTuiGraphRun } from '../../src/tui/graph-mode.test-support.js'
 import type { TuiOptions } from '../../src/tui/options.js'
 

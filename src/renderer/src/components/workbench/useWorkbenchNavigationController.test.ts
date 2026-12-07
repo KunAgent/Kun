@@ -16,7 +16,6 @@ import { useChatStore } from '../../store/chat-store'
 import { markSddAssistantThread } from '../../sdd/sdd-thread-registry'
 import type { SddDraft } from '../../sdd/sdd-draft-store'
 import { useSddDraftStore } from '../../sdd/sdd-draft-store'
-import type { RightPanelMode } from '../chat/WorkbenchTopBar'
 import {
   designDocumentRefForWorkbenchThread,
   isWorkbenchDesignThread,

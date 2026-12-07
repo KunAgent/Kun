@@ -1,29 +1,8 @@
-import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
-import { z } from 'zod'
-import { assertManagerAtomicJsonPath, AtomicJsonFile } from '../extensions/atomic-json.js'
-import type { ServeProviderConfig } from '../config/kun-config.js'
-import type { ModelCapabilityMetadata } from '../contracts/capabilities.js'
 import {
-  ModelConnectionConnectRequestSchema,
-  ModelConnectionCredentialCommitRequestSchema,
-  ModelConnectionCredentialFenceRequestSchema,
-  ModelConnectionCredentialPrepareRequestSchema,
-  ModelConnectionCredentialRequestSchema,
-  ModelConnectionGlobalsRequestSchema,
-  ModelConnectionPatchRequestSchema,
-  ModelConnectionSelectRequestSchema,
-  ModelConnectionSnapshotSchema,
-  type ModelConnectionConnectRequest,
-  type ModelConnectionCredentialErrorCode,
-  type ModelConnectionCredentialStatus,
   type ModelConnectionProfile,
   type ModelConnectionSnapshot
 } from '../contracts/model-connections.js'
-import { materializeLegacyProviderCredential } from './legacy-provider-credential-migration.js'
-import type { ExtensionCredentialStore } from './extension-credential-store.js'
-import { createProxyFetch } from '../adapters/model/proxy-fetch.js'
-import type { StoredProfileSchema, DeletedProfileTombstoneSchema, CredentialTransactionPreviousSchema, CredentialTransactionSchema, CredentialRefCleanupEntrySchema, RegistryDocumentSchema, RegistryDocument, StoredProfile, CredentialTransaction, PreparedCredentialSecret, ModelConnectionSeed, AuthenticatedModelConnectionInput, MODEL_CONNECTION_CREDENTIAL_SOURCE_PREFIX, isModelConnectionCredentialSourceId, modelConnectionCredentialSourceId, providerIdFromCredentialSource, ModelConnectionConflictError, MaterializedModelConnections, ProjectedCredentialHealth, credentialHealth, readLatestIfChanged, parseCredentialOperationToken, previousCredentialState, boundedCredentialHighWater, appendCredentialRefs, requireCredentialTransaction, credentialReferenceIsLive, processIsAlive, emptyDocument, configuredFallback, reconcileSeedProfile, sameStoredProfile, project, isProfileUsable, mergeProjectedCapability, assertRevision, requireProfile, capabilitiesForModels, sameCapabilities, allocateId, normalizeProviderId, preparedCredentialSecretTimerKey, uniqueModels, sameModels, probeModels, modelsUrl } from './model-connection-registry-core.js'
+import type { RegistryDocument, ModelConnectionSeed, AuthenticatedModelConnectionInput, MaterializedModelConnections, assertRevision } from './model-connection-registry-core.js'
 
 export interface ModelConnectionRegistryOperations {
   gatewayClientPolicy(clientId: string): Promise<{ revision: number; policy?: import('../contracts/gateway-client-policy.js').GatewayClientPolicy }>;

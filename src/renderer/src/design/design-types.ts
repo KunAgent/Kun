@@ -16,13 +16,6 @@ export type DesignViewport = 'mobile' | 'tablet' | 'desktop'
 
 export type DesignIntentMode = 'generate' | 'modify' | 'preview'
 
-/** Pixel width applied to the canvas wrapper per viewport; null = full width. */
-export const DESIGN_VIEWPORT_WIDTHS: Record<DesignViewport, number | null> = {
-  mobile: 390,
-  tablet: 768,
-  desktop: null
-}
-
 export type DesignArtifactVersion = {
   id: string
   /** Workspace-relative path to this version's snapshot document. */

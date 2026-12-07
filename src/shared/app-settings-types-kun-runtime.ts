@@ -1,8 +1,4 @@
 import type { HarnessGatewayBinding } from '../../kun/src/contracts/harness-gateway-binding.js'
-import type { AppLocale } from './app-locales'
-import type { GuiUpdateChannel } from './gui-update'
-import type { KeyboardShortcutsConfigV1 } from './keyboard-shortcuts'
-import type { LocalWhisperDownloadSourceId } from './local-whisper'
 import type {
   ApprovalPolicy,
   ApprovalReviewer,
@@ -11,7 +7,6 @@ import type {
 import type { ComputerUseMode } from '../../kun/src/contracts/capabilities.js'
 import type { BrowserUseMode } from './browser-use'
 import type { ModelEndpointFormat } from '../../kun/src/contracts/model-endpoint-format.js'
-import type { ToolOutputLimitsConfig } from '../../kun/src/contracts/tool-output-limits.js'
 import type {
   ApprovalReviewModelSelection
 } from '../../kun/src/contracts/approval-review-config.js'

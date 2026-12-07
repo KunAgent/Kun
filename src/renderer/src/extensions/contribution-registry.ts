@@ -193,8 +193,6 @@ export const ExtensionWorkbenchRecordSchema = ExtensionWorkbenchRecordWireSchema
   })
 )
 
-export type ExtensionWorkbenchRecord = z.infer<typeof ExtensionWorkbenchRecordSchema>
-
 export const ExtensionWorkbenchSnapshotSchema = z.object({
   schemaVersion: z.literal(1),
   revision: z.number().int().nonnegative().default(0),

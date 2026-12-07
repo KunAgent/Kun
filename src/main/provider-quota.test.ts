@@ -1,8 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { AppSettingsV1, ModelProviderProfileV1 } from '../shared/app-settings'
 import {
-  classifyProviderQuotaProbe,
-  listProviderQuotas,
   parseDeepSeekQuota,
   parseKimiCodeQuota,
   parseMiniMaxQuota,

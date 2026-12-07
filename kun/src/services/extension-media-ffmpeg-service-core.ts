@@ -1,12 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
 import {
   ExtensionMediaHandleService,
-  fileIdentityFromStat,
-  identifiesSameFile,
-  matchesFileIdentity,
   ExtensionMediaHandleError,
   type CompletedMediaOutputRecovery,
   type MediaOutputCompletionTransaction,
@@ -15,8 +12,6 @@ import {
   type ResolvedMediaHandle
 } from './extension-media-handle-service.js'
 import {
-  EXTENSION_MEDIA_INPUT_FORMAT_WHITELIST,
-  EXTENSION_MEDIA_INPUT_PROTOCOL_WHITELIST,
   ExtensionMediaProcessError,
   ExtensionMediaProcessService
 } from './extension-media-process-service.js'

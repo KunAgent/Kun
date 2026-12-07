@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatBlock, NormalizedThread, ThreadEventSink } from '../agent/types'
 import type { DesignTaskProfile } from '../agent/design-task-profile'
-import type { ChatState, ChatStoreGet, ChatStoreSet, GuiPlanMessageContext } from './chat-store-types'
+import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { graphRuntimeClient } from '../graph/graph-runtime-client'
 import { useGraphStore } from '../graph/graph-store'
@@ -9,7 +9,7 @@ import type { GraphRun } from '../graph/graph-types'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import i18n from '../i18n'
 import type { BrowserStorageLike } from '../lib/browser-storage'
-import { queuedMessagesForThread, saveQueuedMessagesForThread } from './queued-message-persistence'
+import { saveQueuedMessagesForThread } from './queued-message-persistence'
 import { clearThreadSnapshotCache } from './thread-snapshot-cache'
 import {
   emptyRemovedCodeWorkspacesRegistry,

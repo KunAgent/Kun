@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { DelegationRuntime } from '../../delegation/delegation-runtime.js'
-import type { ToolHostContext } from '../../ports/tool-host.js'
 import { assertCanWritePath } from './sandbox-policy.js'
 import { resolveWorkspacePath, withToolBoundary } from './builtin-tool-utils.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
@@ -10,8 +9,6 @@ import { emptyResourcePolicy, validateRemoteResources } from './component-design
 import { LocalToolHost } from './local-tool-host.js'
 
 export const DIAGRAM_VISUALIZATION_TOOL_NAME = 'show_diagram'
-export const DIAGRAM_VISUALIZATION_CONTRACT_VERSION = 1
-
 const FORBIDDEN_EMBED_RE = /<\s*(?:iframe|webview|object|embed|base)\b/i
 const STORAGE_RE = /\b(?:localStorage|sessionStorage|indexedDB|caches|navigator\.storage)\b/i
 const SCRIPT_RE = /<\s*script\b/i

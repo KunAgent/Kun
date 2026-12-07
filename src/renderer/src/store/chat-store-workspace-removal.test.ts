@@ -4,10 +4,7 @@ import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import type { BrowserStorageLike } from '../lib/browser-storage'
 import { readRemovedCodeWorkspaces } from '../lib/removed-code-workspaces'
 import { createRemoveWorkspaceAction } from './chat-store-navigation-workspace-removal'
-import {
-  preservedRootsForReconcile,
-  threadBelongsToRemovedCodeProject
-} from './chat-store-navigation-workspace-removal'
+import { threadBelongsToRemovedCodeProject } from './chat-store-navigation-workspace-removal'
 
 vi.mock('../lib/apply-theme', () => ({
   applyCursorSpotlight: vi.fn(),

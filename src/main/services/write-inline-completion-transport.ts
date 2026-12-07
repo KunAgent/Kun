@@ -1,37 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import {
-  DEFAULT_WRITE_INLINE_COMPLETION_MAX_TOKENS,
-  resolveModelEndpointUrl,
-  resolveWriteInlineCompletionEndpointFormat,
-  resolveWriteInlineCompletionApiKey,
-  resolveWriteInlineCompletionBaseUrl,
-  resolveWriteInlineCompletionModel,
-  resolveWriteInlineCompletionProviderProfile,
-  modelProviderModelProfile,
-  resolveModelEndpointFormat,
-  type ModelEndpointFormat,
-  type AppSettingsV1
-} from '../../shared/app-settings'
-import type {
-  WriteInlineCompletionAction,
-  WriteInlineCompletionMode,
-  WriteInlineCompletionDebugEntry,
-  WriteInlineCompletionRequest,
-  WriteInlineCompletionResult
-} from '../../shared/write-inline-completion'
-import type { WriteInlineEditRecentEdit } from '../../shared/write-inline-edit'
-import {
-  retrieveWriteInlineCompletionContext,
-  type WriteRetrievalContext,
-  type WriteRetrievalSnippet
-} from './write-retrieval-service'
-import { fetchWithOptionalProxy } from '../proxy-fetch'
-import {
-  codexResponsesLiteInput,
-  resolveCodexResponsesRequestAuth,
-  usesCodexResponsesLite,
-  withCodexResponsesLiteHeader
-} from '../codex-responses-lite'
+import { resolveModelEndpointUrl, type ModelEndpointFormat } from '../../shared/app-settings'
+import { codexResponsesLiteInput, withCodexResponsesLiteHeader } from '../codex-responses-lite'
 
 import {
   AnthropicMessageResponse,

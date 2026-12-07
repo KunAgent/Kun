@@ -1,6 +1,5 @@
 import type { JsonObject } from '@kun/extension-api'
 import type { ChatBlock } from '../agent/types'
-import type { DevPreviewElementContext } from '@shared/dev-preview-context'
 import type { DevPreviewCaptureResult } from '@shared/dev-preview-capture'
 
 export type DevWebviewTag = HTMLElement & {

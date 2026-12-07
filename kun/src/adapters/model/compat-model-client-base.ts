@@ -5,42 +5,19 @@ import { fitModelRequestOutput } from './model-request-capacity.js'
 import { modelInputHasNoTextBound } from './model-input-bound.js'
 import { protectInferenceHeaders, ProviderSecretScopeError } from '../../services/provider-request-security.js'
 import { randomUUID } from 'node:crypto'
-import type { ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
+import type { ModelRequest } from '../../ports/model-client.js'
 import type { UsageSnapshot } from '../../contracts/usage.js'
-import { goalContextTexts } from '../../contracts/items.js'
 import type { ModelCapabilityMetadata } from '../../contracts/capabilities.js'
-import {
-  startLlmDebugRoundIfEnabled,
-  type LlmDebugRound,
-  type LlmDebugSink
-} from '../../services/llm-debug-recorder.js'
+import { type LlmDebugRound } from '../../services/llm-debug-recorder.js'
 import { repairToolArguments } from './tool-argument-repair.js'
-import type { ModelRequestRetryConfig } from '../../config/kun-config.js'
 import {
   DEFAULT_MODEL_ENDPOINT_FORMAT,
-  isCustomModelEndpointFormat,
-  modelEndpointPath,
   normalizeModelEndpointFormat,
-  resolveModelEndpointFormat,
-  usesChatCompletionsShape,
   type ModelEndpointFormat
 } from '../../contracts/model-endpoint-format.js'
 import { createProxyFetch } from './proxy-fetch.js'
 import { resolveCompatModelCapabilities } from './compat-capabilities.js'
-import {
-  DEFAULT_MODEL_STREAM_LIMITS,
-  ModelStreamResourceBudget,
-  ModelStreamResourceLimitError,
-  type ModelStreamLimits,
-  type PendingToolCall
-} from './model-stream-resource-budget.js'
 import { normalizeCompatUsage } from './compat-usage-normalizer.js'
-import {
-  exponentialRetryDelayMs,
-  normalizeModelRequestRetryConfig,
-  retryDelayMs,
-  sleepWithAbort
-} from './compat-retry-policy.js'
 import {
   buildCompatRequestHeaders,
   classifyCompatHttpError,
@@ -48,7 +25,6 @@ import {
   redactUrlForLog
 } from './compat-http-diagnostics.js'
 import type { FailureHeaderSource } from './failure-reason.js'
-import type { CompatChatMessage } from './compat-request-codecs.js'
 import { projectCompatMessages } from './compat-message-projector.js'
 import {
   codexModelSupportsNativeImageGeneration,
@@ -56,16 +32,6 @@ import {
   normalizeToolSpecs,
   requiresReasoningRoundTrip
 } from './compat-request-builder.js'
-import { decodeChatCompletionsStreamPayload } from './chat-completions-stream-decoder.js'
-import {
-  createResponsesContentTracker,
-  decodeResponsesStreamPayload
-} from './responses-stream-decoder.js'
-import {
-  createAnthropicThinkingState,
-  decodeAnthropicMessagesStreamPayload
-} from './anthropic-messages-stream-decoder.js'
-import { decodeCompatNonStreamingResponse } from './compat-non-streaming-decoder.js'
 import type { CompatModelClientConfig, ChatMessage, CompatPostResult } from './compat-model-types.js'
 import { isCodexEndpoint, ignoreModelTraceFailure } from './compat-model-support.js'
 import { isDeepSeekHost } from './model-error-probe.js'

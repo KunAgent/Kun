@@ -4,8 +4,6 @@ import { normalizePath, writeDirnameFromPath } from '../write-workspace-store-he
 export const PAPER_META_FILE = 'paper.json'
 export const PAPER_NOTES_FILE = 'NOTES.md'
 export const PAPER_TEXT_FILE = 'paper.md'
-export const PAPER_FIGURES_DIR = 'figures'
-export const PAPER_ASSETS_DIR = 'assets'
 export const PAPER_INTERPRET_SUFFIX = '-解读'
 
 /**
@@ -65,10 +63,6 @@ export function paperUnitDirFromKnownUnits(
 export function paperUnitSlugFromDir(unitDir: string): string {
   const normalized = normalizePath(unitDir)
   return normalized.split('/').filter(Boolean).at(-1) ?? normalized
-}
-
-export function paperUnitChildPath(unitDir: string, child: string): string {
-  return `${normalizePath(unitDir)}/${child.replace(/^\/+/, '')}`
 }
 
 export function paperUnitDirForFile(unitDir: string, workspaceRoot: string): string {

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 
 import { tmpdir } from 'node:os'
 
@@ -49,7 +49,6 @@ import {
   createLsToolDefinition
 } from '../../src/adapters/tool/builtin-tools.js'
 
-import { createBackgroundShellTool } from '../../src/adapters/tool/background-shell-tool.js'
 
 import {
   listBashSessionRecords,
@@ -70,21 +69,13 @@ import { createLsTool as createLsToolFromModule } from '../../src/adapters/tool/
 
 import { createWriteTool as createWriteToolFromModule } from '../../src/adapters/tool/write.js'
 
-import { computeEditDiff } from '../../src/adapters/tool/edit-diff.js'
 
-import { withFileMutationQueue } from '../../src/adapters/tool/file-mutation-queue.js'
 
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from '../../src/adapters/tool/truncate.js'
 
-import { BackgroundShellOutputWriter } from '../../src/services/background-shell-output.js'
 
-import type { TurnItem } from '../../src/contracts/items.js'
 
-import {
-  DEFAULT_BACKGROUND_BASH_TIMEOUT_SECONDS,
-  DEFAULT_BASH_TIMEOUT_SECONDS,
-  type FsStats
-} from '../../src/adapters/tool/builtin-tool-types.js'
+import { type FsStats } from '../../src/adapters/tool/builtin-tool-types.js'
 
 import type { ToolHostContext } from '../../src/ports/tool-host.js'
 

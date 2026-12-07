@@ -5,7 +5,6 @@ import type {
   KunSubagentProfileV1,
   KunSubagentSurfaceV1,
   KunSubagentsSettingsV1,
-  ModelProviderModelProfileV1,
   ModelReasoningEffort
 } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'

@@ -1,21 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  buildHtmlArtifactSyncKey,
-  findDesignBoardArtifact,
-  removedLinkedHtmlArtifactIds,
-  syncHtmlArtifactsToBoardDocument,
-  syncHtmlFrameNodesToArtifacts
-} from './design-board'
+import { syncHtmlArtifactsToBoardDocument, syncHtmlFrameNodesToArtifacts } from './design-board'
 import { useCanvasSelectionStore } from './canvas/canvas-selection-store'
 import { useCanvasShapeStore } from './canvas/canvas-shape-store'
-import { createDefaultShape, createEmptyDocument, createHtmlFrameShape, isHtmlFrame } from './canvas/canvas-types'
+import { createEmptyDocument, createHtmlFrameShape } from './canvas/canvas-types'
 import { useCanvasUndoStore } from './canvas/canvas-undo-store'
 import { useCanvasViewportStore } from './canvas/canvas-viewport-store'
-import { defaultPreviewNodeSizeForDesignTarget } from './design-context'
 import { resolvePrototypeViewportFrame } from './prototype-player'
 import { useDesignWorkspaceStore } from './design-workspace-store'
 import { defaultDesignArtifactNode } from './design-types'
-import { artifact, createdAt, installDesignDocument } from './design-board.test-helpers'
+import { artifact, installDesignDocument } from './design-board.test-helpers'
 
 beforeEach(() => {
   vi.stubGlobal('window', {

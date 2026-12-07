@@ -7,7 +7,7 @@ import {
   type ReactElement
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Command, Loader2, LockKeyhole, Puzzle, Search } from 'lucide-react'
+import { Command, Loader2, LockKeyhole, Search } from 'lucide-react'
 import { extensionHostIconUrl } from '../extensions/contribution-registry'
 import { highlightSegments } from './palette-highlight'
 import type { PaletteEntry, PaletteIcon } from './palette-model'

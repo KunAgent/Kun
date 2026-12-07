@@ -1,51 +1,17 @@
 import { ModelMetadataStateSchema, ModelMetadataResolutionSchema, ModelCapabilityFactsSchema } from '../contracts/capabilities-core.js'
 import { ModelMetadataEvidenceSchema } from '../contracts/model-metadata-evidence.js'
-import { existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { z } from 'zod'
-import type { GeminiCodeAssistCredential } from '../contracts/gemini-code-assist.js'
 import {
-  ApprovalReviewerSchema,
-  ApprovalPolicySchema,
-  DEFAULT_APPROVAL_REVIEWER,
-  DEFAULT_APPROVAL_POLICY,
-  DEFAULT_SANDBOX_MODE,
-  SandboxModeSchema
-} from '../contracts/policy.js'
-import {
-  AttachmentsCapabilityConfig,
-  ComputerUseCapabilityConfig,
-  DEFAULT_KUN_CAPABILITIES_CONFIG,
-  ImageGenCapabilityConfig,
-  InstructionsCapabilityConfig,
-  KunCapabilitiesConfig,
-  McpCapabilityConfig,
-  MemoryCapabilityConfig,
-  ModelCapabilityMetadata,
   ModelCatalogPricing,
   ModelInputModality,
   ModelMessagePartSupport,
   ModelReasoningCapabilityMetadata,
-  ModelReasoningEffort,
-  MusicGenCapabilityConfig,
-  SkillsCapabilityConfig,
-  SpeechGenCapabilityConfig,
-  SubagentsCapabilityConfig,
-  VideoGenCapabilityConfig,
-  WebCapabilityConfig
+  ModelReasoningEffort
 } from '../contracts/capabilities.js'
 import {
-  DEFAULT_MODEL_ENDPOINT_FORMAT,
   MODEL_ENDPOINT_FORMATS,
   normalizeModelEndpointFormat
 } from '../contracts/model-endpoint-format.js'
-import {
-  DEFAULT_TOOL_OUTPUT_MAX_BYTES,
-  DEFAULT_TOOL_OUTPUT_MAX_LINES
-} from '../contracts/tool-output-limits.js'
-import { HooksConfigSchema } from '../hooks/hook-config.js'
-import { LocalModelGatewayConfigSchema, ModelRoutePoolConfigSchema } from '../contracts/model-route-pool.js'
 
 export const KUN_CONFIG_FILENAME = 'config.json'
 export const DEFAULT_KUN_MODEL = 'deepseek-v4-pro'

@@ -1,15 +1,6 @@
-import type { ContextSnapshotEvent, RuntimeEvent } from '../contracts/events.js'
-import type { UsageSnapshot } from '../contracts/usage.js'
-import type {
-  ApprovalTurnItem,
-  TurnItem,
-  UserInputQuestionSchema,
-  UserInputTurnItem
-} from '../contracts/items.js'
-import type { Turn } from '../contracts/turns.js'
+import type { ApprovalTurnItem, UserInputTurnItem } from '../contracts/items.js'
 import type { DelegationDiagnostics, ThreadDetail } from './client.js'
-import type { z } from 'zod'
-import type { ProjectedChildRun, ThreadProjection } from './state-types.js'
+import type { ThreadProjection } from './state-types.js'
 import { activityFromTurn } from './state-reducers.js'
 import { settledTurnTiming } from './turn-timing.js'
 

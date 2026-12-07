@@ -47,6 +47,3 @@ export function useAutoPlanBuildSettingsState(): {
   return { value, loaded }
 }
 
-export function useAutoPlanBuildSettings(): KunLabAutoPlanBuildSettingsV1 {
-  return useAutoPlanBuildSettingsState().value
-}

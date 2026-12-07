@@ -305,11 +305,6 @@ export function serializeWorkDocument(doc: JSONContent, ctx: WorkDocContext): st
   return joinFrontmatter(ctx.frontmatter, out)
 }
 
-/** Compat: parse without keeping context (full normalize on serialize). */
-export function parseWorkMarkdown(markdown: string): JSONContent {
-  return parseWorkDocument(markdown).doc
-}
-
 /** Compat: serialize a standalone doc with no preserved context. */
 export function serializeWorkDocumentStandalone(doc: JSONContent): string {
   return serializeWorkDocument(doc, createWorkDocContext())

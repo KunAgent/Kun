@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
+import type { ChatState, ChatStoreSet } from './chat-store-types'
 import { stopTurnCompletionPoll } from './chat-store-schedulers'
 import {
   clearWatchedCompletionNotification,

@@ -4,9 +4,7 @@ import {
   DESIGN_DELIVERY_LINES,
   DESIGN_RESIZE_RESPONSIVE_LINES,
   defaultFrameSizeForDesignTarget,
-  formatDesignContextLines,
-  normalizeDesignTarget,
-  type DesignContext
+  formatDesignContextLines
 } from "../design-context"
 import type { CanvasSnapshot } from "../canvas/canvas-snapshot"
 import { snapshotToCompactJson } from "../canvas/canvas-snapshot"
@@ -15,9 +13,8 @@ import { useDesignSystemStore } from "../canvas/design-system-store"
 import type { DesignSystem, DesignToken } from "../canvas/design-system-types"
 import { PROJECT_DESIGN_MD_PATH } from '../design-md/design-md-paths'
 import { takeLastLintFindings } from "../canvas/design-lint"
-import type { DerivedTokens } from "../design-token-extract"
-import type { DesignContextLocation, DesignHtmlElementContext } from "../design-composer-context"
-import { formatDesignHtmlQualityFindings, type DesignHtmlQualityFinding } from "../design-html-quality"
+import type { DesignHtmlElementContext } from "../design-composer-context"
+import { formatDesignHtmlQualityFindings } from "../design-html-quality"
 import type { DesignFrameContext, DesignTurnOptions, ScreenTurnOptions } from './shared'
 import { RUNTIME_PAGE_POLICY_LINE, formatCanvasTargetFrameLines, formatContextLocationLines, formatDerivedTokenLines, formatDesignTargetFrameLines, formatScreenManifestLines } from './shared'
 import {

@@ -6,8 +6,6 @@
  */
 import type { LocalSanottsVoiceId } from './local-sanotts-voices'
 
-export const LOCAL_SANOTTS_PROVIDER_ID = 'local-sanotts'
-export const LOCAL_SANOTTS_PROTOCOL = 'local-sanotts'
 export const LOCAL_SANOTTS_MODEL_REPO = 'ampixa/sanoTTS'
 // The checksums below describe this release, not the mutable demo/main branches.
 export const LOCAL_SANOTTS_RUNTIME_REVISION = 'ce541238903817f3f186fe47460078f06f34997e'
@@ -81,7 +79,6 @@ export const LOCAL_SANOTTS_RUNTIME_SIZE_BYTES = LOCAL_SANOTTS_RUNTIME_FILES.redu
   0
 )
 
-export type LocalSanottsRuntimeFile = (typeof LOCAL_SANOTTS_RUNTIME_FILES)[number]
 export type LocalSanottsDownloadSource = (typeof LOCAL_SANOTTS_DOWNLOAD_SOURCES)[number]
 export type LocalSanottsDownloadSourceId = LocalSanottsDownloadSource['id']
 export type LocalSanottsAssetState = 'not_downloaded' | 'downloading' | 'ready' | 'error'

@@ -1,23 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatBlock, NormalizedThread } from '../agent/types'
-import { KunRuntimeProvider } from '../agent/kun-runtime'
+import { describe, expect, it, vi } from 'vitest'
+import type { NormalizedThread } from '../agent/types'
 import {
-  armBusyWatchdog,
-  buildThreadEventSink,
-  clearWatchedCompletionNotification,
-  clearWatchedCompletionNotifications,
-  clearPendingClawFeishuMirrors,
-  completionNotificationDedupeKeyForWatchedThread,
   isCodeSidebarThread,
   isCodeThread,
-  MAX_PENDING_CLAW_FEISHU_MIRRORS,
-  MAX_WATCHED_COMPLETION_NOTIFICATIONS,
-  rememberPendingClawFeishuMirror,
-  takePendingClawFeishuMirror,
-  turnCompleteNotificationSource,
-  watchTurnCompletionNotification
+  turnCompleteNotificationSource
 } from './chat-store-runtime'
-import { clearBusyWatchdog, resetBusyRecoveryAttempts } from './chat-store-schedulers'
 import type { ChatState, ChatStoreSet } from './chat-store-types'
 import { emptyDesignThreadRegistry, markDesignThread } from '../design/design-thread-registry'
 import {
@@ -25,7 +12,6 @@ import {
   emptyWriteThreadRegistry,
   markWriteThread
 } from '../write/write-thread-registry'
-import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import {
   markSddAssistantThread,
   normalizeSddThreadRegistry

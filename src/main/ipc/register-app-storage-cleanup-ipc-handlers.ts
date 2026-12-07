@@ -26,10 +26,6 @@ const revealSchema = z.enum(['agentRuntimes', 'toolchains', 'avatar3d', 'indexDa
 
 let service: StorageCleanupService | null = null
 
-export function storageCleanupService(): StorageCleanupService | null {
-  return service
-}
-
 /** Settings → Storage: usage scan, consented auto cleanup, trash and history. */
 export function registerAppStorageCleanupIpcHandlers(options: RegisterAppIpcHandlersOptions): void {
   const request = async (path: string, body: unknown): Promise<unknown> => {

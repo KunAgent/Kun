@@ -13,14 +13,6 @@ import type { ServeProviderConfig } from '../config/kun-config.js'
 import type { ModelCapabilityMetadata } from '../contracts/capabilities.js'
 import { normalizeModelCapabilityMetadata, enforceProviderModelSafety } from './model-capability-limits.js'
 import {
-  ModelConnectionConnectRequestSchema,
-  ModelConnectionCredentialCommitRequestSchema,
-  ModelConnectionCredentialFenceRequestSchema,
-  ModelConnectionCredentialPrepareRequestSchema,
-  ModelConnectionCredentialRequestSchema,
-  ModelConnectionGlobalsRequestSchema,
-  ModelConnectionPatchRequestSchema,
-  ModelConnectionSelectRequestSchema,
   ModelConnectionSnapshotSchema,
   type ModelConnectionConnectRequest,
   type ModelConnectionCredentialErrorCode,
@@ -28,7 +20,6 @@ import {
   type ModelConnectionProfile,
   type ModelConnectionSnapshot
 } from '../contracts/model-connections.js'
-import { materializeLegacyProviderCredential } from './legacy-provider-credential-migration.js'
 import type { ExtensionCredentialStore } from './extension-credential-store.js'
 export { probeModels, modelsUrl } from './model-connection-probe.js'
 import { installServiceOperations } from './service-operation-install.js'

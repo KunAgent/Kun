@@ -11,19 +11,11 @@ import {
   filterEmptySddAssistantThreadsFromSidebar,
   filterSddDraftHistoryItems,
   mergeSidebarWorkspaceGroupsWithDraftHistory,
-  MoveThreadDialog,
   prioritizeSidebarThreadActivity,
-  resolveThreadPreviewPosition,
   sidebarThreadActivity,
-  sidebarOverlayPortalHost,
   SidebarProjectsSection,
-  sortSidebarThreads,
-  SddDraftHistoryRows,
-  SidebarActionDialog,
-  ThreadRow,
-  ThreadRenameDialog
+  sortSidebarThreads
 } from './SidebarProjectsSection'
-import { SIDEBAR_ORDER_STORAGE_KEY } from './sidebar-order'
 import { SIDEBAR_FOLDERS_STORAGE_KEY } from './sidebar-folders'
 import { SIDEBAR_COLLAPSE_STORAGE_KEY } from './sidebar-collapse'
 

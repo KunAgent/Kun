@@ -9,12 +9,7 @@ import type {
   SDKAgent,
   SDKMessage
 } from '@cursor/sdk'
-import type { RuntimeEvent } from '../../contracts/events.js'
 import type { TurnItem } from '../../contracts/items.js'
-import {
-  applyRuntimeEvent,
-  createRuntimeEventProjection
-} from '../../domain/runtime-event-reducer.js'
 import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import {
   CursorSdkRuntime,
@@ -28,11 +23,8 @@ import {
 import {
   DelegatedSessionCoordinator,
   FileDelegatedSessionBindingStore,
-  delegatedCapabilityFingerprint,
-  delegatedCredentialIdentity,
-  delegatedHistoryDigest
+  delegatedCapabilityFingerprint
 } from '../delegated-session-binding.js'
-import { goalContextKey } from '../../loop/continuation-instructions.js'
 
 function messages(values: SDKMessage[]): AsyncGenerator<SDKMessage, void> {
   return (async function* () {

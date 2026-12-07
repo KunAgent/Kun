@@ -483,13 +483,6 @@ function issue(input: {
   }
 }
 
-export function normalizePptGeometryRect(
-  rect: PptGeometryRect,
-  size: PptGeometrySize
-): PptGeometryQaNormalizedRect {
-  return normalizeRect(rect, size)
-}
-
 function normalizeRect(rect: PptGeometryRect, size: PptGeometrySize): PptGeometryQaNormalizedRect {
   const left = clamp(rect.x, 0, size.width)
   const top = clamp(rect.y, 0, size.height)

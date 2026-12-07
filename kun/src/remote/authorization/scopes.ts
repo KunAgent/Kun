@@ -1,8 +1,6 @@
 import { OPERATION_REQUIRED_SCOPES } from '@kun/remote-protocol'
 import type { RemoteScopeName as ProtocolScopeName } from '@kun/remote-protocol'
 import type { RemoteScope } from '../contracts.js'
-/** Only trusted Electron Main may derive these from current desktop/grant consent. */
-export const ADVANCED_REMOTE_SCOPES = ['groups.read', 'groups.write', 'collaboration.read', 'collaboration.control', 'schedules.read', 'extensions.read', 'extensions.control'] as const
 export type RemoteScopeName = ProtocolScopeName
 export type RemoteAuthority = RemoteScope & { scopes?: readonly RemoteScopeName[] }
 export class RemoteScopeRequired extends Error {

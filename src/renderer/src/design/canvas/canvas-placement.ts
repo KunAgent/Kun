@@ -1,7 +1,6 @@
 import { shapeGeometry, type CanvasDocument, type Rect, type ViewBox } from './canvas-types'
 
 export const CANVAS_SCREEN_GAP = 80
-export const CANVAS_SCREEN_FIT_PADDING = 96
 export const BOARD_HTML_FRAME_MIN_WIDTH = 240
 export const BOARD_HTML_FRAME_MIN_HEIGHT = 180
 

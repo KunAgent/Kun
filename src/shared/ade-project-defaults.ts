@@ -16,8 +16,6 @@ export const AdeProjectRouteSchema = z.object({
     ctx.addIssue({ code: 'custom', path: ['providerId'], message: 'provider route requires providerId' })
   }
 })
-export type AdeProjectRoute = z.infer<typeof AdeProjectRouteSchema>
-
 const LimitsSchema = z.object({
   softWorkers: z.number().int().min(1).max(16),
   hardWorkers: z.number().int().min(1).max(32)

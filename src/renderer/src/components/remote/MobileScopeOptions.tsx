@@ -1,6 +1,5 @@
 import type { ReactElement } from 'react'
 import type { MobileLinkScope } from '@shared/mobile-link-scopes'
-export const PERSONAL_SCOPES: MobileLinkScope[] = ['personal']
 const OPTIONS: Array<{ id: MobileLinkScope; zh: string; en: string }> = [
   { id: 'groups.read', zh: '阅读群组消息和成员', en: 'Read group messages and members' },
   { id: 'groups.write', zh: '发送群组消息，可触发 Agent 执行', en: 'Send group messages, including Agent execution' },

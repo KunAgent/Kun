@@ -1,5 +1,3 @@
-import { DESIGN_RESIZE_RESPONSIVE_LINES, formatDesignContextLines, type DesignContext } from '../design-context'
-
 export const PLACEHOLDER_RE =
   /\b(lorem ipsum|placeholder|todo|tbd|sample data|example (card|title|user|company|product)|card title|feature [0-9]+|item [0-9]+|user name|your company|product name)\b/i
 

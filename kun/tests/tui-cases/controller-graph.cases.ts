@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ThreadSchema } from '../../src/contracts/threads.js'
@@ -9,8 +9,6 @@ import type { KunTuiClient, ThreadDetail, TuiConnection } from '../../src/tui/cl
 import { TuiClientError } from '../../src/tui/client.js'
 import { TuiController } from '../../src/tui/controller.js'
 import type { TuiOptions } from '../../src/tui/options.js'
-import { buildRuntimeCapabilityManifest } from '../../src/contracts/capabilities.js'
-import { modelCapabilitiesForModel } from '../../src/loop/model-context-profile.js'
 import { testGraphEnvelope, testGraphPlan } from '../../src/graph/graph-test-fixtures.test-support.js'
 import { testTuiGraphRun } from '../../src/tui/graph-mode.test-support.js'
 

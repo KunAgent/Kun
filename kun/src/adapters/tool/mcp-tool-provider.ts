@@ -42,7 +42,6 @@ import {
   createMcpLocalTool,
   createMcpSearchCatalogRecord,
   defaultMcpReconnectDelay,
-  listAllMcpTools,
   raceStartupTimeout,
   refreshMcpConnectionCatalog,
   runMcpBackgroundReconnect,

@@ -40,10 +40,6 @@ export type FetchUpstreamModelsResult =
 
 const LOCAL_MODEL_GATEWAY_PROVIDER_ID = 'route-gateway:local'
 
-export function fallbackModelIds(): string[] {
-  return sortComposerModelIds(DEFAULT_COMPOSER_MODEL_IDS)
-}
-
 /**
  * Builds the model list the composer picker shows. Despite the historical name,
  * this intentionally mirrors only the models the user has explicitly added to

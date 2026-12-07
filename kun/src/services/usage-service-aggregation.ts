@@ -2,13 +2,6 @@ import {
   estimateCodexSubscriptionValue,
   isLegacyCodexModel
 } from '../adapters/model/codex-subscription-pricing.js'
-import { UsageCounter } from '../telemetry/usage-counter.js'
-import { CacheTelemetry } from '../telemetry/cache-telemetry.js'
-import {
-  diagnoseCacheUsage,
-  type CacheRequestSignature
-} from '../cache/cache-diagnostics.js'
-import { analyzeCacheRegression, cacheRegressionSeverityRank } from '../cache/cache-regression.js'
 import type {
   AgentUsageBucket,
   DailyUsageBucket,

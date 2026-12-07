@@ -1,15 +1,12 @@
 import type { HarnessGatewayBinding } from '../contracts/harness-gateway-binding.js'
 import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { applyPosixMode } from '../security/posix-permissions.js'
 import {
   ModelReasoningEffort,
   SubagentProfileConfig,
-  SubagentToolPolicy,
-  type SubagentMode,
-  type SubagentsCapabilityConfig
+  SubagentToolPolicy
 } from '../contracts/capabilities.js'
 import {
   ApprovalPolicySchema,
@@ -20,8 +17,6 @@ import {
   type ApprovalReviewer,
   type SandboxMode
 } from '../contracts/policy.js'
-import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
-import type { UsageSnapshot } from '../contracts/usage.js'
 import type { TurnClientSurface } from '../contracts/turns.js'
 import type { HarnessCredentialMode, HarnessId } from '../contracts/harness.js'
 import type { ThreadExecutionUnit } from '../contracts/threads.js'
@@ -32,19 +27,7 @@ import {
   MAX_COMPOSER_CONTEXT_ATTACHMENTS
 } from '../contracts/composer-context.js'
 import { UserFileReferenceSchema } from '../contracts/items.js'
-import {
-  ChildRunActivity,
-  type ChildRunActivity as ChildRunActivityValue,
-  type RuntimeEvent
-} from '../contracts/events.js'
-import type { EventBus } from '../ports/event-bus.js'
-import type { ThreadStore } from '../ports/thread-store.js'
-import type { TurnService } from '../services/turn-service.js'
-import { loadWorkspaceAgentProfiles } from './workspace-agents.js'
-import type { SubagentRoutingDocument } from './subagent-router.js'
-import { BUILTIN_SUBAGENT_PROFILES } from './builtin-profiles.js'
-import { BUILTIN_AGENT_CATALOG_BY_ID } from './builtin-agent-catalog.js'
-import { resolveTurnClientSurface } from '../loop/turn-context-resolver.js'
+import { ChildRunActivity } from '../contracts/events.js'
 import { AtomicJsonFile, isManagerAtomicJsonPath } from '../extensions/atomic-json.js'
 import { withManagerDataMutex } from '../manager/data-mutex.js'
 import {

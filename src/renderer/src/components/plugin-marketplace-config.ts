@@ -1,15 +1,8 @@
 import type { MarketHubRelease } from '@shared/market/market-types'
 import type { SkillRootId } from '../lib/skill-root-preference'
-import {
-  readBrowserStorageItem,
-  writeBrowserStorageItem
-} from '../lib/browser-storage'
 import type { MarketplaceNotice } from './PluginMarketplaceParts'
 
 export type PluginKind = 'mcp' | 'skill'
-export type PluginFilter = 'all' | 'recommended' | 'installed'
-export type NoticeTone = 'success' | 'error' | 'info'
-
 export type Notice = MarketplaceNotice
 
 export type Props = {
@@ -90,23 +83,7 @@ export type SkillRootOption = {
   skillCount: number
 }
 
-export const INSTALLED_STORAGE_KEY = 'kun.installedPlugins'
 export const GUI_SCHEDULE_MCP_SERVER_ID = 'gui_schedule'
-
-export function loadInstalledPlugins(): string[] {
-  try {
-    const raw = readBrowserStorageItem(INSTALLED_STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-export function saveInstalledPlugins(ids: string[]): void {
-  writeBrowserStorageItem(INSTALLED_STORAGE_KEY, JSON.stringify([...new Set(ids)]))
-}
 
 export function storageKey(kind: PluginKind, id: string): string {
   return `${kind}:${id}`
@@ -262,13 +239,6 @@ export function buildRemoteMcpServer(url: string): JsonRecord {
   }
 }
 
-export const PERMISSION_LABELS: Record<SupplyChainPermission, string> = {
-  file: 'File',
-  command: 'Command',
-  network: 'Network',
-  secret: 'Secret'
-}
-
 export function uniquePermissions(permissions: readonly SupplyChainPermission[]): SupplyChainPermission[] {
   return [...new Set(permissions)]
 }
@@ -372,19 +342,6 @@ export function mcpServersFromConfig(config: JsonRecord): JsonRecord {
   const capabilities = isJsonRecord(config.capabilities) ? config.capabilities : undefined
   const mcp = isJsonRecord(capabilities?.mcp) ? capabilities.mcp : undefined
   return isJsonRecord(mcp?.servers) ? mcp.servers : {}
-}
-
-export function mcpServerConfigFromText(content: string, id: string): JsonRecord | undefined {
-  try {
-    const server = mcpServersFromConfig(parseMcpJsonConfig(content))[id]
-    return isJsonRecord(server) ? server : undefined
-  } catch {
-    return undefined
-  }
-}
-
-export function mcpServerEnabledFromConfig(config: JsonRecord | undefined): boolean {
-  return !(config?.enabled === false || config?.disabled === true)
 }
 
 export function mcpServerDescription(server: JsonRecord | undefined, fallback: string): string {

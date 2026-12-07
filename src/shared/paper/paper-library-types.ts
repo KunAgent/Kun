@@ -293,10 +293,6 @@ export type PaperVenueCatalogResult =
 
 // ---- references ---------------------------------------------------------------
 
-export const paperReferenceItemSchemaFields = {
-  n: true
-} as const
-
 export type PaperReferenceItem = {
   /** 1-based order in the bibliography. */
   n: number

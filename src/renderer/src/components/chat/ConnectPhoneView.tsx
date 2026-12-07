@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
   AtSign,
@@ -8,31 +8,17 @@ import {
   ChevronLeft,
   Image as ImageIcon,
   Loader2,
-  LogOut,
   Maximize2,
-  MessageSquare,
   Mic,
   MoreHorizontal,
-  Plus,
   PlusCircle,
   QrCode,
   RefreshCw,
-  Send,
-  Settings,
   Smile,
   Wifi
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type {
-  ClawImAgentProfileV1,
-  ClawImChannelV1,
-  ClawImPlatformCredentialV1,
-  ClawImProvider,
-  ClawImSettingsV1,
-  ClawModel
-} from '@shared/app-settings'
 import type { ClawImInstallPollResult, ClawImInstallQrResult } from '@shared/kun-gui-api'
-import { confirmDialog } from '../../lib/confirm-dialog'
 import {
   type ClawInstallQrState,
   type ClawInstallTarget,

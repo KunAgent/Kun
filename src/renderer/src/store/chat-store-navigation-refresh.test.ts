@@ -4,12 +4,6 @@ import { rendererRuntimeClient } from '../agent/runtime-client'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import type { BrowserStorageLike } from '../lib/browser-storage'
 import {
-  emptyDesignThreadRegistry,
-  markDesignThread,
-  readDesignThreadRegistry,
-  saveDesignThreadRegistry
-} from '../design/design-thread-registry'
-import {
   activeWriteThreadForWorkspace,
   emptyWriteThreadRegistry,
   markWriteThread,
@@ -18,14 +12,6 @@ import {
 } from '../write/write-thread-registry'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import { useWorkSessionStore } from '../write/work-session-store'
-import {
-  isSddAssistantThread,
-  markSddAssistantThread,
-  readSddThreadRegistry,
-  releaseSddAssistantThread,
-  showSddAssistantThreadInSidebar
-} from '../sdd/sdd-thread-registry'
-import type { SddDraft } from '../sdd/sdd-draft-store'
 
 const registryMock = vi.hoisted(() => ({
   getProvider: vi.fn()

@@ -6,24 +6,13 @@ import type {
 import type { ColorPaletteSettingsPatchV1, ColorPaletteSettingsV1 } from './app-settings-color-palette'
 import type { GuiUpdateChannel } from './gui-update'
 import type { KeyboardShortcutsConfigV1 } from './keyboard-shortcuts'
-import type { LocalWhisperDownloadSourceId } from './local-whisper'
 import type {
   RemoteAccessSettingsPatchV1,
   RemoteAccessSettingsV1
 } from './app-settings-remote'
-import type {
-  ApprovalPolicy,
-  ApprovalReviewer,
-  SandboxMode
-} from '../../kun/src/contracts/policy.js'
-import type { ComputerUseMode } from '../../kun/src/contracts/capabilities.js'
-import type { BrowserUseMode } from './browser-use'
 import type { TerminalSettingsPatchV1, TerminalSettingsV1 } from './app-settings-types-terminal'
 
 export * from './app-settings-types-terminal'
-import type { ModelEndpointFormat } from '../../kun/src/contracts/model-endpoint-format.js'
-import type { ToolOutputLimitsConfig } from '../../kun/src/contracts/tool-output-limits.js'
-
 import {
   AppBehaviorConfigV1,
   CheckpointCleanupConfigV1,
@@ -40,7 +29,6 @@ import {
   ChatContentMaxWidthPx,
   ClawImProvider,
   ClawRunMode,
-  ClawScheduleKind,
   ComposerSendKey,
   ModelProviderSettingsPatchV1,
   ModelProviderSettingsV1,
@@ -77,13 +65,6 @@ export type ClawImSettingsV1 = {
   mode: ClawRunMode
   responseTimeoutMs: number
   recentThreadListLimit: number
-}
-
-export type ClawTaskScheduleV1 = {
-  kind: ClawScheduleKind
-  everyMinutes: number
-  timeOfDay: string
-  atTime: string
 }
 
 export type ClawTaskV1 = ScheduledTaskV1

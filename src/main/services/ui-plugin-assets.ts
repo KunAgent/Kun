@@ -1,5 +1,5 @@
-import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve, sep } from 'node:path'
+import { lstat, readFile, realpath } from 'node:fs/promises'
+import { join, resolve, sep } from 'node:path'
 import { loadSharp } from './lazy-sharp'
 import {
   UI_PLUGIN_BACKGROUND_SLOTS,

@@ -6,63 +6,34 @@ import type {
   ApprovalStatusPayload,
   ApprovalReviewEventPayload,
   ChatBlock,
-  CompactionEventPayload,
-  ComponentPrototypeMetadata,
   DelegatedRuntimeState,
-  GeneratedFileReference,
   HarnessRuntimeState,
-  NormalizedThread,
   ReviewBlock,
   ReviewEventPayload,
   ReviewOutput,
   ReviewTarget,
-  RuntimeChildMetadata,
   RuntimeErrorEventPayload,
-  RuntimeStatusEventPayload,
-  ThreadGoal,
-  ThreadTodoList,
   UserInputRequestPayload,
   UserMessageEventPayload,
-  ThreadDeltaEvent,
-  ThreadEventSink,
   ThreadUsageSnapshot,
-  ToolBlock,
-  ToolEventPayload,
   UserInputAnswer,
   UserInputQuestion
 } from './types'
-import { normalizeKunRuntimeEvent, type KunEventNormalizerDeps } from './kun-event-normalizer'
 import {
   capabilitiesV2FromLegacy,
   isHarnessCapabilities,
   LEGACY_DERIVATION_BASE
 } from '@shared/harness-capabilities'
 import { ADE_DELEGATED_TRANSPORTS } from '@shared/ade-harnesses'
-import type { RuntimeProjectionAction } from './runtime-projection-actions'
 import { redactSecrets, redactSecretText } from '@shared/secret-redaction'
-import { applyClientUserMessageSourceMeta } from '@shared/background-shell-notice'
-import {
-  PRESENTATION_STUDIO_EXTENSION_ID,
-  PRESENTATION_STUDIO_WRITE_TOOL_NAMES,
-  presentationStudioCanonicalToolId,
-  presentationStudioModelAlias
-} from '@shared/presentation-artifact'
 import type {
   CoreChildRuntimeMetadataJson,
   CoreRuntimeEventJson,
-  CoreThreadGoalJson,
-  CoreThreadTodoListJson,
-  CoreThreadSummaryJson,
   CoreTurnItemJson,
   CoreReviewOutputJson,
   CoreReviewTargetJson,
   CoreUsageSnapshotJson
 } from './kun-contract'
-import {
-  ComposerContextAttachmentSchema,
-  MAX_COMPOSER_CONTEXT_ATTACHMENTS,
-  type ComposerContextAttachment
-} from '@kun/extension-api'
 
 import { applyRuntimeDisclosureMeta, itemCreatedAt } from './kun-mapper-core'
 

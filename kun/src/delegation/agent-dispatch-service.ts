@@ -685,9 +685,6 @@ const services = new WeakMap<ThreadStore, AgentDispatchService>()
 export function bindAgentDispatchService(threadStore: ThreadStore, service: AgentDispatchService): void {
   services.set(threadStore, service)
 }
-export function getAgentDispatchService(threadStore: ThreadStore): AgentDispatchService | undefined {
-  return services.get(threadStore)
-}
 export function stableAgentDispatchIntentId(proposal: Pick<AgentDispatchProposal, 'kind' | 'source'>): string {
   return `dispatch_${hash(JSON.stringify([proposal.kind, proposal.source.threadId, proposal.source.turnId, proposal.source.toolCallId])).slice(0, 32)}`
 }

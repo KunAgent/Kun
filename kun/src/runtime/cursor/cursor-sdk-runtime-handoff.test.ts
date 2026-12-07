@@ -13,7 +13,6 @@ import type { TurnItem } from '../../contracts/items.js'
 import {
   CursorSdkRuntime,
   cursorSdkCapabilities,
-  type CursorKunTurnContext,
   type CursorSdkApi,
   type CursorSdkRuntimeDeps
 } from './cursor-sdk-runtime.js'
@@ -21,8 +20,7 @@ import {
   DelegatedSessionCoordinator,
   FileDelegatedSessionBindingStore,
   delegatedCapabilityFingerprint,
-  delegatedCredentialIdentity,
-  delegatedHistoryDigest
+  delegatedCredentialIdentity
 } from '../delegated-session-binding.js'
 
 function messages(values: SDKMessage[]): AsyncGenerator<SDKMessage, void> {

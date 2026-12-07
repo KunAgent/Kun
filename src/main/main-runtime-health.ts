@@ -236,14 +236,9 @@ export function handleUnexpectedKunExit(info: KunUnexpectedExitInfo): void {
   runtimeSupervisor.handleUnexpectedExit(info)
 }
 
-export function startRuntimeWatchdog(): void {
-  runtimeSupervisor.startWatchdog()
-}
-
 export function stopRuntimeWatchdog(): void {
   runtimeSupervisor.stopWatchdog()
 }
-
 
 export function runtimeFingerprint(settings: AppSettingsV1): string {
   return stableSettingsStringify(resolveKunRuntimeSettings(settings))

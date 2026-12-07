@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatBlock, NormalizedThread, ThreadEventSink } from '../agent/types'
+import type { NormalizedThread, ThreadEventSink } from '../agent/types'
 import type { ChatState, ChatStoreGet, ChatStoreSet, GuiPlanMessageContext } from './chat-store-types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { graphRuntimeClient } from '../graph/graph-runtime-client'
@@ -12,7 +12,7 @@ import {
   queuedMessagesForThread,
   saveQueuedMessagesForThread
 } from './queued-message-persistence'
-import { clearThreadSnapshotCache, getThreadSnapshot } from './thread-snapshot-cache'
+import { clearThreadSnapshotCache } from './thread-snapshot-cache'
 
 const registryMock = vi.hoisted(() => ({
   getProvider: vi.fn()

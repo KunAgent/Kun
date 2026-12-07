@@ -5,7 +5,7 @@ import {
   makeToolResultItem,
   makeUserItem
 } from '../../domain/item.js'
-import type { ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
+import type { ModelStreamChunk } from '../../ports/model-client.js'
 import { CompatModelClient } from './compat-model-client.js'
 
 describe('CompatModelClient DeepSeek replay boundary', () => {

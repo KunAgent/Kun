@@ -595,31 +595,3 @@ export function selectCodeProjectGroups(options: {
   })
 }
 
-export function selectCodeProjectRoots(options: {
-  threads: readonly NormalizedThread[]
-  workspaceRoot: string
-  workspaceRoots: readonly string[]
-  conversationRoot: string
-  threadWorktrees?: SidebarThreadWorktrees
-  removedProjectKeys?: ReadonlySet<string>
-  clawChannels?: ClawImChannelV1[]
-  writeRegistry?: WriteThreadRegistry
-  designRegistry?: DesignThreadRegistry
-  sddRegistry?: SddThreadRegistry
-}): string[] {
-  return selectCodeProjectGroups(options).map(([workspacePath]) => workspacePath)
-}
-
-export function sddDraftHistoryForWorkspace(
-  draftHistoryByWorkspace: Record<string, SddDraftHistoryItem[]>,
-  workspacePath: string
-): SddDraftHistoryItem[] {
-  const exact = draftHistoryByWorkspace[workspacePath]
-  if (exact) return exact
-  const targetKey = workspaceRootIdentityKey(workspacePath)
-  if (!targetKey) return []
-  for (const [path, history] of Object.entries(draftHistoryByWorkspace)) {
-    if (workspaceRootIdentityKey(path) === targetKey) return history
-  }
-  return []
-}

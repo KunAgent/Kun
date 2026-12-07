@@ -54,7 +54,6 @@ import { svgArtifactCompletionState } from './svg-artifact-completion.js'
 import { imageGenerationReferenceInstructions } from './turn-attachment-service.js'
 import { resolveTurnModeContext } from './turn-context-resolver.js'
 import { resolveModelContextUpdate } from './model-context-history.js'
-import type { ModelRoundOutcome } from './turn-execution-types.js'
 import { buildTurnModeInstruction } from './turn-mode-instruction.js'
 import {
   detectVolatilePrefixContent

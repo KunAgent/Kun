@@ -25,11 +25,6 @@ export const WRITE_RIGHT_PANEL_KEY = 'kun.write.right-panel.v1'
 export const WRITE_RIGHT_PANEL_WIDTH_KEY = 'kun.layout.writeRightPanelWidth'
 export const WRITE_RIGHT_PANEL_DEFAULT_WIDTH = 384
 
-export const DEFAULT_WRITE_RIGHT_PANEL_STATE: WriteRightPanelState = {
-  expanded: true,
-  activeId: 'assistant'
-}
-
 const ID_SET = new Set<string>(WRITE_RIGHT_PANEL_IDS)
 
 export function isWriteRightPanelId(value: unknown): value is WriteRightPanelId {

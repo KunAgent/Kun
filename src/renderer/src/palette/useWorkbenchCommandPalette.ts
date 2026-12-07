@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { TFunction } from 'i18next'
 import type { KeyboardShortcutCommandId } from '@shared/keyboard-shortcuts'
 import type { AppRoute, SettingsRouteSection } from '../store/chat-store-types'
 import type { SlashCommandId } from '../components/chat/floating-composer-commands'

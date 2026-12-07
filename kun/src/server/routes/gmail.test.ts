@@ -1,7 +1,5 @@
 import { GMAIL_CONVERSATION_RECIPIENT, GMAIL_MODEL_SHARING_POLICY } from '../../contracts/gmail.js'
 import { describe, expect, it, vi } from 'vitest'
-import { InMemoryThreadStore } from '../../adapters/in-memory-thread-store.js'
-import { createThreadRecord } from '../../domain/thread.js'
 import type { GmailServicePort } from '../../gmail/ports.js'
 import { GMAIL_SCOPES } from '../../gmail/ports.js'
 import { Router } from '../router.js'

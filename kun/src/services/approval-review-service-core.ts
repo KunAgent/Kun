@@ -1,29 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import {
-  ApprovalActionEnvelopeSchema,
-  ApprovalReviewDecisionSchema,
   type ApprovalActionEnvelope,
   type ApprovalReviewDecision,
   type ApprovalReviewTerminalStatus
 } from '../contracts/approvals.js'
-import {
-  redactApprovalSensitiveText,
-  safeApprovalActionSummary
-} from '../domain/approval.js'
+import { safeApprovalActionSummary } from '../domain/approval.js'
 import { makeUserItem } from '../domain/item.js'
 import type {
   ApprovalReviewInput,
   ApprovalReviewPort,
   ApprovalReviewResult
 } from '../ports/approval-review.js'
-import type {
-  ModelClient,
-  ModelRequest,
-  ModelStreamChunk
-} from '../ports/model-client.js'
+import type { ModelClient, ModelRequest } from '../ports/model-client.js'
 import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
 import type { UsageService } from './usage-service.js'
-import { utf8PrefixWithinBytes } from '../shared/utf8-text-blocks.js'
 import type {
   ApprovalReviewModelContext,
   ApprovalReviewModelContextResolver

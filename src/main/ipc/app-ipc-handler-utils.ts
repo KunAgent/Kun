@@ -50,26 +50,8 @@ import {
 import { trustedRendererSenderIsCurrent } from '../renderer-trust-policy'
 import { trustedWorkbenchRendererUrl } from '../main-window'
 
-type DialogParentState = {
-  destroyed: boolean
-  visible?: boolean
-  minimized?: boolean
-  focused?: boolean
-}
-
 type OptionalDialogParentMethods = Partial<Pick<BrowserWindow,
   'isVisible' | 'isMinimized' | 'isFocused' | 'restore' | 'show' | 'focus'>>
-
-export function dialogParentState(parent: BrowserWindow): DialogParentState {
-  if (parent.isDestroyed()) return { destroyed: true }
-  const window = parent as BrowserWindow & OptionalDialogParentMethods
-  return {
-    destroyed: false,
-    ...(window.isVisible ? { visible: window.isVisible() } : {}),
-    ...(window.isMinimized ? { minimized: window.isMinimized() } : {}),
-    ...(window.isFocused ? { focused: window.isFocused() } : {})
-  }
-}
 
 export function revealDialogParent(parent: BrowserWindow): void {
   const window = parent as BrowserWindow & OptionalDialogParentMethods

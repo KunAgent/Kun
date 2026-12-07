@@ -1,24 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
-import type { ExtensionPrincipal } from './extension-agent-service.js'
-import {
-  ExtensionMediaHandleService,
-  fileIdentityFromStat,
-  identifiesSameFile,
-  matchesFileIdentity,
-  ExtensionMediaHandleError,
-  type CompletedMediaOutputRecovery,
-  type MediaOutputCompletionTransaction,
-  type MediaHandleProjection,
-  type PendingMediaOutputTransaction,
-  type ResolvedMediaHandle
-} from './extension-media-handle-service.js'
+import { isAbsolute, sep } from 'node:path'
 import {
   EXTENSION_MEDIA_INPUT_FORMAT_WHITELIST,
-  EXTENSION_MEDIA_INPUT_PROTOCOL_WHITELIST,
-  ExtensionMediaProcessError,
-  ExtensionMediaProcessService
+  EXTENSION_MEDIA_INPUT_PROTOCOL_WHITELIST
 } from './extension-media-process-service.js'
 import { BINDING_NAME, type ExtensionFfmpegRequest, FILTER_OPTION_BASES, FORBIDDEN_OPTION_BASES, MAX_SUBTITLE_TEXT_OUTPUT_BYTES, MAX_TEXT_OUTPUT_BYTES, PLACEHOLDER, SAFE_DRAWTEXT_OPTIONS, SAFE_EXPLICIT_FORMATS, SAFE_FILTERS, SAFE_FLAG_OPTIONS, SAFE_TEXT_OUTPUT_MIME_TYPES, SAFE_VALUE_OPTION_BASES } from './extension-media-ffmpeg-service-core.js'
 import { invalidArgument } from './extension-media-ffmpeg-service-progress.js'

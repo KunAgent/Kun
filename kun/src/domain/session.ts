@@ -53,25 +53,6 @@ export function appendSessionItem(
   }
 }
 
-export function updateSessionItem(
-  session: AgentSession,
-  itemId: string,
-  patch: Partial<TurnItem>
-): AgentSession {
-  let changed = false
-  const items = session.items.map((item) => {
-    if (item.id !== itemId) return item
-    changed = true
-    return { ...item, ...patch } as TurnItem
-  })
-  if (!changed) return session
-  return {
-    ...session,
-    items,
-    updatedAt: new Date().toISOString()
-  }
-}
-
 export function appendSessionEvent(
   session: AgentSession,
   event: RuntimeEvent
