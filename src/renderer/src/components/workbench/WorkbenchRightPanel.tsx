@@ -54,6 +54,9 @@ const CodeChangesPanel = lazy(() =>
 const WorkersPanel = lazy(() =>
   import('../workers/WorkersPanel').then((module) => ({ default: module.WorkersPanel }))
 )
+const ConversationBoardPanel = lazy(() =>
+  import('../project-board/ConversationBoardPanel').then((module) => ({ default: module.ConversationBoardPanel }))
+)
 const WorkerSessionPanel = lazy(() =>
   import('../workers/WorkerSessionPanel').then((module) => ({ default: module.WorkerSessionPanel }))
 )
@@ -241,6 +244,8 @@ export function WorkbenchRightPanel({
             <McpSkillsPanel workspaceRoot={workspaceRoot} onOpenSettings={mcpSkills.onOpenSettings} />
           ) : rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.colab ? (
             <ColabPanel workspaceRoot={workspaceRoot} />
+          ) : rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.board ? (
+            <ConversationBoardPanel active={visible} className="h-full max-h-full w-full" />
           ) : rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.graph ? (
             <GraphModePanel
               className="h-full max-h-full w-full"
@@ -334,6 +339,9 @@ function CodeRightPanelWorkspace({
     }
     if (id === BUILTIN_RIGHT_PANEL_IDS.workers) {
       return <WorkersPanel active={visible && code.state.activeId === id} className="h-full max-h-full w-full" />
+    }
+    if (id === BUILTIN_RIGHT_PANEL_IDS.board) {
+      return <ConversationBoardPanel active={visible && code.state.activeId === id} className="h-full max-h-full w-full" />
     }
     const workerId = workerIdFromSessionTab(id)
     if (workerId) {

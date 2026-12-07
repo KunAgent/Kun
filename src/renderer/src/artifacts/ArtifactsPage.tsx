@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../lib/tab-list-navigation'
 import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowUpDown, LayoutGrid, List, Loader2, Plus, RefreshCw, Search, Shapes, X } from 'lucide-react'
@@ -253,9 +254,9 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
           </section>
           )}
 
-          <div role="tablist" aria-label={t('artifactsKinds')} className="flex flex-wrap gap-1.5 border-b border-ds-border pb-3">
+          <div role="tablist" onKeyDown={selectTabByKey} aria-label={t('artifactsKinds')} className="flex flex-wrap gap-1.5 border-b border-ds-border pb-3">
             {tabs.map((tab) => (
-              <button key={tab} type="button" role="tab" aria-selected={kind === tab} onClick={() => setKind(tab)}
+              <button key={tab} type="button" role="tab" aria-selected={kind === tab} tabIndex={kind === tab ? 0 : -1} onClick={() => setKind(tab)}
                 className={`h-8 rounded-full border px-3.5 text-[13.5px] ${kind === tab ? 'border-accent bg-ds-card font-semibold text-ds-ink' : 'border-transparent text-ds-muted hover:text-ds-ink'}`}>
                 {tab === 'all' ? t('artifactsAll') : t(ARTIFACT_KIND_LABEL_KEYS[tab])}
                 <span className="ml-1.5 text-[12px] text-ds-faint">{counts[tab]}</span>

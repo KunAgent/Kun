@@ -1,8 +1,3 @@
----
-name: saas-metrics-coach
-description: "Analyze SaaS growth, retention, efficiency, unit economics, runway, and reporting quality from supplied data."
----
-
 # SaaS Metrics Coach
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

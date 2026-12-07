@@ -136,7 +136,8 @@ describe('ModelConnectionRegistry provider proxy routing', () => {
     await expect(value.materialize()).rejects.toMatchObject({ code: 'provider_proxy_invalid' })
 
     const snapshot = await value.snapshot()
-    await value.patch('deepseek', { expectedRevision: snapshot.revision, kind: 'agent-sdk' })
-    expect((await value.materialize()).providers.get('deepseek')?.modelProxyUrl).toBe('')
+    await expect(value.patch('deepseek', { expectedRevision: snapshot.revision, kind: 'agent-sdk' })).rejects.toThrow('Agent Center')
+    await value.harnessAccounts.connect({ ...connection(0, true), id: 'claude', kind: 'agent-sdk', authType: 'subscription' })
+    expect((await value.harnessAccounts.materialize()).providers.get('claude')?.modelProxyUrl).toBe('')
   })
 })

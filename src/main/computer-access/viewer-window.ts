@@ -10,6 +10,7 @@ import { markProtectedWindowContents } from '../protected-window-contents'
 import type { ComputerAccessService } from './service'
 import { controlRuntimeHost } from '../control-host/runtime-host'
 import { loadControlViewer, secureControlViewer } from '../control-host/viewer-resources'
+import { viewerTitleBar } from './viewer-title-bar'
 import { bindViewerFullscreen } from './fullscreen'
 
 /** No workbench bridge, account credentials, permission grants or arbitrary navigation. */
@@ -17,6 +18,8 @@ export class ComputerViewerWindow {
   private window?: BrowserWindow
   private url = ''
   private hostId = ''
+  private titleBar?: 'mac' | 'overlay'
+  private returnPermission?: () => boolean
   private heartbeatAt = 0
   private timer?: ReturnType<typeof setInterval>
   private disposed = false
@@ -30,7 +33,7 @@ export class ComputerViewerWindow {
   constructor(private readonly service: ComputerAccessService) {
     ipcMain.handle(channels.configuration, event => {
       this.require(event)
-      return { ...service.configuration(), fullscreen: this.window!.isFullScreen() }
+      return { ...service.configuration(), titleBar: this.titleBar, fullscreen: this.window!.isFullScreen() }
     })
     ipcMain.handle(channels.invoke, async (event, method, params) => {
       this.require(event)
@@ -46,12 +49,14 @@ export class ComputerViewerWindow {
       return result
     })
     ipcMain.handle(channels.ice, event => { this.require(event); return service.ice() })
-    ipcMain.handle(channels.restart, event => { this.require(event); return this.restart() })
+    ipcMain.handle(channels.restart, (event, returning) => { this.require(event); return this.restart(returning === true) })
     ipcMain.handle(channels.systemLogin, (event, address) => {
       this.require(event)
       const window = this.window!, generation = this.generation
       if (!window.isFocused()) throw Error('DESKTOP_WINDOW_INACTIVE')
-      return service.systemLogin(this.hostId, address, () => this.window === window && this.generation === generation && !window.isDestroyed() && window.isFocused())
+      const allowed = this.returnPermission
+      return service.systemLogin(this.hostId, address, () => this.window === window && this.generation === generation &&
+        !window.isDestroyed() && window.isFocused() && allowed?.() === true)
     })
     ipcMain.handle(channels.close, event => { this.require(event); return this.close('user_ended') })
     ipcMain.handle(channels.fullscreen, (event, active?: boolean) => {
@@ -77,12 +82,17 @@ export class ComputerViewerWindow {
     } catch { /* Untrusted heartbeats never extend the current viewer's lifetime. */ }
   }
   private inactive = () => { void this.close('controller_inactive') }
-  private async restart() {
+  private async restart(returning: boolean) {
     if (this.opening || this.disposed) throw Error('DESKTOP_BUSY')
     const window = this.window, generation = this.generation
     this.opening = true
     try {
-      const configuration = await this.service.open(this.hostId)
+      const allowed = this.returnPermission
+      const current = () => this.window === window && generation === this.generation && !!window && !window.isDestroyed() &&
+        (!returning || window.isFocused()) && window.isVisible() && !window.isMinimized() && allowed?.() === true
+      // The original grant stays pinned for the lifetime of this window, including manual retries.
+      if (!current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
+      const configuration = await this.service.open(this.hostId, current)
       if (this.disposed || generation !== this.generation || this.window !== window || window?.isDestroyed())
         throw Error('DESKTOP_CANCELLED')
       return configuration
@@ -120,11 +130,15 @@ export class ComputerViewerWindow {
       const resource = await controlRuntimeHost().viewerResource()
       if (this.disposed || generation !== this.generation) { resource.release(); throw Error('DESKTOP_CANCELLED') }
       this.releasePackage = resource.release
+      const title = await viewerTitleBar(resource.entry)
+      if (this.disposed || generation !== this.generation) throw Error('DESKTOP_CANCELLED')
       const configuration = await this.service.open(hostId)
       if (this.disposed || generation !== this.generation) throw Error('DESKTOP_CANCELLED')
       this.hostId = hostId
+      this.titleBar = title.frame
+      this.returnPermission = this.service.returnPermission(hostId)
       const appPath = app.getAppPath()
-      const window = new BrowserWindow({ title: `${configuration.name} — Kun`, width: 1180, height: 780, minWidth: 640, minHeight: 460, show: false,
+      const window = new BrowserWindow({ ...title.options, title: `${configuration.name} — Kun`, width: 1180, height: 780, minWidth: 640, minHeight: 460, show: false,
         webPreferences: { preload: resolveNamedPreloadPath(appPath, 'remote-desktop-viewer'), partition: 'kun-viewer-' + randomUUID(),
           sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' } })
       this.window = window

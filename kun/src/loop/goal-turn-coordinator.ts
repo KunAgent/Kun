@@ -1,4 +1,5 @@
-import { latestExecutedTurn, hasRunningTurn, restartSourceIsCurrent } from '../domain/queue-execution-state.js'
+import { latestExecutedTurn, hasRunningTurn, isQueueExecutionBlocked, restartSourceIsCurrent } from '../domain/queue-execution-state.js'
+import { ThreadExecutionBusyError } from '../ports/thread-execution-lease.js'
 import type { ThreadGoal, ThreadRecord } from '../contracts/threads.js'
 import { touchThread } from '../domain/thread.js'
 import type { ThreadStore } from '../ports/thread-store.js'
@@ -77,8 +78,10 @@ export class GoalTurnCoordinator {
       },
       isThreadBusy: async (threadId) => {
         const thread = await this.deps.threadStore.get(threadId)
+        if (!thread) return false
         return this.restartSourceTurnByThread.has(threadId)
-          ? hasRunningTurn(thread) : thread?.status === 'running'
+          ? hasRunningTurn(thread)
+          : hasRunningTurn(thread) || (thread.status === 'running' && !isQueueExecutionBlocked(thread))
       },
       ...this.deps.goalResume
     })
@@ -323,7 +326,7 @@ export class GoalTurnCoordinator {
           })
         : await this.deps.turns.startTurn(startRequest)
     } catch (error) {
-      if (error instanceof TurnCapacityError) {
+      if (error instanceof TurnCapacityError || error instanceof ThreadExecutionBusyError) {
         this.resume.defer(threadId)
         return
       }

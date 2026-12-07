@@ -490,6 +490,7 @@ export function ColabKernelSection({
         {signOutTarget ? (
           <div
             role="alertdialog"
+            aria-label={t('colab.signOutTitle', { name: signOutTarget.name, email: signOutTarget.email })}
             className="mx-1.5 mt-2 rounded-xl border border-red-500/35 bg-ds-main p-3 text-[12px]"
           >
             <div className="font-semibold text-ds-ink">

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { SpawnCaptured } from '../harness/harness-detector.js'
 import { ProviderQuotaService } from './provider-quota-service.js'
 import type { ProviderQuotaProbeProfile, ProviderQuotaFetch } from './provider-subscription-quota.js'
 
@@ -138,25 +139,17 @@ describe('composer scoped subscription quota', () => {
     expect(stale.refreshedAt).toBe(first.refreshedAt)
   })
 
-  it('resolves Antigravity native-login and unbound subscription profiles cleanly', async () => {
-    const fetcher = vi.fn<ProviderQuotaFetch>(async (url) => {
-      const target = String(url)
-      if (target.includes('loadCodeAssist')) {
-        return Response.json({ currentTier: { name: 'Google AI Pro' }, cloudaicompanionProject: 'proj-1' })
-      }
-      return Response.json({
-        buckets: [{ modelId: 'claude-sonnet-4-6', remainingFraction: 0.25, resetTime: '2030-03-17T17:46:40.000Z' }]
-      })
-    })
-    const antigravityNative: ProviderQuotaProbeProfile = {
-      id: 'native:antigravity',
-      name: 'Antigravity',
-      accountId: 'native:abc123',
-      presetId: 'gemini-subscription',
-      kind: 'antigravity-cli',
-      authType: 'subscription',
-      apiKey: '',
-      configured: true
+  it('shares Antigravity usage with the quota overview and keeps unrelated routes out', async () => {
+    const fetcher = vi.fn()
+    const resolveNative = vi.fn()
+    const antigravitySpawn = vi.fn<SpawnCaptured>()
+      .mockResolvedValueOnce({ stdout: '1.5.22', stderr: '', exitCode: 0, timedOut: false })
+      .mockResolvedValueOnce({ stdout: JSON.stringify({ status: 'SUCCESS', num_turns: 0,
+        command: { name: 'usage', data: { groups: [{ name: 'Gemini Models',
+          buckets: [{ window: '5h', remaining_fraction: 0.5 }] }] } } }), stderr: '', exitCode: 0, timedOut: false })
+    const nativeAntigravityProfile: ProviderQuotaProbeProfile = {
+      id: 'native:antigravity', name: 'Antigravity', kind: 'antigravity-cli', authType: 'subscription', apiKey: '',
+      antigravityCli: { command: 'agy', executableIdentity: 'test', env: {} }
     }
     const namedProfile: ProviderQuotaProbeProfile = {
       id: 'gemini-subscription',
@@ -164,48 +157,134 @@ describe('composer scoped subscription quota', () => {
       presetId: 'gemini-subscription',
       kind: 'antigravity-cli',
       authType: 'subscription',
-      apiKey: '',
+      apiKey: 'other-credential',
       configured: true
     }
-    let hasLogin = true
-    const resolveNative = vi.fn(async () => (hasLogin ? antigravityNative : undefined))
     const service = new ProviderQuotaService({
-      loadSource: async () => ({ profiles: [namedProfile] }),
-      fetcher,
-      subscriptionRuntime: {
-        resolveAntigravityCredential: async () => ({ accessToken: 'ag-access', accountEmail: 'user@gmail.com' })
-      }
+      loadSource: async () => ({ profiles: [namedProfile, nativeAntigravityProfile], nativeAntigravityProfile }),
+      fetcher, antigravitySpawn
     })
+    const overview = await service.list()
     const nativeResult = await service.subscription(
       { harnessId: 'antigravity', credentialMode: 'native-login', providerId: 'default' },
       resolveNative
     )
-    expect(nativeResult.entry).toMatchObject({
-      providerId: 'native:antigravity',
-      status: 'available',
-      summary: 'Google AI Pro · user@gmail.com',
-      metrics: [{ id: 'pool-claude', label: 'Claude', unit: 'percent', usedPercent: 75 }]
-    })
-
     const namedResult = await service.subscription(
       { harnessId: 'kun', providerId: 'gemini-subscription' },
       resolveNative
     )
-    expect(namedResult.entry).toMatchObject({ providerId: 'gemini-subscription', status: 'available' })
+    expect(nativeResult.entry).toMatchObject({ providerId: 'native:antigravity', status: 'available', metrics: [{ windowSeconds: 18_000, usedPercent: 50 }] })
+    expect(nativeResult.entry?.metrics).toEqual(overview.entries[1]?.metrics)
+    expect(namedResult.entry).toBeNull()
+    expect((await service.subscription({ harnessId: 'antigravity', providerId: 'default', credentialMode: 'kun-gateway' }, resolveNative)).entry).toBeNull()
+    expect(antigravitySpawn).toHaveBeenCalledTimes(2)
+    expect(resolveNative).not.toHaveBeenCalled()
+    expect(fetcher).not.toHaveBeenCalled()
+  })
 
-    hasLogin = false
-    const missingResult = await service.subscription(
-      { harnessId: 'antigravity', credentialMode: 'native-login', providerId: 'gemini-subscription' },
-      resolveNative
-    )
-    expect(missingResult.entry).toMatchObject({ providerId: 'gemini-subscription', status: 'missing_credentials', metrics: [] })
-
-    const apiKeyService = new ProviderQuotaService({
-      loadSource: async () => ({
-        profiles: [{ ...namedProfile, id: 'bad-ag', apiKey: 'AIza-secret' }]
-      }),
-      fetcher
+  it('reads exact Cursor harness accounts and retains renewing USD and percent allowances', async () => {
+    const cursorToken = [
+      Buffer.from(JSON.stringify({ alg: 'HS256' })).toString('base64url'),
+      Buffer.from(JSON.stringify({ sub: 'auth0|user_cursor', exp: 2_000_000_000 })).toString('base64url'),
+      'sig'
+    ].join('.')
+    const loadSource = vi.fn(async (harnessAccountId?: string) => ({
+      profiles: harnessAccountId === 'cursor-work'
+        ? [{
+            id: 'cursor-work',
+            name: 'Cursor Work',
+            kind: 'cursor-sdk' as const,
+            authType: 'subscription' as const,
+            apiKey: cursorToken,
+            configured: true
+          }]
+        : [{
+            id: 'cursor-api-key',
+            name: 'Cursor API',
+            presetId: 'cursor-subscription',
+            kind: 'cursor-sdk' as const,
+            authType: 'api-key' as const,
+            apiKey: cursorToken,
+            configured: true
+          }, {
+            id: 'cursor-custom',
+            name: 'Cursor Custom',
+            presetId: 'cursor-subscription',
+            kind: 'cursor-sdk' as const,
+            authType: 'subscription' as const,
+            baseUrl: 'https://relay.example.test',
+            apiKey: cursorToken,
+            configured: true
+          }, {
+            id: 'cursor-missing',
+            name: 'Cursor Missing',
+            presetId: 'cursor-subscription',
+            kind: 'cursor-sdk' as const,
+            authType: 'subscription' as const,
+            apiKey: '',
+            credentialSourceId: 'model-connection:cursor-missing',
+            configured: true
+          }]
+    }))
+    const fetcher = vi.fn<ProviderQuotaFetch>(async (url) => {
+      const target = String(url)
+      if (target.endsWith('/GetPlanInfo')) return Response.json({ planInfo: { planName: 'Pro+' } })
+      if (target.endsWith('/GetCurrentPeriodUsage')) {
+        return Response.json({
+          billingCycleEnd: '2030-01-01T00:00:00.000Z',
+          planUsage: {
+            includedSpend: 750,
+            limit: 2_000,
+            remaining: 1_250,
+            totalPercentUsed: 37.5,
+            autoPercentUsed: 15,
+            apiPercentUsed: 50
+          },
+          spendLimitUsage: {
+            individualUsed: 200,
+            individualLimit: 1_000,
+            individualRemaining: 800
+          }
+        })
+      }
+      throw new Error(`Unexpected URL: ${target}`)
     })
-    expect((await apiKeyService.subscription({ harnessId: 'kun', providerId: 'bad-ag' }, resolveNative)).entry).toBeNull()
+    const service = new ProviderQuotaService({ loadSource, fetcher })
+    const result = await service.subscription(
+      { harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-work' },
+      native
+    )
+    expect(loadSource).toHaveBeenCalledWith('cursor-work')
+    expect(result.entry).toMatchObject({
+      providerId: 'cursor-work',
+      providerName: 'Cursor Work',
+      presetId: 'cursor-subscription',
+      status: 'available',
+      summary: 'Pro+'
+    })
+    expect(result.entry?.metrics.map((metric) => [metric.id, metric.unit, metric.usedPercent])).toEqual([
+      ['included-plan', 'USD', 37.5],
+      ['auto-composer', 'percent', 15],
+      ['api-models', 'percent', 50],
+      ['on-demand', 'USD', 20]
+    ])
+    expect(JSON.stringify(result)).not.toContain(cursorToken)
+
+    expect((await service.subscription(
+      { harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-api-key' },
+      native
+    )).entry).toBeNull()
+    expect((await service.subscription(
+      { harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-custom' },
+      native
+    )).entry).toBeNull()
+    expect((await service.subscription(
+      { harnessId: 'cursor', credentialMode: 'kun-gateway', providerId: 'cursor-work' },
+      native
+    )).entry).toBeNull()
+    expect((await service.subscription(
+      { harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-missing' },
+      native
+    )).entry).toMatchObject({ providerId: 'cursor-missing', status: 'missing_credentials', metrics: [] })
   })
 })

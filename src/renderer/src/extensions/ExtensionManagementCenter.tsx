@@ -67,7 +67,7 @@ export function ExtensionManagementCenter({
 }): ReactElement {
   const { i18n } = useTranslation()
   const zh = i18n.language.toLowerCase().startsWith('zh')
-  const copy = (chinese: string, english: string): string => zh ? chinese : english
+  const copy = useCallback((chinese: string, english: string): string => zh ? chinese : english, [zh])
   const [tab, setTab] = useState<Tab>('installed')
   const [entries, setEntries] = useState<ExtensionManagementEntry[]>([])
   const [diagnostics, setDiagnostics] = useState<Map<string, {
@@ -75,6 +75,7 @@ export function ExtensionManagementCenter({
     seed?: BundledExtensionSeedDiagnostic
   }>>(new Map())
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ tone: 'error' | 'success' | 'info'; text: string } | null>(null)
   const [indexUrl, setIndexUrl] = useState('')
@@ -88,6 +89,7 @@ export function ExtensionManagementCenter({
   const refresh = useCallback(async (): Promise<void> => {
     const generation = ++refreshGeneration.current
     setLoading(true)
+    setLoadError('')
     try {
       const [nextEntries, nextDiagnostics] = await Promise.all([
         extensionWorkbenchClient.listExtensions(workspaceRoot || undefined, i18n.language),
@@ -101,11 +103,11 @@ export function ExtensionManagementCenter({
       }])))
     } catch (error) {
       if (generation !== refreshGeneration.current) return
-      setNotice({ tone: 'error', text: error instanceof Error ? error.message : String(error) })
+      setLoadError((error instanceof Error ? error.message : String(error)) || copy('无法读取扩展。', 'Could not load extensions.'))
     } finally {
       if (generation === refreshGeneration.current) setLoading(false)
     }
-  }, [i18n.language, workspaceRoot])
+  }, [copy, i18n.language, workspaceRoot])
 
   useEffect(() => {
     void refresh()
@@ -184,9 +186,10 @@ export function ExtensionManagementCenter({
           type="button"
           onClick={() => void refresh()}
           disabled={loading}
+          aria-busy={loading}
           className="ds-no-drag inline-flex items-center gap-2 rounded-lg border border-ds-border px-2.5 py-1.5 text-[11px] font-semibold text-ds-muted hover:bg-ds-hover disabled:opacity-50"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw aria-hidden className={`h-3.5 w-3.5 ${loading ? 'motion-safe:animate-spin' : ''}`} />
           {copy('刷新', 'Refresh')}
         </button>
       </header>
@@ -201,6 +204,7 @@ export function ExtensionManagementCenter({
             <button
               key={id}
               type="button"
+              aria-pressed={tab === id}
               onClick={() => setTab(id)}
               className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold ${tab === id ? 'bg-accent text-white' : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'}`}
             >
@@ -229,6 +233,12 @@ export function ExtensionManagementCenter({
             </span>
           </button>
 
+          {loadError ? (
+            <p role="alert" className="mb-4 whitespace-pre-wrap break-words text-[13px] leading-5 text-ds-danger">{boundedText(loadError)}</p>
+          ) : null}
+          {loading && tab !== 'install' && !sortedEntries.length ? (
+            <p role="status" className="mb-4 text-[13px] text-ds-muted">{copy('正在读取扩展…', 'Loading extensions…')}</p>
+          ) : null}
           {notice ? (
             <div role={notice.tone === 'error' ? 'alert' : 'status'} className={`mb-4 rounded-xl border px-3 py-2 text-[12px] ${notice.tone === 'error' ? 'border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/25 dark:text-red-200' : notice.tone === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/25 dark:text-emerald-200' : 'border-ds-border bg-ds-card text-ds-muted'}`}>
               {boundedText(notice.text)}
@@ -239,21 +249,21 @@ export function ExtensionManagementCenter({
             <div className="grid gap-4 md:grid-cols-3">
               <InstallCard icon={<FileArchive className="h-5 w-5" />} title={copy('本地 .kunx', 'Local .kunx')} description={copy('选择本地扩展包；检查完成后在受保护窗口审核权限和来源。', 'Choose a local package, then review its source and permissions in a protected window.')} action={copy('选择扩展包', 'Choose package')} disabled={busyId !== null} onClick={() => void installArchive()} />
               <InstallCard icon={<FolderCode className="h-5 w-5" />} title={copy('开发目录', 'Development directory')} description={copy('显式注册可变开发目录；Kun 不复制内容，也不会自动重载。', 'Explicitly register a mutable development directory. Kun never copies or auto-reloads it.')} action={copy('选择目录', 'Choose directory')} disabled={busyId !== null} onClick={() => void installDevelopment()} />
-              <div className="rounded-xl border border-ds-border bg-ds-card p-4">
-                <div className="flex items-center gap-2 text-[13px] font-semibold text-ds-ink"><Globe2 className="h-5 w-5" />{copy('自定义 HTTPS Index', 'Custom HTTPS Index')}</div>
-                <p className="mt-2 text-[11px] leading-5 text-ds-faint">{copy('仅在你明确操作时读取 Index 并安装指定版本；不会自动检查更新。', 'Read an Index only on explicit action and install an exact version. No automatic update checks.')}</p>
+              <details className="self-start rounded-xl border border-ds-border bg-ds-card p-4">
+                <summary className="cursor-pointer text-[13px] font-semibold text-ds-ink"><Globe2 aria-hidden className="mr-2 inline h-5 w-5" />{copy('自定义 HTTPS Index', 'Custom HTTPS Index')}</summary>
+                <p className="mt-2 text-[13px] leading-5 text-ds-muted">{copy('仅在你明确操作时读取 Index 并安装指定版本；不会自动检查更新。', 'Read an Index only on explicit action and install an exact version. No automatic update checks.')}</p>
                 <div className="mt-3 space-y-2">
-                  <input aria-label="HTTPS Index URL" value={indexUrl} onChange={(event) => setIndexUrl(event.currentTarget.value)} placeholder="https://example.com/index.json" className="w-full rounded-lg border border-ds-border bg-ds-main px-2.5 py-2 text-[11px]" />
-                  <input aria-label="Extension ID" value={indexExtensionId} onChange={(event) => setIndexExtensionId(event.currentTarget.value)} placeholder="publisher.name" className="w-full rounded-lg border border-ds-border bg-ds-main px-2.5 py-2 text-[11px]" />
-                  <input aria-label="Exact version" value={indexVersion} onChange={(event) => setIndexVersion(event.currentTarget.value)} placeholder="1.2.3" className="w-full rounded-lg border border-ds-border bg-ds-main px-2.5 py-2 text-[11px]" />
-                  <button type="button" disabled={busyId !== null || !indexUrl.trim() || !indexExtensionId.trim() || !indexVersion.trim()} onClick={() => void installIndexVersion()} className="w-full rounded-lg bg-accent px-3 py-2 text-[11px] font-semibold text-white disabled:opacity-50">{copy('审核并安装指定版本', 'Review and install exact version')}</button>
+                  <input aria-label="HTTPS Index URL" value={indexUrl} onChange={(event) => setIndexUrl(event.currentTarget.value)} placeholder="https://example.com/index.json" className="w-full rounded-lg border border-ds-border bg-ds-main px-2.5 py-2 text-[13px]" />
+                  <input aria-label="Extension ID" value={indexExtensionId} onChange={(event) => setIndexExtensionId(event.currentTarget.value)} placeholder="publisher.name" className="w-full rounded-lg border border-ds-border bg-ds-main px-2.5 py-2 text-[13px]" />
+                  <input aria-label="Exact version" value={indexVersion} onChange={(event) => setIndexVersion(event.currentTarget.value)} placeholder="1.2.3" className="w-full rounded-lg border border-ds-border bg-ds-main px-2.5 py-2 text-[13px]" />
+                  <button type="button" disabled={busyId !== null || !indexUrl.trim() || !indexExtensionId.trim() || !indexVersion.trim()} onClick={() => void installIndexVersion()} className="w-full rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-50">{copy('审核并安装指定版本', 'Review and install exact version')}</button>
                 </div>
-              </div>
+              </details>
             </div>
           ) : tab === 'diagnostics' ? (
             <div className="space-y-3">
               {sortedEntries.map((entry) => <DiagnosticCard key={entry.id} entry={entry} diagnostic={diagnostics.get(entry.id)?.host} seed={diagnostics.get(entry.id)?.seed} copy={copy} onOpenLogs={() => void window.kunGui.openLogDir()} />)}
-              {!loading && sortedEntries.length === 0 ? <EmptyState text={copy('没有扩展诊断。', 'No extension diagnostics.')} /> : null}
+              {!loading && !loadError && sortedEntries.length === 0 ? <EmptyState text={copy('没有扩展诊断。', 'No extension diagnostics.')} /> : null}
             </div>
           ) : (
             <div className="space-y-3">
@@ -418,7 +428,7 @@ export function ExtensionManagementCenter({
                   </article>
                 )
               })}
-              {!loading && sortedEntries.length === 0 ? <EmptyState text={copy('尚未安装 .kunx 扩展。', 'No .kunx extensions are installed.')} /> : null}
+              {!loading && !loadError && sortedEntries.length === 0 ? <EmptyState text={copy('尚未安装 .kunx 扩展。', 'No .kunx extensions are installed.')} /> : null}
             </div>
           )}
         </div>

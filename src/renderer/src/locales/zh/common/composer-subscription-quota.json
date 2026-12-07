@@ -13,7 +13,12 @@
     "weekly": "每周",
     "refresh": "刷新订阅额度",
     "updated": "更新于 {{time}}",
-    "contextPending": "尚未收到此会话的上下文统计"
+    "contextPending": "尚未收到此会话的上下文统计",
+    "cursorIncludedPlan": "套餐额度",
+    "cursorAutoComposer": "Auto + Composer",
+    "cursorApiModels": "指定模型",
+    "cursorOnDemand": "按需额度",
+    "cursorTeamOnDemand": "团队按需额度"
   },
   "contextCapacityWindowPending": "等待 Agent 上报上下文容量",
   "contextCapacityWindowPendingNote": "尚未收到 Agent 的上下文容量，暂不计算占用比例和剩余容量。",

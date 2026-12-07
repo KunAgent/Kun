@@ -27,7 +27,8 @@ import type {
   HarnessListDeps,
   HarnessProviderModelGroup
 } from '../ade/tools/harness-list.js'
-import type { ModelConnectionSnapshot } from '../contracts/model-connections.js'
+import { isModelConnectionProfileUsable } from '../contracts/model-connections.js'
+import { configuredHarnessModel } from '../harness/harness-route-resolution.js'
 import { providerModelIds } from './routes/model-gateway-core.js'
 import { exposableProvider } from '../domain/model-gateway-export-policy.js'
 
@@ -69,10 +70,12 @@ export function createProviderPoolAccess(
   providers: () => Promise<HarnessProviderModelGroup[]>
   poolEntry: NonNullable<ManagerRuntimeDeps['providerPool']>
 } {
-  const snapshot = (): Promise<ModelConnectionSnapshot | undefined> =>
-    modelConnections.snapshot().catch(() => undefined)
+  const profiles = async () => (await Promise.all([
+    modelConnections.snapshot().catch(() => undefined),
+    modelConnections.harnessAccounts?.snapshot().catch(() => undefined)
+  ])).flatMap((snapshot) => snapshot?.providers.filter(isModelConnectionProfileUsable) ?? [])
   const providers = async () =>
-    ((await snapshot())?.providers ?? []).map((provider) => ({
+    (await profiles()).map((provider) => ({
       providerId: provider.id,
       label: provider.name,
       kind: provider.kind,
@@ -80,7 +83,7 @@ export function createProviderPoolAccess(
       models: providerModelIds(provider)
     }))
   const poolEntry = async (providerId: string) => {
-    const provider = (await snapshot())?.providers
+    const provider = (await profiles())
       .find((candidate) => candidate.id === providerId)
     return provider ? { kind: provider.kind, models: providerModelIds(provider), gatewayExportable: exposableProvider(provider) } : undefined
   }
@@ -130,6 +133,8 @@ export function createManagerRuntime(input: {
     | 'modelCapabilities'
     | 'artifactStore'
     | 'events'
+    | 'topicBriefService'
+    | 'projectBoardService'
   >
   delegationRuntime: DelegationRuntime | undefined
   harnessRuntimeMap: HarnessRuntimeMap
@@ -171,6 +176,9 @@ export function createManagerRuntime(input: {
     ),
     language: () => Intl.DateTimeFormat().resolvedOptions().locale,
     agentDispatchService: input.services.agentDispatchService,
+    topicBriefs: core.topicBriefService,
+    isAutopilot: (threadId) => core.topicBriefService.isAutopilot(threadId),
+    ensureDispatchSeq: (workspace, intentId) => core.projectBoardService.ensureDispatchSeq(workspace, intentId),
     canStartNewWork: () => core.activeOptions.capabilities?.subagents?.enabled !== false,
     allowUnattendedFullAccess: () => core.activeOptions.ade?.allowUnattendedFullAccess === true,
     teamLimits: () => core.activeOptions.ade?.limits,
@@ -189,7 +197,7 @@ export function createManagerRuntime(input: {
     harnessDefaults: (harnessId) =>
       harnessDefaultsFor(core.activeOptions.harnesses, harnessId),
     selector: {
-      configuredModel: (_harnessId, providerId) => providerId ? core.activeOptions.providers?.[providerId]?.selectedModel ?? core.activeOptions.providers?.[providerId]?.models?.[0] : undefined,
+      configuredModel: (id, source, mode) => configuredHarnessModel(core.activeOptions, id, source, mode),
       gatewayAliasModel: (binding) => core.activeOptions.routePools?.find((pool) => pool.id === binding.main.routeId && pool.enabled)?.modelId,
       // The worker selector scores the same roster catalog every lane reads.
       profiles: (workspace) => agentRoster.catalogDocuments({ workspace }),
@@ -311,7 +319,8 @@ export function registerAdeManagerTooling(input: {
       canStartNewWork: () => input.core.activeOptions.capabilities?.subagents?.enabled !== false,
       advancedCollaborationEnabled: () => input.core.activeOptions.ade?.enabled === true,
       race: input.managerRuntime.raceServiceDeps,
-      checks: input.managerRuntime.checkRunnerDeps
+      checks: input.managerRuntime.checkRunnerDeps,
+      topicBriefs: input.core.topicBriefService
     })
   input.registry.registerProvider(provider)
   wireTaskWorkspaceChange(

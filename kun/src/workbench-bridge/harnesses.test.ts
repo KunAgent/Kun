@@ -43,7 +43,10 @@ function harnessFixture(probeModels?: (definition: import('../contracts/harness.
     defaultModel: () => 'test-model', status: (id) => statuses.get(id) })
   const snapshot = ModelConnectionSnapshotSchema.parse({ schemaVersion: 1, proxyRoutingVersion: 1, revision: 0,
     providers: [{ id: 'p1', accountId: 'account-1', name: 'API', kind: 'http', authType: 'api-key', endpointFormat: 'chat_completions',
-      useProxy: false, configured: true, credentialStatus: 'ready', models: ['test-model'] },
+      useProxy: false, configured: true, credentialStatus: 'ready', models: ['test-model'] }] })
+  const accounts = ModelConnectionSnapshotSchema.parse({ ...snapshot, providers: [
+    { id: 'claude-work', accountId: 'billing-work', name: 'Work', kind: 'agent-sdk', authType: 'subscription', endpointFormat: 'messages',
+      useProxy: false, configured: true, credentialStatus: 'ready', models: ['work-model'] },
     { id: 'cursor', accountId: 'cursor-account', name: 'Cursor', kind: 'cursor-sdk', authType: 'subscription', endpointFormat: 'chat_completions',
       useProxy: false, configured: true, models: ['cursor-model'] }] })
   const models = new Map<string, string[]>([['codex', ['codex-test']]])
@@ -52,7 +55,7 @@ function harnessFixture(probeModels?: (definition: import('../contracts/harness.
       const discovered = await probeModels(definition); models.set(definition.id, discovered); return discovered
     } } : {}),
     probedModels: (def) => models.get(def.id),
-    snapshot: async () => snapshot, defaultModel: () => ({ providerId: 'p1', model: 'test-model' }),
+    snapshot: async () => snapshot, accountSnapshot: async () => accounts, defaultModel: () => ({ providerId: 'p1', model: 'test-model' }),
     ...(options.discoveryBudgetMs ? { discoveryBudgetMs: options.discoveryBudgetMs } : {}) })
   const native = { harnessId: 'codex', credentialMode: 'native-login' as const, model: 'codex-test' }
   const request = (model = native): WorkbenchRequest => ({ title: 'Fix tests', goal: 'Make tests pass',
@@ -202,6 +205,21 @@ describe('Code harness discovery and validation', () => {
     const request = h.request()
     request.execution!.model = { harnessId: 'claude-code', credentialMode: 'kun-gateway', providerId: 'p1', model: 'test-model' }
     await expect(h.service.resolve(request)).rejects.toThrow('signed out')
+  })
+
+  it('dispatches the selected Claude and Cursor accounts with zero model providers', async () => {
+    const h = harnessFixture()
+    h.snapshot.providers = []
+    h.enabledProfiles.push({ harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'claude-work' })
+    h.statuses.get('claude-code')!.login = 'signed-out'
+    const request = h.request()
+    for (const route of [
+      { harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'claude-work', accountId: 'billing-work', model: 'work-model' },
+      { harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor', accountId: 'cursor-account', model: 'cursor-model' }
+    ] as const) {
+      request.execution!.model = route
+      expect(await h.service.resolve(request)).toMatchObject(route)
+    }
   })
 
   it('rejects unavailable engines, missing runtimes and disabled routing without falling back', async () => {

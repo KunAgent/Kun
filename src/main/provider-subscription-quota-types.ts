@@ -41,7 +41,6 @@ import {
 
 import type { DevinQuotaCredential } from '../../kun/src/services/devin-subscription-quota.js'
 import {
-  resolveAntigravityCredential,
   resolveClaudeToken,
   resolveCodexCredential,
   resolveCursorSession,
@@ -53,7 +52,6 @@ export type SubscriptionQuotaProbeKind =
   | 'codex-subscription'
   | 'grok-subscription'
   | 'cursor-subscription'
-  | 'antigravity-subscription'
   | 'devin-subscription'
   | 'gemini-cli-subscription'
   | 'opencode-go-local'
@@ -83,11 +81,6 @@ export type CursorQuotaSession = {
   cookieHeader: string
 }
 
-export type GoogleQuotaCredential = {
-  accessToken: string
-  accountEmail?: string
-}
-
 export type SubscriptionQuotaRuntime = {
   resolveClaudeToken(provider: ModelProviderProfileV1): Promise<string | undefined>
   resolveCodexCredential(
@@ -101,10 +94,6 @@ export type SubscriptionQuotaRuntime = {
     context?: SubscriptionProbeContext
   ): Promise<GrokQuotaCredential | undefined>
   resolveCursorSession(): Promise<CursorQuotaSession | undefined>
-  resolveAntigravityCredential(
-    context: SubscriptionProbeContext,
-    rejectedAccessToken?: string
-  ): Promise<GoogleQuotaCredential | undefined>
   resolveDevinCredential(
     provider: ModelProviderProfileV1
   ): Promise<DevinQuotaCredential | undefined>

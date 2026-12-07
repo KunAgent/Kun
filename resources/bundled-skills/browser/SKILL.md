@@ -1,8 +1,3 @@
----
-name: browser
-description: "Open, inspect, navigate, and interact with public web pages using Kun's bounded structured browser."
----
-
 # Kun Browser
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

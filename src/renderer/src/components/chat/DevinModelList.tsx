@@ -8,12 +8,13 @@ import type { ComposerModelMenuGroup, ComposerReasoningEffort } from './floating
 import { devinModelPresentation, readDevinRecentModels, rememberDevinModel } from './devin-model-presentation'
 
 /** Devin's native model catalog. Labels are presentation only; selections always return exact wire IDs. */
-export function DevinModelList({ group, currentModel, currentReasoning, reasoningOptions, onReasoningChange, onPick, t, maxHeight, fitContainer = false }: {
+export function DevinModelList({ group, currentModel, currentReasoning, reasoningOptions, onReasoningChange, onPick, t, maxHeight, fitContainer = false, selectionDisabled = false }: {
   group: ComposerModelMenuGroup; currentModel: string; currentReasoning: ComposerReasoningEffort
   reasoningOptions: { id: ComposerReasoningEffort; labelKey: string }[]
   onReasoningChange?: (value: ComposerReasoningEffort) => void
   onPick: (id: string) => void; t: TFunction; maxHeight: number
   fitContainer?: boolean
+  selectionDisabled?: boolean
 }) {
   const [query, setQuery] = useState('')
   const [fusion, setFusion] = useState(currentModel.startsWith('fusion-'))
@@ -29,7 +30,7 @@ export function DevinModelList({ group, currentModel, currentReasoning, reasonin
   const remaining = visible.filter((model) => !recentModels.some((entry) => entry.id === model.id))
   const selected = models.find((model) => model.id === currentModel)
   const renderRow = (model: typeof models[number]) => <button type="button" role="menuitemradio"
-    aria-checked={model.id === currentModel} key={model.id} title={model.name} data-devin-model={model.id}
+    aria-checked={model.id === currentModel} disabled={selectionDisabled} key={model.id} title={model.name} data-devin-model={model.id}
     onClick={() => { rememberDevinModel(model.id); onPick(model.id) }}
     className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition focus-visible:ring-2 focus-visible:ring-accent/40 ${model.id === currentModel ? 'bg-ds-hover text-ds-ink' : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'}`}>
     {model.brand === 'devin' ? <AgentIcon harnessId="devin" size={16} className="shrink-0" />

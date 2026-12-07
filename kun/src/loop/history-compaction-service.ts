@@ -211,6 +211,7 @@ export class HistoryCompactionService {
             value: { history: currentItems, result: null }
           }
         }
+        const resolvedTailTokenBudget = this.tailTokenBudget(input.model, input.providerId)
         let result = this.deps.compactor.compact({
           threadId: input.threadId,
           turnId: input.turnId,
@@ -220,8 +221,8 @@ export class HistoryCompactionService {
           mode: currentPlan.mode,
           keepRecent: currentPlan.keepRecent,
           summaryItemId,
-          ...(this.tailTokenBudget(input.model, input.providerId) !== undefined
-            ? { tailTokenBudget: this.tailTokenBudget(input.model, input.providerId) }
+          ...(resolvedTailTokenBudget !== undefined
+            ? { tailTokenBudget: resolvedTailTokenBudget }
             : {})
         })
         if (result.replacedTokens === 0) {
@@ -335,7 +336,10 @@ export class HistoryCompactionService {
               mode: currentPlan.mode,
               keepRecent: currentPlan.keepRecent,
               summaryOverride: modelSummary,
-              summaryItemId
+              summaryItemId,
+              ...(resolvedTailTokenBudget !== undefined
+                ? { tailTokenBudget: resolvedTailTokenBudget }
+                : {})
             })
           }
         }

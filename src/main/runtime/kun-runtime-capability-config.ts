@@ -163,6 +163,7 @@ export function runtimeTuningConfigForRuntime(
       maxConcurrentTurns: value.maxConcurrentTurns,
       maxWallTimeMs: value.maxWallTimeMs
     },
+    codexTransport: value.codexTransport,
     streamIdleTimeoutMs: value.streamIdleTimeoutMs,
     llmDebug: {
       ...objectValue(existing.llmDebug),

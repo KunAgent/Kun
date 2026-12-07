@@ -229,7 +229,8 @@ process.once('disconnect', () => {
   tick();
 });
 const scopeOwnerPid = Number(process.env.KUN_PROCESS_STACK_OWNER_PID || process.ppid);
-const scopeOwnerBirth = process.env.KUN_PROCESS_STACK_OWNER_BIRTH || identity(scopeOwnerPid);
+const envOwnerBirth = process.env.KUN_PROCESS_STACK_OWNER_BIRTH;
+const scopeOwnerBirth = (envOwnerBirth && !envOwnerBirth.startsWith('bsd:')) ? envOwnerBirth : identity(scopeOwnerPid);
 if (!scopeOwnerBirth) process.exit(1);
 const timer = setInterval(tick, 100);
 process.send({ ready: true, scopeOwnerPid, scopeOwnerBirth });

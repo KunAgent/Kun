@@ -167,9 +167,11 @@ export async function subscribeKunThreadEvents(
         // Commit the renderer cursor only after the whole ordered batch has
         // been projected. ACK is flow control for the main process and must
         // never precede the renderer's durable in-memory projection.
-        const observedSeq = acceptedMaxSeq ?? heartbeatSeq
-        if (observedSeq !== null && (synchronizedSeq === null || observedSeq > synchronizedSeq)) {
-          sink.onSeq(observedSeq)
+        if (acceptedMaxSeq !== null && (synchronizedSeq === null || acceptedMaxSeq > synchronizedSeq)) {
+          sink.onSeq(acceptedMaxSeq)
+        } else if (heartbeatSeq !== null && (synchronizedSeq === null || heartbeatSeq > synchronizedSeq)) {
+          if (sink.onHeartbeat) sink.onHeartbeat(heartbeatSeq)
+          else sink.onSeq(heartbeatSeq)
         }
         if (signal.aborted || settled) return
         if (payload.batchId) {

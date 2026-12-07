@@ -11,6 +11,7 @@ import {
   COMPAT_RESPONSES_REASONING,
   COMPAT_TOOL_RESULT_ERROR,
   COMPAT_HISTORY_CONTEXT,
+  sanitizeReplayToolName,
   type CompatChatMessage,
   type CompatChatMessageContentPart
 } from './compat-request-codecs.js'
@@ -231,7 +232,7 @@ class CompatMessageProjector {
                 [COMPAT_ANTHROPIC_THINKING]: anthropicThinking.map((block) => ({ ...block }))
               }
             : {}),
-          tool_calls: calls.map((call) => this.toolCallToWire(call))
+          tool_calls: calls.map((call) => this.toolCallToWire(call, request.tools))
         },
         ...resultMessages
       ],
@@ -239,12 +240,21 @@ class CompatMessageProjector {
     }
   }
 
-  private toolCallToWire(item: Extract<TurnItem, { kind: 'tool_call' }>): NonNullable<CompatChatMessage['tool_calls']>[number] {
+  private toolCallToWire(
+    item: Extract<TurnItem, { kind: 'tool_call' }>,
+    declaredTools?: readonly ModelRequest['tools'][number][]
+  ): NonNullable<CompatChatMessage['tool_calls']>[number] {
     const reasoningItems = item.providerMetadata?.responses?.reasoningItems
+    const declaredNames = declaredTools?.length
+      ? new Set(declaredTools.map((tool) => tool.name))
+      : undefined
     return {
       id: item.callId,
       type: 'function',
-      function: { name: item.toolName, arguments: JSON.stringify(item.arguments) },
+      function: {
+        name: sanitizeReplayToolName(item.toolName, declaredNames),
+        arguments: JSON.stringify(item.arguments)
+      },
       // Responses reasoning items stay replayable across turns (store:false),
       // unlike Anthropic thinking blocks which are only valid in-turn.
       ...(reasoningItems?.length

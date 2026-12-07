@@ -222,6 +222,16 @@ describe('shouldRouteCodePromptToCanvas', () => {
       emptyPrompt: 'Say something',
       whiteboardOpen: true
     })).toBeNull()
+    expect(resolveCodeCanvasComposerRoute({
+      route: 'chat',
+      composerMode: 'agent',
+      harnessId: 'devin',
+      userText: 'Draw an architecture diagram',
+      preparedText: 'Draw an architecture diagram',
+      emptyPrompt: 'Say something',
+      whiteboardOpen: true,
+      hasSelection: true
+    })).toBeNull()
   })
 })
 

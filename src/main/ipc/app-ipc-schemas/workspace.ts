@@ -374,7 +374,8 @@ export const workspaceFileWritePayloadSchema = z
 export const workspacePreviewLeaseTargetPayloadSchema = z
   .object({
     path: trimmedString(MAX_PATH_LENGTH),
-    workspaceRoot: trimmedString(MAX_PATH_LENGTH)
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    allowScripts: z.boolean().optional()
   })
   .strict()
 

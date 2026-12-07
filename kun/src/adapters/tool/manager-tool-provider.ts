@@ -30,6 +30,11 @@ import { workspaceIntegrate } from '../../ade/tools/workspace-integrate.js'
 import { raceRecommend, workerRace, type RaceToolDeps } from '../../ade/tools/worker-race.js'
 import { workspaceRunChecks } from '../../ade/tools/workspace-run-checks.js'
 import type { WorkspaceCheckRunnerDeps } from '../../ade/check-runner.js'
+import {
+  executeTopicBriefUpdateTool,
+  TOPIC_BRIEF_UPDATE_JSON_SCHEMA
+} from '../../ade/autopilot-guidance.js'
+import type { TopicBriefService } from '../../services/topic-brief-service.js'
 
 export type ManagerToolProviderDeps = {
   manager: ManagerRuntime
@@ -43,6 +48,8 @@ export type ManagerToolProviderDeps = {
   race?: RaceToolDeps
   /** Host check runner; absent → workspace_run_checks hidden. */
   checks?: WorkspaceCheckRunnerDeps
+  /** Persistent Topic Brief service for long-running wishing-well threads. */
+  topicBriefs?: TopicBriefService
 }
 
 /**
@@ -81,7 +88,8 @@ export function createManagerToolProvider(
         sideEffect: 'read-only',
         shouldAdvertise: advertise,
         execute: async (_args, context) => {
-          return { output: await listHarnessesForManager(deps.harnessList, context.model?.id) }
+          const kunModel = !context.harnessId || context.harnessId === 'kun' ? context.model?.id : undefined
+          return { output: await listHarnessesForManager(deps.harnessList, kunModel) }
         }
       }),
       LocalToolHost.defineTool({
@@ -395,10 +403,10 @@ export function createManagerToolProvider(
         name: 'workspace_integrate',
         description:
           'Integrate a finished task worktree back into the user\'s source ' +
-          'checkout (apply-patch or merge-branch). This asks the user to ' +
-          'confirm — it is never silent. When running unattended, do not ' +
-          'call this repeatedly: it defers to the user. Relay `userReport` ' +
-          'to the user verbatim.',
+          'checkout (apply-patch or merge-branch). Normally asks the user to ' +
+          'confirm (and defers to the user when running unattended), except on ' +
+          'user-enabled Autopilot topics once the latest dispatch has worker_verdict ' +
+          '"passed" and zero failed checks. Relay `userReport` to the user verbatim.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -531,6 +539,40 @@ export function createManagerToolProvider(
         execute: async (args, context) => {
           const ctx = await managerCtx(context)
           return { output: await workerApprove(deps.manager, ctx, args) }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'topic_brief_get',
+        description:
+          'Read the persistent Topic Brief for this conversation (Autopilot status, ' +
+          'Goal, Progress, Next, items Waiting on the user, and recently completed tasks). Read-only.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        toolKind: 'tool_call',
+        policy: 'auto',
+        sideEffect: 'read-only',
+        shouldAdvertise: (context) => advertise(context) && Boolean(deps.topicBriefs),
+        execute: async (_args, context) => {
+          const brief = await deps.topicBriefs!.get(context.threadId)
+          return { output: { ok: true, brief } }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'topic_brief_update',
+        description:
+          'Update the persistent Topic Brief for this conversation (goal, progress, next, ' +
+          'upsertWaiting items that genuinely stall until the user answers, resolveWaitingIds, ' +
+          'or recordCompleted). Survives context compaction.',
+        inputSchema: TOPIC_BRIEF_UPDATE_JSON_SCHEMA,
+        toolKind: 'tool_call',
+        policy: 'auto',
+        shouldAdvertise: (context) => advertise(context) && Boolean(deps.topicBriefs),
+        execute: async (args, context) => {
+          return {
+            output: await executeTopicBriefUpdateTool(deps.topicBriefs, context.threadId, args, {
+              turnId: context.turnId,
+              toolCallId: context.activeToolCallId
+            })
+          }
         }
       })
     ]

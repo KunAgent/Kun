@@ -11,6 +11,10 @@ const LazyPassiveAssistantMarkdown = lazy(() =>
   import('./PassiveAssistantMarkdown').then((module) => ({ default: module.PassiveAssistantMarkdown }))
 )
 
+export function stripHtmlComments(text: string): string {
+  return text.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+}
+
 export function AssistantMarkdown({
   text,
   streaming,
@@ -30,9 +34,7 @@ export function AssistantMarkdown({
   // typewriter. The context also covers nested Markdown rendered by it.
   const liveStreaming = useLiveAssistantStreaming()
   const effectiveStreaming = streaming && liveStreaming
-  const fallbackText = hideHtmlComments
-    ? text.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-    : text
+  const fallbackText = hideHtmlComments ? stripHtmlComments(text) : text
 
   if (plainText) return <div className={className} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</div>
 

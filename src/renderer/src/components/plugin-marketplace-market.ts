@@ -1,3 +1,4 @@
+import { KUN_HUB_SOURCE_ID } from '@shared/market/market-types'
 import type {
   MarketCatalog,
   MarketLocalizedText,
@@ -49,6 +50,7 @@ export function marketSkillItem(
     market: {
       sourceId: source.id,
       sourceLabel: marketSourceLabel(source, language),
+      ...(entry.release ? { release: entry.release } : {}),
       ...(entry.version ? { version: entry.version } : {}),
       ...(entry.origin?.author ? { author: entry.origin.author } : {}),
       ...(origin ? { originLabel: origin } : {}),
@@ -57,11 +59,11 @@ export function marketSkillItem(
   }
 }
 
-function mcpPermissions(entry: { transport: 'stdio' | 'remote'; requiredEnvKeys: readonly string[] }): SupplyChainPermission[] {
+function mcpPermissions(entry: { transport: 'stdio' | 'remote'; requiredEnvKeys: readonly string[]; requiredHeaderNames?: readonly string[] }): SupplyChainPermission[] {
   return [
     ...(entry.transport === 'stdio' ? (['command'] as const) : []),
     'network',
-    ...(entry.requiredEnvKeys.length > 0 ? (['secret'] as const) : [])
+    ...((entry.requiredEnvKeys.length > 0 || (entry.requiredHeaderNames?.length ?? 0) > 0) ? (['secret'] as const) : [])
   ]
 }
 
@@ -82,6 +84,11 @@ export function marketMcpItem(
       sourceId: source.id,
       sourceLabel: marketSourceLabel(source, language),
       requiredEnvKeys: entry.requiredEnvKeys,
+      ...(entry.release ? { release: entry.release } : {}),
+      ...(entry.version ? { version: entry.version } : {}),
+      ...(entry.origin?.author ? { author: entry.origin.author } : {}),
+      ...(entry.origin?.url?.startsWith('https://') ? { originUrl: entry.origin.url } : {}),
+      ...(entry.transport === 'remote' && entry.requiredHeaderNames ? { requiredHeaderNames: entry.requiredHeaderNames } : {}),
       optionalEnvKeys: entry.optionalEnvKeys,
       launch: entry.transport === 'stdio' ? [entry.command, ...entry.args].join(' ') : entry.url
     }
@@ -89,17 +96,23 @@ export function marketMcpItem(
 }
 
 /**
- * Catalog cards for every synced market. Ids Kun already ships or manages are
- * skipped, so a market never shows a second card for something built in.
+ * Catalog cards for every synced market. Curated Kun Hub items are emitted
+ * ahead of external markets so "All sources" always lists every Kun pick first.
+ * Ids Kun already ships or manages are skipped, so a market never shows a
+ * second card for something built in.
  */
 export function marketItemsFromCatalogs(
   catalogs: ReadonlyArray<{ source: MarketSourceInfo; catalog: MarketCatalog }>,
   options: { language: MarketLanguage; reservedIds: { skill: ReadonlySet<string>; mcp: ReadonlySet<string> } }
 ): MarketplaceItem[] {
+  const orderedCatalogs = [
+    ...catalogs.filter(({ source }) => source.id === KUN_HUB_SOURCE_ID),
+    ...catalogs.filter(({ source }) => source.id !== KUN_HUB_SOURCE_ID)
+  ]
   const items: MarketplaceItem[] = []
-  for (const { source, catalog } of catalogs) {
+  for (const { source, catalog } of orderedCatalogs) {
     for (const entry of catalog.skills) {
-      if (options.reservedIds.skill.has(entry.id)) continue
+      if (!entry.release && options.reservedIds.skill.has(entry.id)) continue
       items.push(marketSkillItem(entry, source, options.language))
     }
     for (const entry of catalog.mcpServers) {
@@ -119,10 +132,13 @@ export function mcpConfigFromMarketPlan(plan: MarketMcpInstallPlan): Record<stri
 }
 
 export function marketPlanPermissions(plan: MarketMcpInstallPlan): SupplyChainPermission[] {
-  return mcpPermissions(plan)
+  return mcpPermissions({
+    ...plan,
+    ...(plan.transport === 'remote' && plan.requiredHeaderNames ? { requiredHeaderNames: plan.requiredHeaderNames } : {})
+  })
 }
 
-/** `all`: every card · `builtin`: Kun's own picks · otherwise a market source id. */
+/** The curated filter combines built-in picks and approved Hub items. */
 export type MarketSourceFilter = 'all' | 'builtin' | string
 
 export function matchesMarketSource(
@@ -130,6 +146,25 @@ export function matchesMarketSource(
   filter: MarketSourceFilter
 ): boolean {
   if (filter === 'all') return true
-  if (filter === 'builtin') return !item.market
+  if (filter === 'builtin') return !item.market || item.market.sourceId === KUN_HUB_SOURCE_ID
   return item.market?.sourceId === filter
+}
+
+export function marketSourceOptions(
+  items: ReadonlyArray<Pick<MarketplaceItem, 'market'>>,
+  sources: readonly MarketSourceInfo[],
+  labels: ReadonlyMap<string, string>,
+  allLabel: string,
+  curatedLabel: string
+) {
+  const options = [
+    { id: 'all', label: allLabel },
+    { id: 'builtin', label: curatedLabel },
+    ...sources.filter((source) => source.id !== KUN_HUB_SOURCE_ID)
+      .map((source) => ({ id: source.id, label: labels.get(source.id) ?? source.id }))
+  ]
+  return options.map((option) => ({
+    ...option,
+    count: items.filter((item) => matchesMarketSource(item, option.id)).length
+  }))
 }

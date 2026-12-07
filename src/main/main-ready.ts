@@ -2,7 +2,9 @@ import { startPlanWorktreeSweeper } from './services/plan-worktree-sweeper'
 import { registerArtProtocol } from './art-assets/protocol'
 import { registerPetAssetProtocol } from './pets/pet-protocol'
 import { sharedWorkspacePreviewProtocols } from './services/workspace-preview-protocol'
-import { app, dialog, protocol, type BrowserWindow } from 'electron'
+import { monitorManagerStorage, storageWarningText } from './runtime/manager-storage-warning'
+import { displayNotification } from './notification-display'
+import { app, dialog, Notification, protocol, type BrowserWindow } from 'electron'
 import { shouldStartHidden } from './desktop-behavior'
 import { disposeProxyAgents } from './proxy-fetch'
 import { maybePromptCliInstall } from './cli-install-service'
@@ -38,8 +40,7 @@ import {
   ensureKunServeFreshOnStartup,
   ensureRuntime,
   prepareGuiRuntimeForStartupRetry,
-  reconcileBundledRuntimeAfterInstall,
-  restartRuntime
+  reconcileBundledRuntimeAfterInstall
 } from './main-runtime-startup'
 import {
   createStartupSettingsApply,
@@ -50,10 +51,8 @@ import { createWindow } from './main-window'
 import { MainWindowActivationCoordinator } from './main-window-activation'
 import { acceptWidgetAppLaunch, hasPendingWidgetLaunch, widgetAppRuntimeReady, widgetAppStartup } from './widget-apps/activation'
 import { widgetAppFromArg } from '../shared/widget-apps'
-import { initializeMainServices } from './main-ready-services'
 import { initializeWindowShell } from './main-ready-shell'
 import { registerShellIpc } from './main-ready-ipc'
-import { registerMainIpc } from './main-ready-ipc-full'
 import { revealMainWindow, syncTray } from './main-tray'
 import { resolveLogDirectory } from './main-paths'
 import { isKunAccountReturnLink } from './kun-account/config'
@@ -82,9 +81,16 @@ import {
 } from './provider-import-link'
 
 export function startMainApp(): Promise<void> {
+  // The full IPC surface and the Service Manager graph are large modules. Both
+  // are imported after the window shell exists so their evaluation cannot
+  // delay the first paint; the IPC chunk load starts at window creation and
+  // overlaps service initialization.
+  let mainIpcModule: Promise<typeof import('./main-ready-ipc-full')> | null = null
+  const loadMainIpcModule = (): Promise<typeof import('./main-ready-ipc-full')> =>
+    (mainIpcModule ??= import('./main-ready-ipc-full'))
+
   mainState.createWindow = createWindow
   mainState.ensureRuntime = ensureRuntime
-  mainState.restartRuntime = restartRuntime
   mainState.assertCanonicalRuntimeMigrationReady = assertCanonicalRuntimeMigrationReady
   mainState.shutdownActiveServiceManagerForUpdate = shutdownActiveServiceManagerForUpdate
   mainState.stopDesktopServicesForRecovery = stopManagedRuntimes
@@ -247,13 +253,28 @@ export function startMainApp(): Promise<void> {
     sharedWorkspacePreviewProtocols().register(protocol)
     // Capture this before Chromium storage, migrations, or the Manager create
     // data. A development profile still shares the production installation.
-    const installation = await detectAnalyticsInstallation(app.getPath('userData'), join(homedir(), '.kun'), [
+    // Only the services phase consumes the result, so detection runs in
+    // parallel with window creation instead of blocking it.
+    const installation = detectAnalyticsInstallation(app.getPath('userData'), join(homedir(), '.kun'), [
       join(homedir(), '.deepseekgui'),
       ...settingsReadCandidates(join(app.getPath('appData'), 'Kun'))
     ])
     if (!runningClawScheduleMcpServer) publishDesktopInstanceIdentity()
     const disposeHostPowerRecovery = installHostPowerRecovery()
     app.once('before-quit', disposeHostPowerRecovery)
+    app.once('before-quit', monitorManagerStorage(
+      () => mainState.activeServiceManager?.discovery,
+      async (kind, free) => {
+        const locale = mainState.settledRuntimeSettings?.locale || app.getLocale()
+        const message = storageWarningText(kind, locale.startsWith('zh'), free)
+        logWarn('manager-storage', message)
+        if (Notification.isSupported()) {
+          const result = await displayNotification(new Notification({ title: 'Kun', body: message }))
+          if (result.ok) return
+        }
+        await dialog.showMessageBox({ type: 'warning', title: 'Kun', message })
+      }
+    ))
     app.once('before-quit', () => disposeProxyAgents())
     app.once('before-quit', startPlanWorktreeSweeper())
     if (await recoverUpdateBeforeRuntimeStart()) return
@@ -264,6 +285,9 @@ export function startMainApp(): Promise<void> {
       transitionShellReady: () => mainState.startupState.transition('shell_ready'),
       createWindow: (settings) => {
         widgetAppStartup.launcherOnly = hasPendingWidgetLaunch()
+        // Warm the IPC chunk while the window draws; registration itself waits
+        // for the services it closes over.
+        void loadMainIpcModule().catch(() => undefined)
         createWorkbenchWindow({
           suppressInitialShow: widgetAppStartup.launcherOnly || shouldStartHidden(settings),
           useSystemTitleBar: settings.appBehavior.useSystemTitleBar
@@ -274,9 +298,13 @@ export function startMainApp(): Promise<void> {
       syncTray,
       startBackground: async (shell) => {
         mainState.startupState.transition('services_starting', 'Preparing the desktop-owned Kun Runtime...')
+        const [{ initializeMainServices }, isFreshInstall] = await Promise.all([
+          import('./main-ready-services'),
+          installation
+        ])
         return initializeMainServices({
           productionSettingsPath: shell.productionSettingsPath,
-          isFreshInstall: installation === 'fresh',
+          isFreshInstall: isFreshInstall === 'fresh',
           onPhase: (phase, detail) => {
             try {
               mainState.startupState.transition(phase, detail)
@@ -290,6 +318,8 @@ export function startMainApp(): Promise<void> {
     if (!startup?.background) return
 
     const { initial } = startup.background
+    // Already warm from window creation; awaiting here only covers a slow disk.
+    const { registerMainIpc } = await loadMainIpcModule()
     registerMainIpc(startup.background)
 
     void pruneOnStartup().catch((err) => {

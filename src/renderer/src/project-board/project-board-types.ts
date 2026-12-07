@@ -1,8 +1,11 @@
 export type ProjectBoardStatus = 'pending' | 'in_progress' | 'completed'
+export type ProjectBoardKanbanPhase = 'pending' | 'in_progress' | 'needs_confirmation' | 'completed'
+export type ProjectBoardGateReason = 'approval' | 'question' | 'review' | 'failed' | 'unmerged'
 export const PROJECT_BOARD_DRAG_MIME = 'application/x-kun-project-board-cards'
 export type ProjectBoardPriority = 'P0' | 'P1' | 'P2' | null
 export type ProjectBoardCategory =
   | 'feature'
+  | 'research'
   | 'bug'
   | 'refactor'
   | 'tech_debt'
@@ -17,17 +20,19 @@ export type ProjectBoardCategory =
 
 export type ProjectBoardCard = {
   id: string
-  kind: 'manual' | 'thread_todo'
+  kind: 'manual' | 'thread_todo' | 'agent_dispatch'
   workspaceRoot: string
   title: string
   description: string
   status: ProjectBoardStatus
+  phase?: ProjectBoardKanbanPhase
   category: ProjectBoardCategory | 'plan'
   priority: ProjectBoardPriority
   archived: boolean
   updatedAt: string
   source: {
-    label: 'Manual' | 'Plan'
+    label: 'Manual' | 'Plan' | 'Dispatch'
+    seq?: number
     threadId?: string
     todoId?: string
     threadTitle?: string
@@ -35,12 +40,22 @@ export type ProjectBoardCard = {
     planRelativePath?: string
     sectionTitle?: string
     ordinal?: number
+    dispatchIntentId?: string
+    workerIds?: string[]
+    agentName?: string
+    taskKind?: 'research' | 'implement'
+    artifactPath?: string
+    parentSeq?: number
+    waitingOnYou?: boolean
+    gateReason?: ProjectBoardGateReason
+    integrated?: boolean
   }
 }
 
 export type ProjectBoardCounts = {
   pending: number
   inProgress: number
+  needsConfirmation?: number
   completed: number
   archived: number
   total: number
@@ -88,14 +103,14 @@ export type ProjectBoardBulkStatusResponse = {
 export type ProjectBoardFilters = {
   categories: ProjectBoardCategory[]
   priorities: Array<'P0' | 'P1' | 'P2' | 'none'>
-  sources: Array<'manual' | 'plan'>
+  sources: Array<'manual' | 'plan' | 'dispatch'>
   showCompleted: boolean
 }
 
 export type ProjectBoardTab = 'overview' | 'board' | 'archive'
 
 export const PROJECT_BOARD_CATEGORIES: ProjectBoardCategory[] = [
-  'feature', 'bug', 'refactor', 'tech_debt', 'docs', 'test',
+  'feature', 'research', 'bug', 'refactor', 'tech_debt', 'docs', 'test',
   'api', 'sync', 'ui', 'interaction', 'chore', 'other'
 ]
 

@@ -1,3 +1,4 @@
+import { copyTextWithFeedback } from '../../lib/copy-text-with-feedback'
 import { useAnnotationReviewOwner } from '../../write/annotations/annotation-review-owner'
 import { annotateWorkSelection, annotationDocumentKey } from '../../write/annotations/selection-target'
 import { clearAbandonedSelectionReview } from '../../write/selection-review-state'
@@ -596,7 +597,7 @@ export function WriteWorkspaceView({
         onCopyRichText={() => void copyCurrentFileAsRichText()}
         onCopyMarkdown={
           activeFileIsText && isMarkdown
-            ? () => void navigator.clipboard?.writeText(fileContent)
+            ? () => void copyTextWithFeedback(fileContent, t)
             : null
         }
         onCopyXArticle={() => void copyCurrentFileAsXArticle()}

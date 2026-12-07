@@ -266,6 +266,14 @@ button.grip:active {
   display: none;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .text,
+  .meta {
+    /* Also settle a reorder already in flight when the system preference changes. */
+    transform: none !important;
+  }
+}
+
 /* Without meta, the first row's in-flow actions still sit at the end. */
 .meta:empty + .actions {
   margin-left: auto;
@@ -385,6 +393,7 @@ button.grip:active {
   border-radius: 0 10px 10px 0;
   background: linear-gradient(to right, transparent, var(--ds-surface-card) 16px);
   opacity: 0;
+  pointer-events: none;
   transition: opacity 120ms ease-out;
 }
 
@@ -392,21 +401,26 @@ button.grip:active {
 .row:not([data-first='true']):has(:focus-visible) .actions,
 .row:not([data-first='true']):has([aria-expanded='true']) .actions {
   opacity: 1;
+  pointer-events: auto;
 }
 
 /*
  * Narrow tray (the side conversation, a narrow window): in-flow actions would
  * take almost half the first row and squeeze its text, so the first row uses
- * the same hover / focus overlay as the others and keeps its text and meta
- * readable. The caption drops its drag hint so the count line stays whole.
+ * the same overlay as the others. Reserve one aligned, always visible menu
+ * button so the actions are discoverable even without hover.
  */
 @container composer-queue (max-width: 480px) {
   .captionHint {
     display: none;
   }
 
-  .row[data-first='true'] .meta {
-    padding-right: 6px;
+  .row {
+    padding-right: 36px;
+  }
+
+  .row:not([data-first='true']) .meta {
+    padding-right: 0;
   }
 
   .row[data-first='true'] .actions {
@@ -418,14 +432,20 @@ button.grip:active {
     padding: 0 4px 0 18px;
     border-radius: 0 10px 10px 0;
     background: linear-gradient(to right, transparent, var(--ds-surface-card) 16px);
-    opacity: 0;
-    transition: opacity 120ms ease-out;
   }
 
-  .row[data-first='true']:hover .actions,
-  .row[data-first='true']:has(:focus-visible) .actions,
-  .row[data-first='true']:has([aria-expanded='true']) .actions {
+  .row:not(:hover, :has(:focus-visible), :has([aria-expanded='true'])) .actions {
+    background: transparent;
     opacity: 1;
+    pointer-events: none;
+  }
+
+  .row:not(:hover, :has(:focus-visible), :has([aria-expanded='true'])) .actions > :not([aria-haspopup]) {
+    opacity: 0;
+  }
+
+  .actions > [aria-haspopup] {
+    pointer-events: auto;
   }
 }
 
@@ -450,6 +470,15 @@ button.grip:active {
 
 .nowAction[hidden] {
   display: none;
+}
+
+@container composer-queue (max-width: 260px) {
+  .nowAction {
+    width: 26px;
+    justify-content: center;
+    padding: 0;
+  }
+  .nowAction > span { display: none; }
 }
 
 .nowAction:hover:not(:disabled) {

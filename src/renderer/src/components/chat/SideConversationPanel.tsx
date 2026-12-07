@@ -548,12 +548,8 @@ export function SideConversationPanel({
             needsConfirm: sideControls.needsConfirm,
             onSelect: (harnessId) => sideControls.selectHarness(harnessId),
             onOpen: sideControls.refreshRows,
-            onManage: (harnessId, configureProvider) => {
-              if (configureProvider) {
-                openSettings('providers')
-                return
-              }
-              useHarnessStore.setState({ settingsHarnessId: harnessId ?? sideControls.harnessId })
+            onManage: (harnessId) => {
+              useHarnessStore.setState({ settingsHarnessId: harnessId ?? sideControls.harnessId, settingsHarnessTab: 'connection' })
               openSettings('agentsHarnesses')
             },
             ...(agentPermission ? { agentPermission } : {}),

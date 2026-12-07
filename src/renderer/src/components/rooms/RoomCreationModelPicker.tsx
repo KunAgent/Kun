@@ -142,7 +142,7 @@ export function RoomCreationModelPicker({ onBack, onClose, onOpen, onBusyChange,
     {busy ? <p role="status">{t('directPreparingChat')}</p> : null}
     <div className="direct-creation-model-tools">
       <button type="button" disabled={busy || loading} onClick={() => void refresh()}>{t('directCreationModelsRefresh')}</button>
-      <button type="button" disabled={busy || unknown || reconciling} onClick={() => { dismiss(); useChatStore.getState().openSettings('agents') }}>{t('directConfigureProviders')}</button>
+      <button type="button" disabled={busy || unknown || reconciling} onClick={() => { dismiss(); useChatStore.getState().openSettings('providers') }}>{t('directConfigureProviders')}</button>
     </div>
     <div className="direct-creation-model-actions">
       <button type="button" disabled={busy || unknown || reconciling} onClick={() => { if (knownMissing.current) clearCreationModelRequest(); onBack() }}>{t('directCreationBack')}</button>

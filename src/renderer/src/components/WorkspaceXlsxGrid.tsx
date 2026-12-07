@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../lib/tab-list-navigation'
 import wasmUrl from '@extend-ai/react-xlsx/duke_sheets_wasm_bg.wasm?url'
 import {
   setWasmSource,
@@ -271,13 +272,13 @@ export function WorkspaceXlsxGrid({
         ) : null}
       </div>
       {controller.tabs.length > 1 ? (
-        <div role="tablist" aria-label={i18n.t('officeWorksheet')} className="kun-xlsx-tabs">
+        <div role="tablist" onKeyDown={selectTabByKey} aria-label={i18n.t('officeWorksheet')} className="kun-xlsx-tabs">
           {controller.tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               role="tab"
-              aria-selected={tab.index === controller.activeTabIndex}
+              aria-selected={tab.index === controller.activeTabIndex} tabIndex={tab.index === controller.activeTabIndex ? 0 : -1}
               title={tab.visibility && tab.visibility !== 'visible' ? `${tab.name} (${tab.visibility})` : tab.name}
               className="kun-xlsx-tab"
               onClick={() => controller.setActiveTabIndex(tab.index)}

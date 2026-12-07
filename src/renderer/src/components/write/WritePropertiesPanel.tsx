@@ -5,7 +5,7 @@
  * Source mode edits the interior (no `---` fences) and validates on blur —
  * invalid YAML shows an error but is never discarded.
  */
-import { useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, List, Plus, Sparkles, Text, Calendar, ToggleLeft, Trash2 } from 'lucide-react'
 import { parse as parseYaml } from 'yaml'
@@ -21,6 +21,8 @@ import {
   type FrontmatterPropertyKind
 } from '@shared/markdown/frontmatter'
 import { mergeFrontmatterYamlAddition } from '@shared/write-ai-properties'
+import { ListExitRow } from '../sidebar/ListExitRow'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 
 type Props = {
   /** Verbatim frontmatter block (with fences), '' when absent. */
@@ -54,6 +56,29 @@ export function WritePropertiesPanel({ frontmatter, onFrontmatterChange, readOnl
   const parsed = useMemo(() => parseFrontmatterProperties(interior), [interior])
   const count = useMemo(() => countFrontmatterProperties(interior, parsed), [interior, parsed])
   const formAvailable = parsed.ok
+  const effectiveMode: 'form' | 'source' = formAvailable ? mode : 'source'
+  const rowIdsRef = useRef<string[]>([])
+  const nextRowIdRef = useRef(0)
+  const propertyExits = useListExitMotion<{ id: string; property: FrontmatterProperty }>((entry) => entry.id)
+  const clearPropertyExits = propertyExits.clear
+
+  useEffect(() => {
+    if (!expanded || effectiveMode !== 'form') clearPropertyExits()
+  }, [clearPropertyExits, effectiveMode, expanded])
+
+  const liveProperties = parsed.ok ? parsed.properties : []
+  if (rowIdsRef.current.length < liveProperties.length) {
+    while (rowIdsRef.current.length < liveProperties.length) {
+      rowIdsRef.current.push(`prop-${++nextRowIdRef.current}`)
+    }
+  } else if (rowIdsRef.current.length > liveProperties.length) {
+    rowIdsRef.current.length = liveProperties.length
+  }
+  const liveRows = liveProperties.map((property, index) => ({
+    id: rowIdsRef.current[index]!,
+    property
+  }))
+  const renderedRows = propertyExits.merge('write-properties', liveRows)
 
   const commitProperties = (properties: FrontmatterProperty[]): void => {
     // Patch the YAML document in place — a full re-serialize would drop
@@ -66,14 +91,20 @@ export function WritePropertiesPanel({ frontmatter, onFrontmatterChange, readOnl
     onFrontmatterChange(wrapFrontmatter(nextInterior))
   }
 
-  const patchProperty = (index: number, patch: Partial<FrontmatterProperty>): void => {
+  const patchPropertyById = (rowId: string, patch: Partial<FrontmatterProperty>): void => {
     if (!parsed.ok) return
+    const index = rowIdsRef.current.indexOf(rowId)
+    if (index < 0 || index >= parsed.properties.length) return
     const next = parsed.properties.map((p, i) => (i === index ? { ...p, ...patch } : p))
     commitProperties(next)
   }
 
-  const removeProperty = (index: number): void => {
+  const removePropertyById = (rowId: string): void => {
     if (!parsed.ok) return
+    const index = rowIdsRef.current.indexOf(rowId)
+    if (index < 0 || index >= parsed.properties.length) return
+    propertyExits.begin(rowId)
+    rowIdsRef.current.splice(index, 1)
     commitProperties(parsed.properties.filter((_, i) => i !== index))
   }
 
@@ -163,8 +194,6 @@ export function WritePropertiesPanel({ frontmatter, onFrontmatterChange, readOnl
     )
   }
 
-  const effectiveMode: 'form' | 'source' = formAvailable ? mode : 'source'
-
   return (
     <div className="write-properties-panel" data-expanded={expanded || undefined}>
       <button
@@ -198,74 +227,78 @@ export function WritePropertiesPanel({ frontmatter, onFrontmatterChange, readOnl
 
           {effectiveMode === 'form' && parsed.ok && (
             <div className="write-properties-rows">
-              {parsed.properties.map((property, index) => (
-                <div className="write-properties-row" key={`${index}-${property.key}`}>
-                  <button
-                    type="button"
-                    className="write-properties-kind"
-                    title={property.kind}
-                    disabled={readOnly}
-                    onClick={() => {
-                      const next = KIND_ORDER[(KIND_ORDER.indexOf(property.kind) + 1) % KIND_ORDER.length]
-                      const converted = convertPropertyKind(property, next)
-                      patchProperty(index, converted)
-                    }}
-                  >
-                    <KindIcon kind={property.kind} />
-                  </button>
-                  <input
-                    className="write-properties-key"
-                    value={property.key}
-                    disabled={readOnly}
-                    onChange={(e) => patchProperty(index, { key: e.target.value })}
-                  />
-                  {property.kind === 'list' && (
-                    <input
-                      className="write-properties-value"
-                      value={property.items.join(', ')}
-                      placeholder="a, b, c"
-                      disabled={readOnly}
-                      onChange={(e) =>
-                        patchProperty(index, { items: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })
-                      }
-                    />
-                  )}
-                  {property.kind === 'checkbox' && (
-                    <input
-                      type="checkbox"
-                      className="write-properties-check"
-                      checked={property.value === 'true'}
-                      disabled={readOnly}
-                      onChange={(e) => patchProperty(index, { value: e.target.checked ? 'true' : 'false' })}
-                    />
-                  )}
-                  {property.kind === 'date' && (
-                    <input
-                      type="date"
-                      className="write-properties-value"
-                      value={property.value}
-                      disabled={readOnly}
-                      onChange={(e) => patchProperty(index, { value: e.target.value })}
-                    />
-                  )}
-                  {property.kind === 'scalar' && (
-                    <input
-                      className="write-properties-value"
-                      value={property.value}
-                      disabled={readOnly}
-                      onChange={(e) => patchProperty(index, { value: e.target.value })}
-                    />
-                  )}
-                  {!readOnly && (
+              {renderedRows.map(({ item: { id: rowId, property }, exiting }) => (
+                <ListExitRow key={rowId} exiting={exiting} gap={0}>
+                  <div className="write-properties-row">
                     <button
                       type="button"
-                      className="write-properties-remove"
-                      onClick={() => removeProperty(index)}
+                      className="write-properties-kind"
+                      title={property.kind}
+                      disabled={readOnly || exiting}
+                      onClick={() => {
+                        const next = KIND_ORDER[(KIND_ORDER.indexOf(property.kind) + 1) % KIND_ORDER.length]
+                        const converted = convertPropertyKind(property, next)
+                        patchPropertyById(rowId, converted)
+                      }}
                     >
-                      <Trash2 size={12} />
+                      <KindIcon kind={property.kind} />
                     </button>
-                  )}
-                </div>
+                    <input
+                      className="write-properties-key"
+                      value={property.key}
+                      disabled={readOnly || exiting}
+                      onChange={(e) => patchPropertyById(rowId, { key: e.target.value })}
+                    />
+                    {property.kind === 'list' && (
+                      <input
+                        className="write-properties-value"
+                        value={property.items.join(', ')}
+                        placeholder="a, b, c"
+                        disabled={readOnly || exiting}
+                        onChange={(e) =>
+                          patchPropertyById(rowId, { items: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })
+                        }
+                      />
+                    )}
+                    {property.kind === 'checkbox' && (
+                      <input
+                        type="checkbox"
+                        className="write-properties-check"
+                        checked={property.value === 'true'}
+                        disabled={readOnly || exiting}
+                        onChange={(e) => patchPropertyById(rowId, { value: e.target.checked ? 'true' : 'false' })}
+                      />
+                    )}
+                    {property.kind === 'date' && (
+                      <input
+                        type="date"
+                        className="write-properties-value"
+                        value={property.value}
+                        disabled={readOnly || exiting}
+                        onChange={(e) => patchPropertyById(rowId, { value: e.target.value })}
+                      />
+                    )}
+                    {property.kind === 'scalar' && (
+                      <input
+                        className="write-properties-value"
+                        value={property.value}
+                        disabled={readOnly || exiting}
+                        onChange={(e) => patchPropertyById(rowId, { value: e.target.value })}
+                      />
+                    )}
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        className="write-properties-remove"
+                        aria-label={`${t('delete', { ns: 'settings' })} ${property.key}`.trim()}
+                        disabled={exiting}
+                        onClick={() => removePropertyById(rowId)}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                </ListExitRow>
               ))}
               {!readOnly && (
                 <div className="write-properties-actions">

@@ -245,7 +245,7 @@ describe('DelegationRuntime abort handling', () => {
     }
   })
 
-  it('wakes the parent thread when a detached child settles after the parent turn was interrupted', async () => {
+  it('delivers a detached completion once the user resumes the stopped parent queue', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'kun-delegation-'))
     try {
       const { runtime, threadStore, turns } = makeRuntime(dir)
@@ -275,7 +275,11 @@ describe('DelegationRuntime abort handling', () => {
         signal: new AbortController().signal
       })
 
-      await waitFor(() => runTurn.mock.calls.length === 1)
+      await vi.waitFor(async () => expect(await runtime.retryDetachedChildHandoffs()).toBe(1))
+      expect(runTurn).not.toHaveBeenCalled()
+      await turns.resumeQueuedTurns('parent')
+      await runtime.retryDetachedChildHandoffs()
+      expect(runTurn).toHaveBeenCalledOnce()
       expect(runTurn.mock.calls[0][0]).toBe('parent')
       const thread = await threadStore.get('parent')
       expect(thread?.status).toBe('running')
@@ -312,7 +316,7 @@ describe('DelegationRuntime abort handling', () => {
       const parentTurn = await turns.startTurn({
         threadId: 'parent_retry', request: { prompt: 'start parent' }
       })
-      await turns.interruptTurn({ threadId: 'parent_retry', turnId: parentTurn.turnId })
+      await turns.finishTurn({ threadId: 'parent_retry', turnId: parentTurn.turnId, status: 'completed' })
       const runTurn = vi.fn(async () => undefined)
       runtime.bindAgentLoop({ runTurn })
 

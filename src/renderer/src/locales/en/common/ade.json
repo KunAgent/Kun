@@ -1,5 +1,7 @@
 {
   "agentRuntimeError": {
+    "cursorAuthentication": "Check the Cursor account’s User API Key in the Agent Center and verify the network connection.",
+    "account": "Reconnect the selected account in the Agent Center and try again.",
     "permission": "This Agent does not support the selected permission mode. Review its permissions in Agent connections, then retry.",
     "nativeAgent": "This Agent's default permission modes (build/plan) were replaced by a plugin. Pick one of its Agents in the composer's Agent picker (person icon), then retry.",
     "changed": "The Agent configuration changed. Check and enable it again in Agent connections, then retry.",
@@ -55,7 +57,7 @@
   "adeHandoffHide": "Hide brief",
   "adeHandoffLoadError": "Could not rebuild the handoff brief",
   "adeReadiness.checking": "Checking…",
-  "adeReadiness.provider.label": "Manager model provider",
+  "adeReadiness.provider.label": "Kun model provider",
   "adeReadiness.provider.ready": "{{name}}",
   "adeReadiness.provider.missing": "No usable provider configured",
   "adeReadiness.provider.action": "Set up",
@@ -65,7 +67,7 @@
   "adeReadiness.agents.action": "Agent Center",
   "adeReadiness.gateway.label": "Kun gateway",
   "adeReadiness.gateway.ready": "On",
-  "adeReadiness.gateway.missing": "Off — harnesses cannot reach providers",
+  "adeReadiness.gateway.missing": "Off for gateway models",
   "adeReadiness.gateway.action": "Manage",
   "adeHeroTitle": "Two ways to delegate work",
   "adeHeroManagerTitle": "Manager session",
@@ -265,6 +267,10 @@
   "adeHarnessPicker.title": "Agent",
   "adeHarnessPicker.continueLocalSession": "Continue a local session",
   "adeHarnessPicker.nextTurnHint": "Applies to the next turn. The current turn keeps its Agent.",
+  "adeHarnessPicker.browseCatalogs": "Browse models",
+  "adeHarnessPicker.catalogNextMessage": "Choose a model for the next message you send.",
+  "adeHarnessPicker.catalogReadOnly": "You can browse models, but not select one right now.",
+  "adeHarnessPicker.catalogWorkspaceBlocked": "This Agent cannot run in the current multi-folder workspace. You can still browse its models.",
   "adeHarnessPicker.switchConfirmTitle": "Switch to {{name}}?",
   "adeHarnessPicker.workspaceScope": "Workspace stays the same · {{total}} folders",
   "adeHarnessPicker.workspaceUnsupported": "{{name}} cannot host a multi-folder workspace yet. Kun and every folder stay selected.",
@@ -493,6 +499,7 @@
   "reviewManagerPreparedElsewhere": "The batch was saved. Return to the main task to attach the feedback; your current conversation was kept.",
   "codeDefaultAgentUnavailable": "Default Agent {{agent}} cannot run: {{reason}}. Configure it in Settings → Agents, or choose another Agent.",
   "codeDefaultAgentReason": {
+    "account": "select and check an account in the Agent Center",
     "detecting": "connection checking is still in progress",
     "disabled": "this Agent is disabled",
     "unavailable": "the Agent is missing or not connected",
@@ -537,6 +544,7 @@
     "preview": "Preview",
     "unavailable": "Readiness checks are unavailable. Start the Kun runtime and retry.",
     "chooseProvider": "Choose a provider",
+    "chooseAccount": "Choose a Cursor account",
     "failed": "Readiness could not be confirmed. Review the checks, fix the configuration, and retry.",
     "timeout": "The check timed out. Confirm the command and connection settings, then retry.",
     "cancelled": "Check cancelled",
@@ -592,5 +600,13 @@
   },
   "adeHarnessNextStep": {
     "configure": "Configure the provider"
+  },
+  "composerModelEngines": {
+    "title": "Run this model in another Agent",
+    "runIn": "Run in {{agent}}"
+  },
+  "composerHandoff": {
+    "notice": "The next message hands off to {{agent}} with a conversation summary.",
+    "undo": "Switch back to {{agent}}"
   }
 }

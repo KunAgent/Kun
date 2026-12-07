@@ -11,7 +11,7 @@ const { patchInstalledModule, patchSource } = require('./patch-babel-glob-intero
 const original = 'var _glob = _interopRequireDefault(require("glob"));'
 const fixture = `${original}\nmodule.exports = _glob.default.hasMagic('src/*') && _glob.default.sync('src/*');\n`
 
-test('patches glob 14 namespace interop and preserves the plugin API', () => {
+test('patches glob 15 namespace interop and preserves the plugin API', () => {
   const patched = patchSource(fixture)
   const glob = { __esModule: true, hasMagic: (pattern) => pattern.includes('*'), sync: () => ['src/a'] }
   const context = { module: { exports: null }, require: (name) => {
@@ -36,7 +36,7 @@ test('patches the pinned installed package and rejects unexpected versions', (t)
   mkdirSync(join(plugin, 'lib'), { recursive: true })
   mkdirSync(glob, { recursive: true })
   writeFileSync(join(plugin, 'package.json'), JSON.stringify({ version: '5.0.2' }))
-  writeFileSync(join(glob, 'package.json'), JSON.stringify({ version: '14.0.3' }))
+  writeFileSync(join(glob, 'package.json'), JSON.stringify({ version: '15.0.0' }))
   const entry = join(plugin, 'lib', 'index.js')
   const target = join(plugin, 'lib', 'normalizeOptions.js')
   writeFileSync(entry, '')

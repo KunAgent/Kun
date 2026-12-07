@@ -123,7 +123,15 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
 
   async flush(): Promise<void> {
     await this.pending
-    if (this.failed) throw this.failure
+    if (this.failed) {
+      this.deps.emitter.dispose?.()
+      throw this.failure
+    }
+    await this.deps.emitter.flush?.()
+  }
+
+  dispose(): void {
+    this.deps.emitter.dispose?.()
   }
 
   async requestApproval(

@@ -1,8 +1,3 @@
----
-name: daily-brief
-description: "Produce a dated, source-linked daily brief with prioritized developments, implications, and watch items."
----
-
 # Daily Intelligence Brief
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

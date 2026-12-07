@@ -524,6 +524,7 @@
   "thoughtStep": "ความคิด ({{count}} ขั้นตอน)",
   "thoughtSteps": "ความคิด ({{count}} ก้าว)",
   "timelineShowEarlierTurns": "แสดง {{count}} รอบก่อนหน้านี้",
+  "timelineShowEarlierHistory": "แสดงประวัติก่อนหน้า",
   "timelineCollapseEarlierTurns": "แสดงรอบล่าสุดเท่านั้น",
   "timelineJumpRailLabel": "ข้ามไปที่คำถาม",
   "timelineJumpTurn": "ข้ามไปที่คำถาม {{index}}",

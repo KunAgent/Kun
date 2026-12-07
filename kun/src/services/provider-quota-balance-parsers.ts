@@ -38,6 +38,34 @@ export function parseStepFunBalance(payload: unknown, unit: 'CNY' | 'USD'): Prov
   return metrics
 }
 
+export function parseStepThesisUsage(payload: unknown): { metrics: ProviderQuotaMetric[]; summary?: string } {
+  const invalid = 'StepThesis returned invalid quota data.'
+  const root = record(payload, invalid)
+  const data = record(root.data, invalid)
+  const usage = record(data.usage_summary, invalid)
+  const used = numberValue(usage.used)
+  const unit = typeof usage.cost_currency === 'string' ? usage.cost_currency.trim() : ''
+  const period = typeof usage.period_key === 'string' ? usage.period_key.trim() : ''
+  if (used === undefined || used < 0 || !unit || unit.length > 64 || !period || period.length > 256 ||
+      (usage.unlimited !== undefined && typeof usage.unlimited !== 'boolean')) throw new Error(invalid)
+
+  const label = `Usage · ${period}`
+  if (usage.unlimited === true) {
+    return { summary: 'Unlimited', metrics: [{ id: 'stepthesis-usage', label: `Used · ${period}`, unit, used }] }
+  }
+
+  const limit = numberValue(usage.total)
+  if (limit === undefined || limit < 0) throw new Error(invalid)
+  return {
+    metrics: [{ id: 'stepthesis-usage', label: limit > 0 ? label : `Remaining · ${period}`, unit,
+      used, limit, remaining: Math.max(limit - used, 0) },
+      ...(limit > 0 ? [] : [
+        { id: 'stepthesis-used', label: 'Used', unit, used },
+        { id: 'stepthesis-limit', label: 'Limit', unit, limit }
+      ])]
+  }
+}
+
 /** AiHubMix `/dashboard/billing/remain`: total_usage is what is left on the key, in USD; -1 is a key without a limit. */
 export function parseAiHubMixBalance(payload: unknown): ProviderQuotaMetric[] {
   const root = record(payload, 'AiHubMix returned an invalid balance response.')

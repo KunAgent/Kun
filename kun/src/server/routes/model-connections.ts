@@ -464,7 +464,13 @@ export async function startModelConnectionOAuth(
   service: ModelConnectionOAuthService | undefined,
   request: Request
 ): Promise<JsonResponse> {
-  return oauthAction(service, async () => service!.start(await readJson(request)), 201)
+  return oauthAction(service, async () => {
+    const input = await readJson(request)
+    if (input && typeof input === 'object' && 'provider' in input && input.provider === 'claude') {
+      throw new Error('Manage Claude Code accounts in the Agent Center')
+    }
+    return service!.start(input)
+  }, 201)
 }
 
 export async function modelConnectionOAuthStatus(

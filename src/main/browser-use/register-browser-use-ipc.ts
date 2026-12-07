@@ -48,7 +48,8 @@ export function registerBrowserUseIpc(options: {
       input.visible,
       input.supervisionActive,
       input.expectedTurnId,
-      input.cornerRadius
+      input.cornerRadius,
+      ...(input.fitWidth !== undefined ? [input.fitWidth] : [])
     )
   })
   ipcMain.handle('browser-use:origin:decide', (event, raw) => {

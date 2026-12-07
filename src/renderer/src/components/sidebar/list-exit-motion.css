@@ -1,0 +1,83 @@
+/*
+ * Two-stage list row exit motion: the removed row slides slightly right and
+ * fades out first (0-150ms, optional lead delay via --kun-exit-delay), then
+ * its grid slot and sibling gap collapse along a deceleration curve (80-300ms)
+ * so lower rows glide up without snapping.
+ */
+.kun-list-exit-row {
+  display: grid;
+  grid-template-rows: 1fr;
+  list-style: none;
+  pointer-events: none;
+  animation: kun-list-exit-collapse 220ms var(--kun-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) calc(80ms + var(--kun-exit-delay, 0ms)) forwards;
+}
+
+.kun-list-exit-row:not(:only-child) {
+  animation-name: kun-list-exit-collapse-gap;
+}
+
+.kun-list-exit-row-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kun-list-exit-row-content {
+  will-change: transform, opacity;
+  animation: kun-list-exit-clear 150ms var(--kun-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) var(--kun-exit-delay, 0ms) forwards;
+}
+
+/* Native HTML <tr> and virtualized/absolutely-positioned cards share the same slide-and-fade curve. */
+.kun-list-exit-table-row,
+.kun-list-exit-virtual-card {
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: kun-list-exit-clear 150ms var(--kun-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) var(--kun-exit-delay, 0ms) forwards;
+}
+
+.kun-list-exit-virtual-shift {
+  transition: transform 220ms var(--kun-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+@keyframes kun-list-exit-clear {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(16px, 0, 0);
+  }
+}
+
+@keyframes kun-list-exit-collapse {
+  from {
+    grid-template-rows: 1fr;
+  }
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+
+@keyframes kun-list-exit-collapse-gap {
+  from {
+    grid-template-rows: 1fr;
+    margin-bottom: 0;
+  }
+  to {
+    grid-template-rows: 0fr;
+    margin-bottom: calc(-1 * var(--kun-exit-gap, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kun-list-exit-row,
+  .kun-list-exit-row-content,
+  .kun-list-exit-table-row,
+  .kun-list-exit-virtual-card {
+    animation: none;
+  }
+
+  .kun-list-exit-virtual-shift {
+    transition: none;
+  }
+}

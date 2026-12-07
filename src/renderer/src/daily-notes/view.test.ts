@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { undoDepth } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DailyNoteChangedEvent, DailyNoteSnapshot, DailyNotesApi } from '@shared/daily-notes'
+import type { DailyCloudStatus, DailyNoteChangedEvent, DailyNoteSnapshot, DailyNotesApi } from '@shared/daily-notes'
 import { DailyNotesView } from './view'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -77,7 +77,14 @@ async function flush(): Promise<void> {
   })
 }
 
-describe('DailyNotesView outliner, focus drill-down, day stream, direct session, and dock', () => {
+function localCloudStatus(identity: string): DailyCloudStatus {
+  return {
+    scope: 'local', identity, signedIn: true, enabled: false, bound: false,
+    pending: 0, conflicts: [], recovery: 0, omitted: 0, pause: null, lastSync: null, removedDraftScopes: []
+  }
+}
+
+describe('DailyNotesView title-first navigation and editing', () => {
   let host: HTMLDivElement
   let root: Root
 
@@ -92,6 +99,115 @@ describe('DailyNotesView outliner, focus drill-down, day stream, direct session,
     host.remove()
     vi.restoreAllMocks()
     Reflect.deleteProperty(navigator, 'clipboard')
+  })
+
+  async function openSyncMenu() {
+    await act(async () => { host.querySelector<HTMLButtonElement>('.ct-sync')!.click() })
+  }
+
+  async function activateSync() {
+    const action = [...host.querySelectorAll<HTMLButtonElement>('.ct-popover .ct-action')]
+      .find(button => button.textContent === '开启会员同步')
+    expect(action).toBeDefined()
+    await act(async () => { action!.click() })
+  }
+
+  it('surfaces unfinished tasks beyond the history page and retries only the failed date', async () => {
+    const today = new Date()
+    const previous = (offset: number) => {
+      const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset, 12)
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+    }
+    const old = previous(9)
+    const missing = previous(2)
+    const { api } = createMemoryApi({
+      ...Object.fromEntries([1, 2, 3, 4, 5].map(offset => [previous(offset), '- [x] Completed task'])),
+      [old]: '- [ ] Older unfinished task'
+    })
+    const originalRead = api.read
+    let fails = true
+    const read = api.read = vi.fn(async day => {
+      if (day === missing && fails) throw new Error('read failed')
+      return originalRead(day)
+    })
+    await act(async () => { root.render(createElement(DailyNotesView, { api })) })
+    await flush()
+    const unfinished = () => host.querySelector('section[aria-label="此前未完成"]')!
+    expect(unfinished().textContent).toContain('Older unfinished task')
+    expect(host.querySelector('.note-compact-empty-line')).not.toBeNull()
+    const failed = () => unfinished().querySelector(`[data-stream-day="${missing}"]`)
+    expect(failed()?.querySelector('[role="alert"]')).not.toBeNull()
+    fails = false
+    vi.mocked(read).mockClear()
+    await act(async () => { failed()!.querySelector<HTMLButtonElement>('.note-stream-issue button')!.click() })
+    expect(read).toHaveBeenCalledExactlyOnceWith(missing)
+    expect(failed()).toBeNull()
+    const toggle = () => host.querySelector<HTMLInputElement>(`[data-stream-day="${old}"] input`)
+    await act(async () => { toggle()!.click() })
+    expect(toggle()?.checked).toBe(true)
+    await act(async () => { toggle()!.click() })
+    expect(unfinished().textContent).toContain('Older unfinished task')
+  })
+
+  it('does not read tasks before confirming ownership, and keeps tasks editable after a sync failure', async () => {
+    const day = '2026-11-27'
+    const { api } = createMemoryApi({ [day]: '- [ ] Local task' })
+    const read = vi.spyOn(api, 'read')
+    api.cloudStatus = vi.fn(async () => { throw new Error('network_error') })
+    await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day })) })
+    await flush()
+    expect(read).not.toHaveBeenCalled()
+    expect(host.querySelector('main [role="alert"]')).not.toBeNull()
+    expect(host.querySelector('.note-compact-empty')).toBeNull()
+    vi.mocked(api.cloudStatus).mockResolvedValue({ ...localCloudStatus('confirmed'), pause: 'network_error' })
+    await act(async () => { host.querySelector<HTMLButtonElement>('main button')!.click() })
+    await flush()
+    expect(read).toHaveBeenCalledWith(day, 'confirmed')
+    expect(host.querySelector('.note-compact-sync')?.textContent).toContain('本机待办仍可编辑')
+    expect(host.querySelector<HTMLInputElement>('.note-current-rows input')?.disabled).toBe(false)
+  })
+
+  it.each([
+    ['vip_todo_cloud_sync_required', 'membership-required', '当前账号没有待办云同步权限，本机待办仍可编辑。'],
+    ['vip_expired', 'expired', '云端待办仍会保留，本机待办仍可编辑。'],
+    ['todo_service_not_ready', 'permission-unconfirmed', '本机待办仍可编辑。'],
+    ['todo_client_not_allowed', 'client-blocked', '本机待办仍可编辑。']
+  ])('explains %s when enabling cloud sync from the notebook', async (code, phase, message) => {
+    const { api } = createMemoryApi({})
+    api.cloudStatus = async () => localCloudStatus('test')
+    api.configureCloud = vi.fn(async () => {
+      throw new Error(`Error invoking remote method 'daily-notes:cloud-configure': Error: ${code}`)
+    })
+    await act(async () => { root.render(createElement(DailyNotesView, { api })) })
+    await flush()
+    await openSyncMenu()
+    expect(api.configureCloud).not.toHaveBeenCalled()
+    await activateSync()
+    expect(api.configureCloud).toHaveBeenCalledOnce()
+    expect(api.configureCloud).toHaveBeenCalledWith('enable', 'test')
+    const dialog = host.querySelector('.ct-popover[role="dialog"]')
+    expect(dialog?.getAttribute('data-phase')).toBe(phase)
+    expect(dialog?.querySelector('.ct-pop-summary')?.textContent).toBe(message)
+    expect(host.querySelector('.note-overview')).not.toBeNull()
+    expect(dialog?.textContent).not.toContain('daily-notes:cloud-configure')
+  })
+
+  it('discards a late membership refusal after switching Kun accounts', async () => {
+    const { api } = createMemoryApi({})
+    let identity = 'free-account', scopeChanged: () => void, refuse: (error: Error) => void
+    api.cloudStatus = async () => localCloudStatus(identity)
+    api.onCloudScopeChanged = listener => { scopeChanged = listener; return () => {} }
+    api.configureCloud = () => new Promise<void>((_, reject) => { refuse = reject })
+    await act(async () => { root.render(createElement(DailyNotesView, { api })) })
+    await flush()
+    await openSyncMenu()
+    await activateSync()
+    identity = 'paid-account'
+    await act(async () => { scopeChanged() })
+    await act(async () => { refuse(new Error('vip_todo_cloud_sync_required')) })
+    expect(host.querySelector('.ct-sync')?.getAttribute('data-phase')).toBe('off')
+    await openSyncMenu()
+    expect(host.querySelector('.ct-popover')?.textContent).not.toContain('当前账号没有待办云同步权限')
   })
 
   it('renders continuous day stream, drills into Focus View, launches direct session, and docks to workbench', async () => {
@@ -113,17 +229,22 @@ describe('DailyNotesView outliner, focus drill-down, day stream, direct session,
     expect(streamSection).not.toBeNull()
     expect(streamSection?.textContent).toContain('完成调研纪要')
 
-    // Task with sub-notes renders a ringed bullet dot; clicking it enters Focus View.
-    const ringedDot = host.querySelector<HTMLButtonElement>('.note-bullet-dot.is-ringed')
-    expect(ringedDot).not.toBeNull()
-    await act(async () => {
-      ringedDot!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    })
-    await flush()
+    const overview = host.querySelector<HTMLElement>('.note-overview')!
+    expect(overview.textContent).not.toContain('保留纯 Markdown 存储')
+    expect(host.querySelector('.cm-editor')).toBeNull()
+    const title = overview.querySelector<HTMLButtonElement>('[aria-label="重构大纲组件: 查看待办详情"]')!
+    const box = overview.querySelector<HTMLInputElement>('input[aria-label="重构大纲组件"]')!
+    await act(async () => { box.click() })
+    expect(box.checked).toBe(true)
+    expect(host.querySelector('.note-task-detail')).toBeNull()
+    await act(async () => { box.click() })
+    overview.scrollTop = 32
+    await act(async () => { title.click() })
 
-    expect(host.querySelector('.note-page.is-focus-view')).not.toBeNull()
-    const titleInput = host.querySelector<HTMLInputElement>('.note-focus-title-input')
-    expect(titleInput?.value).toBe('重构大纲组件')
+    const detail = host.querySelector('.note-task-detail')!
+    expect(detail.querySelector('h1')?.textContent).toBe('重构大纲组件')
+    expect(detail.textContent).toContain('保留纯 Markdown 存储')
+    expect(overview.hidden).toBe(true)
 
     // Direct Start Session from Focus View pre-fills task + indented sub-note and binds kun://thread.
     const startBtn = host.querySelector<HTMLButtonElement>('[aria-label="重构大纲组件: 直接启动会话"]')
@@ -155,10 +276,13 @@ describe('DailyNotesView outliner, focus drill-down, day stream, direct session,
     const backCrumb = host.querySelector<HTMLButtonElement>('.note-crumb-back')
     await act(async () => { backCrumb!.click() })
     await flush()
-    expect(host.querySelector('.note-page.is-focus-view')).toBeNull()
+    expect(host.querySelector('.note-task-detail')).toBeNull()
+    expect(overview.hidden).toBe(false)
+    expect(overview.scrollTop).toBe(32)
+    expect(document.activeElement).toBe(title)
 
     // Dock-to-workbench forwards current day & viewMode.
-    const dockBtn = host.querySelector<HTMLButtonElement>('[aria-label="停靠到主窗口侧边"]')
+    const dockBtn = host.querySelector<HTMLButtonElement>('[aria-label="停靠到工作台"]')
     await act(async () => { dockBtn!.click() })
     await flush()
     expect(docked).toEqual([{ day: today, viewMode: 'page' }])
@@ -222,6 +346,7 @@ describe('DailyNotesView outliner, focus drill-down, day stream, direct session,
     const render = async () => {
       await act(async () => { root.render(createElement(DailyNotesView, { api, surface: 'docked', targetDay: day })) })
       await flush()
+      await act(async () => { host.querySelector<HTMLButtonElement>('.note-open-original')!.click() })
     }
     await render()
     const view = EditorView.findFromDOM(host.querySelector('.cm-editor') as HTMLElement)!
@@ -262,6 +387,7 @@ describe('DailyNotesView outliner, focus drill-down, day stream, direct session,
     })
     await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day })) })
     await flush()
+    await act(async () => { host.querySelector<HTMLButtonElement>('.note-open-original')!.click() })
     const view = EditorView.findFromDOM(host.querySelector('.cm-editor') as HTMLElement)!
     await act(async () => {
       view.dispatch({ changes: { from: view.state.doc.length, insert: ' next' } })
@@ -282,6 +408,7 @@ describe('DailyNotesView outliner, focus drill-down, day stream, direct session,
     const { api, files, updateElsewhere } = createMemoryApi({ [day]: base })
     await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day })) })
     await flush()
+    await act(async () => { host.querySelector<HTMLButtonElement>('.note-open-original')!.click() })
     const view = EditorView.findFromDOM(host.querySelector('.cm-editor') as HTMLElement)!
     await act(async () => {
       updateElsewhere(day, checked)
@@ -294,19 +421,67 @@ describe('DailyNotesView outliner, focus drill-down, day stream, direct session,
     expect(files.get(day)).toBe(checked + '\nDesktop edit')
   })
 
+  it('keeps nested tasks in detail and restores the original day and row after editing a historical task', async () => {
+    const day = '2026-11-27'
+    const previous = '2026-11-26'
+    const { api, files } = createMemoryApi({
+      [day]: '- [ ] Today task',
+      [previous]: '- [ ] Historical title !1\n  First paragraph\n\n  Second paragraph\n  - [ ] Child title !2\n    Child notes\n  - [ ] Another child'
+    })
+    await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day })) })
+    await flush()
+    const overview = host.querySelector<HTMLElement>('.note-overview')!
+    const row = overview.querySelector<HTMLButtonElement>(`[data-stream-day="${previous}"] .note-task-open`)!
+    expect(overview.textContent).not.toMatch(/paragraph|Child title|Child notes/)
+    overview.scrollTop = 48
+    await act(async () => { row.click() })
+    await flush()
+
+    const detail = () => host.querySelector<HTMLElement>('.note-task-detail')!
+    expect(host.querySelector<HTMLElement>('.daily-notes')!.dataset.selectedDay).toBe(previous)
+    expect(detail().querySelector('.note-detail-description')!.textContent).toBe('First paragraph\n\nSecond paragraph')
+    expect(detail().textContent).not.toContain('Child notes')
+    await act(async () => { detail().querySelector<HTMLButtonElement>('[aria-label="Child title: 查看待办详情"]')!.click() })
+    expect(detail().querySelector('h1')!.textContent).toBe('Child title')
+    expect(detail().querySelector('.note-detail-description')!.textContent).toBe('Child notes')
+    await act(async () => {
+      detail().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(detail().querySelector('h1')!.textContent).toBe('Historical title')
+    await act(async () => { detail().querySelector<HTMLInputElement>('[aria-label="Child title"]')!.click() })
+    const editButton = () => detail().querySelector<HTMLButtonElement>('.note-detail-meta button')!
+    await act(async () => { editButton().click() })
+    const title = detail().querySelector<HTMLTextAreaElement>('textarea')!
+    await act(async () => {
+      title.focus()
+      title.value = 'Historical title updated'
+      editButton().click()
+    })
+    expect(detail().querySelector('h1')!.textContent).toBe('Historical title updated')
+    await act(async () => { detail().querySelector<HTMLButtonElement>('.note-crumb-back')!.click() })
+    await flush()
+
+    expect(host.querySelector<HTMLElement>('.daily-notes')!.dataset.selectedDay).toBe(day)
+    expect(overview.scrollTop).toBe(48)
+    expect(document.activeElement).toBe(row)
+    expect(row.textContent).toContain('Historical title updated')
+    expect(files.get(previous)).toContain('- [x] Child title !2\n    Child notes')
+    expect(files.get(day)).toBe('- [ ] Today task')
+  })
+
   it('checks the displayed revision when toggling a task in the earlier-day stream', async () => {
     const day = '2026-11-27'
     const previous = '2026-11-26'
     const { api, files } = createMemoryApi({ [day]: 'Today', [previous]: '- [ ] Review' })
     await act(async () => { root.render(createElement(DailyNotesView, { api, targetDay: day })) })
     await flush()
-    const check = () => host.querySelector<HTMLButtonElement>(`[data-stream-day="${previous}"] .note-stream-check`)!
+    const check = () => host.querySelector<HTMLInputElement>(`[data-stream-day="${previous}"] input[type="checkbox"]`)!
 
     const updated = '- [x] Review\nRemote note'
     files.set(previous, updated)
     await act(async () => { check().click() })
     expect(files.get(previous)).toBe(updated)
-    expect(check().getAttribute('aria-pressed')).toBe('true')
+    expect(check().checked).toBe(true)
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('查看最新版后重试')
 
     await act(async () => { check().click() })

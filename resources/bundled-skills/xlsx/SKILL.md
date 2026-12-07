@@ -1,8 +1,3 @@
----
-name: xlsx
-description: "Inspect, edit, validate, and preview existing Excel workbooks and supported ranges."
----
-
 # Spreadsheet Workbooks
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

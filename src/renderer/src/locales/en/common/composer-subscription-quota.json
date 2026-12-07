@@ -13,7 +13,12 @@
     "weekly": "Weekly",
     "refresh": "Refresh subscription limits",
     "updated": "Updated {{time}}",
-    "contextPending": "No context statistics reported for this conversation yet"
+    "contextPending": "No context statistics reported for this conversation yet",
+    "cursorIncludedPlan": "Included plan",
+    "cursorAutoComposer": "Auto + Composer",
+    "cursorApiModels": "Named models",
+    "cursorOnDemand": "On-demand",
+    "cursorTeamOnDemand": "Team on-demand"
   },
   "contextCapacityWindowPending": "Waiting for Agent context capacity",
   "contextCapacityWindowPendingNote": "The Agent has not reported its context window yet. Percentages and remaining capacity are unavailable.",

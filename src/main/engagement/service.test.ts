@@ -62,4 +62,20 @@ describe('main engagement lifecycle',()=>{
    release();await f.sync.sync();expect(f.applied).toHaveLength(0);expect(f.entry.actor).toBe(actor)
   } finally {f.sync.dispose()}
  })
+ it('backs off idle polling when the queue has no pending entries',async()=>{
+  vi.useFakeTimers()
+  let runtimeReads=0
+  const sync=new EngagementSync({
+   account:{getState:async()=>({status:'authenticated',user:{id:uid}} as KunAccountState),accessToken:async()=>'tok',expire:async()=>{},onState:()=>()=>{}},
+   fetch:vi.fn() as unknown as typeof fetch,storage:{read:async()=>({installationId:uid}),write:async()=>{}},log:()=>{},
+   runtime:async(path)=>{if(!path)runtimeReads+=1;return {ok:true,status:200,body:JSON.stringify({actor,entries:[]})}}
+  })
+  try {
+   sync.start()
+   await vi.advanceTimersByTimeAsync(0)
+   const afterStart=runtimeReads
+   await vi.advanceTimersByTimeAsync(60_000)
+   expect(runtimeReads-afterStart).toBeLessThanOrEqual(8)
+  } finally {sync.dispose();vi.useRealTimers()}
+ })
 })

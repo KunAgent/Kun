@@ -410,13 +410,21 @@ export function consumeQueuedMessagesStartedByRuntime(
  * removed; an interrupted pre-send item is returned to pending so it cannot be
  * silently lost after an app restart.
  */
+export type RuntimeQueuedTurnsSnapshot = readonly RuntimeQueuedTurnRef[] & {
+  readonly queueBlocked?: boolean
+}
+
 export function reconcileQueuedMessages(
   messages: readonly QueuedUserMessage[],
-  runtime: { busy: boolean; turnId?: string | null; blocks?: readonly ChatBlock[] },
-  runtimeQueuedTurns?: readonly RuntimeQueuedTurnRef[]
+  runtime: { busy: boolean; turnId?: string | null; blocks?: readonly ChatBlock[]; queueBlocked?: boolean },
+  runtimeQueuedTurns?: RuntimeQueuedTurnsSnapshot
 ): QueuedUserMessage[] {
   const activeTurnId = normalizedString(runtime.turnId)
   const liveUserItemIds = userMessageItemIdsFromBlocks(runtime.blocks)
+  const serverQueueBlocked =
+    runtime.queueBlocked === true ||
+    runtimeQueuedTurns?.queueBlocked === true ||
+    Boolean(runtimeQueuedTurns?.some((turn) => turn.queueBlocked === true))
   const queuedTurnByClientRequestId = new Map<string, string>()
   const queuedTurnIds = new Set<string>()
   for (const turn of runtimeQueuedTurns ?? []) {
@@ -472,9 +480,10 @@ export function reconcileQueuedMessages(
         ? message.deliveryTurnId
         : undefined)
     if (runtimeTurnId) {
+      const blocked = receipt?.queueBlocked === true || serverQueueBlocked
       reconciled.push({
         ...message,
-        deliveryState: state === 'paused' ? 'paused' : 'in_flight',
+        deliveryState: state === 'paused' || blocked ? 'paused' : 'in_flight',
         deliveryTurnId: runtimeTurnId
       })
       continue
@@ -487,29 +496,33 @@ export function reconcileQueuedMessages(
     }
     if (runtimeQueuedTurns !== undefined && !receipt && message.clientRequestId &&
       state === 'in_flight' && !queueAdmissionPending(message.id)) {
-      const pending = { ...message, deliveryState: 'pending' as const }
-      delete pending.deliveryTurnId
-      delete pending.deliveryUserMessageItemId
-      reconciled.push(pending)
+      const nextState = serverQueueBlocked && !runtime.busy ? 'paused' as const : 'pending' as const
+      const retained = { ...message, deliveryState: nextState }
+      delete retained.deliveryTurnId
+      delete retained.deliveryUserMessageItemId
+      reconciled.push(retained)
       continue
     }
     if (state === 'pending' || state === 'paused') {
+      const effectiveState = state === 'pending' && serverQueueBlocked && !runtime.busy
+        ? 'paused' as const
+        : state
       // A runtime-owned paused entry (interrupt after enqueueIfBusy admission)
       // keeps its server turn identity so remove/restore can cancel the
       // durable queued turn behind it.
-      if (state === 'paused' && message.clientRequestId) {
+      if (effectiveState === 'paused' && message.clientRequestId) {
         const paused = { ...message, deliveryState: 'paused' as const }
         reconciled.push(paused)
         continue
       }
       if (
-        message.deliveryState === state &&
+        message.deliveryState === effectiveState &&
         !message.deliveryTurnId &&
         !message.deliveryUserMessageItemId
       ) {
         reconciled.push(message)
       } else {
-        const retained = { ...message, deliveryState: state }
+        const retained = { ...message, deliveryState: effectiveState }
         delete retained.deliveryTurnId
         delete retained.deliveryUserMessageItemId
         reconciled.push(retained)
@@ -518,7 +531,8 @@ export function reconcileQueuedMessages(
     }
     if (state === 'starting') {
       if (!runtime.busy) {
-        const pending = { ...message, deliveryState: 'pending' as const }
+        const nextState = serverQueueBlocked ? 'paused' as const : 'pending' as const
+        const pending = { ...message, deliveryState: nextState }
         delete pending.deliveryTurnId
         delete pending.deliveryUserMessageItemId
         reconciled.push(pending)
@@ -600,6 +614,7 @@ export type RuntimeQueuedTurnRef = {
   position?: number
   status?: string
   terminalCode?: string
+  queueBlocked?: boolean
 }
 
 /**
@@ -612,15 +627,25 @@ export async function fetchRuntimeQueuedTurnsBestEffort(
     getQueuedTurns?: (threadId: string) => Promise<{
       queuedTurns: readonly RuntimeQueuedTurnRef[]; settledTurns?: readonly RuntimeQueuedTurnRef[]
       pendingAdmissions?: readonly RuntimeQueuedTurnRef[]
+      queueBlocked?: boolean
     }>
   },
   threadId: string
-): Promise<readonly RuntimeQueuedTurnRef[] | undefined> {
+): Promise<RuntimeQueuedTurnsSnapshot | undefined> {
   if (typeof provider.getQueuedTurns !== 'function') return undefined
   try {
     const response = await provider.getQueuedTurns(threadId)
-    return [...response.queuedTurns, ...(response.settledTurns ?? []),
-      ...(response.pendingAdmissions ?? []).map((turn) => ({ ...turn, status: 'admission_pending' }))]
+    const queued = response.queueBlocked
+      ? response.queuedTurns.map((turn) => ({ ...turn, queueBlocked: true }))
+      : response.queuedTurns
+    const combined: RuntimeQueuedTurnRef[] = [
+      ...queued,
+      ...(response.settledTurns ?? []),
+      ...(response.pendingAdmissions ?? []).map((turn) => ({ ...turn, status: 'admission_pending' }))
+    ]
+    return response.queueBlocked
+      ? Object.assign(combined, { queueBlocked: true as const })
+      : combined
   } catch {
     return undefined
   }

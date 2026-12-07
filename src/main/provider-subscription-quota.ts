@@ -4,7 +4,6 @@ export {
   type SubscriptionQuotaRuntime
 } from './provider-subscription-quota-types'
 export { runSubscriptionQuotaProbe } from './provider-subscription-quota-probe'
-export { decodeAntigravityUnifiedOAuth } from './provider-subscription-quota-credentials'
 export {
   parseClaudeSubscriptionQuota,
   parseCodexSubscriptionQuota,

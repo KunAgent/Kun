@@ -55,6 +55,33 @@ describe('JsonSettingsStore', () => {
     expect((await development.load()).locale).toBe('zh')
   })
 
+  it('coalesces concurrent loads into one document read', async () => {
+    const userDataDir = await mkdtemp(join(tmpdir(), 'kun-coalesced-settings-'))
+    let reads = 0
+    let releaseRead!: () => void
+    const readGate = new Promise<void>((resolve) => { releaseRead = resolve })
+    const backend = {
+      async read() {
+        reads += 1
+        await readGate
+        return { revision: 1, value: JSON.stringify({ version: 1, locale: 'zh' }) }
+      },
+      async write() {
+        throw new Error('concurrent reads must not write')
+      }
+    }
+    const store = new JsonSettingsStore(userDataDir, { documentBackend: backend })
+
+    const loads = [store.load(), store.load(), store.load()]
+    releaseRead()
+    const [first, second, third] = await Promise.all(loads)
+
+    expect(reads).toBe(1)
+    expect(second).toBe(first)
+    expect(third).toBe(first)
+    expect(first.locale).toBe('zh')
+  })
+
   it('serializes concurrent patches so stale full snapshots cannot overwrite sibling intent', async () => {
     const userDataDir = await mkdtemp(join(tmpdir(), 'kun-serialized-settings-'))
     let revision = 0

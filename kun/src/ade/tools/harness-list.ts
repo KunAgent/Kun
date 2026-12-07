@@ -9,6 +9,7 @@ import { effectiveCapabilitiesForRoute } from '../../harness/effective-capabilit
 import { formatGatewayModelId } from '../../harness/gateway-model-id.js'
 import { harnessProfileKey } from '../../harness/harness-readiness-profile.js'
 import { legacyProviderKindFor } from '../../harness/harness-provider-kind.js'
+import { harnessOwnsAccountKind, usesSystemLogin } from '../../contracts/harness-accounts.js'
 
 export type HarnessListModel = {
   gatewayBinding?: HarnessGatewayBinding
@@ -106,10 +107,13 @@ export async function listHarnessesForManager(
     const terminalOnly = def.transport === 'terminal'
     const status = await deps.detector.status(def.id).catch(() => undefined)
     deps.readiness?.warmProfiles(def.id)
-    const readyKeys = deps.readiness ? new Set((await deps.readiness.readyProfiles(def.id)).map(harnessProfileKey)) : undefined
+    const readyProfiles = await deps.readiness?.readyProfiles(def.id)
+    const readyKeys = readyProfiles && new Set(readyProfiles.map(harnessProfileKey))
     const ready = def.transport === 'native-loop'
       ? true
-      : status?.installed === 'yes' && status.login !== 'signed-out' && (!readyKeys || readyKeys.size > 0)
+      : status?.installed === 'yes' && (!readyKeys || readyKeys.size > 0) &&
+        (status.login !== 'signed-out' || readyProfiles?.some((p) => p.credentialMode === 'native-login' &&
+          !usesSystemLogin(def.id, p.credentialMode, p.providerId)) === true)
     const runtime = runtimeMap[def.transport]
     const effective: HarnessCapabilities = effectiveCapabilitiesForRoute(def, runtime, undefined)
     const missing = rules.required.filter((key) => !effective.statuses[key].supported)
@@ -124,7 +128,8 @@ export async function listHarnessesForManager(
       const probed = def.modelSource === 'probe' ? deps.probedModels?.(def) : undefined
       const native = probed && probed.length > 0 ? probed : def.staticModels
       models.push(...cap(native.map((model) => ({ model, credentialMode: 'native-login' as const }))))
-      for (const group of providers.filter((entry) => entry.kind === legacyProviderKindFor(def.id))) {
+      const kind = legacyProviderKindFor(def.id)
+      for (const group of providers.filter((entry) => kind && entry.kind === kind)) {
         models.push(...cap(group.models.map((model) => ({ model, providerId: group.providerId, credentialMode: 'native-login' as const }))))
       }
     }
@@ -144,7 +149,7 @@ export async function listHarnessesForManager(
         }
       } else if (mode === 'provider') {
         const kind = legacyProviderKindFor(def.id)
-        for (const group of providers.filter((entry) => !kind || entry.kind === kind)) {
+        for (const group of providers.filter((entry) => kind ? entry.kind === kind : !harnessOwnsAccountKind(entry.kind))) {
           models.push(...cap(group.models.map((model) => ({
             model,
             providerId: group.providerId,

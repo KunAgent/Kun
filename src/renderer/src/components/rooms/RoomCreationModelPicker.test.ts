@@ -97,7 +97,7 @@ describe('creation model confirmation', () => {
     await act(async () => button('Refresh models').props.onClick())
     await select(); expect(button('Continue').props.disabled).toBe(false)
     act(() => button('Manage model connections').props.onClick())
-    expect(onClose).toHaveBeenCalledOnce(); expect(api.settings).toHaveBeenCalledWith('agents'); expect(commits()).toHaveLength(0)
+    expect(onClose).toHaveBeenCalledOnce(); expect(api.settings).toHaveBeenCalledWith('providers'); expect(commits()).toHaveLength(0)
   })
   it('reconciles a lost create response without creating a second Agent', async () => {
     api.request.mockImplementation(async (path) => {

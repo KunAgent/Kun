@@ -34,6 +34,7 @@ import {
 import { appBadgeInputFromChatState, syncAppBadgeCount } from './store/app-badge'
 import { useAdeEnabled } from './components/ade/use-ade-enabled'
 import { KunLoader } from './components/KunLoader'
+import { trimRendererMemoryCaches } from './lib/renderer-memory-caches'
 
 const extensionSettingsService = new RuntimeExtensionSettingsService()
 
@@ -76,6 +77,15 @@ const Workbench = lazy(loadWorkbench)
 const SettingsView = lazy(loadSettingsView)
 const InitialSetupDialog = lazy(loadInitialSetupDialog)
 const MobileAppShell = lazy(loadMobileAppShell)
+
+/**
+ * Warms the default route chunk while the desktop splash screen is still
+ * visible. It only fetches module code: stores keep waiting for the desktop
+ * `ready` phase, which is what makes overlapping the download safe.
+ */
+export function preloadWorkbenchRoute(): Promise<void> {
+  return loadWorkbench().then(() => undefined)
+}
 
 export const prepareInitialWorkbench = createInitialWorkbenchPreparer({
   boot: () => useChatStore.getState().boot(),
@@ -143,6 +153,32 @@ export default function AppShell(): React.ReactElement {
     startPetActivityPublisher()
     return () => stopPetActivityPublisher()
   }, [surface])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const HIDDEN_TRIM_DELAY_MS = 60_000
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const cancel = (): void => {
+      if (!timer) return
+      clearTimeout(timer)
+      timer = null
+    }
+    const onVisibility = (): void => {
+      cancel()
+      if (!document.hidden) return
+      timer = setTimeout(() => {
+        timer = null
+        if (document.hidden && !useChatStore.getState().busy) {
+          trimRendererMemoryCaches()
+        }
+      }, HIDDEN_TRIM_DELAY_MS)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      cancel()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
 
   useEffect(() => {
     // Streaming updates touch unrelated state many times a second; only the
@@ -233,7 +269,7 @@ export default function AppShell(): React.ReactElement {
         <WorkbenchFlash />
         {initialSetupOpen ? (
           surface === 'mobile' ? (
-            <div className="kun-mobile-setup-hint" role="alertdialog" aria-modal="true">
+            <div className="kun-mobile-setup-hint" role="alertdialog" aria-modal="true" aria-label={i18n.t('mobileSetupRequiredTitle')}>
               <div className="kun-mobile-setup-hint-card">
                 <h2>{i18n.t('mobileSetupRequiredTitle')}</h2>
                 <p>{i18n.t('mobileSetupRequiredBody')}</p>

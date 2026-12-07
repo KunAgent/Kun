@@ -17,6 +17,12 @@ export function registerRoomThreadOpener(opener: ThreadOpener | null): () => voi
 }
 export const canOpenRoomThread = (): boolean => threadOpener !== null
 
+export async function openWorkbenchThread(threadId: string, turnId?: string): Promise<boolean> {
+  if (!threadOpener || onMobileSurface()) return false
+  await threadOpener(threadId, turnId)
+  return true
+}
+
 /** A phone controls the desktop's runtime; Code, Work and the board only open on the desktop itself. */
 const onMobileSurface = (): boolean => typeof document !== 'undefined' && document.documentElement.dataset.remoteSurface === 'mobile'
 

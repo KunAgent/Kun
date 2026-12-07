@@ -80,6 +80,7 @@ import {
   readLimitedResponseJson,
   readStreamChunk
 } from './compat-model-support.js'
+import { codexObserver } from './codex-transport.js'
 
 export class CompatModelStreamingClient extends CompatModelClientBase {
   protected async *streamSseWithRecovery(input: {
@@ -139,6 +140,12 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           // the terminal outcome; surfacing the raw transport error here would
           // fail the turn with a misleading provider-looking message.
           if (input.request.abortSignal.aborted) return
+          if (codexObserver(response.body)?.websocket) {
+            // After a frame was sent, a lost socket is ambiguous. Discard
+            // deferred tools and prohibit both transport replay and failover.
+            yield { ...chunk, failure: { category: 'network', ...chunk.failure, failoverAllowed: false } }
+            return
+          }
           if (isRecoverableStreamTransportError(chunk)) {
             // Once a provider/protocol error has been delivered, later socket
             // noise must not replay the request or replace that diagnostic.
@@ -215,7 +222,10 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         yield { ...recoverableError, failure: interruptedFailure }
         return
       }
-      if (usedRetryAttempts >= maxRetryAttempts) {
+      const streamRetryCap = input.request.history.length >= 64
+        ? Math.min(2, maxRetryAttempts)
+        : maxRetryAttempts
+      if (usedRetryAttempts >= streamRetryCap) {
         yield {
           ...recoverableError,
           failure: interruptedFailure,
@@ -302,7 +312,10 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
 
         let errorBody: { text: string; exceeded: boolean } | undefined
         if (input.retry.httpStatusCodes.includes(response.status)) {
-          errorBody = await readLimitedResponseText(response, input.maxErrorBodyBytes)
+          errorBody = await readLimitedResponseText(response, input.maxErrorBodyBytes, {
+            signal: input.request.abortSignal,
+            idleTimeoutMs: 30_000
+          })
           if (input.request.abortSignal.aborted) return
           const { classification, budget } = httpFailureRetryDecision({
             status: response.status,
@@ -343,7 +356,10 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           }
         }
 
-        errorBody ??= await readLimitedResponseText(response, input.maxErrorBodyBytes)
+        errorBody ??= await readLimitedResponseText(response, input.maxErrorBodyBytes, {
+          signal: input.request.abortSignal,
+          idleTimeoutMs: 30_000
+        })
         if (input.request.abortSignal.aborted) return
         if (errorBody.exceeded) {
           yield withFirstStreamFailure({
@@ -381,7 +397,10 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         this.config.nonStreaming ||
         response.headers.get('content-type')?.includes('application/json')
       ) {
-        const json = await readLimitedResponseJson(response, input.streamLimits.maxTotalBytes)
+        const json = await readLimitedResponseJson(response, input.streamLimits.maxTotalBytes, {
+          signal: input.request.abortSignal,
+          idleTimeoutMs: 60_000
+        })
         if (input.request.abortSignal.aborted) return
         if (json.kind === 'limit') {
           yield withFirstStreamFailure({
@@ -418,6 +437,29 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     endpointFormat: ModelEndpointFormat,
     model: string
   ): AsyncIterable<ModelStreamChunk> {
+    const observer = codexObserver(body)
+    let success = false
+    try {
+      for await (const chunk of this.decodeSse(body, signal, endpointFormat, model)) {
+        if (chunk.kind === 'error') observer?.finish(false)
+        if (chunk.kind === 'completed') {
+          success = chunk.stopReason === 'stop' || chunk.stopReason === 'tool_calls'
+          observer?.finish(success)
+        }
+        yield chunk
+      }
+    } finally {
+      if (!success) observer?.finish(false)
+    }
+  }
+
+  private async *decodeSse(
+    body: ReadableStream<Uint8Array>,
+    signal: AbortSignal,
+    endpointFormat: ModelEndpointFormat,
+    model: string
+  ): AsyncIterable<ModelStreamChunk> {
+    const observer = codexObserver(body)
     const decoder = new TextDecoder('utf-8')
     const reader = body.getReader()
     const frameBuffer = new IncrementalSseFrameBuffer()
@@ -508,6 +550,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
             yield { kind: 'error', message: 'model stream contained invalid SSE JSON', code: 'stream_invalid_frame' }
             return
           }
+          if (observer && payload && typeof payload === 'object') observer.frame(payload as Record<string, unknown>)
           const result = consumeCompatStreamPayload(
             payload as Record<string, unknown>,
             pendingArguments,

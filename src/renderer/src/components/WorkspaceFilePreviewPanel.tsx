@@ -55,6 +55,7 @@ import { useWorkspaceFilePreviewTextActions } from './useWorkspaceFilePreviewTex
 import { WorkspaceFilePreviewChrome, type PreviewViewMode } from './WorkspaceFilePreviewChrome'
 import { WorkspaceFilePreviewBody } from './WorkspaceFilePreviewBody'
 import { WorkspaceFilePreviewDialogs } from './WorkspaceFilePreviewDialogs'
+import { HtmlFileSyncDialog } from './HtmlFileSyncDialog'
 import type { PreviewMenuItem } from './WorkspaceFilePreviewMenus'
 import {
   WorkspaceFilePreviewStatusBar,
@@ -107,6 +108,8 @@ export function WorkspaceFilePreviewPanel({
   const [markdownRendered, setMarkdownRendered] = useState(true)
   const [svgRendered, setSvgRendered] = useState(true)
   const [htmlRendered, setHtmlRendered] = useState(false)
+  const [htmlScriptsEnabled, setHtmlScriptsEnabled] = useState(true)
+  const [htmlSyncKey, setHtmlSyncKey] = useState<string>()
   const [tableRendered, setTableRendered] = useState(true)
   const [textDraft, setTextDraft] = useState('')
   const [textSaveError, setTextSaveError] = useState<string | null>(null)
@@ -155,6 +158,8 @@ export function WorkspaceFilePreviewPanel({
     encoding: activeOptions?.encoding ?? null,
     maxBytes: activeOptions?.maxBytes ?? null,
     reloadNonce: activeOptions?.nonce ?? 0,
+    htmlRendered,
+    htmlScriptsEnabled,
     textDraftsRef,
     setSvgRendered,
     setHtmlRendered,
@@ -437,7 +442,7 @@ export function WorkspaceFilePreviewPanel({
     : isSvgFile
       ? renderedMode(t('filePreviewRendered'), svgRendered, setSvgRendered, textUnavailable || Boolean(result?.ok && result.truncated))
       : isHtmlFile
-        ? renderedMode(t('filePreviewRendered'), htmlRendered, setHtmlRendered, textUnavailable || Boolean(result?.ok && result.truncated) || !previewLease?.ok)
+        ? renderedMode(t('filePreviewRendered'), htmlRendered, setHtmlRendered, textUnavailable || Boolean(result?.ok && result.truncated))
         : tableDelimiter
           ? renderedMode(t('filePreviewTable'), tableRendered, setTableRendered, textUnavailable)
           : null
@@ -447,7 +452,19 @@ export function WorkspaceFilePreviewPanel({
     { kind: 'item', label: t('filePreviewOpenSystem', { defaultValue: 'Open with system app' }), disabled: !target, onSelect: openInSystem },
     { kind: 'item', label: t('filePreviewRevealInFolder', { defaultValue: 'Show in file manager' }), disabled: !target, onSelect: revealInFileManager }
   ]
+  const htmlSync = window.kunGui?.mobileLink?.htmlSync
+  const syncSelection = isHtmlFile && root && target && result?.ok &&
+    resolvedPreviewPathMatchesTarget(result.path, target, workspaceRoot) ? { root, path: result.path } : undefined
+  const syncKey = syncSelection ? JSON.stringify([syncSelection.root, syncSelection.path]) : undefined
+  useEffect(() => setHtmlSyncKey(undefined), [syncKey])
   const moreItems: PreviewMenuItem[] = [
+    ...(isHtmlFile ? [{
+      kind: 'check' as const,
+      label: t('filePreviewAllowHtmlScripts', { defaultValue: 'Run scripts in HTML preview' }),
+      checked: htmlScriptsEnabled,
+      onSelect: () => setHtmlScriptsEnabled((value) => !value)
+    }] : []),
+    ...(htmlSync && syncKey ? [{ kind: 'item' as const, label: t('htmlSyncTitle'), disabled: textDirty, onSelect: () => setHtmlSyncKey(syncKey) }] : []),
     { kind: 'item', label: t('filePreviewCopyPath'), disabled: !resolvedPath, onSelect: () => copyText(resolvedPath) },
     { kind: 'item', label: t('fileTreeCopyRelativePath'), disabled: !resolvedPath, onSelect: () => copyText(relativeWorkspacePath(resolvedPath, root)) },
     {
@@ -577,6 +594,7 @@ export function WorkspaceFilePreviewPanel({
           loadMoreLabel={loadMoreLabel}
           isHtmlFile={isHtmlFile}
           htmlRendered={htmlRendered}
+          htmlScriptsEnabled={htmlScriptsEnabled}
           isSvgFile={isSvgFile}
           svgRendered={svgRendered}
           svgDataUrl={svgDataUrl}
@@ -607,6 +625,8 @@ export function WorkspaceFilePreviewPanel({
           />
         ) : null}
       </aside>
+      {htmlSync && syncSelection && htmlSyncKey === syncKey ? <HtmlFileSyncDialog key={syncKey} api={htmlSync}
+        selection={syncSelection} onClose={() => setHtmlSyncKey(undefined)} /> : null}
       <WorkspaceFilePreviewDialogs
         t={t}
         tabMenu={tabMenu}

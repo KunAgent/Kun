@@ -249,8 +249,12 @@ export function buildEventStreamResponse(input: {
           if (closed) return
         }
         if (lastDeliveredSeq < replayBoundary) {
-          close()
-          return
+          // Durable replay reached EOF (`!replayPageHasMore`) and all buffered
+          // live events up to `replayBoundary` were delivered. Any remaining
+          // gap comes from transient `cursor_checkpoint` advances in
+          // `events.cursor` (not stored in `events.jsonl`); advance the cursor
+          // rather than closing into an infinite EOF reconnect loop.
+          lastDeliveredSeq = replayBoundary
         }
         controller.enqueue(encoder.encode(encodeReplaySynchronized({
           threadId: input.threadId,
@@ -270,7 +274,7 @@ export function buildEventStreamResponse(input: {
           void (async () => {
             for await (const event of input.sessionStore.watchEventsSince!(
               input.threadId,
-              lastDeliveredSeq,
+              () => lastDeliveredSeq,
               streamAbort.signal
             )) {
               if (closed) return

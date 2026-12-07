@@ -63,18 +63,23 @@ import { useChildThreadViewer } from './useChildThreadViewer'
 import { useWorkComposerReferenceProps } from './use-work-composer-references'
 import { WorkSessionFileChips } from './WorkSessionFileChips'
 import { WorkPaperSearchChip } from './WorkPaperSearchChip'
+import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
+import {
+  useWorkbenchLiveAssistant,
+  useWorkbenchLiveReasoning
+} from '../workbench/workbench-live-text'
 
 type Props = {
-  input: string
-  setInput: (value: string) => void
+  input?: string
+  setInput?: (value: string) => void
   mode: 'plan' | 'agent' | 'auto'
   setMode: (value: 'plan' | 'agent' | 'auto') => void
   busy: boolean
   runtimeConnection: RuntimeConnectionStatus
   activeThreadId: string | null
   blocks: ChatBlock[]
-  liveReasoning: string
-  liveAssistant: string
+  liveReasoning?: string
+  liveAssistant?: string
   composerModel: string
   composerProviderId?: string
   composerPickList: string[]
@@ -124,16 +129,16 @@ const PAPER_VIEW_LABEL_KEYS: Record<WritePaperViewId, string> = {
 }
 
 export function WriteAssistantPanel({
-  input,
-  setInput,
+  input: inputProp,
+  setInput: setInputProp,
   mode,
   setMode,
   busy,
   runtimeConnection,
   activeThreadId,
   blocks,
-  liveReasoning,
-  liveAssistant,
+  liveReasoning: liveReasoningProp,
+  liveAssistant: liveAssistantProp,
   composerModel,
   composerProviderId,
   composerPickList,
@@ -169,6 +174,15 @@ export function WriteAssistantPanel({
   className = ''
 }: Props): ReactElement {
   const { t } = useTranslation('common')
+  // The shell no longer renders on every keystroke or token, so the panel owns
+  // its draft and live-text subscriptions.
+  const draftInput = useComposerDraftText()
+  const input = inputProp ?? draftInput
+  const setInput: (value: string) => void = setInputProp ?? setComposerDraft
+  const liveAssistantFromStore = useWorkbenchLiveAssistant()
+  const liveReasoningFromStore = useWorkbenchLiveReasoning()
+  const liveAssistant = liveAssistantProp ?? liveAssistantFromStore
+  const liveReasoning = liveReasoningProp ?? liveReasoningFromStore
   // Field-level subscription: keeps the assistant panel from re-rendering on
   // fileContent updates emitted for every keystroke in the editor.
   const {

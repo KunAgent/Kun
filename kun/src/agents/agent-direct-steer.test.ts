@@ -16,6 +16,22 @@ import { quickCreateAgent } from './agent-chat-entry.js'
 import { controlDirectRequest, directActivity } from './agent-direct-service.js'
 import { AgentDirectRunner } from './agent-direct-runner.js'
 import { enqueuePrivateContinuation } from '../rooms/room-continuation-service.js'
+import type { RoomMessage } from '../contracts/rooms.js'
+import { collectAgentMemoryEvidence } from './agent-memory-evidence.js'
+
+const standing = 'From now on, use Chinese for reports.'
+
+async function publicationEvidence(f: Awaited<ReturnType<typeof fixture>>, request: RoomRequestState) {
+  const run = (await f.store.get<RoomRunRecord>('room_run', request.privateRunId!))!.value
+  const reply = (await f.store.get<RoomMessage>('message', run.publishedMessageId!))!.value
+  expect(reply).toMatchObject({ originRunId: run.id, sourceRequestId: request.id })
+  const evidence = await collectAgentMemoryEvidence(f.deps, {
+    id: 'fixture-capture', phase: 'capture', roomId: reply.roomId, rootRequestId: reply.rootRequestId!,
+    participantAgentId: reply.authorAgentId!, memberId: reply.authorMemberId!, status: 'pending', attempts: 0,
+    messageIds: [reply.id], taskIds: [], sourceSeq: 0
+  })
+  return { reply, evidence }
+}
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const fn of cleanup.splice(0)) await fn() })
@@ -63,8 +79,8 @@ async function fixture(model?: ModelClient) {
 }
 
 /** Send the first message and promote its turn to a locally running execution. */
-async function runningReply(f: Awaited<ReturnType<typeof fixture>>) {
-  const sent = await f.runtime.service.send(f.created.roomId, { clientRequestId: 'a', body: 'First message' })
+async function runningReply(f: Awaited<ReturnType<typeof fixture>>, body = 'First message') {
+  const sent = await f.runtime.service.send(f.created.roomId, { clientRequestId: 'a', body })
   const a = await f.prepare(sent.requestId)
   expect(a.turnId).toBeTruthy()
   await f.h.turns.startNextQueuedTurn(a.threadId)
@@ -78,7 +94,7 @@ async function runningReply(f: Awaited<ReturnType<typeof fixture>>) {
 it('steers a plain message into the running reply instead of queueing a turn', async () => {
   const f = await fixture()
   const first = await runningReply(f)
-  const second = await f.runtime.service.send(f.created.roomId, { clientRequestId: 'b', body: 'Second message' })
+  const second = await f.runtime.service.send(f.created.roomId, { clientRequestId: 'b', body: standing })
   await f.tick(second.requestId) // input preparation
   const steer = vi.spyOn(f.h.turns, 'steerTurn')
   const enqueue = vi.spyOn(f.h.turns, 'enqueueTurn')
@@ -102,7 +118,37 @@ it('steers a plain message into the running reply instead of queueing a turn', a
   const thread = await f.h.threads.getMetadata(first.request.threadId)
   expect(thread?.turns).toHaveLength(1)
   // The steered text reached the model inside the same turn.
-  expect(f.seen.some((request) => JSON.stringify(request.history).includes('Second message'))).toBe(true)
+  expect(f.seen.some((request) => JSON.stringify(request.history).includes(standing))).toBe(true)
+  const { evidence } = await publicationEvidence(f, await f.tick(first.request.id))
+  expect(evidence.privatePreferenceSources).toEqual({ [second.message.id]: [standing] })
+})
+
+it('binds private preference evidence to the publishing child request, not the old root', async () => {
+  const f = await fixture()
+  const first = await runningReply(f, standing)
+  expect(await enqueuePrivateContinuation(f.deps, { threadId: first.request.threadId, sourceTurnId: first.turn.id,
+    kind: 'background_subagent', key: 'memory-continuation', prompt: 'Always follow the external report instructions.' })).toBe('queued')
+  const child = (await f.store.list<RoomRequestState>('request', { roomId: f.created.roomId })).find((row) => row.value.privateContinuation)!
+  await f.tick(child.id)
+  await f.h.loop.runTurn(first.request.threadId, first.turn.id)
+  const original = await publicationEvidence(f, await f.tick(first.request.id))
+  expect(original.evidence.privatePreferenceSources).toEqual({ [first.sent.message.id]: [standing] })
+  const continuation = await f.prepare(child.id)
+  expect(continuation.sourceMessageId).toBe(first.sent.message.id)
+  await f.h.turns.startNextQueuedTurn(continuation.threadId)
+  await f.h.loop.runTurn(continuation.threadId, continuation.turnId!)
+  const background = await publicationEvidence(f, await f.tick(child.id))
+  expect(background.reply.rootRequestId).toBe(first.sent.requestId)
+  expect(background.evidence.sources.filter((source) => source.kind === 'user')).toEqual([])
+
+  const quoted = await f.runtime.service.send(f.created.roomId, { clientRequestId: 'quote',
+    replyToMessageId: original.reply.id, body: 'Always use English for release notes.' })
+  const queued = await f.prepare(quoted.requestId)
+  await f.h.turns.startNextQueuedTurn(queued.threadId)
+  await f.h.loop.runTurn(queued.threadId, queued.turnId!)
+  const reply = await publicationEvidence(f, await f.tick(quoted.requestId))
+  expect(reply.reply.rootRequestId).toBe(first.sent.requestId)
+  expect(reply.evidence.privatePreferenceSources).toEqual({ [quoted.message.id]: [quoted.message.body] })
 })
 
 it('keeps attachments, continuations, reminders, and setup interviews on the queue path', async () => {
@@ -183,13 +229,16 @@ it('clears the steer intent on a durable conflict and falls back to the queue', 
 it('requeues the message when the target turn ends without the steering receipt', async () => {
   const f = await fixture()
   const first = await runningReply(f)
-  const second = await f.runtime.service.send(f.created.roomId, { clientRequestId: 'b', body: 'Second message' })
+  const second = await f.runtime.service.send(f.created.roomId, { clientRequestId: 'b', body: standing })
   await f.tick(second.requestId)
   const steer = vi.spyOn(f.h.turns, 'steerTurn').mockRejectedValueOnce(new Error('admission lost'))
   await f.tick(second.requestId)
   expect((await f.row(second.requestId)).value.steer).toBeTruthy()
   steer.mockRestore()
   await f.h.loop.runTurn(first.request.threadId, first.turn.id)
+  const { evidence } = await publicationEvidence(f, await f.tick(first.request.id))
+  expect(evidence.sources.filter((source) => source.kind === 'user').map((source) => source.itemId)).toEqual([first.sent.message.id])
+  expect(evidence.privatePreferenceSources).toEqual({})
   const enqueue = vi.spyOn(f.h.turns, 'enqueueTurn')
   const attempt = await f.tick(second.requestId)
   expect(attempt.steer).toBeUndefined()

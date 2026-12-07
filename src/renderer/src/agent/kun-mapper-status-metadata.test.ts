@@ -112,6 +112,7 @@ describe('streaming runtime status events', () => {
         threadId: 'thr_1',
         turnId: 'turn_1',
         status: 'waiting',
+        transport: 'WebSocket',
         toolResultCount: 3
       },
       sink,
@@ -123,6 +124,7 @@ describe('streaming runtime status events', () => {
       itemId: 'runtime_status_turn_1_tool_upload_wait',
       turnId: 'turn_1',
       createdAt: '2026-06-03T10:00:00.000Z',
+      transport: 'WebSocket',
       toolResultCount: 3
     })
   })

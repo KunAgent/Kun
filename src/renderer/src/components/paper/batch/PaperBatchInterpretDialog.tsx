@@ -80,7 +80,7 @@ export function PaperBatchInterpretDialog({ workspaceRoot, papers, onClose, onOp
       onMouseDown={onClose}>
       <section role="dialog" aria-modal="true" aria-label={t('paperBatchTitle', { count: papers.length })}
         data-testid="paper-batch-dialog" onMouseDown={(event) => event.stopPropagation()}
-        className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card text-ds-ink shadow-2xl">
+        className="flex max-h-[min(100%,88vh)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card text-ds-ink shadow-2xl">
         <header className="flex items-start gap-3 border-b border-ds-border-muted px-6 py-5">
           <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-tint/10 text-accent">
             <Layers size={18} strokeWidth={1.9} />

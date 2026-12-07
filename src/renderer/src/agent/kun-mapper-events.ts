@@ -114,13 +114,16 @@ function baseChatBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRuntimeM
       return reasoningBlockFromItem(item)
     case 'tool_call':
     case 'tool_result': {
+      const id = toolBlockId(item)
+      const sourceItemMeta = id !== item.id ? { sourceItemId: item.id } : {}
       const spec = chartSpecFromToolItem(item)
       if (spec) {
         return {
           kind: 'chart',
-          id: toolBlockId(item),
+          id,
           turnId: item.turnId,
           createdAt: itemCreatedAt(item),
+          ...sourceItemMeta,
           spec
         }
       }
@@ -128,9 +131,10 @@ function baseChatBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRuntimeM
       if (paperList) {
         return {
           kind: 'paper-list',
-          id: toolBlockId(item),
+          id,
           turnId: item.turnId,
           createdAt: itemCreatedAt(item),
+          ...sourceItemMeta,
           list: paperList
         }
       }
@@ -310,6 +314,7 @@ export function runtimeStatusFromEvent(event: CoreRuntimeEventJson): RuntimeStat
       itemId: `runtime_status_${turnKey}_tool_upload_wait`,
       turnId: event.turnId,
       createdAt: event.timestamp,
+      ...(event.transport === 'HTTP' || event.transport === 'WebSocket' ? { transport: event.transport } : {}),
       toolResultCount: typeof event.toolResultCount === 'number' ? event.toolResultCount : 0
     }
   }

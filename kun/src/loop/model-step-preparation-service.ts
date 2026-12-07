@@ -63,7 +63,6 @@ import {
   shouldVerifyImmutablePrefix,
   verifyImmutablePrefix
 } from '../cache/immutable-prefix.js'
-import { buildToolCatalogFingerprint } from '../cache/tool-catalog-fingerprint.js'
 import { resolvePromptCachePhase } from '../cache/prompt-cache-partition.js'
 import { rewriteItemHistoryWithRetry } from '../services/history-commit-coordinator.js'
 import { TurnToolCatalogFreezer } from './turn-tool-catalog.js'
@@ -98,7 +97,9 @@ export abstract class ModelStepPreparationService {
       verifyImmutablePrefix(this.deps.prefix)
     }
     const [thread, turn] = await Promise.all([
-      this.deps.threadStore.get(threadId),
+      this.deps.threadStore.getMetadata
+        ? this.deps.threadStore.getMetadata(threadId)
+        : this.deps.threadStore.get(threadId),
       this.deps.turns.getTurn(threadId, turnId)
     ])
     // A delete/interrupt can win while a model step is waiting for its prior
@@ -182,10 +183,15 @@ export abstract class ModelStepPreparationService {
     // for a goal that has since paused, ended, been cleared, or been replaced.
     // A plan turn intentionally suppresses goal continuation just as it did
     // before goal context became canonical history.
+    const latestThread = await (
+      this.deps.threadStore.getMetadata
+        ? this.deps.threadStore.getMetadata(threadId)
+        : this.deps.threadStore.get(threadId)
+    )
     const goalForHistory = planTurnSuppressesGoalContext
       ? undefined
-      : (await this.deps.threadStore.get(threadId))?.goal
-    historyItems = filterGoalContextsForActiveGoal(executableHistory(historyItems, await this.deps.threadStore.get(threadId)), goalForHistory)
+      : latestThread?.goal
+    historyItems = filterGoalContextsForActiveGoal(executableHistory(historyItems, latestThread), goalForHistory)
     const turnDynamicContext = projectTurnDynamicContext({
       turnId,
       persona: turn.persona,
@@ -344,7 +350,7 @@ export abstract class ModelStepPreparationService {
     const toolProviderKinds = new Map(
       tools.map((tool) => [tool.name, tool.providerKind])
     )
-    const toolCatalog = buildToolCatalogFingerprint(toolSpecs)
+    const toolCatalog = frozenToolCatalog.snapshot
     const previousTurnDrift = this.deps.telemetry.recordToolCatalogFingerprint({
       threadId,
       workspace: thread?.workspace ?? '',

@@ -13,12 +13,30 @@
  */
 import type { SteeringEntry } from '../contracts/turns.js'
 import type { DelegatedSteering } from '../services/delegated-steering.js'
+import type { HarnessTurnImage } from './harness-session.js'
+
+export type ResolvedSessionGuidance = {
+  userText: string
+  images: readonly HarnessTurnImage[]
+}
 
 export type SessionLiveSteeringInput = {
   steering: DelegatedSteering
-  /** Deliver one guidance into the running engine; rejects when no run is in flight. */
-  steer(text: string): Promise<void>
+  /** Deliver one guidance message (and any resolved images) into the running engine; rejects when no run is in flight. */
+  steer(text: string, images?: readonly HarnessTurnImage[]): Promise<void>
+  /** Resolve guidance attachments (images and documents) before steering or follow-up. */
+  resolveEntries?: (entries: readonly SteeringEntry[]) => Promise<ResolvedSessionGuidance>
   diagnostic(summary: string): void
+}
+
+type FollowUpTurnInputShape = {
+  instructionBlocks: readonly string[]
+  userText: string
+  images: readonly HarnessTurnImage[]
+  attachmentPaths: readonly string[]
+  fileReferences: readonly unknown[]
+  handoffBrief?: string
+  historyTranscript?: string
 }
 
 export class SessionLiveSteering {
@@ -59,6 +77,17 @@ export class SessionLiveSteering {
     return late
   }
 
+  /** Build the follow-up turn input with any attachments from late guidance resolved. */
+  async followUpInput<T extends FollowUpTurnInputShape>(
+    input: T,
+    entries: readonly SteeringEntry[]
+  ): Promise<T> {
+    const resolved = this.input.resolveEntries
+      ? await this.input.resolveEntries(entries)
+      : undefined
+    return followUpTurnInput(input, entries, resolved)
+  }
+
   /** Close admission when nothing is pending; false means `end` again. */
   sealIfEmpty(): boolean {
     return this.input.steering.sealIfEmpty()
@@ -76,7 +105,13 @@ export class SessionLiveSteering {
     const entries = await this.input.steering.take()
     for (const entry of entries) {
       try {
-        await this.input.steer(entry.text)
+        const resolved = this.input.resolveEntries
+          ? await this.input.resolveEntries([entry])
+          : { userText: entry.text, images: [] }
+        await this.input.steer(
+          resolved.userText,
+          resolved.images.length ? resolved.images : undefined
+        )
       } catch (error) {
         this.stranded.push(entry)
         this.input.diagnostic(`guidance not delivered, running it as a follow-up: ${String(error).slice(0, 200)}`)
@@ -86,22 +121,18 @@ export class SessionLiveSteering {
 }
 
 /** The prompt for a follow-up run that answers guidance the engine never received. */
-export function followUpTurnInput<T extends {
-  instructionBlocks: readonly string[]
-  userText: string
-  images: readonly unknown[]
-  attachmentPaths: readonly string[]
-  fileReferences: readonly unknown[]
-  handoffBrief?: string
-  historyTranscript?: string
-}>(input: T, entries: readonly SteeringEntry[]): T {
+export function followUpTurnInput<T extends FollowUpTurnInputShape>(
+  input: T,
+  entries: readonly SteeringEntry[],
+  resolved?: ResolvedSessionGuidance
+): T {
   const { handoffBrief: _handoff, historyTranscript: _history, ...rest } = input
   return {
     ...rest,
     // The native session already holds the instructions, brief and history.
     instructionBlocks: [],
-    userText: entries.map((entry) => entry.text).join('\n\n'),
-    images: [],
+    userText: resolved ? resolved.userText : entries.map((entry) => entry.text).join('\n\n'),
+    images: resolved ? resolved.images : [],
     attachmentPaths: [],
     fileReferences: []
   } as unknown as T

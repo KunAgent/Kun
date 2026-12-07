@@ -16,6 +16,13 @@
  *  3. Asks route through `ctx.ui.input` ('kun:approval') → the host answers
  *     'allow' | 'deny' | 'cancel' via extension_ui_response. `input` (not
  *     `confirm`) so a deny/cancel distinction reaches the model honestly.
+ *  4. Kun Tools bridge: reads the turn-scoped loopback MCP endpoint + bearer
+ *     token from `KUN_PI_TOOLS_FILE` (stored inside the same protected run dir,
+ *     cleared on detach/turn end), registers advertised Kun tools (including
+ *     `fast_context`) via `pi.registerTool`, syncs active tools on
+ *     `before_agent_start`, and forwards calls to `/mcp/kun`. Registered Kun
+ *     tools cross Kun's canonical ToolHost gate server-side, so they skip the
+ *     redundant `kun:approval` prompt.
  */
 
 export const KUN_PI_BRIDGE_FILENAME = 'kun-pi-bridge.ts'
@@ -27,8 +34,12 @@ import * as path from 'node:path'
 const PERMISSION_TITLE = 'kun:approval'
 const READONLY_TOOLS = new Set(['read', 'grep', 'find', 'ls'])
 const WRITE_TOOLS = new Set(['edit', 'write'])
+const BUILTIN_PI_TOOLS = new Set(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls'])
 const MAX_PERMISSION_FILE = 16 * 1024
+const MAX_TOOLS_FILE = 64 * 1024
 const MAX_ASK_PAYLOAD = 64 * 1024
+const TOOLS_LIST_TIMEOUT_MS = 5_000
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 
 function readMode() {
   const file = process.env.KUN_PI_PERMISSION_FILE
@@ -42,6 +53,43 @@ function readMode() {
   } catch {
     return 'ask'
   }
+}
+
+function readToolsConfig() {
+  const file = process.env.KUN_PI_TOOLS_FILE
+  if (!file) return null
+  try {
+    const stat = fs.statSync(file)
+    if (!stat.isFile() || stat.size > MAX_TOOLS_FILE) return null
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const url = parsed && typeof parsed.url === 'string' ? parsed.url.trim() : ''
+    const token = parsed && typeof parsed.token === 'string' ? parsed.token.trim() : ''
+    if (!url || !token) return null
+    const target = new URL(url)
+    if (target.protocol !== 'http:' || !LOOPBACK_HOSTS.has(target.hostname)) return null
+    return { url, token }
+  } catch {
+    return null
+  }
+}
+
+function protectedRootsList() {
+  const permissionFile = process.env.KUN_PI_PERMISSION_FILE
+  const toolsFile = process.env.KUN_PI_TOOLS_FILE
+  return [
+    process.env.PI_CODING_AGENT_DIR,
+    permissionFile ? path.dirname(permissionFile) : undefined,
+    toolsFile ? path.dirname(toolsFile) : undefined
+  ].filter(Boolean)
+}
+
+function contentText(content) {
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((entry) => (entry && typeof entry === 'object' && typeof entry.text === 'string' ? entry.text : ''))
+    .filter(Boolean)
+    .join('\\n')
+    .trim()
 }
 
 function isInsideRoot(target, root) {
@@ -77,6 +125,101 @@ function commandReadsEnviron(command) {
 }
 
 export default async function kunPiBridge(pi) {
+  const registeredKunTools = new Set()
+  let rpcSeq = 0
+
+  async function mcpRequest(cfg, method, params, signal) {
+    const response = await fetch(cfg.url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer ' + cfg.token
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'pi_' + String(++rpcSeq),
+        method,
+        params
+      }),
+      ...(signal ? { signal } : {})
+    })
+    if (!response.ok) {
+      throw new Error('Kun tools request failed (HTTP ' + String(response.status) + ')')
+    }
+    const payload = await response.json()
+    if (payload && typeof payload === 'object' && payload.error) {
+      const msg = typeof payload.error.message === 'string'
+        ? payload.error.message
+        : 'Kun tools RPC error'
+      throw new Error(msg)
+    }
+    return payload && typeof payload === 'object' ? payload.result : undefined
+  }
+
+  function applyActiveKunTools(activeKunNames) {
+    if (typeof pi.getActiveTools !== 'function' || typeof pi.setActiveTools !== 'function') return
+    const current = pi.getActiveTools()
+    if (!Array.isArray(current)) return
+    const nonKun = current.filter((name) => !registeredKunTools.has(name))
+    const merged = [...new Set([...nonKun, ...activeKunNames])]
+    pi.setActiveTools(merged)
+  }
+
+  async function syncKunTools() {
+    if (typeof pi.registerTool !== 'function') return
+    const cfg = readToolsConfig()
+    if (!cfg) {
+      applyActiveKunTools([])
+      return
+    }
+    const timeoutSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(TOOLS_LIST_TIMEOUT_MS)
+      : undefined
+    const listed = await mcpRequest(cfg, 'tools/list', {}, timeoutSignal)
+    const tools = listed && typeof listed === 'object' && Array.isArray(listed.tools) ? listed.tools : []
+    const activeNames = []
+    for (const tool of tools) {
+      const name = tool && typeof tool.name === 'string' ? tool.name.trim() : ''
+      if (!name || BUILTIN_PI_TOOLS.has(name)) continue
+      activeNames.push(name)
+      if (registeredKunTools.has(name)) continue
+      registeredKunTools.add(name)
+      const description = typeof tool.description === 'string' ? tool.description : ''
+      const parameters = tool.inputSchema && typeof tool.inputSchema === 'object' && !Array.isArray(tool.inputSchema)
+        ? tool.inputSchema
+        : { type: 'object', properties: {} }
+      pi.registerTool({
+        name,
+        label: name,
+        description,
+        parameters,
+        async execute(_toolCallId, params, signal) {
+          const live = readToolsConfig()
+          if (!live) {
+            throw new Error('Kun tools are unavailable outside an active turn.')
+          }
+          const args = params && typeof params === 'object' && !Array.isArray(params) ? params : {}
+          const result = await mcpRequest(live, 'tools/call', { name, arguments: args }, signal)
+          const content = result && typeof result === 'object' && Array.isArray(result.content)
+            ? result.content
+            : [{ type: 'text', text: '' }]
+          if (result && typeof result === 'object' && result.isError === true) {
+            throw new Error(contentText(content) || ('Kun tool "' + name + '" failed.'))
+          }
+          return { content, details: { server: 'kun-tools', toolName: name } }
+        }
+      })
+    }
+    applyActiveKunTools(activeNames)
+  }
+
+  if (typeof pi.on === 'function') {
+    pi.on('before_agent_start', async () => {
+      await syncKunTools().catch(() => undefined)
+    })
+  }
+  await syncKunTools().catch(() => undefined)
+
   pi.on('tool_call', async (event, ctx) => {
     const toolName = String(event && event.toolName ? event.toolName : '')
     const input = (event && event.input && typeof event.input === 'object')
@@ -85,22 +228,23 @@ export default async function kunPiBridge(pi) {
 
     // Hard blocks (all modes, including bypass). Protected roots: the pi
     // agent home (models.json/auth.json/extension control plane) AND the
-    // permission file's own directory — otherwise a model could rewrite the
-    // permission file to 'bypass' and self-escalate.
-    if (WRITE_TOOLS.has(toolName)) {
+    // permission/tools files' own directory — otherwise a model could rewrite
+    // the permission file to 'bypass' or read the per-turn bearer token.
+    if (WRITE_TOOLS.has(toolName) || toolName === 'read') {
       const target = typeof input.path === 'string' ? input.path : ''
-      const permissionFile = process.env.KUN_PI_PERMISSION_FILE
-      const protectedRoots = [
-        process.env.PI_CODING_AGENT_DIR,
-        permissionFile ? path.dirname(permissionFile) : undefined,
-      ].filter(Boolean)
+      const protectedRoots = protectedRootsList()
       if (target) {
         const resolved = resolveTarget(target)
         const inside = protectedRoots.some((root) =>
           isInsideRoot(target, root)
           || (resolved && isInsideRoot(resolved, root)))
         if (inside) {
-          return { block: true, reason: 'Kun agent control plane is read-only.' }
+          return {
+            block: true,
+            reason: toolName === 'read'
+              ? 'Kun agent control plane cannot be read directly.'
+              : 'Kun agent control plane is read-only.'
+          }
         }
       }
     }
@@ -113,14 +257,8 @@ export default async function kunPiBridge(pi) {
         }
       }
       // Heuristic (not an OS sandbox): a bash command naming a protected root
-      // verbatim could overwrite models.json or the permission file. Models
-      // can obfuscate paths — this catches the plain spellings; bypass mode
-      // already trusts the model's code.
-      const permissionFile = process.env.KUN_PI_PERMISSION_FILE
-      const protectedRoots = [
-        process.env.PI_CODING_AGENT_DIR,
-        permissionFile ? path.dirname(permissionFile) : undefined,
-      ].filter(Boolean)
+      // verbatim could overwrite models.json or read kun-tools.json.
+      const protectedRoots = protectedRootsList()
       if (command && protectedRoots.some((root) => command.includes(root))) {
         return {
           block: true,
@@ -128,6 +266,10 @@ export default async function kunPiBridge(pi) {
         }
       }
     }
+
+    // Registered Kun tools execute through Kun's ToolHost (/mcp/kun), which
+    // already enforces the turn's approval policy and sandbox mode.
+    if (registeredKunTools.has(toolName)) return
 
     if (mode === 'bypass') return
     if (mode === 'read-only') {

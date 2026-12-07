@@ -11,7 +11,7 @@ export type QuotaSeverity = 'ok' | 'warn' | 'danger'
 /**
  * The quota list split the way the panel reads it: windowed allowances as
  * cards, plain balances as tiles, providers that need the user as one list,
- * and providers without a quota API only named.
+ * and a footnote for unsupported providers without a guide or local costs.
  */
 export type QuotaSections = {
   allowances: ProviderQuotaEntry[]
@@ -36,11 +36,12 @@ export function isBalanceMetric(metric: ProviderQuotaMetric): boolean {
 export function classifyQuotaEntries(entries: readonly ProviderQuotaEntry[]): QuotaSections {
   const sections: QuotaSections = { allowances: [], balances: [], problems: [], unsupported: [] }
   for (const entry of entries) {
-    if (entry.status === 'unsupported' && !entry.localCost) {
+    if (entry.status === 'unsupported' && !entry.localCost && !entry.dashboardUrl) {
       sections.unsupported.push(entry)
     } else if (entry.status !== 'available') {
       sections.problems.push(entry)
-    } else if (entry.metrics.some(isMeterMetric)) {
+    } else if (entry.metrics.some(isMeterMetric) ||
+      (entry.presetId === 'stepthesis' && entry.metrics.length > 0)) {
       sections.allowances.push(entry)
     } else if (entry.metrics.some(isBalanceMetric)) {
       sections.balances.push(entry)
@@ -300,7 +301,7 @@ export type QuotaMetricGroup = {
   items: QuotaMetricGroupItem[]
 }
 
-const GROUPED_WINDOW_TITLE_RE = /^(?:weekly|5h|\d+\s*[hdw]|five[-\s]?hour|seven[-\s]?day)\s+limit$/i
+const GROUPED_WINDOW_TITLE_RE = /^(?:weekly|5h|\d+\s*[mhdw]|five[-\s]?hour|seven[-\s]?day)\s+limit$/i
 
 export function parseGroupedMetricLabel(
   label: string

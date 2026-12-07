@@ -44,12 +44,16 @@ describe('preserved Runtime backup audit', () => {
 
   it('returns an inventory-only audit on a previously stopped profile and honors explicit deep verification', async () => {
     const { root, path, payload } = await backup()
-    const options = { userDataPath: join(root, 'profile'), homeDir: join(root, 'home') }
+    const options = {
+      userDataPath: join(root, 'profile'),
+      homeDir: join(root, 'home'),
+      availableCopyBytes: () => 100 * 1024 ** 3
+    }
     await mkdir(options.userDataPath)
     await writeFile(join(options.userDataPath, 'kun-settings.json'),
       JSON.stringify({ version: 1, agents: { kun: { dataDir: '~/.deepseekgui/kun' } } }))
     const migrated = runCanonicalKunRuntimeDataMigration(options)
-    expect(migrated.status).toBe('completed')
+    expect(migrated.status, migrated.message).toBe('completed')
     const journal = JSON.parse(await readFile(migrated.journalPath, 'utf8'))
     await writeFile(migrated.journalPath, JSON.stringify({
       ...journal, runtimeVerificationAttempts: 3, runtimeVerificationStoppedAt: new Date().toISOString()

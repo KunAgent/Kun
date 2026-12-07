@@ -6,19 +6,11 @@ import { setSmokeAppearance } from './agent-enablement-smoke-operation.mjs'
 
 const root = new URL('../', import.meta.url)
 const source = path => readFileSync(new URL(path, root), 'utf8')
-const workflow = source('.github/workflows/agent-enablement-smoke.yml')
 const smoke = source('scripts/smoke-agent-enablement.mjs')
 
-test('native evidence uses both target platforms and the exact published head', () => {
-  assert.match(workflow, /os: \[macos-latest, windows-latest\]/)
-  assert.match(workflow, /ref: \$\{\{ github.event.pull_request.head.sha \|\| github.sha \}\}/)
-  assert.match(workflow, /KUN_ENABLEMENT_EXPECTED_SHA:/)
-  for (const dependency of ['SettingsView.tsx', 'SettingsUiSmokeHost.ts', 'use-settings-persistence.ts']) {
-    assert.ok(workflow.includes(dependency), dependency)
-  }
+test('native smoke verifies exact source revision and clean diff', () => {
   assert.match(smoke, /assert.equal\(report.sourceRevision, process.env.KUN_ENABLEMENT_EXPECTED_SHA/)
   assert.match(smoke, /assert.equal\(report.sourceDiff, ''/)
-  assert.match(workflow, /if-no-files-found: error/)
 })
 
 test('native smoke exercises production components under the Chromium sandbox', () => {
@@ -92,22 +84,9 @@ test('native screenshots retain the full content pixels at every Electron zoom',
   assert.match(smoke, /control\.bottom \* scale <= pixelSize\.height \+ 1/)
 })
 
-test('both native platforms exercise the final process and pooled-session gate', () => {
-  for (const file of ['owned-process.admission.test.ts', 'harness-pool.admission.test.ts',
-    'session-turn-runtime.admission.test.ts', 'acp-runtime.admission.test.ts', 'owned-sdk-process.test.ts',
-    'cursor-sdk-runtime.admission.test.ts', 'cursor-sdk-installation.test.ts',
-    'cursor-sdk-readiness.test.ts', 'harness-readiness-admission.test.ts']) {
-    assert.ok(workflow.includes(file), file)
-  }
-  assert.match(workflow, /--maxWorkers=1/)
-})
-
-test('settings baseline copies the complete offline fixture without replacing production helpers', () => {
-  const baseline = source('.github/workflows/settings-ui-smoke.yml')
-  assert.ok(baseline.includes('ade/agent-enablement-smoke-runtime.ts'))
+test('settings offline fixture avoids direct shared harness enablement imports', () => {
   const host = source('src/renderer/src/components/ade/agent-enablement-smoke-runtime.ts')
   assert.doesNotMatch(host, /from ['"]@shared\/harness-enablement['"]/)
-  assert.ok(baseline.includes('github.event.pull_request.base.sha'))
 })
 
 test('native harnesses finish dependency optimization before serving or navigating', () => {

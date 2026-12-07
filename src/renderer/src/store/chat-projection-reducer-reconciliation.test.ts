@@ -511,6 +511,62 @@ describe('chat projection reducer', () => {
     expect(projected.busy).toBe(true)
     expect(projected.currentTurnId).toBe('turn_1')
   })
+
+  it('settles busy and clears queued latestTurnStatus when activeTurn is null with queued siblings', () => {
+    const projected = project({
+      ...state(),
+      busy: true,
+      busyUnconfirmed: true,
+      currentTurnId: 'turn_failed',
+      currentTurnStartedAtMs: NOW - 60_000,
+      lastSeq: 10,
+      threads: [{
+        ...state().threads[0]!,
+        status: 'running',
+        latestTurnId: 'turn_failed',
+        latestTurnStatus: 'running'
+      }]
+    }, [{
+      type: 'thread_snapshot_reconciled',
+      payload: {
+        threadId: 'thread_1',
+        turnId: 'turn_failed',
+        activeTurn: null,
+        latestSeq: 12,
+        threadStatus: 'running',
+        latestTurnId: 'turn_queued_3',
+        latestTurnStatus: 'queued',
+        blocks: [{ kind: 'user', id: 'user_1', turnId: 'turn_failed', text: 'Work' }]
+      }
+    }])
+
+    expect(projected.busy).toBe(false)
+    expect(projected.busyUnconfirmed).toBe(false)
+    expect(projected.currentTurnId).toBeNull()
+    expect(projected.currentTurnStartedAtMs).toBeNull()
+    expect(projected.threads[0]).toMatchObject({ status: 'idle', latestTurnStatus: undefined })
+  })
+
+  it('clears currentTurnStartedAtMs when turn_failed settles the active turn', () => {
+    const projected = project({
+      ...state(),
+      busy: true,
+      currentTurnId: 'turn_1',
+      currentTurnStartedAtMs: NOW - 120_000
+    }, [{
+      type: 'turn_failed',
+      payload: {
+        threadId: 'thread_1',
+        turnId: 'turn_1',
+        error: new Error('owner_lease_expired'),
+        options: { terminal: true }
+      }
+    }])
+
+    expect(projected.busy).toBe(false)
+    expect(projected.currentTurnId).toBeNull()
+    expect(projected.currentTurnStartedAtMs).toBeNull()
+  })
 })
 
 describe('chat projection reducer usage timing metrics', () => {
@@ -614,5 +670,20 @@ describe('chat projection reducer usage timing metrics', () => {
     ])
 
     expect(reconciled.turnTimingMetrics.size).toBe(0)
+  })
+
+  it('does not resurrect busy when late tool_updated or deltas arrive after turn_failed', () => {
+    const leaseErr = Object.assign(new Error('Lease expired'), { code: 'owner_lease_expired' })
+    const failed = project({ ...state(), busy: true, currentTurnId: 'turn_1' }, [
+      { type: 'turn_failed', payload: { threadId: 'thread_1', turnId: 'turn_1', error: leaseErr, options: { terminal: true } } }
+    ])
+    expect(failed.busy).toBe(false)
+    const afterLateEvents = project(failed, [
+      { type: 'tool_updated', payload: { itemId: 'tool_1', turnId: 'turn_1', status: 'running', summary: 'Late tool' } },
+      { type: 'tool_updated', payload: { itemId: 'tool_1', turnId: 'turn_1', status: 'error', summary: 'Aborted' } },
+      { type: 'deltas_received', deltas: [{ seq: 99, threadId: 'thread_1', turnId: 'turn_1', itemId: 'a_1', kind: 'agent_message', text: 'late' }] }
+    ])
+    expect(afterLateEvents.busy).toBe(false)
+    expect(afterLateEvents.liveAssistant).toBe('')
   })
 })

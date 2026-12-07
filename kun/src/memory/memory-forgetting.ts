@@ -7,7 +7,7 @@ import type { MemoryCreateRequest, MemoryRecord, MemorySourceEvidence } from '..
 
 const Barrier = z.object({
   memoryId: z.string(), scopeHash: z.string(), contentHashes: z.array(z.string()),
-  operationId: z.string().optional(), sourceHashes: z.array(z.string()), at: z.string(), erased: z.boolean()
+  operationId: z.string().optional(), conversationScopeHash: z.string().optional(), sourceHashes: z.array(z.string()), at: z.string(), erased: z.boolean()
 }).strict()
 const Ledger = z.object({ version: z.literal(1), barriers: z.array(Barrier) }).strict()
 export type MemoryForgettingLedger = z.infer<typeof Ledger>
@@ -23,6 +23,10 @@ function scopeHash(input: MemoryIdentity): string {
   if (!agent && input.scope === 'project' && input.projectIdentity) return hash(['project', input.projectIdentity])
   return hash(agent ? ['agent', agent.agentId, agent.sourceConversationId, agent.sourceTaskId, agent.sourceHandoffId]
     : [input.scope ?? 'workspace', input.workspace ?? '', input.project ?? ''])
+}
+function conversationScopeHash(input: MemoryIdentity): string | undefined {
+  const agent = input.agentContext
+  return agent && hash(['agent-conversation', agent.agentId, agent.sourceConversationId])
 }
 function sourceHashes(sources: readonly Partial<MemorySourceEvidence>[]): string[] {
   return sources.flatMap((source) => {
@@ -55,9 +59,11 @@ export function memoryBlockedByForgetting(ledger: MemoryForgettingLedger,
   const sources = new Set(sourceHashes(input.sources ?? []))
   const derived = new Set(input.consolidation?.sourceMemoryIds ?? [])
   if (input.supersedes) derived.add(input.supersedes)
-  return ledger.barriers.some((barrier) => barrier.memoryId === id || derived.has(barrier.memoryId) ||
-    barrier.scopeHash === scope && barrier.contentHashes.includes(content) ||
-    barrier.sourceHashes.some((source) => sources.has(source)))
+  const conversation = conversationScopeHash(input)
+  return ledger.barriers.some((barrier) => barrier.memoryId === id ||
+    (!barrier.conversationScopeHash || barrier.conversationScopeHash === conversation) && (derived.has(barrier.memoryId) ||
+      barrier.scopeHash === scope && barrier.contentHashes.includes(content) ||
+      barrier.sourceHashes.some((source) => sources.has(source))))
 }
 
 export async function assertMemoryNotForgotten(rootDir: string,
@@ -67,13 +73,14 @@ export async function assertMemoryNotForgotten(rootDir: string,
 
 /** A barrier commits before content removal, making interrupted erasure fail closed. */
 export async function recordMemoryForgetting(rootDir: string, records: readonly MemoryRecord[],
-  erased: boolean, at: string, operationId?: string): Promise<void> {
+  erased: boolean, at: string, operationId?: string, conversationOnly = false): Promise<void> {
   const ledger = await readMemoryForgetting(rootDir)
   for (const record of records) {
     const previous = ledger.barriers.find((item) => item.memoryId === record.id)
     const entry = Barrier.parse({
       memoryId: record.id, scopeHash: scopeHash(record), at, operationId: operationId ?? previous?.operationId,
       erased: erased || previous?.erased === true,
+      conversationScopeHash: conversationOnly && (!previous || previous.conversationScopeHash) ? conversationScopeHash(record) : undefined,
       contentHashes: [...new Set([...(previous?.contentHashes ?? []), contentHash(record.content),
         ...record.history.map((item) => contentHash(item.snapshot.content)),
         ...(record.correctedFrom ? [contentHash(record.correctedFrom)] : [])])],
@@ -94,7 +101,9 @@ export function applyMemoryForgetting(ledger: MemoryForgettingLedger, record: Me
   // Fresh writes still pass memoryBlockedByForgetting under the canonical mutation lock.
   const derived = new Set(record.consolidation?.sourceMemoryIds ?? [])
   if (record.supersedes) derived.add(record.supersedes)
-  if (ledger.barriers.some((entry) => derived.has(entry.memoryId))) return undefined
+  const conversation = conversationScopeHash(record)
+  if (ledger.barriers.some((entry) => derived.has(entry.memoryId) &&
+    (!entry.conversationScopeHash || entry.conversationScopeHash === conversation))) return undefined
   return record
 }
 

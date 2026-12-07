@@ -65,6 +65,8 @@ async function ownLink(scope: WorkbenchToolScope, linkId: string) {
 const linkView = (link: WorkbenchLink) => ({
   linkId: link.id, kind: link.kind, status: link.status, title: link.request.title, project: link.request.workspaceRoot,
   threadId: link.threadId, attention: link.attention, userTookOver: link.userTookOver === true,
+  ...(link.waitReason ? { waitReason: link.waitReason, waitUntil: link.waitUntil, waitDetail: link.waitDetail } : {}),
+  ...(link.snoozedUntil ? { snoozedUntil: link.snoozedUntil } : {}),
   execution: link.request.execution, result: link.result, error: link.error, updatedAt: link.updatedAt,
   dispatchIntentId: link.dispatchIntentId
 })
@@ -171,12 +173,20 @@ export function workbenchCodeTools(threads: ThreadStore): LocalTool[] {
       assertWorkbenchCapability(scope, 'code-write')
       const input = args as z.infer<typeof MessageTaskInput>
       const link = await ownLink(scope, input.linkId)
-      if (!['code_task', 'work_task'].includes(link.kind) || !link.threadId || !link.turnId) throw new Error('This link has no running task')
-      if (link.userTookOver) throw new Error('The user took over this session; do not add messages to it')
-      if (link.cancelRequested || !['running', 'needs_attention'].includes(link.status)) throw new Error('The task is not running')
+      if (!['code_task', 'work_task'].includes(link.kind) || !link.threadId || !link.turnId) {
+        throw new Error('This link has no running task. Call get_code_task to inspect its current status before replying.')
+      }
+      if (link.userTookOver) {
+        throw new Error('The user took over this session; do not add messages to it. Use read_code_thread to inspect progress if asked, or let the user continue directly.')
+      }
+      if (link.cancelRequested || !['running', 'needs_attention'].includes(link.status)) {
+        throw new Error(`The task is not running (status: ${link.status}). Call get_code_task to check its state instead of sending another refinement.`)
+      }
       const thread = await scope.bridge.deps.threads.getMetadata(link.threadId)
       const turn = thread?.turns.find((item) => item.id === link.turnId)
-      if (!turn || turn.status !== 'running') throw new Error('The task turn is not running')
+      if (!turn || turn.status !== 'running') {
+        throw new Error('The task turn is not running. Call get_code_task to inspect the settled outcome instead of retrying.')
+      }
       await scope.bridge.deps.turns.steerTurn({ threadId: link.threadId, turnId: turn.id,
         operationId: agentStableId('workbench-steer', link.id, scope.runId, toolCallId),
         text: 'Refinement relayed by the user\'s assistant for this task:\n' + input.message, displayText: input.message })

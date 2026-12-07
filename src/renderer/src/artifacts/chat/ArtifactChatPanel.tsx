@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ExternalLink, Loader2, X } from 'lucide-react'
@@ -9,6 +10,11 @@ import { ArtifactDetails } from '../ArtifactDetails'
 import type { LibraryArtifact } from '../artifact-types'
 import { useArtifactChatBinding, type ArtifactChatBinding } from './artifact-chat-binding'
 import { artifactContextChips } from './artifact-chat-context'
+import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
+import {
+  useWorkbenchLiveAssistant,
+  useWorkbenchLiveReasoning
+} from '../../components/workbench/workbench-live-text'
 import { sendArtifactChatTurn } from './artifact-chat-send'
 import {
   addArtifactReference,
@@ -71,17 +77,22 @@ export function ArtifactChatPanel({ artifact, host, session, binding, onClose, c
   }, [host.activeThreadId, host.runtimeConnection, threadId])
 
   const composer = host.composerProps
+  // Live text and the shared draft are subscribed here so the workbench shell
+  // never has to re-render for streamed tokens or keystrokes.
+  const liveAssistant = useWorkbenchLiveAssistant()
+  const liveReasoning = useWorkbenchLiveReasoning()
+  const composerInput = useComposerDraftText()
   const send = async (): Promise<void> => {
-    const request = composer.input.trim()
+    const request = composerInput.trim()
     if (!request) return
     const sentReferences = references
-    composer.setInput('')
+    setComposerDraft('')
     const result = await sendArtifactChatTurn({
       artifact, threadId: binding.kind === 'draft' ? null : threadId, request, view: session.view,
       preview: session.officeResult?.ok ? session.officeResult : null, fileReferences: sentReferences, mode: composer.mode
     })
     if (!result.sent) {
-      composer.setInput(request)
+      setComposerDraft(request)
       return
     }
     session.clearSentContext()
@@ -96,7 +107,7 @@ export function ArtifactChatPanel({ artifact, host, session, binding, onClose, c
   const restore = (versionId: string): void => {
     if (currentSha) void restoreArtifactVersion(artifact, versionId, currentSha)
   }
-  const hasTimeline = showing && (host.blocks.length > 0 || host.liveAssistant.trim().length > 0 || host.liveReasoning.trim().length > 0)
+  const hasTimeline = showing && (host.blocks.length > 0 || liveAssistant.trim().length > 0 || liveReasoning.trim().length > 0)
   const tabs: Array<{ id: Tab; label: string }> = [
     { id: 'chat', label: t('artifactChatTab') },
     { id: 'info', label: t('artifactsDetails') },
@@ -107,9 +118,9 @@ export function ArtifactChatPanel({ artifact, host, session, binding, onClose, c
     <aside aria-label={t('artifactChatToggle')} data-artifact-chat-panel={tab}
       className={`ds-no-drag flex min-h-0 flex-col border-ds-border bg-ds-card lg:border-l ${className}`}>
       <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-ds-border-muted px-3.5">
-        <div role="tablist" className="flex gap-0.5 rounded-[10px] bg-ds-hover p-[3px]">
+        <div role="tablist" onKeyDown={selectTabByKey} className="flex gap-0.5 rounded-[10px] bg-ds-hover p-[3px]">
           {tabs.map((item) => (
-            <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)}
+            <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => setTab(item.id)}
               className={`h-7 rounded-lg px-3 text-[12.5px] ${tab === item.id ? 'bg-ds-card font-semibold text-ds-ink shadow-sm' : 'text-ds-muted'}`}>
               {item.label}
             </button>
@@ -147,13 +158,13 @@ export function ArtifactChatPanel({ artifact, host, session, binding, onClose, c
             {hasTimeline ? (
               <LazyMessageTimeline
                 blocks={host.blocks}
-                liveReasoning={host.liveReasoning}
-                live={host.liveAssistant}
+                liveReasoning={liveReasoning}
+                live={liveAssistant}
                 activeThreadId={host.activeThreadId}
                 runtimeConnection={host.runtimeConnection}
                 onRetryConnection={host.onRetryConnection}
                 onOpenSettings={host.onOpenSettings}
-                onSelectSuggestion={(text) => composer.setInput(text)}
+                onSelectSuggestion={(text) => setComposerDraft(text)}
                 compactCards
               />
             ) : threadId && !showing ? (
@@ -162,7 +173,7 @@ export function ArtifactChatPanel({ artifact, host, session, binding, onClose, c
               </div>
             ) : (
               <ArtifactChatEmptyState artifact={artifact} sourceTitle={binding.kind === 'source' ? binding.source?.title ?? null : null}
-                onPick={(prompt) => composer.setInput(prompt)} />
+                onPick={(prompt) => setComposerDraft(prompt)} />
             )}
           </div>
           <div className="shrink-0 px-3.5 pb-3 pt-2">
@@ -182,8 +193,8 @@ export function ArtifactChatPanel({ artifact, host, session, binding, onClose, c
               variant="compact"
               agentSwitcher
               workspaceRootOverride={artifact.workspaceRoot}
-              input={composer.input}
-              setInput={composer.setInput}
+              input={composerInput}
+              setInput={setComposerDraft}
               mode={composer.mode}
               setMode={composer.setMode}
               busy={busy}

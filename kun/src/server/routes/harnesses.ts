@@ -248,12 +248,13 @@ export async function listHarnessModels(
   // Cursor provider mode consumes its SDK account; gateway modes consume
   // exposable HTTP profiles. Keep the displayed route identical to admission.
   if (credentialMode === 'provider' || credentialMode === 'kun-gateway') {
-    const snapshot = await runtime.modelConnections?.snapshot().catch(() => undefined)
+    const cursorAccount = credentialMode === 'provider' && definition.transport === 'cursor-sdk'
+    const snapshot = await (cursorAccount ? runtime.harnessAccounts : runtime.modelConnections)?.snapshot().catch(() => undefined)
     const refreshCatalog = url.searchParams.get('refresh') === '1'
     const groups = (await Promise.all((snapshot?.providers ?? [])
       .filter((provider) => {
         if (credentialMode === 'provider' && definition.transport === 'cursor-sdk') {
-          return provider.kind === 'cursor-sdk' && provider.configured &&
+          return provider.kind === 'cursor-sdk' && provider.enabled !== false && provider.configured &&
             (!provider.credentialStatus || provider.credentialStatus === 'ready')
         }
         return exposableProvider(provider)
@@ -320,6 +321,12 @@ export async function listHarnessModels(
     case 'static':
       return reply({ harnessId: definition.id, models: definition.staticModels }, 'static')
     case 'provider':
+      if (definition.transport === 'cursor-sdk') {
+        const snapshot = await runtime.harnessAccounts?.snapshot()
+        const models = (snapshot?.providers ?? []).filter((account) => account.kind === 'cursor-sdk' &&
+          account.enabled !== false && account.configured).flatMap(providerModelIds)
+        return reply({ harnessId: definition.id, models: [...new Set(models)] }, 'native')
+      }
       return reply({
         harnessId: definition.id,
         models: providerModels(legacyProviderKindFor(definition.id))

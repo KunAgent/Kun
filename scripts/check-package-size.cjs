@@ -5,19 +5,20 @@ const { existsSync, lstatSync, readFileSync, readdirSync, statSync } = require('
 const { extname, join, resolve } = require('node:path')
 
 const MIB = 1024 * 1024
-// Bundled gws packages measured 272.8 MiB (DMG) / 285.2 MiB (ZIP) before
-// trimming unused browser bundles. Allow about 3% headroom; see DEVELOPMENT.md.
+// Electron 45.6.1 + bundled runtime entrypoints measured 745.2 MiB (app),
+// 287.4 MiB (DMG), and 296.5 MiB (ZIP) before whitespace/syntax minification.
+// Keep ~3% headroom so real regressions still fail CI.
 const MAC_ARM64_BUDGETS = {
-  app: 750 * MIB,
-  dmg: 280 * MIB,
-  zip: 295 * MIB
+  app: 770 * MIB,
+  dmg: 295 * MIB,
+  zip: 305 * MIB
 }
 // Keep PR ad-hoc packages on the tighter limits. Official Developer ID signed
-// and stapled artifacts have a separate 300 MiB ceiling.
+// and stapled artifacts have a separate 315 MiB ceiling.
 const MAC_ARM64_SIGNED_BUDGETS = {
   ...MAC_ARM64_BUDGETS,
-  dmg: 300 * MIB,
-  zip: 300 * MIB
+  dmg: 315 * MIB,
+  zip: 315 * MIB
 }
 
 function parseArgs(argv) {

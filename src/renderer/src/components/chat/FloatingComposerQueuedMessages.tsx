@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ApprovalPolicy, ApprovalReviewer, SandboxMode } from '@shared/app-settings'
+import { ListExitRow } from '../sidebar/ListExitRow'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import { QueueCaption, QueueExpander, QueuePausedCaption } from './FloatingComposerQueueParts'
 import { QueuedMessageRow, type QueueRowActionKind } from './composer-queue-row'
 import {
@@ -102,6 +104,7 @@ export function FloatingComposerQueuedMessages({
   const [collapsed, setCollapsed] = useState(true)
   const [busy, setBusy] = useState<{ id: string; kind: QueueRowActionKind } | null>(null)
   const [resuming, setResuming] = useState(false)
+  const rowExits = useListExitMotion<QueuedComposerMessage>((message) => message.id)
   const listId = useId()
   const reorderHintId = useId()
   const interactionActive = busy !== null
@@ -122,13 +125,13 @@ export function FloatingComposerQueuedMessages({
     if (queue.length === 0) setCollapsed(true)
   }, [queue])
 
-  if (queue.length === 0) return null
-
   const pausedCount = queue.filter((message) => message.deliveryState === 'paused' && !message.editIntent).length
   const showPausedCaption = pausedCount > 0
   const foldable = queue.length > QUEUE_COLLAPSED_ROW_LIMIT
   const expanded = !foldable || !collapsed
   const rows = expanded ? queue : queue.slice(0, QUEUE_COLLAPSED_ROW_LIMIT)
+  const renderedRows = rowExits.merge('composer-queue', rows)
+  if (renderedRows.length === 0) return null
   const queueTitle = t('queuedMessagesTitle', { count: queue.length })
 
   const runAction = (id: string, kind: QueueRowActionKind): void => {
@@ -139,9 +142,16 @@ export function FloatingComposerQueuedMessages({
         ? () => onRestoreToComposer?.(id)
         : () => onRemove(id)
     setBusy({ id, kind })
+    rowExits.hold(id)
     void Promise.resolve()
       .then(action)
-      .catch(() => undefined)
+      .then(
+        (result) => {
+          if (kind === 'edit' && result === false) rowExits.cancel(id)
+          else rowExits.commit(id)
+        },
+        () => { rowExits.cancel(id) }
+      )
       .finally(() => setBusy(null))
   }
 
@@ -194,30 +204,32 @@ export function FloatingComposerQueuedMessages({
         aria-label={queueTitle}
         data-queue-expanded={expanded || undefined}
       >
-        {rows.map((message, index) => (
-          <QueuedMessageRow
-            key={message.id}
-            message={message}
-            index={index}
-            count={queue.length}
-            first={index === 0}
-            state={queuedMessageRowState(message, {
-              running,
-              guidanceTarget,
-              pausedCaptionShown: showPausedCaption,
-              hasGuide: Boolean(onGuide),
-              hasRestore: Boolean(onRestoreToComposer)
-            }, t)}
-            pausedCaptionShown={showPausedCaption}
-            reorderEnabled={reorderEnabled}
-            reorderHintId={reorderHintId}
-            reorder={reorder}
-            busy={busy}
-            hasGuide={Boolean(onGuide)}
-            hasRestore={Boolean(onRestoreToComposer)}
-            onAction={runAction}
-            t={t}
-          />
+        {renderedRows.map(({ item: message, exiting }, index) => (
+          <ListExitRow key={message.id} as="li" exiting={exiting}>
+            <QueuedMessageRow
+              message={message}
+              index={index}
+              count={queue.length}
+              first={!exiting && index === 0}
+              state={queuedMessageRowState(message, {
+                running,
+                guidanceTarget,
+                pausedCaptionShown: showPausedCaption,
+                hasGuide: Boolean(onGuide),
+                hasRestore: Boolean(onRestoreToComposer)
+              }, t)}
+              pausedCaptionShown={showPausedCaption}
+              reorderEnabled={reorderEnabled && !exiting}
+              reorderHintId={reorderHintId}
+              reorder={reorder}
+              busy={busy}
+              hasGuide={Boolean(onGuide)}
+              hasRestore={Boolean(onRestoreToComposer)}
+              exiting={exiting}
+              onAction={runAction}
+              t={t}
+            />
+          </ListExitRow>
         ))}
       </ul>
 

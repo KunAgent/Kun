@@ -95,8 +95,49 @@ describe('ManagerStateWriteQueue', () => {
     expect(onPermanentFailure).not.toHaveBeenCalled()
   })
 
+  it('keeps the latest revision through a prolonged outage and wakes blocked callers', async () => {
+    let full = true
+    const written: ServiceManagerStateSnapshot[] = []
+    const error = Object.assign(new Error('quota'), { code: 'EDQUOT' })
+    const shutdown = vi.fn()
+    const queue = new ManagerStateWriteQueue('unused', {
+      retry: { attempts: 2, baseDelayMs: 2 },
+      onPermanentFailure: shutdown,
+      writer: async (_, value) => {
+        if (full) throw error
+        written.push(value)
+      }
+    })
+    queue.enqueue(snapshot())
+    await expect(queue.flush()).rejects.toBe(error)
+    for (let i = 0; i < 100; i++) queue.enqueue(snapshot())
+    const latest = snapshot()
+    queue.enqueue(latest)
+    expect(queue.stats()).toMatchObject({ durableLag: 102, pendingDepth: 1, recovering: true })
+    full = false
+    await vi.waitFor(() => expect(queue.degraded).toBe(false))
+    await queue.flush()
+    expect(written).toEqual([latest])
+    expect(queue.stats().durableLag).toBe(0)
+    expect(shutdown).not.toHaveBeenCalled()
+    await queue.close()
+  })
+
+  it('interrupts retry sleep on close and leaves no writer after releasing ownership', async () => {
+    const error = Object.assign(new Error('full'), { code: 'ENOSPC' })
+    const writer = vi.fn(async () => { throw error })
+    const queue = new ManagerStateWriteQueue('unused', {
+      retry: { attempts: 1, baseDelayMs: 5_000 }, writer
+    })
+    queue.enqueue(snapshot())
+    await expect(queue.flush()).rejects.toBe(error)
+    await expect(queue.close()).rejects.toBe(error)
+    queue.enqueue(snapshot())
+    expect(writer).toHaveBeenCalledTimes(2)
+  })
+
   it('enters permanent failure after exhausting retries', async () => {
-    const error = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    const error = Object.assign(new Error('invalid snapshot'), { code: 'INVALID_STATE' })
     const onPermanentFailure = vi.fn()
     const writer = vi.fn(() => Promise.reject(error))
     const queue = new ManagerStateWriteQueue('unused.json', {

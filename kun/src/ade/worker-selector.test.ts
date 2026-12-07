@@ -37,6 +37,7 @@ function makeDeps(overrides: Partial<WorkerSelectorDeps> & {
     catalog: {
       list: () => defs,
       get: (id: string) => defs.find((entry) => entry.id === id),
+      enabledProfiles: (id: string) => id === 'cursor' ? [{ harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-work' }] : [],
       isDisabled: () => false
     },
     detector: {
@@ -44,6 +45,7 @@ function makeDeps(overrides: Partial<WorkerSelectorDeps> & {
     },
     capabilitiesForRoute: async () => ALL_SUPPORTED,
     profiles: async () => [],
+    configuredModel: (id, source) => id === 'cursor' && source === 'cursor-work' ? 'composer' : undefined,
     quota: async () =>
       overrides.quotaEntries
         ? { entries: overrides.quotaEntries, refreshedAt: '2026-01-01T00:00:00.000Z' }

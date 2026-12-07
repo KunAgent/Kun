@@ -7,6 +7,9 @@ import { harnessRowAvailable, harnessRowRunsTurns, harnessModelFingerprint, load
 import { useChatStore } from '../../store/chat-store'
 import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'
 import { AgentIcon } from '../agent-icon'
+import { managedAccountForRoute, namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
+import { useAccountModelGroups } from '../../hooks/use-account-model-groups'
+import { harnessCredentialLabelKey } from '../../lib/harness-connection-presentation'
 
 export type TaskSettingsField = Exclude<AdeProjectDefaultField, 'isolation'>
 export const TASK_SETTINGS_FIELDS: TaskSettingsField[] = ['route', 'collaborationEnabled', 'managerModel', 'limits', 'budget']
@@ -40,20 +43,23 @@ export function TaskSettingsFields({ value, effective, onChange, onRestore, rest
     : [...new Set(profiles.map((profile) => profile.credentialMode))]
   const credentialMode = route.credentialMode ?? definition?.credentialModes[0] ?? 'provider'
   const providerId = route.providerId ?? ''
+  const owner = managedAccountForRoute(harnessId, credentialMode)
+  const accountGroups = useAccountModelGroups(route, kunGroups)
   const nativeProfiles = profiles.filter((profile) => profile.credentialMode === 'native-login')
   const groups = harnessId === 'kun' ? kunGroups : (externalGroups ?? [])
     .filter((group) => profiles.some((profile) => profile.credentialMode === credentialMode && profile.providerId === group.providerId))
     .map((group) => ({ providerId: group.providerId, label: group.label, modelIds: group.models }))
   const aliasProfiles = profiles.filter((profile) => profile.credentialMode === 'kun-gateway' && profile.gatewayBinding)
   const currentAlias = aliasGroups?.find((alias) => alias.routeId === route.gatewayBinding?.main.routeId)
-  const modelIds = route.gatewayBinding ? currentAlias ? [currentAlias.modelId] : [route.model] : credentialMode === 'native-login'
+  const modelIds = owner ? accountGroups.find((group) => group.providerId === (providerId === 'default' && credentialMode === 'native-login' ? '' : providerId))?.modelIds ?? []
+    : route.gatewayBinding ? currentAlias ? [currentAlias.modelId] : [route.model] : credentialMode === 'native-login'
     ? models ?? definition?.staticModels ?? []
     : groups.find((group) => group.providerId === providerId)?.modelIds ?? []
   useEffect(() => { void loadHarnesses(true) }, [])
-  useEffect(() => { if (harnessId !== 'kun') void loadHarnessModels(harnessId) }, [harnessId])
+  useEffect(() => { if (harnessId !== 'kun' && !owner && credentialMode === 'native-login') void loadHarnessModels(harnessId) }, [harnessId, owner, credentialMode])
   useEffect(() => {
-    if (harnessId !== 'kun' && credentialMode !== 'native-login') void loadHarnessProviderGroups(harnessId, true)
-  }, [harnessId, credentialMode, fingerprint])
+    if (harnessId !== 'kun' && !owner && credentialMode !== 'native-login') void loadHarnessProviderGroups(harnessId, true)
+  }, [harnessId, owner, credentialMode, fingerprint])
   const limits = value.limits ?? effective.limits
   const budget = value.budget ?? effective.budget ?? {}
   const manager = value.managerModel ?? effective.managerModel
@@ -91,8 +97,10 @@ export function TaskSettingsFields({ value, effective, onChange, onRestore, rest
           if (!next || !harnessRowAvailable(next)) return
           const profile = readyHarnessProfiles(next)[0]
           const mode = profile?.credentialMode ?? 'provider'
+          const named = namedClaudeAccountId(next.definition.id, mode, profile?.providerId)
           onChange('route', { harnessId: next.definition.id,
-            model: mode === 'native-login' ? useHarnessStore.getState().models[next.definition.id]?.models[0] ?? next.definition.staticModels[0] ?? '' : '',
+            model: named ? useHarnessStore.getState().claudeAccounts?.find((account) => account.id === named)?.models[0] ?? 'default'
+              : next.definition.id === 'cursor' ? 'auto' : mode === 'native-login' ? useHarnessStore.getState().models[next.definition.id]?.models[0] ?? next.definition.staticModels[0] ?? '' : '',
             credentialMode: mode, ...(profile?.gatewayBinding ? { gatewayBinding: profile.gatewayBinding } : profile?.providerId ? { providerId: profile.providerId } : {}) })
         }}>
           {!rows.some((row) => row.definition.id === harnessId && harnessRowAvailable(row)) ? <option disabled value={harnessId}>{harnessId}</option> : null}
@@ -108,16 +116,16 @@ export function TaskSettingsFields({ value, effective, onChange, onRestore, rest
         changeRoute({ credentialMode: mode, gatewayBinding: profile?.gatewayBinding, providerId: profile?.providerId ?? (harnessId === 'kun' ? providerId || undefined : undefined),
           model: profile?.gatewayBinding ? aliasGroups?.find((alias) => alias.routeId === profile.gatewayBinding!.main.routeId)?.modelId ?? '' : '' })
       }}>
-        {!modes.some((mode) => mode === credentialMode) ? <option disabled value={credentialMode}>{t(`adeCredential.${credentialMode === 'native-login' ? 'nativeLogin' : credentialMode === 'kun-gateway' ? 'kunGateway' : 'provider'}`)}</option> : null}
-        {modes.map((mode) => <option key={mode} value={mode}>{t(`adeCredential.${mode === 'native-login' ? 'nativeLogin' : mode === 'kun-gateway' ? 'kunGateway' : 'provider'}`)}</option>)}
+        {!modes.some((mode) => mode === credentialMode) ? <option disabled value={credentialMode}>{t(harnessCredentialLabelKey(harnessId, credentialMode))}</option> : null}
+        {modes.map((mode) => <option key={mode} value={mode}>{t(harnessCredentialLabelKey(harnessId, mode))}</option>)}
       </select>
       {credentialMode === 'native-login' ? <select aria-label={t('agentEnablement.nativeAccount')} className={fieldClass} value={providerId}
         onChange={(event) => changeRoute({ providerId: event.target.value || undefined, model: '' })}>
         {!nativeProfiles.some((profile) => (profile.providerId ?? '') === providerId) ? <option disabled value={providerId}>{providerId || t('agentEnablement.systemAccount')}</option> : null}
         {nativeProfiles.map((profile) => <option key={profile.providerId ?? ''} value={profile.providerId ?? ''}>{profile.providerId
-          ? allGroups.find((group) => group.providerId === profile.providerId)?.label ?? profile.providerId : t('agentEnablement.systemAccount')}</option>)}
+          ? (owner ? accountGroups : allGroups).find((group) => group.providerId === profile.providerId)?.label ?? profile.providerId : t('agentEnablement.systemAccount')}</option>)}
       </select> : null}
-      {credentialMode !== 'native-login' ? <select aria-label={t('taskSettings.provider')} className={fieldClass} value={route.gatewayBinding ? `@alias:${JSON.stringify(route.gatewayBinding)}` : providerId}
+      {credentialMode !== 'native-login' ? <select aria-label={t(owner ? 'agentCenter.accounts.label' : 'taskSettings.provider')} className={fieldClass} value={route.gatewayBinding ? `@alias:${JSON.stringify(route.gatewayBinding)}` : providerId}
         onChange={(event) => {
           const profile = aliasProfiles.find((entry) => event.target.value === `@alias:${JSON.stringify(entry.gatewayBinding)}`)
           const alias = aliasGroups?.find((entry) => entry.routeId === profile?.gatewayBinding?.main.routeId)
@@ -127,7 +135,7 @@ export function TaskSettingsFields({ value, effective, onChange, onRestore, rest
         {credentialMode === 'kun-gateway' ? aliasProfiles.map((profile) => <option key={JSON.stringify(profile.gatewayBinding)} value={`@alias:${JSON.stringify(profile.gatewayBinding)}`}>
           {t('agentEnablement.alias')} · {aliasGroups?.find((alias) => alias.routeId === profile.gatewayBinding!.main.routeId)?.label ?? profile.gatewayBinding!.main.routeId}
         </option>) : null}
-        <option value="">{t('taskSettings.selectProvider')}</option>
+        <option value="">{t(owner === 'cursor' ? 'agentEnablement.chooseAccount' : 'taskSettings.selectProvider')}</option>
         {providerId && !groups.some((group) => group.providerId === providerId) ? <option disabled value={providerId}>{providerId}</option> : null}
         {groups.map((group) => <option key={group.providerId} value={group.providerId}>{group.label}</option>)}
       </select> : null}

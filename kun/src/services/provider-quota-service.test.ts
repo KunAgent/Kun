@@ -81,7 +81,7 @@ describe('ProviderQuotaService', () => {
       kind: 'antigravity-cli',
       baseUrl: undefined,
       apiKey: ''
-    }))?.kind).toBe('antigravity-subscription')
+    }))).toBeNull()
     expect(classifyProviderQuotaProbe(profile({
       id: 'kimi-code',
       name: 'Kimi Code',

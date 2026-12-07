@@ -15,10 +15,13 @@ type LoggerConfig = {
 }
 
 let cfg: LoggerConfig = { dir: '', enabled: true, retentionDays: DEFAULT_LOG_RETENTION_DAYS }
+let lastPruneAtMs = 0
+const LOG_PRUNE_INTERVAL_MS = 5 * 60 * 1000
 const MANAGED_LOG_FILE_PREFIXES: ManagedLogFilePrefix[] = ['deepseek-gui', 'kun']
 
 export function configureLogger(config: Partial<LoggerConfig>): void {
   cfg = { ...cfg, ...config }
+  lastPruneAtMs = 0
 }
 
 function logFileName(prefix: ManagedLogFilePrefix, timestamp: Date): string {
@@ -67,8 +70,11 @@ export async function appendManagedLogLine(
   try {
     await mkdir(cfg.dir, { recursive: true })
     await appendFile(join(cfg.dir, logFileName(prefix, new Date())), text, 'utf8')
-    // prune after write — cheap since most writes succeed pruning
-    await pruneOldLogs()
+    const now = Date.now()
+    if (lastPruneAtMs === 0 || now - lastPruneAtMs >= LOG_PRUNE_INTERVAL_MS) {
+      lastPruneAtMs = now
+      await pruneOldLogs()
+    }
   } catch {
     /* never crash the app because of logging */
   }

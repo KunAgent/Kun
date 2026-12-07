@@ -153,6 +153,7 @@ export class OutputAccumulator {
 
   private tempFilePath: string | undefined
   private tempFileStream: WriteStream | undefined
+  private tempFileFailed = false
 
   constructor(options: OutputAccumulatorOptions) {
     this.maxLines = options.maxLines
@@ -215,17 +216,17 @@ export class OutputAccumulator {
     if (!this.tempFileStream) return
     const stream = this.tempFileStream
     this.tempFileStream = undefined
-    await new Promise<void>((resolve, reject) => {
-      const onError = (error: Error) => {
-        stream.off('finish', onFinish)
-        reject(error)
-      }
-      const onFinish = () => {
-        stream.off('error', onError)
+    if (stream.destroyed || stream.writableEnded) return
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        stream.off('error', done)
+        stream.off('finish', done)
+        stream.off('close', done)
         resolve()
       }
-      stream.once('error', onError)
-      stream.once('finish', onFinish)
+      stream.once('error', done)
+      stream.once('finish', done)
+      stream.once('close', done)
       stream.end()
     })
   }
@@ -331,12 +332,28 @@ export class OutputAccumulator {
   }
 
   private ensureTempFile(): void {
-    if (this.tempFilePath) return
-    this.tempFilePath = defaultTempFilePath(this.tempFilePrefix)
-    this.tempFileStream = createWriteStream(this.tempFilePath)
-    for (const chunk of this.rawChunks) {
-      this.tempFileStream.write(chunk)
+    if (this.tempFilePath || this.tempFileFailed) return
+    try {
+      const path = defaultTempFilePath(this.tempFilePrefix)
+      const stream = createWriteStream(path)
+      stream.on('error', () => {
+        this.tempFileFailed = true
+        this.tempFilePath = undefined
+        if (this.tempFileStream === stream) this.tempFileStream = undefined
+        stream.destroy()
+      })
+      this.tempFilePath = path
+      this.tempFileStream = stream
+      for (const chunk of this.rawChunks) {
+        if (this.tempFileFailed || !this.tempFileStream) break
+        this.tempFileStream.write(chunk)
+      }
+      this.rawChunks = []
+    } catch {
+      this.tempFileFailed = true
+      this.tempFilePath = undefined
+      this.tempFileStream = undefined
+      this.rawChunks = []
     }
-    this.rawChunks = []
   }
 }

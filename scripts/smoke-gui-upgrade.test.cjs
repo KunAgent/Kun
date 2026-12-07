@@ -172,18 +172,16 @@ test('investigation release hashes are pinned independently of mutable feed meta
   assert.equal(RELEASE_SHA256['0.4.4'], '49a8dd4945199f39ffe5ec4e5264dbc15c8a30593bc7c35a7d66aab0df365d16')
 })
 
-test('Windows CI compares published control and required same-run PR candidate with real GUI baseline', async () => {
+test('Windows CI verifies required same-run PR candidate against released GUI baselines', async () => {
   const workflow = parse(await readFile(join(__dirname, '../.github/workflows/pr-checks.yml'), 'utf8'))
   const job = workflow.jobs['windows-cross-version']
   assert.equal(job['runs-on'], 'windows-latest')
   assert.deepEqual(job.strategy.matrix.include, [
-    { source: 'published-release', baseline: '0.4.3' },
     { source: 'pull-request', baseline: '0.4.3' },
-    { source: 'pull-request', baseline: '0.4.4' },
     { source: 'pull-request', baseline: '0.4.6' }
   ])
   assert.equal(job.env.GUI_UPGRADE_BASELINE, '${{ matrix.baseline }}')
-  assert.equal(job['continue-on-error'], "${{ matrix.source == 'published-release' }}")
+  assert.equal(job['continue-on-error'], undefined)
   const commands = job.steps.map(step => step.run || '').join('\n')
   assert.match(commands, /--baseline-version \$env:GUI_UPGRADE_BASELINE/)
   assert.match(commands, /'normal,busy,rollback'/)
@@ -193,7 +191,7 @@ test('Windows CI compares published control and required same-run PR candidate w
   assert.ok(stage >= 0 && upload > stage)
   assert.equal(job.steps[stage].if, 'always()')
   assert.equal(job.steps[upload].if, "${{ always() && steps.stage_windows_evidence.outcome == 'success' }}")
-  assert.equal(job.steps[upload].with.path, 'artifacts/windows-cross-version-${{ matrix.baseline }}-${{ matrix.source }}')
+  assert.equal(job.steps[upload].with.path, 'artifacts/windows-cross-version-${{ matrix.baseline }}-pull-request')
   assert.ok(workflow.jobs['pr-gate'].needs.includes('windows-cross-version'))
 })
 
@@ -329,13 +327,13 @@ test('normal startup evidence requires fresh timestamp, actual old version and e
   assert.equal(preparedWindow('NSIS update-boundary=prepared\nSTART action=StageExtractedUpdatePayload'), false)
 })
 
-test('prepared restart requires candidate overlap and cleanup while keeping released control observational', async () => {
+test('prepared restart requires candidate overlap and cleanup in PR checks', async () => {
   const flags = new Map([['--version', '0.4.4'], ['--baseline-version', '0.4.3'], ['--scenarios', 'restart-prepared']])
   assert.equal(upgradeOptions(flags, 'win32').scenarios[0], 'restart-prepared')
   assert.throws(() => upgradeOptions(flags, 'darwin'))
   assert.throws(() => upgradeOptions(new Map([...flags, ['--scenarios', 'normal,restart-prepared']]), 'win32'))
   const workflow = parse(await readFile(join(__dirname, '../.github/workflows/pr-checks.yml'), 'utf8'))
-  assert.equal(workflow.jobs['windows-prepared-restart']['continue-on-error'], "${{ matrix.source == 'published-release' }}")
+  assert.equal(workflow.jobs['windows-prepared-restart']['continue-on-error'], undefined)
   assert.ok(workflow.jobs['pr-gate'].needs.includes('windows-prepared-restart'))
   assert.ok(workflow.jobs['report-pr-check-feedback'].needs.includes('windows-prepared-restart'))
   const steps = workflow.jobs['windows-prepared-restart'].steps

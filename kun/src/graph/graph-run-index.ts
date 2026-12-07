@@ -1,4 +1,4 @@
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import {
@@ -24,6 +24,7 @@ type Entry = z.infer<typeof EntrySchema>
 export class FileGraphRunIndex {
   private readonly entries = new Map<string, Entry>()
   private readonly file: AtomicJsonFile<Entry[]>
+  private lastFileStamp: string | null = null
 
   constructor(private readonly rootDir: string) {
     this.file = new AtomicJsonFile(this.path(), (value) => IndexSchema.parse(value))
@@ -52,6 +53,7 @@ export class FileGraphRunIndex {
       }
     )
     this.apply(entries)
+    this.lastFileStamp = null
   }
 
   async candidates(filter: {
@@ -74,6 +76,7 @@ export class FileGraphRunIndex {
       (current) => [...current.filter((entry) => entry.runId !== state.id), nextEntry]
     )
     this.apply(entries)
+    this.lastFileStamp = null
   }
 
   async remove(runId: string): Promise<void> {
@@ -82,10 +85,26 @@ export class FileGraphRunIndex {
       (current) => current.filter((entry) => entry.runId !== runId)
     )
     this.apply(entries)
+    this.lastFileStamp = null
   }
 
   private async refresh(): Promise<void> {
+    let stamp: string
+    try {
+      const info = await stat(this.path())
+      stamp = `${info.ino}:${info.mtimeMs}:${info.size}`
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        if (this.lastFileStamp === 'missing') return
+        this.entries.clear()
+        this.lastFileStamp = 'missing'
+        return
+      }
+      throw error
+    }
+    if (this.lastFileStamp === stamp) return
     this.apply(await this.file.read(() => []))
+    this.lastFileStamp = stamp
   }
 
   private apply(entries: Entry[]): void {

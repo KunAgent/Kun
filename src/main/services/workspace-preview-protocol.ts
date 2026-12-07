@@ -1,7 +1,7 @@
 import { KUN_WORKSPACE_PREVIEW_PRIVILEGED_SCHEME } from '../privileged-schemes'
 import { randomBytes } from 'node:crypto'
 import { open, readFile, realpath, stat, type FileHandle } from 'node:fs/promises'
-import { extname, isAbsolute, relative, resolve } from 'node:path'
+import { dirname, extname, isAbsolute, relative, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import type { Protocol, WebContents } from 'electron'
 import type {
@@ -32,6 +32,42 @@ const STATIC_HTML_CSP = [
   "base-uri 'none'",
   "form-action 'none'"
 ].join('; ')
+
+// Interactive HTML previews run in an opaque-origin iframe (`sandbox="allow-scripts"`
+// without `allow-same-origin`), so `'self'` no longer matches the scheme; list
+// `kun-workspace-preview:` explicitly while keeping network, storage, workers and
+// nested frames locked down.
+const INTERACTIVE_HTML_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline' kun-workspace-preview:",
+  "style-src 'unsafe-inline' kun-workspace-preview:",
+  "img-src data: blob: kun-workspace-preview:",
+  "font-src data: kun-workspace-preview:",
+  "media-src kun-workspace-preview:",
+  "connect-src 'none'",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "worker-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'"
+].join('; ')
+
+const PREVIEW_PERMISSIONS_POLICY = [
+  'camera=()',
+  'microphone=()',
+  'geolocation=()',
+  'display-capture=()',
+  'usb=()',
+  'serial=()',
+  'hid=()',
+  'payment=()',
+  'clipboard-read=()',
+  'clipboard-write=()'
+].join(', ')
+
+const SCRIPT_MIME_BY_EXTENSION = new Map<string, string>([
+  ['.js', 'text/javascript; charset=utf-8']
+])
 
 const MIME_BY_EXTENSION = new Map<string, string>([
   ['.html', 'text/html; charset=utf-8'],
@@ -70,7 +106,10 @@ type ActiveLease = {
   leaseId: string
   senderId: number
   workspaceRoot: string
+  entryCanonicalPath: string
+  entryDir: string
   entryRelativePath: string
+  allowScripts: boolean
   expiresAt: number
   timer: ReturnType<typeof setTimeout>
 }
@@ -130,11 +169,15 @@ export class WorkspacePreviewProtocolRegistry {
       const timer = setTimeout(() => this.releaseLease(leaseId), Math.max(1, expiresAt - now))
       timer.unref?.()
       const entryRelativePath = normalizeRelativePath(relative(workspaceRoot, canonicalTarget))
+      const allowScripts = Boolean(target.allowScripts) && mimeType.startsWith('text/html')
       const lease: ActiveLease = {
         leaseId,
         senderId: sender.id,
         workspaceRoot,
+        entryCanonicalPath: canonicalTarget,
+        entryDir: dirname(canonicalTarget),
         entryRelativePath,
+        allowScripts,
         expiresAt,
         timer
       }
@@ -150,7 +193,8 @@ export class WorkspacePreviewProtocolRegistry {
         mimeType,
         size: metadata.size,
         mtimeMs: metadata.mtimeMs,
-        expiresAt: new Date(expiresAt).toISOString()
+        expiresAt: new Date(expiresAt).toISOString(),
+        scriptsAllowed: allowScripts
       }
     } catch (error) {
       return {
@@ -208,22 +252,34 @@ export class WorkspacePreviewProtocolRegistry {
       if (!metadata.isFile() || metadata.size > MAX_RESOURCE_BYTES) {
         return workspacePreviewError('Preview resource unavailable.', 404)
       }
-      const mimeType = mimeTypeForPath(candidate)
+      let mimeType = mimeTypeForPath(candidate)
+      if (!mimeType && lease.allowScripts) {
+        const scriptMime = scriptMimeTypeForPath(candidate)
+        if (scriptMime && isPathWithin(lease.entryDir, candidate)) {
+          mimeType = scriptMime
+        }
+      }
       if (!mimeType) return workspacePreviewError('Preview resource unavailable.', 404)
+      const isHtml = mimeType.startsWith('text/html')
+      if (isHtml && lease.allowScripts && candidate !== lease.entryCanonicalPath) {
+        return workspacePreviewError('Preview resource unavailable.', 404)
+      }
+      const csp = isHtml && lease.allowScripts ? INTERACTIVE_HTML_CSP : STATIC_HTML_CSP
       if (request.method === 'HEAD') {
         return new Response(null, {
           status: 200,
-          headers: workspacePreviewHeaders(mimeType, metadata.size)
+          headers: workspacePreviewHeaders(mimeType, metadata.size, csp)
         })
       }
-      if (mimeType.startsWith('text/html')) {
-        const html = sanitizeStaticHtml(await readFile(candidate, 'utf8'))
+      if (isHtml) {
+        const rawHtml = await readFile(candidate, 'utf8')
+        const html = lease.allowScripts ? rawHtml : sanitizeStaticHtml(rawHtml)
         return new Response(html, {
           status: 200,
-          headers: workspacePreviewHeaders(mimeType, Buffer.byteLength(html))
+          headers: workspacePreviewHeaders(mimeType, Buffer.byteLength(html), csp)
         })
       }
-      return await streamWorkspaceResource(candidate, mimeType, metadata.size, request)
+      return await streamWorkspaceResource(candidate, mimeType, metadata.size, request, csp)
     } catch {
       return workspacePreviewError('Preview resource unavailable.', 404)
     }
@@ -340,14 +396,15 @@ async function streamWorkspaceResource(
   path: string,
   mimeType: string,
   resourceSize: number,
-  request: Request
+  request: Request,
+  csp: string
 ): Promise<Response> {
   let file: FileHandle | undefined
   try {
     file = await open(path, 'r')
     if (resourceSize === 0) {
       await file.close()
-      return new Response(null, { status: 200, headers: workspacePreviewHeaders(mimeType, 0) })
+      return new Response(null, { status: 200, headers: workspacePreviewHeaders(mimeType, 0, csp) })
     }
     const rangeHeader = request.headers.get('range')
     const range = rangeHeader ? parseWorkspaceByteRange(rangeHeader, resourceSize) : undefined
@@ -357,7 +414,7 @@ async function streamWorkspaceResource(
     file = undefined
     if (request.signal.aborted) stream.destroy()
     else request.signal.addEventListener('abort', () => stream.destroy(), { once: true })
-    const headers = workspacePreviewHeaders(mimeType, range?.length ?? resourceSize)
+    const headers = workspacePreviewHeaders(mimeType, range?.length ?? resourceSize, csp)
     if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${resourceSize}`
     return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
       status: range ? 206 : 200,
@@ -369,13 +426,18 @@ async function streamWorkspaceResource(
   }
 }
 
-function workspacePreviewHeaders(mimeType: string, contentLength: number): Record<string, string> {
+function workspacePreviewHeaders(
+  mimeType: string,
+  contentLength: number,
+  csp: string = STATIC_HTML_CSP
+): Record<string, string> {
   return {
     'Content-Type': mimeType,
     'Content-Length': String(contentLength),
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': STATIC_HTML_CSP,
+    'Content-Security-Policy': csp,
+    'Permissions-Policy': PREVIEW_PERMISSIONS_POLICY,
     'X-Content-Type-Options': 'nosniff'
   }
 }
@@ -394,6 +456,10 @@ function workspacePreviewError(message: string, status: number): Response {
 
 function mimeTypeForPath(path: string): string | null {
   return MIME_BY_EXTENSION.get(extname(path).toLowerCase()) ?? null
+}
+
+function scriptMimeTypeForPath(path: string): string | null {
+  return SCRIPT_MIME_BY_EXTENSION.get(extname(path).toLowerCase()) ?? null
 }
 
 function normalizeRelativePath(path: string): string {

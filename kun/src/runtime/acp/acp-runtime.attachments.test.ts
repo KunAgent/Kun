@@ -119,6 +119,25 @@ describe('ACP runtime attachment delivery', () => {
     expect(text).toContain('att_missing')
   })
 
+  test('a text-only agent is told explicitly when an image attachment cannot be delivered', async () => {
+    const h = await makeHarness('text-only-attachments.json', {
+      turn: { prompt: 'describe this screenshot' },
+      items: [userItem(['att_img'])],
+      deps: {
+        attachmentStore: storeOf([
+          attachment({ id: 'att_img', name: 'ui.png', kind: 'image', mimeType: 'image/png', data: Buffer.from([1, 2, 3]) })
+        ])
+      }
+    })
+
+    expect(await h.runtime.runTurn('thread_1', 'turn_1', new AbortController().signal)).toBe('completed')
+
+    const blocks = promptBlocks(h.requests('session/prompt')[0]?.params)
+    expect(blocks.some((block) => block.type === 'image')).toBe(false)
+    const text = blocks.filter((block) => block.type === 'text').map((block) => String(block.text ?? '')).join('\n')
+    expect(text).toContain('ui.png (image input is not supported by this agent)')
+  })
+
   test.each([
     ['live-steering.json', 'also allow 5-1'],
     ['deferred-steering.json', 'commit when done']

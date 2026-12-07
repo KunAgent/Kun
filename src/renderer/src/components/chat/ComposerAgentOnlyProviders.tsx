@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { AgentIcon } from '../agent-icon'
@@ -8,8 +8,8 @@ import { harnessRowAvailable, useHarnessStore } from '../../store/harness-store'
 type Props = {
   /** Provider groups the Kun model list hides because an Agent runs their turns. */
   groups: readonly ModelProviderModelGroup[]
-  needsConfirm: (harnessId: string) => boolean
   onSwitch: (harnessId: string) => void
+  browseAgent?: (harnessId: string) => void
   onManage: (harnessId: string) => void
   close: () => void
 }
@@ -19,10 +19,9 @@ type Props = {
  * model list cannot offer them. Name them here with the way to reach them
  * instead of dropping the provider silently.
  */
-export function ComposerAgentOnlyProviders({ groups, needsConfirm, onSwitch, onManage, close }: Props): ReactElement | null {
+export function ComposerAgentOnlyProviders({ groups, onSwitch, browseAgent, onManage, close }: Props): ReactElement | null {
   const { t } = useTranslation('common')
   const rows = useHarnessStore((state) => state.rows)
-  const [pending, setPending] = useState<string | null>(null)
   const entries = groups.flatMap((group) => {
     const harnessId = agentHarnessIdForProviderKind(group.kind)
     if (!harnessId) return []
@@ -31,6 +30,7 @@ export function ComposerAgentOnlyProviders({ groups, needsConfirm, onSwitch, onM
   })
   if (entries.length === 0) return null
   const switchTo = (harnessId: string): void => {
+    if (browseAgent) { browseAgent(harnessId); return }
     close()
     onSwitch(harnessId)
   }
@@ -45,22 +45,14 @@ export function ComposerAgentOnlyProviders({ groups, needsConfirm, onSwitch, onM
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[12px] font-medium text-ds-ink">{group.label}</span>
             <span className="block truncate leading-4 text-ds-faint">
-              {pending === harnessId ? t('adeHarnessPicker.switchConfirmTitle', { name: agent })
-                : t(available ? 'composerAgentOnlyProviders.runsIn' : 'composerAgentOnlyProviders.notEnabled', { agent })}
+              {t(available ? 'composerAgentOnlyProviders.runsIn' : 'composerAgentOnlyProviders.notEnabled', { agent })}
             </span>
           </span>
-          {pending === harnessId ? (
-            <>
-              <button type="button" onClick={() => setPending(null)} data-agent-only-cancel
-                className="shrink-0 rounded-md px-2 py-1 text-ds-muted hover:bg-ds-hover">{t('cancel')}</button>
-              <button type="button" onClick={() => switchTo(harnessId)} data-agent-only-confirm
-                className="shrink-0 rounded-md bg-accent px-2 py-1 text-white">{t('adeHarnessPicker.switchConfirmYes')}</button>
-            </>
-          ) : available ? (
+          {available ? (
             <button type="button" data-agent-only-switch={harnessId}
-              onClick={() => needsConfirm(harnessId) ? setPending(harnessId) : switchTo(harnessId)}
+              onClick={() => switchTo(harnessId)}
               className="shrink-0 rounded-md px-2 py-1 font-medium text-accent hover:bg-ds-hover">
-              {t('composerAgentOnlyProviders.switch', { agent })}
+              {t(browseAgent ? 'adeHarnessPicker.browseCatalogs' : 'composerAgentOnlyProviders.switch', { agent })}
             </button>
           ) : (
             <button type="button" data-agent-only-enable={harnessId}

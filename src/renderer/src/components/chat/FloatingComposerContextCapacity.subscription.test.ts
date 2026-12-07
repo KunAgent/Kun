@@ -262,4 +262,75 @@ describe('composer context and subscription popup', () => {
     expect(popup.querySelector('.ds-composer-subscription-account')?.textContent).toBe('Antigravity')
     expect(popup.querySelector('.ds-composer-subscription-plan')?.textContent).toBe('user@example.com')
   })
+
+  it('renders localized Cursor subscription allowances with matching USD counts below context capacity', async () => {
+    await act(async () => i18n.changeLanguage('zh'))
+    state.chat.composerHarnessId = 'cursor'
+    state.chat.lastContextSnapshot = { ...snapshot, model: 'grok-4.7', providerId: 'cursor-subscription' }
+    state.quota.result = {
+      refreshedAt: '2026-10-11T08:00:00Z',
+      entry: {
+        providerId: 'cursor-subscription',
+        providerName: 'Cursor 订阅',
+        presetId: 'cursor-subscription',
+        status: 'available',
+        summary: 'pro_plus',
+        metrics: [
+          {
+            id: 'included-plan',
+            label: 'Included plan usage',
+            unit: 'USD',
+            used: 7.5,
+            limit: 20,
+            remaining: 12.5,
+            usedPercent: 37.5,
+            resetsAt: '2026-11-01T00:00:00Z'
+          },
+          {
+            id: 'auto-composer',
+            label: 'Auto + Composer usage',
+            unit: 'percent',
+            usedPercent: 12
+          },
+          {
+            id: 'api-models',
+            label: 'Named model usage',
+            unit: 'percent',
+            usedPercent: 30
+          },
+          {
+            id: 'on-demand',
+            label: 'On-demand usage',
+            unit: 'USD',
+            used: 15,
+            limit: 20,
+            remaining: 5,
+            usedPercent: 5
+          }
+        ]
+      }
+    }
+    await act(async () => root.render(createElement(FloatingComposerContextCapacity, {
+      compact: false,
+      route: 'chat',
+      activeThreadId: 'thread',
+      selectedModel: 'grok-4.7',
+      selectedProviderId: 'cursor-subscription',
+      subscriptionSelection: { harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-subscription' }
+    })))
+    await open()
+    const popup = document.querySelector('[data-context-capacity-popover]')!
+    expect(popup.querySelector('.ds-context-capacity')?.nextElementSibling?.hasAttribute('data-composer-subscription-quota')).toBe(true)
+    expect(popup.querySelector('.ds-composer-subscription-account')?.textContent).toBe('Cursor 订阅')
+    expect(popup.querySelector('.ds-composer-subscription-plan')?.textContent).toBe('Pro+')
+    expect(popup.textContent).toContain('套餐额度')
+    expect(popup.textContent).toContain('剩余 63%')
+    expect(popup.textContent).toContain('Auto + Composer')
+    expect(popup.textContent).toContain('指定模型')
+    expect(popup.textContent).toContain('按需额度')
+    const includedCount = popup.querySelector('[data-quota-window="included-plan"] .ds-composer-subscription-count')
+    expect(includedCount?.textContent).toContain('12.5')
+    expect(includedCount?.textContent).toContain('20')
+    expect(popup.querySelector('[data-quota-window="on-demand"] .ds-composer-subscription-count')).toBeNull()
+  })
 })

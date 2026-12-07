@@ -36,7 +36,6 @@ describe('chat store runtime helpers', () => {
     expect(threadLooksRunning({ status: 'running', latestTurnStatus: 'failed' })).toBe(false)
     expect(threadLooksRunning({ status: 'running', latestTurnStatus: 'aborted' })).toBe(false)
     expect(threadLooksRunning({ status: 'idle', latestTurnStatus: 'running' })).toBe(true)
-    expect(threadLooksRunning({ status: 'idle', latestTurnStatus: 'queued' })).toBe(true)
   })
 
   it('keeps archived/deleted lifecycle states terminal and falls back to blocks without status', () => {

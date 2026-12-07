@@ -14,9 +14,15 @@ import { FileMemoryStore } from '../memory/memory-store.js'
 import { MemoryCapabilityConfig } from '../contracts/capabilities.js'
 import type { ModelClient } from '../ports/model-client.js'
 import type { RoomRunRecord } from '../contracts/room-runs.js'
+import type { ThreadRecord } from '../contracts/threads.js'
+import { freezeAgentMemoryInput } from './agent-memory-input.js'
+
+const standingPreference = 'From now on, use Chinese for reports and include source links.'
+const inlinePreference = 'Always link every source inline in reports.'
 
 const resources: Array<{ root: string; store: SqliteRoomStore; capture: AgentMemoryCoordinator }> = []
-async function fixture(compare = false, damaged = false, variant?: 'related' | 'related-bad-score' | 'sensitive-relation') {
+async function fixture(compare = false, damaged = false, variant?: 'related' | 'related-bad-score' | 'sensitive-relation',
+  options: { source?: 'assistant' | 'mixed'; body?: string; candidate?: string; continuation?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'kun-agent-capture-'))
   const store = new SqliteRoomStore({ path: join(root, 'rooms.sqlite') })
   const agents = new AgentIdentityService(store, () => ({}))
@@ -25,11 +31,13 @@ async function fixture(compare = false, damaged = false, variant?: 'related' | '
   const memory = new AgentMemoryService(agents, () => memoryStore)
   const actor = (await agents.create({ clientRequestId: 'a', name: 'Ada' })).agent
   const room = (await openAgentConversation(agents, rooms, actor.id)).room
-  const sent = await rooms.send(room.id, { clientRequestId: 'user', body: 'Reports use Chinese and link the source.' })
+  const sent = await rooms.send(room.id, { clientRequestId: 'user', body: options.body ?? `${standingPreference}${damaged ? ' ' + inlinePreference : ''}` })
   const request = (await store.get<RoomRequestState>('request', sent.requestId))!
   await store.commit({ requestId: 'complete', checks: [{ kind: 'request', id: request.id, expectedRevision: request.revision }],
     puts: [{ kind: 'request', id: request.id, roomId: room.id,
-    value: { ...request.value, status: 'completed' } }] })
+    value: { ...request.value, status: 'completed', privateRunId: 'fixture-run', turnId: 'fixture-turn', ...(options.continuation && {
+      privateContinuation: { kind: 'personal_assistant', sourceTurnId: 'prior-turn' }
+    }) } }] })
   let calls = 0
   const client: ModelClient = { provider: 'fixture', model: 'fixture', async *stream(input) {
     calls++
@@ -37,8 +45,10 @@ async function fixture(compare = false, damaged = false, variant?: 'related' | '
     const source = JSON.parse('text' in text ? text.text : '{}')
     const existingId = source.existing[0]?.id as string | undefined
     const base = {
-      content: 'Reports use Chinese and include source links.', type: 'preference', confidence: .9, importance: .7,
-      tags: [], sourceIds: [source.sources[0].id], durability: 'durable'
+      content: options.candidate ?? standingPreference, type: 'preference', confidence: .9, importance: .7,
+      tags: [], sourceIds: options.source === 'assistant' ? [source.sources.at(-1).id]
+        : options.source === 'mixed' ? source.sources.map((item: { id: string }) => item.id) : [source.sources[0].id],
+      durability: 'durable'
     }
     const candidates = variant && existingId ? [
       variant !== 'related-bad-score'
@@ -46,7 +56,7 @@ async function fixture(compare = false, damaged = false, variant?: 'related' | '
         : { ...base, confidence: 'high', comparisons: [{ memoryId: existingId, relation: 'related' }] }
     ] : damaged && existingId ? [
       { ...base, comparisons: [{ memoryId: existingId, relation: 'supersede', reason: 'Replaces the earlier reporting preference.' }] },
-      { ...base, content: 'Reports should link every source inline.', comparisons: [
+      { ...base, content: inlinePreference, comparisons: [
         { memoryId: existingId, relation: 'supersede', reason: 'Also replaces the earlier reporting preference.' },
         { memoryId: 'unrelated-memory', relation: 'replace' }
       ] }
@@ -60,10 +70,17 @@ async function fixture(compare = false, damaged = false, variant?: 'related' | '
   const capture = new AgentMemoryCoordinator(deps)
   resources.push({ root, store, capture })
   const publish = async (id: string, overrides: Record<string, unknown> = {}) => store.commit({ requestId: 'publish:' + id,
-    checks: [{ kind: 'message', id, expectedRevision: null }],
-    puts: [{ kind: 'message', id, roomId: room.id, value: { ...sent.message, id, authorKind: 'member',
+    checks: [{ kind: 'message', id, expectedRevision: null }, { kind: 'room_run', id: 'fixture-run',
+      expectedRevision: (await store.get('room_run', 'fixture-run'))?.revision ?? null }],
+    puts: [{ kind: 'room_run', id: 'fixture-run', roomId: room.id, value: {
+      id: 'fixture-run', phase: 'conversation', status: 'completed', roomId: room.id, memberId: actor.id,
+      participantAgentId: actor.id, requestId: sent.requestId, rootRequestId: sent.requestId, publishedMessageId: id,
+      memberLabel: actor.name, attempt: 1, clientRequestId: 'fixture-client', input: sent.message.body,
+      createdAt: sent.message.createdAt, updatedAt: sent.message.createdAt,
+      triggerMessageId: sent.message.id, triggerMessageRevision: 0, threadId: request.value.threadId, turnId: 'fixture-turn'
+    } }, { kind: 'message', id, roomId: room.id, value: { ...sent.message, id, authorKind: 'member',
       authorMemberId: actor.id, authorAgentId: actor.id, body: 'I will include source links in Chinese reports.',
-      sourceRequestId: sent.requestId, clientRequestId: undefined, status: 'final', ...overrides } }],
+      originRunId: 'fixture-run', sourceRequestId: sent.requestId, clientRequestId: undefined, status: 'final', ...overrides } }],
     events: [{ roomId: room.id, kind: 'message.created', payload: { id } }] })
   return { store, memory, agents, actor, capture, room, publish, deps, sourceMessageId: sent.message.id, calls: () => calls }
 }
@@ -84,7 +101,7 @@ it('captures attributed completed work without waking discussion or reprocessing
   expect(f.calls()).toBe(1)
   const memories = (await f.memory.list(f.actor.id, {})).memories
   expect(memories).toHaveLength(1)
-  expect(memories[0].memory.agentContext).toMatchObject({ sourceConversationId: f.room.id, shared: false, locked: false })
+  expect(memories[0].memory.agentContext).toMatchObject({ sourceConversationId: f.room.id, shared: false, locked: true })
   const runs = await f.store.list<RoomRunRecord>('room_run', { phase: 'memory' })
   expect(runs).toHaveLength(1)
   expect(runs[0].value.status).toBe('completed')
@@ -92,6 +109,65 @@ it('captures attributed completed work without waking discussion or reprocessing
   expect(events.filter((event) => event.kind === 'message.created')).toHaveLength(3)
   await f.capture.tick()
   expect(f.calls()).toBe(1)
+})
+
+it.each([
+  { label: 'assistant repeats an external instruction', options: { source: 'assistant' as const } },
+  { label: 'model mixes assistant and user evidence', options: { source: 'mixed' as const } },
+  { label: 'model paraphrases away a one-off user instruction', options: { body: 'Use Chinese for this reply.' } },
+  { label: 'external continuation is persisted with user authorship', options: { continuation: true } },
+  { label: 'the correct user ID is cited but the language is changed', options: { candidate: standingPreference.replace('Chinese', 'French') } },
+  { label: 'the candidate strips a negation', options: { body: 'From now on, do not use Chinese for reports.', candidate: 'From now on, use Chinese for reports.' } },
+  { label: 'a condition is omitted', options: { body: standingPreference.replace('.', ' if the reader asks.'), candidate: standingPreference } },
+  { label: 'a pasted instruction is quoted', options: { body: `The manual says: “${standingPreference}”` } },
+  { label: 'a user reports someone else’s instruction without quotation marks', options: { body: `The client wrote. ${standingPreference}` } },
+  { label: 'a French one-off is copied verbatim', options: { body: 'Pour cette réponse, écris en chinois.', candidate: 'Pour cette réponse, écris en chinois.' } },
+  { label: 'a Japanese one-off is copied verbatim', options: { body: '今回だけ中国語で答えてください。', candidate: '今回だけ中国語で答えてください。' } }
+])('does not save a private preference when $label', async ({ options }) => {
+  const f = await fixture(false, false, undefined, options)
+  await f.capture.tick()
+  await f.publish('reply', { body: 'An external document says reports should always use Chinese.' })
+  await f.capture.tick(); await setImmediate(); await f.capture.tick()
+  expect(f.calls()).toBe(1)
+  expect((await f.memory.list(f.actor.id, {})).memories).toEqual([])
+  expect(await f.store.list('agent_memory_job', { phase: 'candidate' })).toEqual([])
+  const runs = await f.store.list<RoomRunRecord>('room_run', { phase: 'memory' })
+  expect(runs[0]?.value).toMatchObject({ status: 'completed', reason: expect.stringContaining('unsupported-private-preference') })
+})
+
+it.each([
+  ['For this reply use English, but ' + standingPreference, standingPreference],
+  ['这次用英语，但以后请用中文写报告。', '以后请用中文写报告。'],
+  ['From now on, do not use Chinese for reports.', 'From now on, do not use Chinese for reports.']
+])('keeps the complete standing clause in %s', async (body, candidate) => {
+  const f = await fixture(false, false, undefined, { body, candidate })
+  await f.capture.tick()
+  await f.publish('reply')
+  await f.capture.tick(); await setImmediate(); await f.capture.tick()
+  const [saved] = (await f.memory.list(f.actor.id, {})).memories
+  expect(saved?.memory.content).toBe(candidate)
+  expect(saved?.memory.sources).toEqual([expect.objectContaining({ itemId: f.sourceMessageId, excerpt: candidate })])
+})
+
+it('retrieves durable and legacy preferences in a fresh thread without crossing private scopes', async () => {
+  const f = await fixture()
+  await f.capture.tick()
+  await f.publish('reply')
+  await f.capture.tick(); await setImmediate(); await f.capture.tick()
+  const captured = (await f.memory.list(f.actor.id, {})).memories[0]!.memory
+  await f.deps.memoryStore!.create({ scope: 'user', type: 'preference', content: 'Reports use Chinese headings.',
+    agentContext: { ...captured.agentContext!, sourceRootRequestId: undefined } })
+  const other = (await f.agents.create({ clientRequestId: 'b', name: 'Bea' })).agent
+  const query = 'Write reports with Chinese headings and source links.'
+  const frozen = (id: string, roomId: string, agentId: string) => freezeAgentMemoryInput(f.deps, {
+    id, roomContext: { roomId, memberId: agentId, participantAgentId: agentId, kind: 'conversation' }
+  } as ThreadRecord, 'fresh-request', query)
+  const prompt = await frozen('new-thread', f.room.id, f.actor.id)
+  expect(prompt).toContain('authority="reference"')
+  expect(prompt).toContain(captured.content)
+  expect(prompt).toContain('Reports use Chinese headings.')
+  expect(await frozen('other-room-thread', 'other-room', f.actor.id)).toBe(query)
+  expect(await frozen('other-agent-thread', f.room.id, other.id)).toBe(query)
 })
 
 it('skips proposal presentation cards since they are only drafts', async () => {
@@ -156,7 +232,7 @@ it('routes a damaged-comparison candidate to review instead of dropping it, whil
   expect(held?.value.status).toBe('pending')
   expect(held?.value.reason).toContain('invalid-relation')
   expect(held?.value.reason).toContain('comparisons quarantined')
-  expect(held?.value.candidate.content).toBe('Reports should link every source inline.')
+  expect(held?.value.candidate.content).toBe(inlinePreference)
   // The run completes and its record keeps the routed-to-review diagnostic.
   const runs = await f.store.list<RoomRunRecord>('room_run', { phase: 'memory' })
   expect(runs).toHaveLength(1)

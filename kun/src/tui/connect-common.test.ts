@@ -5,6 +5,10 @@ import {
 } from './connect-common.js'
 
 describe('TUI connection catalog', () => {
+  it('keeps Claude Code and Cursor accounts out of the provider catalog', () => {
+    expect(connectionPresets.filter((entry) => entry.kind === 'agent-sdk' || entry.kind === 'cursor-sdk')).toEqual([])
+  })
+
   it('does not ship an OpenCode Free catalog entry', () => {
     expect(connectionPresets.find((entry) => entry.id === 'opencode-free')).toBeUndefined()
     expect(connectionPresets.filter((entry) => entry.category === 'Free')).toEqual([])

@@ -3,12 +3,13 @@ import {
   type QuestionRecord
 } from '../contracts/ade.js'
 import { adeQuestionsFile } from './ade-paths.js'
-import { readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
+import { pruneBoundedAdeRecords, readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
 
 type QuestionState = QuestionRecord['state']
 
 /** Terminal question states have no outgoing transitions. */
 const TERMINAL: ReadonlySet<QuestionState> = new Set(['answered', 'timeout', 'cancelled'])
+const MAX_PERSISTED_QUESTIONS = 1_024
 
 export class FileQuestionStore {
   constructor(
@@ -104,6 +105,12 @@ export class FileQuestionStore {
   }
 
   private async writeFile(teamId: string, questions: QuestionRecord[]): Promise<void> {
-    await writeAdeJson(adeQuestionsFile(this.dataDir, teamId), { version: 1, questions })
+    const bounded = pruneBoundedAdeRecords(
+      questions,
+      MAX_PERSISTED_QUESTIONS,
+      (question) => TERMINAL.has(question.state),
+      (question) => question.updatedAt ?? question.createdAt
+    )
+    await writeAdeJson(adeQuestionsFile(this.dataDir, teamId), { version: 1, questions: bounded })
   }
 }

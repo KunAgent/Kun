@@ -8,6 +8,7 @@ import { confirmDialog } from '../lib/confirm-dialog'
 import { formatWorkspacePickerError } from '../lib/format-workspace-picker-error'
 import { formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import { requestCodeCanvasPanelOpen } from '../lib/code-canvas-panel-event'
+import { effectiveHarnessId } from '../lib/ade-composer-harness'
 import {
   prepareCodeCanvasResend,
   type PrepareCodeCanvasResendOptions,
@@ -336,30 +337,28 @@ export function createMaintenanceRecoveryActions(
     const { activeThreadId } = get()
     const p = getProvider()
     const deletingActive = activeThreadId === targetId
-    // Release the worktree pool slot if this thread owned one. Best-effort:
-    // a failure to release must not block thread deletion.
     const wtRecord = readThreadWorktreeRegistry().worktrees[targetId]
-    if (wtRecord?.poolIndex !== undefined) {
-      try {
-        await window.kunGui.releaseWorktree({
-          projectPath: wtRecord.projectPath,
-          poolIndex: wtRecord.poolIndex
-        })
-      } catch {
-        /* best-effort; the slot can be reclaimed later via Settings */
-      }
-    }
     try {
       await p.deleteThread(targetId)
       invalidateThreadSnapshot(targetId)
       forgetQueuedMessagesForThread(targetId)
       saveWriteThreadRegistry(forgetWriteThread(targetId))
-      await useWriteWorkspaceStore.getState().forgetWhiteboardThread(targetId)
+      void useWriteWorkspaceStore.getState().forgetWhiteboardThread(targetId).catch(() => undefined)
       saveDesignThreadRegistry(forgetDesignThread(targetId))
       saveThreadForkRegistry(forgetThreadFork(targetId))
       forgetEmptyThreadActivations(targetId)
       forgetStoredThreadRightPanelExpansion(targetId)
-      if (wtRecord) saveThreadWorktreeRegistry(forgetThreadWorktree(targetId))
+      if (wtRecord) {
+        saveThreadWorktreeRegistry(forgetThreadWorktree(targetId))
+        // Release the worktree pool slot in the background after deletion succeeds.
+        // Best-effort: git reset/clean must not keep the delete dialog spinning.
+        if (wtRecord.poolIndex !== undefined && typeof window.kunGui?.releaseWorktree === 'function') {
+          void window.kunGui.releaseWorktree({
+            projectPath: wtRecord.projectPath,
+            poolIndex: wtRecord.poolIndex
+          }).catch(() => undefined)
+        }
+      }
       if (deletingActive) {
         sseAbortRef.current?.abort()
         sseAbortRef.current = null
@@ -381,7 +380,7 @@ export function createMaintenanceRecoveryActions(
           error: null
         }
       })
-      await get().refreshThreads()
+      void get().refreshThreads()
       if (get().route === 'ade' || (get().adeThreads?.length ?? 0) > 0) {
         void get().refreshAdeThreads?.()
       }
@@ -473,17 +472,28 @@ export function createMaintenanceRecoveryActions(
       sseAbortRef.current = null
       clearBusyWatchdog()
 
-      const canvasResend = await prepareCanvasResend({
-        route: state.route,
-        text: trimmed,
-        previousCanvasTurn: targetBlock.meta?.guiDesignCanvas === true ||
-          targetBlock.meta?.guiExcalidrawCanvas === true,
-        fallbackWorkspaceRoot: state.workspaceRoot,
-        threadWorkspaceRoot: state.threads.find(
-          (thread) => thread.id === state.activeThreadId
-        )?.workspace,
-        threadId
-      })
+      const activeThread = state.threads.find(
+        (thread) => thread.id === state.activeThreadId
+      )
+      const composerProviderKind = (state.composerModelGroups ?? []).find(
+        (group) => group.providerId === state.composerProviderId
+      )?.kind
+      const resendHarnessId = effectiveHarnessId(
+        state.composerHarnessId ?? '',
+        activeThread?.harnessId,
+        composerProviderKind
+      )
+      const canvasResend = resendHarnessId === 'kun'
+        ? await prepareCanvasResend({
+            route: state.route,
+            text: trimmed,
+            previousCanvasTurn: targetBlock.meta?.guiDesignCanvas === true ||
+              targetBlock.meta?.guiExcalidrawCanvas === true,
+            fallbackWorkspaceRoot: state.workspaceRoot,
+            threadWorkspaceRoot: activeThread?.workspace,
+            threadId
+          })
+        : null
       if (canvasResend) openCodeCanvasPanel()
       await p.rewindThread(threadId, turnId)
       invalidateThreadSnapshot(threadId)

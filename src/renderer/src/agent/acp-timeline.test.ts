@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { buildPublicItemHistoryPage } from '../../../../kun/src/services/item-history-page'
+import type { TurnItem } from '../../../../kun/src/contracts/items'
 import { AcpEventMapper } from '../../../../kun/src/runtime/acp/acp-event-mapper'
 import { AcpDraftEmitter } from '../../../../kun/src/runtime/acp/acp-turn-emitter'
 import { parseAcpSessionUpdate } from '../../../../kun/src/runtime/acp/acp-schema'
+import { dedupeAcpMediatedChanges } from './acp-mediated-changes'
 import { chatBlockFromItem, mergeChatBlocks } from './kun-mapper'
 import type { CoreTurnItemJson } from './kun-contract'
 import { deriveTurnSections, groupTurnProcessTimeline } from '../components/chat/derive-turn-sections'
@@ -64,5 +67,69 @@ describe('ACP chronological presentation', () => {
       chatBlockFromItem({ turnId: 'old-turn', threadId: 'thread', role: 'tool', status: 'completed', createdAt: '2026-10-05T00:00:00Z', kind: 'tool_result', id: 'result', toolName: 'acp:read', callId: 'old', output: '20 lines' } as CoreTurnItemJson)!
     ])
     expect(legacy[0]).toMatchObject({ filePath: '/repo/old.md', meta: { acpInput: { file_path: '/repo/old.md' }, acpText: '20 lines' } })
+  })
+
+  it('keeps deduplicating mediated acp:fs.write echoes after >48 KiB diffs are compacted into unified patches on /timeline', async () => {
+    const oldText = Array.from({ length: 1_500 }, (_, i) => `export const line_${i} = ${i};`).join('\n')
+    const newText = oldText.replace('export const line_750 = 750;', 'export const line_750 = 9999;')
+    const diffEntry = { path: '/repo/big.ts', oldText, newText }
+    const storedItems: TurnItem[] = []
+    let seq = 0
+    const mapper = new AcpEventMapper({ threadId: 'thread', turnId: 'turn_big', nextId: (p) => `${p}_${++seq}` })
+    const emitter = new AcpDraftEmitter({ turns: {
+      applyItem: async (_thread: string, item: TurnItem) => {
+        const idx = storedItems.findIndex((entry) => entry.id === item.id)
+        if (idx >= 0) storedItems[idx] = item
+        else storedItems.push(item)
+      },
+      applyAssistantDelta: async () => undefined,
+      updateItem: async (_thread: string, id: string, patch: Partial<TurnItem>) => {
+        const idx = storedItems.findIndex((entry) => entry.id === id)
+        if (idx < 0) return null
+        storedItems[idx] = { ...storedItems[idx]!, ...patch } as TurnItem
+        return storedItems[idx]!
+      }
+    } as never, events: { record: async () => undefined } as never }, 'thread', 'turn_big')
+
+    await emitter.emitAll(mapper.apply(parseAcpSessionUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'edit_big',
+      kind: 'edit',
+      title: 'Edit big.ts',
+      status: 'in_progress'
+    })))
+    // Host mediated fs/write_text_file record (only output.diffs, no toolPresentation).
+    storedItems.push({
+      id: 'item_fs_write_1',
+      turnId: 'turn_big',
+      threadId: 'thread',
+      role: 'tool',
+      status: 'completed',
+      createdAt: '2026-10-11T00:00:01.000Z',
+      kind: 'tool_result',
+      toolName: 'acp:fs.write',
+      toolKind: 'file_change',
+      callId: 'acp_fs_write_1',
+      isError: false,
+      output: { diffs: [diffEntry] }
+    })
+    await emitter.emitAll(mapper.apply(parseAcpSessionUpdate({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'edit_big',
+      kind: 'edit',
+      title: 'Edit big.ts',
+      status: 'completed',
+      content: [{ type: 'diff', ...diffEntry }]
+    })))
+
+    const timelinePage = buildPublicItemHistoryPage(storedItems, { maxItems: 50, maxBytes: 4 * 1024 * 1024 })
+    const mapped = mergeChatBlocks(
+      timelinePage.items
+        .map((item) => chatBlockFromItem(item as unknown as CoreTurnItemJson))
+        .filter((block): block is ChatBlock => Boolean(block))
+    )
+    const deduped = dedupeAcpMediatedChanges(mapped)
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0]).toMatchObject({ kind: 'tool', id: 'tool_edit_big' })
   })
 })

@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
   defaults: {} as Record<string, KunHarnessDefaultsEntryV1>,
   chat: {
     composerHarnessId: 'claude-code', composerCredentialMode: 'native-login', composerProviderId: '', composerModel: '',
+    composerDefaultModel: null as { providerId: string; modelId: string } | null,
     composerModelGroups: [{ providerId: 'kun-provider', label: 'Kun provider', modelIds: ['deepseek-chat'] }],
     composerIsolation: 'local', adeDraftOpen: false, activeThreadId: null as string | null, workspaceRoot: '/repo',
     setComposerHarness: vi.fn(), setComposerModel: vi.fn(), setComposerIsolation: vi.fn(),
@@ -17,6 +18,7 @@ const fixture = vi.hoisted(() => ({
   },
   harnesses: {
     rows: [] as AdeHarnessRow[], rowsLoading: true,
+    claudeAccounts: undefined as { id: string; name: string; credentialStatus: 'ready'; models: string[] }[] | undefined,
     models: {} as Record<string, { models: string[]; loading: boolean }>, providerGroups: {}, sessions: {}
   }
 }))
@@ -31,7 +33,7 @@ vi.mock('../../store/harness-store', () => ({
     getState: () => fixture.harnesses
   }),
   harnessRowAvailable: () => true, harnessRowRunsTurns: () => true, harnessRowUnavailableCode: () => null, harnessModelFingerprint: () => '',
-  loadHarnessModels: vi.fn(), loadHarnessProviderGroups: vi.fn(), loadHarnesses: vi.fn(), warmHarnessReadiness: vi.fn()
+  loadClaudeAccounts: vi.fn(), loadHarnessModels: vi.fn(), loadHarnessProviderGroups: vi.fn(), loadHarnesses: vi.fn(), warmHarnessReadiness: vi.fn()
 }))
 vi.mock('../../store/task-workspace-store', () => ({ useTaskWorkspaceStore: () => undefined }))
 vi.mock('../../history-reference/use-codex-reference-enabled', () => ({ useCodexReferenceEnabled: () => false }))
@@ -49,8 +51,10 @@ beforeEach(() => {
   fixture.chat.composerProviderId = ''
   fixture.chat.composerModel = ''
   fixture.chat.activeThreadId = null
+  fixture.chat.composerDefaultModel = null
   fixture.chat.composerModelGroups = [{ providerId: 'kun-provider', label: 'Kun provider', modelIds: ['deepseek-chat'] }]
   fixture.harnesses.rows = []
+  fixture.harnesses.claudeAccounts = undefined
   fixture.harnesses.models = {}
   fixture.chat.setComposerHarness.mockReset().mockImplementation((id: string, credential: string) => {
     fixture.chat.composerHarnessId = id
@@ -171,6 +175,9 @@ describe('external Agent model discovery', () => {
   it('preserves the selected native account when its default model arrives', async () => {
     ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     fixture.chat.composerProviderId = 'native-account'
+    fixture.harnesses.claudeAccounts = [
+      { id: 'native-account', name: 'Native account', credentialStatus: 'ready', models: ['sonnet'] }
+    ]
     fixture.harnesses.rows = [withHarnessReadiness({ definition: { id: 'claude-code', displayName: 'Claude Code', transport: 'agent-sdk',
       credentialModes: ['native-login'], permissionModes: [], modelSource: 'probe', staticModels: [], builtin: true },
       status: { harnessId: 'claude-code', installed: 'yes', login: 'signed-in', checkedAt: '' } },
@@ -286,14 +293,15 @@ describe('external Agent model discovery', () => {
     }
   })
 
-  it('restores the last valid Kun source/model within the same draft and forgets it in another thread', async () => {
+  it('restores the last valid Kun route in the same draft and uses the configured default in another thread', async () => {
     ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     fixture.chat.composerHarnessId = 'kun'
     fixture.chat.composerProviderId = 'provider-b'
     fixture.chat.composerModel = 'model-b-2'
+    fixture.chat.composerDefaultModel = { providerId: 'provider-b', modelId: 'shared-model' }
     fixture.chat.composerModelGroups = [
-      { providerId: 'provider-a', label: 'A', modelIds: ['model-a'] },
-      { providerId: 'provider-b', label: 'B', modelIds: ['model-b', 'model-b-2'] }
+      { providerId: 'provider-a', label: 'A', modelIds: ['shared-model'] },
+      { providerId: 'provider-b', label: 'B', modelIds: ['model-b', 'model-b-2', 'shared-model'] }
     ]
     fixture.harnesses.rows = [withHarnessReadiness({ definition: { id: 'claude-code', displayName: 'Claude Code', transport: 'agent-sdk',
       credentialModes: ['native-login'], permissionModes: [], modelSource: 'static', staticModels: ['sonnet'], builtin: true },
@@ -320,10 +328,13 @@ describe('external Agent model discovery', () => {
       await act(async () => result.selectHarness('claude-code'))
       await render()
       fixture.chat.activeThreadId = 'another-thread'
+      fixture.chat.composerProviderId = 'provider-a'
+      fixture.chat.composerModel = 'shared-model'
       await render()
       await act(async () => result.selectHarness('kun'))
-      expect(fixture.chat.composerProviderId).toBe('')
-      expect(fixture.chat.composerModel).toBe('')
+      expect(fixture.chat.composerHarnessId).toBe('kun')
+      expect(fixture.chat.composerProviderId).toBe('provider-b')
+      expect(fixture.chat.composerModel).toBe('shared-model')
     } finally {
       await act(async () => root.unmount())
       ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = false
@@ -335,6 +346,7 @@ describe('external Agent model discovery', () => {
     fixture.chat.composerHarnessId = 'kun'
     fixture.chat.composerProviderId = 'kun-provider'
     fixture.chat.composerModel = 'deepseek-chat'
+    fixture.chat.composerDefaultModel = { providerId: 'kun-provider', modelId: 'deepseek-chat' }
     let result!: ReturnType<typeof useAdeComposerControls>
     function Probe() {
       result = useAdeComposerControls({ enabled: true, activeThreadId: null, workspaceRoot: '/repo',

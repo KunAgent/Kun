@@ -1,3 +1,5 @@
+import '../styles/paired-tabs.css'
+import { selectTabByKey } from '../lib/tab-list-navigation'
 import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowUp, ChevronLeft, FolderOpen, Loader2, MessageSquare, Palette, Shapes } from 'lucide-react'
@@ -49,10 +51,10 @@ function ArtifactPanel({ artifact, versions, focus, showRevise = true }: {
   }
   return (
     <aside aria-label={t('artifactsDetails')} className="ds-no-drag flex min-h-0 w-full shrink-0 flex-col gap-5 overflow-y-auto border-ds-border bg-ds-card p-5 lg:w-[320px] lg:border-l">
-      <div role="tablist" className="grid grid-cols-2 gap-0.5 rounded-xl bg-ds-hover p-[3px]">
+      <div role="tablist" aria-label={t('artifactsDetails')} onKeyDown={selectTabByKey} className="ds-paired-tabs rounded-xl bg-ds-hover p-[3px]">
         {(['info', 'versions'] as const).map((id) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-            className={`h-[30px] rounded-[9px] text-[13px] ${tab === id ? 'bg-ds-card font-semibold text-ds-ink shadow-sm' : 'text-ds-muted'}`}>
+          <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}
+            className={`h-[30px] rounded-[9px] text-[13px] ${tab === id ? 'font-semibold text-ds-ink' : 'text-ds-muted'}`}>
             {t(id === 'info' ? 'artifactsDetails' : 'artifactsVersions')}
           </button>
         ))}

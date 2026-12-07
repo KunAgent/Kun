@@ -1,8 +1,3 @@
----
-name: copywriting
-description: "Write original product, landing-page, email, announcement, and campaign copy from a verified brief."
----
-
 # Copywriting
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

@@ -1,8 +1,3 @@
----
-name: webapp-building
-description: "Build or modify production-oriented web applications by following the repository architecture and validating real user flows."
----
-
 # Web Application Building
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

@@ -1,3 +1,4 @@
+import { harnessOwnsAccountKind } from '../contracts/harness-accounts.js'
 import {
   providerCatalogEntries,
   type ProviderCatalogAuthFlow,
@@ -32,7 +33,7 @@ export const connectionPresets: ConnectionPreset[] = [
     authFlow: 'api-key', authType: 'api-key', credentialRequirement: 'required',
     endpointFormat: 'chat_completions', models: []
   },
-  ...providerCatalogEntries().map((entry): ConnectionPreset => ({
+  ...providerCatalogEntries().filter((entry) => !harnessOwnsAccountKind(entry.kind)).map((entry): ConnectionPreset => ({
     id: entry.profileId,
     presetSource: entry.presetSource,
     name: entry.label,

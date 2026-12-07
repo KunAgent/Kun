@@ -106,11 +106,11 @@ test('accepts exact limits and rejects one-byte overruns in both signing modes',
   }
 })
 
-test('retains a separate 300 MiB signed ceiling above the ad-hoc budgets', () => {
+test('retains a separate 315 MiB signed ceiling above the ad-hoc budgets', () => {
   const report = {
     platform: 'darwin',
     arch: 'arm64',
-    appBytes: 731 * MIB,
+    appBytes: 746 * MIB,
     artifacts: [
       { name: 'Kun-test-mac-arm64.dmg', extension: '.dmg', bytes: MAC_ARM64_BUDGETS.dmg + 1 },
       { name: 'Kun-test-mac-arm64.zip', extension: '.zip', bytes: MAC_ARM64_BUDGETS.zip + 1 }
@@ -120,7 +120,7 @@ test('retains a separate 300 MiB signed ceiling above the ad-hoc budgets', () =>
   assert.deepEqual(budgetFailures(report, { signed: true }), [])
   assert.equal(budgetFailures({
     ...report,
-    artifacts: report.artifacts.map((artifact) => ({ ...artifact, bytes: 300 * MIB + 1 }))
+    artifacts: report.artifacts.map((artifact) => ({ ...artifact, bytes: MAC_ARM64_SIGNED_BUDGETS.dmg + 1 }))
   }, { signed: true }).length, 2)
 })
 

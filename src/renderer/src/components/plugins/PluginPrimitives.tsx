@@ -171,3 +171,12 @@ export const pluginButton = {
   done: 'bg-transparent text-ds-muted hover:bg-ds-subtle',
   danger: 'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold text-ds-danger transition hover:bg-ds-danger-soft'
 }
+
+export function PluginFilterEmpty({ t, onReset }: { t: Translate; onReset: () => void }): ReactElement {
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-2xl bg-ds-subtle px-6 py-10 text-center">
+      <p role="status" className="m-0 text-[13px] text-ds-muted">{t('pluginsEmptyFilterTitle')}</p>
+      <button type="button" className={pluginButton.base} onClick={onReset}>{t('pluginsClearFilters')}</button>
+    </div>
+  )
+}

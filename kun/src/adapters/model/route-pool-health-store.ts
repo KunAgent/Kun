@@ -227,12 +227,16 @@ function mergePersistedRouteHealth(current: PersistedRouteHealth, next: Persiste
         }
       : value
   }
-  const events = [...current.events, ...next.events]
-    .filter((event, index, all) => all.findIndex((candidate) =>
-      JSON.stringify(candidate) === JSON.stringify(event)) === index)
-    .sort((left, right) => left.at.localeCompare(right.at))
-    .slice(-MAX_ROUTE_EVENTS)
-  return { version: 1, metrics, events }
+  const seenEvents = new Set<string>()
+  const events: ModelRouteEvent[] = []
+  for (const event of [...current.events, ...next.events]) {
+    const key = JSON.stringify(event)
+    if (seenEvents.has(key)) continue
+    seenEvents.add(key)
+    events.push(event)
+  }
+  events.sort((left, right) => left.at.localeCompare(right.at))
+  return { version: 1, metrics, events: events.slice(-MAX_ROUTE_EVENTS) }
 }
 
 export function healthKey(poolId: string, targetId: string): string {

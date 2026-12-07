@@ -17,6 +17,8 @@ import type {
 
 /** rawInput is opaque agent data — persist at most 16 KiB serialized. */
 const MAX_RAW_INPUT_CHARS = 16 * 1024
+/** Canonical tool_result.output stays compact; richer display evidence lives in meta.toolPresentation. */
+const MAX_TOOL_RESULT_OUTPUT_CHARS = 16 * 1024
 
 export type AcpToolKindString = ToolCall['kind']
 
@@ -79,7 +81,12 @@ export function toKunToolCallItem(input: {
   turnId: string
 }): TurnItem {
   const call = wireFields(input.call)
-  const presentation = acpToolPresentation(input.call, input.evidence)
+  const rawPresentation = acpToolPresentation(input.call, input.evidence)
+  // Terminal ACP tool calls emit a paired tool_result with full output/diffs.
+  // Keep call identity/paths on the tool_call item without duplicating heavy result blobs.
+  const presentation = call.status === 'completed' || call.status === 'failed'
+    ? stripTerminalCallResultEvidence(rawPresentation)
+    : rawPresentation
   return makeToolCallItem({
     id: input.itemId,
     turnId: input.turnId,
@@ -87,7 +94,7 @@ export function toKunToolCallItem(input: {
     callId: call.toolCallId,
     toolName: acpToolName(call.kind),
     toolKind: toolItemKind(call.kind),
-    meta: { delegatedTool: presentation, toolPresentation: presentation },
+    meta: { toolPresentation: presentation },
     arguments: {
       ...(call.title ? { title: call.title } : {}),
       ...(call.kind ? { kind: call.kind } : {}),
@@ -103,6 +110,19 @@ export function toKunToolCallItem(input: {
           ? 'running'
           : 'pending'
   })
+}
+
+function stripTerminalCallResultEvidence<T extends Record<string, unknown>>(presentation: T): T {
+  const {
+    diffs: _diffs,
+    fileContent: _fileContent,
+    terminals: _terminals,
+    output: _output,
+    text: _text,
+    content: _content,
+    ...rest
+  } = presentation
+  return rest as T
 }
 
 export type AcpToolDiff = {
@@ -154,6 +174,30 @@ function collectOutput(call: AcpToolCallWire): {
   return { text: textParts.join('\n'), diffs, terminalIds }
 }
 
+function boundOutputText(value: string): string {
+  if (value.length <= MAX_TOOL_RESULT_OUTPUT_CHARS) return value
+  return `${value.slice(0, MAX_TOOL_RESULT_OUTPUT_CHARS)}\n[truncated]`
+}
+
+function boundOutputDiffs(diffs: readonly AcpToolDiff[]): {
+  diffs: AcpToolDiff[]
+  omittedPaths: string[]
+} {
+  const kept: AcpToolDiff[] = []
+  const omittedPaths: string[] = []
+  let used = 0
+  for (const diff of diffs) {
+    const size = diff.path.length + (diff.oldText?.length ?? 0) + diff.newText.length
+    if (used + size > MAX_TOOL_RESULT_OUTPUT_CHARS) {
+      omittedPaths.push(diff.path)
+      continue
+    }
+    used += size
+    kept.push(diff)
+  }
+  return { diffs: kept, omittedPaths }
+}
+
 /**
  * Terminal-state result item: `completed`/`failed`, or 'aborted' when the
  * mapper interrupts a still-open call at turn end.
@@ -175,13 +219,15 @@ export function toKunToolResult(input: {
   if (input.outcome === 'interrupted') {
     output = 'interrupted'
   } else if (diffs.length || terminalIds.length) {
+    const bounded = diffs.length ? boundOutputDiffs(diffs) : { diffs: [], omittedPaths: [] }
     output = {
-      ...(text ? { text } : {}),
-      ...(diffs.length ? { diffs } : {}),
+      ...(text ? { text: boundOutputText(text) } : {}),
+      ...(bounded.diffs.length ? { diffs: bounded.diffs } : {}),
+      ...(bounded.omittedPaths.length ? { diffPaths: bounded.omittedPaths, _truncated: true } : {}),
       ...(terminalIds.length ? { terminalIds } : {})
     }
   } else {
-    output = text || (wire.rawOutput ?? '')
+    output = text ? boundOutputText(text) : (truncateRawInput(wire.rawOutput) ?? '')
   }
   return makeToolResultItem({
     id: input.itemId,
@@ -191,7 +237,7 @@ export function toKunToolResult(input: {
     toolName: acpToolName(wire.kind),
     toolKind: toolItemKind(wire.kind),
     output,
-    meta: { delegatedTool: presentation, toolPresentation: presentation },
+    meta: { toolPresentation: presentation },
     isError: input.outcome !== 'completed',
     status: input.outcome === 'interrupted' ? 'aborted' : input.outcome
   })

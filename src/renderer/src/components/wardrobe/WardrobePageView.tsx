@@ -209,7 +209,7 @@ export function WardrobePageView({ leftSidebarCollapsed, onToggleLeftSidebar, on
         </div>
       </header>
     </div>
-    {!wardrobe ? <p className={state.error ? 'kun-wardrobe-empty rooms-run-error' : 'kun-wardrobe-empty'} role={state.error ? 'alert' : undefined}>
+    {!wardrobe ? <p className={state.error ? 'kun-wardrobe-empty rooms-run-error' : 'kun-wardrobe-empty'} role={state.error ? 'alert' : 'status'}>
       {state.error || t('roomsLoading')}</p> : <main className="kun-wardrobe-body ds-no-drag">
       <div className="kun-wardrobe-side">
         <WardrobeStage avatar={avatar} parts={parts} dressed={dressed} trying={trying} language={language}

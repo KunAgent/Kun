@@ -6,7 +6,7 @@ import type { ArtifactStore } from '../artifacts/artifact-store.js'
 import type { ServiceManagerConnection } from '../manager/manager-client.js'
 import { ManagerRemoteGraphRunStore } from '../manager/remote-data-stores.js'
 import type { GraphRuntimeConfig } from '../config/kun-config.js'
-import type { GraphPlanningDraftV1, GraphRunV1 } from '../contracts/graph.js'
+import { NONTERMINAL_GRAPH_RUN_STATUSES, type GraphPlanningDraftV1, type GraphRunV1 } from '../contracts/graph.js'
 import type { ThreadStatus } from '../contracts/threads.js'
 import type { DelegationRuntime } from '../delegation/delegation-runtime.js'
 import {
@@ -415,7 +415,7 @@ export class GraphRuntimeComposition {
   }
 
   async cancelThreadRuns(threadId: string): Promise<void> {
-    const runs = await this.store.list({ threadId })
+    const runs = await this.store.list({ threadId, statuses: [...NONTERMINAL_GRAPH_RUN_STATUSES] })
     for (const run of runs) {
       if (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled') {
         continue

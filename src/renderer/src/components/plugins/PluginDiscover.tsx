@@ -78,13 +78,15 @@ export function PluginDiscover({
   compact,
   loading,
   empty,
+  showHubSignIn,
   busyKey,
   onPage,
   onOpen,
   onAction,
   onClearFilters,
   onOnlyKun,
-  onRetry
+  onRetry,
+  onSignIn
 }: {
   t: Translate
   toolbar: ReactNode
@@ -94,6 +96,7 @@ export function PluginDiscover({
   compact: boolean
   loading: boolean
   empty: DiscoverEmpty | null
+  showHubSignIn: boolean
   busyKey: string | null
   onPage: (page: number) => void
   onOpen: (card: DiscoverCardModel) => void
@@ -101,10 +104,18 @@ export function PluginDiscover({
   onClearFilters: () => void
   onOnlyKun: () => void
   onRetry: () => void
+  onSignIn: () => void
 }): ReactElement {
   return (
     <div className="min-w-0">
       {toolbar}
+      {showHubSignIn ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-ds-subtle px-3 py-2 text-[12px] text-ds-muted">
+          <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="flex-1">{t('marketHubLoginRequired')}</span>
+          <button type="button" className={pluginButton.base} onClick={onSignIn}>{t('marketHubSignIn')}</button>
+        </div>
+      ) : null}
       <div className="mx-0.5 mb-2.5 mt-4 flex items-center justify-between gap-3 text-[12px] text-ds-muted">
         <span className="truncate">{t('pluginsScope', { scope: scopeLabel, count: page.total })}</span>
       </div>

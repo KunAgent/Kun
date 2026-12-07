@@ -352,6 +352,7 @@ windowsOnly('Windows installer migration helper', () => {
     writeFileSync(join(target, 'Uninstall DeepSeek GUI.exe'), 'legacy uninstaller')
     writeFileSync(join(target, 'Uninstall Kun.exe'), 'current uninstaller')
     writeFileSync(join(target, 'ffmpeg.dll'), 'runtime')
+    writeFileSync(join(target, 'electron_wer.dll'), 'new runtime')
     writeFileSync(join(target, 'notes.txt'), 'user file')
 
     const result = runHelper({
@@ -365,6 +366,7 @@ windowsOnly('Windows installer migration helper', () => {
     expect(existsSync(join(target, 'Kun.exe'))).toBe(true)
     expect(existsSync(join(target, 'Uninstall Kun.exe'))).toBe(true)
     expect(existsSync(join(target, 'ffmpeg.dll'))).toBe(true)
+    expect(readFileSync(join(target, 'electron_wer.dll'), 'utf8')).toBe('new runtime')
     expect(existsSync(join(target, 'resources', 'app.asar'))).toBe(true)
     expect(existsSync(join(target, 'DeepSeek GUI.exe'))).toBe(false)
     expect(existsSync(join(target, 'Uninstall DeepSeek GUI.exe'))).toBe(false)

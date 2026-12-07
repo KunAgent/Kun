@@ -10,6 +10,7 @@ import {
 
 export class HybridThreadIndexRepository {
   private upsertStatement: Statement | null = null
+  private deleteTransaction: ((threadId: string) => void) | null = null
 
   constructor(
     private readonly db: BetterSqliteDatabase,
@@ -165,8 +166,15 @@ export class HybridThreadIndexRepository {
 
   delete(threadId: string): void {
     try {
-      this.db.prepare('DELETE FROM threads WHERE id = ?').run(threadId)
-      this.db.prepare('DELETE FROM usage_events WHERE thread_id = ?').run(threadId)
+      if (!this.deleteTransaction) {
+        const deleteThread = this.db.prepare('DELETE FROM threads WHERE id = ?')
+        const deleteUsage = this.db.prepare('DELETE FROM usage_events WHERE thread_id = ?')
+        this.deleteTransaction = this.db.transaction((id: string) => {
+          deleteThread.run(id)
+          deleteUsage.run(id)
+        })
+      }
+      this.deleteTransaction(threadId)
     } catch (error) { this.warn('delete index row', error) }
   }
 }

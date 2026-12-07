@@ -27,6 +27,9 @@ export async function readSkillProvenance(skillDir: string): Promise<MarketSkill
       sourceId: parsed.sourceId,
       skillId: parsed.skillId,
       ...(typeof parsed.version === 'string' ? { version: parsed.version } : {}),
+      ...(typeof parsed.release?.itemId === 'string' && typeof parsed.release.versionId === 'string'
+        ? { release: { itemId: parsed.release.itemId, versionId: parsed.release.versionId } }
+        : {}),
       installedAt: typeof parsed.installedAt === 'string' ? parsed.installedAt : '',
       downloadUrl: typeof parsed.downloadUrl === 'string' ? parsed.downloadUrl : ''
     }

@@ -204,4 +204,17 @@ describe('ModelStreamCollector', () => {
       }
     }])
   })
+
+  it('clears truncated pre-output reasoning when retrying or switching routes', () => {
+    const stream = collector()
+    stream.reduce({ kind: 'assistant_reasoning_delta', text: 'truncated half thought' })
+    stream.reduce({ kind: 'retrying', status: 200, attempt: 1, maxAttempts: 2, delayMs: 0, reason: 'stream_transport' })
+    stream.reduce({ kind: 'assistant_text_delta', text: 'clean answer' })
+    stream.reduce({ kind: 'completed', stopReason: 'stop' })
+    expect(stream.snapshot()).toMatchObject({
+      text: 'clean answer',
+      reasoning: '',
+      stopReason: 'stop'
+    })
+  })
 })

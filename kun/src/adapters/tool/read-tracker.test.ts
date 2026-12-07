@@ -215,4 +215,31 @@ describe('ReadTracker cross-turn edits (#640)', () => {
 
     expect(verdict).toEqual({ ok: true })
   })
+
+  it('updates tracked content after successful write and sequential edit calls', () => {
+    const tracker = new ReadTracker(normalizeReadTrackerOptions(true))
+    tracker.observeToolResult({
+      context: context('turn_a'),
+      call: { callId: 'w1', toolName: 'write', arguments: { path: 'created.ts', content: 'const v = 1\n' } },
+      output: { path: 'created.ts', relative_path: 'created.ts', bytes_written: 12 }
+    })
+    expect(tracker.validateBeforeTool({
+      context: context('turn_a'),
+      call: editCall('created.ts', 'const v = 1')
+    })).toEqual({ ok: true })
+
+    tracker.observeToolResult({
+      context: context('turn_a'),
+      call: { callId: 'e1', toolName: 'edit', arguments: { path: 'created.ts', oldText: 'const v = 1', newText: 'const v = 2' } },
+      output: { path: 'created.ts', relative_path: 'created.ts', replacements: 1 }
+    })
+    expect(tracker.validateBeforeTool({
+      context: context('turn_b'),
+      call: editCall('created.ts', 'const v = 2')
+    })).toEqual({ ok: true })
+    expect(tracker.validateBeforeTool({
+      context: context('turn_b'),
+      call: editCall('created.ts', 'const v = 1')
+    }).ok).toBe(false)
+  })
 })

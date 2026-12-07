@@ -2,6 +2,7 @@ import type { Dispatch, ReactElement, ReactNode, SetStateAction } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
+import { managedAccountForRoute } from '../../../../../kun/src/contracts/harness-accounts'
 import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plug, Plus, Power, Search, Sparkles, Trash2, Wrench, X } from 'lucide-react'
 import type {
   KunRuntimeSettingsPatchV1,
@@ -84,6 +85,7 @@ import {
 export { SubagentPanelHeader } from './SubagentProfileControls'
 import { ProfileDialog } from './SubagentProfileDialog'
 import { SubagentSettingsContent } from './SubagentSettingsContent'
+import { LIST_EXIT_CLEAR_CLEANUP_MS, useListExitMotion } from '../sidebar/use-list-exit-motion'
 export function SubagentSettingsEditor({
   kun,
   onPatch,
@@ -108,6 +110,11 @@ export function SubagentSettingsEditor({
   )
   const [systemRolesOpen, setSystemRolesOpen] = useState(false)
   const [workspaceAgents, setWorkspaceAgents] = useState<WorkspaceAgentJson[]>([])
+  const agentExits = useListExitMotion<CatalogAgent>(
+    (agent) => agent.profile.id,
+    variant === 'settings' ? LIST_EXIT_CLEAR_CLEANUP_MS : undefined
+  )
+  const clearAgentExits = agentExits.clear
   const subagents = kun.subagents ?? EMPTY_SUBAGENTS
   // Compaction always runs in model mode (the heuristic fold is only a silent
   // fallback when the model call fails), so there is no user-facing mode toggle.
@@ -186,11 +193,12 @@ export function SubagentSettingsEditor({
   }, [subagents.profiles, persistProfiles])
 
   const setProfileModel = useCallback((id: string, model: string, providerId: string): void => {
+    const previous = subagents.profiles.find((profile) => profile.id === id)
     upsertProfile(id, {
       ...(model ? { model } : { model: undefined }),
-      ...(providerId ? { providerId } : { providerId: undefined })
+      providerId: !model && managedAccountForRoute(previous?.harnessId, previous?.credentialMode) ? previous?.providerId : providerId || undefined
     })
-  }, [upsertProfile])
+  }, [subagents.profiles, upsertProfile])
 
   // Batch-apply one model pair to every id in a single persistProfiles write so
   // sequential upserts cannot clobber each other.
@@ -206,7 +214,8 @@ export function SubagentSettingsEditor({
       const baseline = (existingIdx >= 0 ? next[existingIdx] : undefined)
         ?? BUILTIN_AGENTS.find((profile) => profile.id === id)
       if (!baseline) continue
-      const patched = { ...baseline, ...modelPatch }
+      const patched = { ...baseline, ...modelPatch,
+        providerId: !model && managedAccountForRoute(baseline.harnessId, baseline.credentialMode) ? baseline.providerId : modelPatch.providerId }
       if (existingIdx >= 0) next[existingIdx] = patched
       else next.push(patched)
     }
@@ -263,8 +272,25 @@ export function SubagentSettingsEditor({
   const removeProfile = useCallback(async (id: string): Promise<void> => {
     const p = subagents.profiles.find((x) => x.id === id)
     if (!(await confirmDialog(t('agentsView.deleteConfirm', 'Delete this agent?'), p?.name ?? id))) return
-    persistProfiles(subagents.profiles.filter((x) => x.id !== id))
-  }, [subagents.profiles, persistProfiles, t])
+    const nextProfiles = subagents.profiles.filter((x) => x.id !== id)
+    const defaultProfile = subagents.defaultProfile
+    agentExits.hold(id)
+    try {
+      await onPatch({
+        subagents: {
+          ...subagents,
+          profiles: nextProfiles,
+          ...(defaultProfile && !nextProfiles.some((profile) => profile.enabled && profile.id === defaultProfile)
+            ? { defaultProfile: '' }
+            : {})
+        }
+      })
+      agentExits.commit(id)
+    } catch (error) {
+      agentExits.cancel(id)
+      throw error
+    }
+  }, [agentExits, onPatch, subagents, t])
 
   const saveDialog = useCallback((profile: KunSubagentProfileV1): void => {
     const exists = subagents.profiles.some((p) => p.id === profile.id)
@@ -482,15 +508,21 @@ export function SubagentSettingsEditor({
   }, [catalogQuery, categoryFilter, selectedSurface])
 
   useEffect(() => {
+    clearAgentExits()
+  }, [catalogPage, catalogQuery, categoryFilter, clearAgentExits, selectedSurface, variant])
+
+  useEffect(() => {
     if (catalogPage > pageCount) setCatalogPage(pageCount)
   }, [catalogPage, pageCount])
 
-  const groupedCatalogAgents = useMemo(() => AGENT_CATEGORY_ORDER
-    .map((category) => ({
-      category,
-      agents: visibleCatalogAgents.filter((agent) => agent.category === category)
-    }))
-    .filter((group) => group.agents.length > 0), [visibleCatalogAgents])
+  const exitScopePrefix = variant === 'settings' ? 'settings:' : 'panel:'
+  const groupedCatalogAgents = AGENT_CATEGORY_ORDER
+    .map((category) => {
+      const agents = visibleCatalogAgents.filter((agent) => agent.category === category)
+      const entries = agentExits.merge(`${exitScopePrefix}${category}`, agents)
+      return { category, agents, entries }
+    })
+    .filter((group) => group.entries.length > 0)
 
   const categoryCounts = useMemo(() => new Map<AgentCatalogFilter, number>([
     ['base', catalogAgents.filter((agent) => agent.baseAgent).length],

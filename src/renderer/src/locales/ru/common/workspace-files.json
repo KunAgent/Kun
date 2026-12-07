@@ -57,5 +57,6 @@
   "filePreviewLoadAll": "Загрузить всё",
   "filePreviewLoadMore": "Загрузить первые 16 МБ",
   "filePreviewEncodingReadOnly": "Показано в кодировке {{encoding}}. Файлы не в UTF-8 открываются только для чтения, чтобы сохранение не изменило кодировку.",
-  "filePreviewEncodingMenu": "Кодировка {{encoding}}: открыть в другой кодировке"
+  "filePreviewEncodingMenu": "Кодировка {{encoding}}: открыть в другой кодировке",
+  "filePreviewAllowHtmlScripts": "Выполнять скрипты в предпросмотре HTML"
 }

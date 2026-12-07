@@ -58,7 +58,7 @@ import { ConfirmDialog, PluginToast, type PluginToastState } from './plugins/Plu
 import { CustomPluginSheet, GitHubImportSheet, type CustomPluginFields } from './plugins/PluginCustomSheets'
 import { pluginButton } from './plugins/PluginPrimitives'
 import { paginate } from './plugins/plugin-pagination'
-import { buildPluginDetail } from './plugins/plugin-discover'
+import { buildPluginDetail, discoverCardKey } from './plugins/plugin-discover'
 import { buildInstalledMcpRows, buildInstalledSkillRows, type InstalledSkillRow } from './plugins/plugin-installed'
 import { usePluginMcp } from './plugins/use-plugin-mcp'
 import { usePluginSkills } from './plugins/use-plugin-skills'
@@ -110,6 +110,9 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
   const mcp = usePluginMcp({ t, active: kind === 'mcp' })
   const skills = usePluginSkills({ t, workspaceRoot, active: kind === 'skill' })
   const market = useMarketCatalogs({ t, language: i18n.language })
+  useEffect(() => {
+    setDetailItem((item) => item?.market?.release ? null : item)
+  }, [market.hub.account.epoch])
   const github = useGitHubSkillImport({ t, skillRootPath: skills.selectedRoot?.path, setNotice: notify, refreshSkills: skills.refresh })
   const githubAuthorization = useGitHubMcpAuthorization({ t, setNotice: notify, refreshRuntime: mcp.refreshOverlay })
 
@@ -145,8 +148,9 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
     skills: skills.skills,
     disabledIds: skills.disabledIds,
     marketLabel: (id) => market.sourceLabels.get(id),
-    latestVersion: market.latestSkillVersion
-  }), [market.latestSkillVersion, market.sourceLabels, skills.disabledIds, skills.skills])
+    latestVersion: market.latestSkillVersion,
+    latestHubSkill: market.latestSkill
+  }), [market.latestSkill, market.latestSkillVersion, market.sourceLabels, skills.disabledIds, skills.skills])
 
   const discover = usePluginDiscover({
     t, uiLanguage: i18n.language, kind, source, category, query, market,
@@ -218,7 +222,14 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
 
   const updateSkill = async (row: InstalledSkillRow, quiet = false): Promise<boolean> => {
     if (!row.market) return false
-    const result = await market.installSkill({ id: row.id, title: row.name, market: { sourceId: row.market.sourceId, sourceLabel: row.market.label } }, row.rootPath, true)
+    const hubEntry = row.market.release ? market.latestSkill(row.market.sourceId, row.id, row.market.release) : undefined
+    if (row.market.release && !hubEntry?.release) return false
+    const release = hubEntry?.release
+    const result = await market.installSkill({
+      id: hubEntry?.id ?? row.id, title: row.name, market: {
+        sourceId: row.market.sourceId, sourceLabel: row.market.label, ...(release ? { release } : {})
+      }
+    }, row.rootPath, true)
     if (!result.ok) {
       notify({ tone: 'error', message: result.message })
       return false
@@ -236,7 +247,8 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
     }
     if (state === 'new') void installSkill(item, key)
     else if (state === 'update') {
-      const row = skillRows.find((entry) => entry.id === item.id)
+      const release = item.market?.release
+      const row = skillRows.find((entry) => release ? entry.market?.release?.itemId === release.itemId : entry.id === item.id)
       if (row) {
         setSkillBusyKey(key)
         void updateSkill(row).then(() => skills.refresh()).finally(() => setSkillBusyKey(null))
@@ -361,6 +373,7 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
         compact={compact}
         loading={discover.loading}
         empty={discover.empty}
+        showHubSignIn={discover.showHubSignIn}
         busyKey={busyKey}
         onPage={setPageNumber}
         onOpen={(card: DiscoverCardModel) => setDetailItem(card.item)}
@@ -368,6 +381,7 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
         onClearFilters={() => { setQuery(''); setCategory('all'); setSource('all') }}
         onOnlyKun={() => setSource('builtin')}
         onRetry={() => void market.refresh()}
+        onSignIn={market.hub.signIn}
       />
     )
   }
@@ -425,8 +439,13 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
     )
   }
 
-  const detail = detailItem ? buildPluginDetail(detailItem, { t, state: discover.stateOf(detailItem), categoryLabels: discover.labels }) : null
-  const detailKey = detailItem ? `${detailItem.market?.sourceId ?? 'kun'}:${detailItem.kind}:${detailItem.id}` : ''
+  const detailRelease = detailItem?.market?.release
+  const currentDetail = !detailRelease || market.catalogItems.some((item) =>
+    item.market?.release?.itemId === detailRelease.itemId && item.market.release.versionId === detailRelease.versionId)
+  const detail = detailItem && currentDetail
+    ? buildPluginDetail(detailItem, { t, state: discover.stateOf(detailItem), categoryLabels: discover.labels })
+    : null
+  const detailKey = detailItem ? discoverCardKey(detailItem) : ''
 
   return (
     <PluginsPage
@@ -474,7 +493,7 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
               }}
             />
           ) : null}
-          {actions.sheet ? (
+          {actions.sheet && (!actions.sheet.hub || (market.hub.account.owner && market.hub.account.epoch === actions.sheet.hub.epoch)) ? (
             <McpConfigSheet
               key={`${actions.sheet.mode}:${actions.sheet.form.id}`}
               t={t}
@@ -482,6 +501,8 @@ export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSideba
               title={actions.sheet.title}
               initial={actions.sheet.form}
               requiredKeys={actions.sheet.requiredKeys}
+              requiredHeaders={actions.sheet.requiredHeaders}
+              lockLaunch={Boolean(actions.sheet.hub)}
               sourceBadge={actions.sheet.sourceBadge}
               statusPill={actions.sheet.statusPill}
               pinned={actions.sheet.pinned}

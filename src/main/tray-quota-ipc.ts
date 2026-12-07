@@ -21,6 +21,8 @@ type TrayQuotaIpcDependencies = {
   openExternal: (url: string) => void | Promise<void>
 }
 
+const TRAY_QUOTA_CACHE_TTL_MS = 15_000
+
 export function registerTrayQuotaIpc({
   ipcMain,
   getWindow,
@@ -29,9 +31,28 @@ export function registerTrayQuotaIpc({
   action,
   openExternal
 }: TrayQuotaIpcDependencies): () => void {
+  let cachedList: { value: ProviderQuotaListResult; expiresAt: number } | null = null
+  let inflightList: Promise<ProviderQuotaListResult> | null = null
+
+  const loadList = async (): Promise<ProviderQuotaListResult> => {
+    const now = Date.now()
+    if (cachedList && cachedList.expiresAt > now) return cachedList.value
+    if (inflightList) return inflightList
+    const pending = list()
+      .then((value) => {
+        cachedList = { value, expiresAt: Date.now() + TRAY_QUOTA_CACHE_TTL_MS }
+        return value
+      })
+      .finally(() => {
+        if (inflightList === pending) inflightList = null
+      })
+    inflightList = pending
+    return pending
+  }
+
   ipcMain.handle(TRAY_PROVIDER_QUOTA_CHANNELS.list, async (event) => {
     assertTrustedTrayQuotaSender(event, getWindow())
-    return list()
+    return loadList()
   })
   ipcMain.handle(TRAY_PROVIDER_QUOTA_CHANNELS.context, async (event) => {
     assertTrustedTrayQuotaSender(event, getWindow())
@@ -42,6 +63,7 @@ export function registerTrayQuotaIpc({
     if (!isTrayProviderQuotaAction(value)) {
       throw new Error('Invalid tray provider quota action.')
     }
+    cachedList = null
     await action(value)
   })
   ipcMain.handle(TRAY_PROVIDER_QUOTA_CHANNELS.openExternal, async (event, value: unknown) => {
@@ -50,6 +72,8 @@ export function registerTrayQuotaIpc({
   })
 
   return () => {
+    cachedList = null
+    inflightList = null
     ipcMain.removeHandler(TRAY_PROVIDER_QUOTA_CHANNELS.list)
     ipcMain.removeHandler(TRAY_PROVIDER_QUOTA_CHANNELS.context)
     ipcMain.removeHandler(TRAY_PROVIDER_QUOTA_CHANNELS.action)

@@ -8,6 +8,7 @@ import type { RoomPeerTopic, RoomPeerMemberState } from '../rooms/room-peer-type
 import { agentStableId } from './agent-identity-service.js'
 import type { AgentHandoffService, HandoffOrigin } from './agent-handoff-service.js'
 import { RoomPeerMessageInput } from '../rooms/room-peer-tools.js'
+import { redactSecretText } from '../config/secret-redaction.js'
 import { ROOM_AX_TOOL_DESCRIPTIONS } from '../rooms/room-ax-surfaces.js'
 
 const bindings = new WeakMap<ThreadStore, AgentHandoffService>()
@@ -114,9 +115,11 @@ export function agentHandoffTools(threads: ThreadStore) {
         const job = await service.get(get.parse(args).handoffId)
         if (job.sourceRoomId !== sourceRoomId || job.sourceRootRequestId !== sourceRootRequestId ||
           job.senderAgentId !== actor && job.recipientAgentId !== actor ||
-          origin.parent && job.chainId !== origin.parent.chainId) throw new Error('handoff is outside this work scope')
+          origin.parent && job.chainId !== origin.parent.chainId) {
+          throw new Error('handoff is outside this work scope. Ask only about handoffs created in this conversation.')
+        }
         return { output: { handoffId: job.id, status: job.status, result: job.result?.slice(0, 8000), error: job.error } }
-      } catch (error) { return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } } }
+      } catch (error) { return { isError: true, output: { error: redactSecretText(error instanceof Error ? error.message : String(error)) } } }
     }
   }))
 }

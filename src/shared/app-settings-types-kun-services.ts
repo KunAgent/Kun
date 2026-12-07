@@ -297,6 +297,7 @@ export type KunRuntimeTuningSettingsV1 = {
    * servers that stay silent while prefilling a very large prompt.
    */
   streamIdleTimeoutMs: number
+  codexTransport?: 'http' | 'observe' | 'websocket'
   toolStorm: KunToolStormSettingsV1
   toolArgumentRepair: KunToolArgumentRepairSettingsV1
   interruptedTurnResume: KunInterruptedTurnResumeSettingsV1
@@ -324,6 +325,7 @@ export type KunRuntimeTuningSettingsPatchV1 = {
   maxConcurrentTurns?: number
   maxWallTimeMs?: number
   streamIdleTimeoutMs?: number
+  codexTransport?: KunRuntimeTuningSettingsV1['codexTransport']
   toolStorm?: Partial<KunToolStormSettingsV1>
   toolArgumentRepair?: Partial<KunToolArgumentRepairSettingsV1>
   interruptedTurnResume?: Partial<KunInterruptedTurnResumeSettingsV1>

@@ -109,6 +109,31 @@ describe('registerBrowserUseIpc', () => {
       undefined,
       12
     )
+    expect(mount(h.event, {
+      threadId: 'thread-1',
+      visible: true,
+      supervisionActive: true,
+      cornerRadius: 12,
+      fitWidth: 1280,
+      bounds: { x: 0, y: 0, width: 320, height: 200 }
+    })).toEqual({ lifecycle: 'ready' })
+    expect(h.manager.mount).toHaveBeenLastCalledWith(
+      'thread-1',
+      h.window,
+      { x: 0, y: 0, width: 320, height: 200 },
+      true,
+      true,
+      undefined,
+      12,
+      1280
+    )
+    expect(() => mount(h.event, {
+      threadId: 'thread-1',
+      visible: true,
+      supervisionActive: true,
+      fitWidth: 100,
+      bounds: { x: 0, y: 0, width: 320, height: 200 }
+    })).toThrow()
   })
 
   it('does not accept a consent decision before the exact session/window binding exists', () => {

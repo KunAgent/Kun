@@ -1,8 +1,3 @@
----
-name: component-design
-description: "Apply a coherent visual system, responsive behavior, interaction states, and accessibility to Kun components."
----
-
 # Component Design
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

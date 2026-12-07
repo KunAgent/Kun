@@ -66,6 +66,16 @@ export async function compactFileSessionItems(input: {
     input.path,
     () => readLatestItemsFromJsonl(input.path)
   )
+  if (
+    !input.force &&
+    parsed.rawCount === parsed.items.length &&
+    parsed.malformedCount === 0 &&
+    !parsed.incompleteTrailingRecord
+  ) {
+    await rememberClean(parsed.items.length)
+    await cacheCompactedItems(input, parsed.items)
+    return unchanged(info.size, info.size, parsed.items.length)
+  }
   const output = serializeItemRecords(parsed.items)
   const afterBytes = Buffer.byteLength(output, 'utf8')
   if (!input.force && !shouldRepairLegacyHistory({
@@ -77,6 +87,7 @@ export async function compactFileSessionItems(input: {
   }) && parsed.rawCount === parsed.items.length) {
     if (parsed.malformedCount === 0 && !parsed.incompleteTrailingRecord) {
       await rememberClean(parsed.items.length)
+      await cacheCompactedItems(input, parsed.items)
     }
     return unchanged(info.size, info.size, parsed.items.length)
   }

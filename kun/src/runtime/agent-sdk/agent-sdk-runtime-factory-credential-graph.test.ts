@@ -109,6 +109,7 @@ function make(opts: { agentSdk: string[]; http: string[]; defaultIsAgentSdk: boo
 describe('createAgentSdkRuntime turn context', () => {
   type CredentialContextOptions = {
     providerId?: string
+    frozenSource?: string
     providerToken?: string
     defaultToken?: string
     credentialSourceId?: string
@@ -147,7 +148,7 @@ describe('createAgentSdkRuntime turn context', () => {
             prompt: 'check credentials',
             // Exercise first-resolution behavior rather than the test helper's
             // synthesized legacy route snapshot.
-            actingModelRoute: undefined
+            actingModelRoute: options.frozenSource ? { providerId: options.frozenSource, model: 'saved-model' } : undefined
           } as ThreadRecord['turns'][number]]
         })
       } as never,
@@ -156,7 +157,7 @@ describe('createAgentSdkRuntime turn context', () => {
       prefix: { systemPrompt: 'Kun system prompt' },
       providerConfigs: options.providerId
         ? {
-            [options.providerId]: {
+            [options.frozenSource ?? options.providerId]: {
               kind: 'agent-sdk',
               apiKey: options.providerToken ?? '',
               ...(options.credentialSourceId
@@ -195,6 +196,15 @@ describe('createAgentSdkRuntime turn context', () => {
   }
   const credentialContext = (options: CredentialContextOptions): Promise<CredentialContext> =>
     credentialContextLoader(options)()
+
+  test('uses the queued Claude account and model after the thread selects a different source', async () => {
+    const resolve = vi.fn(async () => ({ apiKey: 'sk-ant-oat01-work-account' }))
+    const context = await credentialContext({ providerId: 'new-thread-provider', frozenSource: 'saved-claude',
+      credentialSourceId: 'model-connection:saved-claude', resolveCredentialSource: resolve })
+    expect(resolve).toHaveBeenCalledWith('model-connection:saved-claude')
+    expect(context).toMatchObject({ oauthToken: 'sk-ant-oat01-work-account',
+      actingModelRoute: { providerId: 'saved-claude', model: 'saved-model' } })
+  })
 
   test('keeps an explicit Claude provider on ambient login instead of inheriting the default token', async () => {
     const context = await credentialContext({

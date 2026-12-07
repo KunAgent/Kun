@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { ProviderQuotaEntry } from '@shared/provider-quota'
-import { composerQuotaWindowLabel, composerQuotaWindows } from './composer-subscription-quota-model'
-import { composerSubscriptionSelection } from './composer-subscription-selection'
+import {
+  composerQuotaCountText,
+  composerQuotaWindowLabel,
+  composerQuotaWindows,
+  formatComposerPlanSummary
+} from './composer-subscription-quota-model'
+import {
+  composerSubscriptionSelection,
+  singleReadyProviderAccountId
+} from './composer-subscription-selection'
+import type { AdeHarnessRow } from '@shared/ade-harnesses'
+import { withHarnessReadiness } from '@shared/test-support/harness-readiness'
 
 const entry = (metrics: ProviderQuotaEntry['metrics'], status: ProviderQuotaEntry['status'] = 'available'): ProviderQuotaEntry => ({ providerId: 'test', providerName: 'Test', status, metrics })
 
@@ -39,6 +49,8 @@ describe('composer subscription evidence', () => {
     expect(composerSubscriptionSelection({ ...input, harnessId: 'antigravity' })).toEqual({ harnessId: 'antigravity', credentialMode: 'native-login', providerId: 'default' })
     expect(composerSubscriptionSelection({ ...input, harnessId: 'devin' })).toEqual({ harnessId: 'devin', credentialMode: 'native-login', providerId: 'default' })
     expect(composerSubscriptionSelection({ ...input, harnessId: 'antigravity', credentialMode: 'provider', providerId: 'gemini-subscription' })).toEqual({ harnessId: 'antigravity', credentialMode: 'provider', providerId: 'gemini-subscription' })
+    expect(composerSubscriptionSelection({ ...input, harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-work' })).toEqual({ harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-work' })
+    expect(composerSubscriptionSelection({ ...input, harnessId: 'cursor', credentialMode: 'provider', providerId: '' })).toBeUndefined()
     expect(composerSubscriptionSelection({ ...input, providerId: 'personal-native' })?.providerId).toBe('personal-native')
     expect(composerSubscriptionSelection({ ...input, credentialMode: 'provider', providerId: 'http-account' })?.accountId).toBe('api-account')
     expect(composerSubscriptionSelection({ ...input, enabled: false })).toBeUndefined()
@@ -62,4 +74,54 @@ it('shows the Claude global weekly limit only once when the provider returns bot
   ] })
   expect(windows).toHaveLength(1)
   expect(windows[0].remainingPercent).toBe(34)
+})
+
+it('orders and formats Cursor subscription USD and percent windows without leaking mismatched bonus amounts', () => {
+  const cursorEntry: ProviderQuotaEntry = {
+    providerId: 'cursor-1',
+    providerName: 'Cursor',
+    presetId: 'cursor-subscription',
+    status: 'available',
+    summary: 'pro_plus',
+    metrics: [
+      { id: 'on-demand', label: 'On-demand usage', unit: 'USD', used: 2.5, limit: 10, remaining: 7.5, usedPercent: 25 },
+      { id: 'api-models', label: 'Named model usage', unit: 'percent', usedPercent: 40, windowSeconds: 604_800 },
+      { id: 'included-plan', label: 'Included plan usage', unit: 'USD', used: 7.5, limit: 20, remaining: 12.5, usedPercent: 37.5, windowSeconds: 604_800 },
+      { id: 'auto-composer', label: 'Auto + Composer usage', unit: 'percent', usedPercent: 10 },
+      { id: 'balance', label: 'API balance', unit: 'USD', used: 4, limit: 10, remaining: 6, usedPercent: 40 }
+    ]
+  }
+  const windows = composerQuotaWindows(cursorEntry)
+  expect(windows.map(({ metric, remainingPercent }) => [metric.id, remainingPercent])).toEqual([
+    ['included-plan', 62.5],
+    ['auto-composer', 90],
+    ['api-models', 60],
+    ['on-demand', 75]
+  ])
+  const t = (key: string): string => key
+  expect(composerQuotaWindowLabel(windows[0].metric, t)).toBe('subscriptionQuota.cursorIncludedPlan · subscriptionQuota.weekly')
+  expect(composerQuotaWindowLabel(windows[1].metric, t)).toBe('subscriptionQuota.cursorAutoComposer')
+  expect(composerQuotaWindowLabel(windows[3].metric, t)).toBe('subscriptionQuota.cursorOnDemand')
+  expect(composerQuotaCountText(windows[0].metric, 'en-US')).toBe('$12.50 / $20.00')
+  expect(composerQuotaCountText({
+    id: 'included-plan',
+    label: 'Included plan usage',
+    unit: 'USD',
+    used: 15.16,
+    limit: 20,
+    remaining: 4.84,
+    usedPercent: 3.06
+  }, 'en-US')).toBeUndefined()
+  expect(formatComposerPlanSummary('Cursor', 'pro_plus', 'cursor-subscription')).toBe('Pro+')
+  expect(formatComposerPlanSummary('Cursor', 'pro', 'cursor-subscription')).toBe('Pro')
+})
+
+it('resolves a unique ready provider account id only when unambiguous', () => {
+  const makeRow = (providerIds: string[]): AdeHarnessRow => withHarnessReadiness({
+    definition: { id: 'cursor', displayName: 'Cursor', transport: 'cursor-sdk', credentialModes: ['provider'], permissionModes: [], modelSource: 'provider', staticModels: [], builtin: true },
+    status: { harnessId: 'cursor', installed: 'yes', login: 'signed-in', checkedAt: '' }
+  }, providerIds.map((providerId) => ({ harnessId: 'cursor', credentialMode: 'provider' as const, providerId })))
+  expect(singleReadyProviderAccountId(makeRow(['cursor-a']))).toBe('cursor-a')
+  expect(singleReadyProviderAccountId(makeRow(['cursor-a', 'cursor-b']))).toBeUndefined()
+  expect(singleReadyProviderAccountId(makeRow([]))).toBeUndefined()
 })

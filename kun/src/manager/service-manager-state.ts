@@ -66,31 +66,7 @@ export {
 export { RESOURCE_LEASE_TTL_MS }
 export type { ManagerResourceFence, ManagerResourceLease }
 
-export const KUN_MANAGER_CAPABILITIES = [
-  'mutation-replay-v1',
-  'runtime-slots-v1',
-  'shared-data-v1',
-  'artifact-memory-data-v1',
-  'memory-lifecycle-v1',
-  'atomic-json-v1',
-  'history-reference-cleanup-v1',
-  'history-reference-recovery-v1',
-  'history-reference-sources-v1',
-  'history-reference-sources-v2',
-  'thread-leases-v1',
-  'durable-leases-v1',
-  'item-page-v1',
-  'item-turn-page-v1',
-  'item-call-page-v1',
-  'room-store-v1',
-  'room-store-v2',
-  'room-store-v3',
-  'room-store-v4',
-  'room-store-v5',
-  'room-store-v6',
-  'collaboration-followup-store-v1',
-  'agent-direct-chat-v1', 'rooms-init-im-v1', 'agent-identities-v1'
-] as const
+export { KUN_MANAGER_CAPABILITIES } from './manager-capabilities.js'
 
 export const ThreadStoreOperationSchema = z.enum(MANAGER_THREAD_STORE_OPERATIONS)
 export const SessionStoreOperationSchema = z.enum([
@@ -102,7 +78,7 @@ export const SessionStoreOperationSchema = z.enum([
   'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestUsageSnapshots', 'resetMemory', 'clearThreadMemory'
 ])
 export const ArtifactStoreOperationSchema = z.enum([
-  'put', 'releaseOwner', 'delete', 'list', 'get', 'readRange', 'stat'
+  'put', 'releaseOwner', 'releaseOwners', 'delete', 'list', 'get', 'readRange', 'stat'
 ])
 export const MemoryStoreOperationSchema = z.enum([
   'relationContext',
@@ -311,6 +287,10 @@ export class ServiceManagerState {
 
   registration(flavor: RuntimeFlavor): RuntimeRegistration | null {
     return this.slots.get(flavor)?.registration ?? null
+  }
+
+  get activeThreadLeases(): number {
+    return this.leases.size
   }
 
   snapshot(): Array<RuntimeSlot> {

@@ -6,10 +6,11 @@ import type {
   DesktopStartupPhase,
   DesktopStartupStatePayload
 } from '@shared/desktop-startup-state'
-import { StartupGate, STARTUP_STATE_TIMEOUT_MS, withModuleImportRetry } from './StartupGate'
+import { StartupGate, resetWorkbenchPreloadForTests, STARTUP_STATE_TIMEOUT_MS, withModuleImportRetry } from './StartupGate'
 
 const appMock = vi.hoisted(() => ({
-  prepareWorkbenchApp: vi.fn<() => Promise<void>>(async () => undefined)
+  prepareWorkbenchApp: vi.fn<() => Promise<void>>(async () => undefined),
+  preloadWorkbenchApp: vi.fn<() => Promise<void>>(async () => undefined)
 }))
 
 vi.mock('./components/StorageRelocationBootView', () => ({
@@ -20,7 +21,8 @@ vi.mock('./components/RuntimeMigrationRecoveryView', () => ({
 }))
 vi.mock('./App', () => ({
   default: () => createElement('div', { 'data-testid': 'workbench-app' }),
-  prepareWorkbenchApp: appMock.prepareWorkbenchApp
+  prepareWorkbenchApp: appMock.prepareWorkbenchApp,
+  preloadWorkbenchApp: appMock.preloadWorkbenchApp
 }))
 vi.mock('./lib/shared-business-storage', () => ({
   installSharedBusinessStorage: vi.fn(async () => undefined)
@@ -77,6 +79,8 @@ describe('StartupGate', () => {
 
   beforeEach(() => {
     appMock.prepareWorkbenchApp.mockReset().mockResolvedValue(undefined)
+    appMock.preloadWorkbenchApp.mockReset().mockResolvedValue(undefined)
+    resetWorkbenchPreloadForTests()
     setReactActEnvironment(true)
     container = document.createElement('div')
     document.body.append(container)
@@ -242,6 +246,25 @@ describe('StartupGate', () => {
       api.listeners.forEach((listener) => listener(phasePayload('ready')))
     })
     expect(container.querySelector('[data-testid="workbench-app"]')).not.toBeNull()
+  })
+
+  it('preloads the workbench bundle during the splash instead of at ready', async () => {
+    installStartupApi('bootstrapping')
+    renderGate({})
+    await act(async () => undefined)
+
+    expect(appMock.preloadWorkbenchApp).toHaveBeenCalledTimes(1)
+    expect(appMock.prepareWorkbenchApp).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="workbench-app"]')).toBeNull()
+  })
+
+  it('does not preload the desktop bundle for a remote web page', async () => {
+    installStartupApi('bootstrapping')
+    ;(window as unknown as { kunGui: { isRemoteWeb: boolean } }).kunGui.isRemoteWeb = true
+    renderGate({})
+    await act(async () => undefined)
+
+    expect(appMock.preloadWorkbenchApp).not.toHaveBeenCalled()
   })
 
   it('installs shared business storage exactly once despite StrictMode double effects', async () => {

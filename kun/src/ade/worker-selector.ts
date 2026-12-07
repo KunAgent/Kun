@@ -181,6 +181,7 @@ async function buildCandidates(
       const admission = checkHarnessAdmission({
         usage: 'manager-worker',
         credentialMode: candidate.route.credentialMode,
+        providerId: candidate.route.providerId,
         harness: def,
         effective,
         status,

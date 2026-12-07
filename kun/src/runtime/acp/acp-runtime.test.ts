@@ -246,6 +246,7 @@ describe('AcpRuntime.runTurn', () => {
     let verifiedMidTurn: unknown = 'unset'
     let h: Harness
     h = await makeHarness('basic-chat.json', {
+      turn: { clientSurface: 'gui' },
       deps: { kunToolsMcp: provider },
       onDelta: () => {
         // The session/new frame is journaled before prompt streaming starts.
@@ -283,6 +284,12 @@ describe('AcpRuntime.runTurn', () => {
     // Live while the turn streamed, revoked once the turn finished.
     expect(verifiedMidTurn).toBe('thread_1')
     expect(tokens.verify(token)).toBeNull()
+    const promptText = ((h.requests('session/prompt')[0]?.params?.prompt ?? []) as Array<{ text?: string }>)
+      .map((block) => block.text ?? '')
+      .join('\n')
+    expect(promptText).toContain('"kun-tools"')
+    expect(promptText).toContain('mcp_kun_canvas_canvas_create')
+    expect(promptText).toContain('mcp_list_tools')
   })
 
   test('falls back to a stdio kun-tools descriptor without http support', async () => {

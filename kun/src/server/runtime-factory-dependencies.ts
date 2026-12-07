@@ -165,7 +165,10 @@ export { ApprovalReviewService } from '../services/approval-review-service.js'
 export { buildApprovalReviewModelRouterInput } from '../services/approval-review-model-router.js'
 export { buildBuiltinHooks } from '../hooks/builtins/index.js'
 export { mergeBuiltinSubagentProfiles } from '../delegation/builtin-profiles.js'
-export { buildFastContextToolProvider } from '../adapters/tool/fast-context-tool-provider.js'
+export {
+  buildFastContextToolProvider,
+  createFastContextModelRouteSupport
+} from '../adapters/tool/fast-context-tool-provider.js'
 export { InflightTracker } from '../loop/inflight-tracker.js'
 export { ToolCancellationRegistry } from '../loop/tool-cancellation-registry.js'
 export { SteeringQueue } from '../loop/steering-queue.js'

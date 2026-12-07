@@ -118,7 +118,6 @@ export const runtimeSupervisor = new KunRuntimeSupervisor<AppSettingsV1>({
     },
     canAutoRestart: managedKunHostCanAutoStart,
     ensureRuntime: (settings) => mainState.ensureRuntime(settings),
-    restartRuntime: (settings) => mainState.restartRuntime(settings),
     checkHealth: async (settings, timeoutMs) => {
       await kunRuntimeAdapter.resolveConnection(settings)
       const healthy = await kunRuntimeHealthMonitor.waitForHealthy(settings, timeoutMs)

@@ -262,6 +262,59 @@ describe('TurnService bounded history operations', () => {
       ])
     })
 
+  it('touches metadata without hydrating the Thread for an appended item', async () => {
+      const sessionStore = new InMemorySessionStore()
+      const threadStore = new MetadataCountingThreadStore()
+      const eventBus = new InMemoryEventBus()
+      const nowIso = () => '2026-07-31T00:00:00.000Z'
+      const threadId = 'thr_metadata_append'
+      const turnId = 'turn_metadata_append'
+      const item = makeAssistantTextItem({
+        id: 'assistant_metadata_append',
+        threadId,
+        turnId,
+        text: 'streamed',
+        status: 'completed'
+      })
+      await threadStore.upsert({
+        ...createThreadRecord({
+          id: threadId,
+          title: 'Metadata append',
+          workspace: '/tmp/workspace',
+          model: 'test'
+        }),
+        turns: [createTurnRecord({
+          id: turnId,
+          threadId,
+          prompt: 'test',
+          status: 'running'
+        })]
+      })
+      const service = new TurnService({
+        threadStore,
+        sessionStore,
+        events: new RuntimeEventRecorder({
+          eventBus,
+          sessionStore,
+          allocateSeq: (id) => eventBus.allocateSeq(id),
+          nowIso
+        }),
+        inflight: new InflightTracker(),
+        steering: new SteeringQueue(),
+        compactor: new ContextCompactor(),
+        ids: new SequentialIdGenerator(),
+        nowIso
+      })
+
+      await service.applyItem(threadId, item)
+
+      expect(threadStore.touches).toContain(threadId)
+      expect(threadStore.hydratedGets).toEqual([])
+      expect(await sessionStore.loadItems(threadId)).toMatchObject([
+        { id: item.id, text: 'streamed' }
+      ])
+    })
+
   it('hydrates only metadata-identified orphan candidates during reconciliation', async () => {
       const sessionStore = new InMemorySessionStore()
       const threadStore = new MetadataCountingThreadStore()

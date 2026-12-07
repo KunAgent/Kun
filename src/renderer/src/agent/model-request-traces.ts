@@ -75,14 +75,14 @@ export type ModelRequestTraceRecord = {
   turnId: string
   provider: string
   model: string
-  transport?: 'http' | 'cli' | 'sdk'
+  transport?: 'http' | 'websocket' | 'cli' | 'sdk'
   /** Pipeline stage; legacy records without it are treated as `model`. */
   phase?: ModelRequestTracePhase
   failureOrigin?: ModelRequestTraceFailureOrigin
   diagnosticCode?: string
   endpointFormat: string
   attempt: number
-  attemptReason: 'initial' | 'transport_retry' | 'credential_refresh' | 'stream_options_fallback'
+  attemptReason: 'initial' | 'transport_retry' | 'credential_refresh' | 'stream_options_fallback' | 'request_fallback'
   status:
     | 'pending'
     | 'completed'
@@ -98,11 +98,20 @@ export type ModelRequestTraceRecord = {
   receivedReasoningLength?: number
   responseStartedAt?: string
   finishedAt?: string
+  codexTransfer?: {
+    strategy: 'observe' | 'http-fallback' | 'ws-full' | 'ws-delta'
+    reason: string
+    fullBytes: number
+    sentBytes: number
+    incrementalBytes?: number
+    connectMs?: number
+    firstEventMs?: number
+  }
   timeToHeadersMs?: number
   durationMs?: number
   /** Absent only for `not_started` diagnostic records (no request was made). */
   request?: {
-    method: 'POST' | 'CLI' | 'SDK'
+    method: 'POST' | 'WS' | 'CLI' | 'SDK'
     url: string
     urlRedacted: boolean
     headers: ModelRequestTraceHeaders
@@ -191,7 +200,7 @@ function parseRecord(value: unknown, label: string): ModelRequestTraceRecord {
   const input = object(value, label)
   if (input.schemaVersion !== TRACE_SCHEMA_VERSION) throw new Error(`${label}.schemaVersion is invalid`)
   const attemptReason = oneOf(input.attemptReason, `${label}.attemptReason`, [
-    'initial', 'transport_retry', 'credential_refresh', 'stream_options_fallback'
+    'initial', 'transport_retry', 'credential_refresh', 'stream_options_fallback', 'request_fallback'
   ] as const)
   const status = oneOf(input.status, `${label}.status`, [
     'pending', 'completed', 'transport_error', 'capture_error', 'not_started',
@@ -199,7 +208,7 @@ function parseRecord(value: unknown, label: string): ModelRequestTraceRecord {
   ] as const)
   const transport = input.transport === undefined
     ? undefined
-    : oneOf(input.transport, `${label}.transport`, ['http', 'cli', 'sdk'] as const)
+    : oneOf(input.transport, `${label}.transport`, ['http', 'websocket', 'cli', 'sdk'] as const)
   const phase = input.phase === undefined
     ? undefined
     : oneOf(input.phase, `${label}.phase`, ['credential', 'setup', 'model', 'transport', 'sdk'] as const)
@@ -213,7 +222,7 @@ function parseRecord(value: unknown, label: string): ModelRequestTraceRecord {
     : object(input.request, `${label}.request`)
   const method = request === undefined
     ? undefined
-    : oneOf(request.method, `${label}.request.method`, ['POST', 'CLI', 'SDK'] as const)
+    : oneOf(request.method, `${label}.request.method`, ['POST', 'WS', 'CLI', 'SDK'] as const)
   const parsed: ModelRequestTraceRecord = {
     schemaVersion: TRACE_SCHEMA_VERSION,
     id: text(input.id, `${label}.id`, 256),
@@ -260,6 +269,18 @@ function parseRecord(value: unknown, label: string): ModelRequestTraceRecord {
   if (input.receivedReasoningLength !== undefined) parsed.receivedReasoningLength = integer(input.receivedReasoningLength, `${label}.receivedReasoningLength`, 0)
   if (input.finishedAt !== undefined) parsed.finishedAt = text(input.finishedAt, `${label}.finishedAt`, 128)
   if (input.error !== undefined) parsed.error = text(input.error, `${label}.error`, 4_096)
+  if (input.codexTransfer !== undefined) {
+    const transfer = object(input.codexTransfer, `${label}.codexTransfer`)
+    parsed.codexTransfer = {
+      strategy: oneOf(transfer.strategy, 'strategy', ['observe', 'http-fallback', 'ws-full', 'ws-delta'] as const),
+      reason: text(transfer.reason, 'reason', 64),
+      fullBytes: integer(transfer.fullBytes, 'fullBytes', 0),
+      sentBytes: integer(transfer.sentBytes, 'sentBytes', 0)
+    }
+    for (const field of ['incrementalBytes', 'connectMs', 'firstEventMs'] as const) {
+      if (transfer[field] !== undefined) parsed.codexTransfer[field] = integer(transfer[field], field, 0)
+    }
+  }
   if (input.timeToHeadersMs !== undefined) parsed.timeToHeadersMs = finiteNumber(input.timeToHeadersMs, `${label}.timeToHeadersMs`)
   if (input.durationMs !== undefined) parsed.durationMs = finiteNumber(input.durationMs, `${label}.durationMs`)
   if (input.captureWarnings !== undefined) {

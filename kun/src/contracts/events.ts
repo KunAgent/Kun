@@ -342,6 +342,7 @@ export type ModelRouteSwitchEvent = z.infer<typeof ModelRouteSwitchEvent>
 export const ToolUploadStatusEvent = RuntimeEventBase.extend({
   kind: z.literal('tool_result_upload_wait'),
   status: z.literal('waiting'),
+  transport: z.enum(['HTTP', 'WebSocket']).optional(),
   toolResultCount: z.number().int().nonnegative()
 })
 export type ToolUploadStatusEvent = z.infer<typeof ToolUploadStatusEvent>

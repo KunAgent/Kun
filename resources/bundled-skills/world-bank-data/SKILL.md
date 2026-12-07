@@ -1,8 +1,3 @@
----
-name: world-bank-data
-description: "Retrieve and analyze World Bank indicators, country metadata, and development time series."
----
-
 # World Bank Data
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

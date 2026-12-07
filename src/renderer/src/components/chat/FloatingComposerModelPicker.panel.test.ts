@@ -220,18 +220,20 @@ describe('composer model and reasoning control', () => {
     expect(onReasoning).toHaveBeenLastCalledWith('max')
   })
 
-  it('leads the reasoning rail with Auto, left of the levels', async () => {
+  it('labels the native Codex default in the trigger and beside the manual levels', async () => {
     const onReasoning = vi.fn()
     const group: ModelProviderModelGroup = { providerId: 'ade-cred:native-login', label: 'Native sign-in', nativeHarnessId: 'codex',
       modelIds: ['gpt'], modelInfo: { gpt: { id: 'gpt', reasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'low' } } }
     const trigger = await renderPicker({ composerModel: 'gpt', composerProviderId: group.providerId, composerModelGroups: [group],
       composerReasoningEffort: 'auto', onComposerReasoningEffortChange: onReasoning })
-    expect(trigger.textContent).toContain('Auto')
+    expect(trigger.textContent).toContain('Default')
     await act(async () => trigger.click())
     const segments = [...document.querySelectorAll<HTMLButtonElement>('[data-composer-model-panel] [role="radiogroup"] [role="radio"]')]
-    expect(segments.map((segment) => segment.textContent)).toEqual(['Auto', 'Low', 'Med', 'High'])
+    expect(segments.map((segment) => segment.textContent)).toEqual(['Default', 'Low', 'Med', 'High'])
+    expect([...segments[0]!.parentElement!.children]).toEqual(segments)
+    expect(segments[0]!.title).toBe("Use Codex's default reasoning effort")
     expect(segments.filter((segment) => segment.getAttribute('aria-checked') === 'true').map((segment) => segment.dataset.reasoningEffort)).toEqual(['auto'])
-    // Auto is already selected, so it does not fire again; picking a level leaves Auto.
+    // Clicking the current setting preserves it.
     await act(async () => segments[0]!.click())
     expect(onReasoning).not.toHaveBeenCalled()
     await act(async () => segments[3]!.click())

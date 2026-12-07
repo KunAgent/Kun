@@ -40,7 +40,7 @@ afterEach(async () => {
 })
 
 const render = async (props: Partial<Parameters<typeof ComposerAgentOnlyProviders>[0]> = {}) => {
-  const callbacks = { needsConfirm: vi.fn(() => false), onSwitch: vi.fn(), onManage: vi.fn(), close: vi.fn() }
+  const callbacks = { onSwitch: vi.fn(), onManage: vi.fn(), close: vi.fn() }
   await act(async () => root.render(createElement(ComposerAgentOnlyProviders, { groups: [cursorGroup], ...callbacks, ...props })))
   return callbacks
 }
@@ -66,19 +66,14 @@ describe('agent-only providers in the Kun model picker', () => {
     expect(callbacks.onManage).toHaveBeenCalledWith('cursor')
   })
 
-  it('switches to a ready Cursor Agent, confirming first in a started conversation', async () => {
+  it('switches to a ready Cursor Agent in one click, without a confirmation step', async () => {
     useHarnessStore.setState({ rows: [cursorRow(true)] })
-    const fresh = await render()
+    const callbacks = await render()
     expect(host.textContent).toContain('Runs in the Cursor Agent')
     await act(async () => host.querySelector<HTMLButtonElement>('[data-agent-only-switch="cursor"]')!.click())
-    expect(fresh.onSwitch).toHaveBeenCalledWith('cursor')
-
-    const started = await render({ needsConfirm: vi.fn(() => true) })
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-agent-only-switch="cursor"]')!.click())
-    expect(started.onSwitch).not.toHaveBeenCalled()
-    expect(host.textContent).toContain('Cursor?')
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-agent-only-confirm]')!.click())
-    expect(started.onSwitch).toHaveBeenCalledWith('cursor')
+    expect(callbacks.close).toHaveBeenCalled()
+    expect(callbacks.onSwitch).toHaveBeenCalledWith('cursor')
+    expect(host.querySelector('[data-agent-only-confirm]')).toBeNull()
   })
 
   it('renders nothing for Kun model providers', async () => {
@@ -94,7 +89,7 @@ describe('agent-only providers in the Kun model picker', () => {
       composerModelGroups: [{ providerId: 'deepseek', label: 'DeepSeek', kind: 'http', modelIds: ['deepseek-chat'] }],
       canChangeModel: true, onComposerModelChange: vi.fn(), onConfigureProviders: vi.fn(),
       renderNotice: (close: () => void) => createElement(ComposerAgentOnlyProviders, { groups: [cursorGroup],
-        needsConfirm: () => false, onSwitch: vi.fn(), onManage: vi.fn(), close })
+        onSwitch: vi.fn(), onManage: vi.fn(), close })
     })))
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click())
     const panel = document.querySelector('[data-composer-model-panel]')!

@@ -2,7 +2,12 @@ import { createReadStream } from 'node:fs'
 import { appendFile, open, readFile, rm, stat, type FileHandle } from 'node:fs/promises'
 import { TurnItem as TurnItemSchema, isPublicTurnItem, type TurnItem } from '../../contracts/items.js'
 import type { ItemHistoryPage, ItemHistoryPageOptions } from '../../ports/session-store.js'
-import { timelineSafeItem } from '../../services/item-history-page.js'
+import {
+  applyTurnPinsToWindow,
+  isTurnPinTextItem,
+  timelineSafeItem,
+  type PinnedPageCandidate
+} from '../../services/item-history-page.js'
 import { buildItemContentPage, isItemContentRequest } from '../../services/item-history-content.js'
 import { assertItemHistoryScope, itemMatchesHistoryScope } from '../../services/item-history-scope.js'
 import { atomicWriteFile } from './atomic-write.js'
@@ -67,7 +72,13 @@ export class FileSessionItemIndex {
     const generation = this.views.currentGeneration(input.sourcePath)
     const before = await stat(input.sourcePath).catch(() => null)
     const offset = before?.size ?? 0
-    await appendFile(input.sourcePath, `${input.record}\n`, { encoding: 'utf8', mode: 0o600 })
+    try {
+      await appendFile(input.sourcePath, `${input.record}\n`, { encoding: 'utf8', mode: 0o600 })
+    } catch (error) {
+      this.verifiedItemTails.delete(input.threadId)
+      this.views.clearSource(input.sourcePath)
+      throw error
+    }
     try {
       const state = await readIndexState(input.statePath)
       const canExtend = offset === 0
@@ -311,8 +322,9 @@ async function readIndexedPage(
   for (let index = endExclusive - 1; index >= 0 && candidates.length < options.maxItems; index -= 1) {
     candidates.push({ row: rows[index]!, index })
   }
-  const anchorIndex = !options.before && options.anchorTurnId
-    ? rows.findIndex((row) => row.turnId === options.anchorTurnId && row.kind === 'user_message')
+  const targetTurnId = options.before ? undefined : options.anchorTurnId?.trim()
+  const anchorIndex = targetTurnId
+    ? rows.findIndex((row) => row.turnId === targetTurnId && row.kind === 'user_message')
     : -1
 
   const selected: Array<{ item: TurnItem; index: number; bytes: number }> = []
@@ -331,35 +343,100 @@ async function readIndexedPage(
     }
     selected.reverse()
 
-    let anchoredIndex = -1
-    const anchorRow = anchorIndex >= 0 && anchorIndex < windowStartIndex
-      ? rows[anchorIndex]
-      : undefined
-    if (anchorRow) {
-      const item = timelineSafeItem(await readIndexedItem(handle, anchorRow), options.maxBytes)
-      const bytes = Buffer.byteLength(JSON.stringify(item), 'utf8')
-      while (
-        selected.length > 0 &&
-        (selected.length + 1 > options.maxItems || itemBytes + bytes > options.maxBytes)
-      ) {
-        itemBytes -= selected.shift()!.bytes
-        windowStartIndex += 1
+    const candidatesToPin: PinnedPageCandidate[] = []
+    const latestTurnId = rows.at(-1)?.turnId
+    if (targetTurnId) {
+      const seenPinIndexes = new Set<number>()
+      if (anchorIndex >= 0 && anchorIndex < windowStartIndex) {
+        const anchorRow = rows[anchorIndex]
+        if (anchorRow) {
+          const item = timelineSafeItem(await readIndexedItem(handle, anchorRow), options.maxBytes)
+          if (itemMatchesHistoryScope(item, options)) {
+            seenPinIndexes.add(anchorIndex)
+            candidatesToPin.push({
+              item,
+              index: anchorIndex,
+              bytes: Buffer.byteLength(JSON.stringify(item), 'utf8'),
+              mandatory: true
+            })
+          }
+        }
       }
-      selected.unshift({ item, index: anchorIndex, bytes })
-      itemBytes += bytes
-      anchoredIndex = anchorIndex
+      if (latestTurnId) {
+        const selectedByIndex = new Map(selected.map((entry) => [entry.index, entry.item]))
+        for (let index = rows.length - 1; index >= 0; index -= 1) {
+          const row = rows[index]!
+          if (row.turnId !== latestTurnId) break
+          if (row.kind !== 'assistant_text') continue
+          if (index >= windowStartIndex) {
+            const loaded = selectedByIndex.get(index)
+            if (loaded?.kind === 'assistant_text' && loaded.text.trim()) break
+            continue
+          }
+          const raw = await readIndexedItem(handle, row)
+          if (!itemMatchesHistoryScope(raw, options)) continue
+          if (raw.kind === 'assistant_text' && raw.text.trim()) {
+            if (!seenPinIndexes.has(index)) {
+              seenPinIndexes.add(index)
+              const item = timelineSafeItem(raw, options.maxBytes)
+              candidatesToPin.push({
+                item,
+                index,
+                bytes: Buffer.byteLength(JSON.stringify(item), 'utf8'),
+                mandatory: true
+              })
+            }
+            break
+          }
+        }
+      }
+      const hasToolTraffic = selected.some(
+        (entry) => entry.item.kind === 'tool_call' || entry.item.kind === 'tool_result'
+      )
+      if (hasToolTraffic) {
+        const maxOptionalReads = Math.max(2, Math.floor(options.maxItems / 3))
+        let optionalReadCount = 0
+        for (let index = windowStartIndex - 1; index >= 0 && optionalReadCount < maxOptionalReads; index -= 1) {
+          if (seenPinIndexes.has(index)) continue
+          const row = rows[index]!
+          if (row.turnId !== targetTurnId) continue
+          if (row.kind !== 'user_message' && row.kind !== 'assistant_text') continue
+          const raw = await readIndexedItem(handle, row)
+          if (!itemMatchesHistoryScope(raw, options) || !isTurnPinTextItem(raw, targetTurnId)) continue
+          seenPinIndexes.add(index)
+          optionalReadCount += 1
+          const item = timelineSafeItem(raw, options.maxBytes)
+          candidatesToPin.push({
+            item,
+            index,
+            bytes: Buffer.byteLength(JSON.stringify(item), 'utf8'),
+            mandatory: false
+          })
+        }
+      }
     }
-    const anchored = anchoredIndex >= 0
-    const cursorItem = anchored && selected.length > 1 ? selected[1] : selected[0]
-    const boundaryIndex = anchored && selected.length > 1
-      ? windowStartIndex
-      : (anchored ? anchoredIndex : windowStartIndex)
+    const pinnedResult = applyTurnPinsToWindow({
+      selected,
+      itemBytes,
+      windowStartIndex,
+      candidates: candidatesToPin,
+      targetTurnId,
+      maxItems: options.maxItems,
+      maxBytes: options.maxBytes
+    })
+    const pinned = pinnedResult.pinCount > 0
+    const cursorItem = pinned && pinnedResult.selected.length > pinnedResult.pinCount
+      ? pinnedResult.selected[pinnedResult.pinCount]
+      : pinnedResult.selected[0]
+    const boundaryIndex = pinned && pinnedResult.selected.length > pinnedResult.pinCount
+      ? pinnedResult.windowStartIndex
+      : (pinned ? (pinnedResult.firstPinIndex ?? pinnedResult.windowStartIndex) : pinnedResult.windowStartIndex)
     const hasMore = boundaryIndex > 0
     return {
-      items: selected.map((entry) => entry.item),
+      items: pinnedResult.selected.map((entry) => entry.item),
       ...(hasMore && cursorItem ? { nextCursor: cursorItem.item.id } : {}),
       hasMore,
-      itemBytes
+      itemBytes: pinnedResult.itemBytes
     }
   } finally {
     await handle.close()

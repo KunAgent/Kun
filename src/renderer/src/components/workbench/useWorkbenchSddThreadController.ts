@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { NormalizedThread, RuntimeConnectionStatus } from '../../agent/types'
 import { getProvider } from '../../agent/registry'
 import { useChatStore, type AppRoute } from '../../store/chat-store'
+import { readComposerDraft } from '../../store/composer-draft-store'
 import { isConversationWorkspacePath, normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import {
   buildSddDraftId,
@@ -93,7 +94,6 @@ type UseWorkbenchSddThreadControllerParams = {
   activeThreadId: string | null
   codeThreads: NormalizedThread[]
   conversationWorkspaceRoot: string
-  input: string
   rightPanelMode: RightPanelMode
   runtimeConnection: RuntimeConnectionStatus
   workspaceRoot: string
@@ -130,7 +130,6 @@ export function useWorkbenchSddThreadController({
   activeThreadId,
   codeThreads,
   conversationWorkspaceRoot,
-  input,
   rightPanelMode,
   runtimeConnection,
   workspaceRoot,
@@ -371,9 +370,10 @@ export function useWorkbenchSddThreadController({
     if (!trimmed && !selection) return
     if (selection) useSddDraftStore.getState().addAssistantQuotedSelection(selection)
     const visiblePrompt = trimmed || t('writeAssistantPolishSelectionPrompt')
-    setInput(input.trim() ? `${input.trim()}\n\n${visiblePrompt}` : visiblePrompt)
+    const draft = readComposerDraft()
+    setInput(draft.trim() ? `${draft.trim()}\n\n${visiblePrompt}` : visiblePrompt)
     void openSddAssistantPanel()
-  }, [input, openSddAssistantPanel, setInput, t])
+  }, [openSddAssistantPanel, setInput, t])
 
   const startNewSddRequirement = useCallback(async (): Promise<void> => {
     const targetWorkspace = resolveSddRequirementWorkspace(codeThreads, activeThreadId, workspaceRoot)

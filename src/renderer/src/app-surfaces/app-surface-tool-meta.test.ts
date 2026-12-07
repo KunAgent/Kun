@@ -76,6 +76,22 @@ describe('app surface tool meta', () => {
       arguments: { toolId: 'mcp_kun_canvas_canvas_read', arguments: { boardId: 'cb_9' } }
     })
     expect(mcpAppArgumentsFromBlock(block(readOnly))).toEqual({ boardId: 'cb_9' })
+
+    const claudeWrapped: Record<string, unknown> = {}
+    applyAppSurfaceToolMeta(claudeWrapped, {
+      kind: 'tool_call',
+      toolName: 'mcp__kun__mcp_call',
+      arguments: { toolId: 'mcp_kun_canvas_canvas_create', arguments: { title: 'Claude Board' } }
+    })
+    expect(mcpAppArgumentsFromBlock(block(claudeWrapped))).toEqual({ title: 'Claude Board' })
+
+    const codexWrapped: Record<string, unknown> = {}
+    applyAppSurfaceToolMeta(codexWrapped, {
+      kind: 'tool_call',
+      toolName: 'mcp:kun/mcp_kun_canvas_canvas_create',
+      arguments: { title: 'Codex Board' }
+    })
+    expect(mcpAppArgumentsFromBlock(block(codexWrapped))).toEqual({ title: 'Codex Board' })
   })
 
   it('omits oversized result fields so pages re-read from their server', () => {

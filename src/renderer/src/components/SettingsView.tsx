@@ -1,3 +1,4 @@
+import { SettingsReadFailure } from './SettingsReadFailure'
 import {
   DEFAULT_WRITE_INLINE_COMPLETION_BASE_URL,
   DEFAULT_WRITE_WORKSPACE_ROOT,
@@ -254,7 +255,7 @@ export function SettingsView(): ReactElement {
     t
   })
 
-  const { loadWriteDebugEntries } = useSettingsViewBootstrap({
+  const { loadWriteDebugEntries, retryLoad } = useSettingsViewBootstrap({
     category, setCategory, form, setForm, setLoadError, setLogPath,
     setWriteCompletionDebugEntries, setWriteCompletionDebugSelectedId, setWriteDebugLoading,
     setWriteDebugError, extensionContributionSnapshotReady, extensionSettingsAvailable,
@@ -266,15 +267,6 @@ export function SettingsView(): ReactElement {
   useSettingsRouteSynchronization({
     settingsSection, setCategory, markArrival
   })
-
-  useEffect(() => {
-    return () => {
-      if (saveTimer.current) window.clearTimeout(saveTimer.current)
-      if (statusTimer.current) window.clearTimeout(statusTimer.current)
-      // Persist any debounced edit that hasn't been flushed yet (issue #602).
-      flushOnUnmountRef.current()
-    }
-  }, [])
 
   const portError = useMemo(() => {
     if (!form || typeof formPort !== 'number') return null
@@ -375,14 +367,7 @@ export function SettingsView(): ReactElement {
       loadError === 'PRELOAD_BRIDGE' ? t('preloadBridgeError') : t('loadFailed', { message: loadError })
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 bg-ds-main p-6 text-center">
-        <p className="max-w-md text-sm text-red-700 dark:text-red-300">{msg}</p>
-        <button
-          type="button"
-          className="rounded-xl bg-ds-userbubble px-4 py-2 text-sm font-medium text-ds-userbubbleFg"
-          onClick={guardedGoBack}
-        >
-          {t('back')}
-        </button>
+        <SettingsReadFailure message={msg} onRetry={retryLoad} onBack={guardedGoBack} />
       </div>
     )
   }

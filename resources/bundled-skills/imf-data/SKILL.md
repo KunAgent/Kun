@@ -1,8 +1,3 @@
----
-name: imf-data
-description: "Retrieve and analyze IMF macroeconomic series, forecasts, and reserve-composition data."
----
-
 # IMF Data
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

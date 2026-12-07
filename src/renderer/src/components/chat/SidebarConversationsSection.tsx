@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -10,10 +11,12 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, MessageCirclePlus, Plus, Search } from 'lucide-react'
 import type { NormalizedThread } from '../../agent/types'
 import { defaultConversationWorkspaceRoot, isConversationWorkspacePath } from '../../lib/workspace-path'
+import { ListExitRow } from '../sidebar/ListExitRow'
 import {
   SidebarIconButton,
   SidebarSearchField
 } from '../sidebar/SidebarPrimitives'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import {
   RenameThreadDialogState,
   ThreadRow,
@@ -86,6 +89,9 @@ export function SidebarConversationsSection({
   const [searchOpen, setSearchOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [deletingThreadIds, setDeletingThreadIds] = useState<Record<string, boolean>>({})
+  const threadExits = useListExitMotion<NormalizedThread>((thread) => thread.id)
+  const clearThreadExits = threadExits.clear
+  useEffect(() => { clearThreadExits() }, [clearThreadExits, conversationRoot, search])
   const [renameState, setRenameState] = useState<LocalRenameState | null>(null)
   const [sidebarOrder, setSidebarOrder] = useState<SidebarOrderRegistry>(() => readSidebarOrderRegistry())
   const [draggingThreadId, setDraggingThreadId] = useState<string | null>(null)
@@ -134,6 +140,11 @@ export function SidebarConversationsSection({
     search
   ])
 
+  const renderedConversationThreads = threadExits.merge(
+    `conv:${conversationOrderScope}:${search.trim()}`,
+    conversationThreads
+  )
+
   const conversationsHaveRunning = sidebarThreadsHaveRunningActivity(
     allConversationThreads,
     sidebarThreadActivityContext
@@ -144,14 +155,20 @@ export function SidebarConversationsSection({
     void onPinThread(threadId, pinned)
   }
 
-  const handleArchive = (threadId: string): void => {
-    void onArchiveThread(threadId)
-  }
-
-  const handleDelete = async (threadId: string): Promise<void> => {
+  const runRemovingAction = async (
+    threadId: string,
+    action: () => Promise<void>
+  ): Promise<void> => {
+    const errorBefore = useChatStore.getState().error
     setDeletingThreadIds((current) => ({ ...current, [threadId]: true }))
+    threadExits.hold(threadId)
     try {
-      await onDeleteThread(threadId)
+      await action()
+      const errorAfter = useChatStore.getState().error
+      if (errorAfter && errorAfter !== errorBefore) threadExits.cancel(threadId)
+      else threadExits.commit(threadId)
+    } catch {
+      threadExits.cancel(threadId)
     } finally {
       setDeletingThreadIds((current) => {
         const next = { ...current }
@@ -160,6 +177,13 @@ export function SidebarConversationsSection({
       })
     }
   }
+
+  const handleArchive = (threadId: string): void => {
+    void runRemovingAction(threadId, () => onArchiveThread(threadId))
+  }
+
+  const handleDelete = (threadId: string): Promise<void> =>
+    runRemovingAction(threadId, () => onDeleteThread(threadId))
 
   const openRename = (thread: NormalizedThread): void => {
     setRenameState({ thread, value: thread.title, submitting: false })
@@ -313,7 +337,7 @@ export function SidebarConversationsSection({
 
       {!collapsed ? (
         <div className="max-h-[40vh] min-h-0 shrink-0 overflow-y-auto px-1 pb-2 pt-0.5">
-          {conversationThreads.length === 0 ? (
+          {renderedConversationThreads.length === 0 ? (
             <button
               type="button"
               onClick={runtimeReady ? onNewConversation : undefined}
@@ -325,39 +349,42 @@ export function SidebarConversationsSection({
             </button>
           ) : null}
 
-          {conversationThreads.map((thread) => {
+          {renderedConversationThreads.map(({ item: thread, exiting }) => {
             const activity = sidebarThreadActivity(thread, sidebarThreadActivityContext)
-            return <ThreadRow
-              key={thread.id}
-              thread={thread}
-              active={activeThreadId === thread.id}
-              deleting={deletingThreadIds[thread.id] === true}
-              locale={locale}
-              showRunning={activity === 'running'}
-              showFailed={activity === 'failed'}
-              showUnread={activity === 'unread'}
-              showAwaitingInput={activity === 'awaiting-input'}
-              scheduledActivity={activity === 'scheduled'
-                ? scheduledThreadActivities[thread.id]
-                : undefined}
-              onSelect={() => onSelectThread(thread.id)}
-              onContextMenu={noOp}
-              onPreviewOpen={noOp}
-              onPreviewClose={noOp}
-              draggable={deletingThreadIds[thread.id] !== true}
-              dragging={draggingThreadId === thread.id}
-              dropPosition={dropTarget?.threadId === thread.id ? dropTarget.position : null}
-              onDragStart={(event) => handleDragStart(event, thread.id)}
-              onDragEnd={handleDragEnd}
-              onDragOver={(event) => handleDragOver(event, thread.id)}
-              onDragLeave={(event) => handleDragLeave(event, thread.id)}
-              onDrop={(event) => handleDrop(event, thread.id)}
-              onPin={() => handlePin(thread.id, thread.pinned !== true)}
-              onRename={() => openRename(thread)}
-              onArchive={() => handleArchive(thread.id)}
-              onDelete={() => void handleDelete(thread.id)}
-              onRestore={() => void onRestoreThread(thread.id)}
-            />
+            return (
+              <ListExitRow key={thread.id} exiting={exiting}>
+                <ThreadRow
+                  thread={thread}
+                  active={!exiting && activeThreadId === thread.id}
+                  deleting={!exiting && deletingThreadIds[thread.id] === true}
+                  locale={locale}
+                  showRunning={activity === 'running'}
+                  showFailed={activity === 'failed'}
+                  showUnread={activity === 'unread'}
+                  showAwaitingInput={activity === 'awaiting-input'}
+                  scheduledActivity={activity === 'scheduled'
+                    ? scheduledThreadActivities[thread.id]
+                    : undefined}
+                  onSelect={() => onSelectThread(thread.id)}
+                  onContextMenu={noOp}
+                  onPreviewOpen={noOp}
+                  onPreviewClose={noOp}
+                  draggable={!exiting && deletingThreadIds[thread.id] !== true}
+                  dragging={!exiting && draggingThreadId === thread.id}
+                  dropPosition={!exiting && dropTarget?.threadId === thread.id ? dropTarget.position : null}
+                  onDragStart={(event) => handleDragStart(event, thread.id)}
+                  onDragEnd={handleDragEnd}
+                  onDragOver={(event) => handleDragOver(event, thread.id)}
+                  onDragLeave={(event) => handleDragLeave(event, thread.id)}
+                  onDrop={(event) => handleDrop(event, thread.id)}
+                  onPin={() => handlePin(thread.id, thread.pinned !== true)}
+                  onRename={() => openRename(thread)}
+                  onArchive={() => handleArchive(thread.id)}
+                  onDelete={() => void handleDelete(thread.id)}
+                  onRestore={() => void onRestoreThread(thread.id)}
+                />
+              </ListExitRow>
+            )
           })}
         </div>
       ) : null}

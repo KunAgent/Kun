@@ -16,16 +16,12 @@ import type {
   ModelProviderTokenPlanRegion
 } from '@shared/model-provider-presets'
 import {
-  ExternalLink,
   Lock
 } from 'lucide-react'
 import {
   type ReactElement
 } from 'react'
 import { sharedModelConnectionHasUsableCredential } from '../lib/provider-credential-readiness'
-import { useChatStore } from '../store/chat-store'
-import { useHarnessStore } from '../store/harness-store'
-import { ClaudeSubscriptionSection } from './claude-subscription-section'
 import {
   SecretInput,
   SettingsTabPanel,
@@ -43,7 +39,7 @@ import {
   MODEL_ENDPOINT_FORMAT_LABEL_KEYS,
   antigravityProviderCatalogPatch,
   geminiCliApiCatalogPatch,
-  isAgentSdkProvider, isCodexProvider, isCursorSubscriptionProvider,
+  isCodexProvider,
   isDelegatedEndpointProvider,
   isGeminiCliApiSubscriptionProvider, isGeminiSubscriptionProvider, isGrokSubscriptionProvider,
   isOAuthSubscriptionProvider,
@@ -69,7 +65,7 @@ export { sharedModelConnectionHasUsableCredential } from '../lib/provider-creden
 
 
 export function ProviderConnectionAdvancedPanels({ view }: { view: Record<string, any> }): ReactElement {
-  const { t, showApiKey, selectControlClass, zh, sharedConnectionsError, credentialRevealError, activeTab, expandedCapabilities, activeProvider, activeRetry, canEditActiveProviderId, patchProviderProfile, updateModelProvider, updateActiveProviderCredential, toggleActiveProviderCredentialVisibility, flushSharedProviderCredential, updateModelProviderImage, removeModelProviderImage, updateModelProviderId, activeProbe, probeNotice, activeBaseUrlInvalid, activeImageBaseUrlInvalid, activeMissingCredential, activeCursorAccount, activeCursorAccountFresh, activeCursorApiKeyUrl, activeSharedConnection, activeCredentialNeedsReplacement, activeApiKeyPlaceholder, activeApiKeyValue, activeCredentialRevealBusy, providerProxy, setGlobalNetworkOpen } = view
+  const { t, showApiKey, selectControlClass, zh, sharedConnectionsError, credentialRevealError, activeTab, expandedCapabilities, activeProvider, activeRetry, canEditActiveProviderId, patchProviderProfile, updateModelProvider, updateActiveProviderCredential, toggleActiveProviderCredentialVisibility, flushSharedProviderCredential, updateModelProviderImage, removeModelProviderImage, updateModelProviderId, activeProbe, probeNotice, activeBaseUrlInvalid, activeImageBaseUrlInvalid, activeMissingCredential, activeSharedConnection, activeCredentialNeedsReplacement, activeApiKeyPlaceholder, activeApiKeyValue, activeCredentialRevealBusy, providerProxy, setGlobalNetworkOpen } = view
   const activeProviderNeedsApiKey = modelProviderRequiresApiKey(activeProvider)
   const activeProviderAcceptsApiKey = activeProviderNeedsApiKey ||
     !resolveModelProviderPresetSource(activeProvider)
@@ -156,98 +152,11 @@ export function ProviderConnectionAdvancedPanels({ view }: { view: Record<string
                       )}
                       t={t}
                     />
-                  ) : isCursorSubscriptionProvider(activeProvider) ? (
-                    <div className="grid gap-3">
-                      <div className="grid gap-2 rounded-lg border border-ds-border bg-ds-main/30 px-3 py-2 text-[12px] leading-5 text-ds-muted sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-                        <p>{t('cursorSubscriptionNote')}</p>
-                        {activeCursorApiKeyUrl ? (
-                          <button
-                            type="button"
-                            className={settingsButtonClass({ className: 'w-fit shrink-0' })}
-                            onClick={() => {
-                              if (typeof window.kunGui?.openExternal !== 'function') return
-                              void window.kunGui.openExternal(activeCursorApiKeyUrl).catch(() => undefined)
-                            }}
-                          >
-                            {t('cursorSubscriptionGetApiKey')}
-                            <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.9} />
-                          </button>
-                        ) : null}
-                      </div>
-                      <div className="grid gap-2 rounded-lg border border-ds-border bg-ds-main/30 px-3 py-2 text-[12px] leading-5 text-ds-muted sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
-                        data-cursor-subscription-agent-hint>
-                        <p>{t('cursorSubscriptionAgentHint')}</p>
-                        <button
-                          type="button"
-                          className={settingsButtonClass({ className: 'w-fit shrink-0' })}
-                          onClick={() => {
-                            useHarnessStore.setState({ settingsHarnessId: 'cursor' })
-                            useChatStore.getState().openSettings('agentsHarnesses')
-                          }}
-                        >
-                          {t('cursorSubscriptionOpenAgent')}
-                        </button>
-                      </div>
-                      <label className={fieldLabelClass}>
-                        {t('modelProviderApiKey')}
-                        <SecretInput
-                          className="min-h-11 !rounded-lg"
-                          value={activeApiKeyValue}
-                          onChange={updateActiveProviderCredential}
-                          onBlur={() => { void flushSharedProviderCredential(activeProvider.id) }}
-                          visible={showApiKey}
-                          onToggleVisibility={() => { void toggleActiveProviderCredentialVisibility() }}
-                          toggleBusy={activeCredentialRevealBusy}
-                          placeholder={activeApiKeyPlaceholder}
-                          autoComplete="off"
-                          showLabel={t('showSecret')}
-                          hideLabel={t('hideSecret')}
-                        />
-                        {credentialRevealError ? (
-                          <span className="text-[12px] font-normal text-amber-600 dark:text-amber-300">
-                            {credentialRevealError}
-                          </span>
-                        ) : !activeProvider.apiKey.trim() && activeCredentialNeedsReplacement ? (
-                          <span className="text-[12px] font-normal text-amber-600 dark:text-amber-300">
-                            {activeSharedConnection?.credentialStatus === 'unreadable'
-                              ? zh
-                                ? '现有凭据无法读取。请输入新值以安全替换它。'
-                                : 'The existing credential cannot be read. Enter a new value to replace it safely.'
-                              : zh
-                                ? '未找到可用凭据。请输入新值以继续。'
-                                : 'No usable credential is stored. Enter a new value to continue.'}
-                          </span>
-                        ) : !activeProvider.apiKey.trim() &&
-                          sharedModelConnectionHasUsableCredential(activeSharedConnection) ? (
-                            <span className="text-[12px] font-normal text-ds-muted">
-                              {zh
-                                ? '凭据已安全保存在共享连接中。输入新值可替换现有凭据。'
-                                : 'The credential is stored securely in the shared connection. Enter a new value to replace it.'}
-                            </span>
-                          ) : null}
-                      </label>
-                      {activeCursorAccountFresh && activeCursorAccount ? (
-                        <p className="text-[12px] leading-5 text-ds-muted">
-                          {t('cursorSubscriptionAccount', {
-                            account: activeCursorAccount.label,
-                            keyName: activeCursorAccount.apiKeyName
-                          })}
-                        </p>
-                      ) : null}
-                    </div>
                   ) : isGrokSubscriptionProvider(activeProvider) ? (
                     <GrokLoginSection
                       provider={activeProvider}
                       configured={sharedModelConnectionHasUsableCredential(activeSharedConnection)}
                       onCredentialChange={(apiKey) => updateModelProvider(activeProvider.id, { apiKey })}
-                      t={t}
-                    />
-                  ) : isAgentSdkProvider(activeProvider) ? (
-                    <ClaudeSubscriptionSection
-                      provider={activeProvider}
-                      configured={sharedModelConnectionHasUsableCredential(activeSharedConnection)}
-                      onTokenChange={(token) => updateModelProvider(activeProvider.id, { apiKey: token })}
-                      onModelsChange={(models) => updateModelProvider(activeProvider.id, { models })}
                       t={t}
                     />
                   ) : (
@@ -402,17 +311,9 @@ export function ProviderConnectionAdvancedPanels({ view }: { view: Record<string
                     <p className="text-[12px] leading-5 text-ds-muted">
                       {t('geminiCliApiEndpointLocked')}
                     </p>
-                  ) : isCursorSubscriptionProvider(activeProvider) ? (
-                    <p className="text-[12px] leading-5 text-ds-muted">
-                      {t('cursorEndpointLocked')}
-                    </p>
                   ) : isGrokSubscriptionProvider(activeProvider) ? (
                     <p className="text-[12px] leading-5 text-ds-muted">
                       {t('grokEndpointLocked')}
-                    </p>
-                  ) : isAgentSdkProvider(activeProvider) ? (
-                    <p className="text-[12px] leading-5 text-ds-muted">
-                      {t('claudeEndpointLocked')}
                     </p>
                   ) : activeProvider.endpointFormat === 'custom_endpoint' ? (
                     <p className="text-[12px] leading-5 text-ds-muted">

@@ -1,3 +1,4 @@
+import { redactSecretText } from '../config/secret-redaction.js'
 import { agentStableId } from '../agents/agent-identity-service.js'
 import { kunToolPermissionModeSettings } from '../contracts/policy.js'
 import type { ThreadRecord } from '../contracts/threads.js'
@@ -20,14 +21,23 @@ export const workbenchTurnKey = (linkId: string) => 'workbench-' + linkId
 const fail = async (bridge: WorkbenchBridge, link: WorkbenchLink, error: string) => {
   const wakes = (link.origin.kind === 'tool' || link.origin.kind === 'series') &&
     (link.request.report === 'final' || link.request.report === 'failure')
+  const sanitized = redactSecretText(error).slice(0, 2000)
   await updateWorkbenchLink(bridge.store, link.roomId, link.id, (current) => current.cancelRequested ? null :
-    ({ status: 'failed', error: error.slice(0, 2000), ...(wakes ? { reported: false } : {}) }))
+    ({ status: 'failed', error: sanitized, ...(wakes ? { reported: false } : {}) }))
   if (wakes) bridge.reportPending.add(link.id)
 }
 
-/** First turn of a handed-over task, built by the host from the card the user accepted. */
+/** First turn (or rate-limit auto-resume turn) of a handed-over task, built by the host from the card the user accepted. */
 export function taskPrompt(link: WorkbenchLink, agentName: string): string {
   const request = link.request
+  if ((link.usageLimitRetries ?? 0) > 0) {
+    return [
+      'Previous execution paused due to a provider usage or rate limit and has resumed automatically.',
+      'Inspect the current workspace and prior turns, preserve already completed work, and finish the remaining task cleanly.',
+      `Original goal:\n${request.goal || request.title}`,
+      request.acceptance ? `Acceptance criteria:\n${request.acceptance}` : ''
+    ].filter(Boolean).join('\n\n')
+  }
   return [
     request.goal || request.title,
     request.acceptance ? `Acceptance criteria:\n${request.acceptance}` : '',

@@ -1,10 +1,14 @@
 import { ROOM_REQUEST_ATTENTION_STATUSES } from './room-activity-predicates.js'
 import type { RoomStore } from './room-store.js'
+import type { WorkbenchLink } from '../contracts/workbench-links.js'
+import { isWorkbenchLinkSnoozed } from '../workbench-bridge/usage-limit-wait.js'
 
 const taskRunning = ['queued', 'running', 'waiting_dependency', 'stopping']
 const taskAttention = ['needs_input', 'needs_approval', 'recovery_required', 'failed', 'awaiting_acceptance']
 const integrationRunning = ['preparing', 'validating']
 const integrationAttention = ['recovery_required', 'conflict', 'ready', 'failed']
+const workbenchRunning = ['queued', 'running']
+const workbenchAttention = ['needs_attention', 'awaiting_confirmation', 'plan_ready', 'recovery_required']
 type ActivityProjection = {
   task?: { status: string; requestId?: string }
   requestId?: string
@@ -60,6 +64,26 @@ export async function roomActivitySummary(store: RoomStore, roomId?: string) {
       if (rows.length < 1000) break
       afterSeq = rows.at(-1)!.seq
     }
+  }
+  const nowMs = Date.now()
+  let wbAfterSeq: number | undefined
+  for (;;) {
+    const wbRows = await store.list<WorkbenchLink>('workbench_link', {
+      roomId, order: 'asc', afterSeq: wbAfterSeq, limit: 1000,
+      status: [...workbenchRunning, ...workbenchAttention]
+    })
+    for (const row of wbRows) {
+      if (!row.roomId || await deleted(row.roomId)) continue
+      const link = row.value
+      if (link.kind === 'watch') continue
+      const key = JSON.stringify([row.roomId, 'workbench', row.id])
+      if (workbenchRunning.includes(link.status)) running.add(key)
+      if (workbenchAttention.includes(link.status) && !isWorkbenchLinkSnoozed(link, nowMs)) {
+        attention.add(key)
+      }
+    }
+    if (wbRows.length < 1000) break
+    wbAfterSeq = wbRows.at(-1)!.seq
   }
   return { runningCount: running.size, attentionCount: attention.size, attentionKeys: [...attention] }
 }

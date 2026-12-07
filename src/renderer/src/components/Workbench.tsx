@@ -97,13 +97,14 @@ import type { DevPreviewContextDraft } from './DevBrowserPanel'
 import { createDevPreviewComposerContextAttachment } from '../lib/dev-preview-composer-context'
 import { useWorkbenchFocusedCanvasController } from './workbench/useWorkbenchFocusedCanvasController'
 import { useWorkbenchGraphRuntimeState } from './workbench/useWorkbenchGraphRuntimeState'
+import { readComposerDraft, setComposerDraft } from '../store/composer-draft-store'
 
 export function Workbench(): ReactElement {
   const { t, i18n } = useTranslation('common')
   const {
     threads, adeThreads, threadSearch, showArchivedThreads, activeThreadId, adeDraftOpen, threadLoadingId, activeThreadRelation,
     activeThreadParentId, selectThread, createThread, createConversation, blocks,
-    liveReasoning, liveAssistant, error, runtimeErrorDetail, runtimeStatus, busy,
+    error, runtimeErrorDetail, runtimeStatus, busy,
     currentTurnOrchestration,
     route, pluginHostRoute, workspaceRoot, conversationWorkspaceRoot, runtimeConnection,
     codeWorkspaceRoots, selectWorkspaceRoot,
@@ -144,7 +145,7 @@ export function Workbench(): ReactElement {
     extensionComposerContexts,
     attachExtensionComposerContext
   })
-  const [input, setInput] = useState('')
+  const setInput = setComposerDraft
   const { useWorktreePool, setUseWorktreePool, worktreeBranch, setWorktreeBranch } = useCodeWorkspaceIntent()
   const [connectPhoneSidebarOpen, setConnectPhoneSidebarOpen] = useState(false)
   const [connectPhoneInitialTarget, setConnectPhoneInitialTarget] = useState<'feishu' | 'lark' | 'weixin' | 'telegram'>('feishu')
@@ -169,7 +170,7 @@ export function Workbench(): ReactElement {
     activeThreadId, threads, workspaceRoot, activeSkillWorkspace: taskActiveSkillWorkspace,
     createThread, deleteThread, setComposerMode, setComposerOrchestration,
     composerMode, composerOrchestration,
-    runtimeConnection, composerInput: input
+    runtimeConnection
   })
   const designDocuments = useDesignWorkspaceStore((s) => s.documents)
   const { focusModeEnabled, runtimeLogPath, toggleTheme, uiModeCameosEnabled, updateFocusMode } =
@@ -233,19 +234,16 @@ export function Workbench(): ReactElement {
 
   const stageInsetClass = 'ds-stage-inset'
   const prevThreadId = useRef<string | null>(null)
-  const inputRef = useRef('')
   const {
     activeClawChannel, activeCodeCanvasWorkspace, activeSkillWorkspace, codeThreads,
     currentSideConversations, currentSideRunningCount, devPreviewBlocks,
     latestAutoOpenDevPreviewSignal, latestDevPreviewUrl,
-    timelineBlocks, timelineLiveAssistant, timelineLiveReasoning
+    timelineBlocks
   } = useWorkbenchDerivedState({
     activeClawChannelId,
     activeThreadId,
     blocks,
     clawChannels,
-    liveAssistant,
-    liveReasoning,
     sideConversations,
     threads,
     workspaceRoot
@@ -332,7 +330,6 @@ export function Workbench(): ReactElement {
     activeThreadId,
     codeThreads,
     conversationWorkspaceRoot,
-    input,
     rightPanelMode,
     runtimeConnection,
     workspaceRoot,
@@ -377,9 +374,6 @@ export function Workbench(): ReactElement {
     if (!linkedSddDraft) return
     void openSddRequirementDraftFromHistory(linkedSddDraft)
   }, [linkedSddDraft, openSddRequirementDraftFromHistory])
-  const showDevPreviewCard =
-    route === 'chat' &&
-    latestDevPreviewUrl !== null
 
   const {
     closeCodeRightTool,
@@ -389,7 +383,7 @@ export function Workbench(): ReactElement {
     openWorkspaceFileTreeTab,
     toggleCodeRightWorkspace
   } = useWorkbenchRightTools({
-    input, inputRef, prevThreadId, activeThreadId,
+    prevThreadId, activeThreadId,
     activeThreadDesignDocumentId: lockedDesignProfile?.documentTarget.documentId,
     activeGuiPlan, rightPanelMode, sidePanel,
     currentSideConversations, designWorkspaceRoot, workspaceRoot, fileTreeWorkspaceRoot,
@@ -514,7 +508,7 @@ export function Workbench(): ReactElement {
     startNewSddAssistantConversation
   } = useWorkbenchSddTurnController({
     activeGuiPlan, attachmentUploadEnabled, blocks, busy, composerAttachments, composerMode,
-    composerModelGroups, composerReasoningEffort, composerFastMode, input, resolvedWriteAssistantProviderId,
+    composerModelGroups, composerReasoningEffort, composerFastMode, resolvedWriteAssistantProviderId,
     runtimeConnection, runtimeInfo, selectedModelSupportsImageInput, sendMessage, sendPlanTurn,
     setAttachmentUploadError, setComposerMode, setError, setInput, setWriteAssistantModel,
     writeAssistantModel, clearComposerAttachments, ensureSddAssistantThreadForDraft, getAttachmentScope,
@@ -531,18 +525,18 @@ export function Workbench(): ReactElement {
     buildCodeCanvasOutboundPrompt, clearComposerAttachments, removeComposerAttachments, clearComposerFileReferences, restoreComposerAttachments, restoreComposerFileReferences,
     composerAttachments, composerFileReferences, composerMode, composerModel, composerProviderId,
     composerModelGroups, composerReasoningEffort, composerFastMode, getAttachmentScope,
-    handleGuiPlanCommand, input, resetClawChannelSession, requestAutoPlanBuild, rightPanelMode, route,
+    handleGuiPlanCommand, resetClawChannelSession, requestAutoPlanBuild, rightPanelMode, route,
     selectClawChannel, sendMessage, sendPlanTurn, sendSddAssistantPrompt,
     setAttachmentUploadError, setClawChannelModel, setError, setInput, threads, workspaceRoot,
     appendLocalClawTurn
   })
   const handleSend = useCallback((): void => {
     if (route === 'chat' && !activeSddDraft && taskSurface === 'design') {
-      void sendDesignPrompt(input)
+      void sendDesignPrompt(readComposerDraft())
       return
     }
     handleCodeSend()
-  }, [activeSddDraft, handleCodeSend, input, route, sendDesignPrompt, taskSurface])
+  }, [activeSddDraft, handleCodeSend, route, sendDesignPrompt, taskSurface])
 
   const {
     closeRightPanel, exploreSddRequirementInDesign, openCodeMode, openAdeMode, openPluginsView, openExtensionsView, openBoardView, openScheduleView,
@@ -586,7 +580,7 @@ export function Workbench(): ReactElement {
     startNewDesignCanvasConversation,
     leftSidebarCollapsed,
     toggleLeftSidebar,
-    input, setInput, composerMode, setComposerMode, composerOrchestration, graphEnabled,
+    setInput, composerMode, setComposerMode, composerOrchestration, graphEnabled,
     autoPlanBuildEnabled,
     taskSurface, taskSurfaceLocked, taskSurfaceTransitioning, designTaskProfile, designProfileLocked,
     threadHasDesignDocument, lockedDesignProfile, onTaskSurfaceChange, onDesignTaskProfileChange,
@@ -607,7 +601,7 @@ export function Workbench(): ReactElement {
     setUseWorktreePool, createThread, activeSkillWorkspace, reviewActiveThread,
     updateComposerExecutionSettings, spawnSideConversation, openSideConversationDraft,
     startNewSddRequirement,
-    blocks, liveReasoning, liveAssistant, probeRuntime, runtimeStatus, runtimeLogPath,
+    blocks, probeRuntime, runtimeStatus, runtimeLogPath,
     error, runtimeErrorDetail, stageInsetClass, t, rightPanelMode, closeRightPanelTab,
     closeRightPanel, buildGuiPlan, verifyGuiPlan, replanChangedRequirements, setRightPanelMode,
     rightPanelVisible, rightSidebarWidth, beginRightResize, writeAssistantOpen,
@@ -653,12 +647,12 @@ export function Workbench(): ReactElement {
     designWorkspaceRoot, workspaceRoot, designAssistantModel, resolvedDesignAssistantProviderId,
     designAssistantPickList, setDesignAssistantModel, designComposerReasoningEffort,
     composerFastMode, setDesignComposerReasoningEffort, setComposerFastMode, designContextChips,
-    removeDesignContextChip, input, rightPanel, writeRuntimeBanner, writeAssistantStageProps, setInput, sendWritePrompt,
+    removeDesignContextChip, rightPanel, writeRuntimeBanner, writeAssistantStageProps, setInput, sendWritePrompt,
     conversationRuntimeBanner, activeSddDraft, rightPanelMode, toggleSddAssistantPanel,
     quoteToSddAssistant, sendSddPrototypeTurn, exploreSddRequirementInDesign, handleSddNextStep,
     dismissActiveSddDraft, sddDraftOperationStatus, stageInsetClass, uiModeCameosEnabled,
-    timelineBlocks, timelineLiveReasoning, timelineLiveAssistant, error, guiPlanSaveStatus,
-    graphEnabled, showDevPreviewCard, latestDevPreviewUrl, threads, activeThreadParentId,
+    timelineBlocks, error, guiPlanSaveStatus,
+    graphEnabled, latestDevPreviewUrl, threads, activeThreadParentId,
     activeThreadRelation, graphChildContext, chatComposerProps, activeSkillWorkspace,
     terminalOpen, fileTreeWorkspaceRoot, terminalHeight, codeRightTabs, probeRuntime,
     buildGuiPlan, openGuiPlanPanel, setRightPanelMode, reviewActiveThread, openDevPreview,
@@ -692,7 +686,6 @@ export function Workbench(): ReactElement {
         claw: openClaw, board: openBoardView, schedule: openScheduleView, workflow: openWorkflowView, wardrobe: () => setRoute('wardrobe'), artifacts: () => setRoute('artifacts'), colab: () => setRoute('colab') },
         openSettings, openThread, selectWorkspaceRoot, selectExtension: selectRightRailExtension,
         openCode, setInput, setError, setComposerModel, archiveThread, pinThread }}
-      input={input}
     />
   </>
 }

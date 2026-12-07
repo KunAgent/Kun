@@ -6,6 +6,10 @@ import { Bot, Check, Plug, Search, Sparkles, Wrench, X } from 'lucide-react'
 import type { KunSubagentProfileV1 } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { ModelSelect, ReasoningEffortPicker } from './SubagentProfileControls'
+import { useAccountModelGroups } from '../../hooks/use-account-model-groups'
+import { managedAccountForRoute } from '../../../../../kun/src/contracts/harness-accounts'
+import { harnessDefaultsSnapshot } from '../../lib/harness-defaults'
+import { harnessCredentialLabelKey } from '../../lib/harness-connection-presentation'
 import { SubagentRosterStatus } from './SubagentRosterStatus'
 import { harnessRowAvailable, harnessRowRunsTurns, loadHarnesses, loadHarnessProviderGroups, useHarnessStore } from '../../store/harness-store'
 import {
@@ -41,6 +45,15 @@ export function ProfileDialog({
   const harnessRows = useHarnessStore((state) => state.rows)
   const aliasModels = useHarnessStore((state) => d.harnessId ? state.providerGroups[d.harnessId]?.aliasGroups : undefined)
   const selectedHarness = harnessRows.find((row) => row.definition.id === d.harnessId)
+  const modelGroups = useAccountModelGroups(d, groups)
+  const selectRoute = (harnessId: string | undefined, mode?: KunSubagentProfileV1['credentialMode']): void => {
+    const row = harnessRows.find((candidate) => candidate.definition.id === harnessId)
+    const defaults = harnessId ? harnessDefaultsSnapshot()[harnessId] : undefined
+    const available = row ? readyHarnessProfiles(row).filter((p) => !mode || p.credentialMode === mode) : []
+    const chosen = available.find((p) => p.credentialMode === defaults?.credentialMode && p.providerId === defaults?.providerId && !p.gatewayBinding) ?? available[0]
+    setD((previous) => ({ ...previous, harnessId, credentialMode: mode ?? chosen?.credentialMode,
+      providerId: chosen?.providerId, model: undefined, gatewayBinding: chosen?.gatewayBinding }))
+  }
   const aliasProfiles = selectedHarness ? readyHarnessProfiles(selectedHarness).filter((profile) => profile.gatewayBinding) : []
   useEffect(() => { if (d.harnessId) void loadHarnessProviderGroups(d.harnessId) }, [d.harnessId])
 
@@ -66,7 +79,7 @@ export function ProfileDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-ds-border bg-ds-main shadow-2xl">
+      <div className="flex max-h-[min(100%,90dvh)] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-ds-border bg-ds-main shadow-2xl">
         <div className="flex shrink-0 items-center gap-2 border-b border-ds-border px-4 py-3">
           <Bot className="h-4 w-4 text-ds-muted" />
           <span className="text-sm font-semibold text-ds-ink">
@@ -148,22 +161,15 @@ export function ProfileDialog({
             {d.gatewayBinding ? <code>{d.model}</code> : <ModelSelectFull
               value={d.model ?? ''}
               providerId={d.providerId ?? ''}
-              groups={groups}
-              onChange={(m, pid) => setD((p) => ({ ...p, model: m || undefined, providerId: pid || undefined }))}
+              groups={modelGroups}
+              onChange={(m, pid) => setD((p) => ({ ...p, model: m || undefined,
+                providerId: !m && managedAccountForRoute(p.harnessId, p.credentialMode) ? p.providerId : pid || undefined }))}
             />}
           </Field>
           <Field label={t('adeSettings.profileHarness', 'Agent (harness)')}>
             <select
               value={d.harnessId ?? ''}
-              onChange={(e) => {
-                const harnessId = e.target.value || undefined
-                setD((p) => ({
-                  ...p,
-                  harnessId,
-                  gatewayBinding: undefined,
-                  credentialMode: harnessId ? p.credentialMode : undefined
-                }))
-              }}
+              onChange={(e) => selectRoute(e.target.value || undefined)}
               className="w-full rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-1.5 text-sm"
             >
               <option value="">{t('adeSettings.profileHarnessKun', 'Kun (native loop)')}</option>
@@ -182,14 +188,12 @@ export function ProfileDialog({
               <Field label={t('adeSettings.profileCredentialMode', 'Credentials')}>
                 <select
                   value={d.credentialMode ?? ''}
-                  onChange={(e) =>
-                    setD((profile) => ({ ...profile, credentialMode: (e.target.value || undefined) as KunSubagentProfileV1['credentialMode'], gatewayBinding: undefined }))
-                  }
+                  onChange={(e) => selectRoute(d.harnessId, (e.target.value || undefined) as KunSubagentProfileV1['credentialMode'])}
                   className="w-full rounded-md border border-ds-border bg-[var(--ds-surface-elevated)] px-3 py-1.5 text-sm"
                 >
                   <option value="">{t('adeSettings.profileCredentialDefault', 'Harness default')}</option>
                   {row.definition.credentialModes.map((mode) => (
-                    <option key={mode} value={mode}>{mode}</option>
+                    <option key={mode} value={mode}>{t(harnessCredentialLabelKey(row.definition.id, mode))}</option>
                   ))}
                 </select>
               </Field>
@@ -236,7 +240,7 @@ export function ProfileDialog({
           <Field label={t('subagentsPanel.reasoning', 'Reasoning')}>
             <ReasoningEffortPicker
               value={normalizeStoredReasoning(d.reasoningEffort)}
-              options={resolveReasoningOptions(groups, d.model ?? '', d.providerId ?? '')}
+              options={resolveReasoningOptions(modelGroups, d.model ?? '', d.providerId ?? '')}
               onChange={(effort) =>
                 setD((p) => ({ ...p, reasoningEffort: effort === 'off' ? undefined : effort }))
               }

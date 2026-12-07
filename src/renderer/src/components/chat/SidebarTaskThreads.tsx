@@ -5,6 +5,8 @@ import type { NormalizedThread } from '../../agent/types'
 import { useActivityStore } from '../../store/activity-store'
 import { SidebarActivityIndicator } from '../sidebar/SidebarActivityIndicator'
 import { SidebarIconButton } from '../sidebar/SidebarPrimitives'
+import { ListExitRow } from '../sidebar/ListExitRow'
+import type { ListExitController, ListExitEntry } from '../sidebar/use-list-exit-motion'
 import type { SidebarThreadActivity } from './sidebar-project-selectors'
 import { loadCollapsedTaskGroups, saveCollapsedTaskGroups, strongestTaskActivity, taskGroupCounts, taskGroupIsFinished } from './sidebar-task-threads'
 import { AgentIcon } from '../agent-icon'
@@ -19,6 +21,7 @@ type SidebarTaskThreadsValue = {
   onContextMenu: (event: ReactMouseEvent<HTMLDivElement>, thread: NormalizedThread) => void
   onArchive: (thread: NormalizedThread) => void | Promise<void>
   onDelete: (thread: NormalizedThread) => void | Promise<void>
+  threadExits?: ListExitController<NormalizedThread>
 }
 
 type TaskGroupState = {
@@ -47,6 +50,7 @@ export function SidebarTaskThreadsProvider({ value, children }: { value: Sidebar
 
 export type SidebarTaskGroup = {
   children: NormalizedThread[]
+  childEntries: ListExitEntry<NormalizedThread>[]
   workers: SidebarWorkerRow[]
   collapsed: boolean
   toggle: () => void
@@ -59,20 +63,24 @@ export type SidebarTaskGroup = {
 export function useSidebarTaskGroup(parentId: string): SidebarTaskGroup | null {
   const context = useContext(TaskThreadsContext)
   const children = context?.childrenByParent.get(parentId) ?? NO_THREADS
+  const childEntries = context?.threadExits
+    ? context.threadExits.merge(`task:${parentId}`, children)
+    : children.map((item) => ({ item, exiting: false }))
+  const hasExitingChild = childEntries.some((entry) => entry.exiting)
   const workers = context?.workersByParent.get(parentId) ?? NO_WORKERS
-  const activities = [...children.map((child) => context!.activityOf(child)), ...workers.map((worker) => worker.activity)]
-  const finished = taskGroupIsFinished(activities)
+  const activities = [...childEntries.map((entry) => context!.activityOf(entry.item)), ...workers.map((worker) => worker.activity)]
+  const finished = !hasExitingChild && taskGroupIsFinished(activities)
   const [expanded, setExpanded] = useState(false)
   // A finished group's manual expansion lasts only for this execution cycle.
   useEffect(() => { setExpanded(false) }, [finished, parentId])
-  if (!context || (!children.length && !workers.length)) return null
+  if (!context || (!childEntries.length && !workers.length)) return null
   const activeChild = children.some((child) => child.id === context.activeThreadId) ||
     workers.some((worker) => worker.threadId === context.activeThreadId)
   // Keep the open conversation visible while working, not after it has ended.
   const collapsed = finished ? context.collapsed.has(parentId) || !expanded
-    : context.collapsed.has(parentId) && !activeChild
+    : context.collapsed.has(parentId) && !activeChild && !hasExitingChild
   return {
-    children, workers, collapsed, toggle: () => {
+    children, childEntries, workers, collapsed, toggle: () => {
       context.setGroupCollapsed(parentId, !collapsed)
       setExpanded(finished && collapsed)
     },
@@ -111,7 +119,13 @@ export function TaskGroupChip({ group }: { group: SidebarTaskGroup }): ReactElem
         : <Split className="h-2.5 w-2.5" strokeWidth={2} aria-hidden />
   const workersOnly = !group.children.length
   const running = group.workers.filter((worker) => worker.activity === 'running').length
-  const label = group.collapsed ? group.children.length + group.workers.length
+  const totalItems = group.children.length + group.workers.length
+  const failedItems = group.collapsed && group.activity === 'failed'
+    ? group.workers.filter((worker) => worker.activity === 'failed').length +
+      group.children.filter((child) => child.status === 'failed' || child.latestTurnStatus === 'failed').length
+    : 0
+  const label = group.collapsed
+    ? (failedItems > 0 && failedItems < totalItems ? `${failedItems}/${totalItems}` : totalItems)
     : workersOnly ? (running || group.workers.length) : `${group.started}/${group.total}`
   const title = workersOnly ? t('taskSuggestion.sidebar.workers', { count: group.workers.length })
     : t('taskSuggestion.sidebar.count', { started: group.started, total: group.total })
@@ -163,7 +177,11 @@ export function TaskThreadChildren({ parentId, group }: { parentId: string; grou
   if (!context || group.collapsed) return null
   return <div role="group" data-task-thread-children={parentId}
     className="relative ml-[17px] mt-0.5 flex flex-col gap-0.5 pl-2.5 before:absolute before:bottom-3 before:left-0 before:top-0 before:border-l before:border-ds-border before:content-['']">
-    {group.children.map((child) => <TaskThreadRow key={child.id} thread={child} parentId={parentId} context={context} />)}
+    {group.childEntries.map(({ item: child, exiting }) => (
+      <ListExitRow key={child.id} exiting={exiting} gap={2}>
+        <TaskThreadRow thread={child} parentId={parentId} context={context} />
+      </ListExitRow>
+    ))}
     {group.workers.length ? <WorkerRows workers={group.workers} labelled={group.children.length > 0} context={context} /> : null}
   </div>
 }

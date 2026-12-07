@@ -4,14 +4,21 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
+import { defaultKunRuntimeSettings } from '@shared/app-settings-kun-defaults'
 import { withHarnessReadiness } from '@shared/test-support/harness-readiness'
 import i18n from '../../i18n'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
 import { FloatingComposerSurfaceView } from './FloatingComposerSurfaceView'
+import { FloatingComposerModelPicker } from './FloatingComposerModelPicker'
+import { useHarnessStore } from '../../store/harness-store'
+import { AgentCenter } from '../ade/AgentCenter'
+import { ComposerAgentRail, type ComposerAgentRailProps } from './ComposerAgentRail'
 
 const state = vi.hoisted(() => ({ composerHarnessId: '', runtimeConnection: 'ready', setComposerHarness: vi.fn() }))
 vi.mock('../../store/chat-store', () => ({
-  useChatStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state })
+  useChatStore: Object.assign((selector: (value: typeof state) => unknown) => selector(state), {
+    getState: () => state, subscribe: () => () => {}
+  })
 }))
 vi.mock('./FloatingComposerFooterView', () => ({ FloatingComposerFooterView: () => createElement('div', { 'data-usage-footer': true }) }))
 vi.mock('./KnowledgeBasePicker', () => ({ KnowledgeBasePicker: () => null }))
@@ -40,8 +47,10 @@ beforeEach(async () => {
     FileText: empty, FloatingComposerAgentPicker: () => createElement('div', { 'data-kun-persona-picker': true }),
     FloatingComposerAttachments: empty, FloatingComposerContextCapacity: empty,
     FloatingComposerExecutionPicker: empty, FloatingComposerIsolationPicker: empty,
-    FloatingComposerModelPicker: ({ composerModelGroups }: { composerModelGroups: ModelProviderModelGroup[] }) =>
-      createElement('div', { 'data-test-model-providers': composerModelGroups.map((group) => group.providerId).join(',') }),
+    FloatingComposerModelPicker: ({ composerModelGroups, agentRail }: { composerModelGroups: ModelProviderModelGroup[]; agentRail?: ComposerAgentRailProps }) =>
+      createElement('div', { 'data-test-model-providers': composerModelGroups.map((group) => group.providerId).join(',') },
+        agentRail ? createElement(ComposerAgentRail, { ...agentRail, browsedHarnessId: agentRail.controls.harnessId,
+          onBrowse: vi.fn(), t: i18n.getFixedT('en', 'common') }) : null),
     FloatingComposerTaskProfile: () => createElement('div', { 'data-design-task-profile': true }),
     FloatingComposerTaskSurfacePicker: empty,
     Bot: empty, Folder: empty, GitBranchPicker: empty, ListTodo: empty, Loader2: empty,
@@ -49,7 +58,7 @@ beforeEach(async () => {
     VoiceRecordingStrip: empty, WorkspaceProjectPicker: empty, X: empty,
     adeComposerEnabled: true, adeComposer: {
       harnessId: 'kun', harnessLabel: 'Kun', rows: [], rowsLoading: false, enabled: true,
-      needsSwitchConfirm: () => false, selectHarness: vi.fn(), refreshRows: vi.fn()
+      needsSwitchConfirm: () => false, selectHarness: vi.fn(), selectHarnessModel: vi.fn(() => true), refreshRows: vi.fn()
     },
     canCompose: true, canEditComposer: true, canOpenComposerMenu: true,
     composerModel: 'deepseek-chat', composerModelGroups: [
@@ -66,6 +75,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await act(async () => root.unmount())
+  useHarnessStore.setState({ settingsHarnessId: undefined, settingsHarnessTab: undefined })
   host.remove()
   document.body.innerHTML = ''
   ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = false
@@ -75,24 +85,100 @@ async function render(): Promise<void> {
 }
 
 describe('unified composer Agent control wiring', () => {
+  it.each([
+    { id: 'cursor', name: 'Cursor', mode: 'provider', models: ['auto', 'grok-4.7'] },
+    { id: 'cursor', name: 'Cursor', mode: 'provider', models: [] },
+    { id: 'claude-code', name: 'Claude Code', mode: 'native-login', models: ['claude-sonnet-5'] }
+  ] as const)('opens the $name connection tab for catalog $models', async ({ id, name, mode, models }) => {
+    await i18n.changeLanguage('zh')
+    const openProviders = vi.fn()
+    const openSettings = vi.fn()
+    const groupId = `ade-cred:${mode}:work`
+    context = { ...context, t: i18n.getFixedT('zh', 'common'), openSettings, onConfigureProviders: openProviders,
+      FloatingComposerModelPicker, canChangeModel: models.length > 0, composerModel: models[0] ?? '', composerProviderId: groupId,
+      composerPickList: models, composerModelGroups: models.length ? [{ providerId: groupId, label: 'Work', modelIds: models }] : [],
+      adeComposer: { ...context.adeComposer, harnessId: id, harnessLabel: name, credentialMode: mode } }
+    await render()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-composer-model-trigger]')!.click())
+    const menu = document.querySelector('[data-composer-model-panel]')!
+    const settings = [...menu.querySelectorAll('button')].find((button) => button.textContent === `打开 ${name} 设置`)
+    expect(menu.querySelectorAll('[data-model-nav][role="menuitemradio"]').length > 0).toBe(models.length > 0)
+    expect(menu.textContent).not.toContain('打开供应商设置')
+    expect(settings).toBeDefined()
+    await act(async () => settings!.click())
+    expect(openSettings).toHaveBeenCalledExactlyOnceWith('agentsHarnesses')
+    expect(useHarnessStore.getState()).toMatchObject({ settingsHarnessId: id, settingsHarnessTab: 'connection' })
+    expect(openProviders).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-composer-model-panel]')).toBeNull()
+
+    const profile = { harnessId: id, credentialMode: mode, providerId: 'work' }
+    const row = withHarnessReadiness({
+      definition: { ...externalHarness.definition, id, displayName: name, transport: id === 'cursor' ? 'cursor-sdk' : 'agent-sdk',
+        credentialModes: [mode], staticModels: [...models] },
+      status: { ...externalHarness.status, harnessId: id }
+    }, [profile])
+    const kun = defaultKunRuntimeSettings()
+    kun.harnesses.enabledProfiles = [profile]
+    kun.harnesses.defaults[id] = { credentialMode: mode, providerId: 'work' }
+    const original = useHarnessStore.getState()
+    try {
+      useHarnessStore.setState({ rows: [row], rowsLoadedAt: Date.now() })
+      await act(async () => root.render(createElement(AgentCenter, { kun, updateKun: vi.fn(), settingsSurface: true })))
+      expect(host.querySelector(`#agent-${id}-panel-connection:not([hidden]) [data-agent-accounts="${id}"]`)).not.toBeNull()
+    } finally {
+      await act(async () => root.render(null))
+      useHarnessStore.setState(original, true)
+    }
+  })
+
+  it('updates the settings destination when Claude switches to the Kun gateway with the menu open', async () => {
+    const openProviders = vi.fn()
+    const openSettings = vi.fn()
+    context = { ...context, FloatingComposerModelPicker, openSettings, onConfigureProviders: openProviders, canChangeModel: true,
+      adeComposer: { ...context.adeComposer, harnessId: 'claude-code', credentialMode: 'native-login' } }
+    await render()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-composer-model-trigger]')!.click())
+    const menu = document.querySelector('[data-composer-model-panel]')!
+    expect(menu.textContent).toContain('Open Claude Code settings')
+    context.adeComposer = { ...context.adeComposer, credentialMode: 'kun-gateway' }
+    await render()
+    expect(menu.textContent).not.toContain('Open Claude Code settings')
+    const settings = [...menu.querySelectorAll('button')].find((button) => button.textContent === 'Open provider settings')
+    await act(async () => settings!.click())
+    expect(openProviders).toHaveBeenCalledOnce()
+    expect(openSettings).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-composer-model-panel]')).toBeNull()
+  })
+
+  it('shows the handoff notice only while a started thread has a pending move, and undoes it from there', async () => {
+    await render()
+    expect(host.querySelector('[data-composer-handoff]')).toBeNull()
+    const revertHandoff = vi.fn()
+    context.adeComposer = { ...context.adeComposer, harnessId: 'claude-code', harnessLabel: 'Claude Code',
+      handoff: { fromHarnessId: 'kun', fromLabel: 'Kun' }, revertHandoff }
+    await render()
+    expect(host.querySelector('[data-composer-handoff]')?.textContent).toContain('Claude Code')
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-composer-handoff-undo]')!.click())
+    expect(revertHandoff).toHaveBeenCalledOnce()
+  })
   it('shows connection recovery guidance after a real disconnect instead of an endless loading indicator', async () => {
     context.runtimeReady = false; state.runtimeConnection = 'offline'
     await render()
     expect(host.querySelector('[data-composer-waiting-for-kun]')?.textContent).toContain('Reconnect the runtime before sending another message.')
-    expect(host.querySelector('[data-agent-mode-trigger]')).toBeNull()
+    expect(host.querySelector('[data-composer-agent-rail]')).toBeNull()
   })
   it('reveals Agent/model/usage controls only after Kun is ready and preserves the draft', async () => {
     context.runtimeReady = false
     await render()
     expect(host.querySelector('[data-composer-waiting-for-kun]')).not.toBeNull()
-    expect(host.querySelector('[data-agent-mode-trigger]')).toBeNull()
+    expect(host.querySelector('[data-composer-agent-rail]')).toBeNull()
     expect(host.querySelector('[data-test-model-providers]')).toBeNull()
     expect(host.querySelector('[data-usage-footer]')).toBeNull()
     expect(host.querySelector('textarea')?.value).toBe('Keep this draft')
     context.runtimeReady = true
     await render()
     expect(host.querySelector('[data-composer-waiting-for-kun]')).toBeNull()
-    expect(host.querySelector('[data-agent-mode-trigger]')).not.toBeNull()
+    expect(host.querySelector('[data-composer-agent-rail]')).not.toBeNull()
     expect(host.querySelector('[data-test-model-providers]')).not.toBeNull()
     expect(host.querySelector('[data-usage-footer]')).not.toBeNull()
     expect(host.querySelector('textarea')?.value).toBe('Keep this draft')
@@ -103,41 +189,49 @@ describe('unified composer Agent control wiring', () => {
     await act(async () => host.querySelector<HTMLButtonElement>('[data-composer-waiting-for-kun] button')!.click())
     expect(context.onInterrupt).toHaveBeenCalledOnce()
   })
-  it('pins an unchanged implicit Kun Code selection without resetting its model or mode', async () => {
+  it('does not pin an implicit Kun route just by browsing it', async () => {
     await render()
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-agent-mode-trigger]')!.click())
     await act(async () => document.querySelector<HTMLButtonElement>('[data-agent-mode-option="kun-code"]')!.click())
-    expect(state.setComposerHarness).toHaveBeenCalledWith('kun', '')
+    expect(state.setComposerHarness).not.toHaveBeenCalled()
     expect(context.adeComposer.selectHarness).not.toHaveBeenCalled()
     expect(context.onTaskSurfaceChange).not.toHaveBeenCalled()
     expect(context.onComposerModelChange).not.toHaveBeenCalled()
   })
 
-  it('pins Kun when an implicit Kun draft reselects Code and removes external SDK model routes', async () => {
+  it('shows only Kun model routes in the Kun catalog', async () => {
     await render()
     expect(host.querySelector('[data-test-model-providers]')?.getAttribute('data-test-model-providers')).toBe('deepseek')
-    const trigger = host.querySelector<HTMLButtonElement>('[data-agent-mode-trigger]')!
-    await act(async () => trigger.click())
     // Design is no longer a composer mode; the Code agent opens it with design_open.
     expect(document.querySelector('[data-agent-mode-option="kun-design"]')).toBeNull()
     await act(async () => document.querySelector<HTMLButtonElement>('[data-agent-mode-option="kun-code"]')!.click())
     expect(context.adeComposer.selectHarness).not.toHaveBeenCalled()
-    expect(state.setComposerHarness).toHaveBeenCalledWith('kun', '')
+    expect(state.setComposerHarness).not.toHaveBeenCalled()
     expect(context.onTaskSurfaceChange).not.toHaveBeenCalled()
     expect(host.querySelector('textarea')?.value).toBe('Keep this draft')
   })
 
-  it('selects the external Agent before clearing the Design surface and preserves the draft', async () => {
-    context.taskSurface = 'design'
+  it('browses while busy and changes the next-message route only on model selection', async () => {
+    context = { ...context, busy: true, canChangeModel: true, taskSurface: 'design', FloatingComposerModelPicker }
     context.adeComposer.rows = [withHarnessReadiness(externalHarness, [externalProfile])]
-    await render()
-    expect(host.querySelector('[data-design-task-profile]')).not.toBeNull()
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-agent-mode-trigger]')!.click())
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-agent-mode-option="claude-code"]')!.click())
-    expect(context.adeComposer.selectHarness).toHaveBeenCalledWith('claude-code')
-    expect(context.onTaskSurfaceChange).toHaveBeenCalledWith('code')
-    expect(context.adeComposer.selectHarness.mock.invocationCallOrder[0]).toBeLessThan(context.onTaskSurfaceChange.mock.invocationCallOrder[0])
-    expect(host.querySelector('textarea')?.value).toBe('Keep this draft')
+    const originalModels = useHarnessStore.getState().models
+    useHarnessStore.setState({ models: { 'claude-code': { models: ['sonnet'], loading: false, loadedAt: Date.now() } } })
+    try {
+      await render()
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-composer-model-trigger]')!.click())
+      const railItem = document.querySelector<HTMLButtonElement>('[data-agent-mode-option="claude-code"]')!
+      expect(railItem.disabled).toBe(false)
+      await act(async () => railItem.click())
+      expect(context.adeComposer.selectHarness).not.toHaveBeenCalled()
+      expect(context.adeComposer.selectHarnessModel).not.toHaveBeenCalled()
+      expect(context.onTaskSurfaceChange).not.toHaveBeenCalled()
+      expect(host.querySelector('textarea')?.value).toBe('Keep this draft')
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-model-nav][title="sonnet"]')!.click())
+      expect(context.adeComposer.selectHarnessModel).toHaveBeenCalledExactlyOnceWith('claude-code', 'sonnet', 'ade-cred:native-login')
+      expect(context.onTaskSurfaceChange).toHaveBeenCalledExactlyOnceWith('code')
+      expect(host.querySelector('textarea')?.value).toBe('Keep this draft')
+    } finally {
+      await act(async () => useHarnessStore.setState({ models: originalModels }))
+    }
   })
 
   it.each(['default-disabled', 'expired-proof'])('omits an installed external Agent with %s', async (state) => {
@@ -147,7 +241,6 @@ describe('unified composer Agent control wiring', () => {
       readyProfiles: [{ ...externalProfile, expiresAt: '2000-01-01T00:00:00Z' }]
     }]
     await render()
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-agent-mode-trigger]')!.click())
     expect(document.querySelector('[data-agent-mode-option="claude-code"]')).toBeNull()
     expect(context.adeComposer.selectHarness).not.toHaveBeenCalled()
     expect(context.onTaskSurfaceChange).not.toHaveBeenCalled()
@@ -157,9 +250,10 @@ describe('unified composer Agent control wiring', () => {
   it('hides Kun design, requirements and persona controls for an external Agent, including stale Design state', async () => {
     context.adeComposer.harnessId = 'claude-code'
     context.adeComposer.harnessLabel = 'Claude Code'
+    context.adeComposer.rows = [withHarnessReadiness(externalHarness, [externalProfile])]
     context.taskSurface = 'design'
     await render()
-    expect(host.querySelector('[data-agent-mode-trigger]')?.textContent).toContain('Claude Code')
+    expect(host.querySelector('[data-agent-rail-item][aria-checked="true"]')?.getAttribute('data-harness-id')).toBe('claude-code')
     expect(host.querySelector('[data-design-task-profile]')).toBeNull()
     expect(host.querySelector('[data-kun-persona-picker]')).toBeNull()
     context.taskSurface = 'code'

@@ -32,7 +32,7 @@ export const ModelRequestTraceHeadersSchema = z.object({
 export type ModelRequestTraceHeaders = z.infer<typeof ModelRequestTraceHeadersSchema>
 
 export const ModelRequestTraceRequestSchema = z.object({
-  method: z.enum(['POST', 'CLI', 'SDK']),
+  method: z.enum(['POST', 'WS', 'CLI', 'SDK']),
   url: z.string(),
   urlRedacted: z.boolean(),
   headers: ModelRequestTraceHeadersSchema,
@@ -127,6 +127,19 @@ export const ModelRequestTraceFailureOrigin = z.enum([
 ])
 export type ModelRequestTraceFailureOrigin = z.infer<typeof ModelRequestTraceFailureOrigin>
 
+// Sizes refer to UTF-8 JSON payloads, excluding protocol framing. This
+// metadata never contains prompt bytes, response IDs or credential hashes.
+const CodexTransferSchema = z.object({
+  strategy: z.enum(['observe', 'http-fallback', 'ws-full', 'ws-delta']),
+  reason: z.string().max(64),
+  fullBytes: z.number().int().nonnegative(),
+  sentBytes: z.number().int().nonnegative(),
+  incrementalBytes: z.number().int().nonnegative().optional(),
+  connectMs: z.number().nonnegative().optional(),
+  firstEventMs: z.number().nonnegative().optional()
+}).strict()
+export type CodexTransfer = z.infer<typeof CodexTransferSchema>
+
 export const ModelRequestTraceRecordSchema = z
   .object({
     schemaVersion: z.literal(MODEL_REQUEST_TRACE_SCHEMA_VERSION),
@@ -141,7 +154,8 @@ export const ModelRequestTraceRecordSchema = z
     turnId: z.string().min(1),
     provider: z.string(),
     model: z.string(),
-    transport: z.enum(['http', 'cli', 'sdk']).optional(),
+    transport: z.enum(['http', 'websocket', 'cli', 'sdk']).optional(),
+    codexTransfer: CodexTransferSchema.optional(),
     /**
      * Pipeline stage that produced this record:
      * - `credential`: token read/refresh before any model request;

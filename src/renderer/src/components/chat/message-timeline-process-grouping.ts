@@ -23,6 +23,7 @@ export function keepInteractiveProcessBlock(block: ChatBlock): boolean {
  */
 export function isSubagentBlock(block: ChatBlock): boolean {
   if (block.kind !== 'tool') return false
+  if (isFastContextToolBlock(block)) return true
   const meta = block.meta
   if (meta?.child && typeof meta.child === 'object') return true
   const toolName = typeof meta?.toolName === 'string' ? meta.toolName.trim() : ''

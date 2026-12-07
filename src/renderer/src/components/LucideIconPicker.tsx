@@ -8,15 +8,15 @@ import {
   type ReactElement
 } from 'react'
 import { createPortal } from 'react-dom'
-import { icons, ChevronDown, Search } from 'lucide-react'
+import { ChevronDown, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   calculateComposerPopoverPlacement,
 } from './chat/floating-composer-popover-placement'
 import { bodyZoom } from '../lib/body-zoom'
 import { LucideIconByName } from './lucide-icon-by-name'
+import { loadLucideIconNames } from './lucide-icon-catalog'
 
-const ICON_NAMES = Object.keys(icons)
 const PICKER_WIDTH = 336
 const PICKER_MAX_HEIGHT = 380
 const PICKER_ESTIMATED_HEIGHT = 360
@@ -41,6 +41,7 @@ type Props = {
 export function LucideIconPicker({ value, onChange, disabled = false, ariaLabel, settingsSurface = false }: Props): ReactElement {
   const { t } = useTranslation('settings')
   const [open, setOpen] = useState(false)
+  const [iconNames, setIconNames] = useState<string[] | null>(null)
   const [query, setQuery] = useState('')
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({})
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -50,11 +51,25 @@ export function LucideIconPicker({ value, onChange, disabled = false, ariaLabel,
 
   const matches = useMemo(() => {
     const needle = query.trim().toLowerCase()
+    const names = iconNames ?? []
     const all = needle
-      ? ICON_NAMES.filter((name) => name.toLowerCase().includes(needle))
-      : ICON_NAMES
+      ? names.filter((name) => name.toLowerCase().includes(needle))
+      : names
     return { visible: all.slice(0, MAX_VISIBLE_ICONS), total: all.length }
-  }, [query])
+  }, [iconNames, query])
+
+  // The picker catalog is the lazy lucide barrel, so it is fetched when the grid
+  // first opens rather than on every settings row that hosts a picker.
+  useEffect(() => {
+    if (!open || iconNames !== null) return
+    let active = true
+    void loadLucideIconNames().then((names) => {
+      if (active) setIconNames(names)
+    }, () => undefined)
+    return () => {
+      active = false
+    }
+  }, [iconNames, open])
 
   const updateMenuPosition = useCallback((): void => {
     const rect = buttonRef.current?.getBoundingClientRect()
@@ -145,7 +160,7 @@ export function LucideIconPicker({ value, onChange, disabled = false, ariaLabel,
               <LucideIconByName name={name} className="h-4 w-4" strokeWidth={1.8} />
             </button>
           ))}
-          {matches.total === 0 ? (
+          {iconNames !== null && matches.total === 0 ? (
             <p className="col-span-8 px-1 py-2 text-[12px] text-ds-muted">
               {t('codeAgentIconPickerEmpty')}
             </p>

@@ -140,6 +140,24 @@ describe('loadWhatsNewContent', () => {
     expect(content.older.map((summary) => summary.version)).toEqual(['0.4.5'])
   })
 
+  it.each([
+    ['zh', ['桌面待办与清单', '托管模式与话题简报', 'Agent 与推理控制'], '远程桌面连接'],
+    ['en', ['Desktop to-do lists', 'Autopilot and Topic Brief', 'Agent and reasoning controls'], 'Remote desktop connections']
+  ] as const)('loads bundled 0.4.9 in %s with its highlights and fixes', async (language, titles, firstFix) => {
+    const content = await loadWhatsNewContent(
+      { version: 'v0.4.9', previousVersion: 'v0.4.7', changelogUrl: '' },
+      language
+    )
+    expect(content.current?.version).toBe('0.4.9')
+    expect(content.current?.intro).toContain('0.4.9')
+    const highlights = content.current ? pickHighlights(content.current) : null
+    expect(highlights?.highlights.map((item) => item.title)).toEqual(titles)
+    expect(highlights?.alsoUpdated).toHaveLength(4)
+    expect(content.current?.fixes).toHaveLength(4)
+    expect(content.current?.fixes[0]?.title).toBe(firstFix)
+    expect(content.older.map((summary) => summary.version)).toEqual(['0.4.8'])
+  })
+
   it('maps UI locales to the two release-note languages', () => {
     expect(releaseNotesLanguage('zh')).toBe('zh')
     expect(releaseNotesLanguage('zh-CN')).toBe('zh')

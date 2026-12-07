@@ -104,6 +104,7 @@ import { FloatingComposerFileMentionMenu } from './FloatingComposerFileMentionMe
 import { useComposerSlashCommandMenu } from './use-composer-slash-command-menu'
 import { useAdeComposerControls } from './use-ade-composer-controls'
 import { useCodeCollaboration } from './use-code-collaboration'
+import { useComposerAutopilot } from './use-composer-autopilot'
 import { FloatingComposerSlashCommandMenu } from './FloatingComposerSlashCommandMenu'
 import { FloatingComposerAboveInputStack } from './FloatingComposerAboveInputStack'
 import {
@@ -394,7 +395,7 @@ export function FloatingComposer({
   const showGoalMenuOption = showCodeExecutionControls && route !== 'claw' && route !== 'write' && route !== 'papers', canOpenGoalPanel = canCompose && showGoalMenuOption
   const canRunReview = adeComposer.harnessId === 'kun' && canCompose && route !== 'claw' && Boolean(onReviewCommand)
   const canToggleWorktreeMode = canCompose && !activeThreadId && route !== 'claw' && Boolean(onToggleWorktreeMode)
-  const canOpenComposerMenu = showComposerMenuButton && (canPickFileReference || canPickDesignReference || canPickLocalFileReference || canTogglePlanMode || canToggleAutoPlanBuildMode || showGraphMenuOption || canCreateNewThread || canOpenGoalPanel || canRunReview || canPickAttachment || route === 'chat' || (canCompose && Boolean(codeAgentPresets && onComposerPersonaChange)))
+  const canOpenComposerMenu = showComposerMenuButton && (canPickFileReference || canPickDesignReference || canPickLocalFileReference || canTogglePlanMode || canToggleAutoPlanBuildMode || showGraphMenuOption || canCreateNewThread || canOpenGoalPanel || canRunReview || canPickAttachment || route === 'chat' || route === 'ade' || (canCompose && Boolean(codeAgentPresets && onComposerPersonaChange)))
   // A branch composer owns its own Agent control; it has no "+" intent menu.
   const showSideAgentControls = Boolean(sideAgentControls)
   const showToolbarStartControls = showComposerMenuButton || showSideAgentControls
@@ -423,6 +424,20 @@ export function FloatingComposer({
   const [composerMenuOpen, setComposerMenuOpen] = useState(false)
   const [goalPanelOpen, setGoalPanelOpen] = useState(false)
   const [goalInputMode, setGoalInputMode] = useState(false)
+  const autopilot = useComposerAutopilot({
+    activeThreadId, activeThread, adeComposer, busy, canCompose, effectiveWorkspaceRoot,
+    route, runtimeReady, side, taskSurface,
+    onAutopilotEnabled: () => {
+      setGoalInputMode(false)
+      onOrchestrationChange?.('direct')
+      if (mode !== 'agent') setMode('agent')
+    }
+  })
+  const handleAutopilotToolbarClick = (): void => {
+    if (autopilot.autopilotDisabled) return
+    void autopilot.toggleAutopilot()
+    draft.focusComposer()
+  }
   useEffect(() => {
     setGoalInputMode(false)
     setGoalPanelOpen(false)
@@ -448,7 +463,8 @@ export function FloatingComposer({
   const promptEnhance = useComposerPromptEnhance({
     available: !side && route !== 'papers', editable: canEditComposer, input, setInput, textareaRef: draft.textareaRef, setCursor: fileMentions.setCursor, activeThreadId,
     providerId: composerProviderId ?? '', model: composerModel ?? '', kunHarness: adeComposer.harnessId === 'kun',
-    agentLabel: adeComposer.harnessId !== 'kun' && adeComposer.credentialMode === 'native-login' ? adeComposer.harnessLabel : undefined
+    agentLabel: adeComposer.harnessId !== 'kun' && (adeComposer.credentialMode === 'native-login' || adeComposer.harnessId === 'cursor')
+      ? adeComposer.harnessLabel : undefined
   })
   const slashCommandMenu = useComposerSlashCommandMenu({
     slashQuery,
@@ -636,8 +652,10 @@ export function FloatingComposer({
     activeThreadGoal, activeThreadId, activeThreadTodos, adeComposer, adeComposerEnabled, attachmentUploadBusy, attachmentUploadEnabled, attachmentUploadError, attachments, busy, canChangeModel,
     canCompose, canEditComposer, canOpenComposerMenu, canOpenGoalPanel, canPickAttachment, canPickDesignReference, canPickFileReference,
     canPickLocalFileReference, canSetGoalPanelDraft, canToggleAutoPlanBuildMode, canToggleGraphMode, canTogglePlanMode, canToggleWorktreeMode, clearActiveThreadGoal, compact, composerFastMode,
-    composerMenuButtonRef, composerMenuOpen, composerMenuPanelRef, composerShellRef, composerModel, composerModelGroups: adeComposer.modelGroups ?? composerModelGroups, composerPickList: adeComposer.pickList ?? composerPickList, composerProviderId: adeComposer.aliasGroupKey ?? composerProviderId, composerReasoningEffort,
+    composerMenuButtonRef, composerMenuOpen, composerMenuPanelRef, composerShellRef, composerModel, composerModelGroups: adeComposer.modelGroups ?? composerModelGroups, composerPickList: adeComposer.pickList ?? composerPickList, composerProviderId: adeComposer.modelGroupId ?? composerProviderId, composerReasoningEffort,
     ...collaboration,
+    ...autopilot,
+    handleAutopilotToolbarClick,
     contextChips, primaryCacheHitRate, currentTurnOrchestration, designTaskProfile, designProfileLocked, dictation, draft, effectiveWorkspaceRoot, executionSettings, executionSettingsApplying, sideAgentControls,
     fileInputRef, fileMentions, fileReferenceEnabled, fileReferences, filteredSlashCommands, footerHint, formatCompactNumber, formatCost,
     formatPercent, formatTps, formatTtftSeconds, goalBannerLabel, goalElapsedLabel, goalInputMode, goalMenuChecked, goalPanelOpen,

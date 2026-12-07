@@ -232,6 +232,12 @@ export class AcpClientHost {
         arguments: { path: abs },
         status: 'completed'
       }))
+      const diffBytes = Buffer.byteLength(abs, 'utf8') +
+        (before ? Buffer.byteLength(before, 'utf8') : 0) +
+        Buffer.byteLength(parsed.content, 'utf8')
+      const output = diffBytes <= 256 * 1024
+        ? { diffs: [{ path: abs, oldText: before, newText: parsed.content }] }
+        : { path: abs, _truncated: true, bytes: diffBytes }
       await ctx.recordChange(makeToolResultItem({
         id: ctx.nextId?.('item_acp_result') ?? `item_acp_result_${this.counter}`,
         turnId: ctx.turnId,
@@ -239,7 +245,7 @@ export class AcpClientHost {
         callId,
         toolName,
         toolKind: 'file_change',
-        output: { diffs: [{ path: abs, oldText: before, newText: parsed.content }] },
+        output,
         status: 'completed'
       }))
     }

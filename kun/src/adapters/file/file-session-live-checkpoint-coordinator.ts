@@ -1,4 +1,5 @@
 import type { TurnItem } from '../../contracts/items.js'
+import type { LiveItemCheckpoint } from '../../ports/session-store.js'
 import { mkdir } from 'node:fs/promises'
 import type { ItemCacheWrite } from './file-session-items-cache.js'
 import {
@@ -156,6 +157,15 @@ export class FileSessionLiveCheckpointCoordinator {
     if (![...this.pending.values()].some((state) => state.threadId === threadId)) {
       this.threadGenerations.delete(threadId)
     }
+  }
+
+  snapshotThread(threadId: string): LiveItemCheckpoint[] {
+    const entries: LiveItemCheckpoint[] = []
+    for (const state of this.pending.values()) {
+      if (state.threadId !== threadId) continue
+      entries.push({ item: state.latestItem, representedSeq: state.latestSeq })
+    }
+    return entries
   }
 
   stats(): LiveCheckpointStats {

@@ -19,7 +19,7 @@ const dynamic = [
   ...['connected', 'available', 'notInstalled'].map((id) => `agentCenter.group.${id}`),
   ...['nativeLogin', 'provider', 'kunGateway'].map((id) => `agentCenter.modeDesc.${id}`),
   ...['signedOut', 'needsRecheck', 'connectFailed', 'versionLow'].flatMap((state) => [`agentCenter.notice.${state}.title`, `agentCenter.notice.${state}.body`]),
-  ...['enable', 'recheck', 'cancelCheck', 'login', 'configureProvider', 'docs', 'update', 'install', 'cancelInstall', 'reinstall'].map((kind) => `agentCenter.next.${kind}`),
+  ...['enable', 'recheck', 'cancelCheck', 'login', 'configureAccount', 'docs', 'update', 'install', 'cancelInstall', 'reinstall'].map((kind) => `agentCenter.next.${kind}`),
   ...['derive', 'acp', 'import'].flatMap((kind) => [`agentCenter.addDialog.kind_${kind}.title`, `agentCenter.addDialog.kind_${kind}.desc`]),
   ...['choose', 'form'].map((step) => `agentCenter.addDialog.step_${step}`),
   ...STATES.flatMap((state) => state === 'notInstalled'

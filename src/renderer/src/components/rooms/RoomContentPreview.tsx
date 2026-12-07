@@ -19,6 +19,17 @@ type RoomContentPreviewProps = {
   variant?: 'drawer' | 'workbench'
   onFiles?: () => void
 }
+
+function contentBadge(reference: RoomContentReference, title: string): string {
+  if (reference.kind === 'code_thread') return 'CODE'
+  if (reference.kind === 'task') return 'TASK'
+  if (reference.kind === 'delivery') return 'DELIV'
+  if (reference.kind === 'board_card') return 'CARD'
+  const name = title.split(/[\\/]/).at(-1) ?? title
+  const dot = name.lastIndexOf('.')
+  if (dot > 0 && dot < name.length - 1) return name.slice(dot + 1).slice(0, 5).toUpperCase()
+  return reference.kind === 'work_document' ? 'DOC' : 'FILE'
+}
 export function RoomContentPreview(props: RoomContentPreviewProps) {
   // Reset before render: an effect-only reset can request a new file with the previous file's selected version.
   const key = JSON.stringify([props.room.id, props.room.members[0]?.participantAgentId, roomContentKey(props.reference), props.messageId])
@@ -45,7 +56,7 @@ function RoomContentPreviewBody({ room, reference, messageId, onOpenTarget, onOp
   const frame = (title: string, children: ReactNode, actions?: ReactNode, footer?: ReactNode) => <section className="rooms-content-preview ds-code-sidebar rooms-saved-file-preview">
     <div className="ds-code-sidebar-topbar">
       <div className="rooms-saved-file-title" title={title}>
-        <span className="ds-code-sidebar-file-badge">{title.split('.').at(-1)?.slice(0, 5).toUpperCase() || 'FILE'}</span>
+        <span className="ds-code-sidebar-file-badge">{contentBadge(reference, title)}</span>
         <h3>{title}</h3>
       </div>
       <div className="ds-code-sidebar-actions">
@@ -88,16 +99,31 @@ function RoomContentPreviewBody({ room, reference, messageId, onOpenTarget, onOp
     <ExternalLink size={workbench ? 16 : 14} strokeWidth={1.75} />{workbench ? null : sourceLabel}</button> : null
   const sourceUnavailable = reference.kind === 'agent_file' && reference.artifactId && !scopedSource
     ? <p className="rooms-artifact-source-unavailable">{t('roomsArtifactSourceUnavailable', { defaultValue: 'Source conversation unavailable' })}</p> : null
-  const openControl = canOpen ? <button type="button" className="rooms-content-open" onClick={() => navigate(() => onOpenTarget ? onOpenTarget(target) : target.kind === 'thread' ? onOpenCode?.(target.threadId, target.turnId) : undefined)}><ExternalLink size={14} />{t(target.kind === 'board' || target.kind === 'excalidraw_board' ? 'roomsContentOpenBoard' : target.kind === 'work_file' ? 'roomsContentOpenWork' : 'roomsContentOpenCode')}</button> : null
+  const openControl = canOpen ? <button type="button" className={`rooms-content-open${workbench ? ' is-prominent' : ''}`} onClick={() => navigate(() => onOpenTarget ? onOpenTarget(target) : target.kind === 'thread' ? onOpenCode?.(target.threadId, target.turnId) : undefined)}><ExternalLink size={14} />{t(target.kind === 'board' || target.kind === 'excalidraw_board' ? 'roomsContentOpenBoard' : target.kind === 'work_file' ? 'roomsContentOpenWork' : 'roomsContentOpenCode')}</button> : null
   const errors = navigationError?.scope === scope ? <p role="alert">{navigationError.message}</p> : null
   const lightbox = expanded === scope && result.preview?.type === 'image' ? <RoomImageLightbox title={result.title} image={result.preview.image} onClose={() => setExpanded('')} /> : null
+  const artifactSnapshot = reference.kind === 'agent_file' && Boolean(reference.artifactId && reference.artifactVersion)
+  const contentTypeLabel = artifactSnapshot ? t('roomsArtifactSnapshot', { defaultValue: 'Saved snapshot' })
+    : t(`roomsContent_${reference.kind}`, { defaultValue: reference.kind })
+  const statusLabel = result.status ? t(roomContentStatusKey(result.kind, result.status), { defaultValue: result.status }) : ''
+  const inlineDescription = ['code_thread', 'repository_file', 'work_document'].includes(reference.kind) ? result.description : undefined
+  const details = !inlineDescription && result.description ? <details className="rooms-saved-file-details">
+    <summary>{t(artifactSnapshot ? 'roomsArtifactDetails' : 'roomsContentDetails', { defaultValue: artifactSnapshot ? 'File details' : 'Content details' })}</summary>
+    <p>{result.description}</p>
+  </details> : undefined
   if (workbench) return frame(result.title, <>
-    <div className="rooms-saved-file-controls"><span>{t('roomsArtifactSnapshot', { defaultValue: 'Saved snapshot' })}</span>
+    <div className="rooms-saved-file-controls">
+      <div className="rooms-content-meta"><span>{contentTypeLabel}</span>
+        {statusLabel ? <span className="rooms-content-status" data-status={result.status}>{statusLabel}</span> : null}
+      </div>
       <RoomArtifactVersions room={room} reference={currentReference} onVersion={setSelectedVersion} compact />
     </div>
-    <div className="rooms-saved-file-body">{preview}{openControl}{sourceUnavailable}{errors}</div>{lightbox}
-  </>, <>{sourceControl}<RoomArtifactExport room={room} reference={currentReference} compact /></>,
-  result.description ? <details className="rooms-saved-file-details"><summary>{t('roomsArtifactDetails', { defaultValue: 'File details' })}</summary><p>{result.description}</p></details> : undefined)
+    {inlineDescription || openControl ? <div className="rooms-content-context-bar">
+      {inlineDescription ? <span className="rooms-content-context" title={inlineDescription}>{inlineDescription}</span> : null}
+      {openControl}
+    </div> : null}
+    <div className="rooms-saved-file-body">{preview}{sourceUnavailable}{errors}</div>{lightbox}
+  </>, <>{sourceControl}<RoomArtifactExport room={room} reference={currentReference} compact /></>, details)
   return <section className="rooms-content-preview">
     <header><h3>{result.title}</h3>{result.status ? <span>{t(roomContentStatusKey(result.kind, result.status), { defaultValue: result.status })}</span> : null}</header>
     {result.version ? <p className="rooms-content-version">{t('roomsContentVersion')} · {result.version}</p> : null}

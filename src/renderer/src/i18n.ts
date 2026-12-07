@@ -92,14 +92,9 @@ const lazyLocaleBackend: BackendModule = {
       return
     }
     void loader().then(({ default: resource }) => {
-      callback(
-        null,
-        namespace === 'common'
-          ? withGraphCommonFallback(resource)
-          : namespace === 'settings'
-            ? withGraphSettingsFallback(resource)
-            : resource
-      )
+      // Rely on i18next's built-in `fallbackLng: 'en'` instead of cloning the
+      // entire English tree into every loaded locale in memory.
+      callback(null, resource)
     }, (error: unknown) => {
       callback(
         error instanceof Error ? error : new Error(`Failed to load ${language}/${namespace}`),

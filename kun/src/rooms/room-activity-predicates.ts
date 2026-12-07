@@ -24,9 +24,14 @@ export function roomIntegrationHasTaskSql(alias: string): string {
   return `EXISTS(SELECT 1 FROM room_documents task WHERE task.kind='task' AND task.id=COALESCE(${alias}.task_id,json_extract(${alias}.document,'$.taskId')) AND task.room_id=${alias}.room_id)`
 }
 
-/** Matches roomActivitySummary attention keys: current requests, tasks, and integrations that still have a task. */
+/** Non-watch workbench links needing the user's decision, excluding actively snoozed links. */
+export function roomWorkbenchAttentionSql(alias: string): string {
+  return `(${alias}.kind='workbench_link' AND COALESCE(json_extract(${alias}.document,'$.kind'),'')<>'watch' AND ${alias}.status IN ('needs_attention','awaiting_confirmation','plan_ready','recovery_required') AND (json_extract(${alias}.document,'$.snoozedUntil') IS NULL OR json_extract(${alias}.document,'$.snoozedUntil')<=strftime('%Y-%m-%dT%H:%M:%fZ','now')))`
+}
+
+/** Matches roomActivitySummary attention keys: current requests, tasks, integrations with a task, and active workbench links. */
 export function roomAttentionPredicateSql(alias: string): string {
-  return `((${alias}.kind='task' AND ${alias}.status IN ('needs_input','needs_approval','recovery_required','failed','awaiting_acceptance')) OR (${alias}.kind='request' AND ${alias}.status IN ('needs_input','failed','recovery_required') AND ${roomCurrentAttentionRequestSql(alias)}) OR (${alias}.kind='integration' AND ${alias}.status IN ('preparing','validating','recovery_required','conflict','ready','failed') AND NOT(${alias}.status='failed' AND COALESCE(json_extract(${alias}.document,'$.cancelRequested'),0)=1 AND json_extract(${alias}.document,'$.applyIntent') IS NULL) AND (${alias}.status IN ('recovery_required','conflict','ready','failed') OR json_extract(${alias}.document,'$.applyIntent') IS NOT NULL OR COALESCE(json_array_length(${alias}.document,'$.attention.approvalIds'),0)>0 OR COALESCE(json_array_length(${alias}.document,'$.attention.userInputIds'),0)>0) AND ${roomIntegrationHasTaskSql(alias)}))`
+  return `((${alias}.kind='task' AND ${alias}.status IN ('needs_input','needs_approval','recovery_required','failed','awaiting_acceptance')) OR (${alias}.kind='request' AND ${alias}.status IN ('needs_input','failed','recovery_required') AND ${roomCurrentAttentionRequestSql(alias)}) OR ${roomWorkbenchAttentionSql(alias)} OR (${alias}.kind='integration' AND ${alias}.status IN ('preparing','validating','recovery_required','conflict','ready','failed') AND NOT(${alias}.status='failed' AND COALESCE(json_extract(${alias}.document,'$.cancelRequested'),0)=1 AND json_extract(${alias}.document,'$.applyIntent') IS NULL) AND (${alias}.status IN ('recovery_required','conflict','ready','failed') OR json_extract(${alias}.document,'$.applyIntent') IS NOT NULL OR COALESCE(json_array_length(${alias}.document,'$.attention.approvalIds'),0)>0 OR COALESCE(json_array_length(${alias}.document,'$.attention.userInputIds'),0)>0) AND ${roomIntegrationHasTaskSql(alias)}))`
 }
 
 export function isCurrentPeerRequest(

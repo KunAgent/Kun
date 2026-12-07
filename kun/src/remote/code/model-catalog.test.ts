@@ -33,13 +33,15 @@ function runtime(options: Options = {}) {
       snapshot: async () => ({
         providers: options.providers ?? [
           { id: 'deepseek', name: 'DeepSeek', kind: 'http', configured: true, credentialStatus: 'ready', models: ['deepseek-chat', 'deepseek-reasoner'] },
-          { id: 'claude-account', name: 'Claude 订阅', kind: 'agent-sdk', configured: true, models: ['claude-sonnet-4-5'] },
           { id: 'broken', name: 'Broken', kind: 'http', configured: true, credentialStatus: 'missing', models: ['x'] }
         ],
         defaultProviderId: 'deepseek',
         defaultModel: 'deepseek-chat'
       })
     },
+    harnessAccounts: { snapshot: async () => ({ providers: [
+      { id: 'claude-account', name: 'Claude 订阅', kind: 'agent-sdk', configured: true, models: ['claude-sonnet-4-5'] }
+    ] }) },
     harnesses: {
       catalog: {
         list: () => list,
@@ -151,11 +153,10 @@ describe('mobile Code reasoning profiles', () => {
   const live = () => runtime({
     providers: [
       { id: 'deepseek', name: 'DeepSeek', kind: 'http', configured: true, credentialStatus: 'ready', models: ['deepseek-chat', 'deepseek-reasoner'],
-        modelCapabilities: { 'deepseek-reasoner': { reasoning: { supportedEfforts: ['off', 'high', 'max'], defaultEffort: 'high' } } } },
-      { id: 'claude-account', name: 'Claude 订阅', kind: 'agent-sdk', configured: true, models: ['claude-sonnet-4-5'] }
+        modelCapabilities: { 'deepseek-reasoner': { reasoning: { supportedEfforts: ['off', 'high', 'max'], defaultEffort: 'high' } } } }
     ],
     ready: {
-      'claude-code': [native('claude-code'), { harnessId: 'claude-code', credentialMode: 'provider', providerId: 'claude-account', expiresAt: later() }],
+      'claude-code': [native('claude-code'), { harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'claude-account', expiresAt: later() }],
       codex: [native('codex')],
       antigravity: [native('antigravity')]
     },
@@ -188,6 +189,21 @@ describe('mobile Code reasoning profiles', () => {
     for (const route of Object.values(routes)) expect(() => validateModelProfiles(route)).not.toThrow()
   })
 
+  it('resolves named accounts only from the Agent store and never treats an HTTP default as the system login', async () => {
+    const agents = await codeAgents(runtime({ providers: [
+      { id: 'default', name: 'HTTP', kind: 'http', configured: true, models: ['provider-only'] },
+      { id: 'deleted', name: 'Unrelated HTTP source', kind: 'http', configured: true, models: ['other-provider-model'] }
+    ], ready: { 'claude-code': [
+      { ...native('claude-code'), providerId: 'default' },
+      { ...native('claude-code'), providerId: 'claude-account' },
+      { ...native('claude-code'), providerId: 'deleted' }
+    ] }, models: { 'claude-code': ['system-only'] } }), [])
+    const routes = agents.find((agent) => agent.id === 'claude-code')!.routes
+    expect(routes.map((route) => [route.providerId, route.models])).toEqual([
+      ['default', ['system-only']], ['claude-account', ['claude-sonnet-4-5']]
+    ])
+  })
+
   it('accepts only a depth the exact route lists for the chosen model', async () => {
     const pick = { harnessId: 'kun', credentialMode: 'provider' as const, providerId: 'deepseek' }
     await expect(resolveCodeRoute(live(), { ...pick, model: 'deepseek-reasoner', reasoningEffort: 'max' }, []))
@@ -198,7 +214,7 @@ describe('mobile Code reasoning profiles', () => {
       { ...pick, model: 'deepseek-reasoner', reasoningEffort: 'low' as const },
       { ...pick, model: 'deepseek-chat', reasoningEffort: 'auto' as const },
       { harnessId: 'codex', credentialMode: 'native-login' as const, model: 'gpt-5', reasoningEffort: 'max' as const },
-      { harnessId: 'claude-code', credentialMode: 'provider' as const, providerId: 'claude-account', model: 'claude-sonnet-4-5', reasoningEffort: 'high' as const },
+      { harnessId: 'claude-code', credentialMode: 'native-login' as const, providerId: 'claude-account', model: 'claude-sonnet-4-5', reasoningEffort: 'high' as const },
       // A legacy model-only pick names no route to check a depth against.
       { model: 'deepseek-chat', reasoningEffort: 'high' as const }
     ]) await expect(resolveCodeRoute(live(), refused, ['deepseek-chat'])).rejects.toThrow('MODEL_NOT_AVAILABLE')

@@ -466,9 +466,10 @@ async function actionStates(config) {
   const check = page.getByRole('button', { name: checkLabel, exact: true })
   await page.evaluate(() => window.settingsFixture.host.setBusy('checkGuiUpdate', true))
   await check.click()
-  await page.waitForFunction(() => !!document.querySelector('[data-settings-category-view="updates"] button:disabled'))
+  await check.and(page.locator(':disabled')).waitFor()
   await capture('updates', 'busy-disabled', config)
   await page.evaluate(() => window.settingsFixture.host.setBusy('checkGuiUpdate', false))
+  await check.and(page.locator(':enabled')).waitFor()
   await settled()
   await openCategory('uninstall')
   const labels = await page.evaluate(() => ['uninstallAction', 'uninstallConfirmCancel']

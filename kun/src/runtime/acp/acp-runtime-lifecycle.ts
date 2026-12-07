@@ -16,6 +16,7 @@ import type {
 import type { SessionStore } from '../../ports/session-store.js'
 import type { TurnService } from '../../services/turn-service.js'
 import type { AttachmentStore } from '../../attachments/attachment-store.js'
+import { MAX_TURN_ATTACHMENT_BYTES, MAX_TURN_ATTACHMENT_IDS } from '../../contracts/attachments.js'
 import type { TurnHandoff } from '../../handoff/turn-handoff.js'
 import { buildHarnessEnv } from '../../harness/harness-env.js'
 import { nativeAgentLaunchEnv as acpLaunchEnv } from '../../harness/native-agent-network.js'
@@ -222,20 +223,26 @@ export async function resolveAcpImages(
 ): Promise<{ mediaType: string; base64: string }[]> {
   if (!imageCapable || !attachmentStore || !attachmentIds.length) return []
   const images: { mediaType: string; base64: string }[] = []
-  for (const id of attachmentIds) {
+  let totalBytes = 0
+  for (const id of [...new Set(attachmentIds)].slice(0, MAX_TURN_ATTACHMENT_IDS)) {
     try {
       const attachment = await attachmentStore.resolveContent(id, {
         threadId,
         workspace
       })
-      if (attachment.mimeType?.startsWith('image/')) {
+      if (
+        attachment.mimeType?.startsWith('image/') &&
+        attachment.data.byteLength > 0 &&
+        totalBytes + attachment.data.byteLength <= MAX_TURN_ATTACHMENT_BYTES
+      ) {
+        totalBytes += attachment.data.byteLength
         images.push({
           mediaType: attachment.mimeType,
           base64: attachment.data.toString('base64')
         })
       }
     } catch {
-      // Unresolvable attachments fall back to the path hint.
+      // Unresolvable attachments are reported by resolveAcpDocuments.
     }
   }
   return images

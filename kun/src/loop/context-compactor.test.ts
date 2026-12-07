@@ -443,4 +443,69 @@ describe('ContextCompactor', () => {
       text: 'Active Skill: retained-tail-only-skill\nRepeat this instruction verbatim.'
     })
   })
+
+  it('folds oversized turns forward when tailTokenBudget is smaller than keepRecent turns', () => {
+    const threadId = 'thr_tail_budget'
+    const big = 'A'.repeat(2_000)
+    const history: TurnItem[] = [
+      makeUserItem({ id: 'u1', threadId, turnId: 't1', text: 'turn 1' }),
+      makeAssistantTextItem({ id: 'a1', threadId, turnId: 't1', text: big, status: 'completed' }),
+      makeUserItem({ id: 'u2', threadId, turnId: 't2', text: 'turn 2' }),
+      makeAssistantTextItem({ id: 'a2', threadId, turnId: 't2', text: big, status: 'completed' }),
+      makeUserItem({ id: 'u3', threadId, turnId: 't3', text: 'turn 3' }),
+      makeAssistantTextItem({ id: 'a3', threadId, turnId: 't3', text: 'short reply', status: 'completed' })
+    ]
+
+    const result = new ContextCompactor().compact({
+      threadId,
+      turnId: 't3',
+      history,
+      prefix: createImmutablePrefix(),
+      keepRecent: 4,
+      tailTokenBudget: 200,
+      mode: 'normal'
+    })
+
+    expect(result.replacedTokens).toBeGreaterThan(0)
+    // Turns 1 and 2 are folded; only turn 3 (fitting the budget) stays in the tail.
+    expect(result.next.map((item) => item.id)).toEqual([
+      result.summaryItem.id,
+      'u3',
+      'a3'
+    ])
+  })
+
+  it('keeps scanning past an intermediate user message to avoid stranding an orphan tool_result', () => {
+    const threadId = 'thr_orphan_user_boundary'
+    const history: TurnItem[] = [
+      makeUserItem({ id: 'u1', threadId, turnId: 't1', text: 'initial request' }),
+      makeToolCallItem({
+        id: 'tc1', threadId, turnId: 't1', callId: 'call_span', toolName: 'read', arguments: { path: 'a.ts' }, status: 'completed'
+      }),
+      makeUserItem({ id: 'u_steer', threadId, turnId: 't1', text: 'steering note mid-tool' }),
+      makeToolResultItem({
+        id: 'tr1', threadId, turnId: 't1', callId: 'call_span', toolName: 'read', output: 'file contents'
+      })
+    ]
+
+    const result = new ContextCompactor().compact({
+      threadId,
+      turnId: 't2',
+      history: [
+        ...history,
+        makeAssistantTextItem({ id: 'a_end', threadId, turnId: 't1', text: 'done', status: 'completed' })
+      ],
+      prefix: createImmutablePrefix(),
+      keepRecent: 2,
+      mode: 'force'
+    })
+
+    expect(result.next.map((item) => item.id)).toEqual([
+      result.summaryItem.id,
+      'tc1',
+      'u_steer',
+      'tr1',
+      'a_end'
+    ])
+  })
 })

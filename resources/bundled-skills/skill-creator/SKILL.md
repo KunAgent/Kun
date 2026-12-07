@@ -1,8 +1,3 @@
----
-name: skill-creator
-description: "Design and write concise reusable KunAgent skills with valid triggers, real tools, and testable completion criteria."
----
-
 # KunAgent Skill Creator
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

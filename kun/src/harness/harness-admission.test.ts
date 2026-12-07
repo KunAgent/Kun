@@ -115,6 +115,14 @@ describe('checkHarnessAdmission matrix', () => {
     if (!result.ok) expect(result.code).toBe('harness_not_ready')
   })
 
+  it('checks a named Claude account independently of the system CLI sign-in', () => {
+    const input = { usage: 'one-to-one', harness: def('claude-code'), credentialMode: 'native-login',
+      effective: CLAUDE_CODE_CAPABILITIES, workspace: { isolated: false }, unattended: false, allowUnattendedFullAccess: false,
+      status: { ...ready, harnessId: 'claude-code', login: 'signed-out' } } as const
+    expect(checkHarnessAdmission({ ...input, providerId: 'work-account' }).ok).toBe(true)
+    expect(checkHarnessAdmission({ ...input, providerId: 'default' }).ok).toBe(false)
+  })
+
   it('never gates the native loop on install status', () => {
     const result = admit({
       usage: 'one-to-one',

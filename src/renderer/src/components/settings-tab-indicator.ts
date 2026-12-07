@@ -1,64 +1,66 @@
-import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 
-export type SlidingTabIndicator = {
-  /** `ready` lets CSS hand the active background over to the indicator; `animated` enables sliding. */
-  state: 'ready' | 'animated' | undefined
-  style: CSSProperties | null
-}
-
-type Box = { x: number; y: number; width: number; height: number }
-
-function measure(tab: HTMLElement | null | undefined): Box | null {
-  if (!tab || typeof tab.offsetLeft !== 'number' || tab.offsetWidth === 0) return null
-  return { x: tab.offsetLeft, y: tab.offsetTop, width: tab.offsetWidth, height: tab.offsetHeight }
-}
-
-function sameBox(a: Box | null, b: Box | null): boolean {
-  return Boolean(a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
-}
-
-/**
- * Measures the selected tab and returns styles for one shared highlight that
- * glides between tabs. Without layout (server render, tests, hidden panels) it
- * returns no style, and the selected tab keeps painting its own background.
- */
+/** Keep one highlight under the active tab, even in wrapped lists and horizontally
+ * scrolled strips. Only a change of selection moves it. A resize places it directly. */
 export function useSlidingTabIndicator(
   listRef: RefObject<HTMLElement | null>,
   tabRefs: RefObject<Array<HTMLElement | null>>,
   activeIndex: number,
   itemCount: number
-): SlidingTabIndicator {
-  const [box, setBox] = useState<Box | null>(null)
-  const [animated, setAnimated] = useState(false)
+): RefObject<HTMLSpanElement | null> {
+  const indicator = useRef<HTMLSpanElement>(null)
+  const selected = useRef<HTMLElement | null>(null)
+  const animation = useRef<Animation | null>(null)
 
   useLayoutEffect(() => {
     const list = listRef.current
-    const update = (): void => {
-      const next = measure(tabRefs.current?.[activeIndex])
-      setBox((current) => (sameBox(current, next) ? current : next))
+    const pill = indicator.current
+    if (!list || !pill) return
+    const tab = tabRefs.current?.[activeIndex]
+    let bounds = ''
+    const place = (): void => {
+      if (!tab?.offsetWidth || !tab.offsetHeight) {
+        animation.current?.cancel()
+        selected.current = null
+        list.removeAttribute?.('data-indicator')
+        bounds = ''
+        return
+      }
+      const { offsetLeft: x, offsetTop: y, offsetWidth: width, offsetHeight: height } = tab
+      const next = [x, y, width, height, list.clientWidth].join(',')
+      if (next === bounds) return
+      bounds = next
+      // Read the interpolated rectangle before cancelling an interrupted move.
+      const from = selected.current && selected.current !== tab && typeof pill.animate === 'function' &&
+        !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        ? pill.getBoundingClientRect() : null
+      animation.current?.cancel()
+      selected.current = tab
+      if (x < list.scrollLeft) list.scrollLeft = x
+      else if (x + width > list.scrollLeft + list.clientWidth) list.scrollLeft = x + width - list.clientWidth
+      Object.assign(pill.style, { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' })
+      list.dataset.indicator = 'ready'
+      if (!from?.width || !from.height) return
+      const to = pill.getBoundingClientRect()
+      if (!to.width || !to.height) return
+      const dx = (from.left - to.left) * width / to.width
+      const dy = (from.top - to.top) * height / to.height
+      animation.current = pill.animate([
+        { transform: `translate(${dx}px, ${dy}px) scale(${from.width / to.width}, ${from.height / to.height})` },
+        { transform: 'none' }
+      ], { duration: 180, easing: 'cubic-bezier(.32,.72,0,1)' })
     }
-    update()
-    if (!list || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(update)
+    place()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(place)
     observer.observe(list)
-    for (const tab of tabRefs.current ?? []) if (tab) observer.observe(tab)
+    for (const item of tabRefs.current ?? []) if (item) observer.observe(item)
     return () => observer.disconnect()
   }, [activeIndex, itemCount, listRef, tabRefs])
 
-  // Place the first frame without motion, then let later changes slide.
-  useLayoutEffect(() => {
-    if (!box || animated || typeof requestAnimationFrame === 'undefined') return
-    const frame = requestAnimationFrame(() => setAnimated(true))
-    return () => cancelAnimationFrame(frame)
-  }, [animated, box])
-
-  if (!box) return { state: undefined, style: null }
-  return {
-    state: animated ? 'animated' : 'ready',
-    style: {
-      width: box.width,
-      height: box.height,
-      transform: `translate3d(${box.x}px, ${box.y}px, 0)`
-    }
-  }
+  useLayoutEffect(() => () => {
+    animation.current?.cancel()
+    selected.current = null
+  }, [])
+  return indicator
 }

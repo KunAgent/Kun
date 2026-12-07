@@ -269,9 +269,13 @@ module.exports = {
   ],
   extraResources: [
     ...(process.platform === 'darwin' ? [{ from: 'resources/native/remote-desktop-input', to: 'native/remote-desktop-input' },
-      { from: 'resources/native/pet-activity', to: 'native/pet-activity' }] : []),
+      { from: 'resources/native/pet-activity', to: 'native/pet-activity' },
+      { from: 'resources/native/owned-process-guard', to: 'native/owned-process-guard' }] : []),
     ...(process.platform === 'win32' ? [{ from: 'resources/native/remote-desktop-input.exe', to: 'native/remote-desktop-input.exe' }] : []),
-    ...(process.platform === 'linux' ? [{ from: 'resources/native/linux-desktop', to: 'native/linux-desktop' }] : []),
+    ...(process.platform === 'linux' ? [
+      { from: 'resources/native/linux-desktop', to: 'native/linux-desktop' },
+      { from: 'resources/native/owned-process-guard', to: 'native/owned-process-guard' }
+    ] : []),
     {
       // Ship third-party prompt attribution with packaged applications, not
       // only in source checkouts.
@@ -442,6 +446,8 @@ module.exports = {
       { target: 'deb', arch: ['arm64', 'x64'] }
     ]
   },
+  // The legacy ARM64 AppImage launcher links the unversioned libz.so from zlib development packages.
+  toolsets: { appimage: '1.0.3' },
   // Override electron-builder's sandbox-disabling default desktop argument.
   // Linux uses user namespaces and seccomp; only the legacy SUID helper is disabled.
   // afterPack also installs a product launcher that prepends the same flag for

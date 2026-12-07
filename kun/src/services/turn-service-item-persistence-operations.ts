@@ -1,4 +1,4 @@
-import { latestExecutedTurn } from '../domain/queue-execution-state.js'
+import { latestExecutedTurn, threadStatusForRecord } from '../domain/queue-execution-state.js'
 import { withNativeFollowUpAdmission } from './native-followup-admission.js'
 import { createHash } from 'node:crypto'
 import type { ThreadRecord, ThreadStatus } from '../contracts/threads.js'
@@ -186,6 +186,13 @@ async appendItem(this: TurnService, threadId: string, item: TurnItem): Promise<v
     } else {
       await sessionStore.appendItem(threadId, item)
     }
+    // Item bodies are canonical in the session history; the Thread record only
+    // mirrors metadata. Touch it instead of rehydrating the whole record (and
+    // immediately re-stripping its item bodies) for every appended item.
+    if (this['deps'].threadStore.touch) {
+      await this['deps'].threadStore.touch(threadId, this['deps'].nowIso())
+      return
+    }
     await this['upsertThread'](threadId, (current) => {
       const turn = current.turns.find((t) => t.id === item.turnId)
       if (!turn) return current
@@ -242,12 +249,13 @@ async markTurnAdmissionCompleted(this: TurnService,
         return { ...committed, admissionCompletedAt: completedAt }
       })
       const stopped = latestExecutedTurn(current)
-      const resumesFreshInput = existing.status === 'queued' && existing.queueResumeSourceTurnId &&
-        stopped?.id === existing.queueResumeSourceTurnId && stopped.status === 'aborted' &&
-        current.queueControl?.reason !== 'restart_recovery'
+      const stoppedRecoverably = stopped?.status === 'aborted' || (stopped?.status === 'failed' &&
+        ['orphaned_after_restart', 'owner_lease_expired'].includes(stopped.terminalCode ?? ''))
+      const resumesFreshInput = existing.status === 'queued' && Boolean(existing.queueResumeSourceTurnId &&
+        stopped?.id === existing.queueResumeSourceTurnId && stoppedRecoverably)
       const next: ThreadRecord = {
         ...current,
-        ...(resumesFreshInput
+        ...(resumesFreshInput && stopped
           ? { queueControl: undefined, queueResumeSourceTurnId: stopped.id }
           : existing.status === 'running' && current.queueControl ? { queueControl: undefined } : {}),
         ...(locks.agentSurface ? { agentSurface: locks.agentSurface } : {}),
@@ -260,6 +268,7 @@ async markTurnAdmissionCompleted(this: TurnService,
         activityAt: !current.activityAt || completedAt > current.activityAt ? completedAt : current.activityAt,
         updatedAt: completedAt
       }
+      next.status = threadStatusForRecord(next)
       try {
         if (native) {
           return await withNativeFollowUpAdmission(this, current, native.admission, 'enqueue', async () => {
@@ -320,7 +329,7 @@ async rollbackPendingAdmission(this: TurnService,
         ...(current.nativeFollowUpRequests ? { nativeFollowUpRequests: current.nativeFollowUpRequests.map((row) =>
           row.turnId === turnId && row.phase === 'preparing'
             ? { ...row, phase: 'known_not_admitted' as const, updatedAt: now } : row) } : {}),
-        status: threadStatusAfterTurnTransition(current.status, turns),
+        status: threadStatusAfterTurnTransition(current.status, turns, current),
         turns,
         updatedAt: now
       }
@@ -353,7 +362,7 @@ tryAdmitTurn(this: TurnService, turnId: string, threadId: string): boolean {
 clearRuntimeTurnState(this: TurnService,
     threadId: string,
     turnId: string,
-    options: { abort?: boolean; releaseLease?: boolean } = {}
+    options: { abort?: boolean; releaseLease?: boolean; settlementStatus?: Extract<TurnStatus, 'completed' | 'failed' | 'aborted'> } = {}
   ): void {
     this['releaseRuntimeTurnExecution'](threadId, turnId, options)
     this['deps'].steering.clear(turnId)
@@ -362,8 +371,9 @@ clearRuntimeTurnState(this: TurnService,
 releaseRuntimeTurnExecution(this: TurnService,
     threadId: string,
     turnId: string,
-    options: { abort?: boolean; releaseLease?: boolean } = {}
+    options: { abort?: boolean; releaseLease?: boolean; settlementStatus?: Extract<TurnStatus, 'completed' | 'failed' | 'aborted'> } = {}
   ): void {
+    this['pendingTurnAborts'].delete(turnId)
     const admittedThreadId = this['admittedTurnThreads'].get(turnId)
     if (admittedThreadId === threadId) {
       if (options.abort) this['inflightTurns'].get(turnId)?.abort()
@@ -376,9 +386,10 @@ releaseRuntimeTurnExecution(this: TurnService,
       // loop's later idempotent finish must still clear that transient seal.
       return
     }
+    const settledAs = options.settlementStatus ?? (options.abort ? 'aborted' : 'completed')
     if (options.releaseLease !== false && this['leasedTurns'].delete(turnId)) {
       void this['deps'].executionLeases?.release(threadId, turnId)
-        .then(() => this.notifyTurnSettled(threadId, 'completed'))
+        .then(() => this.notifyTurnSettled(threadId, settledAs))
         .catch(() => undefined)
     }
   },

@@ -37,11 +37,26 @@ export function createInitialWorkbenchPreparer(
   return () => {
     if (activePreparation) return activePreparation
     const preparation = (async () => {
+      // Route-chunk loading and store boot are independent, so the first
+      // preload starts alongside boot() instead of queueing behind it. A
+      // rejection is captured here and rethrown after boot settles so a failed
+      // chunk never surfaces as an unhandled rejection.
+      const firstSnapshot = deps.getSnapshot()
+      const preloaded = preloadSnapshot(deps, firstSnapshot).then(
+        () => null,
+        (error: unknown) => error
+      )
       await deps.boot()
-      for (let attempt = 0; attempt < MAX_STABILITY_ATTEMPTS; attempt += 1) {
-        const before = deps.getSnapshot()
-        await preloadSnapshot(deps, before)
-        if (sameSnapshot(before, deps.getSnapshot())) return
+      const preloadError = await preloaded
+      if (preloadError !== null) throw preloadError
+      // boot() may have changed the route; re-preload the settled snapshot
+      // within the remaining stability budget.
+      let snapshot = firstSnapshot
+      for (let attempt = 1; attempt < MAX_STABILITY_ATTEMPTS; attempt += 1) {
+        const current = deps.getSnapshot()
+        if (sameSnapshot(snapshot, current)) return
+        snapshot = current
+        await preloadSnapshot(deps, current)
       }
     })()
     activePreparation = preparation

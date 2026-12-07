@@ -14,6 +14,11 @@ describes groups, v2 persistence, account scheduling, client scopes and budgets.
   gateway export; it does not prove a successful paid inference.
 - **Native Agent account:** Codex/ChatGPT, Claude Code and Cursor accounts keep
   their existing engine-specific login, enablement and readiness controls.
+  In the Agent Center, open Claude Code or Cursor and select Connection to manage
+  accounts and refresh their models. Claude Code accepts the system login or a
+  setup token. Cursor uses a User API Key. Both can run with no model providers.
+  Upgrades keep the IDs of existing SDK connections so saved routes continue to
+  select the same account.
   Native subscription access is not a general-purpose model API entitlement.
 - **Unsupported integration:** WorkBuddy is not an implemented Kun gateway
   provider. Cursor's SDK delegates complete turns; it is not a raw model

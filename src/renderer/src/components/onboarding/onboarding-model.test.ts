@@ -21,11 +21,12 @@ import {
 } from './onboarding-steps'
 
 describe('onboarding provider catalog', () => {
-  it('lists DeepSeek, every preset and every Token Plan once', () => {
+  it('lists DeepSeek, eligible provider presets and Token Plans once', () => {
     const entries = onboardingProviderEntries()
-    const plans = MODEL_PROVIDER_PRESETS.filter((preset) => preset.tokenPlan).length
-    expect(entries).toHaveLength(1 + MODEL_PROVIDER_PRESETS.length + plans)
-    expect(onboardingProviderCount()).toBe(1 + MODEL_PROVIDER_PRESETS.length)
+    const presets = MODEL_PROVIDER_PRESETS.filter((preset) =>
+      !['claude-subscription', 'cursor-subscription'].includes(preset.id))
+    expect(entries).toHaveLength(1 + presets.length + presets.filter((preset) => preset.tokenPlan).length)
+    expect(onboardingProviderCount()).toBe(1 + presets.length)
     expect(new Set(entries.map((entry) => entry.id)).size).toBe(entries.length)
     const counts = onboardingTabCounts()
     expect(counts.api + counts.plan + counts.login + counts.local).toBe(entries.length)
@@ -37,8 +38,8 @@ describe('onboarding provider catalog', () => {
 
   it('routes subscription logins, local servers and plans to their tabs', () => {
     expect(onboardingProviderEntry('codex')).toEqual(expect.objectContaining({ tab: 'login', connect: 'login', loginFlow: 'codex' }))
-    expect(onboardingProviderEntry('claude-subscription')?.loginFlow).toBe('claude')
-    expect(onboardingProviderEntry('cursor-subscription')).toEqual(expect.objectContaining({ tab: 'login', connect: 'key' }))
+    expect(onboardingProviderEntry('claude-subscription')).toBeNull()
+    expect(onboardingProviderEntry('cursor-subscription')).toBeNull()
     expect(onboardingProviderEntry('ollama-local')).toEqual(expect.objectContaining({ tab: 'local', connect: 'local' }))
     expect(onboardingProviderEntry('kimi-code')?.tab).toBe('plan')
     expect(onboardingProviderEntry('xiaomi:token-plan')).toEqual(expect.objectContaining({ tab: 'plan', mode: 'token-plan', speech: true }))

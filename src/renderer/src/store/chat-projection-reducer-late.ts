@@ -1,4 +1,9 @@
 import { restoredThreadContextSnapshot } from './thread-context-snapshot'
+import { restoredLiveProjection } from './chat-store-live-projection'
+import {
+  mergePaginatedHistoryBlocks,
+  mergeReconciledTurnPage
+} from './chat-projection-history-merge'
 import { interruptedStreamPartialOutput } from '../agent/stream-interruption'
 import type { ChatBlock } from '../agent/types'
 import type { RuntimeProjectionAction } from '../agent/runtime-projection-actions'
@@ -297,11 +302,16 @@ export function reduceLateChatProjection(
     case 'thread_snapshot_reconciled': {
       const snapshot = action.payload
       if (state.activeThreadId !== snapshot.threadId) return {}
-      const busy = context.threadSnapshotLooksRunning(
-        snapshot.blocks,
-        snapshot.threadStatus,
-        snapshot.latestTurnStatus
-      )
+      const busy = snapshot.activeTurn !== undefined
+        ? Boolean(snapshot.activeTurn)
+        : context.threadSnapshotLooksRunning(
+            snapshot.blocks,
+            snapshot.threadStatus,
+            snapshot.latestTurnStatus
+          )
+      const latestTurnIsOnlyQueued =
+        snapshot.activeTurn === null &&
+        snapshot.latestTurnStatus?.trim().toLowerCase() === 'queued'
       // The snapshot is authoritative for the turn it describes. A terminal
       // snapshot for an older turn must never settle the sidebar projection,
       // clear live text, or settle blocks of a newer turn that is still
@@ -319,17 +329,19 @@ export function reduceLateChatProjection(
         snapshot.latestSeq > projectedThread.latestSeq
       )
       const snapshotTurnIsCurrent = (
-        snapshot.latestSeq >= projectedLastSeq &&
+        (snapshot.latestSeq >= projectedLastSeq || snapshot.activeTurn === null) &&
         (
           !snapshot.turnId ||
           !snapshot.latestTurnId ||
-          snapshot.turnId === snapshot.latestTurnId
+          snapshot.turnId === snapshot.latestTurnId ||
+          latestTurnIsOnlyQueued
         ) &&
         (
           !snapshot.turnId ||
           !projectedLatestTurnId ||
           snapshot.turnId === projectedLatestTurnId ||
-          snapshotProvesNewerThanProjection
+          snapshotProvesNewerThanProjection ||
+          latestTurnIsOnlyQueued
         ) &&
         (!snapshot.turnId || !state.currentTurnId || state.currentTurnId === snapshot.turnId)
       )
@@ -341,6 +353,9 @@ export function reduceLateChatProjection(
               : snapshot.threadStatus
           )
         : undefined
+      const reconciledLatestTurnStatus = latestTurnIsOnlyQueued
+        ? null
+        : snapshot.latestTurnStatus
       const canonicalTodos = threadTodosForProjection(state, snapshot.threadId, snapshot.todos)
       const statusUpdate = (
         list: ChatState['threads'],
@@ -351,7 +366,7 @@ export function reduceLateChatProjection(
           list,
           snapshot.threadId,
           reconciledStatus ?? (busy ? 'running' : 'idle'),
-          snapshot.latestTurnStatus,
+          reconciledLatestTurnStatus,
           snapshot.latestTurnId
         )
         if (
@@ -386,25 +401,10 @@ export function reduceLateChatProjection(
       const canonicalBlocks = busy || !snapshotTurnIsCurrent
         ? snapshot.blocks
         : context.settlePendingRuntimeWork(snapshot.blocks)
-      const shouldClearLive = snapshotTurnIsCurrent
-      const timingUserId = snapshot.userBlockId ?? state.currentTurnUserId
-      return {
-        ...(snapshotTurnIsCurrent ? { lastContextSnapshot: restoredThreadContextSnapshot(snapshot.threadId, snapshot.contextSnapshot, state.lastContextSnapshot) } : {}),
-        blocks: snapshot.turnId
-          ? reconcileSnapshotTurn(
-              state.blocks,
-              canonicalBlocks,
-              snapshot.turnId,
-              snapshot.userBlockId
-            )
-          : reconcileSnapshotBlocks(state.blocks, canonicalBlocks),
-        // A tagged detail fetch can observe a newer stream high-water while
-        // still being merged only into its older turn. Advancing the cursor in
-        // that case would skip the newer turn's events on reconnect.
-        lastSeq: snapshotTurnIsCurrent
-          ? Math.max(projectedLastSeq, snapshot.latestSeq)
-          : state.lastSeq,
-        ...(shouldClearLive
+      const nextLiveSeqFloor = Math.max(state.liveDeltaSeqFloor ?? 0, snapshot.latestSeq)
+      const reconciledLivePatch = !snapshotTurnIsCurrent
+        ? {}
+        : !busy
           ? {
               liveReasoning: '',
               liveAssistant: '',
@@ -414,6 +414,79 @@ export function reduceLateChatProjection(
               liveAssistantItemId: undefined,
               liveAssistantTurnId: undefined,
               liveAssistantCreatedAt: undefined
+            }
+          : snapshot.liveProjection !== undefined
+            ? restoredLiveProjection(nextLiveSeqFloor, snapshot.liveProjection)
+            : {
+                ...(state.liveReasoningItemId && canonicalBlocks.some((block) =>
+                  block.kind === 'reasoning' && block.id === state.liveReasoningItemId)
+                  ? {
+                      liveReasoning: '',
+                      liveReasoningItemId: undefined,
+                      liveReasoningTurnId: undefined,
+                      liveReasoningCreatedAt: undefined
+                    }
+                  : {}),
+                ...(state.liveAssistantItemId && canonicalBlocks.some((block) =>
+                  block.kind === 'assistant' && block.id === state.liveAssistantItemId)
+                  ? {
+                      liveAssistant: '',
+                      liveAssistantItemId: undefined,
+                      liveAssistantTurnId: undefined,
+                      liveAssistantCreatedAt: undefined
+                    }
+                  : {})
+              }
+      const timingUserId = snapshot.userBlockId ?? state.currentTurnUserId
+      const reconciledBlocksResult = snapshot.turnId
+        ? mergeReconciledTurnPage({
+            current: state.blocks,
+            persisted: canonicalBlocks,
+            turnId: snapshot.turnId,
+            userBlockId: snapshot.userBlockId,
+            hasMoreHistory: snapshot.hasMoreHistory,
+            historyCursor: snapshot.historyCursor,
+            reconcileTurn: reconcileSnapshotTurn
+          })
+        : (() => {
+            const stablePersisted = reconcileSnapshotBlocks(state.blocks, canonicalBlocks)
+            if (snapshot.hasMoreHistory === true) {
+              const merged = mergePaginatedHistoryBlocks({
+                current: state.blocks,
+                currentHasMore: state.threadHasMoreHistory,
+                currentCursor: state.threadHistoryCursor,
+                incoming: stablePersisted,
+                incomingHasMore: true,
+                incomingCursor: snapshot.historyCursor
+              })
+              return {
+                blocks: merged.blocks,
+                historyPatch: {
+                  threadHasMoreHistory: merged.threadHasMoreHistory,
+                  threadHistoryCursor: merged.threadHistoryCursor
+                }
+              }
+            }
+            return { blocks: stablePersisted, historyPatch: {} }
+          })()
+      return {
+        ...(snapshotTurnIsCurrent ? { lastContextSnapshot: restoredThreadContextSnapshot(snapshot.threadId, snapshot.contextSnapshot, state.lastContextSnapshot) } : {}),
+        blocks: reconciledBlocksResult.blocks,
+        ...reconciledBlocksResult.historyPatch,
+        // A tagged detail fetch can observe a newer stream high-water while
+        // still being merged only into its older turn. Advancing the cursor in
+        // that case would skip the newer turn's events on reconnect.
+        lastSeq: snapshotTurnIsCurrent
+          ? Math.max(projectedLastSeq, snapshot.latestSeq)
+          : state.lastSeq,
+        ...reconciledLivePatch,
+        ...(terminalIdle && (state.busy || state.currentTurnId || state.busyUnconfirmed)
+          ? {
+              busy: false,
+              busyUnconfirmed: false,
+              currentTurnId: null,
+              currentTurnOrchestration: null,
+              currentTurnUserId: null
             }
           : {}),
         currentTurnStartedAtMs: snapshotTurnIsCurrent
@@ -478,10 +551,12 @@ export function reduceLateChatProjection(
             action.payload.turnId
           )
         : state.adeThreads
+      const settledId = action.payload.turnId ?? state.currentTurnId
       const patch = flushLiveProjection(state, context.now, {
         ...finalizeTurnTimingAt(state, context.now),
         error: null,
         currentTurnId: null,
+        lastSettledTurnId: settledId ? `${threadId ?? ''}:${settledId}` : state.lastSettledTurnId ?? null,
         currentTurnStartedAtMs: null,
         currentTurnOrchestration: null,
         ...(aborted ? {
@@ -520,9 +595,12 @@ export function reduceLateChatProjection(
       })
       if (!shouldSettle) return patch
       if (settledCurrentTurn) patch.usageRefreshKey = state.usageRefreshKey + 1
+      const failedSettledId = turnId ?? state.currentTurnId
       patch.busy = false
       patch.busyUnconfirmed = false
+      patch.lastSettledTurnId = failedSettledId ? `${threadId ?? state.activeThreadId ?? ''}:${failedSettledId}` : state.lastSettledTurnId ?? null
       patch.currentTurnId = null
+      patch.currentTurnStartedAtMs = null
       patch.currentTurnOrchestration = null
       patch.currentTurnUserId = null
       patch.blocks = context.settlePendingRuntimeWork(patch.blocks ?? state.blocks)

@@ -18,7 +18,7 @@ function run({ installed = '1.2.3', locked = '1.2.3', declared = 'file:protocol.
     'kun/node_modules/@kun/remote-protocol/package.json': { version: installed }
   }
   for (const [name, version] of Object.entries({
-    'babel-plugin-module-resolver': '5.0.2', 'follow-redirects': '1.16.2', glob: '14.0.3', minimatch: '11.0.3'
+    'babel-plugin-module-resolver': '5.0.2', 'follow-redirects': '1.16.2', glob: '15.0.0', minimatch: '11.0.10'
   })) {
     files['kun/package-lock.json'].packages[`node_modules/${name}`] = { version }
     files[`kun/node_modules/${name}/package.json`] = { version: name === stalePackage ? '0.0.1' : version }

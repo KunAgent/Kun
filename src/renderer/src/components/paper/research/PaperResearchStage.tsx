@@ -8,6 +8,11 @@ import type { WriteAssistantStageProps } from '../../write/WriteAssistantStageCo
 import { useChildThreadViewer } from '../../write/useChildThreadViewer'
 import { useWriteWorkspaceStore } from '../../../write/write-workspace-store'
 import { useWorkComposerReferenceProps } from '../../write/use-work-composer-references'
+import { setComposerDraft, useComposerDraftText } from '../../../store/composer-draft-store'
+import {
+  useWorkbenchLiveAssistant,
+  useWorkbenchLiveReasoning
+} from '../../workbench/workbench-live-text'
 
 /**
  * Center-stage research conversation: the Work assistant's own thread,
@@ -25,6 +30,13 @@ export function PaperResearchStage({
   const workspaceRoot = useWriteWorkspaceStore((s) => s.workspaceRoot)
   const child = useChildThreadViewer(assistant.activeThreadId ?? '')
   const referenceProps = useWorkComposerReferenceProps(workspaceRoot)
+  const draftInput = useComposerDraftText()
+  const input = assistant.input ?? draftInput
+  const setInput: (value: string) => void = assistant.setInput ?? setComposerDraft
+  const liveAssistantFromStore = useWorkbenchLiveAssistant()
+  const liveReasoningFromStore = useWorkbenchLiveReasoning()
+  const liveAssistant = assistant.liveAssistant ?? liveAssistantFromStore
+  const liveReasoning = assistant.liveReasoning ?? liveReasoningFromStore
   const timeline = child.viewingChildThread ? (
     <>
       <div className="flex shrink-0 items-center gap-2 border-b border-ds-border-muted px-4 py-2 text-[12.5px]">
@@ -60,13 +72,13 @@ export function PaperResearchStage({
   ) : (
     <LazyMessageTimeline
       blocks={assistant.blocks}
-      liveReasoning={assistant.liveReasoning}
-      live={assistant.liveAssistant}
+      liveReasoning={liveReasoning}
+      live={liveAssistant}
       activeThreadId={assistant.activeThreadId}
       runtimeConnection={assistant.runtimeConnection}
       onRetryConnection={assistant.onRetryConnection}
       onOpenSettings={assistant.onOpenSettings}
-      onSelectSuggestion={(text) => assistant.setInput(text)}
+      onSelectSuggestion={(text) => setInput(text)}
       onOpenChildThread={child.openChildThread}
     />
   )
@@ -80,8 +92,8 @@ export function PaperResearchStage({
               agentSwitcher
               {...referenceProps}
               workspaceRootOverride={workspaceRoot}
-              input={assistant.input}
-              setInput={assistant.setInput}
+              input={input}
+              setInput={setInput}
               mode={assistant.mode}
               setMode={assistant.setMode}
               busy={assistant.busy}

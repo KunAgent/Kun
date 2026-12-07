@@ -118,6 +118,7 @@ import type { ProviderQuotaService } from '../../services/provider-quota-service
 import type { ToolCancellationService } from '../../services/tool-cancellation-service.js'
 import type { KnowledgeBaseService } from '../../knowledge/knowledge-base-service.js'
 import type { ProjectBoardService } from '../../services/project-board-service.js'
+import type { TopicBriefService } from '../../services/topic-brief-service.js'
 import type { RoomRuntime } from '../../rooms/room-runtime.js'
 
 export type RuntimeToolDiagnostics = {
@@ -208,6 +209,7 @@ export type ServerRuntime = {
   threadService: ThreadService
   rooms?: RoomRuntime
   projectBoardService?: ProjectBoardService
+  topicBriefService?: TopicBriefService
   dailyNotesDir?: string
   /** Generated conversation UI storage served to the desktop sandbox host. */
   genUi?: { store: import('../../gen-ui/gen-ui-store.js').GenUiStore }
@@ -396,6 +398,7 @@ export type ServerRuntime = {
    */
   directModelClient?: ModelClient
   modelConnections?: ModelConnectionRegistry
+  harnessAccounts?: ModelConnectionRegistry
   modelConnectionOAuth?: ModelConnectionOAuthService
   officialProviderAuth?: OfficialProviderAuthService
   officialProviderCli?: OfficialProviderCliService

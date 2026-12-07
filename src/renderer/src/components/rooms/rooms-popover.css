@@ -12,6 +12,30 @@
   font-size: 13px;
   -webkit-app-region: no-drag;
 }
+
+/* The desktop surface expands around its measured trigger, including when flipped.
+   The remote mobile shell positions this panel as a bottom sheet instead. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-remote-surface='mobile']) .rooms-popover-surface {
+    transition: transform 150ms cubic-bezier(.2, .8, .2, 1), opacity 100ms ease-out;
+  }
+  html:not([data-remote-surface='mobile']) .rooms-popover-surface[data-open='false'] {
+    transform: scale(.9);
+    opacity: 0;
+    pointer-events: none;
+  }
+  @starting-style {
+    html:not([data-remote-surface='mobile']) .rooms-popover-surface[data-open='true'] {
+      transform: scale(.9);
+      opacity: 0;
+    }
+  }
+  /* Nested fixed-position panels use viewport coordinates. */
+  html:not([data-remote-surface='mobile']) .rooms-popover-surface:has(.rooms-popover-surface) {
+    transition-property: opacity;
+    transform: none;
+  }
+}
 .rooms-menu-list { display: grid; gap: 2px; }
 .rooms-menu-list > button {
   display: flex;

@@ -160,6 +160,7 @@ describe('PluginDiscover', () => {
       compact: false,
       loading: false,
       empty: null,
+      showHubSignIn: false,
       busyKey: null,
       onPage: vi.fn(),
       onOpen: vi.fn(),
@@ -167,6 +168,7 @@ describe('PluginDiscover', () => {
       onClearFilters: vi.fn(),
       onOnlyKun: vi.fn(),
       onRetry: vi.fn(),
+      onSignIn: vi.fn(),
       ...overrides
     }))
 
@@ -179,6 +181,12 @@ describe('PluginDiscover', () => {
     expect(html).toContain('pluginsRange|13|24|76')
     expect(html).toContain('aria-current="page"')
     expect(html).toContain('pluginsScope|有道市场|76')
+  })
+
+  it('offers sign-in alongside available curated cards', () => {
+    const html = render([card(1)], 1, { scopeLabel: 'Kun 精选', showHubSignIn: true })
+    expect(html).toContain('Skill 1')
+    expect(html).toContain('marketHubSignIn')
   })
 
   it('explains empty searches and unreachable markets', () => {

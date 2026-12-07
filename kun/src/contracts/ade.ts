@@ -27,12 +27,16 @@ export type WorkerCapacity = z.infer<typeof WorkerCapacitySchema>
 
 export type TeamLimits = z.infer<typeof TeamLimitsSchema>
 
+export const WorkerTaskKindSchema = z.enum(['research', 'implement'])
+export type WorkerTaskKind = z.infer<typeof WorkerTaskKindSchema>
+
 export const WorkerRecordSchema = z
   .object({
     /** Worker thread id; identical to its ChildRunRecord id. */
     workerId: z.string().min(1).max(256),
     label: z.string().min(1).max(64),
     role: z.string().max(64).optional(),
+    taskKind: WorkerTaskKindSchema.optional(),
     /** Frozen route chosen at creation (01: harness/provider/model/credential). */
     route: HarnessRouteSchema,
     /** Optional depth chosen on this worker's dispatch card; retained across follow-ups. */
@@ -219,6 +223,9 @@ export const DispatchRecordSchema = z
     parentTurnId: z.string().min(1).max(256),
     title: z.string().min(1).max(240),
     task: z.string().min(1).max(32_000),
+    taskKind: WorkerTaskKindSchema.optional(),
+    artifactPath: z.string().min(1).max(260).optional(),
+    parentTaskSeq: z.number().int().positive().optional(),
     context: DispatchContextSchema.optional(),
     mode: z.enum(['queue', 'interrupt']),
     state: DispatchStateSchema,

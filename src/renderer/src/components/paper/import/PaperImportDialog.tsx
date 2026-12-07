@@ -113,7 +113,7 @@ export function PaperImportDialog({ onClose }: { onClose: () => void }): ReactEl
         onDragOver={(event) => { event.preventDefault(); setDragOver(true) }}
         onDragLeave={() => setDragOver(false)}
         onDrop={onDrop}
-        className={`flex max-h-[80vh] w-full max-w-2xl flex-col rounded-[24px] border bg-ds-card p-5 shadow-[0_24px_72px_rgba(20,47,95,0.22)] ${
+        className={`flex max-h-[min(100%,80vh)] w-full max-w-2xl flex-col rounded-[24px] border bg-ds-card p-5 shadow-[0_24px_72px_rgba(20,47,95,0.22)] ${
           dragOver ? 'border-accent-tint/60' : 'border-ds-border'
         }`}
       >

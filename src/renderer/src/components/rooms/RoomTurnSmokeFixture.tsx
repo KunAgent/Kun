@@ -119,7 +119,7 @@ function Fixture() {
         jumpMessageId={null} onJumped={() => undefined} onRun={(id) => { opened.push(id) }}
         onMember={(id) => { members.push(id) }}
         afterMessages={responding ? <RoomAgentActivity room={room} memberId="kun" label={i18n.t('directRunningCommand')}
-          startedAt={at(live, 40)} onSession={() => undefined} /> : null} />
+          startedAt={at(live, 40)} runId="run-live" attached latestRunMessageAt={at(live, 4)} onSession={() => undefined} /> : null} />
       <RoomComposer room={room} tasks={[]} responding={responding} onStop={() => setResponding(false)}
         onSend={async () => undefined} />
     </section>

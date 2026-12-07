@@ -20,6 +20,18 @@ const epoch = '0a937dda-cee5-462d-9fca-5abc6f514efd'
 const track = vi.fn(async (_event: unknown, _epoch?: string) => {})
 const input = () => ({ workspaceRoot: '/workspace', papers: [{ unitDir: 'paper', meta: { title: 'Private title', arxivId: '1234.56789' } } as PaperBatchPaper],
   purpose: 'quick-screen' as const, skipExisting: false, providerId: 'provider', model: 'model', language: 'en', t: (key: string) => key })
+
+async function runBatch(): Promise<void> {
+  vi.useFakeTimers()
+  try {
+    const result = startPaperBatchInterpret(input())
+    await vi.runAllTimersAsync()
+    await result
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('window', { kunGui: { productAnalytics: { track }, paperEvidenceMaterial: mocks.material } })
@@ -32,7 +44,7 @@ afterEach(() => { setProductCapture(false); clearWorkAnalytics(); vi.unstubAllGl
 
 describe('paper batch explicit Work analytics', () => {
   it('keeps the original provider payload and result flow for historical users without consent', async () => {
-    await startPaperBatchInterpret(input())
+    await runBatch()
     expect(mocks.sendUserMessage).toHaveBeenCalledOnce()
     expect(mocks.sendUserMessage.mock.calls[0][2]).not.toHaveProperty('clientRequestId')
     expect(usePaperBatchInterpret.getState().job?.items[0].status).toBe('done')
@@ -41,7 +53,7 @@ describe('paper batch explicit Work analytics', () => {
 
   it('marks and correlates a user-selected paper with its actual Work root turn', async () => {
     setProductCapture(true, epoch)
-    await startPaperBatchInterpret(input())
+    await runBatch()
     expect(mocks.sendUserMessage.mock.calls[0][2].clientRequestId).toMatch(new RegExp(`^turn_work_${epoch}_`))
     noteWorkTurnCompleted('paper-thread', 'paper-turn'); noteWorkVisibleFeedback('paper-thread', 'paper-turn', 'text', true)
     await vi.waitFor(() => expect(track).toHaveBeenCalledTimes(4))
@@ -59,16 +71,16 @@ describe('paper batch explicit Work analytics', () => {
         setProductCapture(true, 'bf5bcf48-b546-4b2e-bab1-154f8fa31f56')
         return { ok: true, sourceText: 'Private document', abstractOnly: false, textPartial: false }
       })
-      await startPaperBatchInterpret(input())
+      await runBatch()
     }
     expect(mocks.sendUserMessage.mock.calls.every(call => !call[2].clientRequestId)).toBe(true)
     expect(track).not.toHaveBeenCalled()
-  }, 10000)
+  })
 
   it('keeps a lost provider response unknown instead of reporting an execution failure', async () => {
     setProductCapture(true, epoch)
     mocks.sendUserMessage.mockRejectedValueOnce(new Error('socket closed after write'))
-    await startPaperBatchInterpret(input())
+    await runBatch()
     await vi.waitFor(() => expect(track).toHaveBeenCalledTimes(2))
     expect(track.mock.calls[1][0]).toMatchObject({ name: 'work_submission_finished', properties: { requestOutcome: 'unknown' } })
     expect(usePaperBatchInterpret.getState().job?.items[0].status).toBe('failed') // Existing UI result is unchanged.

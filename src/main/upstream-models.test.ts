@@ -115,6 +115,23 @@ describe('upstream model picker list', () => {
     })
   })
 
+  it('keeps the live default bound to its provider when multiple providers offer the same model', () => {
+    const result = modelListFromSharedConnections({
+      schemaVersion: 1,
+      defaultProviderId: 'provider-b',
+      defaultModel: 'shared-model',
+      providers: ['provider-a', 'provider-b'].map((id) => ({
+        id, name: id, configured: true, models: ['shared-model']
+      }))
+    })
+
+    expect(result).toMatchObject({
+      ok: true,
+      defaultModelId: 'shared-model',
+      defaultModel: { providerId: 'provider-b', modelId: 'shared-model' }
+    })
+  })
+
   it('preserves the live label when no configured provider name matches', () => {
     const result = modelListFromSharedConnections({
       schemaVersion: 1,

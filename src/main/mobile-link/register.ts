@@ -3,7 +3,7 @@ import { desktopPlatform } from '../remote-desktop/platform'
 import { controlRuntimeHost } from '../control-host/runtime-host'
 import { registerControlPackage } from '../control-package/register'
 import { registerComputerAccess } from '../computer-access/register'
-import { readAccountEntitlements, requireAccountFeature } from '../account-entitlements'
+import { readAccountEntitlements, readMembershipDisplay, requireAccountFeature } from '../account-entitlements'
 import { computerRemoteAllowed } from '../../shared/computer-membership'
 import { transferSharedFiles } from './share-file-services'
 import { MobileDesktopSchedules } from './desktop-schedules'
@@ -31,6 +31,7 @@ import { MobileRelayResume } from './relay-resume'
 import { logInfo, logWarn } from '../logger'
 import { MobileLinkSockets } from './socket'
 import { registerDirectLink } from './direct-register'
+import { registerDesktopHtmlFileSync } from './html-file-sync'
 import { createDesktopEngine } from '../remote-desktop/engine'
 import { DesktopIceClient } from './desktop-ice'
 import { createTerminalEngine } from '../remote-terminal/engine'
@@ -38,7 +39,7 @@ const networkKey = () => Object.entries(networkInterfaces()).flatMap(([name, add
   (addresses ?? []).filter((address) => !address.internal && !address.address.startsWith('fe80:'))
     .map((address) => name + ':' + address.family + ':' + address.address)).sort().join('|')
 const DIAGNOSTIC_CODES = new Set([
-  'CONNECTING', 'CONNECTED', 'RENEWED', 'RENEW_RETRY', 'APPLICATION_CALLBACK_FAILED',
+  'CONNECTING', 'TICKET_READY', 'CONNECTED', 'RETRY_SCHEDULED', 'RECONNECT_REQUIRED', 'RENEWED', 'RENEW_RETRY', 'APPLICATION_CALLBACK_FAILED',
   'CONNECT_TIMEOUT', 'CONNECT_FAILED', 'SEND_FAILED', 'HELLO_TIMEOUT', 'PROTOCOL_ERROR',
   'SOCKET_ERROR', 'SOCKET_CLOSED', 'LEASE_EXPIRED', 'AUTHORIZATION_REJECTED', 'VIP_REQUIRED',
   'PONG_TIMEOUT', 'HEARTBEAT_FAILED', 'HOST_SUSPENDED', 'HOST_RESUMED', 'HOST_CLOCK_GAP',
@@ -57,10 +58,10 @@ export function registerMobileLink(
     if (!/^[A-Z0-9_]{1,64}$/.test(code) ||
         (!DIAGNOSTIC_CODES.has(code) && !/^SOCKET_CLOSED_[1-4][0-9]{3}$/.test(code))) return
     const safe: Record<string, number> = {}
-    for (const key of ['attempt', 'elapsedMs'] as const)
+    for (const key of ['attempt', 'elapsedMs', 'delayMs'] as const)
       if (Number.isFinite(details?.[key]) && details![key]! >= 0)
         safe[key] = Math.min(1e9, details![key]!)
-    const log = ['CONNECTING', 'CONNECTED', 'RENEWED', 'WSS_PROXY', 'WSS_DIRECT', 'NETWORK_HINT_CHECK', 'RELAY_RESUMED'].includes(code) ? logInfo : logWarn
+    const log = ['CONNECTING', 'TICKET_READY', 'CONNECTED', 'RENEWED', 'WSS_PROXY', 'WSS_DIRECT', 'NETWORK_HINT_CHECK', 'RELAY_RESUMED'].includes(code) ? logInfo : logWarn
     log('mobile-link', code, Object.keys(safe).length ? safe : undefined)
   }
   registerControlPackage(options, account)
@@ -146,7 +147,8 @@ export function registerMobileLink(
       enable: (enabled, automatic) => service.enableComputerAccess(enabled, automatic)
     } : undefined })
   const computers = registerComputerAccess(options, account, enabled => resume.manualComputer(enabled))
-  registerDirectLink(options, serviceDependencies, links)
+  const direct = registerDirectLink(options, serviceDependencies, links)
+  registerDesktopHtmlFileSync(options, service, direct)
   let resettingIdentity = false
   const recovery = new MobileLinkRecovery({
     online: () => net.isOnline(), network: networkKey,
@@ -168,9 +170,13 @@ export function registerMobileLink(
     assertTrustedWorkbenchSender(event, options.getMainWindow)
     return resume.manual(true)
   })
-  ipcMain.handle(channels.entitlements, (event) => {
+  ipcMain.handle(channels.entitlements, (event, mode?: unknown) => {
     assertTrustedWorkbenchSender(event, options.getMainWindow)
-    return readAccountEntitlements(account, (input, init) => net.fetch(String(input), init)).then(value => {
+    const request: typeof fetch = (input, init) => net.fetch(String(input), init)
+    if (mode !== undefined && mode !== 'display') throw new Error('INVALID_VALUE')
+    const read = mode === 'display' ? readMembershipDisplay : readAccountEntitlements
+    return read(account, request).then(value => {
+      // A display result can wake a pending retry. enableComputerAccess verifies Max live.
       if (computerRemoteAllowed(value)) resume.computerMembershipAvailable(value.userId)
       return value
     })

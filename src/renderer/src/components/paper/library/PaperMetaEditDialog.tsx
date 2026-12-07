@@ -130,7 +130,7 @@ export function PaperMetaEditDialog({
         aria-label={t('writePaperEditMeta')}
         onMouseDown={(event) => event.stopPropagation()}
         onSubmit={(event) => void submit(event)}
-        className="flex max-h-[86vh] w-full max-w-xl flex-col rounded-[24px] border border-ds-border bg-ds-card p-5 shadow-[0_24px_72px_rgba(20,47,95,0.22)]"
+        className="flex max-h-[min(100%,86vh)] w-full max-w-xl flex-col rounded-[24px] border border-ds-border bg-ds-card p-5 shadow-[0_24px_72px_rgba(20,47,95,0.22)]"
       >
         <div className="mb-3 flex items-center gap-2">
           <h2 className="flex-1 text-[15px] font-semibold text-ds-ink">{t('writePaperEditMeta')}</h2>

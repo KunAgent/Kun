@@ -25,7 +25,7 @@ export function DispatchPreferenceDialog({ onClose, onSave, saving, dirty, messa
   const valid = dispatchPreferencesValid({ preferences: editor.preferences, preferencePrompt: editor.notes })
   return createPortal(<div className="ds-no-drag fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-4">
     <div ref={setPortalContainer} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
-      className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-xl outline-none"
+      className="flex max-h-[min(100%,90vh)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-xl outline-none"
       onKeyDown={(event) => {
         if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
         if (event.key === 'Escape') { event.stopPropagation(); if (!saving) onClose() }

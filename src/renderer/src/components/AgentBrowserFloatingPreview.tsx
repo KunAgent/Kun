@@ -72,7 +72,8 @@ function FloatingBrowserPresentation({ activeThreadId, onOpenInPanel, controller
       </div>
     </div> : undefined
   return <>
-    <AgentBrowserPreviewShell state={state} collapsed={!previewOpen} occluded={occluded} overlay={overlay}
+    <AgentBrowserPreviewShell state={state} collapsed={!previewOpen} occluded={occluded}
+      forceAttention={Boolean(overlay)} overlay={overlay}
       operationError={operationError} pendingOperation={pendingOperation}
       onClose={() => { if (!consent) { setConfirmClear(false); setPreviewOpen(false) } }}
       onDock={dock}

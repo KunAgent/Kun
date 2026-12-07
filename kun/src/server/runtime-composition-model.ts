@@ -66,7 +66,7 @@ import { createRuntimeGmailComposition } from './runtime-gmail-composition.js'
 import { GoogleWorkspaceModelClient } from '../gmail/model-data-policy.js'
 import { bindGmailThreadDataProtection } from '../gmail/thread-data-state.js'
 import { createRuntimeGmailModelPolicy } from './runtime-gmail-model-composition.js'
-import { appendNativeAgentQuotaProfiles } from '../services/antigravity-native-quota-profile.js'
+import { loadNativeAgentQuotaProfiles } from '../services/antigravity-native-quota-profile.js'
 
 export async function createRuntimeModelComposition(
   core: Awaited<ReturnType<typeof createRuntimeCore>>,
@@ -238,6 +238,9 @@ export async function createRuntimeModelComposition(
     }
   }
   await migrateLegacyProviderCredentials()
+  const resolveHarnessCredential = async (sourceId: string) => isModelConnectionCredentialSourceId(sourceId)
+    ? modelConnections.harnessAccounts.resolveApiKey(sourceId)
+    : resolveLegacyRequestCredentials(sourceId)
   core.activeOptions = await hydrateLegacyCredentialOptions(core.activeOptions, legacyCredentialMigration)
   await mkdir(join(core.activeOptions.dataDir, 'approval-review'), {
     recursive: true,
@@ -362,6 +365,12 @@ export async function createRuntimeModelComposition(
       }
     },
     resolveCredentialSource: resolveLegacyRequestCredentials,
+    onHarnessAccountsChanged: (accounts) => {
+      core.activeOptions = { ...core.activeOptions, harnessAccounts: Object.fromEntries(accounts.providers) }
+      quotaSourceGeneration++
+      refreshDelegatedProviderIds()
+      refreshModelConnectionDelegatedDeps()
+    },
     onChanged: async (connections) => {
       quotaSourceGeneration++
       const selected = connections.selected
@@ -400,7 +409,7 @@ export async function createRuntimeModelComposition(
       for (const [providerId, client] of extensionModelProviders.clientMap()) {
         nextClients.providers.set(providerId, client)
       }
-      core.activeOptions = nextOptions
+      core.activeOptions = { ...nextOptions, harnessAccounts: core.activeOptions.harnessAccounts }
       refreshDelegatedProviderIds()
       directModelClient.replace(nextClients)
       approvalReviewModelClient.replace(buildApprovalReviewClients(core.activeOptions, nextClients))
@@ -411,7 +420,10 @@ export async function createRuntimeModelComposition(
   })
   directModelClient.setDispatchAuthority(() => modelConnections.assertActiveConfiguration())
   approvalReviewModelClient.setDispatchAuthority(() => modelConnections.assertActiveConfiguration())
-  await modelConnections.initialize(modelConnectionSeedsForOptions(core.activeOptions), {
+  const seeds = modelConnectionSeedsForOptions(core.activeOptions)
+  core.activeOptions = { ...core.activeOptions, harnessAccounts: {}, legacyHarnessAccountId: seeds.find((seed) =>
+    seed.select && (seed.kind === 'agent-sdk' || seed.kind === 'cursor-sdk'))?.id }
+  await modelConnections.initialize(seeds, {
     proxy: { enabled: Boolean(core.activeOptions.modelProxyUrl), url: core.activeOptions.modelProxyUrl ?? '' },
     routePools: core.activeOptions.routePools ?? [],
     failover: core.activeOptions.providerFailover ?? [],
@@ -452,22 +464,28 @@ export async function createRuntimeModelComposition(
     nowIso
   }
   const providerQuotaService = new ProviderQuotaService({
-    loadSource: async () => {
+    loadSource: async (harnessAccountId) => {
+      const named = Boolean(harnessAccountId && harnessAccountId !== 'default')
+      const registry = named ? modelConnections.harnessAccounts : modelConnections
       const [snapshot, materialized] = await Promise.all([
-        modelConnections.snapshot(),
-        modelConnections.materialize()
+        registry.snapshot(),
+        registry.materialize()
       ])
-      const profiles = await Promise.all(snapshot.providers.map(async (profile) => {
+      const profiles = await Promise.all(snapshot.providers.filter((p) => !named || p.id === harnessAccountId).map(async (profile) => {
         const config = materialized.providers.get(profile.id)
         let apiKey = config?.apiKey ?? ''
         let headers = (config?.kind ?? 'http') === 'http'
           ? config?.headers
           : undefined
-        if (config?.credentialSourceId && (!config.authProfile || config.authProfile.scope.purposes.includes('quota'))) {
+        if (config?.kind !== 'antigravity-cli' && config?.credentialSourceId && (!config.authProfile || config.authProfile.scope.purposes.includes('quota'))) {
           try {
-            const resolved = await resolveLegacyRequestCredentials(config.credentialSourceId)
-            apiKey = resolved.apiKey
-            headers = { ...(headers ?? {}), ...(resolved.headers ?? {}) }
+            if (named) {
+              apiKey = (await resolveHarnessCredential(config.credentialSourceId))?.apiKey ?? ''
+            } else {
+              const resolved = await resolveLegacyRequestCredentials(config.credentialSourceId)
+              apiKey = resolved.apiKey
+              headers = { ...(headers ?? {}), ...(resolved.headers ?? {}) }
+            }
           } catch {
             // A missing protected binding becomes a per-provider missing-credential state.
           }
@@ -479,7 +497,8 @@ export async function createRuntimeModelComposition(
           authType: profile.authType,
           ...(profile.presetSource ? { presetId: profile.presetSource } : {}),
           kind: profile.kind,
-          configured: Boolean(config),
+          configured: Boolean(config) && (profile.kind !== 'antigravity-cli' ||
+            (profile.configured && (!profile.credentialStatus || profile.credentialStatus === 'not-required'))),
           ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
           ...providerBalanceOptions(core.activeOptions.providers?.[profile.id]),
           apiKey,
@@ -492,7 +511,7 @@ export async function createRuntimeModelComposition(
         }
       }))
       return {
-        profiles: await appendNativeAgentQuotaProfiles(profiles, core.activeOptions),
+        ...await loadNativeAgentQuotaProfiles(profiles, core.activeOptions),
         defaultProviderId: snapshot.defaultProviderId
       }
     },
@@ -633,6 +652,7 @@ export async function createRuntimeModelComposition(
     grokCredentialRefresher,
     codexCredentialRefresher,
     resolveLegacyRequestCredentials,
+    resolveHarnessCredential,
     migrateLegacyProviderCredentials,
     buildApprovalReviewClients,
     buildGmailAwareModelClients,

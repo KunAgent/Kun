@@ -59,6 +59,7 @@ import {
   assertRuntimeSelfControlAllowed,
   sameInspectedRuntimeOwner
 } from './shared-runtime-command-guard.js'
+import { runtimeFileUrl } from '../runtime/runtime-file-paths.js'
 
 export { probeRuntimeDiscovery } from './shared-runtime-launch.js'
 
@@ -329,7 +330,7 @@ export async function ensureSharedRuntime(input: {
     }
     const { logPath, logFd } = await prepareLog()
     const runtimeToken = randomBytes(32).toString('base64url')
-    const entry = fileURLToPath(new URL('./serve-entry.js', import.meta.url))
+    const entry = fileURLToPath(runtimeFileUrl(import.meta.url, 'cli/serve-entry.js'))
     const host = hostNodeLaunch()
     const command = input.launch?.command ?? host.command
     const args = input.launch?.args ?? [

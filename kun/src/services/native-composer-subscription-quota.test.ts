@@ -119,28 +119,13 @@ describe('spawn-free native subscription identity', () => {
       launch: { ...CODEX_DEFINITION.launch!, args: ['app-server', '--profile', 'unused'] } }, baseEnv: { HOME: '/home' }, readText })).toBeUndefined()
   })
 
-  it('returns native Antigravity subscription profile only when logged in without an API key override', async () => {
-    expect(await nativeComposerSubscriptionProfile({
-      definition: ANTIGRAVITY_DEFINITION,
-      baseEnv: { HOME: '/home', GEMINI_API_KEY: 'AIza-override' },
-      detectAntigravityLogin: async () => ({ configured: true, fingerprint: 'abcdef01234567890000' })
-    })).toBeUndefined()
+  it('skips native Antigravity login for composer quota', async () => {
+    const readText = vi.fn()
     expect(await nativeComposerSubscriptionProfile({
       definition: ANTIGRAVITY_DEFINITION,
       baseEnv: { HOME: '/home' },
-      detectAntigravityLogin: async () => ({ configured: false, fingerprint: '' })
+      readText
     })).toBeUndefined()
-    expect(await nativeComposerSubscriptionProfile({
-      definition: ANTIGRAVITY_DEFINITION,
-      baseEnv: { HOME: '/home' },
-      detectAntigravityLogin: async () => ({ configured: true, fingerprint: 'abcdef01234567890000' })
-    })).toMatchObject({
-      id: 'native:antigravity',
-      accountId: 'native:abcdef0123456789',
-      presetId: 'gemini-subscription',
-      kind: 'antigravity-cli',
-      authType: 'subscription',
-      configured: true
-    })
+    expect(readText).not.toHaveBeenCalled()
   })
 })

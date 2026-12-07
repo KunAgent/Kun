@@ -1,3 +1,4 @@
+import {officialTodoHeaders} from '../daily-notes/account-sync'
 import { admitControlOperation } from '../control-host/admission'
 import { randomUUID } from 'node:crypto'
 import { validateCall, hasRemoteOperationScope, DESKTOP_METHODS, READ_METHODS, HISTORY_LIVE_CAPABILITY, READ_CONDITIONAL_CAPABILITY, ATTACHMENT_PREVIEW_CAPABILITY, requestControlLane, type Frame, type RemoteApi, type RequestBudget } from '@kun/remote-protocol'
@@ -12,7 +13,7 @@ import { readMobileQuotas, readMobileUsage, usageDescriptors } from './usage-rea
 const CERTAIN_REJECTIONS = new Set(['INVALID_REQUEST', 'REQUEST_EXPIRED', 'AGENT_NOT_AVAILABLE', 'MODEL_NOT_AVAILABLE'])
 type Dispatch = { link: LinkDependencies; owner?: string; hostId?: string; api?: RemoteApi; filePeers: Set<string>; requestBudget: RequestBudget; totalRequestBudget: RequestBudget; shared?: MobileShareHosts; subscriptions: MobileSubscriptions; authorizationRemaining(): number; terminalAuthorizationRemaining(): number; send(frame: Frame): void }
 /** A validated peer invocation has one admission/reply path; desktop OS work is dispatched only in Main. */
-export async function dispatchMobileInvoke(frame: Frame, src: string, authority: { id: string; syncKey: string; purpose?: 'desktop'; scopes: import('../../shared/mobile-link-scopes').MobileLinkScope[] }, current: () => boolean, deps: Dispatch) {
+export async function dispatchMobileInvoke(frame: Frame, src: string, authority: { id: string; syncKey: string; grantId?: string; purpose?: 'desktop'; scopes: import('../../shared/mobile-link-scopes').MobileLinkScope[] }, current: () => boolean, deps: Dispatch) {
     let releaseAdmission: (() => void) | undefined
     let filePeer: string | undefined
     let release: (() => void) | undefined
@@ -100,15 +101,22 @@ export async function dispatchMobileInvoke(frame: Frame, src: string, authority:
             accountId: deps.owner,
             deviceId: src,
             authorizationId: authority.id,
+            fileSyncGrantId: !authority.purpose && authority.scopes.includes('personal') ? authority.grantId : undefined,
             scopes: authority.scopes,
             call
-          })
+          }),
+          officialTodoHeaders(deps.link.origin,deps.owner,call.method,authority.scopes)
         )
         const value = JSON.parse(response.body)
         if (!response.ok)
           throw new Error(
             typeof value.code === 'string' ? value.code : 'RUNTIME_REJECTED'
           )
+        // Terminal backends load lazily, so a healthy PTY would be missing from
+        // the first catalog after a phone connects. Catalog negotiation waits
+        // for that memoized probe instead of racing the capability snapshot.
+        const terminalReady = call.method === 'catalog.get' ? deps.link.terminal?.whenReady?.() : undefined
+        if (terminalReady) await terminalReady.catch(() => {})
         if (call.method === 'catalog.get') value.capabilityDescriptors = [...(value.capabilityDescriptors ?? []), ...usageDescriptors(authority.scopes),
           ...(deps.link.desktopSchedules ? desktopScheduleDescriptors(authority.scopes) : []), ...(deps.shared?.descriptors(authority.scopes) ?? []), ...(deps.link.desktop?.descriptors(authority.scopes) ?? []), ...(deps.link.terminal?.descriptors(authority.scopes) ?? []), ...(deps.link.simulator?.descriptors(authority.scopes) ?? [])]
         if (call.method === 'catalog.get' && Array.isArray(value.capabilities))

@@ -1,3 +1,5 @@
+import { redactSecretText } from '../config/secret-redaction.js'
+import { LOOK_AROUND_REFUSAL_MESSAGE } from '../agents/agent-look-around.js'
 import type { ToolHostContext } from '../ports/tool-host.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { ThreadRecord } from '../contracts/threads.js'
@@ -29,7 +31,7 @@ export const workbenchToolMeta = {
   effects: { network: false, externalWrite: false, processExecution: false, guiAutomation: false }
 }
 export const workbenchFail = (error: unknown) => ({ isError: true as const,
-  output: { error: error instanceof Error ? error.message : String(error) } })
+  output: { error: redactSecretText(error instanceof Error ? error.message : String(error)) } })
 
 export type WorkbenchToolScope = {
   bridge: WorkbenchBridge
@@ -44,6 +46,8 @@ export type WorkbenchToolScope = {
   requestId?: string
   /** The run answers a fresh user message: the only trigger an `auto` policy may act on. */
   fresh: boolean
+  /** True when the active turn is a host-enforced read-only Look Around pass. */
+  lookAround: boolean
   toolCallId: string
   capabilityCeiling: WorkbenchCapabilityCeiling
 }
@@ -82,19 +86,26 @@ export async function workbenchToolScope(threads: ThreadStore, context: ToolHost
     request.message.body !== AGENT_SETUP_KICKOFF && !request.cancellationRequested && !['cancelled', 'stopping'].includes(request.status)
   return { bridge, store, thread, roomId: room.roomId, memberId: room.memberId, memberLabel: member.displayName,
     agent: await bridge.agentScope(room.participantAgentId), runId, turnId: turn.id, requestId: run.value.requestId,
-    fresh: harness && harness !== 'kun' ? externalFresh : run.value.communicationRequired === true, toolCallId: context.activeToolCallId ?? '',
+    fresh: harness && harness !== 'kun' ? externalFresh : run.value.communicationRequired === true,
+    lookAround: Boolean((trustedRequest && request?.privateLookAround) || room.lookAround),
+    toolCallId: context.activeToolCallId ?? '',
     capabilityCeiling: workbenchDispatchCapabilities(thread, context, request) }
 }
 
 export type WorkbenchCapability = 'code-read' | 'code-write' | 'work-read' | 'work-write'
 /** Live policy check; the advertised tool set is only a frozen ceiling. */
 export function assertWorkbenchCapability(scope: WorkbenchToolScope, capability: WorkbenchCapability): 'confirm' | 'auto' | 'read' {
+  if (scope.lookAround && (capability === 'code-write' || capability === 'work-write')) {
+    throw new Error(LOOK_AROUND_REFUSAL_MESSAGE)
+  }
   const { code, work } = scope.agent.policy
   if (capability === 'code-read' && code !== 'off') return 'read'
   if (capability === 'code-write' && code !== 'off') return code
   if (capability === 'work-read' && work !== 'off') return 'read'
   if (capability === 'work-write' && (work === 'confirm' || work === 'auto')) return work
-  throw new Error(capability.startsWith('code') ? 'Code access is turned off for this Agent' : 'Work access is not enabled for this Agent')
+  throw new Error(capability.startsWith('code')
+    ? 'Code access is turned off for this Agent. Tell the user plainly instead of retrying.'
+    : 'Work access is not enabled for this Agent. Tell the user plainly instead of retrying.')
 }
 
 /**

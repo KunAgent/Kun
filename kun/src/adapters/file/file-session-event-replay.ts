@@ -116,8 +116,10 @@ export class FileSessionEventHistory {
       withReplacement: (operation) => this.options.fileAccess.withReplacement(path, operation),
       scheduleRetry: () => this.options.scheduleRetry(threadId)
     })
-    await this.eventIndex.invalidate(threadId, path)
-    return result
+    if (result.trimmed) {
+      await this.eventIndex.invalidate(threadId, path)
+    }
+    return { afterBytes: result.afterBytes }
   }
 
   async recordAppend(

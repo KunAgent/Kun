@@ -15,6 +15,10 @@ import {
   useHarnessStore
 } from '../../store/harness-store'
 import type { SettingsRouteSection } from '../../store/chat-store-types'
+import { harnessCredentialLabelKey } from '../../lib/harness-connection-presentation'
+import { harnessAccountSettingsAction } from '../../lib/harness-account-settings'
+import { useClaudeAccounts } from '../../hooks/use-claude-accounts'
+import { namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 import { AgentIcon } from '../agent-icon'
 import { useHarnessDefaults } from '../../lib/harness-defaults'
 import {
@@ -31,12 +35,6 @@ export type AdeOneOnOneSelection = {
   model?: string
   isolation?: 'local' | 'worktree'
   permissionMode?: string
-}
-
-const CREDENTIAL_LABEL: Record<AdeHarnessCredentialMode, string> = {
-  'native-login': 'adeCredential.nativeLogin',
-  provider: 'adeCredential.provider',
-  'kun-gateway': 'adeCredential.kunGateway'
 }
 
 const fieldClass =
@@ -118,6 +116,7 @@ export function AdeOneOnOneDialog({
   }, [harnessId, needsProviders])
 
   const modelCache = useHarnessStore((s) => (harnessId ? s.models[harnessId] : undefined))
+  const claudeAccounts = useClaudeAccounts(harnessId === 'claude-code')
   const providerGroups = useHarnessStore((s) =>
     harnessId ? s.providerGroups[harnessId]?.groups : undefined
   )
@@ -147,14 +146,17 @@ export function AdeOneOnOneDialog({
       : groupsWithModels.some((group) => group.providerId === providerId)
         ? providerId
         : groupsWithModels[0]?.providerId ?? ''
-  const modelOptions =
-    resolvedCred === 'native-login'
+  const named = namedClaudeAccountId(harnessId, resolvedCred, resolvedProviderId)
+  const account = named ? claudeAccounts?.find((entry) => entry.id === named && entry.enabled !== false &&
+    (entry.credentialStatus === 'ready' || entry.credentialStatus === 'not-required')) : undefined
+  const accountSettings = harnessAccountSettingsAction(harnessId, resolvedCred, t, onOpenSettings)
+  const modelOptions = named ? account?.models ?? [] : resolvedCred === 'native-login'
       ? (modelCache?.models ?? row?.definition.staticModels ?? [])
       : groupsWithModels.find((group) => group.providerId === resolvedProviderId)?.models ?? []
   const resolvedModel = modelOptions.includes(model) ? model : modelOptions[0] ?? ''
 
   const confirm = (): void => {
-    if (!row || !harnessProfileReady(row, { harnessId, credentialMode: resolvedCred as AdeHarnessCredentialMode, providerId: resolvedProviderId || undefined })) return
+    if (!row || (named && !account) || !harnessProfileReady(row, { harnessId, credentialMode: resolvedCred as AdeHarnessCredentialMode, providerId: resolvedProviderId || undefined })) return
     const defaults = harnessDefaults[harnessId]
     const selection: AdeOneOnOneSelection = {
       harnessId,
@@ -187,7 +189,7 @@ export function AdeOneOnOneDialog({
         aria-label={t('adeNewOneOnOne')}
         data-ade-one-on-one-dialog
         onMouseDown={(event) => event.stopPropagation()}
-        className="flex max-h-[80vh] w-full max-w-md flex-col rounded-[24px] border border-ds-border bg-ds-card shadow-[0_24px_72px_rgba(20,47,95,0.22)]"
+        className="flex max-h-[min(100%,80vh)] w-full max-w-md flex-col rounded-[24px] border border-ds-border bg-ds-card shadow-[0_24px_72px_rgba(20,47,95,0.22)]"
       >
         <div className="flex items-center justify-between px-5 pt-4">
           <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ds-ink">
@@ -249,16 +251,17 @@ export function AdeOneOnOneDialog({
               })
             )}
           </div>
-          {rows.some((entry) => harnessRowUnavailableCode(entry) !== null) ? (
+          {accountSettings || (rowsLoaded && !rowsLoading && rows.length === 0) ? (
             <button
               type="button"
               className="mt-1 text-[11px] text-accent hover:underline"
               onClick={() => {
                 onClose()
-                onOpenSettings('agentsHarnesses')
+                if (accountSettings) accountSettings.open()
+                else onOpenSettings('agentsHarnesses')
               }}
             >
-              {t('adeHarnessOpenSettings')}
+              {accountSettings?.label ?? t('adeHarnessOpenSettings')}
             </button>
           ) : null}
 
@@ -284,28 +287,33 @@ export function AdeOneOnOneDialog({
                         : 'border-ds-border-muted text-ds-muted hover:bg-ds-hover'
                     }`}
                   >
-                    {t(CREDENTIAL_LABEL[mode])}
+                    {t(harnessCredentialLabelKey(harnessId, mode))}
                   </button>
                 ))}
               </div>
             </>
           ) : null}
 
-          {resolvedCred && resolvedCred !== 'native-login' ? (
+          {resolvedCred && (resolvedCred !== 'native-login' || (harnessId === 'claude-code' && nativeProfiles.some((entry) => entry.providerId))) ? (
             <>
               <p className="mb-1.5 mt-3 text-[11.5px] font-medium uppercase tracking-wide text-ds-faint">
-                {t('adeOneOnOneDialog.provider')}
+                {t(accountSettings ? 'agentCenter.accounts.label' : 'adeOneOnOneDialog.provider')}
               </p>
               <select
                 className={fieldClass}
                 data-ade-one-on-one-provider
+                aria-label={t(accountSettings ? 'agentCenter.accounts.label' : 'adeOneOnOneDialog.provider')}
                 value={resolvedProviderId}
                 onChange={(event) => {
                   setProviderId(event.target.value)
                   setModel('')
                 }}
               >
-                {groupsWithModels.map((group) => (
+                {resolvedCred === 'native-login' ? nativeProfiles.map((entry) => (
+                  <option key={entry.providerId ?? ''} value={entry.providerId ?? ''}>
+                    {entry.providerId ? claudeAccounts?.find((item) => item.id === entry.providerId)?.name ?? entry.providerId : t('agentEnablement.systemAccount')}
+                  </option>
+                )) : groupsWithModels.map((group) => (
                   <option key={group.providerId} value={group.providerId}>
                     {group.label}
                   </option>
@@ -372,7 +380,7 @@ export function AdeOneOnOneDialog({
           <button
             type="button"
             data-ade-one-on-one-start
-            disabled={!harnessId}
+            disabled={!harnessId || Boolean(named && !account) || (harnessId === 'cursor' && !resolvedProviderId)}
             onClick={confirm}
             className="inline-flex h-8 items-center rounded-full bg-accent px-4 text-[12.5px] font-semibold text-white hover:brightness-110 disabled:opacity-60"
           >

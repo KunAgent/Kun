@@ -24,5 +24,6 @@ export function reduceEarlyChatProjection(
   // projection tracks; otherwise a newer turn must have superseded it.
   const thread = state.threads.find((candidate) => candidate.id === state.activeThreadId)
   if (thread?.latestTurnId && thread.latestTurnId === terminal.turnId) return undefined
+  if (state.busy && !thread?.latestTurnId) return undefined
   return {}
 }

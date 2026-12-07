@@ -10,6 +10,7 @@ import type {
   ProviderQuotaMetric
 } from '../shared/provider-quota'
 import { fetchWithOptionalProxy } from './proxy-fetch'
+import { ANTIGRAVITY_QUOTA_GUIDANCE } from '../../kun/src/services/antigravity-native-quota-profile.js'
 import {
   ProviderQuotaMissingCredentialError,
   runSubscriptionQuotaProbe,
@@ -93,6 +94,7 @@ export async function listProviderQuotas(
 export function classifyProviderQuotaProbe(
   provider: ModelProviderProfileV1
 ): ProviderQuotaProbe | null {
+  if (provider.kind === 'antigravity-cli') return null
   const presetId = provider.presetSource?.presetId
   const stableId = presetId || provider.id
   if (stableId === 'claude-subscription' && provider.kind === 'agent-sdk') {
@@ -121,13 +123,6 @@ export function classifyProviderQuotaProbe(
       kind: 'cursor-subscription',
       source: 'Cursor usage summary API',
       dashboardUrl: 'https://cursor.com/dashboard?tab=usage'
-    }
-  }
-  if (provider.kind === 'antigravity-cli') {
-    return {
-      kind: 'antigravity-subscription',
-      source: 'Google Antigravity quota API',
-      dashboardUrl: 'https://antigravity.google'
     }
   }
   if (provider.kind === 'gemini-cli-api') {
@@ -246,6 +241,10 @@ export async function refreshProviderQuota(
     providerId: provider.id,
     providerName: provider.name,
     ...(provider.presetSource?.presetId ? { presetId: provider.presetSource.presetId } : {})
+  }
+  if (provider.kind === 'antigravity-cli') return {
+    ...baseEntry, presetId: baseEntry.presetId ?? 'gemini-subscription',
+    ...ANTIGRAVITY_QUOTA_GUIDANCE, metrics: []
   }
   const probe = classifyProviderQuotaProbe(provider)
   if (!probe) {
@@ -380,7 +379,6 @@ export function isSubscriptionQuotaProbe(
     kind === 'codex-subscription' ||
     kind === 'grok-subscription' ||
     kind === 'cursor-subscription' ||
-    kind === 'antigravity-subscription' ||
     kind === 'devin-subscription' ||
     kind === 'gemini-cli-subscription' ||
     kind === 'opencode-go-local'

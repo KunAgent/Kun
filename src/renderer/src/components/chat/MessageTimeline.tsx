@@ -12,7 +12,7 @@ import { useTimelineJumpRail } from './use-timeline-jump-rail'
 import { SourceHistoryCard, SourceHistoryTurnLabel, SourceHistoryBoundary } from '../../history-reference/SourceHistoryCard'
 import { isSourceHistoryTurn } from '../../history-reference/history-reference-api'
 import { useTimelineStores } from './use-timeline-stores'
-import { useTimelineScroll } from './use-timeline-scroll'
+import { deriveEarlierTimelineButtonLabel, useTimelineScroll } from './use-timeline-scroll'
 import { useTimelineTurnTargetBlocks } from './thread-turn-target'
 import { useTimelineTurnNavigation } from './use-timeline-turn-navigation'
 import { useTimelineFindJump } from './use-timeline-find-jump'
@@ -439,8 +439,8 @@ export function MessageTimeline({
               onClick={() => loadEarlierTurns({ userInitiated: true })}
               className="ds-chip rounded-full px-4 py-2 text-[13px] font-medium text-ds-muted transition hover:text-ds-ink"
             >
-              {t('timelineShowEarlierTurns', {
-                count: Math.min(hiddenTurnCount || TURN_PAGE_SIZE, TURN_PAGE_SIZE)
+              {deriveEarlierTimelineButtonLabel(t, {
+                hiddenTurnCount, loadedTurnCount: turns.length, threadTurnCount: activeThread?.turnCount, pageSize: TURN_PAGE_SIZE
               })}
             </button>
           </div>
@@ -456,11 +456,7 @@ export function MessageTimeline({
             ? timelineTaskStartedAtMs(turn, turnStartedAtByUserId, isActiveTurn ? liveStartedAtMs : undefined)
             : undefined
           const recordedDuration = userId ? turnDurationByUserId[userId] : undefined
-          const durationMs =
-            recordedDuration ??
-            (typeof startedAt === 'number'
-              ? Math.max(0, Date.now() - startedAt)
-              : undefined)
+          const durationMs = recordedDuration
           const reasoningFirst = userId ? turnReasoningFirstAtByUserId[userId] : undefined
           const reasoningLast = userId ? turnReasoningLastAtByUserId[userId] : undefined
           const reasoningDurationMs =

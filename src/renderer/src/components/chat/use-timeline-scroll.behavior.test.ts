@@ -1,7 +1,12 @@
 import { createElement, useRef, type ReactElement } from 'react'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useTimelineScroll, type UseTimelineScrollResult } from './use-timeline-scroll'
+import {
+  clearRememberedTimelineExpansion,
+  deriveEarlierTimelineButtonLabel,
+  useTimelineScroll,
+  type UseTimelineScrollResult
+} from './use-timeline-scroll'
 
 type ScrollNode = {
   scrollHeight: number
@@ -16,7 +21,7 @@ type ScrollNode = {
 
 let latestScroll: UseTimelineScrollResult | undefined
 
-function Harness(props: { threadId: string; userTurnKey: string; contentKey: string }): ReactElement {
+function Harness(props: { threadId: string; userTurnKey: string; contentKey: string; busy?: boolean }): ReactElement {
   const containerRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
@@ -27,7 +32,7 @@ function Harness(props: { threadId: string; userTurnKey: string; contentKey: str
     activeThreadId: props.threadId,
     pageSize: 18,
     totalTurns: 24,
-    busy: false,
+    busy: props.busy ?? false,
     scrollDeps: {
       contentKey: props.contentKey,
       streaming: false,
@@ -75,6 +80,7 @@ describe('useTimelineScroll delayed layout behavior', () => {
     if (renderer) await act(async () => renderer?.unmount())
     renderer = undefined
     latestScroll = undefined
+    clearRememberedTimelineExpansion()
     vi.unstubAllGlobals()
   })
 
@@ -114,9 +120,52 @@ describe('useTimelineScroll delayed layout behavior', () => {
     expect(end.scrollIntoView).not.toHaveBeenCalled()
   })
 
-  async function mount(threadId: string, userTurnKey: string, contentKey: string): Promise<void> {
+  it('remembers user-expanded turns across thread switches even while busy', async () => {
+    await mount('thread-a', 'user-a', 'content-a', true)
+    expect(latestScroll?.visibleTurnCount).toBe(18)
+
+    await act(async () => latestScroll?.loadEarlierTurns({ userInitiated: true }))
+    expect(latestScroll?.visibleTurnCount).toBe(24)
+
     await act(async () => {
-      renderer = create(createElement(Harness, { threadId, userTurnKey, contentKey }), {
+      renderer?.update(createElement(Harness, {
+        threadId: 'thread-b', userTurnKey: 'user-b', contentKey: 'content-b', busy: false
+      }))
+    })
+    expect(latestScroll?.visibleTurnCount).toBe(18)
+
+    await act(async () => {
+      renderer?.update(createElement(Harness, {
+        threadId: 'thread-a', userTurnKey: 'user-a', contentKey: 'content-a', busy: true
+      }))
+    })
+    expect(latestScroll?.visibleTurnCount).toBe(24)
+
+    await act(async () => latestScroll?.collapseEarlierTurns())
+    expect(latestScroll?.visibleTurnCount).toBe(18)
+  })
+
+  it('derives accurate earlier-history labels for local collapsed turns vs single-turn remote pagination', () => {
+    const t = (key: string, opts?: Record<string, unknown>) =>
+      opts?.count !== undefined ? `${key}:${String(opts.count)}` : key
+
+    expect(deriveEarlierTimelineButtonLabel(t, {
+      hiddenTurnCount: 7, loadedTurnCount: 25, threadTurnCount: 25, pageSize: 18
+    })).toBe('timelineShowEarlierTurns:7')
+    expect(deriveEarlierTimelineButtonLabel(t, {
+      hiddenTurnCount: 0, loadedTurnCount: 2, threadTurnCount: 5, pageSize: 18
+    })).toBe('timelineShowEarlierTurns:3')
+    expect(deriveEarlierTimelineButtonLabel(t, {
+      hiddenTurnCount: 0, loadedTurnCount: 1, threadTurnCount: 1, pageSize: 18
+    })).toBe('timelineShowEarlierHistory')
+    expect(deriveEarlierTimelineButtonLabel(t, {
+      hiddenTurnCount: 0, loadedTurnCount: 1, pageSize: 18
+    })).toBe('timelineShowEarlierHistory')
+  })
+
+  async function mount(threadId: string, userTurnKey: string, contentKey: string, busy = false): Promise<void> {
+    await act(async () => {
+      renderer = create(createElement(Harness, { threadId, userTurnKey, contentKey, busy }), {
         createNodeMock: (element) => {
           const props = element.props as Record<string, unknown>
           if (props['data-node'] === 'container') return container

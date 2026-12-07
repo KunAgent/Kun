@@ -1,8 +1,3 @@
----
-name: component
-description: "Create and publish one focused interactive UI component or choose a governed Kun visualization."
----
-
 # Interactive Component
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

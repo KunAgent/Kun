@@ -3,6 +3,7 @@ import { ArrowDown, Lock, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { RoomMemoryReceipt } from './RoomMemoryReceipt'
 import { RoomMessageBody } from './RoomMessageBody'
+import { RoomRunContextPanel, RoomRunFooterMetrics, RoomRunUsagePanel } from './RoomRunInspectorPanels'
 import { buildRoomRunConversation, buildRoomRunTranscript } from './room-run-conversation'
 import { loadRunItemContent, truncatedContentField } from './room-run-content'
 import { presentRoomRunItems } from './room-run-presentation'
@@ -16,6 +17,7 @@ import type { ChatBlock } from '../../agent/types'
 import './rooms-runs.css'
 
 const RUNNING_STATUSES = new Set(['queued', 'running', 'recovery_required'])
+type InspectorTab = 'process' | 'context' | 'usage'
 
 export function RoomRunInspector({
   roomId,
@@ -30,6 +32,7 @@ export function RoomRunInspector({
 }) {
   const { t } = useTranslation('common')
   const state = useRoomRun(roomId, runId, active)
+  const [tab, setTab] = useState<InspectorTab>('process')
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
@@ -47,13 +50,14 @@ export function RoomRunInspector({
 
   useEffect(() => () => itemRequest.current?.abort(), [])
   useLayoutEffect(() => {
+    setTab('process')
     setLoadedFields({})
     setLoadingItemId('')
     setItemLoadError('')
   }, [runId])
 
   useLayoutEffect(() => {
-    if (!scroll.current) return
+    if (!scroll.current || tab !== 'process') return
     if (anchor.current && anchor.current.firstId !== state.items[0]?.id) {
       scroll.current.scrollTop =
         anchor.current.top + scroll.current.scrollHeight - anchor.current.height
@@ -61,7 +65,7 @@ export function RoomRunInspector({
     } else if (atBottom.current) {
       scroll.current.scrollTop = scroll.current.scrollHeight
     }
-  }, [state.items])
+  }, [state.items, tab])
 
   const detail = state.detail
   const run = detail?.run
@@ -75,6 +79,10 @@ export function RoomRunInspector({
       : state.items
     return presentRoomRunItems(patched)
   }, [state.items, loadedFields])
+  const stepCount = useMemo(
+    () => displayItems.filter((item) => item.kind === 'tool_call').length,
+    [displayItems]
+  )
   const conversation = buildRoomRunConversation(displayItems)
   const transcript = buildRoomRunTranscript(conversation, run?.input)
   const blocks = useMemo(() => {
@@ -95,6 +103,11 @@ export function RoomRunInspector({
       }),
     [displayItems]
   )
+  const workspaceName = detail?.workspaceRoot?.replaceAll('\\', '/').split('/').filter(Boolean).at(-1)
+  const startedDate = run?.startedAt ? new Date(run.startedAt) : null
+  const startedClock = startedDate && !Number.isNaN(startedDate.getTime())
+    ? startedDate.toLocaleTimeString([], { hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : ''
 
   const loadFullItem = async (itemId: string) => {
     itemRequest.current?.abort()
@@ -131,6 +144,48 @@ export function RoomRunInspector({
       aria-label={t('roomsAgentSession')}
       data-run-id={runId}
     >
+      {run && detail ? (
+        <header className="rooms-run-header">
+          <div className="rooms-run-header-top">
+            <div className="rooms-run-title">
+              <span className="rooms-run-agent">{run.memberLabel}</span>
+              <span className={`rooms-run-status-pill is-${run.status}`}>
+                <span className={`rooms-run-status-dot${processing ? ' is-running' : ''}`} aria-hidden="true" />
+                <span>{t(`roomsRunStatus_${run.status}`, { defaultValue: run.status })}</span>
+              </span>
+            </div>
+            <div className="rooms-run-actions" aria-label={t('roomsRunTranscriptActions')}>
+              <button type="button" onClick={() => void copyTranscript()}>
+                {copied ? t('roomsRunCopied') : t('roomsRunCopyTranscript')}
+              </button>
+            </div>
+          </div>
+          <div className="rooms-run-meta">
+            {run.model ? <span className="rooms-run-model">{run.model}</span> : null}
+            {workspaceName ? <span title={detail.workspaceRoot}>{workspaceName}</span> : null}
+            {startedClock ? <span>{t('roomsRunStartedAt', { time: startedClock })}</span> : null}
+            {run.elapsedMs !== undefined ? (
+              <span className="rooms-run-elapsed">{formatDuration(run.elapsedMs)}</span>
+            ) : null}
+          </div>
+          <div className="rooms-run-tabs" role="tablist" aria-label={t('roomsAgentSession')}>
+            <button type="button" role="tab" aria-selected={tab === 'process'}
+              className={tab === 'process' ? 'is-active' : undefined} onClick={() => setTab('process')}>
+              <span>{t('roomsRunTabProcess')}</span>
+              {stepCount > 0 ? <span className="rooms-run-tab-count">{stepCount}</span> : null}
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'context'}
+              className={tab === 'context' ? 'is-active' : undefined} onClick={() => setTab('context')}>
+              <span>{t('roomsRunTabContext')}</span>
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'usage'}
+              className={tab === 'usage' ? 'is-active' : undefined} onClick={() => setTab('usage')}>
+              <span>{t('roomsRunTabUsage')}</span>
+            </button>
+          </div>
+        </header>
+      ) : null}
+
       <div
         ref={scroll}
         className="rooms-run-scroll"
@@ -146,31 +201,14 @@ export function RoomRunInspector({
         {state.loading ? (
           <p className="rooms-run-note">{t('roomsLoading')}</p>
         ) : null}
-        {run && detail ? (
+        {run && detail && tab === 'context' ? (
+          <RoomRunContextPanel detail={detail} />
+        ) : null}
+        {run && detail && tab === 'usage' ? (
+          <RoomRunUsagePanel run={run} />
+        ) : null}
+        {run && detail && tab === 'process' ? (
           <>
-            <header className="rooms-run-header">
-              <div className="rooms-run-header-main">
-                <div className="rooms-run-title">
-                  {processing ? <span className="rooms-run-status-dot is-running" /> : null}
-                  <span className="rooms-run-agent">{run.memberLabel}</span>
-                </div>
-                <div className="rooms-run-meta">
-                  <span className={processing ? 'is-running' : ''}>
-                    {t(`roomsRunStatus_${run.status}`, { defaultValue: run.status })}
-                  </span>
-                  {run.model ? <span className="rooms-run-model">{run.model}</span> : null}
-                  {run.elapsedMs !== undefined ? (
-                    <span className="rooms-run-elapsed">{formatDuration(run.elapsedMs)}</span>
-                  ) : null}
-                </div>
-              </div>
-              <div className="rooms-run-actions" aria-label={t('roomsRunTranscriptActions')}>
-                <button type="button" onClick={() => void copyTranscript()}>
-                  {copied ? t('roomsRunCopied') : t('roomsRunCopyTranscript')}
-                </button>
-              </div>
-            </header>
-
             {run.error || run.reason ? (
               <p
                 className={run.error ? 'rooms-run-error' : 'rooms-run-note'}
@@ -313,7 +351,7 @@ export function RoomRunInspector({
         ) : null}
       </div>
 
-      {away && state.items.length ? (
+      {away && tab === 'process' && state.items.length ? (
         <button
           type="button"
           className="rooms-run-latest rooms-run-secondary"
@@ -329,8 +367,11 @@ export function RoomRunInspector({
       ) : null}
 
       <footer className="rooms-run-readonly-footer">
-        <Lock size={13} strokeWidth={1.9} />
-        <span>{t('roomsRunReadOnlyFooter')}</span>
+        {run ? <RoomRunFooterMetrics run={run} stepCount={stepCount} /> : null}
+        <div className="rooms-run-readonly-note">
+          <Lock size={12} strokeWidth={1.9} />
+          <span>{t('roomsRunReadOnlyFooter')}</span>
+        </div>
       </footer>
     </section>
     </TimelineFilePreviewWorkspaceProvider>

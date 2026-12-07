@@ -1,4 +1,8 @@
 import { workerBatchResult } from './worker-batch-result.js'
+import {
+  defaultResearchArtifactPath,
+  normalizeResearchArtifactPath
+} from './research-artifact-sync.js'
 import { stableAgentDispatchIntentId } from '../delegation/agent-dispatch-service.js'
 import { workerCapacity, workerLimitReport } from './team-execution-policy.js'
 import { workerResultSummary, clipWorkerResult } from './worker-result-summary.js'
@@ -97,6 +101,7 @@ export class ManagerWorkerDispatch {
       this.deps.harnessDefaults?.(route.harnessId)?.permissionMode, ctx.authority)
     const admission = checkHarnessAdmission({
       usage: 'manager-worker', credentialMode: route.credentialMode,
+      providerId: route.providerId,
       harness: definition, effective,
       status: await this.deps.detector.status(route.harnessId),
       workspace: { isolated }, requestedPermissionMode: permission.effective,
@@ -131,9 +136,22 @@ export class ManagerWorkerDispatch {
         definition: import('../contracts/harness.js').HarnessDefinition }> = []
       for (const input of items) {
         const resolved = await this.resolve(ctx, input)
-        saved.push({ input: { ...input, agent: resolved.route, permissionMode: resolved.permission,
-          workspace: { ...input.workspace, isolation: resolved.isolation } },
-          selection: resolved.selection, profileId: resolved.profileId, definition: resolved.definition })
+        const normalizedArtifactPath = input.taskKind === 'research'
+          ? (input.artifactPath ? normalizeResearchArtifactPath(input.artifactPath) : null) ??
+            defaultResearchArtifactPath(input.label)
+          : input.artifactPath
+        saved.push({
+          input: {
+            ...input,
+            ...(normalizedArtifactPath ? { artifactPath: normalizedArtifactPath } : {}),
+            agent: resolved.route,
+            permissionMode: resolved.permission,
+            workspace: { ...input.workspace, isolation: resolved.isolation }
+          },
+          selection: resolved.selection,
+          profileId: resolved.profileId,
+          definition: resolved.definition
+        })
       }
       const first = saved[0]
       const assignments: AgentDispatchAssignment[] = saved.map(({ input, definition, profileId }) => ({
@@ -150,7 +168,7 @@ export class ManagerWorkerDispatch {
         approvalPolicy: context.approvalPolicy, sandboxMode: context.sandboxMode ?? 'workspace-write',
         approvalReviewer: context.approvalReviewer ?? 'user'
       } as const
-      const intent = await this.deps.agentDispatchService!.propose({
+      let intent = await this.deps.agentDispatchService!.propose({
         kind: 'worker',
         source: {
           threadId: ctx.threadId, turnId: ctx.turnId, toolCallId: context.activeToolCallId!,
@@ -161,6 +179,9 @@ export class ManagerWorkerDispatch {
         recommendation: {
           title, task, agentId: first.input.agent.harnessId, agentName: first.definition.displayName,
           model: first.input.agent.model, workspace: ctx.workspace,
+          ...(first.input.taskKind ? { taskKind: first.input.taskKind } : {}),
+          ...(first.input.artifactPath ? { artifactPath: first.input.artifactPath } : {}),
+          ...(first.input.parentTaskSeq !== undefined ? { parentTaskSeq: first.input.parentTaskSeq } : {}),
           acceptanceCriteria: items.flatMap((item) => item.context?.constraints ?? []),
           permissionMode: ctx.authority.kunPermissionMode,
           effectivePermissionMode: first.definition.permissionModes.find((mode) => mode.id === first.input.permissionMode)?.kunPermissionMode ?? ctx.authority.kunPermissionMode,
@@ -179,9 +200,32 @@ export class ManagerWorkerDispatch {
         },
         ...(items.length > 1 ? { batchId: `worker_batch_${ctx.turnId}_${context.activeToolCallId}` } : {})
       })
+      const autopilot = Boolean(
+        await Promise.resolve(
+          this.deps.isAutopilot?.(ctx.threadId) ?? this.deps.topicBriefs?.isAutopilot(ctx.threadId)
+        ).catch(() => false)
+      )
+      if (autopilot && (intent.state === 'countdown' || intent.state === 'pending_confirmation')) {
+        intent = await this.deps.agentDispatchService!.act(intent.intentId, {
+          action: 'start_now',
+          expectedRevision: intent.revision,
+          requestId: `${intent.intentId}:autopilot-start`
+        }).catch(() => intent)
+      }
+      const taskSeq = await this.deps.ensureDispatchSeq?.(ctx.workspace, intent.intentId).catch(() => undefined)
+      if (autopilot || taskSeq !== undefined) {
+        await this.deps.topicBriefs?.recordDispatch(ctx.threadId, {
+          title,
+          userIntent: context.approvalIntent,
+          ...(taskSeq !== undefined ? { taskSeq } : {}),
+          dispatchIntentId: intent.intentId
+        }).catch(() => undefined)
+      }
+      const baseReport = dispatchReport(intent, this.deps.language?.(), Date.parse(this.deps.nowIso()))
       return {
         capacity,
         ok: !['failed', 'cancelled'].includes(intent.state),
+        ...(taskSeq !== undefined ? { taskSeq } : {}),
         dispatchIntentId: intent.intentId, dispatchIntent: publicAgentDispatchIntent(intent),
         dispatched: intent.state === 'running',
         ...(intent.target?.workerIds?.[0] ? { workerId: intent.target.workerIds[0] } : {}),
@@ -191,7 +235,7 @@ export class ManagerWorkerDispatch {
           followUp: `No worker exists yet. Check dispatch_intent_status with intentId=${intent.intentId} before ` +
             'telling the user it is running; a refusal or failed start also arrives as a worker notice.'
         }),
-        userReport: dispatchReport(intent, this.deps.language?.(), Date.parse(this.deps.nowIso()))
+        userReport: taskSeq !== undefined ? `#${taskSeq} ${baseReport}` : baseReport
       }
     } catch (error) {
       return { ok: false, refusal: 'admission', userReport: error instanceof Error ? error.message : String(error) }
@@ -400,11 +444,23 @@ export class ManagerWorkerDispatch {
 
   async refreshForWorker(workerId: string): Promise<void> {
     const service = this.deps.agentDispatchService
-    const thread = await this.deps.threads.get(workerId).catch(() => null)
+    if (!service) return
+    const thread = await (
+      this.deps.threads.getMetadata?.(workerId) ?? this.deps.threads.get(workerId)
+    ).catch(() => null)
     const teamId = thread?.executionUnit?.kind === 'worker' ? thread.executionUnit.teamId : undefined
-    if (!service || !teamId) return
+    if (!teamId) return
     for (const intent of await service.list(teamId)) {
       if (intent.kind !== 'worker') continue
+      if (intent.state === 'completed' || intent.state === 'failed' || intent.state === 'cancelled') continue
+      const targetWorkers = intent.target?.workerIds
+      if (targetWorkers?.length && !targetWorkers.includes(workerId)) {
+        const parsed = PayloadSchema.safeParse(intent.payload)
+        const matchesPayload = parsed.success && parsed.data.items.some(
+          (_item, index) => assignmentIds(intent, index).workerId === workerId
+        )
+        if (!matchesPayload) continue
+      }
       const reconciliation = await this.reconcile(intent)
       if (reconciliation && reconciliation.state !== 'absent' && reconciliation.state !== 'resume') {
         await service.updateTarget(intent.intentId, reconciliation, intent.revision)

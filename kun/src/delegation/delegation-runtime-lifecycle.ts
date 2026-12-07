@@ -77,6 +77,8 @@ import {
 } from './delegation-proactive-retry.js'
 
 export class DelegationRuntime extends DelegationRuntimeRun {
+  private readonly activeArtifactOwnerReleases = new Set<string>()
+
   /**
    * Reclaim child-run projections and linked result artifacts for a deleted
    * parent or side thread. Every operation is idempotent so nested side-thread
@@ -86,21 +88,65 @@ export class DelegationRuntime extends DelegationRuntimeRun {
     threadId: string,
     deleteSideThread?: (childId: string) => Promise<boolean>
   ): Promise<number> {
-    await this.detachedHandoffs.cleanupParent(threadId)
-    const children = await this.options.store.list(threadId)
-    await this.releaseArtifactOwner(`thread:${threadId}`)
-    await this.releaseArtifactOwner(`child:${threadId}`)
-    await this.options.store.delete(threadId).catch(() => undefined)
+    const [, children] = await Promise.all([
+      this.detachedHandoffs.cleanupParent(threadId),
+      this.options.store.list(threadId)
+    ])
+    const ownerCandidates = new Set<string>([`thread:${threadId}`, `child:${threadId}`])
     for (const child of children) {
-      if (child.id !== threadId) {
-        await deleteSideThread?.(child.id).catch(() => false)
-      }
       for (const ownerId of childResultOwnerIds(threadId, child.id)) {
-        await this.releaseArtifactOwner(ownerId)
+        ownerCandidates.add(ownerId)
       }
-      await this.options.store.delete(child.id).catch(() => undefined)
+      if (child.id !== threadId) {
+        ownerCandidates.add(`thread:${child.id}`)
+      }
     }
-    return children.length
+    const ownersToRelease = [...ownerCandidates].filter(
+      (ownerId) => !this.activeArtifactOwnerReleases.has(ownerId)
+    )
+    for (const ownerId of ownersToRelease) this.activeArtifactOwnerReleases.add(ownerId)
+    try {
+      await Promise.all([
+        this.releaseArtifactOwners(ownersToRelease),
+        this.options.store.delete(threadId).catch(() => undefined)
+      ])
+      if (children.length > 0) {
+        let nextIndex = 0
+        const concurrency = Math.min(4, children.length)
+        await Promise.all(Array.from({ length: concurrency }, async () => {
+          while (nextIndex < children.length) {
+            const child = children[nextIndex]!
+            nextIndex += 1
+            if (child.id !== threadId) {
+              await deleteSideThread?.(child.id).catch(() => false)
+            }
+            await this.options.store.delete(child.id).catch(() => undefined)
+          }
+        }))
+      }
+      return children.length
+    } finally {
+      for (const ownerId of ownersToRelease) this.activeArtifactOwnerReleases.delete(ownerId)
+    }
+  }
+
+  private async releaseArtifactOwners(ownerIds: readonly string[]): Promise<void> {
+    if (ownerIds.length === 0) return
+    const store = this.options.artifactStore
+    if (!store) return
+    if (typeof store.releaseOwners === 'function') {
+      try {
+        await store.releaseOwners(ownerIds)
+        return
+      } catch (error) {
+        console.warn(
+          `[kun] linked child artifact batch cleanup failed owners=${ownerIds.length}: ${errorMessage(error)}`
+        )
+      }
+    }
+    for (const ownerId of ownerIds) {
+      await this.releaseArtifactOwner(ownerId)
+    }
   }
 
   private async releaseArtifactOwner(ownerId: string): Promise<void> {

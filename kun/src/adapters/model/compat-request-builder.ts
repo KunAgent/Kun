@@ -7,6 +7,7 @@ import {
   COMPAT_RESPONSES_REASONING,
   COMPAT_TOOL_RESULT_ERROR,
   CompatRequestCodecs,
+  sanitizeReplayToolName,
   type CompatChatMessage,
   type CompatChatMessageContentPart
 } from './compat-request-codecs.js'
@@ -103,7 +104,9 @@ function messagesToResponsesInput(messages: CompatChatMessage[]): Array<Record<s
       input.push({
         type: 'function_call',
         call_id: call.id,
-        name: call.function.name,
+        name: /^[a-zA-Z0-9_.-]+$/.test(call.function.name)
+          ? call.function.name
+          : sanitizeReplayToolName(call.function.name),
         arguments: call.function.arguments,
         status: 'completed'
       })
@@ -194,7 +197,9 @@ function messagesToAnthropic(
       blocks.push({
         type: 'tool_use',
         id: call.id,
-        name: call.function.name,
+        name: /^[a-zA-Z0-9_-]{1,128}$/.test(call.function.name)
+          ? call.function.name
+          : sanitizeReplayToolName(call.function.name),
         input: repairToolArguments(call.function.arguments).arguments
       })
     }

@@ -39,6 +39,7 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
   const [manageFailed, setManageFailed] = useState(false)
   const [placement, setPlacement] = useState<CSSProperties>({})
   const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
   const card = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -67,10 +68,14 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
   useEffect(() => { if (!open) { setRefreshed(false); setManageFailed(false) } }, [open])
 
   useEffect(() => {
-    if (view !== 'welcome' || !open || hovered) return
+    if (view !== 'welcome' || !open || hovered || focused) return
     const timer = window.setTimeout(() => close(false), WELCOME_MS)
     return () => window.clearTimeout(timer)
-  }, [view, open, hovered, close])
+  }, [view, open, hovered, focused, close])
+
+  useEffect(() => {
+    if (!visible) { setHovered(false); setFocused(false) }
+  }, [visible])
 
   useLayoutEffect(() => {
     if (!visible) return
@@ -78,7 +83,10 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
       const rect = card.current?.getBoundingClientRect()
       if (!rect) return
       const next = kunAccountPanelPlacement({ anchor: rect, viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, scale: bodyZoom() })
-      setPlacement({ left: next.left, bottom: next.bottom, width: next.width, maxHeight: next.maxHeight })
+      const source = trigger.current?.getBoundingClientRect() ?? rect
+      const center = (source.left + source.width / 2) / bodyZoom() - next.left
+      const origin = Math.max(0, Math.min(next.width, center))
+      setPlacement({ ...next, transformOrigin: `${origin}px bottom` })
     }
     place()
     window.addEventListener('resize', place)
@@ -89,7 +97,13 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
     if (!visible || !focusOnOpen.current) return
     focusOnOpen.current = false
     const frame = window.requestAnimationFrame(() => {
-      panel.current?.querySelector<HTMLElement>('.kun-account-view button:not(:disabled)')?.focus({ preventScroll: true })
+      const surface = panel.current
+      if (!surface) return
+      const first = surface.querySelector<HTMLElement>('.kun-account-view button:not(:disabled)')
+      const closeButton = surface.querySelector<HTMLElement>('.kun-account-close')
+      const clipped = first && first.getBoundingClientRect().bottom > surface.getBoundingClientRect().bottom
+      const target = closeButton && (!first || clipped) ? closeButton : first
+      target?.focus()
     })
     return () => window.cancelAnimationFrame(frame)
   }, [visible])
@@ -174,6 +188,10 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
           data-view={view}
           style={placement}
           onKeyDown={walk}
+          onFocus={() => setFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
+          }}
           onPointerEnter={() => setHovered(true)}
           onPointerLeave={() => setHovered(false)}
         >

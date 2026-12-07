@@ -1,8 +1,3 @@
----
-name: skill-pack-builder
-description: "Create, validate, package, and optionally install original KunAgent skills."
----
-
 # KunAgent Skill Pack Builder
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

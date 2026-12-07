@@ -7,7 +7,9 @@ import {
   type WorkerRecord
 } from '../contracts/ade.js'
 import { adeTeamDir, adeTeamFile, adeTeamsDir } from './ade-paths.js'
-import { readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
+import { pruneBoundedAdeRecords, readAdeJson, withAdeTeamMutex, writeAdeJson } from './ade-file.js'
+
+const MAX_PERSISTED_TEAM_WORKERS = 256
 
 /**
  * Per-manager team record store. One `team.json` per manager thread under
@@ -140,6 +142,24 @@ export class FileTeamStore {
   }
 
   private async writeFile(managerThreadId: string, team: TeamRecord): Promise<void> {
-    await writeAdeJson(adeTeamFile(this.dataDir, managerThreadId), { version: 1, team })
+    const releasedPruned = pruneBoundedAdeRecords(
+      team.workers,
+      MAX_PERSISTED_TEAM_WORKERS,
+      (worker) => worker.state === 'released',
+      (worker) => worker.releasedAt ?? worker.createdAt,
+      { enforceHardCap: false }
+    )
+    const workers = releasedPruned.length <= MAX_PERSISTED_TEAM_WORKERS
+      ? releasedPruned
+      : pruneBoundedAdeRecords(
+          releasedPruned,
+          MAX_PERSISTED_TEAM_WORKERS,
+          (worker) => worker.state === 'detached',
+          (worker) => worker.createdAt
+        )
+    await writeAdeJson(adeTeamFile(this.dataDir, managerThreadId), {
+      version: 1,
+      team: workers.length === team.workers.length ? team : { ...team, workers }
+    })
   }
 }

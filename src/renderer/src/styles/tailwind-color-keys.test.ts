@@ -10,7 +10,7 @@ const TEST_FILE = /\.test\.tsx?$/
 // Color utilities that accept a theme color (`bg-ds-card`, `hover:border-ds-border`).
 const COLOR_UTILITY = '(?:bg|text|border(?:-[trblxyse])?|ring(?:-offset)?|outline|divide|fill|stroke|from|via|to|placeholder|caret|accent|decoration|shadow)'
 // The key stops at a word boundary; `${...}` template fragments are skipped.
-const DS_COLOR_CLASS = new RegExp(`(?<![\\w-])(?:[a-z0-9-]+:)*${COLOR_UTILITY}-ds-([a-zA-Z0-9-]+?)(?:/\\d+)?(?![\\w$-])`, 'g')
+const DS_COLOR_CLASS = new RegExp(`(?<![\\w-])${COLOR_UTILITY}-ds-([a-zA-Z0-9-]+)(?:/\\d+)?(?![\\w$-])`, 'g')
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -33,6 +33,7 @@ describe('Tailwind ds-* color classes', () => {
     const uses = new Map<string, string[]>()
     for (const path of sourceFiles(RENDERER_ROOT)) {
       const text = readFileSync(path, 'utf8')
+      if (!text.includes('-ds-')) continue
       for (const match of text.matchAll(DS_COLOR_CLASS)) {
         const key = match[1]!
         if (defined.has(key)) continue

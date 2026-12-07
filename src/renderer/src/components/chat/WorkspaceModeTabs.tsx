@@ -1,14 +1,12 @@
 import {
-  useEffect,
-  useLayoutEffect,
   useRef,
-  useState,
   type KeyboardEvent,
   type ReactElement
 } from 'react'
 import { Briefcase, Code2, MessagesSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useRoomAttentionCount } from '../rooms/useRoomEvents'
+import { useWorkspaceModeThumb } from './use-workspace-mode-thumb'
 import { useChatStore } from '../../store/chat-store'
 
 type Props = {
@@ -36,8 +34,6 @@ type Props = {
  */
 type WorkspaceMode = 'chat' | 'write' | 'chats'
 
-type Thumb = { left: number; width: number }
-
 export function WorkspaceModeTabs({
   activeView,
   onCodeOpen,
@@ -50,7 +46,6 @@ export function WorkspaceModeTabs({
   const inChats = useChatStore((state) => state.route === 'agent-chat')
   const rootRef = useRef<HTMLDivElement>(null)
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
-  const [thumb, setThumb] = useState<Thumb | null>(null)
   const selectedMode: WorkspaceMode =
     inChats ? 'chats' : activeView === 'write' ? 'write' : 'chat'
   const options = [
@@ -61,26 +56,7 @@ export function WorkspaceModeTabs({
   const selectedIndex = options.findIndex((option) => option.id === selectedMode)
   const modesAriaLabel = `${t('code')} / ${t('workspaceModeWorkLabel')} / ${t('workspaceModeChatsLabel')}`
 
-  useLayoutEffect(() => {
-    const node = tabRefs.current[selectedIndex]
-    if (!node) return
-    setThumb((current) =>
-      current && current.left === node.offsetLeft && current.width === node.offsetWidth
-        ? current
-        : { left: node.offsetLeft, width: node.offsetWidth }
-    )
-  }, [selectedIndex, t])
-
-  useEffect(() => {
-    const root = rootRef.current
-    if (!root || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      const node = tabRefs.current[selectedIndex]
-      if (node) setThumb({ left: node.offsetLeft, width: node.offsetWidth })
-    })
-    observer.observe(root)
-    return () => observer.disconnect()
-  }, [selectedIndex])
+  const thumbRef = useWorkspaceModeThumb(rootRef, tabRefs, selectedIndex)
 
   const selectMode = (mode: WorkspaceMode): void => {
     if (mode === 'write') {
@@ -121,12 +97,7 @@ export function WorkspaceModeTabs({
       className="kun-mode-pill ds-no-drag"
       title={disabled ? disabledReason : undefined}
     >
-      <span
-        aria-hidden
-        className="kun-mode-thumb"
-        data-ready={thumb ? 'true' : 'false'}
-        style={thumb ? { transform: `translateX(${thumb.left}px)`, width: thumb.width } : undefined}
-      />
+      <span ref={thumbRef} aria-hidden className="kun-mode-thumb" />
       {options.map(({ id, label, Icon }, index) => {
         const selected = id === selectedMode
         const unread = id === 'chats' && !selected && roomAttention > 0
@@ -142,7 +113,6 @@ export function WorkspaceModeTabs({
             aria-label={unread ? `${label} · ${t('roomsAttention')}` : label}
             data-workspace-mode={id}
             data-selected={selected ? 'true' : 'false'}
-            data-thumb-pending={selected && !thumb ? 'true' : undefined}
             tabIndex={selected ? 0 : -1}
             disabled={disabled}
             title={disabled ? disabledReason : label}

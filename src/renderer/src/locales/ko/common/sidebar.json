@@ -1,5 +1,9 @@
 {
   "dailyNotes": {
+    "cloudMembershipRequired": "할 일 클라우드 동기화는 유효한 Plus, Pro 또는 Max 회원만 사용할 수 있습니다. 이 기기에서는 계속 할 일을 사용할 수 있습니다.",
+    "cloudMembershipExpired": "멤버십이 만료되었습니다. 클라우드의 할 일은 보관되며, 갱신 후 동기화를 재개할 수 있습니다.",
+    "cloudSyncUnavailable": "현재 할 일 클라우드 동기화를 사용할 수 없습니다. 이 기기에서는 계속 할 일을 사용할 수 있습니다.",
+    "cloudClientNotAllowed": "이 클라이언트는 할 일 클라우드 동기화를 지원하지 않습니다. 공식 데스크톱 또는 모바일 앱을 사용하세요.",
     "title": "일일 노트와 할 일",
     "pin": "항상 위에 표시",
     "unpin": "항상 위에 표시 해제",

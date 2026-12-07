@@ -18,6 +18,17 @@ import {
   type FastContextRunPreparation
 } from './fast-context-run-preparation.js'
 import { elapsedMs } from '../../delegation/delegation-runtime-support.js'
+import {
+  resolveFastContextExecutionRoute,
+  type FastContextModelRouteSupport
+} from './fast-context-model-route.js'
+
+export {
+  createFastContextModelRouteSupport,
+  FAST_CONTEXT_DIRECT_MODEL_REQUIRED_ERROR,
+  type FastContextDirectModelRoute,
+  type FastContextModelRouteSupport
+} from './fast-context-model-route.js'
 
 export const FAST_CONTEXT_TOOL_NAME = 'fast_context' as const
 export const FAST_CONTEXT_PROVIDER_ID = 'fast-context' as const
@@ -63,10 +74,16 @@ const FAST_CONTEXT_DESCRIPTION = [
  */
 export function buildFastContextToolProvider(
   runtime: DelegationRuntime | undefined,
-  config: () => FastContextToolConfig | undefined
+  config: () => FastContextToolConfig | undefined,
+  routeSupport?: FastContextModelRouteSupport
 ): CapabilityToolProvider[] {
   if (!runtime?.enabled()) return []
-  const shouldAdvertise = (_context: ToolHostContext): boolean => config()?.enabled !== false
+  const shouldAdvertise = (context: ToolHostContext): boolean => {
+    const cfg = config()
+    if (cfg?.enabled === false) return false
+    if (!routeSupport) return true
+    return resolveFastContextExecutionRoute(cfg, context, routeSupport).available
+  }
   return [{
     id: FAST_CONTEXT_PROVIDER_ID,
     kind: 'delegation',
@@ -110,6 +127,10 @@ export function buildFastContextToolProvider(
       execute: async (args, context, onUpdate) => {
         const cfg = config()
         if (cfg?.enabled === false) return { output: { error: 'fast_context is disabled in Lab settings' }, isError: true }
+        const resolvedRoute = resolveFastContextExecutionRoute(cfg, context, routeSupport)
+        if (!resolvedRoute.available) {
+          return { output: { error: resolvedRoute.reason }, isError: true }
+        }
         const parsed = parseExploreTasks(args.tasks)
         if ('error' in parsed) return { output: { error: parsed.error }, isError: true }
         // The model never chooses a sandbox root. It may only retrieve inside
@@ -120,6 +141,19 @@ export function buildFastContextToolProvider(
           context,
           hintPaths: parseFastContextHintPaths(args.hintPaths)
         }).catch(() => ({ hintPaths: [] }))
+        const inheritParentDefaults =
+          resolvedRoute.mode === 'inherit' ||
+          (resolvedRoute.mode === 'explicit' && resolvedRoute.inheritParent)
+        const routeFields =
+          resolvedRoute.mode === 'fallback'
+            ? {
+                inheritedModel: resolvedRoute.route.model,
+                ...(resolvedRoute.route.providerId ? { inheritedProviderId: resolvedRoute.route.providerId } : {}),
+                ...(resolvedRoute.route.accountId ? { inheritedAccountId: resolvedRoute.route.accountId } : {})
+              }
+            : inheritParentDefaults
+              ? inheritedModelRoute(context)
+              : {}
         try {
           const record = await runtime.runChild({
             parentThreadId: context.threadId,
@@ -130,11 +164,13 @@ export function buildFastContextToolProvider(
             workspace,
             inlineProfile: buildFastContextInlineProfile(cfg ?? {}),
             agentSurface: context.agentSurface ?? 'code',
-            inheritSessionDefaults: true,
+            inheritSessionDefaults: inheritParentDefaults,
             ...(cfg?.fast === true ? { serviceTier: 'priority' as const } : {}),
-            ...(context.serviceTier ? { inheritedServiceTier: context.serviceTier } : {}),
-            ...inheritedModelRoute(context),
-            ...(context.reasoningEffort?.trim() ? { inheritedReasoningEffort: context.reasoningEffort.trim() } : {}),
+            ...(inheritParentDefaults && context.serviceTier ? { inheritedServiceTier: context.serviceTier } : {}),
+            ...routeFields,
+            ...(inheritParentDefaults && context.reasoningEffort?.trim()
+              ? { inheritedReasoningEffort: context.reasoningEffort.trim() }
+              : {}),
             security: securitySnapshot(workspace, context),
             approvalPolicy: context.approvalPolicy,
             ...(context.sandboxMode ? { sandboxMode: context.sandboxMode } : {}),

@@ -236,4 +236,78 @@ describe('FileWorkerNoticeStore', () => {
     expect((await notices.list('thr_mgr')).find((entry) => entry.noticeId === 'ntc_2')?.attempts).toBe(0)
     expect(await notices.markAttempt('thr_mgr', [], 'x')).toBe(0)
   })
+
+  it('prunes oldest released/acked records before exceeding schema max bounds', async () => {
+    const base = await teams.ensure('thr_mgr')
+    const seeded = Array.from({ length: 256 }, (_, i) => workerRecord({
+      workerId: `wrk_${i}`,
+      label: `worker-${i}`,
+      lifecycle: 'ephemeral',
+      state: 'released',
+      releasedAt: `2026-09-26T00:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`
+    }))
+    await writeFile(adeTeamFile(dataDir, 'thr_mgr'), JSON.stringify({
+      version: 1,
+      team: { ...base, workers: seeded }
+    }))
+    await teams.upsertWorker('thr_mgr', workerRecord({ workerId: 'wrk_259', label: 'worker-259', lifecycle: 'ephemeral', state: 'active' }))
+    const team = await teams.get('thr_mgr')
+    expect(team).not.toBeNull()
+    expect(team!.workers).toHaveLength(256)
+    expect(team!.workers.some((w) => w.workerId === 'wrk_259')).toBe(true)
+    expect(team!.workers.some((w) => w.workerId === 'wrk_0')).toBe(false)
+  })
+
+  it('retains newest bounded records even when all entries are non-prunable', async () => {
+    const base = await teams.ensure('thr_mgr_active')
+    const seeded = Array.from({ length: 256 }, (_, i) => workerRecord({
+      workerId: `act_${i}`,
+      label: `active-${i}`,
+      lifecycle: 'ephemeral',
+      state: 'active',
+      createdAt: `2026-09-26T00:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`
+    }))
+    await writeFile(adeTeamFile(dataDir, 'thr_mgr_active'), JSON.stringify({
+      version: 1,
+      team: { ...base, workers: seeded }
+    }))
+    await teams.upsertWorker('thr_mgr_active', workerRecord({
+      workerId: 'act_257',
+      label: 'active-257',
+      lifecycle: 'ephemeral',
+      state: 'active',
+      createdAt: '2026-09-26T01:00:00.000Z'
+    }))
+    const team = await teams.get('thr_mgr_active')
+    expect(team).not.toBeNull()
+    expect(team!.workers).toHaveLength(256)
+    expect(team!.workers.some((w) => w.workerId === 'act_257')).toBe(true)
+    expect(team!.workers.some((w) => w.workerId === 'act_0')).toBe(false)
+  })
+
+  it('prunes detached workers before active workers when no released workers exist', async () => {
+    const base = await teams.ensure('thr_mgr_tier')
+    const seeded = Array.from({ length: 256 }, (_, i) => workerRecord({
+      workerId: `seed_${i}`,
+      label: `seed-${i}`,
+      lifecycle: 'ephemeral',
+      state: i === 0 ? 'active' : 'detached',
+      createdAt: `2026-09-26T00:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`
+    }))
+    await writeFile(adeTeamFile(dataDir, 'thr_mgr_tier'), JSON.stringify({
+      version: 1,
+      team: { ...base, workers: seeded }
+    }))
+    await teams.upsertWorker('thr_mgr_tier', workerRecord({
+      workerId: 'act_newest',
+      label: 'newest-active',
+      lifecycle: 'ephemeral',
+      state: 'active',
+      createdAt: '2026-09-26T01:00:00.000Z'
+    }))
+    const team = await teams.get('thr_mgr_tier')
+    expect(team!.workers).toHaveLength(256)
+    expect(team!.workers.some((w) => w.workerId === 'seed_0')).toBe(true)
+    expect(team!.workers.some((w) => w.workerId === 'seed_1')).toBe(false)
+  })
 })

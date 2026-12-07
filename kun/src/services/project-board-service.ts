@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFile, realpath } from 'node:fs/promises'
-import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 import type { IdGenerator } from '../ports/id-generator.js'
 import {
   ProjectBoardRevisionConflictError,
@@ -8,6 +7,13 @@ import {
 } from '../ports/project-board-store.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { ThreadService } from './thread-service.js'
+import {
+  canonicalWorkspaceRoot,
+  gitProjectRootForWorktree,
+  resolveWorkspacePath,
+  threadMembershipMatchesProject,
+  type BoardThreadMembership
+} from './project-board-workspace.js'
 import {
   ProjectBoardBulkConflictError,
   assertNoInProgressSelectionConflict,
@@ -23,11 +29,17 @@ import {
   loadPlanMetadataConcurrently
 } from './project-board-plan-metadata-cache.js'
 import {
+  ensureWorkspaceDispatchSeq,
+  projectDispatchBoardCards,
+  type ProjectBoardDispatchSources
+} from './project-board-dispatch-cards.js'
+import {
   PROJECT_BOARD_MAX_CARDS,
   type CreateManualProjectBoardCardRequest,
   type ManualProjectBoardCard,
   type PatchManualProjectBoardCardRequest,
   type PatchProjectBoardTodoOverlayRequest,
+  type PatchProjectBoardDispatchOverlayRequest,
   type PatchProjectBoardCardStatusesRequest,
   type ProjectBoardCard,
   type ProjectBoardBulkStatusFailure,
@@ -48,6 +60,7 @@ export type ProjectBoardServiceOptions = {
   threadStore: ThreadStore
   threadService?: Pick<ThreadService, 'patchTodoStatuses'>
   planMetadataCache?: ProjectBoardPlanMetadataCache
+  dispatchSources?: ProjectBoardDispatchSources
   ids: IdGenerator
   nowIso: () => string
 }
@@ -59,9 +72,19 @@ export class ProjectBoardService {
     { workspace: string; gitProjectRoot: string | null }
   >()
   private readonly planMetadataCache: ProjectBoardPlanMetadataCache
+  private dispatchSources?: ProjectBoardDispatchSources
 
   constructor(private readonly options: ProjectBoardServiceOptions) {
     this.planMetadataCache = options.planMetadataCache ?? new ProjectBoardPlanMetadataCache()
+    this.dispatchSources = options.dispatchSources
+  }
+
+  attachDispatchSources(sources: ProjectBoardDispatchSources): void {
+    this.dispatchSources = sources
+  }
+
+  ensureDispatchSeq(workspace: string, intentId: string): Promise<number | undefined> {
+    return ensureWorkspaceDispatchSeq(this.options.store, workspace, intentId)
   }
 
   async snapshot(input: {
@@ -218,6 +241,23 @@ export class ProjectBoardService {
       }
       return document
     }, threads)
+    return this.snapshotCanonical(workspaceRoot, {})
+  }
+
+  /** Board-only archive flag for a dispatch card; the dispatch record is left untouched. */
+  async patchDispatchCard(
+    intentId: string,
+    request: PatchProjectBoardDispatchOverlayRequest
+  ): Promise<ProjectBoardSnapshotResponse> {
+    const workspaceRoot = await canonicalWorkspaceRoot(request.workspace)
+    const now = this.options.nowIso()
+    await this.mutate(workspaceRoot, request.expectedRevision, (document) => {
+      document.dispatchOverlays = {
+        ...(document.dispatchOverlays ?? {}),
+        [intentId]: { archived: request.archived, updatedAt: now }
+      }
+      return document
+    })
     return this.snapshotCanonical(workspaceRoot, {})
   }
 
@@ -451,6 +491,7 @@ export class ProjectBoardService {
           title: todo.content,
           description: overlay?.description || metadata?.description || '',
           status: todo.status,
+          phase: todo.status,
           category: overlay?.category ?? 'plan',
           priority: overlay?.priority ?? null,
           archived: overlay?.archived ?? false,
@@ -468,6 +509,14 @@ export class ProjectBoardService {
         })
       }
     }
+    const dispatchCards = await projectDispatchBoardCards({
+      workspaceRoot,
+      threads,
+      dispatchSeqs: document.dispatchSeqs ?? {},
+      dispatchOverlays: document.dispatchOverlays ?? {},
+      sources: this.dispatchSources
+    })
+    cards.push(...dispatchCards)
     return {
       cards: cards.sort(compareCards),
       planFiles: planPaths.size,
@@ -494,7 +543,7 @@ export class ProjectBoardService {
         const rawWorkspace = thread.workspace ?? ''
         let resolved = this.membershipPathCache.get(rawWorkspace)
         if (!resolved) {
-          const workspace = await realpath(resolve(rawWorkspace)).catch(() => resolve(rawWorkspace))
+          const workspace = await resolveWorkspacePath(rawWorkspace)
           resolved = { workspace, gitProjectRoot: await gitProjectRootForWorktree(workspace) }
           setBoundedCache(this.membershipPathCache, rawWorkspace, resolved, 512)
         }
@@ -528,58 +577,6 @@ export function projectBoardTodoOverlayKey(threadId: string, todoId: string): st
   return Buffer.from(`${threadId}\0${todoId}`, 'utf8').toString('base64url')
 }
 
-async function canonicalWorkspaceRoot(workspace: string): Promise<string> {
-  const trimmed = workspace.trim()
-  if (!isAbsolute(trimmed)) throw new Error('project board workspace must be an absolute path')
-  return realpath(resolve(trimmed))
-}
-
-function workspaceBelongsToProject(threadWorkspace: string, projectRoot: string): boolean {
-  const normalized = resolve(threadWorkspace)
-  if (pathIdentity(normalized) === pathIdentity(projectRoot)) return true
-  const forward = normalized.replaceAll('\\', '/')
-  const managed = forward.match(/\/\.kun\/worktrees\/(?:[0-9a-f]{4}|[0-9a-f-]{36})\/([^/]+)$/i)
-  return Boolean(managed?.[1] && managed[1] === basename(projectRoot))
-}
-
-type BoardThreadMembership = {
-  thread: ThreadSummary
-  workspace: string
-  gitProjectRoot: string | null
-}
-
-function threadMembershipMatchesProject(
-  membership: BoardThreadMembership,
-  projectRoot: string
-): boolean {
-  return workspaceBelongsToProject(membership.workspace, projectRoot) ||
-    (membership.gitProjectRoot !== null &&
-      pathIdentity(membership.gitProjectRoot) === pathIdentity(projectRoot))
-}
-
-function pathIdentity(path: string): string {
-  return process.platform === 'win32' || process.platform === 'darwin'
-    ? path.toLocaleLowerCase()
-    : path
-}
-
-async function gitProjectRootForWorktree(workspace: string): Promise<string | null> {
-  let dotGit: string
-  try {
-    dotGit = await readFile(resolve(workspace, '.git'), 'utf8')
-  } catch {
-    return null
-  }
-  const match = dotGit.match(/^gitdir:\s*(.+?)\s*$/im)
-  if (!match?.[1]) return null
-  const gitDir = resolve(workspace, match[1])
-  const normalized = gitDir.replaceAll('\\', '/')
-  const marker = normalized.toLocaleLowerCase().lastIndexOf('/.git/worktrees/')
-  if (marker < 0) return null
-  const root = normalized.slice(0, marker)
-  return realpath(root).catch(() => resolve(root))
-}
-
 function emptyOverlay(threadId: string, todoId: string, now: string): ProjectBoardTodoOverlay {
   return { threadId, todoId, category: null, priority: null, description: '', archived: false, updatedAt: now }
 }
@@ -599,6 +596,7 @@ function countCards(cards: readonly ProjectBoardCard[]): ProjectBoardCounts {
   return {
     pending: active.filter((card) => card.status === 'pending').length,
     inProgress: active.filter((card) => card.status === 'in_progress').length,
+    needsConfirmation: active.filter((card) => card.phase === 'needs_confirmation').length,
     completed: active.filter((card) => card.status === 'completed').length,
     archived: cards.length - active.length,
     total: active.length

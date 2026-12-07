@@ -7,6 +7,7 @@ import {
   type RuntimeManagerHeartbeatOptions
 } from './runtime-manager-heartbeat.js'
 import type { HeartbeatWorkerInput } from './runtime-heartbeat-worker.js'
+import { runtimeFileUrl } from '../runtime/runtime-file-paths.js'
 
 export const RUNTIME_MAIN_PROGRESS_TIMEOUT_MS = 30_000
 const MAIN_PROGRESS_INTERVAL_MS = 1_000
@@ -35,7 +36,7 @@ export async function startIsolatedRuntimeManagerHeartbeat(
     intervalMs: input.intervalMs,
     progressTimeoutMs: options.progressTimeoutMs ?? RUNTIME_MAIN_PROGRESS_TIMEOUT_MS
   }
-  const worker = new Worker(options.workerUrl ?? new URL('./runtime-heartbeat-worker.js', import.meta.url), { workerData })
+  const worker = new Worker(options.workerUrl ?? runtimeFileUrl(import.meta.url, 'cli/runtime-heartbeat-worker.js'), { workerData })
   let stopped = false
   let ready = false
   let fallback: RuntimeManagerHeartbeat | undefined

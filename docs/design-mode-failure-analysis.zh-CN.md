@@ -164,7 +164,7 @@ A 的 prompt 写了 "Modify ONLY `.kun-design/dcee8b79/4d67320a/v1.html` and `�
 
 **修复**
 
-1. 扩展 turn 契约：`guiDesignArtifact` 支持 `{ kind: 'html', artifactId, relativePath, designMdPath }`。改动顺序：先改 `kun/src/contracts/turns.ts`，再依次改 preload、main、renderer，符合 AGENTS.md 的"先 shared 契约"原则。
+1. 扩展 turn 契约，让 `guiDesignArtifact` 支持 `{ kind: 'html', artifactId, relativePath, designMdPath }`，再接到 preload、main、renderer。[Turn 契约](../kun/src/contracts/turns.ts)
 2. Kun 文件写工具（`write` / `edit` / `apply_patch` / `bash` 重定向等文件类工具）在 `agentSurface === 'design'` 且带 html `guiDesignArtifact` 时，拒绝写入 `.kun-design/` 下除保留 HTML 和 DESIGN.md 之外的路径。返回结构化工具错误（例如 `design_write_scope_violation`），让模型能自行纠正。
 3. 增加完成门禁：参照现有 SVG completion gate（`recoverRequiredSvgCompletion`），屏幕 turn 结束前检查保留 HTML 是否以 `</html>` 结尾且不是占位页。未满足时有界续写一次，仍未满足再失败。
 4. 测试：Kun 单测覆盖"写兄弟文件被拒""写保留文件通过""未写保留文件触发一次续写"。
@@ -225,7 +225,7 @@ A 的 prompt 写了 "Modify ONLY `.kun-design/dcee8b79/4d67320a/v1.html` and `�
 **修复**
 
 1. `agentSurface === 'design'` 的屏幕生成 turn 使用收窄的工具白名单：read/write/edit、设计相关工具、必要的 shell 校验。不注入 ADE manager 块；技能只保留 design/canvas。
-2. 屏幕 prompt 去重：craft 规则、prototype 规则在 design_continuation 和每个屏幕 turn 里重复出现，可改为稳定前缀之后的固定块。注意 AGENTS.md 的缓存前缀约束：动态内容不能进稳定前缀。
+2. craft 和 prototype 规则在 design_continuation 和屏幕 turn 中重复出现，可以合并到稳定前缀之后的固定块。[稳定前缀测试](../kun/src/prompt/kun-system-prompt.test.ts)
 
 ---
 

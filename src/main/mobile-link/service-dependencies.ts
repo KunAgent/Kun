@@ -1,11 +1,11 @@
-import type { RemoteApi, DeviceIdentity, Socket } from '@kun/remote-protocol'
+import type { ClientDependencies, RemoteApi, DeviceIdentity, Socket } from '@kun/remote-protocol'
 import type { ArtAccountAccess } from '../art-assets/account-access'
 import type { ProtectedRuntimeRequestLease } from '../ipc/app-ipc-handler-options'
 import type { SharedFileTransfer } from './share-files'
 import type { WorkboardCompletionAttention } from '../../shared/workboard-attention'
 
 export type LinkDependencies = {
-  createClient?(deps: import('@kun/remote-protocol').ClientDependencies): Pick<import('@kun/remote-protocol').RemoteClient, 'online' | 'start' | 'stop' | 'reconnect' | 'resume' | 'send'>
+  createClient?(deps: ClientDependencies): Pick<import('@kun/remote-protocol').RemoteClient, 'online' | 'start' | 'stop' | 'reconnect' | 'resume' | 'send'>
   account: ArtAccountAccess
   requireMembership(owner: string): Promise<void>
   identity(owner: string): Promise<DeviceIdentity>
@@ -18,7 +18,7 @@ export type LinkDependencies = {
   socket(url: string, headers: Record<string, string>): Socket
   lease(): Promise<ProtectedRuntimeRequestLease>
   completionAttention?(): WorkboardCompletionAttention
-  diagnostic?(code: string, details?: { attempt?: number; elapsedMs?: number }): void
+  diagnostic?: ClientDependencies['diagnostic']
   desktop?: import('../remote-desktop/session-service').RemoteDesktopService
   terminal?: import('../remote-terminal/session-service').RemoteTerminalService
   simulator?: import('../remote-simulator/service').RemoteSimulatorService

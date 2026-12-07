@@ -20,6 +20,8 @@ export type FileMutationQueueOptions = {
    * the process' temporary directory and therefore follows `TMPDIR`.
    */
   lockRoot?: string
+  /** Optional abort signal to cancel lock acquisition instead of waiting up to 60s. */
+  signal?: AbortSignal
 }
 
 /**
@@ -135,11 +137,39 @@ async function removeDeadOrStaleLock(lockPath: string, nowMs: number): Promise<b
   return true
 }
 
-async function acquireFileMutationLock(key: string, lockRoot: string): Promise<() => Promise<void>> {
+function abortErrorForSignal(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : Object.assign(new Error('File mutation lock wait aborted'), { name: 'AbortError' })
+}
+
+function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return delay(ms)
+  if (signal.aborted) return Promise.reject(abortErrorForSignal(signal))
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(abortErrorForSignal(signal))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function acquireFileMutationLock(
+  key: string,
+  lockRoot: string,
+  signal?: AbortSignal
+): Promise<() => Promise<void>> {
+  if (signal?.aborted) throw abortErrorForSignal(signal)
   await mkdir(lockRoot, { recursive: true })
   const lockPath = lockPathForKey(key, lockRoot)
   const startedAt = Date.now()
   for (;;) {
+    if (signal?.aborted) throw abortErrorForSignal(signal)
     try {
       await mkdir(lockPath)
     } catch (error) {
@@ -149,7 +179,7 @@ async function acquireFileMutationLock(key: string, lockRoot: string): Promise<(
       if (nowMs - startedAt >= LOCK_WAIT_TIMEOUT_MS) {
         throw new Error(`Timed out waiting for file mutation lock: ${key}`)
       }
-      await delay(LOCK_POLL_MS)
+      await delayWithSignal(LOCK_POLL_MS, signal)
       continue
     }
 
@@ -180,6 +210,7 @@ export async function withFileMutationQueue<T>(
   fn: () => Promise<T>,
   options: FileMutationQueueOptions = {}
 ): Promise<T> {
+  if (options.signal?.aborted) throw abortErrorForSignal(options.signal)
   const lockRoot = options.lockRoot ?? DEFAULT_FILE_MUTATION_LOCK_ROOT
   if (!lockRoot) throw new Error('file mutation lock root must not be empty')
   const registration = registrationQueue.then(async () => {
@@ -202,10 +233,11 @@ export async function withFileMutationQueue<T>(
   )
 
   const { key, currentQueue, chainedQueue, releaseNext } = await registration
-  await currentQueue
   let releaseLock: (() => Promise<void>) | undefined
   try {
-    releaseLock = await acquireFileMutationLock(key, lockRoot)
+    await currentQueue
+    if (options.signal?.aborted) throw abortErrorForSignal(options.signal)
+    releaseLock = await acquireFileMutationLock(key, lockRoot, options.signal)
     return await fn()
   } finally {
     try {

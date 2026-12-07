@@ -1,5 +1,4 @@
 import { migrateRegistryModelMetadata } from './registry-model-metadata.js'
-import { protectLegacyRegistryHeaders } from './provider-legacy-header-migration.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -23,19 +22,17 @@ import {
   type ModelConnectionSnapshot
 } from '../contracts/model-connections.js'
 import { materializeLegacyProviderCredential } from './legacy-provider-credential-migration.js'
+import { harnessOwnsAccountKind } from '../contracts/harness-accounts.js'
+import { migrateHarnessAccountCredentials } from './harness-account-storage.js'
 import type { ExtensionCredentialStore } from './extension-credential-store.js'
 import { createProxyFetch } from '../adapters/model/proxy-fetch.js'
 import { type ModelConnectionRegistry, StoredProfileSchema, DeletedProfileTombstoneSchema, CredentialTransactionPreviousSchema, CredentialTransactionSchema, CredentialRefCleanupEntrySchema, RegistryDocumentSchema, type RegistryDocument, type StoredProfile, type CredentialTransaction, type PreparedCredentialSecret, type ModelConnectionSeed, type AuthenticatedModelConnectionInput, MODEL_CONNECTION_CREDENTIAL_SOURCE_PREFIX, isModelConnectionCredentialSourceId, modelConnectionCredentialSourceId, providerIdFromCredentialSource, ModelConnectionConflictError, type MaterializedModelConnections, type ProjectedCredentialHealth, credentialHealth, readLatestIfChanged, parseCredentialOperationToken, previousCredentialState, boundedCredentialHighWater, appendCredentialRefs, requireCredentialTransaction, credentialReferenceIsLive, processIsAlive, emptyDocument, configuredFallback, reconcileSeedProfile, sameStoredProfile, project, isProfileUsable, isAnonymousHttpProfile, isRetiredOpenCodeFreeConnection, mergeProjectedCapability, assertRevision, requireProfile, capabilitiesForModels, sameCapabilities, allocateId, normalizeProviderId, preparedCredentialSecretTimerKey, uniqueModels, sameModels, probeModels, modelsUrl } from './model-connection-registry-core.js'
 import { repairRegistryModelCapabilityLimits } from './model-capability-limits.js'
-import { migrateProviderRegistry, upgradeProviderRegistry } from './provider-registry-migration.js'
-import { upgradeRegistryProxyRouting } from './model-connection-registry-proxy.js'
 import { migrateProviderHeaders, prepareProviderHeaders, providerHeadersPatch, readProviderHeaders, settleProviderHeaders } from './provider-protected-headers.js'
 
 export const modelConnectionRegistryConnectionOperations = {
 async migrateLegacyRegistry(this: ModelConnectionRegistry): Promise<void> {
-    await migrateProviderRegistry({ dataDir: this['options'].dataDir, file: this['file'], empty: emptyDocument,
-      validate: (value) => RegistryDocumentSchema.parse(upgradeProviderRegistry(upgradeRegistryProxyRouting(value))),
-      prepareLegacy: (value) => protectLegacyRegistryHeaders(this['options'].dataDir, value, this['options'].credentials) })
+    await this['storage'].migrate(this['options'].credentials)
   },
 
 async initialize(this: ModelConnectionRegistry,
@@ -48,6 +45,11 @@ async initialize(this: ModelConnectionRegistry,
     }
   ): Promise<ModelConnectionSnapshot> {
     await this['migrateLegacyRegistry']()
+    if (!this['accountScope']) {
+      const { accounts, providers } = await this['storage'].splitSeeds(seed)
+      if (accounts) await this.harnessAccounts.initialize(accounts)
+      seed = providers
+    }
     // Protect legacy values in existing v2 before any canonical routing-marker write.
     await migrateProviderHeaders(this)
     await migrateRegistryModelMetadata(this)
@@ -206,6 +208,7 @@ async initialize(this: ModelConnectionRegistry,
         })
       }
     }
+    if (this['accountScope']) await migrateHarnessAccountCredentials(this)
     await this['retryLegacyCredentialSourceRetirements']()
     await this['applyLatest']()
     this['scheduleCredentialRecoveries'](await this['file'].read(emptyDocument))
@@ -305,6 +308,7 @@ async connectAuthenticated(this: ModelConnectionRegistry,
       probe: false
     })
     const requestedId = input.id?.trim()
+    if (harnessOwnsAccountKind(input.kind) !== this['accountScope']) throw new Error('Manage SDK accounts in the Agent Center')
     if (!requestedId) throw new Error('authenticated model connection id is required')
     const connectedId = normalizeProviderId(requestedId)
     if (input.kind === 'http' && !input.baseUrl) {
@@ -491,6 +495,7 @@ async connectInternal(this: ModelConnectionRegistry,
     trustedExternalAuth = false
   ): Promise<ModelConnectionSnapshot> {
     const input = ModelConnectionConnectRequestSchema.parse(raw)
+    if (harnessOwnsAccountKind(input.kind) !== this['accountScope']) throw new Error('Manage SDK accounts in the Agent Center')
     if (input.authType === 'none' && (input.kind !== 'http' || input.credential?.trim())) {
       throw new Error('Anonymous HTTP connections must not supply an upstream credential')
     }

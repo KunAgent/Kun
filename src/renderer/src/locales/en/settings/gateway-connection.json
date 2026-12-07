@@ -51,7 +51,7 @@
     "copied": "Copied",
     "copyFailed": "Copy failed; select and copy the preview manually.",
     "restoreHint": "To undo, stop using this launch profile and revoke its client key. If you manually replaced a file, restore your backup. OpenCode can merge other global/project settings; check its resolved configuration before use.",
-    "boundaries": "Cursor stays on its supported native provider path. Gemini CLI is retired as a harness. WorkBuddy is not a supported integration. Subscription/OAuth credentials are never exported through the public gateway.",
+    "boundaries": "Manage Cursor accounts in the Agent Center. Gemini CLI is retired as a harness. WorkBuddy is not a supported integration. Subscription/OAuth credentials are never exported through the public gateway.",
     "messagesDesc": "Anthropic Messages-compatible requests use the same public route aliases and independent local gateway keys.",
     "messagesLimits": "Only supported message and tool content is accepted; unsupported upstream features are rejected. A model request may consume provider quota.",
     "authRequired": "Authentication is required, including GET /models. A model list verifies local gateway access, not upstream provider authentication.",

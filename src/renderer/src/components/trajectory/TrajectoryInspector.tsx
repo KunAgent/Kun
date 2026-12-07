@@ -1,3 +1,5 @@
+import { codexTransferRows } from '../../agent/codex-transfer-rows'
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { X } from 'lucide-react'
 import { diffLines } from 'diff'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
@@ -133,7 +135,7 @@ export function TrajectoryInspector({
         }}
       />
       <div className={styles.header}><div className={styles.title}><span className={styles.dot} /><strong className={styles.kindTitle} data-kind={cell?.kind}>{title}</strong><span className={styles.location}>{location}</span></div><button type="button" className={styles.close} onClick={onClose} aria-label={t('trajectoryBack')}><X /></button></div>
-      <div className={styles.tabs} role="tablist">{tabs.map((tab) => <button key={tab.id} type="button" role="tab" aria-selected={active === tab.id} className={active === tab.id ? `${styles.tab} ${styles.tabActive}` : styles.tab} onClick={() => setActive(tab.id)}>{tab.label}</button>)}</div>
+      <div className={styles.tabs} role="tablist" onKeyDown={selectTabByKey}>{tabs.map((tab) => <button key={tab.id} type="button" role="tab" aria-selected={active === tab.id} tabIndex={active === tab.id ? 0 : -1} className={active === tab.id ? `${styles.tab} ${styles.tabActive}` : styles.tab} onClick={() => setActive(tab.id)}>{tab.label}</button>)}</div>
       <div className={styles.body} role="tabpanel">
         {active === 'overview' ? (
           <TrajectoryInspectorSummary
@@ -174,6 +176,19 @@ function DetailContent({
   }
   if (detail.section === 'source') {
     return <div className={styles.sectionPayload}>{warning}<TrajectoryMessageSource content={detail.content} /></div>
+  }
+  if (detail.section === 'timing' && isRecord(detail.content) && detail.content.codexTransfer) {
+    const { codexTransfer, ...timing } = detail.content
+    return (
+      <>
+        <dl className={styles.summaryRows}>
+          {codexTransferRows(codexTransfer, t).map(([label, value]) => (
+            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+          ))}
+        </dl>
+        <div className={styles.payload}>{warning}<TrajectoryJsonTree value={timing} /></div>
+      </>
+    )
   }
   const markdown = markdownText(detail.content)
   return (

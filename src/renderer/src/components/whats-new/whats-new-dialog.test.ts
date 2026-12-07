@@ -78,6 +78,55 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+describe('0.4.9 update announcement', () => {
+  it.each(Object.keys(resources))('renders the planning layout with bundled release copy in %s', async (language) => {
+    await translations.changeLanguage(language)
+    const content = await release('v0.4.9', '0.4.8')
+    await render(content)
+    const dialog = host.querySelector('[data-release-layout="planning"]')!
+    expect(dialog.getAttribute('data-whats-new-dialog')).toBe('release')
+    expect(dialog.querySelector('h2')?.textContent).toBe(resources[language].common.whatsNewPlanningTitle)
+    expect(dialog.querySelector('.kun-wn-planning-intro')?.textContent).toBe(content.current?.intro)
+    expect(dialog.querySelector('.kun-wn-planning-preview')?.getAttribute('aria-hidden')).toBe('true')
+    expect([...dialog.querySelectorAll('.kun-wn-highlight-title')].map((item) => item.textContent))
+      .toEqual(content.current?.features.slice(0, 3).map((item) => item.title))
+    expect(dialog.querySelector('.kun-wn-older')).toBeNull()
+    expect(button('[data-whats-new-primary]')).toBe(document.activeElement)
+  })
+
+  it('keeps additional features, fixes, and skipped versions independently expandable', async () => {
+    vi.mocked(window.matchMedia).mockReturnValue({ matches: true } as MediaQueryList)
+    const content = await release('0.4.9', '0.4.7')
+    await render(content)
+    expect(host.querySelector('[data-release-layout="planning"][data-whats-new-dialog="skipped"]')).not.toBeNull()
+    const features = '[data-whats-new-more-features]'
+    const fixes = '[data-whats-new-fixes]'
+    const controls = (selector: string) => document.getElementById(button(selector).getAttribute('aria-controls')!)!
+    expect(controls(features).hidden).toBe(true)
+    expect(controls(fixes).hidden).toBe(true)
+    await click(features)
+    expect(controls(features).querySelectorAll('li')).toHaveLength(4)
+    expect(controls(features).textContent).toContain('HTML 同步到手机')
+    await click(fixes)
+    expect(controls(fixes).querySelectorAll('li')).toHaveLength(4)
+    expect(controls(fixes).textContent).toContain('远程桌面连接')
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' })
+    const history = '.kun-wn-older button'
+    expect(button(history).textContent).toContain('0.4.8')
+    await click(history)
+    expect(button(history).getAttribute('aria-expanded')).toBe('true')
+    expect(button(features).getAttribute('aria-expanded')).toBe('true')
+    expect(button(fixes).getAttribute('aria-expanded')).toBe('true')
+    await click(fixes)
+    expect(controls(fixes).hidden).toBe(true)
+    await click('.kun-wn-link')
+    expect(openExternal).toHaveBeenCalledWith(content.changelogUrl)
+    expect(onClose).not.toHaveBeenCalled()
+    await click('[data-whats-new-primary]')
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+})
+
 describe('0.4.7 update announcement', () => {
   it.each(['zh', 'en', 'hi', 'ja', 'ko', 'ru', 'th'])('renders localized everyday previews, jump actions, and remaining features in %s', async (language) => {
     await translations.changeLanguage(language)

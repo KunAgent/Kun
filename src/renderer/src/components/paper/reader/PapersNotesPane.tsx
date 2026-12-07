@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../../lib/tab-list-navigation'
 import { useState, type ReactElement } from 'react'
 import { Loader2, RefreshCw, Save } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -24,13 +25,13 @@ export function PapersNotesPane({ draftKey, translated }: {
           </button>
         </div>
       </header>
-      {!draft || draft.status === 'loading' ? <div className="papers-reader-state" role="status"><Loader2 size={16} className="animate-spin" />{t('mobileWorkPaperNotesLoading')}</div> : draft.status === 'error' ? (
+      {!draft || draft.status === 'loading' ? <div className="papers-reader-state" role="status"><Loader2 size={16} className="motion-safe:animate-spin" />{t('mobileWorkPaperNotesLoading')}</div> : draft.status === 'error' ? (
         <div className="papers-reader-state" role="alert"><p>{draft.error}</p><button type="button" className="papers-button" onClick={() => void reloadPaperNotesDraft(draftKey)}>{t('mobileWorkPaperNotesRetry')}</button></div>
       ) : <>
         {draft.error ? <div className="papers-notes-error" role="alert">{draft.error}</div> : null}
-        <div className="papers-notes-tabs" role="tablist" aria-label={t('paperSpaceNotesView')}>
-          <button type="button" role="tab" aria-selected={view === 'edit'} className={view === 'edit' ? 'is-active' : ''} onClick={() => setView('edit')}>{t('paperSpaceNotesEdit')}</button>
-          <button type="button" role="tab" aria-selected={view === 'preview'} className={view === 'preview' ? 'is-active' : ''} onClick={() => setView('preview')}>{t('paperSpaceNotesPreview')}</button>
+        <div className="papers-notes-tabs" role="tablist" onKeyDown={selectTabByKey} aria-label={t('paperSpaceNotesView')}>
+          <button type="button" role="tab" aria-selected={view === 'edit'} tabIndex={view === 'edit' ? 0 : -1} className={view === 'edit' ? 'is-active' : ''} onClick={() => setView('edit')}>{t('paperSpaceNotesEdit')}</button>
+          <button type="button" role="tab" aria-selected={view === 'preview'} tabIndex={view === 'preview' ? 0 : -1} className={view === 'preview' ? 'is-active' : ''} onClick={() => setView('preview')}>{t('paperSpaceNotesPreview')}</button>
         </div>
         {view === 'edit' ? <textarea className="papers-notes-editor" value={draft.text} spellCheck={false} aria-label={t('paperSpaceNotesEditor')}
           placeholder={t('paperSpaceNotesPlaceholder')} onChange={(event) => editPaperNotesDraft(draftKey, event.target.value)} /> : (

@@ -48,6 +48,6 @@ export async function awaitLeaseAuthorityForSideEffectingTool(input: {
       return
     }
     signal.addEventListener('abort', onAbort, { once: true })
-    resolution.then((state) => settle(state))
+    resolution.then((state) => settle(state), () => settle('lost'))
   })
 }

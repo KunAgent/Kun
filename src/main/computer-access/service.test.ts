@@ -63,11 +63,33 @@ function fixture(tier = 'max', initiallyPaired = true, remotePlatform = 'macos')
   })
   alive.push(service)
   return {service,gate,calls,invokes,frame,openSystemLogin,denyStop:(value:boolean)=>{denyStop=value},setTier:(value:string)=>{tier=value},
-    delayPair:(value:Promise<void>)=>{pairingDelay=value},approvePair:(value:boolean)=>{approvePair=value},
+    revoke:()=>{paired=false},delayPair:(value:Promise<void>)=>{pairingDelay=value},approvePair:(value:boolean)=>{approvePair=value},
     requireGrantForTicket:(value:boolean)=>{requireGrantForTicket=value},delayHello:(ms:number)=>{helloDelayMs=ms},
     denyPreflight:(count:number,code:string)=>{preflightDenials=count;preflightCode=code},presence:(value:boolean|null)=>{presence=value}}
 }
 describe('trusted computer controller',()=>{
+  it('rechecks the original pairing on return and never requests a replacement grant', async () => {
+    const f = fixture()
+    await f.service.open(target)
+    const allowed = f.service.returnPermission(target)
+    await f.service.close()
+    await expect(f.service.open(target, allowed)).resolves.toMatchObject({ hostId: target })
+    await f.service.close()
+    f.revoke()
+    await expect(f.service.open(target, allowed)).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+    expect(f.calls.some(call => call.path.endsWith('/desktop/pairings'))).toBe(false)
+    expect(f.gate.busy()).toBe(false)
+  })
+  it('a prior viewer cannot resume after resetting the account or losing focus during discovery', async () => {
+    const f = fixture()
+    await f.service.open(target)
+    const allowed = f.service.returnPermission(target)
+    await f.service.reset()
+    await expect(f.service.open(target, allowed)).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+    let first = true
+    await expect(f.service.open(target, () => { const ok = first; first = false; return ok })).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+    expect(f.gate.busy()).toBe(false)
+  })
   it('derives the system client from an account-directory device, including a locked or offline PC',async()=>{
     const f=fixture('max',true,'windows')
     f.presence(false)
@@ -183,6 +205,18 @@ describe('trusted computer controller',()=>{
       expect(f.gate.busy()).toBe(false)
       expect(f.service.status().active).toBeUndefined()
     } finally { vi.useRealTimers() }
+  })
+  it('refuses to start if the grant disappeared while the user was choosing a display', async () => {
+    const f = fixture()
+    await f.service.open(target)
+    f.revoke()
+    await expect(f.service.invoke('desktop.session.start', {
+      startId: 'start', origin: { kind: 'device', id: target }, displayToken: 'display', displayRevision: 'revision', quality: 'balanced'
+    })).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+    expect(f.invokes.some(call => call.method === 'desktop.session.start')).toBe(false)
+    expect(f.calls.some(call => call.path.endsWith('/desktop/pairings'))).toBe(false)
+    await f.service.close()
+    expect(f.gate.busy()).toBe(false)
   })
   it('retains the cleanup gate until a matching authoritative ended result arrives',async()=>{
     const f=fixture();await f.service.refresh();await new Promise(resolve=>setTimeout(resolve,10));await f.service.open(target)

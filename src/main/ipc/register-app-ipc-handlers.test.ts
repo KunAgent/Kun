@@ -35,6 +35,7 @@ import {
 import {
   registerAppIpcHandlers
 } from './register-app-ipc-handlers'
+import { attachTodoAccount } from '../daily-notes/account-sync'
 
 vi.mock('../main-window', () => ({
   trustedWorkbenchRendererUrl: () => 'http://127.0.0.1:5173/index.html'
@@ -66,6 +67,17 @@ describe('registerAppIpcHandlers security and provider', () => {
     await expect(handlers.get('app:badge-count')?.(untrustedEvent, 1)).rejects.toThrow(
       /trusted workbench frame/
     )
+  })
+
+  it('attaches the daily-notes notebook to the account lifecycle at startup', () => {
+    vi.mocked(attachTodoAccount).mockClear()
+    registerAppIpcHandlers(registerOptions())
+
+    expect(attachTodoAccount).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      getState: expect.any(Function),
+      onState: expect.any(Function),
+      onSessionEnding: expect.any(Function)
+    }))
   })
 
   it('registers the Cursor subscription discovery handler at application startup', () => {

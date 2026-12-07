@@ -1,3 +1,4 @@
+import { useDialogFocus } from './use-dialog-focus'
 import type { StorageCleanupPlan } from '@shared/storage-cleanup'
 import { LoaderCircle, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react'
@@ -20,19 +21,16 @@ function DialogFrame({ title, onClose, closeLabel, children, footer, wide = fals
   footer: ReactNode
   wide?: boolean
 }): ReactElement {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const focus = useDialogFocus(onClose)
   return (
     <div
       className="ds-no-drag fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm dark:bg-black/55"
+      {...focus}
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className={`flex max-h-[90vh] w-full flex-col rounded-2xl border border-ds-border bg-ds-main shadow-2xl ${wide ? 'max-w-4xl' : 'max-w-xl'}`}>
+      <div className={`flex max-h-[min(100%,90vh)] w-full flex-col rounded-2xl border border-ds-border bg-ds-main shadow-2xl ${wide ? 'max-w-4xl' : 'max-w-xl'}`}>
         <div className="flex items-center justify-between gap-3 border-b border-ds-border-muted px-5 py-4">
           <div className="min-w-0 text-[17px] font-semibold text-ds-ink">{title}</div>
           <button type="button" className={settingsButtonClass({ variant: 'ghost', size: 'icon' })} onClick={onClose} aria-label={closeLabel}>

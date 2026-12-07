@@ -5,6 +5,7 @@ import type { SidebarActionDialogState } from './SidebarProjectOverlays'
 const mocks = vi.hoisted(() => ({
   runtimeRequest: vi.fn(),
   setError: vi.fn(),
+  storeError: null as string | null,
   refreshThreads: vi.fn(async () => undefined),
   writeText: vi.fn(async () => undefined)
 }))
@@ -15,7 +16,11 @@ vi.mock('../../agent/runtime-client', () => ({
 
 vi.mock('../../store/chat-store', () => ({
   useChatStore: {
-    getState: () => ({ setError: mocks.setError, refreshThreads: mocks.refreshThreads }),
+    getState: () => ({
+      error: mocks.storeError,
+      setError: mocks.setError,
+      refreshThreads: mocks.refreshThreads
+    }),
     setState: vi.fn()
   }
 }))
@@ -26,11 +31,16 @@ const { createSidebarProjectThreadActions } = await import('./sidebar-project-th
 
 const thread = { id: 'thr_1', title: 'Retry policy' } as NormalizedThread
 
-function actionsWith(): {
-  handleSummarizeThread: (thread: NormalizedThread) => Promise<void>
-  handleCopyThreadId: (thread: NormalizedThread) => Promise<void>
-  dialogs: SidebarActionDialogState[]
-} {
+function actionsWith(overrides: {
+  onDeleteThread?: (threadId: string) => Promise<void>
+  onArchiveThread?: (threadId: string) => Promise<void>
+  showArchived?: boolean
+  threadExits?: {
+    hold: (id: string) => void
+    commit: (id: string) => void
+    cancel: (id: string) => void
+  }
+} = {}) {
   const dialogs: SidebarActionDialogState[] = []
   const actions = createSidebarProjectThreadActions({
     t: (key: string) => key,
@@ -58,13 +68,17 @@ function actionsWith(): {
     persistSidebarFolders: vi.fn(),
     onRenameThread: vi.fn(async () => undefined),
     onPinThread: vi.fn(async () => undefined),
-    onArchiveThread: vi.fn(async () => undefined),
-    onDeleteThread: vi.fn(async () => undefined),
-    onRestoreThread: vi.fn(async () => undefined)
+    onArchiveThread: overrides.onArchiveThread ?? vi.fn(async () => undefined),
+    onDeleteThread: overrides.onDeleteThread ?? vi.fn(async () => undefined),
+    onRestoreThread: vi.fn(async () => undefined),
+    showArchived: overrides.showArchived,
+    threadExits: overrides.threadExits as never
   })
   return {
     handleSummarizeThread: actions.handleSummarizeThread,
     handleCopyThreadId: actions.handleCopyThreadId,
+    handleDeleteThread: actions.handleDeleteThread,
+    handleArchiveThread: actions.handleArchiveThread,
     dialogs
   }
 }
@@ -72,6 +86,7 @@ function actionsWith(): {
 beforeEach(() => {
   mocks.runtimeRequest.mockReset()
   mocks.setError.mockReset()
+  mocks.storeError = null
   mocks.refreshThreads.mockClear()
   mocks.writeText.mockClear()
   Object.defineProperty(globalThis, 'navigator', {
@@ -165,5 +180,51 @@ describe('handleCopyThreadId', () => {
     await handleCopyThreadId(thread)
 
     expect(mocks.setError).toHaveBeenCalledWith('copyFailed')
+  })
+})
+
+describe('thread deletion exit motion lifecycle', () => {
+  it('holds the row while deleting and commits the exit once deletion succeeds', async () => {
+    const order: string[] = []
+    const threadExits = {
+      hold: vi.fn((id: string) => order.push(`hold:${id}`)),
+      commit: vi.fn((id: string) => order.push(`commit:${id}`)),
+      cancel: vi.fn((id: string) => order.push(`cancel:${id}`))
+    }
+    const onDeleteThread = vi.fn(async (id: string) => { order.push(`delete:${id}`) })
+    const { handleDeleteThread, dialogs } = actionsWith({ onDeleteThread, threadExits })
+
+    await handleDeleteThread(thread)
+    expect(dialogs).toHaveLength(1)
+    expect(order).toEqual([])
+
+    await dialogs[0]?.onConfirm()
+    expect(order).toEqual(['hold:thr_1', 'delete:thr_1', 'commit:thr_1'])
+  })
+
+  it('cancels the held exit if the store reports an error during deletion', async () => {
+    const threadExits = { hold: vi.fn(), commit: vi.fn(), cancel: vi.fn() }
+    const onDeleteThread = vi.fn(async () => { mocks.storeError = 'delete failed' })
+    const { handleDeleteThread, dialogs } = actionsWith({ onDeleteThread, threadExits })
+
+    await handleDeleteThread(thread)
+    await dialogs[0]?.onConfirm()
+
+    expect(threadExits.hold).toHaveBeenCalledWith('thr_1')
+    expect(threadExits.cancel).toHaveBeenCalledWith('thr_1')
+    expect(threadExits.commit).not.toHaveBeenCalled()
+  })
+
+  it('cancels the held exit if archiving throws', async () => {
+    const threadExits = { hold: vi.fn(), commit: vi.fn(), cancel: vi.fn() }
+    const onArchiveThread = vi.fn(async () => { throw new Error('network down') })
+    const { handleArchiveThread, dialogs } = actionsWith({ onArchiveThread, threadExits })
+
+    await handleArchiveThread(thread)
+    await expect(dialogs[0]?.onConfirm()).rejects.toThrow('network down')
+
+    expect(threadExits.hold).toHaveBeenCalledWith('thr_1')
+    expect(threadExits.cancel).toHaveBeenCalledWith('thr_1')
+    expect(threadExits.commit).not.toHaveBeenCalled()
   })
 })

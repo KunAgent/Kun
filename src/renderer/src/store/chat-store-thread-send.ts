@@ -363,10 +363,13 @@ export async function sendThreadMessage(
     }
     const ackNoticeIds = adeExtras.ackNoticeIds
     const hasPendingActiveTurn = threadHasPendingRuntimeWork(get().blocks)
+    const hasPausedRuntimeQueue = get().queuedMessages.some(
+      (row) => row.deliveryState === 'paused' && Boolean(row.clientRequestId || row.deliveryTurnId)
+    )
     // Task-worktree prep queues locally: the runtime cannot admit
     // a turn until the thread is bound to the ready workspace path.
     const workspacePreparing = threadWorkspaceBlocksSend(get().activeThreadId, get())
-    if (get().busy || hasPendingActiveTurn || workspacePreparing || (queued && !shouldWaitForRuntimeAdmission)) {
+    if (get().busy || hasPendingActiveTurn || hasPausedRuntimeQueue || workspacePreparing || (queued && !shouldWaitForRuntimeAdmission)) {
       const state = get()
       const activeThreadId = state.activeThreadId
       const threadSnap = activeThreadId

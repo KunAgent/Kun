@@ -88,13 +88,15 @@ describe('DesktopUnlockCoordinator', () => {
   it('sanitizes unexpected helper errors and rate-limits repeated wrong passwords', async () => {
     let now = 1_000
     const diagnostics: unknown[] = []
-    let failMode: 'denied' | 'raw-secret' = 'raw-secret'
+    let failMode: 'denied' | 'raw-secret' | 'focus-failed' | 'interrupted' = 'raw-secret'
     const coordinator = new DesktopUnlockCoordinator({
       supported: () => true,
       now: () => now,
       readLockState: async () => ({ lockState: 'locked', inputReady: true }),
       runUnlock: async (password) => {
         if (failMode === 'raw-secret') throw new Error(`helper crashed with ${password}`)
+        if (failMode === 'focus-failed') throw new Error('DESKTOP_UNLOCK_FAILED')
+        if (failMode === 'interrupted') throw new Error('DESKTOP_UNLOCK_INTERRUPTED')
         throw new Error('DESKTOP_UNLOCK_DENIED')
       },
       diagnostic: (event) => diagnostics.push(event)
@@ -115,6 +117,16 @@ describe('DesktopUnlockCoordinator', () => {
 
     await expect(attempt('MySensitivePass!1')).rejects.toThrow('DESKTOP_UNLOCK_FAILED')
     expect(JSON.stringify(diagnostics)).not.toContain('MySensitivePass!1')
+
+    // Transient lock-screen focus or interruption failures must not misreport as disabled switch or consume password quota.
+    failMode = 'focus-failed'
+    for (let index = 0; index < 3; index += 1) {
+      await expect(attempt('ValidPass!1')).rejects.toThrow('DESKTOP_UNLOCK_FAILED')
+    }
+    failMode = 'interrupted'
+    for (let index = 0; index < 3; index += 1) {
+      await expect(attempt('ValidPass!1')).rejects.toThrow('DESKTOP_UNLOCK_INTERRUPTED')
+    }
 
     failMode = 'denied'
     for (let index = 0; index < 5; index += 1) {

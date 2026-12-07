@@ -37,11 +37,8 @@ export function selectedHarnessProfile(row: AdeHarnessRow, settings: KunHarnessS
   const defaults = settings.defaults[row.definition.id]
   const credentialMode = defaults?.credentialMode && row.definition.credentialModes.includes(defaults.credentialMode)
     ? defaults.credentialMode : row.definition.credentialModes[0] ?? 'native-login'
-  // Native login binds a provider account only for engines whose native
-  // credential is itself a Kun provider kind (Claude Code, Cursor,
-  // Antigravity), mirroring the runtime's readiness rule. Any other saved
-  // providerId is a stale default the panel cannot show, so it must not turn
-  // native login into a rejected route.
+  // The persisted providerId also identifies named native accounts. Engines
+  // that support only system login must ignore stale source IDs on this route.
   const providerId = defaults?.providerId && (credentialMode !== 'native-login' || legacyProviderKindFor(row.definition.id))
     ? defaults.providerId : undefined
   return { harnessId: row.definition.id, credentialMode,

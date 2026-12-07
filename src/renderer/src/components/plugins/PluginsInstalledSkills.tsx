@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { ArrowUp, FolderOpen, Loader2, RefreshCw, Search } from 'lucide-react'
-import { PluginAvatar, PluginBadge, PluginPager, PluginSwitch, pluginButton } from './PluginPrimitives'
+import { PluginAvatar, PluginBadge, PluginFilterEmpty, PluginPager, PluginSwitch, pluginButton } from './PluginPrimitives'
 import { paginate } from './plugin-pagination'
 import { matchesQuery } from './plugin-taxonomy'
 import type { InstalledSkillRow } from './plugin-installed'
@@ -39,6 +39,7 @@ export function PluginsInstalledSkills({
   onOpenFolder: (row: InstalledSkillRow) => void
   onDiscover: () => void
 }): ReactElement {
+  const search = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<SkillFilter>('all')
   const [pageNumber, setPageNumber] = useState(1)
@@ -89,7 +90,7 @@ export function PluginsInstalledSkills({
       <div className="flex flex-wrap items-center gap-2.5">
         <label className="flex h-9 min-w-0 flex-[1_1_220px] items-center gap-2 rounded-[11px] border border-ds-border bg-ds-card px-3 text-ds-muted focus-within:border-[#6f8bff]">
           <Search className="h-4 w-4 shrink-0" />
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('pluginsSearchInstalledSkill')} aria-label={t('pluginsSearchInstalledSkill')} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-ds-ink outline-none focus-visible:outline-none" />
+          <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('pluginsSearchInstalledSkill')} aria-label={t('pluginsSearchInstalledSkill')} className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-ds-ink outline-none focus-visible:outline-none" />
         </label>
         <div className="inline-flex flex-wrap rounded-[10px] bg-ds-subtle p-[3px]" role="group" aria-label={t('pluginsStatusFilter')}>
           {(['all', 'enabled', 'disabled', 'updates'] as SkillFilter[]).map((value) => (
@@ -103,13 +104,19 @@ export function PluginsInstalledSkills({
         </button>
       </div>
       {error ? <div role="alert" className="rounded-[10px] border border-[#f5cdc8] bg-[#fff6f5] px-3 py-2 text-[12.5px] text-[#9f2e26] dark:border-[#5a2a26] dark:bg-[#2c1a18] dark:text-[#ffaaa3]">{error}</div> : null}
-      {rows.length === 0 && !loading ? (
+      {rows.length === 0 && error ? null : rows.length === 0 && loading ? (
+        <div role="status" className="px-6 py-10 text-center text-[13px] text-ds-muted">{t('loading')}</div>
+      ) : rows.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-2xl bg-ds-subtle px-6 py-12 text-center">
           <div className="text-[14px] font-semibold text-ds-ink">{t('pluginsSkillsEmpty')}</div>
           <button type="button" className={pluginButton.dark} onClick={onDiscover}>{t('pluginsGoDiscover')}</button>
         </div>
       ) : page.total === 0 ? (
-        <div className="rounded-2xl bg-ds-subtle px-6 py-10 text-center text-[13px] text-ds-muted">{t('pluginsEmptyFilterTitle')}</div>
+        <PluginFilterEmpty t={t} onReset={() => {
+          setQuery('')
+          setFilter('all')
+          search.current?.focus()
+        }} />
       ) : (
         groups.map((group) => (
           <section key={group.key}>

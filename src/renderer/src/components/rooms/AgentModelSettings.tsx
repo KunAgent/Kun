@@ -80,7 +80,7 @@ function ModelEditor({ value, onSaved, onRefresh }: { value: AgentModels; onSave
       </button> : null}
       <p>{t(light ? 'directFastHelp' : 'directMainHelp')}</p>
       <AgentModelSelect role={role} label={label} options={value.options} selected={selected} inherited={inherited}
-        disabled={busy} busy={saving} onConfigureProviders={() => useChatStore.getState().openSettings('agents')}
+        disabled={busy} busy={saving} onConfigureProviders={() => useChatStore.getState().openSettings('providers')}
         onChange={(next) => void apply(light ? main : next, light ? next : fast)} />
       <div className="direct-model-status">
         <span className={`direct-model-status-dot ${tone}`} aria-hidden="true" />
@@ -93,7 +93,7 @@ function ModelEditor({ value, onSaved, onRefresh }: { value: AgentModels; onSave
   }
   return <div className="direct-model-settings is-agent-roles">
     {choices(false)}{choices(true)}
-    <button type="button" className="direct-model-manage" onClick={() => useChatStore.getState().openSettings('agents')}>
+    <button type="button" className="direct-model-manage" onClick={() => useChatStore.getState().openSettings('providers')}>
       <Settings2 size={13} strokeWidth={1.9} aria-hidden="true" />{t('directConfigureProviders')}
     </button>
     {error ? <p role="alert" className="rooms-run-error">{error}</p> : null}

@@ -1,7 +1,10 @@
-import { useCallback, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react'
+import { copyTextWithFeedback } from '../../lib/copy-text-with-feedback'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Columns2, Copy, FileText, FilePlus2, Folder, FolderOpen, FolderPlus, FolderSearch, GraduationCap, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WorkspaceEntry } from '@shared/workspace-file'
+import { ListExitRow } from '../sidebar/ListExitRow'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import { SidebarActivityIndicator, type SidebarActivity } from '../sidebar/SidebarActivityIndicator'
 import {
   isWriteCodeFileName,
@@ -152,12 +155,39 @@ export function WriteFileTree({
   }
   const [rowMenu, setRowMenu] = useState<{ entry: WorkspaceEntry; point: KunContextMenuPoint } | null>(null)
   const dismissRowMenu = useCallback(() => setRowMenu(null), [])
+  const entryExits = useListExitMotion<WorkspaceEntry>((entry) => entry.path)
+  const clearEntryExits = entryExits.clear
+  const pendingDeletePathRef = useRef<string | null>(null)
+  useEffect(() => {
+    pendingDeletePathRef.current = null
+    clearEntryExits()
+  }, [clearEntryExits, rootDirectory])
+  useLayoutEffect(() => {
+    const pendingPath = pendingDeletePathRef.current
+    if (!pendingPath) return
+    const stillPresent = Object.values(entriesByDir).some((list) =>
+      list.some((item) => item.path === pendingPath)
+    )
+    if (!stillPresent) {
+      pendingDeletePathRef.current = null
+      entryExits.commit(pendingPath)
+    }
+  }, [entriesByDir, entryExits])
+  const requestDeleteEntry = (entry: WorkspaceEntry): void => {
+    if (!onDeleteEntry) return
+    if (pendingDeletePathRef.current && pendingDeletePathRef.current !== entry.path) {
+      entryExits.cancel(pendingDeletePathRef.current)
+    }
+    pendingDeletePathRef.current = entry.path
+    entryExits.hold(entry.path)
+    onDeleteEntry(entry)
+  }
   const openRowMenu = (event: ReactMouseEvent<HTMLElement>, entry: WorkspaceEntry): void => {
     event.preventDefault()
     setRowMenu({ entry, point: contextMenuPoint(event) })
   }
   const copyText = (value: string): void => {
-    if (value) void navigator.clipboard?.writeText?.(value)?.catch(() => undefined)
+    if (value) void copyTextWithFeedback(value, t)
   }
   const rowMenuEntries = (entry: WorkspaceEntry): KunContextMenuEntry[] => {
     const isDirectory = entry.type === 'directory'
@@ -187,12 +217,13 @@ export function WriteFileTree({
       'separator',
       ...(onRenameEntry ? [{ id: 'rename', label: t('writeRenameEntry'), icon: <Pencil aria-hidden />, onSelect: () => onRenameEntry(entry) }] : []),
       ...(onDeleteEntry
-        ? [{ id: 'delete', label: isDirectory ? t('writeDeleteFolder') : t('writeDeleteFile'), icon: <Trash2 aria-hidden />, danger: true, onSelect: () => onDeleteEntry(entry) }]
+        ? [{ id: 'delete', label: isDirectory ? t('writeDeleteFolder') : t('writeDeleteFile'), icon: <Trash2 aria-hidden />, danger: true, onSelect: () => requestDeleteEntry(entry) }]
         : [])
     ]
   }
   const hasRootSnapshot = Object.prototype.hasOwnProperty.call(entriesByDir, rootDirectory)
   const rootEntries = (entriesByDir[rootDirectory] ?? []).filter(isWriteDocument)
+  const hasRootOrExiting = rootEntries.length > 0 || entryExits.hasScope(`dir:${rootDirectory}`)
 
   /**
    * A row here stands for a file or folder, never for a turn that is running, so a
@@ -204,130 +235,133 @@ export function WriteFileTree({
 
   const renderEntries = (dirPath: string, depth: number): ReactElement[] => {
     const entries = (entriesByDir[dirPath] ?? []).filter(isWriteDocument)
-    return entries.flatMap((entry) => {
+    const rendered = entryExits.merge(`dir:${dirPath}`, entries)
+    return rendered.flatMap(({ item: entry, exiting }) => {
       const isDirectory = entry.type === 'directory'
       const expanded = isDirectory && expandedDirs.has(entry.path)
-      const loading = isDirectory && loadingDirs[entry.path]
-      const selected = !isDirectory && selectedFilePath === entry.path
+      const loading = !exiting && isDirectory && loadingDirs[entry.path]
+      const selected = !exiting && !isDirectory && selectedFilePath === entry.path
       const imageEntry = isImageEntry(entry)
       const codeEntry = isCodeEntry(entry)
       const activity = rowActivity(activityForPath(entry.path, isDirectory))
       const row = (
-        <div key={entry.path}>
-          <SidebarTreeRow
-            active={selected}
-            draggable={Boolean(dragReferenceRoot)}
-            onDragStart={(event) => startReferenceDrag(event, entry)}
-            onClick={(event) => {
-              if (isDirectory) onToggleDir(entry.path)
-              // Alt-click opens the side slot without adding another row action.
-              else if (event?.altKey && onOpenBeside) onOpenBeside(entry.path)
-              else onSelectFile(entry.path)
-            }}
-            onContextMenu={(event) => openRowMenu(event, entry)}
-            className={`min-h-[30px]${rowMenu?.entry.path === entry.path ? ' kun-context-menu-target' : ''}`}
-            buttonClassName="items-center gap-1.5 py-1.5 pr-2"
-            buttonStyle={{ paddingLeft: 8 + depth * 14 }}
-            actionsVisibility="hidden"
-            actionsLayout="swap"
-            title={isDirectory || !onOpenBeside
-              ? relativeDisplayPath(rootDirectory, entry.path)
-              : `${relativeDisplayPath(rootDirectory, entry.path)} · ${t('workOpenBeside')}: ⌥`}
-            trailing={(
-              <SidebarActivityIndicator
-                activity={activity}
-                runningLabel={t('sidebarThreadRunning')}
-                failedLabel={t('sidebarThreadFailed')}
-                unreadLabel={t('sidebarThreadUnread')}
-                awaitingInputLabel={t('sidebarThreadAwaitingInput')}
-              />
-            )}
-            actions={
-              <>
-                {isDirectory && (onCreateFile || onCreateDirectory) ? (
-                  <>
-                    {onCreateFile ? (
-                      <TreeActionButton
-                        title={t('writeCreateFileInFolder')}
-                        onClick={() => onCreateFile(entry.path)}
-                        tone="accent"
-                      >
-                        <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                      </TreeActionButton>
-                    ) : null}
-                    {onCreateDirectory ? (
-                      <TreeActionButton
-                        title={t('writeCreateFolderInFolder')}
-                        onClick={() => onCreateDirectory(entry.path)}
-                      >
-                        <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.8} />
-                      </TreeActionButton>
-                    ) : null}
-                  </>
-                ) : null}
-                {!isDirectory && onOpenPdfAsPaper && isPdfEntry(entry) ? (
+        <ListExitRow key={entry.path} exiting={exiting}>
+          <div>
+            <SidebarTreeRow
+              active={selected}
+              draggable={!exiting && Boolean(dragReferenceRoot)}
+              onDragStart={(event) => startReferenceDrag(event, entry)}
+              onClick={(event) => {
+                if (isDirectory) onToggleDir(entry.path)
+                // Alt-click opens the side slot without adding another row action.
+                else if (event?.altKey && onOpenBeside) onOpenBeside(entry.path)
+                else onSelectFile(entry.path)
+              }}
+              onContextMenu={(event) => openRowMenu(event, entry)}
+              className={`min-h-[30px]${!exiting && rowMenu?.entry.path === entry.path ? ' kun-context-menu-target' : ''}`}
+              buttonClassName="items-center gap-1.5 py-1.5 pr-2"
+              buttonStyle={{ paddingLeft: 8 + depth * 14 }}
+              actionsVisibility="hidden"
+              actionsLayout="swap"
+              title={isDirectory || !onOpenBeside
+                ? relativeDisplayPath(rootDirectory, entry.path)
+                : `${relativeDisplayPath(rootDirectory, entry.path)} · ${t('workOpenBeside')}: ⌥`}
+              trailing={(
+                <SidebarActivityIndicator
+                  activity={activity}
+                  runningLabel={t('sidebarThreadRunning')}
+                  failedLabel={t('sidebarThreadFailed')}
+                  unreadLabel={t('sidebarThreadUnread')}
+                  awaitingInputLabel={t('sidebarThreadAwaitingInput')}
+                />
+              )}
+              actions={
+                <>
+                  {isDirectory && (onCreateFile || onCreateDirectory) ? (
+                    <>
+                      {onCreateFile ? (
+                        <TreeActionButton
+                          title={t('writeCreateFileInFolder')}
+                          onClick={() => onCreateFile(entry.path)}
+                          tone="accent"
+                        >
+                          <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                        </TreeActionButton>
+                      ) : null}
+                      {onCreateDirectory ? (
+                        <TreeActionButton
+                          title={t('writeCreateFolderInFolder')}
+                          onClick={() => onCreateDirectory(entry.path)}
+                        >
+                          <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.8} />
+                        </TreeActionButton>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {!isDirectory && onOpenPdfAsPaper && isPdfEntry(entry) ? (
+                    <TreeActionButton
+                      title={openPdfAsPaperTitle ?? t('writePaperOpenAsPaper')}
+                      onClick={() => onOpenPdfAsPaper(entry)}
+                      tone="accent"
+                    >
+                      <GraduationCap className="h-3.5 w-3.5" strokeWidth={1.85} />
+                    </TreeActionButton>
+                  ) : null}
                   <TreeActionButton
-                    title={openPdfAsPaperTitle ?? t('writePaperOpenAsPaper')}
-                    onClick={() => onOpenPdfAsPaper(entry)}
-                    tone="accent"
+                    title={window.kunGui?.platform === 'darwin'
+                      ? t('fileTreeRevealInFinder')
+                      : t('fileTreeRevealInFileManager')}
+                    onClick={() => onRevealEntry(entry)}
                   >
-                    <GraduationCap className="h-3.5 w-3.5" strokeWidth={1.85} />
+                    <FolderSearch className="h-3.5 w-3.5" strokeWidth={1.85} />
                   </TreeActionButton>
-                ) : null}
-                <TreeActionButton
-                  title={window.kunGui?.platform === 'darwin'
-                    ? t('fileTreeRevealInFinder')
-                    : t('fileTreeRevealInFileManager')}
-                  onClick={() => onRevealEntry(entry)}
-                >
-                  <FolderSearch className="h-3.5 w-3.5" strokeWidth={1.85} />
-                </TreeActionButton>
-                {onRenameEntry ? (
-                  <TreeActionButton
-                    title={t('writeRenameEntry')}
-                    onClick={() => onRenameEntry(entry)}
-                  >
-                    <Pencil className="h-3.5 w-3.5" strokeWidth={1.85} />
-                  </TreeActionButton>
-                ) : null}
-                {onDeleteEntry ? (
-                  <TreeActionButton
-                    title={isDirectory ? t('writeDeleteFolder') : t('writeDeleteFile')}
-                    onClick={() => onDeleteEntry(entry)}
-                    tone="danger"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.85} />
-                  </TreeActionButton>
-                ) : null}
-              </>
-            }
-          >
-            {isDirectory ? (
-              expanded ? (
-                <ChevronDown className="h-3 w-3 shrink-0 text-ds-faint" strokeWidth={2} />
+                  {onRenameEntry ? (
+                    <TreeActionButton
+                      title={t('writeRenameEntry')}
+                      onClick={() => onRenameEntry(entry)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" strokeWidth={1.85} />
+                    </TreeActionButton>
+                  ) : null}
+                  {onDeleteEntry ? (
+                    <TreeActionButton
+                      title={isDirectory ? t('writeDeleteFolder') : t('writeDeleteFile')}
+                      onClick={() => requestDeleteEntry(entry)}
+                      tone="danger"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.85} />
+                    </TreeActionButton>
+                  ) : null}
+                </>
+              }
+            >
+              {isDirectory ? (
+                expanded ? (
+                  <ChevronDown className="h-3 w-3 shrink-0 text-ds-faint" strokeWidth={2} />
+                ) : (
+                  <ChevronRight className="h-3 w-3 shrink-0 text-ds-faint" strokeWidth={2} />
+                )
               ) : (
-                <ChevronRight className="h-3 w-3 shrink-0 text-ds-faint" strokeWidth={2} />
-              )
-            ) : (
-              <span className="h-3 w-3 shrink-0" aria-hidden />
-            )}
-            {isDirectory ? (
-              expanded
-                ? <FolderOpen className="h-3.5 w-3.5 shrink-0 text-ds-muted" strokeWidth={1.75} />
-                : <Folder className="h-3.5 w-3.5 shrink-0 text-ds-muted" strokeWidth={1.75} />
-            ) : (
-              <WorkFileTypeIcon
-                kind={imageEntry ? 'image' : codeEntry ? 'code' : workFileKindForName(entry.name)}
-                size={15}
-              />
-            )}
-            <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-            {loading ? (
-              <span className="shrink-0 text-[11px] text-ds-faint">{t('writeLoadingShort')}</span>
-            ) : null}
-          </SidebarTreeRow>
-          {isDirectory && expanded ? <div>{renderEntries(entry.path, depth + 1)}</div> : null}
-        </div>
+                <span className="h-3 w-3 shrink-0" aria-hidden />
+              )}
+              {isDirectory ? (
+                expanded
+                  ? <FolderOpen className="h-3.5 w-3.5 shrink-0 text-ds-muted" strokeWidth={1.75} />
+                  : <Folder className="h-3.5 w-3.5 shrink-0 text-ds-muted" strokeWidth={1.75} />
+              ) : (
+                <WorkFileTypeIcon
+                  kind={imageEntry ? 'image' : codeEntry ? 'code' : workFileKindForName(entry.name)}
+                  size={15}
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+              {loading ? (
+                <span className="shrink-0 text-[11px] text-ds-faint">{t('writeLoadingShort')}</span>
+              ) : null}
+            </SidebarTreeRow>
+            {isDirectory && expanded ? <div>{renderEntries(entry.path, depth + 1)}</div> : null}
+          </div>
+        </ListExitRow>
       )
       return row
     })
@@ -391,7 +425,7 @@ export function WriteFileTree({
               />
             ))}
           </div>
-        ) : rootEntries.length === 0 ? (
+        ) : !hasRootOrExiting ? (
           <div className="mx-2 mt-2 rounded-2xl border border-dashed border-ds-border-muted bg-ds-main/35 px-3 py-4">
             <p className="text-[14px] font-medium text-ds-muted">
               {t('writeWorkspaceEmpty')}

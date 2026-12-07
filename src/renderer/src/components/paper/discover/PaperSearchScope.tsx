@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../../lib/tab-list-navigation'
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -14,13 +15,13 @@ export function PaperSearchTabs({
 }): ReactElement {
   const { t } = useTranslation('common')
   return (
-    <div role="tablist" aria-label={t('paperSearchModeLabel')} className="flex items-end gap-5 px-2">
+    <div role="tablist" onKeyDown={selectTabByKey} aria-label={t('paperSearchModeLabel')} className="flex items-end gap-5 px-2">
       {(['agent', 'direct'] as const).map((value) => (
         <button
           key={value}
           type="button"
           role="tab"
-          aria-selected={tab === value}
+          aria-selected={tab === value} tabIndex={tab === value ? 0 : -1}
           onClick={() => onChange(value)}
           className={`h-8 border-b-2 px-0.5 text-[14px] transition ${
             tab === value

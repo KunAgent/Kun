@@ -140,6 +140,41 @@ describe('verifyRuntimeOwner', () => {
     })
     expect(result).toBe('unknown')
   })
+
+  it('cross-verifies a co-hosted Runtime inside an older or same-age kun-service-manager process', async () => {
+    const record = runtimeRecord({
+      pid: 900,
+      startedAt: '2026-08-21T02:00:00.000Z'
+    })
+    const fetchImpl = fetchReturning({
+      instanceId: record.instanceId,
+      pid: record.pid,
+      startedAt: record.startedAt,
+      buildId: record.buildId,
+      dataDir,
+      port: record.port
+    })
+    const result = await verifyRuntimeOwner(record, dataDir, 'production', {
+      processIdentity: async () => matchingIdentity(900, 'kun-service-manager'),
+      fetch: fetchImpl
+    })
+    expect(result).toBe('verified_owner')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns verified_mismatch when a newer kun-service-manager recycled the Runtime PID', async () => {
+    const record = runtimeRecord({ pid: 900 })
+    const result = await verifyRuntimeOwner(record, dataDir, 'production', {
+      processIdentity: async () => ({
+        pid: 900,
+        commandLine: 'kun-service-manager',
+        executablePath: 'C:\\Program Files\\Kun\\Kun.exe',
+        startedAtMs: Date.parse(startedAt) + 120_000
+      }),
+      fetch: fetchReturning({})
+    })
+    expect(result).toBe('verified_mismatch')
+  })
 })
 
 describe('verifyManagerOwner', () => {

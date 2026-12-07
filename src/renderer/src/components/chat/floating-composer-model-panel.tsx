@@ -19,6 +19,8 @@ import {
 import { ModelCapabilityBadge } from './floating-composer-model-picker-rows'
 import { ComposerProviderModelSections } from './ComposerProviderModelSections'
 import { providerModelSections, providerSectionModelName } from './composer-provider-model-sections'
+import { ComposerModelRowEffort, ComposerModelRowEngines } from './ComposerModelRowControls'
+import type { ModelEngineOption } from './composer-model-engines'
 
 /** Show the filter only when scanning the list stops being quick. */
 export const COMPOSER_MODEL_FILTER_THRESHOLD = 8
@@ -26,6 +28,7 @@ export const COMPOSER_MODEL_FILTER_THRESHOLD = 8
 export const COMPOSER_MODEL_EXPAND_ALL_THRESHOLD = 12
 
 export type ComposerReasoningOption = { id: ComposerReasoningEffort; labelKey: string }
+export type ComposerAccountSettingsAction = { label: string; open: () => void }
 
 /** Intensity levels shown as segments; Auto is the leading segment, ahead of these. */
 export function composerReasoningLevels(options: readonly ComposerReasoningOption[]): ComposerReasoningEffort[] {
@@ -44,11 +47,15 @@ type ComposerModelPanelProps = {
   panelRef: RefObject<HTMLDivElement | null>
   style: CSSProperties
   locked: boolean
+  modelsLocked?: boolean
+  catalogKey?: string
+  beforeModels?: ReactNode
   reasoningEnabled: boolean
   reasoningScope?: 'task'
   reasoningUnavailable?: 'unsupported' | 'unknown'
   reasoningInherited?: boolean
   reasoningOptions: ComposerReasoningOption[]
+  autoReasoningHint: string
   currentReasoning: ComposerReasoningEffort
   onReasoningChange?: (effort: ComposerReasoningEffort) => void
   fastModeState: ComposerFastModeState
@@ -60,25 +67,27 @@ type ComposerModelPanelProps = {
   emptyModelMessage?: string
   needsProviderSetup: boolean
   onConfigureProviders?: () => void
+  accountSettings?: ComposerAccountSettingsAction
   onPickModel: (modelId: string, providerId?: string) => void
   onClose: () => void
   /** Shown under the model list without replacing the footer. */
   notice?: ReactNode
   footer?: ReactNode
+  /** Agent rail rendered as a left column; its overlays cover the whole panel. */
+  rail?: ReactNode
+  /** Other Agents that can run a model; shown as icons on its row. */
+  engines?: { options: (modelId: string) => ModelEngineOption[]; onSwitch: (option: ModelEngineOption, modelId: string) => void }
+  /** Also offers the reasoning level on the selected model's row. */
+  inlineEffort?: boolean
 }
 
 export function ComposerModelPanel(props: ComposerModelPanelProps): ReactElement {
   const { t, panelRef, style, reasoningEnabled, fastModeState, notice, footer, needsProviderSetup, onConfigureProviders, onClose } = props
+  const settings = props.accountSettings ?? (onConfigureProviders && !footer && !needsProviderSetup && !props.emptyModelMessage
+    ? { label: t('composerConfigureProviders'), open: onConfigureProviders } : undefined)
   const showReasoning = reasoningEnabled || Boolean(props.reasoningUnavailable) || fastModeState !== 'hidden'
-  return (
-    <div
-      ref={panelRef}
-      role="dialog"
-      aria-label={t('composerModelControls')}
-      style={style}
-      data-composer-model-panel
-      className="ds-composer-model-panel fixed z-[1000] flex flex-col overflow-hidden rounded-[14px] border border-ds-border bg-white text-[13px] text-ds-muted shadow-[0_18px_52px_rgba(20,30,50,0.18),0_2px_6px_rgba(20,30,50,0.06)] dark:bg-ds-card"
-    >
+  const body = (
+    <>
       {props.reasoningScope === 'task' ? <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted px-4 py-2.5">
         <span className="text-[13px] font-semibold text-ds-ink">{t('composerModelControls')}</span>
         <button type="button" aria-label={t('dispatchIntent.reasoningClose')} onClick={onClose}
@@ -87,28 +96,47 @@ export function ComposerModelPanel(props: ComposerModelPanelProps): ReactElement
         </button>
       </div> : null}
       {showReasoning ? <ComposerReasoningSection {...props} /> : null}
-      <ComposerModelList {...props} />
+      {props.beforeModels ? <div className="shrink-0 border-b border-ds-border-muted">{props.beforeModels}</div> : null}
+      <ComposerModelList key={props.catalogKey} {...props} />
       {notice ? <div className="shrink-0 border-t border-ds-border-muted">{notice}</div> : null}
-      {footer ? <div className="shrink-0 border-t border-ds-border-muted">{footer}</div>
-        : onConfigureProviders && !needsProviderSetup && !props.emptyModelMessage ? (
+      {footer ? <div className="shrink-0 border-t border-ds-border-muted">{footer}</div> : null}
+      {settings ? (
           <button
             type="button"
             onClick={() => {
               onClose()
-              onConfigureProviders()
+              settings.open()
             }}
             className="flex h-9 w-full shrink-0 items-center gap-2 border-t border-ds-border-muted px-4 text-[12.5px] font-medium text-ds-muted outline-none transition hover:bg-ds-hover hover:text-ds-ink focus-visible:bg-ds-hover"
           >
             <Settings2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-            {t('composerConfigureProviders')}
+            {settings.label}
           </button>
         ) : null}
+    </>
+  )
+  return (
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-label={t('composerModelControls')}
+      style={style}
+      data-composer-model-panel
+      data-has-agent-rail={props.rail ? '' : undefined}
+      className={`ds-composer-model-panel fixed z-[1000] flex ${props.rail ? 'flex-row' : 'flex-col'} overflow-hidden rounded-[14px] border border-ds-border bg-white text-[13px] text-ds-muted shadow-[0_18px_52px_rgba(20,30,50,0.18),0_2px_6px_rgba(20,30,50,0.06)] dark:bg-ds-card`}
+    >
+      {props.rail ? (
+        <>
+          {props.rail}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>
+        </>
+      ) : body}
     </div>
   )
 }
 
 function ComposerReasoningSection({
-  t, locked, reasoningEnabled, reasoningScope, reasoningUnavailable, reasoningInherited, reasoningOptions, currentReasoning, onReasoningChange,
+  t, locked, reasoningEnabled, reasoningScope, reasoningUnavailable, reasoningInherited, reasoningOptions, autoReasoningHint, currentReasoning, onReasoningChange,
   fastModeState, fastModeEnabled, onFastModeToggle
 }: ComposerModelPanelProps): ReactElement {
   const levels = useMemo(() => composerReasoningLevels(reasoningOptions), [reasoningOptions])
@@ -149,7 +177,7 @@ function ComposerReasoningSection({
           <div className="flex items-baseline justify-between gap-3">
             <span className="text-[12.5px] font-semibold text-ds-ink">{t('composerReasoning')}</span>
             <span className="text-[11.5px] text-ds-faint" aria-hidden="true">
-              {autoActive ? t('composerReasoningAutoHint') : `${t('composerReasoningFaster')} ↔ ${t('composerReasoningSmarter')}`}
+              {autoActive ? autoReasoningHint : `${t('composerReasoningFaster')} ↔ ${t('composerReasoningSmarter')}`}
             </span>
           </div>
           {rail.length > 0 ? (
@@ -158,31 +186,28 @@ function ComposerReasoningSection({
               aria-label={t('composerReasoning')}
               aria-disabled={locked || undefined}
               onKeyDown={onSegmentsKeyDown}
-              className={`ds-composer-reasoning-segments mt-2.5${autoActive ? ' is-auto-mode' : ''}`}
+              className="ds-composer-reasoning-segments mt-2.5"
             >
               {rail.map((effort, index) => {
                 const checked = effort === currentReasoning
-                const isAuto = effort === 'auto'
                 return (
-                  <Fragment key={effort}>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={checked}
-                      tabIndex={index === focusIndex ? 0 : -1}
-                      disabled={locked}
-                      data-reasoning-effort={effort}
-                      title={isAuto ? t('composerReasoningAutoHint') : undefined}
-                      onClick={() => {
-                        if (!checked || reasoningInherited) onReasoningChange?.(effort)
-                      }}
-                      className={`ds-composer-reasoning-segment${isAuto ? ' is-auto' : ''}${checked ? ' is-checked' : ''}${checked && effort === 'max' ? ' is-maximum' : ''}`}
-                    >
-                      {reasoningScope && checked ? <Check className="mr-1 inline h-3 w-3" aria-hidden /> : null}
-                      {labelFor(effort)}
-                    </button>
-                    {isAuto && rail.length > 1 ? <span className="ds-composer-reasoning-divider" aria-hidden="true" /> : null}
-                  </Fragment>
+                  <button
+                    key={effort}
+                    type="button"
+                    role="radio"
+                    aria-checked={checked}
+                    tabIndex={index === focusIndex ? 0 : -1}
+                    disabled={locked}
+                    data-reasoning-effort={effort}
+                    title={effort === 'auto' ? autoReasoningHint : undefined}
+                    onClick={() => {
+                      if (!checked || reasoningInherited) onReasoningChange?.(effort)
+                    }}
+                    className={`ds-composer-reasoning-segment${checked ? ' is-checked' : ''}${checked && effort === 'max' ? ' is-maximum' : ''}`}
+                  >
+                    {reasoningScope && checked ? <Check className="mr-1 inline h-3 w-3" aria-hidden /> : null}
+                    {labelFor(effort)}
+                  </button>
                 )
               })}
             </div>
@@ -216,7 +241,8 @@ function ComposerReasoningSection({
 
 function ComposerModelList({
   t, groups, selectedProviderId, currentModel, emptyModelMessage, needsProviderSetup,
-  onConfigureProviders, onPickModel, onClose, currentReasoning, reasoningOptions
+  onConfigureProviders, onPickModel, onClose, currentReasoning, reasoningOptions,
+  engines, inlineEffort, reasoningEnabled, onReasoningChange, locked, modelsLocked, beforeModels
 }: ComposerModelPanelProps): ReactElement {
   const [filter, setFilter] = useState('')
   const [expanded, setExpanded] = useState(() => initialExpandedModelGroups(groups, selectedProviderId))
@@ -233,7 +259,7 @@ function ComposerModelList({
   const collapsible = groups.length > 1 && !query
 
   useEffect(() => {
-    if (showFilter) searchRef.current?.focus({ preventScroll: true })
+    if (showFilter && !beforeModels) searchRef.current?.focus({ preventScroll: true })
     const selected = listRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')
     if (typeof selected?.scrollIntoView === 'function') selected.scrollIntoView({ block: 'nearest' })
     // Focus on open only; task-scoped selections keep this list mounted.
@@ -245,12 +271,14 @@ function ComposerModelList({
     const selected = composerModelMenuItemSelected({ groupProviderId: group.providerId, selectedProviderId, currentModel, modelId: id })
     const fullName = group.modelInfo?.[id]?.displayName ?? id
     const title = shortName ?? fullName
-    return (
+    const engineOptions = engines && !locked ? engines.options(id) : []
+    const rowEffort = selected && inlineEffort && reasoningEnabled
+    const row = (
       <button
-        key={`${group.providerId}:${id}`}
         type="button"
         role="menuitemradio"
         aria-checked={selected}
+        disabled={modelsLocked}
         data-model-nav
         title={fullName === id ? id : `${fullName} (${id})`}
         onClick={() => onPickModel(id, group.providerId === UNGROUPED_MODEL_PROVIDER_ID ? undefined : group.providerId)}
@@ -266,6 +294,18 @@ function ComposerModelList({
           {selected ? <Check className="h-3.5 w-3.5 text-accent" strokeWidth={2.4} /> : null}
         </span>
       </button>
+    )
+    if (engineOptions.length === 0 && !rowEffort) return <Fragment key={`${group.providerId}:${id}`}>{row}</Fragment>
+    return (
+      <div key={`${group.providerId}:${id}`} className="ds-model-row" data-model-row>
+        <div className="ds-model-row-main">
+          {row}
+          {engineOptions.length > 0 && engines ? (
+            <ComposerModelRowEngines options={engineOptions} modelId={id} locked={locked} onSwitch={engines.onSwitch} t={t} />
+          ) : null}
+        </div>
+        {rowEffort ? <ComposerModelRowEffort options={reasoningOptions} current={currentReasoning} locked={locked} onChange={onReasoningChange} t={t} /> : null}
+      </div>
     )
   }
 
@@ -371,6 +411,7 @@ function ComposerModelList({
                   reasoningOptions={reasoningOptions}
                   maxHeight={380}
                   t={t}
+                  selectionDisabled={modelsLocked}
                   onPick={(id) => onPickModel(id, group.providerId)}
                 />
               ) : (() => {

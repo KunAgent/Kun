@@ -3,6 +3,8 @@ import { CheckCircle2, CircleAlert, Clock3, PencilLine, Play, Search, Trash2, X 
 import { useTranslation } from 'react-i18next'
 import type { ClawImChannelV1, ScheduledTaskV1, ScheduleRuntimeStatus } from '@shared/app-settings'
 import type { ScheduleTasksBulkAction, ScheduleTasksBulkInput } from '@shared/schedule-task-bulk'
+import { ListExitRow } from '../sidebar/ListExitRow'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import {
   filterScheduledTasks, formatDateTime, SCHEDULE_FILTERS, scheduleReasoningLabel,
   scheduleTaskSummary, scheduledTaskClawLabel, scheduledTaskDisplayStatus, statusTone,
@@ -40,7 +42,11 @@ export function ScheduleTaskBrowser(props: Props): ReactElement {
   const selectAll = useRef<HTMLInputElement>(null)
   const mutationLock = useRef(false)
   const runningRequests = useRef(new Set<string>())
+  const taskExits = useListExitMotion<ScheduledTaskV1>((task) => task.id)
+  const clearTaskExits = taskExits.clear
+  useEffect(() => { clearTaskExits() }, [clearTaskExits, filter, query])
   const visible = useMemo(() => filterScheduledTasks(props.tasks, filter, query, props.status), [props.tasks, props.status, filter, query])
+  const renderedVisible = taskExits.merge(`schedule:${filter}:${query.trim()}`, visible)
   const chosen = visible.filter((task) => selected.has(task.id))
   const allChecked = visible.length > 0 && chosen.length === visible.length
   const disabled = pending || props.pending
@@ -66,19 +72,30 @@ export function ScheduleTaskBrowser(props: Props): ReactElement {
       setError(t('scheduleExpiredTasks'))
       return
     }
+    const leavesList = action === 'delete' || (action === 'disable' && filter === 'enabled')
+    const targetIds = targets.map((task) => task.id)
     mutationLock.current = true
     setPending(true)
     setError(null)
     setFeedback(null)
+    if (leavesList) {
+      for (const id of targetIds) taskExits.hold(id)
+    }
     try {
-      await props.onBulk({ action, taskIds: targets.map((task) => task.id) })
+      await props.onBulk({ action, taskIds: targetIds })
       setSelected(new Set())
       setFeedback(t('scheduleActionComplete', { total: targets.length }))
       if (action === 'delete') {
         if (targets.some((task) => task.id === detailId)) setDetailId(null)
         setDeleteTargets(null)
       }
+      if (leavesList) {
+        for (const id of targetIds) taskExits.commit(id)
+      }
     } catch (cause) {
+      if (leavesList) {
+        for (const id of targetIds) taskExits.cancel(id)
+      }
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       mutationLock.current = false
@@ -131,32 +148,34 @@ export function ScheduleTaskBrowser(props: Props): ReactElement {
               <button type="button" className={styles.icon} disabled={disabled} onClick={clearSelection} aria-label={t('scheduleClearSelection')}><X size={16} /></button>
             </> : <span className={styles.hint}>{t('scheduleViewDetailsHint')}</span>}
           </div>
-          {visible.length ? <div className={styles.table}>
+          {renderedVisible.length ? <div className={styles.table}>
             <div className={styles.tableHead} aria-hidden="true"><span /><span>{t('scheduleTaskName')}</span><span>{t('scheduleTaskSectionTiming')}</span><span>{t('scheduleNextRun')}</span><span>{t('scheduleQuickActions')}</span></div>
-            {visible.map((task) => {
+            {renderedVisible.map(({ item: task, exiting }) => {
               const displayedStatus = scheduledTaskDisplayStatus(task, props.status)
               const busy = displayedStatus === 'running' || displayedStatus === 'queued' || runIds.has(task.id)
               const StatusIcon = displayedStatus === 'success' ? CheckCircle2 : displayedStatus === 'error' ? CircleAlert : Clock3
-              return <div key={task.id} className={styles.row} data-selected={selected.has(task.id)} data-active={detailId === task.id}>
-                <input type="checkbox" aria-label={t('scheduleSelectTask', { name: task.title || t('scheduleUntitled') })} checked={selected.has(task.id)} disabled={disabled}
-                  onChange={(event) => setSelected((current) => { const next = new Set(current); if (event.target.checked) next.add(task.id); else next.delete(task.id); return next })} />
-                <div className="min-w-0">
-                  <div className={styles.title}>
-                    <button type="button" className={styles.titleButton} aria-expanded={detailId === task.id} onClick={() => setDetailId(task.id)}>{task.title || t('scheduleUntitled')}</button>
-                    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${statusTone(displayedStatus)}`}><StatusIcon size={12} aria-hidden="true" />{t(`scheduleStatus_${displayedStatus}`)}</span>
+              return <ListExitRow key={task.id} exiting={exiting}>
+                <div className={styles.row} data-selected={!exiting && selected.has(task.id)} data-active={!exiting && detailId === task.id}>
+                  <input type="checkbox" aria-label={t('scheduleSelectTask', { name: task.title || t('scheduleUntitled') })} checked={!exiting && selected.has(task.id)} disabled={disabled || exiting}
+                    onChange={(event) => setSelected((current) => { const next = new Set(current); if (event.target.checked) next.add(task.id); else next.delete(task.id); return next })} />
+                  <div className="min-w-0">
+                    <div className={styles.title}>
+                      <button type="button" className={styles.titleButton} aria-expanded={!exiting && detailId === task.id} disabled={exiting} onClick={() => setDetailId(task.id)}>{task.title || t('scheduleUntitled')}</button>
+                      <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${statusTone(displayedStatus)}`}><StatusIcon size={12} aria-hidden="true" />{t(`scheduleStatus_${displayedStatus}`)}</span>
+                    </div>
+                    <div className={`${styles.summary} ${styles.compactTiming}`}>{scheduleTaskSummary(task, t)} · {t('scheduleNextRun')}: {formatDateTime(task.nextRunAt, t('scheduleNotScheduled'))}</div>
+                    <p className={styles.summary}>{task.lastMessage?.trim().replace(/\s+/gu, ' ') || task.workspaceRoot || t('scheduleNoResult')}</p>
                   </div>
-                  <div className={`${styles.summary} ${styles.compactTiming}`}>{scheduleTaskSummary(task, t)} · {t('scheduleNextRun')}: {formatDateTime(task.nextRunAt, t('scheduleNotScheduled'))}</div>
-                  <p className={styles.summary}>{task.lastMessage?.trim().replace(/\s+/gu, ' ') || task.workspaceRoot || t('scheduleNoResult')}</p>
+                  <div className={styles.timing}>{scheduleTaskSummary(task, t)}</div>
+                  <div className={styles.next}>{formatDateTime(task.nextRunAt, t('scheduleNotScheduled'))}</div>
+                  <div className={styles.rowActions}>
+                    <button type="button" className={styles.icon} disabled={disabled || busy || exiting} onClick={() => void run(task.id)} title={t('scheduleRunNow')} aria-label={t('scheduleRunNow')}><Play size={16} /></button>
+                    <button type="button" className={`${styles.icon} ${styles.edit}`} disabled={disabled || exiting} onClick={() => edit(task)} title={t('scheduleEditTask')} aria-label={t('scheduleEditTask')}><PencilLine size={16} /></button>
+                    <button type="button" role="switch" aria-checked={task.enabled} aria-label={t('scheduleToggleTask', { name: task.title })} className={styles.switch} disabled={disabled || exiting}
+                      onClick={() => void mutate(task.enabled ? 'disable' : 'enable', [task])}><span /></button>
+                  </div>
                 </div>
-                <div className={styles.timing}>{scheduleTaskSummary(task, t)}</div>
-                <div className={styles.next}>{formatDateTime(task.nextRunAt, t('scheduleNotScheduled'))}</div>
-                <div className={styles.rowActions}>
-                  <button type="button" className={styles.icon} disabled={disabled || busy} onClick={() => void run(task.id)} title={t('scheduleRunNow')} aria-label={t('scheduleRunNow')}><Play size={16} /></button>
-                  <button type="button" className={`${styles.icon} ${styles.edit}`} disabled={disabled} onClick={() => edit(task)} title={t('scheduleEditTask')} aria-label={t('scheduleEditTask')}><PencilLine size={16} /></button>
-                  <button type="button" role="switch" aria-checked={task.enabled} aria-label={t('scheduleToggleTask', { name: task.title })} className={styles.switch} disabled={disabled}
-                    onClick={() => void mutate(task.enabled ? 'disable' : 'enable', [task])}><span /></button>
-                </div>
-              </div>
+              </ListExitRow>
             })}
           </div> : <div className={styles.empty}><Search size={24} /><span>{t(props.tasks.length ? 'scheduleFilterEmpty' : 'scheduleEmpty')}</span>
             {props.tasks.length ? <button type="button" className={styles.button} onClick={() => { setQuery(''); setFilter('all'); clearSelection() }}>{t('scheduleClearFilters')}</button> : null}

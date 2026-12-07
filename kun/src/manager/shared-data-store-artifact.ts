@@ -33,6 +33,24 @@ export async function executeArtifactStoreOperation(
         deleted: 0
       }
     }
+    case 'releaseOwners': {
+      const body = z.object({
+        ownerIds: z.array(z.string().min(1).max(512)).max(2_048)
+      }).strict().parse(value)
+      if (artifactStore.releaseOwners) {
+        return artifactStore.releaseOwners(body.ownerIds)
+      }
+      let released = 0
+      let deleted = 0
+      for (const ownerId of new Set(body.ownerIds)) {
+        const result = await artifactStore.releaseOwner?.(ownerId)
+        if (result) {
+          released += result.released
+          deleted += result.deleted
+        }
+      }
+      return { released, deleted }
+    }
     case 'delete': {
       const { id } = parseArtifactId(value)
       await artifactStore.delete?.(id)

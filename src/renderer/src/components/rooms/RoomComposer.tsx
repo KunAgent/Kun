@@ -410,6 +410,12 @@ function RoomComposerEditor({
         void submit()
       }}
     >
+      {responding && room.conversationKind === 'user_agent' ? (
+        <p className="rooms-composer-live-hint" role="status" aria-live="polite">
+          <span className="rooms-composer-live-dot" aria-hidden="true" />
+          <span>{t('directComposerLiveHint', { name: room.members[0]?.displayName ?? room.name })}</span>
+        </p>
+      ) : null}
       <fieldset disabled={disabled} className="rooms-composer-surface">
         <RoomComposerContext room={room} tasks={tasks} mentions={draft.mentions}
           attachments={draft.attachments.map((attachment) => ({ ...attachment,

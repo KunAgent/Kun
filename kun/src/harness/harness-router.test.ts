@@ -169,6 +169,16 @@ describe('HarnessRouter', () => {
     }
   })
 
+  it('uses a legacy thread account and its model even when Kun has another default', () => {
+    const runtime = stubRuntime()
+    const router = makeRouter({ runtimes: () => ({ 'agent-sdk': runtime }),
+      providerKinds: () => kinds({ byId: { sub: 'agent-sdk' } }), accountModel: () => 'account-model' })
+    const result = router.resolve(thread({ providerId: 'sub', model: undefined }), turn({ providerId: undefined }))
+    expect(result).toMatchObject({ ok: true, resolved: { route: {
+      harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'sub', model: 'account-model'
+    } } })
+  })
+
   it('fails with harness_unknown for a catalog miss', () => {
     const router = makeRouter()
     const result = router.resolve(thread(), turn({ harnessId: 'nope' as never }))

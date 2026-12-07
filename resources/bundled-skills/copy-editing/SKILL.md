@@ -1,8 +1,3 @@
----
-name: copy-editing
-description: "Improve existing copy for clarity, precision, tone, consistency, grammar, and conversion without changing its intended meaning."
----
-
 # Copy Editing
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { FloatingComposer } from './FloatingComposer'
+import { FloatingComposerModelPicker } from './FloatingComposerModelPicker'
+import type { ComposerReasoningEffort } from './floating-composer-model-picker-logic'
 import { useChatStore } from '../../store/chat-store'
 import { useHarnessStore } from '../../store/harness-store'
 import { defaultKunRuntimeSettings } from '@shared/app-settings-kun-defaults'
@@ -58,6 +60,18 @@ const workModelGroups = [{ providerId: 'deepseek', label: 'DeepSeek', presetSour
   modelProfiles: { 'deepseek-v4-pro': { inputModalities: ['text' as const], outputModalities: ['text' as const],
     supportsToolCalling: true, messageParts: ['text' as const],
     reasoning: { supportedEfforts: ['auto' as const, 'high' as const], defaultEffort: 'auto' as const, requestProtocol: 'none' as const } } } }]
+
+function ReasoningFixture() {
+  const [effort, setEffort] = useState<ComposerReasoningEffort>('max')
+  const model = 'gpt-6.2-astra'
+  return <main style={{ position: 'fixed', bottom: 48, right: 32 }}>
+    <FloatingComposerModelPicker compact={false} mode="select" composerModel={model} composerProviderId="native"
+      composerPickList={[]} composerModelGroups={[{ providerId: 'native', nativeHarnessId: 'codex', label: 'Codex', modelIds: [model],
+        modelInfo: { [model]: { id: model, reasoningEfforts: ['low', 'medium', 'high', 'max'] } } }]}
+      composerReasoningEffort={effort} onComposerReasoningEffortChange={setEffort}
+      quickEffort canChangeModel onComposerModelChange={() => undefined} />
+  </main>
+}
 
 function WorkFixture() {
   const [input, setInput] = useState('Summarize @notes/meeting.md for the quarterly plan')
@@ -119,4 +133,6 @@ Object.assign(window, { composerFixture: {
   }
 } })
 await i18n.changeLanguage(new URLSearchParams(location.search).get('language') || 'en')
-createRoot(document.getElementById('root')!).render(workVariant ? <WorkFixture /> : <Fixture />)
+createRoot(document.getElementById('root')!).render(
+  variantName === 'reasoning' ? <ReasoningFixture /> : workVariant ? <WorkFixture /> : <Fixture />
+)

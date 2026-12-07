@@ -1,4 +1,5 @@
 import type { ProjectedCredentialHealth, StoredProfile } from './model-connection-registry-core.js'
+import { harnessOwnsAccountKind } from '../contracts/harness-accounts.js'
 
 type ProviderIdentity = { id?: string; presetSource?: string; kind?: string; authType?: string }
 
@@ -29,7 +30,7 @@ export function configuredFallback(
   credentialHealth: ReadonlyMap<string, ProjectedCredentialHealth> = new Map()
 ): { profile: StoredProfile; model: string } | undefined {
   for (const profile of profiles) {
-    if (isRetiredOpenCodeFreeConnection(profile)) continue
+    if (harnessOwnsAccountKind(profile.kind)) continue
     if (!isProfileUsable(profile, credentialHealth.get(profile.id))) continue
     const model = profile.selectedModel ?? profile.models[0]
     if (model) return { profile, model }

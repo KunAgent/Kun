@@ -25,6 +25,7 @@ export type CodeCanvasResendLiveState = {
 export type PrepareCodeCanvasResendOptions = {
   route: string
   text: string
+  harnessId?: string
   previousCanvasTurn: boolean
   fallbackWorkspaceRoot: string
   threadWorkspaceRoot?: string
@@ -70,6 +71,7 @@ export async function prepareCodeCanvasResend(
   const route = resolveCodeCanvasComposerRoute({
     route: options.route,
     composerMode: 'agent',
+    harnessId: options.harnessId,
     userText: text,
     preparedText: text,
     emptyPrompt: text,

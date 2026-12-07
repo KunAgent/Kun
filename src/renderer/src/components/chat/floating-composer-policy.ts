@@ -184,7 +184,7 @@ export type SideAgentControls = {
   needsConfirm: (nextHarnessId: string) => boolean
   onSelect: (harnessId: string) => void
   onOpen: () => void
-  onManage: (harnessId?: string, configureProvider?: boolean) => void
+  onManage: (harnessId?: string) => void
   /** Native permission wording for the selected external Agent. */
   agentPermission?: AgentPermissionContext
   disabled?: boolean

@@ -3,7 +3,7 @@ import { KUN_HARNESS_SUBSCRIPTION_QUOTA_TEMPLATE } from '@shared/kun-endpoints'
 import { ComposerSubscriptionQuotaResponseSchema } from '../../../../kun/src/contracts/composer-subscription-quota'
 import { rendererRuntimeClient } from './runtime-client'
 
-/** Selection-scoped, spawn-free quota read. No credentials cross this boundary. */
+/** Selection-scoped quota read. No credentials cross this boundary. */
 export async function requestComposerSubscriptionQuota(request: ComposerSubscriptionQuotaRequest): Promise<ComposerSubscriptionQuotaResult> {
   const query = new URLSearchParams()
   if (request.credentialMode) query.set('credential_mode', request.credentialMode)

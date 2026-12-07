@@ -7,6 +7,7 @@ export type SseEndPayload = { streamId: string }
 
 export type SseErrorCode =
   | 'replay_reset_required'
+  | 'replay_stream_error'
   | 'renderer_ack_timeout'
   | 'remote_client_expired'
   | 'remote_buffer_overflow'

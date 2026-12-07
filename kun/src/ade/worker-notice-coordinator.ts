@@ -11,6 +11,7 @@ import { intersectDispatchPolicy } from './worker-dispatch-security.js'
 import type { FileDispatchStore } from './dispatch-store.js'
 import { renderWorkerUpdates } from './notice-render.js'
 import { replacedWorkerIds } from './worker-dispatch-ids.js'
+import { hasRunningTurn, isQueueExecutionBlocked } from '../domain/queue-execution-state.js'
 
 type RunTurn = (threadId: string, turnId: string) => Promise<unknown>
 
@@ -194,16 +195,22 @@ export class WorkerNoticeCoordinator implements WorkerNoticeSink {
       await this.options.notices.ack(managerThreadId, pending.map((entry) => entry.noticeId))
       return
     }
-    const busy = thread.turns.some(
-      (turn) => turn.status === 'running' || turn.status === 'queued'
-    )
-    if (busy || this.holdActive(managerThreadId)) {
+    const hasQueued = thread.turns.some((turn) => turn.status === 'queued')
+    const queueBlocked = isQueueExecutionBlocked(thread)
+    const busy = hasRunningTurn(thread) || (hasQueued && !queueBlocked)
+    const blockedFromStarting = (hasQueued && queueBlocked) || thread.queueControl?.reason === 'user_stop'
+    if (busy || blockedFromStarting || this.holdActive(managerThreadId)) {
       const deferral = (this.deferrals.get(managerThreadId) ?? 0) + 1
       this.deferrals.set(managerThreadId, deferral)
       this.scheduleRetry(
         managerThreadId,
-        Math.max(...pending.map((entry) => entry.attempts)) + deferral
+        blockedFromStarting ? 5 : Math.max(...pending.map((entry) => entry.attempts)) + deferral
       )
+      return
+    }
+    const runner = this.options.runTurn()
+    if (!runner) {
+      this.scheduleRetry(managerThreadId, Math.max(...pending.map((entry) => entry.attempts)) + 1)
       return
     }
     // Read the latest dispatch rows only after the manager is known to be idle,
@@ -286,7 +293,7 @@ export class WorkerNoticeCoordinator implements WorkerNoticeSink {
     }).then(async () => {
       this.deferrals.delete(managerThreadId)
       if (admittedTurnId) {
-        void this.options.runTurn()?.(managerThreadId, admittedTurnId).catch(() => undefined)
+        void runner(managerThreadId, admittedTurnId).catch(() => undefined)
       }
       await this.options.notices.ack(managerThreadId, remaining.map((entry) => entry.noticeId))
     }, async (error: unknown) => {

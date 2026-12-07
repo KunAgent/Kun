@@ -446,6 +446,9 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
               selection.providerId
             ),
             composerModelGroups: groups,
+            composerDefaultModel: runtimeDefault
+              ? { modelId: runtimeDefault, providerId: runtimeDefaultProviderId }
+              : null,
             composerModelCatalogStatus: 'ready'
           }
         })

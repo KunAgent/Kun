@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { KUN_HUB_SOURCE_ID, type MarketHubRelease } from '@shared/market/market-types'
+import { useKunHubCatalog } from './plugins/use-kun-hub-catalog'
 import type {
   MarketCatalogResult,
   MarketMcpEntry,
@@ -61,9 +63,9 @@ export function useMarketCatalogs(input: { t: Translate; language: string }) {
   const { t } = input
   const language = marketLanguage(input.language)
   const [sources, setSources] = useState<MarketSourceInfo[]>([])
-  const [results, setResults] = useState<Record<string, SyncedCatalog>>({})
-  const [errors, setErrors] = useState<Record<string, string>>({})
-  const [syncing, setSyncing] = useState(false)
+  const [publicResults, setResults] = useState<Record<string, SyncedCatalog>>({})
+  const [publicErrors, setErrors] = useState<Record<string, string>>({})
+  const [syncingPublic, setSyncing] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [mcpOrigins, setMcpOrigins] = useState<Record<string, string>>(() => loadMcpOrigins())
   const mounted = useRef(true)
@@ -79,7 +81,7 @@ export function useMarketCatalogs(input: { t: Translate; language: string }) {
       const list = await api.marketListSources()
       if (!mounted.current) return
       setSources(list)
-      await Promise.all(list.map(async (source) => {
+      await Promise.all(list.filter((source) => source.id !== KUN_HUB_SOURCE_ID).map(async (source) => {
         if (mode === 'auto') {
           // Show whatever is cached right away; the revalidation below only
           // hits the network when that cache is older than the TTL.
@@ -117,14 +119,28 @@ export function useMarketCatalogs(input: { t: Translate; language: string }) {
     }
   }, [load])
 
+  const hub = useKunHubCatalog(sources.some((source) => source.id === KUN_HUB_SOURCE_ID))
+  const results = useMemo<Partial<Record<string, SyncedCatalog>>>(() => ({
+    ...publicResults,
+    ...(hub.result ? { [KUN_HUB_SOURCE_ID]: hub.result } : {})
+  }), [hub.result, publicResults])
+  const errors = useMemo<Partial<Record<string, string>>>(() => ({
+    ...publicErrors,
+    ...(hub.error ? { [KUN_HUB_SOURCE_ID]: hub.error } : {})
+  }), [hub.error, publicErrors])
+
+  const curatedLabel = t('pluginsSourceKun')
+  const displaySources = useMemo(() => sources.map((source) => source.id === KUN_HUB_SOURCE_ID
+    ? { ...source, label: { en: curatedLabel, zh: curatedLabel } }
+    : source), [curatedLabel, sources])
   const sourceLabels = useMemo(
-    () => new Map(sources.map((source) => [source.id, marketSourceLabel(source, language)])),
-    [language, sources]
+    () => new Map(displaySources.map((source) => [source.id, marketSourceLabel(source, language)])),
+    [displaySources, language]
   )
 
   const synced = useMemo(
-    () => sources.flatMap((source) => results[source.id] ? [{ source, catalog: results[source.id]!.catalog }] : []),
-    [results, sources]
+    () => displaySources.flatMap((source) => results[source.id] ? [{ source, catalog: results[source.id]!.catalog }] : []),
+    [displaySources, results]
   )
 
   const catalogItems = useMemo(
@@ -150,12 +166,12 @@ export function useMarketCatalogs(input: { t: Translate; language: string }) {
     const result = results[source.id]
     return {
       sourceId: source.id,
-      label: marketSourceLabel(source, language),
+      label: sourceLabels.get(source.id) ?? source.id,
       ...(result ? { fetchedAt: result.catalog.fetchedAt } : {}),
       offline: Boolean(result && (result.refreshError || errors[source.id])),
       ...(errors[source.id] ? { error: errors[source.id] } : {})
     }
-  }), [errors, language, results, sources])
+  }), [errors, results, sourceLabels, sources])
 
   /** The catalog entry an installed MCP server came from, when Kun remembers its market. */
   const mcpOrigin = useCallback((serverId: string): {
@@ -179,14 +195,19 @@ export function useMarketCatalogs(input: { t: Translate; language: string }) {
       requiredEnvKeys: origin.entry?.requiredEnvKeys ?? [],
       ...(origin.entry ? {
         title: pickMarketText(origin.entry.name, language),
-        description: pickMarketText(origin.entry.description, language)
+        description: pickMarketText(origin.entry.description, language),
+        requiredHeaderNames: origin.entry.transport === 'remote' ? origin.entry.requiredHeaderNames : undefined
       } : {})
     }
   }, [language, mcpOrigin])
 
-  const latestSkillVersion = useCallback((sourceId: string, skillId: string): string | undefined =>
-    results[sourceId]?.catalog.skills.find((skill) => skill.id === skillId)?.version,
+  const latestSkill = useCallback((sourceId: string, skillId: string, release?: MarketHubRelease) =>
+    results[sourceId]?.catalog.skills.find((skill) =>
+      release ? skill.release?.itemId === release.itemId : skill.id === skillId),
   [results])
+
+  const latestSkillVersion = useCallback((sourceId: string, skillId: string) =>
+    latestSkill(sourceId, skillId)?.version, [latestSkill])
 
   const installSkill = useCallback(async (
     item: Pick<MarketplaceItem, 'id' | 'title' | 'market'>,
@@ -195,20 +216,34 @@ export function useMarketCatalogs(input: { t: Translate; language: string }) {
   ): Promise<{ ok: true; path: string } | { ok: false; message: string }> => {
     const api = marketApi()
     if (!api || !item.market) return { ok: false, message: t('pluginActionFailed') }
-    const result = await api.marketInstallSkill({ sourceId: item.market.sourceId, skillId: item.id, rootPath, overwrite })
+    const epoch = hub.account.epoch
+    const isHub = item.market.sourceId === KUN_HUB_SOURCE_ID
+    if (isHub && !hub.currentEpoch(epoch)) return { ok: false, message: t('marketHubLoginRequired') }
+    const result = await api.marketInstallSkill({
+      sourceId: item.market.sourceId, skillId: item.id, rootPath, overwrite,
+      ...(item.market.release ? { release: item.market.release } : {})
+    })
+    if (isHub && !hub.currentEpoch(epoch)) return { ok: false, message: t('marketHubLoginRequired') }
     return result.ok
       ? { ok: true, path: result.path }
       : { ok: false, message: t('marketSkillInstallFailed', { name: item.title ?? item.id, message: result.message }) }
-  }, [t])
+  }, [hub.account.epoch, hub.currentEpoch, t])
 
   /** Asks the main process to resolve and pin the server's version. */
   const planMcp = useCallback(async (item: Pick<MarketplaceItem, 'id' | 'title' | 'market'>): Promise<MarketMcpInstallPlan> => {
     const api = marketApi()
     if (!api || !item.market) throw new Error(t('pluginActionFailed'))
-    const result = await api.marketPlanMcpInstall({ sourceId: item.market.sourceId, serverId: item.id })
+    const epoch = hub.account.epoch
+    const isHub = item.market.sourceId === KUN_HUB_SOURCE_ID
+    if (isHub && !hub.currentEpoch(epoch)) throw new Error(t('marketHubLoginRequired'))
+    const result = await api.marketPlanMcpInstall({
+      sourceId: item.market.sourceId, serverId: item.id,
+      ...(item.market.release ? { release: item.market.release } : {})
+    })
+    if (isHub && !hub.currentEpoch(epoch)) throw new Error(t('marketHubLoginRequired'))
     if (!result.ok) throw new Error(t('marketMcpPlanFailed', { name: item.title ?? item.id, message: result.message }))
     return result.plan
-  }, [t])
+  }, [hub.account.epoch, hub.currentEpoch, t])
 
   const setMcpOrigin = useCallback((serverId: string, sourceId: string | null): void => {
     setMcpOrigins((prev) => {
@@ -223,14 +258,16 @@ export function useMarketCatalogs(input: { t: Translate; language: string }) {
   return {
     sources,
     sourceLabels,
-    syncing,
+    syncing: syncingPublic || hub.syncing,
     loaded,
+    hub,
     statuses,
-    refresh: () => load('refresh'),
+    refresh: () => Promise.all([load('refresh'), hub.refresh()]),
     catalogItems,
     taxa,
     language,
     mcpOriginInfo,
+    latestSkill,
     latestSkillVersion,
     installSkill,
     planMcp,

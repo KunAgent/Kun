@@ -1,4 +1,6 @@
 import type { HarnessGatewayBinding } from '../contracts/harness-gateway-binding.js'
+import { harnessAccountKind } from '../contracts/harness-accounts.js'
+import type { ServeProviderConfig } from '../config/kun-config.js'
 import type {
   HarnessCredentialMode,
   HarnessDefinition,
@@ -19,6 +21,17 @@ export type HarnessRouteResolutionDeps = {
   configuredModel?: (harnessId: string, providerId: string | undefined, mode: HarnessCredentialMode) => string | undefined
   /** The concrete model behind a gateway alias binding. */
   gatewayAliasModel?: (binding: HarnessGatewayBinding) => string | undefined
+}
+
+export function configuredHarnessModel(options: {
+  providers?: Record<string, ServeProviderConfig>
+  harnessAccounts?: Record<string, ServeProviderConfig>
+}, harnessId: string, id: string | undefined, mode: HarnessCredentialMode): string | undefined {
+  if (!id) return undefined
+  const kind = harnessAccountKind(harnessId, mode)
+  const profile = kind ? options.harnessAccounts?.[id] : options.providers?.[id]
+  if (kind && profile?.kind !== kind) return undefined
+  return profile?.selectedModel ?? profile?.models?.[0]
 }
 
 /**
@@ -51,10 +64,19 @@ export function resolveHarnessRoute(input: {
   if (pin?.gatewayBinding && (credentialMode !== 'kun-gateway' || !def.gateway || (pin.gatewayBinding.small && !def.gateway.env.smallModel) || !deps.gatewayAliasModel?.(pin.gatewayBinding))) return {
     route: { harnessId: def.id, model: '-', credentialMode, gatewayBinding: pin.gatewayBinding }, rejectedReason: 'Agent gateway alias is unavailable'
   }
+  const accountKind = harnessAccountKind(def.id, credentialMode)
+  const providerId = pin?.gatewayBinding ? undefined :
+    credentialMode === 'native-login' ? (accountKind ? pin?.providerId?.trim() : undefined) :
+    pin?.providerId?.trim() || (def.modelSource === 'provider' ? parent.providerId?.trim() : undefined)
+  const configured = deps.configuredModel?.(def.id, accountKind ? providerId : pin?.providerId, credentialMode)
+  if (accountKind && (providerId && providerId !== 'default' || def.id === 'cursor') &&
+    (!providerId || (deps.configuredModel && !configured))) return {
+    route: { harnessId, model: '-', credentialMode }, rejectedReason: `Select an available ${def.displayName} account in the Agent Center`
+  }
   const model =
     (pin?.gatewayBinding ? deps.gatewayAliasModel?.(pin.gatewayBinding) : pin?.model?.trim()) ||
-    deps.configuredModel?.(def.id, pin?.providerId, credentialMode) || def.staticModels[0] ||
-    (def.modelSource === 'provider' ? parent.model?.trim() : '') ||
+    configured || def.staticModels[0] ||
+    (def.modelSource === 'provider' && !accountKind ? parent.model?.trim() : '') ||
     ''
   if (!model) {
     return {
@@ -62,11 +84,6 @@ export function resolveHarnessRoute(input: {
       rejectedReason: `harness ${def.id} advertises no model; set agent.model explicitly`
     }
   }
-  const providerId =
-    credentialMode === 'native-login' || pin?.gatewayBinding
-      ? undefined
-      : pin?.providerId?.trim() ||
-        (def.modelSource === 'provider' ? parent.providerId?.trim() : undefined)
   return {
     route: { harnessId: def.id, model, ...(providerId ? { providerId } : {}), credentialMode,
       ...(pin?.gatewayBinding ? { gatewayBinding: pin.gatewayBinding } : {}) }

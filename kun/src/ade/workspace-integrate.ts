@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import type { ApprovalActionEnvelope } from '../contracts/approvals.js'
+import { reviewRevisionValidity } from '../contracts/review-revision.js'
 import { createApprovalRequest } from '../domain/approval.js'
 import type { TaskWorkspaceIntegrateOutcome } from '../contracts/task-workspace.js'
 import type { TaskWorkspaceRecord } from '../contracts/task-workspace.js'
+import { captureReviewRevision } from '../workspace-tasks/review-revision.js'
 import type { ManagerRuntimeDeps, ManagerToolContext } from './manager-runtime.js'
 import { reportLanguage } from './user-report.js'
 
@@ -29,6 +31,8 @@ export type WorkspaceIntegrateResult = {
     | 'workspace_ambiguous'
     | 'pending_user'
     | 'user_declined'
+    | 'verdict_required'
+    | 'checks_failed'
     | 'integrate_failed'
   reason?: string
   recovery?: string[]
@@ -39,7 +43,10 @@ export type WorkspaceIntegrateResult = {
 const INTEGRABLE = new Set(['ready', 'captured', 'conflict'])
 
 export class WorkspaceIntegrations {
-  constructor(private readonly deps: ManagerRuntimeDeps) {}
+  constructor(
+    private readonly deps: ManagerRuntimeDeps,
+    private readonly onIntegrated?: (workerId: string) => Promise<void> | void
+  ) {}
 
   private refuse(
     refusal: NonNullable<WorkspaceIntegrateResult['refusal']>,
@@ -72,18 +79,28 @@ export class WorkspaceIntegrations {
         ? '找不到可合入的任务工作区。'
         : 'No integrable task workspace found.')
     }
-    if (!ctx.authority.interactive) {
-      return this.refuse('pending_user', zh
-        ? `工作区 ${record.workspaceId} 已准备好合入 ${record.sourceRoot}；无人值守模式不能替你合入，待你确认。`
-        : `Workspace ${record.workspaceId} is ready to integrate into ${record.sourceRoot}; unattended mode cannot merge for you — pending your confirmation.`,
-        { workspaceId: record.workspaceId })
-    }
-    const approved = await this.askUser(ctx, record, input.mode)
-    if (!approved) {
-      return this.refuse('user_declined', zh
-        ? '你已拒绝合入；工作区保持原样。'
-        : 'Integration declined; the workspace is unchanged.',
-        { workspaceId: record.workspaceId })
+    const autopilot = Boolean(
+      await Promise.resolve(
+        this.deps.isAutopilot?.(ctx.threadId) ?? this.deps.topicBriefs?.isAutopilot(ctx.threadId)
+      ).catch(() => false)
+    )
+    if (autopilot) {
+      const gate = await this.verifyAutopilotQualityGate(ctx.threadId, record, zh)
+      if (gate) return gate
+    } else {
+      if (!ctx.authority.interactive) {
+        return this.refuse('pending_user', zh
+          ? `工作区 ${record.workspaceId} 已准备好合入 ${record.sourceRoot}；无人值守模式不能替你合入，待你确认。`
+          : `Workspace ${record.workspaceId} is ready to integrate into ${record.sourceRoot}; unattended mode cannot merge for you — pending your confirmation.`,
+          { workspaceId: record.workspaceId })
+      }
+      const approved = await this.askUser(ctx, record, input.mode)
+      if (!approved) {
+        return this.refuse('user_declined', zh
+          ? '你已拒绝合入；工作区保持原样。'
+          : 'Integration declined; the workspace is unchanged.',
+          { workspaceId: record.workspaceId })
+      }
     }
     let result
     try {
@@ -95,6 +112,20 @@ export class WorkspaceIntegrations {
         { workspaceId: record.workspaceId })
     }
     const done = result.outcome === 'applied' || result.outcome === 'merged'
+    if (done) {
+      const team = await this.deps.teams.get(ctx.threadId).catch(() => null)
+      const worker = record.unitId ? team?.workers.find((entry) => entry.workerId === record.unitId) : undefined
+      await this.deps.topicBriefs?.recordCompleted(ctx.threadId, {
+        title: record.label ?? record.workspaceId,
+        summary: result.outcome === 'applied' ? 'Applied patch to local branch' : 'Merged branch into local branch',
+        ...(worker?.dispatchIntentId ? { dispatchIntentId: worker.dispatchIntentId, clearWaitingForIntentId: worker.dispatchIntentId } : {}),
+        ...(record.unitId ? { clearWaitingForWorkerId: record.unitId } : {}),
+        integrated: true
+      }).catch(() => undefined)
+      if (record.unitId && this.onIntegrated) {
+        await Promise.resolve(this.onIntegrated(record.unitId)).catch(() => undefined)
+      }
+    }
     const userReport = done
       ? (zh
           ? `已合入 ${record.sourceRoot}（${result.outcome === 'applied' ? '应用补丁' : '合并分支'}）。`
@@ -110,6 +141,75 @@ export class WorkspaceIntegrations {
       ...(result.recovery ? { recovery: result.recovery } : {}),
       userReport
     }
+  }
+
+  /**
+   * Under explicit user-enabled Autopilot (Option B), host-level quality gates
+   * replace interactive click confirmation: the worker's latest dispatch must
+   * be completed with a decided `passed` verdict and zero failed checks.
+   */
+  private async verifyAutopilotQualityGate(
+    teamId: string,
+    record: TaskWorkspaceRecord,
+    zh: boolean
+  ): Promise<WorkspaceIntegrateResult | null> {
+    if (!record.unitId) {
+      return this.refuse('verdict_required', zh
+        ? `托管模式下自动合入前，必须先完成检查/审查并调用 worker_verdict 记录 passed（工作区 ${record.workspaceId}）。`
+        : `Autopilot integration requires a completed dispatch with worker_verdict status "passed" first (workspace ${record.workspaceId}).`,
+        { workspaceId: record.workspaceId })
+    }
+    const dispatches = await this.deps.dispatches.listByWorker(teamId, record.unitId).catch(() => [])
+    const relevant = dispatches.filter((entry) => entry.prelaunchDisposition !== 'skipped')
+    const hasOpenDispatch = relevant.some((entry) =>
+      entry.state === 'pending' ||
+      entry.state === 'delivering' ||
+      entry.state === 'uncertain' ||
+      entry.state === 'accepted'
+    )
+    if (hasOpenDispatch) {
+      return this.refuse('verdict_required', zh
+        ? `托管自动合入被拦截：该 Worker 仍有未结束的派发任务（工作区 ${record.workspaceId}）。`
+        : `Autopilot integration blocked: worker still has an active dispatch (workspace ${record.workspaceId}).`,
+        { workspaceId: record.workspaceId })
+    }
+    const ordered = [...relevant].sort(
+      (a, b) => b.createdAt.localeCompare(a.createdAt) || b.updatedAt.localeCompare(a.updatedAt)
+    )
+    const latest = ordered[0]
+    if (!latest || latest.state !== 'completed' || latest.verdict?.status !== 'passed') {
+      return this.refuse('verdict_required', zh
+        ? `托管模式下自动合入前，最新派发必须已完成且通过 worker_verdict 记录 passed（工作区 ${record.workspaceId}）。`
+        : `Autopilot integration requires the worker's latest dispatch to be completed with worker_verdict status "passed" (workspace ${record.workspaceId}).`,
+        { workspaceId: record.workspaceId })
+    }
+    const decidedRev = latest.verdict.revision
+    const reportRev = latest.workerReport?.revision
+    const headMismatch = Boolean(
+      decidedRev?.headRevision &&
+      reportRev?.headRevision &&
+      decidedRev.headRevision !== reportRev.headRevision
+    )
+    const reportStale = reviewRevisionValidity(decidedRev, reportRev) === 'stale'
+    let liveStale = false
+    if (!headMismatch && !reportStale && decidedRev?.completeness === 'complete' && record.path) {
+      const liveRev = await captureReviewRevision(record.workspaceId, record.path)
+      liveStale = reviewRevisionValidity(decidedRev, liveRev) === 'stale'
+    }
+    if (headMismatch || reportStale || liveStale) {
+      return this.refuse('verdict_required', zh
+        ? `托管自动合入被拦截：worker_verdict 对应的代码版本已过期，请对最新提交重新审查并记录结论（工作区 ${record.workspaceId}）。`
+        : `Autopilot integration blocked: worker_verdict revision is stale relative to the current workspace (workspace ${record.workspaceId}).`,
+        { workspaceId: record.workspaceId })
+    }
+    const failedCheck = (latest.verdict.checks ?? []).find((check) => check.status === 'failed')
+    if (failedCheck) {
+      return this.refuse('checks_failed', zh
+        ? `托管自动合入被拦截：检查项 "${failedCheck.name}" 未通过。请先通过 worker_send 修复后再合入。`
+        : `Autopilot integration blocked: check "${failedCheck.name}" failed. Send a revision via worker_send before integrating.`,
+        { workspaceId: record.workspaceId })
+    }
+    return null
   }
 
   private resolveWorkspace(

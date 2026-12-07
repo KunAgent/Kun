@@ -220,3 +220,87 @@
 .sidebar-agent-chats[data-fill] .sidebar-agent-chats-title :is(.lucide-chevron-down, .lucide-chevron-right) {
   display: none;
 }
+
+/* Derived Code/Work task tree under a conversation row (Chat Tree). */
+.sidebar-agent-chat-tree {
+  margin: 0 6px 4px 26px;
+  padding-left: 10px;
+  border-left: 1px solid var(--ds-border);
+}
+.sidebar-agent-chat-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: var(--ds-text-faint);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.sidebar-agent-chat-tree-toggle:hover {
+  background: var(--ds-sidebar-row-hover);
+  color: var(--ds-text-muted);
+}
+.sidebar-agent-chat-tree-list {
+  display: grid;
+  gap: 2px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sidebar-agent-chat-tree-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  border-radius: 7px;
+  padding: 4px 7px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ds-text-muted);
+  transition: background 120ms;
+}
+.sidebar-agent-chat-tree-row:hover {
+  background: var(--ds-sidebar-row-hover);
+  color: var(--ds-text);
+}
+.sidebar-agent-chat-tree-row:focus-visible {
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: -2px;
+}
+.sidebar-agent-chat-tree-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.sidebar-agent-chat-tree-row[data-tone='attention'] .sidebar-agent-chat-tree-icon { color: var(--sidebar-attention-ink); }
+.sidebar-agent-chat-tree-row[data-tone='running'] .sidebar-agent-chat-tree-icon { color: var(--sidebar-accent-ink); }
+.sidebar-agent-chat-tree-row[data-tone='waiting'] .sidebar-agent-chat-tree-icon,
+.sidebar-agent-chat-tree-row[data-tone='snoozed'] .sidebar-agent-chat-tree-icon { color: var(--ds-text-faint); }
+.sidebar-agent-chat-tree-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-agent-chat-tree-badge {
+  flex: none;
+  border-radius: 5px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  background: var(--ds-surface-subtle);
+  color: var(--ds-text-faint);
+}
+.sidebar-agent-chat-tree-row[data-tone='attention'] .sidebar-agent-chat-tree-badge {
+  background: var(--sidebar-attention-soft);
+  color: var(--sidebar-attention-ink);
+}
+.sidebar-agent-chat-tree-row[data-tone='running'] .sidebar-agent-chat-tree-badge {
+  background: var(--ds-accent-soft);
+  color: var(--sidebar-accent-ink);
+}

@@ -208,6 +208,17 @@ describe('selectBackgroundActivityByThread', () => {
     expect(activity).toEqual({ thr_a: 'running', thr_b: 'waiting' })
   })
 
+  it('keeps parent background activity running when one sibling failed while another still runs', () => {
+    const activity = selectBackgroundActivityByThread(
+      map([
+        row({ unitId: 'w1', parentThreadId: 'thr_mix', state: 'failed', mainState: 'failed', lastOutcome: 'failed' }),
+        row({ unitId: 'w2', parentThreadId: 'thr_mix', state: 'working' })
+      ]),
+      NOW
+    )
+    expect(activity).toEqual({ thr_mix: 'running' })
+  })
+
   it('leaves threads without background work absent', () => {
     const activity = selectBackgroundActivityByThread({}, NOW)
     expect(activity).toEqual({})

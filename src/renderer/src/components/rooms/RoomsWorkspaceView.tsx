@@ -54,7 +54,7 @@ import { useRoomPresentationPreferences } from './room-presentation-preferences'
 import { openRoomContentTarget } from './room-content-navigation'
 import { registerRoomThreadOpener } from './workbench-navigation'
 import { otherUserInputAnswers, RoomChoiceCard, submitRoomUserInput } from './RoomChoiceCard'
-import { RoomExecutionGates } from './RoomTaskGates'
+import { RoomApprovalDock } from './RoomApprovalDock'
 import { RoomExcalidrawConsumer } from './useRoomExcalidrawConsumer'
 import { RoomExcalidrawPanel } from './RoomExcalidrawPanel'
 import { RoomAppsPanel } from './RoomAppsPanel'
@@ -208,9 +208,15 @@ export function RoomsWorkspaceView({
   const openRun = (runId: string): void => { drawer.open({ kind: 'run', runId }); panel.openCollaboration() }
   // A private conversation is one Agent session; its viewer shows every turn, not one run.
   const openSession = (): void => { drawer.open({ kind: 'session' }); panel.openCollaboration() }
-const topDrawerTarget = drawer.frames.at(-1)?.target
-const openRunId = topDrawerTarget?.kind === 'run' ? topDrawerTarget.runId : undefined
-const sessionOpen = topDrawerTarget?.kind === 'session' && panel.state.expanded && panel.state.activeId === ROOM_COLLABORATION_TAB
+  const topDrawerTarget = drawer.frames.at(-1)?.target
+  const openRunId = topDrawerTarget?.kind === 'run' ? topDrawerTarget.runId : undefined
+  const collaborationVisible = panel.state.expanded && panel.state.activeId === ROOM_COLLABORATION_TAB
+  const activeOpenRunId = collaborationVisible ? openRunId : undefined
+  const sessionOpen = (topDrawerTarget?.kind === 'session' || topDrawerTarget?.kind === 'run') && collaborationVisible
+  const toggleRun = (runId: string): void => {
+    if (activeOpenRunId === runId) drawer.close()
+    else openRun(runId)
+  }
   const collaborationTitle = topDrawerTarget && topDrawerTarget.kind !== 'section' ? t({
     agent: topDrawerTarget.kind === 'agent' && topDrawerTarget.agentId ? 'agentsProfileAndMemory' : 'agentsCreate',
     handoffs: 'agentsHandoffs', task: 'roomsTasks', reply: 'roomsReplyThreadTitle', run: 'roomsAgentSession',
@@ -218,6 +224,11 @@ const sessionOpen = topDrawerTarget?.kind === 'session' && panel.state.expanded 
     settings: 'roomsSettings', directory: 'agentsDirectory', profile: 'roomsMyAvatar'
   }[topDrawerTarget.kind]) : undefined
   const activeRunId = privateChat ? direct.data?.active?.runId : undefined
+  const liveActivityOpen = Boolean(
+    activeRunId &&
+    collaborationVisible &&
+    (openRunId === activeRunId || topDrawerTarget?.kind === 'session')
+  )
   const latestRunId = activeRunId ?? (privateChat ? direct.data?.requests[0]?.runId : undefined)
   const sessionRefreshKey = [direct.data?.active?.id, direct.data?.active?.status, direct.data?.requests[0]?.id,
     direct.data?.requests[0]?.status, direct.data?.requests[0]?.revision].join(':')
@@ -225,6 +236,19 @@ const sessionOpen = topDrawerTarget?.kind === 'session' && panel.state.expanded 
     if (sessionOpen) drawer.close()
     else openSession()
   }
+  const toggleSessionRef = useRef(toggleSession)
+  toggleSessionRef.current = toggleSession
+  useEffect(() => {
+    if (!privateChat) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key !== '.') return
+      if (document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      toggleSessionRef.current()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [privateChat])
   const openTask = (taskId: string): void => { drawer.open({ kind: 'task', taskId }); panel.openCollaboration() }
   const openMember = (memberId: string, rootRequestId?: string): void => { drawer.open({ kind: 'section', section: 'members', memberId, rootRequestId }); panel.openCollaboration() }
   const openContent = (reference: RoomContentReference, messageId?: string): void => {
@@ -276,6 +300,8 @@ const sessionOpen = topDrawerTarget?.kind === 'session' && panel.state.expanded 
     : room.conversationKind === 'group' ? groupActivity(room, respondingIds, waitingIds, waitingForReply, t) : null) : null
   const showActivity = Boolean(activity && messages.at(-1)?.status !== 'streaming' &&
     !(privateChat && (choiceInputs.length || direct.data?.approvals.length)))
+  const latestActiveRunMessage = privateChat && activeRunId && messages.at(-1)?.originRunId === activeRunId
+    ? messages.at(-1) : undefined
   const skipSetup = async (): Promise<void> => {
     if (!agentId || !setupPending) return
     await roomsRequest('/v1/agents/' + encodeURIComponent(agentId) + '/setup', 'POST', {
@@ -304,7 +330,7 @@ const sessionOpen = topDrawerTarget?.kind === 'session' && panel.state.expanded 
           onFiles={() => { drawer.close(); panel.openTab(BUILTIN_RIGHT_PANEL_IDS.files) }} onReminders={() => drawer.open({ kind: 'reminders' })}
           onReset={() => void direct.context('reset')} onConnect={() => void direct.context('workspace')}
           onApps={() => setAppsOpen(true)}
-          onTasks={() => drawer.section('tasks')} onSession={toggleSession} sessionOpen={sessionOpen} sessionDisabled={false}
+          onTasks={() => drawer.section('tasks')} onLookAround={() => void direct.lookAround()} onSession={toggleSession} sessionOpen={sessionOpen} sessionDisabled={false}
           onManageAgents={() => drawer.open({ kind: 'directory' })} embedded onToggleLeftSidebar={onToggleLeftSidebar}
           onInfo={infoBoard.toggle} onRemove={(kind) => removal.request(removalTargetFromRoom(room), kind)} /> : <RoomHeader room={room} busy={busy} searchOpen={searchOpen}
           onSidebar={onToggleLeftSidebar}
@@ -362,7 +388,8 @@ const sessionOpen = topDrawerTarget?.kind === 'session' && panel.state.expanded 
               searchOpen={searchOpen}
               onSearchClose={() => setSearchOpen(false)}
               onMember={openMember}
-              onRun={openRun}
+              onRun={toggleRun}
+              openRunId={activeOpenRunId}
               onHandoff={(selectedId) => drawer.open({ kind: 'handoffs', selectedId })}
               onReplyThread={(message) => drawer.open({ kind: 'reply', messageId: message.displayThreadRootId ?? message.id })}
               onOpenContent={openContent}
@@ -384,13 +411,13 @@ const sessionOpen = topDrawerTarget?.kind === 'session' && panel.state.expanded 
                 {setupPending && !choiceInputs.length ? <button type="button" className="direct-choice-skip" onClick={() => void skipSetup()}>{t('directSkipSetup')}</button> : null}
                 {pendingSends.pending.map((item) =>
                   <RoomPendingSendRow key={item.clientRequestId} item={item} onRetry={retryPendingSend} onDismiss={pendingSends.dismiss} />)}
-                {privateChat && direct.data?.approvals.length ? <div className="rooms-timeline-gates">
-                  <RoomExecutionGates detail={{ approvals: direct.data.approvals, userInputs: [] }}
-                    onUpdated={async () => { await direct.refresh(); await state.refresh() }} />
-                </div> : null}
                 {showActivity && activity ? <RoomAgentActivity room={room} memberId={activity.memberId} label={activity.label}
                   startedAt={privateChat ? direct.data?.activity?.startedAt : undefined}
-                  onSession={activeRunId ? openSession : undefined} sessionOpen={sessionOpen} /> : null}
+                  runId={activeRunId}
+                  attached={Boolean(latestActiveRunMessage)}
+                  latestRunMessageAt={latestActiveRunMessage?.createdAt}
+                  onSession={activeRunId ? () => (liveActivityOpen ? drawer.close() : openRun(activeRunId)) : undefined}
+                  sessionOpen={liveActivityOpen} /> : null}
               </>}
               renderChoice={(message) => <RoomChoiceCard input={choiceInputs.find((input) => input.id === message.clientRequestId)} title={message.body}
                 resolvedAnswer={choiceReplies[message.clientRequestId ?? '']}
@@ -398,7 +425,17 @@ const sessionOpen = topDrawerTarget?.kind === 'session' && panel.state.expanded 
             />}
             {privateChat ? <RoomAgentBrowserStatus roomId={room.id} activity={direct.data} error={direct.error}
               onOpen={() => { drawer.close(); panel.openTab(BUILTIN_RIGHT_PANEL_IDS.browser) }} /> : null}
-            {privateChat ? <RoomDirectProgress room={room} state={direct} onRun={openRun} openRunId={openRunId} onModels={() => drawer.open({ kind: 'models' })} activityInTimeline gatesInTimeline /> : null}
+            {privateChat ? <RoomDirectProgress room={room} state={direct} onRun={toggleRun} openRunId={activeOpenRunId} onModels={() => drawer.open({ kind: 'models' })} activityInTimeline gatesInTimeline /> : null}
+            {room.conversationKind !== 'agent_agent' ? (
+              <RoomApprovalDock
+                room={room}
+                privateChat={privateChat}
+                directApprovals={direct.data?.approvals ?? []}
+                tasks={state.tasks}
+                onUpdated={async () => { await Promise.all([direct.refresh(), state.refresh()]) }}
+                onJumpMessage={(messageId) => setJumpMessageId(messageId)}
+              />
+            ) : null}
             {room.conversationKind === 'agent_agent' ? <p className="agent-conversation-note">{t('agentsPairReadOnly')}</p> : <>
               <RoomComposer
                 compactControls
@@ -444,9 +481,10 @@ const sessionOpen = topDrawerTarget?.kind === 'session' && panel.state.expanded 
         collaborationTitle={collaborationTitle}
         infoTitle={t(privateChat ? 'conversationInfoAgentTitle' : 'conversationInfoGroupTitle')}
         info={!room || room.conversationKind === 'agent_agent' ? undefined : privateChat
-          ? <AgentInfoBoard room={room} agent={agentProfile.data?.agent ?? null} models={agentModels.data ?? null}
+          ? <AgentInfoBoard room={room} active={infoBoard.active} agent={agentProfile.data?.agent ?? null} models={agentModels.data ?? null}
             activity={direct.data ?? null} onEditProfile={() => drawer.open({ kind: 'agent', agentId })}
             onModels={() => drawer.open({ kind: 'models' })} onNewContext={() => void direct.context('reset')}
+            onLookAround={() => void direct.lookAround()}
             onWorkspace={() => void direct.context('workspace')}
             onRemove={(kind) => removal.request(removalTargetFromRoom(room), kind)} />
           : <GroupInfoBoard room={room} responding={respondingIds} waiting={waitingIds}

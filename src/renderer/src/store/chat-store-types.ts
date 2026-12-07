@@ -32,7 +32,7 @@ import type {
   ModelReasoningEffort,
   SandboxMode
 } from '@shared/app-settings'
-import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
+import type { ModelProviderModelGroup, ModelProviderModelSelection } from '@shared/kun-gui-api'
 import type { AdeProjectDefaults } from '@shared/ade-project-defaults'
 import type {
   ExtensionComposerContextEvent,
@@ -255,20 +255,13 @@ export type ChatState = {
   liveAssistantCreatedAt?: string
   lastSeq: number
   /**
-   * Highest delta `seq` (per-thread, monotonic) already folded into the live
-   * buffers. Unlike the per-sink `appliedDeltaSeqFloor` closure — which only
-   * dedups within ONE subscription — this lives in the store and is shared
-   * across every sink. When a long, tool-heavy turn loses its SSE stream and
-   * more than one sink is briefly live (recovery / re-subscribe), the per-sink
-   * floors are independent and each re-appends the same replayed deltas; the
-   * shared floor serializes them so a given seq folds into `liveAssistant` at
-   * most once. Reset to the new subscription's `sinceSeq` in lockstep with
-   * every `liveAssistant` reset (send / select / recover / live / clear) — and
-   * because seqs are per-thread, the reset is what keeps a thread switch from
-   * dropping the new thread's low seqs. A genuine new delta always has seq >
-   * sinceSeq, so this never drops live text.
+   * Highest per-thread delta `seq` already folded into live buffers across all
+   * SSE sinks so overlapping recovery/re-subscribe streams never duplicate text.
+   * Reset to `sinceSeq` whenever live buffers reset or active thread changes.
    */
   liveDeltaSeqFloor: number
+  /** Most recently settled turn id on activeThreadId, guarding against late tool/delta events. */
+  lastSettledTurnId?: string | null
   usageRefreshKey: number
   /** Latest main-agent request context snapshot, tagged with its owning thread. */
   lastContextSnapshot: RequestContextSnapshot | null
@@ -349,6 +342,8 @@ export type ChatState = {
   composerFastMode: boolean
   composerPickList: string[]
   composerModelGroups: ModelProviderModelGroup[]
+  /** Configured Kun default from the catalog, independent of the active Agent. */
+  composerDefaultModel: ModelProviderModelSelection | null
   composerModelCatalogStatus: 'idle' | 'loading' | 'ready' | 'error'
   /**
    * Optional subagent profile id selected as the persona for the next new

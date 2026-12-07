@@ -264,7 +264,10 @@ export async function drainKunOwnersForHandoffWithLock(
               return latest.runtimes.find((candidate) =>
                 sameRuntimeIdentity(candidate, runtime)
               )?.inspection ?? null
-            }
+            },
+            ...(discovered.manager && discovered.manager.pid === runtime.inspection.discovery.pid
+              ? { hostedInManagerPid: discovered.manager.pid }
+              : {})
           }
         )
         if (result.forced) {

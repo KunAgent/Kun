@@ -127,22 +127,21 @@ export async function waitForKunStartup(
       cleanup()
       reject(new Error(describeKunStartupTimeout(timeoutMs, stderrTail, readyMarkerSeen && Boolean(port))))
     }, timeoutMs)
-    const healthTimer = port
-      ? setInterval(() => {
-          if (settled || healthProbeInFlight) return
-          healthProbeInFlight = true
-          void probeHealth(port)
-            .then((healthy) => {
-              if (healthy) {
-                healthConfirmed = true
-                settleReady()
-              }
-            })
-            .finally(() => {
-              healthProbeInFlight = false
-            })
-        }, healthPollMs)
-      : null
+    const runHealthProbe = (): void => {
+      if (settled || healthProbeInFlight || port === undefined) return
+      healthProbeInFlight = true
+      void probeHealth(port)
+        .then((healthy) => {
+          if (healthy) {
+            healthConfirmed = true
+            settleReady()
+          }
+        })
+        .finally(() => {
+          healthProbeInFlight = false
+        })
+    }
+    const healthTimer = port ? setInterval(runHealthProbe, healthPollMs) : null
     const cleanup = (): void => {
       clearTimeout(timer)
       if (healthTimer) clearInterval(healthTimer)
@@ -177,7 +176,14 @@ export async function waitForKunStartup(
       stdoutBuffer = appendTail(stdoutBuffer, String(chunk), STDERR_TAIL_MAX_CHARS * 2)
       if (!tryParseReady()) return
       readyMarkerSeen = true
-      if (healthConfirmed || !healthTimer) settleReady()
+      if (healthConfirmed || !healthTimer) {
+        settleReady()
+        return
+      }
+      // The marker means the server is already accepting requests, so the
+      // first health probe must not wait for the next poll tick; the interval
+      // stays as the fallback when this probe misses the listener window.
+      runHealthProbe()
     }
     const onStderr = (chunk: Buffer | string): void => {
       stderrTail = appendTail(stderrTail, String(chunk), STDERR_TAIL_MAX_CHARS)

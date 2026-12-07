@@ -9,7 +9,7 @@ vi.mock('./runtime/kun-adapter', () => ({
     new Map([['authorization', `Bearer ${settings.agents.kun.runtimeToken}`]])
 }))
 
-import { registerRuntimeSseIpc } from './runtime-sse-ipc'
+import { MAX_SSE_FRAME_BUFFER_BYTES, registerRuntimeSseIpc } from './runtime-sse-ipc'
 import { RemoteClientSender } from './remote/remote-sender'
 import type { IpcMain } from 'electron'
 
@@ -116,12 +116,52 @@ describe('runtime-sse-ipc remote overflow', () => {
     await handlers.get('runtime:sse:start')!({ sender }, {
       threadId: 'thread-a', sinceSeq: 0, acknowledgedBatches: true
     })
-    await vi.advanceTimersByTimeAsync(0)
+    // This stream never closes, so the events route to the coalescing timer
+    // rather than the EOF flush. Advance past that window before asserting the
+    // send: the contract under test is the missing ACK timer below, not the
+    // pre-coalescing send timing.
+    await vi.advanceTimersByTimeAsync(16)
     expect(sent.some((frame) => frame.channel === 'runtime:sse-event')).toBe(true)
     await vi.advanceTimersByTimeAsync(20_000)
     expect(sent.some((frame) =>
       frame.channel === 'runtime:sse-error' && frame.payload?.code === 'renderer_ack_timeout'
     )).toBe(false)
+    sender.destroy()
+  })
+
+  it('tags oversized SSE frames with replay_stream_error so the renderer forces timeline hydration', async () => {
+    registerRuntimeSseIpc({
+      ipcMain: mockIpcMain,
+      store: mockStore,
+      ensureRuntime: mockEnsureRuntime,
+      assertRendererRuntimeReady: () => undefined,
+      logError: mockLogError
+    })
+    const sent: Array<{ channel: string; payload: any }> = []
+    const sender = new RemoteClientSender('client-2', (channel, payload) => {
+      sent.push({ channel, payload })
+    })
+    const encoder = new TextEncoder()
+    mockFetch.mockResolvedValue(new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: ${'x'.repeat(MAX_SSE_FRAME_BUFFER_BYTES + 16)}`))
+        controller.close()
+      }
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+
+    const started = await handlers.get('runtime:sse:start')!({ sender }, {
+      threadId: 'thread-oversized', sinceSeq: 0
+    })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(sent).toContainEqual({
+      channel: 'runtime:sse-error',
+      payload: expect.objectContaining({
+        streamId: started.streamId,
+        code: 'replay_stream_error',
+        threadId: 'thread-oversized'
+      })
+    })
     sender.destroy()
   })
 })

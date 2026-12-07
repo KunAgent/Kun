@@ -1,3 +1,5 @@
+import { dailyNoteAttachmentLine } from '../../contracts/daily-notes-attachments.js'
+import { accountNoteDirectory, verifiedRemoteNoteDirectory } from '../../adapters/file/account-note-directory.js'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -98,8 +100,12 @@ export class RemoteDailyNotes {
   constructor(private runtime: ServerRuntime) {}
 
   private async resolveDirectory(): Promise<string> {
+    const official = verifiedRemoteNoteDirectory()
+    if (official) return official
     const explicit = this.runtime.dailyNotesDir?.trim()
     if (explicit) return resolve(explicit)
+    // Device/relay notebooks are separate from the local Agent's authenticated account binding.
+    if (process.env.KUN_TODO_BINDING && process.env.KUN_DAILY_NOTES_DIR) return resolve(process.env.KUN_DAILY_NOTES_DIR)
     const bridged = await this.runtime.rooms?.workbench.directory.dailyNotesDirectory()
     if (bridged) return resolve(bridged)
     const envDir = process.env.KUN_DAILY_NOTES_DIR?.trim()
@@ -320,6 +326,7 @@ export class RemoteDailyNotes {
     const dir = await this.resolveDirectory()
     const notes = new DailyNoteFiles(dir)
     const formatResult = await notes.mutate(async write => {
+      if (verifiedRemoteNoteDirectory() && await accountNoteDirectory(envelope.accountId) !== dir) throw new Error('AUTHORIZATION_REQUIRED')
       if (method === 'daily.notes.create') {
         const ledgerKey = createIdempotencyId(envelope, requestId)
         const ledger = await this.readCreateLedger(dir)
@@ -377,7 +384,8 @@ export class RemoteDailyNotes {
           target = parseDailyNoteTasks(current).find((task) => task.line === p.line)!
         }
         if (p.notes !== undefined) {
-          const notesInsert = formatPlainNotesInsert(current, target.indent, p.notes)
+          const lines = [...p.notes, ...(target.attachmentIds ?? []).map(dailyNoteAttachmentLine)]
+          const notesInsert = formatPlainNotesInsert(current, target.indent, lines)
           current = applyDailyNoteChange(current, { from: target.end, to: target.blockEnd, insert: notesInsert })
           target = parseDailyNoteTasks(current).find((task) => task.line === p.line)!
         }

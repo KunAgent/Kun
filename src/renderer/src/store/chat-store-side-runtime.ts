@@ -19,7 +19,7 @@ import {
 } from './chat-store-helpers'
 import { upsertUserBlock } from './chat-store-runtime-helpers'
 import { createBatchedStoreAccess } from './chat-store-batch'
-import { monotonicToolStatus } from './chat-projection-reducer'
+import { liveBufferMatchesTurn, monotonicToolStatus } from './chat-projection-reducer'
 import { invalidateThreadSnapshot } from './thread-snapshot-cache'
 import { serviceTierForComposerSelection } from '../components/chat/composer-fast-mode'
 import {
@@ -224,78 +224,68 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
             .map((delta) => delta.seq)
             .filter((value): value is number => typeof value === 'number')
           const lastSeq = seqs.length > 0 ? Math.max(side.lastSeq, ...seqs) : side.lastSeq
-          let liveReasoning = side.liveReasoning
-          let liveReasoningItemId = side.liveReasoningItemId
-          let liveReasoningTurnId = side.liveReasoningTurnId
-          let liveReasoningCreatedAt = side.liveReasoningCreatedAt
-          let liveAssistant = side.liveAssistant
-          let liveAssistantItemId = side.liveAssistantItemId
-          let liveAssistantTurnId = side.liveAssistantTurnId
-          let liveAssistantCreatedAt = side.liveAssistantCreatedAt
+          const live = {
+            reasoning: {
+              text: side.liveReasoning,
+              itemId: side.liveReasoningItemId,
+              turnId: side.liveReasoningTurnId,
+              createdAt: side.liveReasoningCreatedAt
+            },
+            assistant: {
+              text: side.liveAssistant,
+              itemId: side.liveAssistantItemId,
+              turnId: side.liveAssistantTurnId,
+              createdAt: side.liveAssistantCreatedAt
+            }
+          }
           let blocks = side.blocks
           for (const delta of deltas) {
-            if (delta.kind === 'agent_reasoning') {
-              const text = unseenDeltaText(
-                delta,
-                blocks,
-                liveReasoning,
-                liveReasoningItemId
-              )
-              if (!text) continue
-              if (delta.itemId && liveReasoningItemId && delta.itemId !== liveReasoningItemId) {
-                if (liveReasoning.trim()) {
-                  blocks = upsertSideTimelineBlock(blocks, {
-                    kind: 'reasoning',
-                    id: liveReasoningItemId,
-                    turnId: liveReasoningTurnId,
-                    createdAt: liveReasoningCreatedAt,
-                    text: liveReasoning
-                  })
-                }
-                liveReasoning = ''
+            const isReasoning = delta.kind === 'agent_reasoning'
+            const slot = isReasoning ? live.reasoning : live.assistant
+            const blockKind = isReasoning ? 'reasoning' as const : 'assistant' as const
+            const targetTurnId = delta.turnId ?? side.turnId ?? undefined
+            if (!liveBufferMatchesTurn({ text: slot.text, itemId: slot.itemId, turnId: slot.turnId, targetTurnId })) {
+              if (slot.text.trim() && slot.itemId) {
+                blocks = upsertSideTimelineBlock(blocks, {
+                  kind: blockKind, id: slot.itemId, turnId: slot.turnId, createdAt: slot.createdAt, text: slot.text
+                })
               }
-              liveReasoningItemId = delta.itemId ?? liveReasoningItemId
-              liveReasoningTurnId = delta.turnId ?? liveReasoningTurnId ?? side.turnId ?? undefined
-              liveReasoningCreatedAt = delta.createdAt ?? liveReasoningCreatedAt
-              liveReasoning += text
-            } else {
-              const text = unseenDeltaText(
-                delta,
-                blocks,
-                liveAssistant,
-                liveAssistantItemId
-              )
-              if (!text) continue
-              if (delta.itemId && liveAssistantItemId && delta.itemId !== liveAssistantItemId) {
-                if (liveAssistant.trim()) {
-                  blocks = upsertSideTimelineBlock(blocks, {
-                    kind: 'assistant',
-                    id: liveAssistantItemId,
-                    turnId: liveAssistantTurnId,
-                    createdAt: liveAssistantCreatedAt,
-                    text: liveAssistant
-                  })
-                }
-                liveAssistant = ''
+              slot.text = ''
+              slot.itemId = undefined
+              slot.turnId = undefined
+              slot.createdAt = undefined
+            }
+            const text = unseenDeltaText(delta, blocks, slot.text, slot.itemId)
+            if (!text) continue
+            if (delta.itemId && slot.itemId && delta.itemId !== slot.itemId) {
+              if (slot.text.trim()) {
+                blocks = upsertSideTimelineBlock(blocks, {
+                  kind: blockKind, id: slot.itemId, turnId: slot.turnId, createdAt: slot.createdAt, text: slot.text
+                })
               }
-              liveAssistantItemId = delta.itemId ?? liveAssistantItemId
-              liveAssistantTurnId = delta.turnId ?? liveAssistantTurnId ?? side.turnId ?? undefined
-              liveAssistantCreatedAt = delta.createdAt ?? liveAssistantCreatedAt
-              liveAssistant += text
+              slot.text = ''
+              slot.turnId = undefined
+              slot.createdAt = undefined
+            }
+            if (slot.text || text.trim()) {
+              slot.itemId = delta.itemId ?? slot.itemId
+              slot.turnId = delta.turnId ?? slot.turnId ?? side.turnId ?? undefined
+              slot.createdAt = delta.createdAt ?? slot.createdAt
+              slot.text += text
             }
           }
           return {
             ...side,
             blocks,
             lastSeq,
-            liveReasoning,
-            liveReasoningItemId,
-            liveReasoningTurnId,
-            liveReasoningCreatedAt,
-            liveAssistant,
-            liveAssistantItemId,
-            liveAssistantTurnId,
-            liveAssistantCreatedAt,
+            liveReasoning: live.reasoning.text,
+            liveReasoningItemId: live.reasoning.itemId,
+            liveReasoningTurnId: live.reasoning.turnId,
+            liveReasoningCreatedAt: live.reasoning.createdAt,
+            liveAssistant: live.assistant.text,
+            liveAssistantItemId: live.assistant.itemId,
+            liveAssistantTurnId: live.assistant.turnId,
+            liveAssistantCreatedAt: live.assistant.createdAt,
             busy: true
           }
         })
@@ -535,11 +525,14 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
     },
     onError: (err, options) => {
       const reset = err as Error & { code?: unknown; threadId?: unknown; floorSeq?: unknown }
-      if (
+      const isReplayReset =
         reset.code === 'replay_reset_required' &&
         reset.threadId === sideId &&
         typeof reset.floorSeq === 'number'
-      ) {
+      const isReplayStreamError =
+        reset.code === 'replay_stream_error' &&
+        (!reset.threadId || reset.threadId === sideId)
+      if (isReplayReset || isReplayStreamError) {
         void ctx.getProvider().getThreadDetail(sideId).then((detail) => {
           if (sideAbortControllers.get(sideId)?.signal.aborted) return
           set((state) => patchSide(state, sideId, (side) => ({
@@ -548,6 +541,12 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
             lastSeq: detail.latestSeq,
             liveReasoning: '',
             liveAssistant: '',
+            liveReasoningItemId: undefined,
+            liveReasoningTurnId: undefined,
+            liveReasoningCreatedAt: undefined,
+            liveAssistantItemId: undefined,
+            liveAssistantTurnId: undefined,
+            liveAssistantCreatedAt: undefined,
             error: null
           })))
           startSideSubscription(sideId, detail.latestSeq, ctx)

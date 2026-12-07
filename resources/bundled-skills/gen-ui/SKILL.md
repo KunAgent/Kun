@@ -1,8 +1,3 @@
----
-name: gen-ui
-description: "Build interactive HTML widgets (simulators, explorers, calculators, UI mockups) inline in desktop conversations with render_widget."
----
-
 # Interactive Widgets (Gen UI)
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

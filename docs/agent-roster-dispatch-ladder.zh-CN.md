@@ -6,9 +6,8 @@
 - 范围：`kun/src/contracts`、`kun/src/delegation`、`kun/src/ade`、`kun/src/graph`、
   `kun/src/harness`、`kun/src/rooms`、`kun/src/adapters/tool`、`kun/src/server`、
   `src/main`、`src/shared`、`src/renderer/src`
-- 关联：[kun-architecture.md](./kun-architecture.md)（Subagent 召回与派发、ADE 两节）、
-  [graph-mode.md](./graph-mode.md)、[independent-agents.md](./independent-agents.md)、
-  [AGENTS.md](./AGENTS.md)
+- 关联：[kun-architecture.md](./kun-architecture.md)、[graph-mode.md](./graph-mode.md)、
+  [independent-agents.md](./independent-agents.md)
 
 本稿只做"注册与接线"层面的收敛。完成判定（verdict）、可分享的编排配方、长程多轮编排、
 对外协议（以 Kun 作为 ACP server，或接入 A2A）都不在本稿范围内，见第 9 节。
@@ -150,9 +149,8 @@
 3. **上层字段必须是执行层字段的子集。** 名册条目上能声明的东西，每一档都要兑现，
    兑现不了就在选人时拒绝。补的方式是让执行层支持，而不是在上层把字段删掉。
 4. **名册是动态数据。** 名册只能出现在工具结果和每回合的动态上下文里，
-   不进稳定前缀，也不进工具 schema 的 `enum` 或描述。这条服从
-   [AGENTS.md](./AGENTS.md) 的缓存约束。代价是模型必须先调用一次列表工具才知道有谁，
-   这个代价是可以接受的。
+   不进稳定前缀，也不进工具 schema 的 `enum` 或描述。代价是模型必须先调用一次列表工具
+   才知道有谁，这个代价是可以接受的。[稳定前缀测试](../kun/src/prompt/kun-system-prompt.test.ts)
 5. **能力正反都写。** 给模型的标签同时写 `local-files` 和 `no-local-files`，
    因为"没写"和"不支持"对模型来说分不清。
 6. **派发时冻结快照。** 条目在派发那一刻被解析成快照，之后编辑名册不影响正在跑的任务。
@@ -366,8 +364,8 @@ export type AgentRosterResolution =
 
 ## 5. 代码落点
 
-按 [AGENTS.md](./AGENTS.md) 的扩展顺序排列：先 contracts，再 runtime，再路由，再 main/preload，
-最后 renderer。行数是基线上的数字，下表标 **⚠** 的文件已经接近 700 行上限，
+下表按 contracts、runtime、路由、main/preload、renderer 的顺序排列。
+行数是基线上的数字，下表标 **⚠** 的文件已经接近 700 行上限，
 **必须先拆分，再改动**。
 
 ### 5.1 contracts
@@ -503,8 +501,8 @@ export type AgentRosterResolution =
 - **缓存。** 名册不进稳定前缀和工具 schema。三个工具 schema 的新增可选字段
   （`worker_create.profile`、两个建图工具的 `tasks[].profile`）会各让缓存失效一次。
   Graph Lead 提示词改一句话，也会让缓存失效一次。每个 PR 合并前都要检查缓存遥测。
-- **禁区复核。** 本稿不新增运行时切换器、进程管理器或诊断面板，
-  外部引擎仍然只通过 `DelegatedTurnRuntime` 进入，符合 [AGENTS.md](./AGENTS.md) 的 Forbidden Paths。
+- **运行时边界。** 外部引擎通过 `DelegatedTurnRuntime` 接入 Kun。
+  [运行时接口](../kun/src/runtime/delegated-turn-runtime.ts)
 
 ---
 

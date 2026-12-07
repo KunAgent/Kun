@@ -1,5 +1,6 @@
 import { useEffect, useMemo, type ReactElement } from 'react'
 import { WorkbenchLeftSidebar } from './WorkbenchLeftSidebar'
+import { useWorkbenchTurnActions } from './useWorkbenchTurnActions'
 import { CodeWorkspaceProjectDialog } from '../chat/CodeWorkspaceProjectDialog'
 import { DailyNotesDockedColumn } from '../../daily-notes/docked-column'
 import { WorkbenchStageRouter } from './WorkbenchStageRouter'
@@ -34,12 +35,12 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
     openSettings, openPluginsView, openExtensionsView, toggleTheme, toggleConnectPhone, openConnectWeixin,
     openCodeMode, openAdeMode, openWriteMode, openBoardView, openScheduleView, openWorkflowView,
     startNewConversation, beginLeftResize, toggleLeftSidebar, busy,
-    input, rightPanel, writeRuntimeBanner, setInput, sendWritePrompt, attachPaperComposerImage,
+    rightPanel, writeRuntimeBanner, setInput, sendWritePrompt, attachPaperComposerImage,
     conversationRuntimeBanner, activeSddDraft, rightPanelMode, toggleSddAssistantPanel,
     quoteToSddAssistant, sendSddPrototypeTurn, exploreSddRequirementInDesign, handleSddNextStep,
     dismissActiveSddDraft, sddDraftOperationStatus, stageInsetClass,
-    uiModeCameosEnabled, timelineBlocks, timelineLiveReasoning, timelineLiveAssistant,
-    error, guiPlanSaveStatus, graphEnabled, showDevPreviewCard, latestDevPreviewUrl, threads,
+    uiModeCameosEnabled, timelineBlocks,
+    error, guiPlanSaveStatus, graphEnabled, threads,
     activeThreadParentId, activeThreadRelation, graphChildContext, chatComposerProps,
     activeSkillWorkspace, terminalOpen, fileTreeWorkspaceRoot, terminalHeight, codeRightTabs,
     probeRuntime, buildGuiPlan, openGuiPlanPanel, setRightPanelMode,
@@ -62,6 +63,14 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
   // Live activity supplies badges, not the availability of historical collaboration.
   const activityRows = useActivityStore((s) => s.rows)
   const activityFeedError = useActivityStore((s) => s.status === 'error')
+  // The plan controller rebuilds `buildGuiPlan` every render and the timeline
+  // memoises turns on these identities, so the shell keeps them stable.
+  const { onBuildPlan, onOpenPlan, onOpenChanges, onReviewChanges } = useWorkbenchTurnActions({
+    onBuildPlan: (orchestration, meta) => void buildGuiPlan(orchestration, meta),
+    onOpenPlan: (meta) => openGuiPlanPanel(meta),
+    onOpenChanges: () => setRightPanelMode(BUILTIN_RIGHT_PANEL_IDS.changes),
+    onReviewChanges: () => void reviewActiveThread({ kind: 'uncommittedChanges' })
+  })
   const workerSummary = useMemo(() => {
     if (!activeThreadId) return null
     const rows = selectWorkerRowsForParent(activityRows, activeThreadId)
@@ -74,7 +83,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
   return (
     <div
       ref={shellRef}
-      className="ds-workbench-shell ds-drag flex h-full min-h-0 w-full min-w-0 bg-ds-main"
+      className="ds-workbench-shell flex h-full min-h-0 w-full min-w-0 bg-ds-main"
       onContextMenu={(event) => {
         if (
           event.defaultPrevented ||
@@ -174,7 +183,6 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
           runtimeBanner: writeRuntimeBanner,
           leftSidebarCollapsed,
           onToggleLeftSidebar: toggleLeftSidebar,
-          input,
           setInput,
           onSubmitPrompt: sendWritePrompt,
           onAttachImage: attachPaperComposerImage,
@@ -206,8 +214,6 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
             focusModeEnabled,
             uiModeCameosEnabled,
             blocks: timelineBlocks,
-            liveReasoning: timelineLiveReasoning,
-            liveAssistant: timelineLiveAssistant,
             activeThreadId,
             runtimeConnection,
             runtimeError: error,
@@ -216,8 +222,7 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
               runtimeConnection !== 'ready' ||
               guiPlanSaveStatus === 'saving',
             graphEnabled,
-            devPreviewVisible: showDevPreviewCard,
-            devPreviewUrl: latestDevPreviewUrl,
+            devPreviewEnabled: normalizedRoute === 'chat',
             devPreviewOpened: rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.browser,
             returnParentTitle: threads.find((thread: any) => thread.id === activeThreadParentId)?.title?.trim() ?? '',
             showReturnBar: shouldShowSideSessionReturnBar({
@@ -243,10 +248,10 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
             onRetryConnection: () => void probeRuntime('user', { restart: true }),
             onOpenSettings: () => openSettings('agents'),
             onSelectSuggestion: (text) => setInput(text),
-            onBuildPlan: (orchestration, meta) => void buildGuiPlan(orchestration, meta),
-            onOpenPlan: (meta) => openGuiPlanPanel(meta),
-            onOpenChanges: () => setRightPanelMode(BUILTIN_RIGHT_PANEL_IDS.changes),
-            onReviewChanges: () => void reviewActiveThread({ kind: 'uncommittedChanges' }),
+            onBuildPlan,
+            onOpenPlan,
+            onOpenChanges,
+            onReviewChanges,
             reviewChangesDisabled: busy || runtimeConnection !== 'ready',
             onPreviewGeneratedDocument: openGeneratedDocumentPreview,
             onOpenGeneratedDocuments: openGeneratedDocuments,
@@ -290,6 +295,8 @@ export function WorkbenchContent({ context }: { context: Context }): ReactElemen
             reviewEnabled,
             workersEnabled: true,
             workersRunning:
+              (workerSummary?.counts.running ?? 0) > 0 ||
+              (workerSummary?.counts.starting ?? 0) > 0 ||
               workerSummary?.kind === 'running' ||
               workerSummary?.kind === 'starting' ||
               workerSummary?.kind === 'continuing',

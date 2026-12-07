@@ -70,7 +70,7 @@ export interface ModelConnectionRegistryOperations {
   fenceCredential(providerId: string, raw: unknown): Promise<ModelConnectionSnapshot>;
   prepareCredential(providerId: string, raw: unknown): Promise<ModelConnectionSnapshot>;
   commitPreparedCredential(providerId: string, raw: unknown): Promise<ModelConnectionSnapshot>;
-  replaceCredential(providerId: string, raw: unknown): Promise<ModelConnectionSnapshot>;
+  replaceCredential(providerId: string, raw: unknown, preserveLegacySource?: boolean): Promise<ModelConnectionSnapshot>;
   clearCredential(
     providerId: string,
     expectedRevision: number

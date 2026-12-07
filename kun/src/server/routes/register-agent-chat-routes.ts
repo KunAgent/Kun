@@ -12,7 +12,8 @@ import { agentModelOptions, agentFastModel, assertAgentModel, assertExplicitAgen
 import { updateDirectModel } from '../../agents/agent-direct-model.js'
 import { externalAgentBinding } from '../../agents/agent-external.js'
 import { codingAgentCatalog, prepareCodingAgent, resolveCodingAgentExecutor, saveCodingAgent } from '../../agents/agent-coding-agents.js'
-import { directActivity, directFiles, controlDirectRequest, updateDirectWorkspace } from '../../agents/agent-direct-service.js'
+import { directActivity, directFiles, controlDirectRequest, resumeDirectMailHold, updateDirectWorkspace } from '../../agents/agent-direct-service.js'
+import { triggerDirectLookAround } from '../../agents/agent-look-around.js'
 
 type Add = (method: string, path: string, handle: (rooms: RoomRuntime, request: Request, context: RouteContext) => Promise<unknown>) => void
 const Id = z.string().min(1).max(128)
@@ -111,6 +112,12 @@ export function registerAgentChatRoutes(add: Add, runtime: ServerRuntime) {
       action: z.enum(['workspace', 'reset']), path: z.string().min(1).max(4096).nullable().optional() }).strict().parse(await body(request))
     return rooms.exclusive(async () => ({ room: await updateDirectWorkspace(rooms, params.roomId, input) }))
   })
+  add('POST', '/v1/rooms/:roomId/direct/look-around', async (rooms, request, { params }) => {
+    const input = await body(request)
+    return rooms.exclusive(() => triggerDirectLookAround(rooms, params.roomId, input))
+  })
+  add('POST', '/v1/rooms/:roomId/direct/resume-hold', async (rooms, _request, { params }) =>
+    rooms.exclusive(() => resumeDirectMailHold(rooms, params.roomId)))
   add('POST', '/v1/rooms/:roomId/direct/:requestId', async (rooms, request, { params }) => {
     const input = z.object({ clientRequestId: Id, expectedRevision: z.number().int().nonnegative(), action: z.enum(['stop', 'retry']) }).strict().parse(await body(request))
     return rooms.exclusive(() => controlDirectRequest(rooms, params.roomId, params.requestId, input))

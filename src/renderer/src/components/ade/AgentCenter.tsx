@@ -23,6 +23,8 @@ import { useAgentInstallWatch } from './use-agent-install-watch'
 import { useAgentUpdateRunner } from '../../store/harness-update-runner'
 import { hasHarnessUpdate, useHarnessUpdateStore } from '../../store/harness-update-store'
 import type { AgentTabId } from './AgentDetail'
+import { selectedHarnessProfile } from '@shared/harness-enablement'
+import { harnessProfileModelCount } from '../../lib/ade-composer-harness'
 import { exportCustomEntry } from './agent-center-custom-form'
 import { AgentAddDialog } from './AgentAddDialog'
 import { SETTINGS_CHANGED_EVENT } from '../../lib/keyboard-shortcut-settings'
@@ -76,6 +78,8 @@ export function AgentCenter({
   const [expanded, setExpanded] = useState(false)
   const [tabRequest, setTabRequest] = useState<{ id: string; tab: AgentTabId; at: number } | null>(null)
   const models = useHarnessStore((state) => state.models)
+  const providerGroups = useHarnessStore((state) => state.providerGroups)
+  const claudeAccounts = useHarnessStore((state) => state.claudeAccounts)
   const activity = useAgentActivityStore()
   const updates = useAgentUpdateRunner((state) => state.items)
   const updateEntries = useHarnessUpdateStore((state) => state.entries)
@@ -133,10 +137,11 @@ export function AgentCenter({
   const entries = useMemo((): AgentListEntry[] => rows.map((row) => {
     const id = row.definition.id
     const info = updateEntries[id]?.info
-    return { row, presentation: agentPresentationFor(row, settings, { platform, modelCount: models[id]?.models.length,
+    const modelCount = harnessProfileModelCount(selectedHarnessProfile(row, settings), { models, providerGroups, claudeAccounts })
+    return { row, presentation: agentPresentationFor(row, settings, { platform, modelCount,
       checking: Boolean(activity.checking[id]), changed: Boolean(activity.changed[id]), install: activity.install[id],
       update: updates[id], updateVersion: hasHarnessUpdate(id) ? info?.latestVersion ?? info?.candidate?.version : undefined }) }
-  }), [rows, settings, platform, models, activity.checking, activity.changed, activity.install, updates, updateEntries])
+  }), [rows, settings, platform, models, providerGroups, claudeAccounts, activity.checking, activity.changed, activity.install, updates, updateEntries])
   const groups = groupAgentCatalog(entries, settings.agentOrder, { search, expanded, selectedId: selectedId ?? undefined })
   const visibleEntries = groups.flatMap((group) => group.entries)
   // The narrow-window picker has no search or fold, so it lists every Agent in list order.

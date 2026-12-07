@@ -1,5 +1,5 @@
 import { settingsButtonClass } from './settings-button'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
 import { Archive, Folder, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react'
 import type { NormalizedThread } from '../agent/types'
@@ -12,6 +12,8 @@ import { normalizeWorkspaceRoot } from '../lib/workspace-path'
 import { useChatStore } from '../store/chat-store'
 import { WRITE_ASSISTANT_THREAD_TITLE } from '../write/write-thread-registry'
 import { SettingsCard, SettingRow } from './settings-controls'
+import { ListExitRow } from './sidebar/ListExitRow'
+import { useListExitMotion } from './sidebar/use-list-exit-motion'
 
 export function archivedThreadDisplayTitle(
   thread: NormalizedThread,
@@ -76,6 +78,9 @@ export function ArchivedThreadsSettingsSection({ ctx }: { ctx: Record<string, an
   const [query, setQuery] = useState('')
   const [busyThreadIds, setBusyThreadIds] = useState<Record<string, boolean>>({})
   const [actionError, setActionError] = useState<string | null>(null)
+  const threadExits = useListExitMotion<NormalizedThread>((thread) => thread.id)
+  const clearThreadExits = threadExits.clear
+  useEffect(() => { clearThreadExits() }, [clearThreadExits, query])
   const workAssistantLabel = tCommon('writeAssistant')
   const { threads, loading, error, refresh } = useArchivedThreads(
     runtimeReady,
@@ -86,16 +91,26 @@ export function ArchivedThreadsSettingsSection({ ctx }: { ctx: Record<string, an
     () => filterArchivedThreads(threads, query, workAssistantLabel),
     [query, threads, workAssistantLabel]
   )
-  const groups = useMemo(() => groupArchivedThreads(archivedThreads), [archivedThreads])
+  const renderedArchived = threadExits.merge(`archives:${query.trim().toLowerCase()}`, archivedThreads)
+  const exitingById = useMemo(
+    () => new Set(renderedArchived.filter((entry) => entry.exiting).map((entry) => entry.item.id)),
+    [renderedArchived]
+  )
+  const groups = useMemo(
+    () => groupArchivedThreads(renderedArchived.map((entry) => entry.item)),
+    [renderedArchived]
+  )
   const totalArchived = threads.length
 
-  const runThreadAction = async (threadId: string, action: () => Promise<void>): Promise<void> => {
+  const runThreadAction = async (threadId: string, action: () => Promise<void>): Promise<boolean> => {
     setBusyThreadIds((current) => ({ ...current, [threadId]: true }))
     setActionError(null)
     try {
       await action()
+      return true
     } catch (error) {
       setActionError(formatRuntimeError(error))
+      return false
     } finally {
       setBusyThreadIds((current) => {
         const next = { ...current }
@@ -120,10 +135,13 @@ export function ArchivedThreadsSettingsSection({ ctx }: { ctx: Record<string, an
   }
 
   const restoreThread = async (threadId: string): Promise<void> => {
-    await runThreadAction(threadId, async () => {
+    threadExits.hold(threadId)
+    const ok = await runThreadAction(threadId, async () => {
       if (typeof archiveThread === 'function') await archiveThread(threadId, false)
       await refresh()
     })
+    if (ok) threadExits.commit(threadId)
+    else threadExits.cancel(threadId)
   }
 
   const removeThread = async (thread: NormalizedThread): Promise<void> => {
@@ -133,10 +151,13 @@ export function ArchivedThreadsSettingsSection({ ctx }: { ctx: Record<string, an
       t('archivesDeleteConfirmDesc')
     )
     if (!ok) return
-    await runThreadAction(thread.id, async () => {
+    threadExits.hold(thread.id)
+    const removed = await runThreadAction(thread.id, async () => {
       if (typeof deleteThread === 'function') await deleteThread(thread.id)
       await refresh()
     })
+    if (removed) threadExits.commit(thread.id)
+    else threadExits.cancel(thread.id)
   }
 
   const emptyMessage = !runtimeReady
@@ -203,56 +224,59 @@ export function ArchivedThreadsSettingsSection({ ctx }: { ctx: Record<string, an
                           {workspaceLabelFromPath(workspace)}
                         </span>
                       </div>
-                      <span>{t('archivesWorkspaceCount', { count: items.length })}</span>
+                      <span>{t('archivesWorkspaceCount', { count: items.filter((item) => !exitingById.has(item.id)).length })}</span>
                     </div>
                     {items.map((thread) => {
-                      const busy = busyThreadIds[thread.id] === true
+                      const exiting = exitingById.has(thread.id)
+                      const busy = !exiting && busyThreadIds[thread.id] === true
                       const displayTitle = archivedThreadDisplayTitle(thread, workAssistantLabel)
                       return (
-                        <div
-                          key={thread.id}
-                          className="flex flex-col gap-3 border-t border-ds-border-muted px-3 py-3 first:border-t-0 sm:flex-row sm:items-center sm:justify-between"
-                        >
-                          <button
-                            type="button"
-                            className="min-w-0 text-left"
-                            onClick={() => void openThread(thread)}
+                        <ListExitRow key={thread.id} exiting={exiting}>
+                          <div
+                            className="flex flex-col gap-3 border-t border-ds-border-muted px-3 py-3 sm:flex-row sm:items-center sm:justify-between"
                           >
-                            <div className="truncate text-[14px] font-semibold text-ds-ink">
-                              {displayTitle || t('archivesUntitled')}
-                            </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-ds-faint">
-                              <span>{formatRelativeTime(thread.updatedAt, locale)}</span>
-                              <span>·</span>
-                              <span className="truncate">{thread.model || 'auto'}</span>
-                            </div>
-                            {thread.preview ? (
-                              <div className="mt-1 line-clamp-2 text-[12px] leading-5 text-ds-muted">
-                                {thread.preview}
-                              </div>
-                            ) : null}
-                          </button>
-                          <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-auto">
-                            <button className={settingsButtonClass()}
-                              type="button"
-                              disabled={busy || !runtimeReady}
-                              onClick={() => void restoreThread(thread.id)}
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.8} />
-                              {t('archivesRestore')}
-                            </button>
                             <button
                               type="button"
-                              disabled={busy || !runtimeReady}
-                              onClick={() => void removeThread(thread)}
-                              aria-label={t('archivesDelete')}
-                              title={t('archivesDelete')}
-                              className={settingsButtonClass({ variant: 'danger-ghost', size: 'icon' })}
+                              disabled={exiting}
+                              className="min-w-0 text-left"
+                              onClick={() => void openThread(thread)}
                             >
-                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                              <div className="truncate text-[14px] font-semibold text-ds-ink">
+                                {displayTitle || t('archivesUntitled')}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-ds-faint">
+                                <span>{formatRelativeTime(thread.updatedAt, locale)}</span>
+                                <span>·</span>
+                                <span className="truncate">{thread.model || 'auto'}</span>
+                              </div>
+                              {thread.preview ? (
+                                <div className="mt-1 line-clamp-2 text-[12px] leading-5 text-ds-muted">
+                                  {thread.preview}
+                                </div>
+                              ) : null}
                             </button>
+                            <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-auto">
+                              <button className={settingsButtonClass()}
+                                type="button"
+                                disabled={exiting || busy || !runtimeReady}
+                                onClick={() => void restoreThread(thread.id)}
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.8} />
+                                {t('archivesRestore')}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={exiting || busy || !runtimeReady}
+                                onClick={() => void removeThread(thread)}
+                                aria-label={t('archivesDelete')}
+                                title={t('archivesDelete')}
+                                className={settingsButtonClass({ variant: 'danger-ghost', size: 'icon' })}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                              </button>
+                            </div>
                           </div>
-                        </div>
+                        </ListExitRow>
                       )
                     })}
                   </div>

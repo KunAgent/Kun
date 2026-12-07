@@ -20,6 +20,9 @@ import { isSubscriptionQuotaProbe, mapWithConcurrency, proxyAwareFetch, runProbe
 import { exactHostname, quotaErrorMessage } from './provider-quota-service-metrics.js'
 import { queryComposerSubscriptionQuota, type NativeSubscriptionProfileResolver } from './composer-subscription-quota.js'
 import type { ComposerSubscriptionQuotaQuery, ComposerSubscriptionQuotaResponse } from '../contracts/composer-subscription-quota.js'
+import type { SpawnCaptured } from '../harness/harness-detector.js'
+import { readAntigravityCliQuota } from './antigravity-cli-quota.js'
+import { ANTIGRAVITY_QUOTA_GUIDANCE, isAntigravitySubscriptionProfile } from './antigravity-native-quota-profile.js'
 
 export const QUOTA_TIMEOUT_MS = 12_000
 
@@ -29,6 +32,7 @@ export const QUOTA_CONCURRENCY = 4
 
 /** Per-provider cache retention; the route refresh and the GUI share it. */
 export const QUOTA_CACHE_TTL_MS = 5 * 60_000
+const ANTIGRAVITY_FAILURE_CACHE_TTL_MS = 30_000
 
 export type ProviderQuotaListOptions = {
   /** Restrict probing to these provider ids (matched case-insensitively). */
@@ -54,6 +58,7 @@ export type ProviderQuotaProbeKind =
   | 'siliconflow-global'
   | 'stepfun-cn'
   | 'stepfun-global'
+  | 'stepthesis'
   | 'aihubmix'
   | 'new-api'
   | 'custom-balance'
@@ -62,12 +67,13 @@ export type ProviderQuotaProbeKind =
 export type ProviderQuotaProbe = {
   kind: ProviderQuotaProbeKind
   source: string
-  dashboardUrl: string
+  dashboardUrl?: string
 }
 
 export type ProviderQuotaSourceSnapshot = {
   profiles: ProviderQuotaProbeProfile[]
   defaultProviderId?: string
+  nativeAntigravityProfile?: ProviderQuotaProbeProfile
   /** Retained for legacy callers only; Provider profiles never inherit it. */
   proxyUrl?: string
 }
@@ -101,11 +107,12 @@ export class ProviderQuotaService {
   private readonly subscriptionScopes = new Map<string, string>()
 
   constructor(private readonly options: {
-    loadSource: () => Promise<ProviderQuotaSourceSnapshot>
+    loadSource: (harnessAccountId?: string) => Promise<ProviderQuotaSourceSnapshot>
     fetcher?: ProviderQuotaFetch
     nowIso?: () => string
     now?: () => number
     subscriptionRuntime?: Partial<SubscriptionQuotaRuntime>
+    antigravitySpawn?: SpawnCaptured
     loadLocalCosts?: ProviderLocalCostLoader
   }) {
     this.fetcher = options.fetcher ?? proxyAwareFetch
@@ -147,8 +154,10 @@ export class ProviderQuotaService {
   }
 
   async subscription(query: ComposerSubscriptionQuotaQuery, native: NativeSubscriptionProfileResolver): Promise<ComposerSubscriptionQuotaResponse> {
+    const loadHarnessAccount = (query.harnessId === 'claude-code' || query.harnessId === 'cursor') &&
+      query.credentialMode !== 'kun-gateway'
     return queryComposerSubscriptionQuota(query, {
-      loadSource: this.options.loadSource, native,
+      loadSource: () => this.options.loadSource(loadHarnessAccount ? query.providerId : undefined), native,
       refresh: (profile) => this.cachedRefreshProfile(profile, query.forceRefresh === true),
       nowIso: this.nowIso,
       publicScopeKey: (identity) => {
@@ -177,7 +186,10 @@ export class ProviderQuotaService {
     for (const previous of this.cache.keys()) if (previous.startsWith(prefix) && previous !== key) this.cache.delete(previous)
     while (this.cache.size > 1_024) this.cache.delete(this.cache.keys().next().value!)
     const cached = this.cache.get(key)
-    if (!forceRefresh && cached && this.now() - cached.fetchedAt < QUOTA_CACHE_TTL_MS) {
+    const isAntigravity = profile.kind === 'antigravity-cli'
+    const ttl = isAntigravity && cached?.entry.status !== 'available'
+      ? ANTIGRAVITY_FAILURE_CACHE_TTL_MS : QUOTA_CACHE_TTL_MS
+    if (!forceRefresh && cached && this.now() - cached.fetchedAt < ttl) {
       return Promise.resolve(cached.entry)
     }
     const pending = this.inflight.get(key)
@@ -185,7 +197,9 @@ export class ProviderQuotaService {
     const request = this.refreshProfile(profile, profile.proxyUrl ?? '')
       .then((entry) => {
         const previous = this.cache.get(key)
-        const stored = entry.status === 'error' && previous ? previous.entry : entry
+        // agy can change its signed-in account outside Kun. A failed current read
+        // cannot confirm the previous window still belongs to the local login.
+        const stored = entry.status === 'error' && previous && !isAntigravity ? previous.entry : entry
         this.cache.set(key, { entry: stored, fetchedAt: this.now() })
         return stored
       })
@@ -204,6 +218,13 @@ export class ProviderQuotaService {
       providerId: provider.id,
       providerName: provider.name,
       ...(provider.presetId ? { presetId: provider.presetId } : {})
+    }
+    if (provider.kind === 'antigravity-cli') {
+      const entry = { ...baseEntry, presetId: baseEntry.presetId ?? 'gemini-subscription',
+        ...ANTIGRAVITY_QUOTA_GUIDANCE, metrics: [] }
+      if (!provider.antigravityCli || provider.configured === false || !isAntigravitySubscriptionProfile(provider)) return entry
+      const result = await readAntigravityCliQuota(provider.antigravityCli, this.options.antigravitySpawn)
+      return { ...entry, ...result, message: result.message, source: 'Antigravity CLI usage', updatedAt: this.nowIso() }
     }
     if (provider.configured === false) return { ...baseEntry, status: 'missing_credentials', metrics: [],
       message: 'The provider connection has no usable protected credential.' }
@@ -273,8 +294,14 @@ export class ProviderQuotaService {
 export function classifyProviderQuotaProbe(
   provider: ProviderQuotaProbeProfile
 ): ProviderQuotaProbe | null {
+  if (provider.kind === 'antigravity-cli') return null
   const stableId = provider.presetId || provider.id
   const hostname = exactHostname(provider.baseUrl)
+  if (stableId === 'stepthesis') {
+    return provider.kind === 'http' && provider.baseUrl?.replace(/\/$/, '') === 'https://co.air-outer.com/v1'
+      ? { kind: 'stepthesis', source: 'StepThesis usage API' }
+      : null
+  }
   if (stableId === 'claude-subscription' && provider.kind === 'agent-sdk') {
     return {
       kind: 'claude-subscription',
@@ -301,13 +328,6 @@ export function classifyProviderQuotaProbe(
       kind: 'cursor-subscription',
       source: 'Cursor usage summary API',
       dashboardUrl: 'https://cursor.com/dashboard?tab=usage'
-    }
-  }
-  if (provider.kind === 'antigravity-cli') {
-    return {
-      kind: 'antigravity-subscription',
-      source: 'Google Antigravity quota API',
-      dashboardUrl: 'https://antigravity.google'
     }
   }
   if (

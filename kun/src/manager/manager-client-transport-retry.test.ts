@@ -126,6 +126,124 @@ describe('Manager transport recovery', () => {
     }
   })
 
+  it.each([
+    [500, 'manager_persistence_degraded'],
+    [503, 'mutation_result_unavailable'],
+    [409, 'stale_turn_fence']
+  ] as const)('never retries an ambiguous or stale write (%i %s)', async (status, code) => {
+    const send = vi.fn(async () => Response.json({ code }, { status }))
+    vi.stubGlobal('fetch', send)
+    await expect(callManagerStore(manager, 'session', 'appendEvent', {})).rejects.toMatchObject({ status, code })
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('cancels a parked history mutation before it can be sent again', async () => {
+    vi.useFakeTimers()
+    try {
+      const send = vi.fn(async () => Response.json({ code: 'manager_persistence_degraded' }, { status: 503 }))
+      vi.stubGlobal('fetch', send)
+      const stop = new AbortController()
+      const pending = callManagerStore(manager, 'session', 'appendEvent', {}, stop.signal)
+      const rejected = expect(pending).rejects.toThrow('turn cancelled')
+      await vi.advanceTimersByTimeAsync(100)
+      stop.abort(new Error('turn cancelled'))
+      await rejected
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(send).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('bounds repeated storage rejection by the original history request budget', async () => {
+    vi.useFakeTimers()
+    try {
+      const code = 'manager_persistence_degraded'
+      const send = vi.fn(async () => Response.json({ code }, { status: 503 }))
+      vi.stubGlobal('fetch', send)
+      const rejected = expect(callManagerStore(manager, 'session', 'appendEvent', {})).rejects
+        .toMatchObject({ status: 503, code })
+      await vi.advanceTimersByTimeAsync(30_000)
+      await rejected
+      expect(send.mock.calls.length).toBeGreaterThan(1)
+      expect(send.mock.calls.length).toBeLessThan(25)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('parks a refused fenced write past its original expiry without changing payload or authority', async () => {
+    vi.useFakeTimers()
+    try {
+      const current = { discovery: { ...manager.discovery, instanceId: 'owner' } }
+      const start = Date.now()
+      const writes: string[] = []
+      const body = { value: 'original', turnFence: { threadId: 't', turnId: 'u', ownerFlavor: 'production', ownerInstanceId: 'r', fencingToken: 42 },
+        replay: { requestId: 'same', managerInstanceId: 'owner', expiresAt: start + 30_000 } }
+      const send = vi.fn<typeof fetch>(async (url, init) => {
+        if (String(url).endsWith('/health')) return Response.json({
+          instanceId: 'owner', persistence: { state: Date.now() - start < 40_000 ? 'degraded' : 'healthy' }
+        })
+        if (String(url).endsWith('/leases/threads/t')) return Response.json({ lease: body.turnFence })
+        writes.push(String(init?.body))
+        if (writes.length === 1) {
+          current.discovery = { ...current.discovery, instanceId: 'replacement', baseUrl: 'http://127.0.0.1:9' }
+          return Response.json({ code: 'manager_persistence_degraded' }, { status: 503 })
+        }
+        return Response.json({ ok: true })
+      })
+      const pending = requestManagerJson(current, '/write', {
+        method: 'POST', body, fetch: send, timeoutMs: 30_000, retryRejectedMutation: 'fenced-turn'
+      })
+      body.value = 'changed by caller'
+      await vi.advanceTimersByTimeAsync(43_000)
+      expect(await pending).toEqual({ ok: true })
+      expect(writes).toHaveLength(2)
+      expect(send.mock.calls.every(([url]) => String(url).startsWith(manager.discovery.baseUrl))).toBe(true)
+      const retried = JSON.parse(writes[1])
+      expect(retried.replay.expiresAt).toBeGreaterThan(Date.now())
+      retried.replay.expiresAt = start + 30_000
+      expect(retried).toEqual(JSON.parse(writes[0]))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('abandons a parked write when the original lease disappears during an outage', async () => {
+    vi.useFakeTimers()
+    try {
+      const current = { discovery: { ...manager.discovery, instanceId: 'm' } }
+      let writes = 0
+      const send = vi.fn<typeof fetch>(async (url) => {
+        if (String(url).endsWith('/health')) {
+          return Response.json({ instanceId: 'm', persistence: { state: 'degraded' } })
+        }
+        if (String(url).endsWith('/leases/threads/t')) return Response.json({ lease: null })
+        writes++
+        return Response.json({ code: 'manager_persistence_degraded' }, { status: 503 })
+      })
+      const pending = requestManagerJson(current, '/write', {
+        method: 'POST', fetch: send, retryRejectedMutation: 'fenced-turn',
+        body: { turnFence: { threadId: 't' }, replay: { managerInstanceId: 'm' } }
+      })
+      const rejected = expect(pending).rejects.toMatchObject({ code: 'stale_turn_fence' })
+      await vi.advanceTimersByTimeAsync(10_000)
+      await rejected
+      expect(writes).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never extends the replay window after an ambiguous transport failure', async () => {
+    const send = vi.fn<typeof fetch>().mockRejectedValueOnce(broken()).mockImplementation(async () =>
+      Response.json({ code: 'manager_persistence_degraded' }, { status: 503 }))
+    await expect(requestManagerJson(manager, '/write', {
+      method: 'POST', body: {}, fetch: send, timeoutMs: 300, retrySafe: true, retryRejectedMutation: 'fenced-turn'
+    })).rejects.toMatchObject({ code: 'manager_persistence_degraded' })
+    expect(send.mock.calls.every(([url]) => String(url).endsWith('/write'))).toBe(true)
+  })
+
   it('never replays a write after a Manager deadline', async () => {
     vi.useFakeTimers()
     try {

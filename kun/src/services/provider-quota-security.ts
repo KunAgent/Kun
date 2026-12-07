@@ -10,11 +10,11 @@ const hosts: Record<ProviderQuotaProbeKind, string[]> = {
   'kimi-code': ['api.kimi.com'], openai: ['api.openai.com'], 'claude-subscription': ['api.anthropic.com'],
   'codex-subscription': ['chatgpt.com', 'auth.openai.com'], 'grok-subscription': ['grok.com', 'auth.x.ai'],
   'cursor-subscription': ['cursor.com', 'www.cursor.com', 'api2.cursor.sh'],
-  'antigravity-subscription': ['aicode.googleapis.com', 'cloudcode-pa.googleapis.com', 'oauth2.googleapis.com'],
   'devin-subscription': ['server.codeium.com', 'server-beta.codeium.com'],
   'gemini-cli-subscription': ['cloudcode-pa.googleapis.com', 'oauth2.googleapis.com'], 'opencode-go-local': ['opencode.ai'],
   'siliconflow-cn': ['api.siliconflow.cn'], 'siliconflow-global': ['api.siliconflow.com'],
-  'stepfun-cn': ['api.stepfun.com'], 'stepfun-global': ['api.stepfun.ai'], aihubmix: ['aihubmix.com'],
+  'stepfun-cn': ['api.stepfun.com'], 'stepfun-global': ['api.stepfun.ai'], stepthesis: ['co.air-outer.com'],
+  aihubmix: ['aihubmix.com'],
   // A new-api relay is asked on the provider's own host, which already receives its key; a user-named balance
   // endpoint may also use the one host the user confirmed for it.
   'new-api': [],
@@ -49,5 +49,6 @@ export function providerQuotaIdentity(provider: ProviderQuotaProbeProfile): stri
     accountId: provider.accountId, authType: provider.authType,
     baseUrl: provider.baseUrl, balanceUrl: provider.balanceUrl, balanceUnit: provider.balanceUnit,
     balanceKeyHeader: provider.balanceKeyHeader, balanceHost: provider.balanceHost, configured: provider.configured, key: provider.apiKey, credentialSourceId: provider.credentialSourceId,
-    headers, authProfile: provider.authProfile, proxyUrl: provider.proxyUrl })).digest('hex')
+    headers, authProfile: provider.authProfile, proxyUrl: provider.proxyUrl,
+    antigravityCli: provider.antigravityCli })).digest('hex')
 }

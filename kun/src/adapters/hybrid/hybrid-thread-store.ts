@@ -274,7 +274,7 @@ export class HybridThreadStore implements ThreadStore {
     this.deleteIndexRow(threadId)
     this.documents.invalidate(threadId)
     this.metadataCompactFloor.delete(threadId)
-    this.invalidateFilesystemCache()
+    this.filesystemSummaries.forget(threadId)
     this.usageQueries.invalidate()
     return true
   }
@@ -317,8 +317,7 @@ export class HybridThreadStore implements ThreadStore {
     const pending = this.highWaterBuffer.pendingFor(threadId)
     if (!this.db) return pending > 0 ? pending : null
     try {
-      const row = this.db
-        .prepare('SELECT event_seq_high_water FROM threads WHERE id = ?')
+      const row = this.cachedStatement('SELECT event_seq_high_water FROM threads WHERE id = ?')
         .get(threadId) as { event_seq_high_water?: number } | undefined
       const stored = typeof row?.event_seq_high_water === 'number' ? row.event_seq_high_water : null
       return stored === null ? (pending > 0 ? pending : null) : Math.max(stored, pending)

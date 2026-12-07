@@ -3,27 +3,14 @@
 import './lib/legacy-local-storage-migration'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import '@xyflow/react/dist/style.css'
+// First-screen sheets only. Settings/Write/Workflow/canvas sheets ship in
+// styles/deferred-surfaces.css and load after the first frame (loadDeferredSurfaceStyles).
 import './index.css'
 import './styles/base-shell.css'
 import './styles/startup-gate.css'
 import './styles/kun-loader.css'
-import './styles/settings-layout.css'
-import './styles/settings-chrome.css'
-import './styles/settings-controls.css'
-import './styles/settings-pages.css'
-import './styles/settings-features.css'
-import './styles/surfaces-write.css'
 import './styles/markdown-code.css'
-import './styles/write-editor.css'
-import './styles/write-rich-editor.css'
-import './styles/write-rich-blocks.css'
-import './styles/write-rich-ui.css'
-import './styles/write-format-toolbar.css'
-import './styles/workflow-canvas.css'
-import './styles/graph-workbench.css'
 import './styles/neutral-polish.css'
-import './styles/provider-quota-panel.css'
 import { applyCursorSpotlight, applyDocumentLocale, initializeStartupTheme } from './lib/apply-theme'
 import { isAppLocale } from '@shared/app-locales'
 import { applyCachedColorPalette } from './lib/color-palettes'
@@ -33,7 +20,6 @@ import { resolveDesktopTitleBarMode } from '@shared/desktop-title-bar'
 import { whenDesktopStartupReady } from './lib/desktop-startup-ready'
 import { StartupGate } from './StartupGate'
 import { installProviderMutationFlushHandler } from './services/provider-mutation-flush-service'
-import { startActivityForegroundReporting } from './store/activity-foreground'
 
 document.documentElement.dataset.platform = window.kunGui?.platform ?? 'unknown'
 document.documentElement.dataset.desktopTitleBar = window.kunGui?.desktopTitleBarMode
@@ -62,7 +48,41 @@ if (!storageRelocationMode && !runtimeMigrationRecoveryMode && !missionControlPo
 if (!missionControlPopoutMode && !widgetAppId) {
   installProviderMutationFlushHandler()
   // The popout owns no chat thread, so it must not claim activity foreground.
-  startActivityForegroundReporting()
+  // Foreground reporting needs the chat store and the runtime provider, so it
+  // is imported after the first frame instead of joining the startup chunk.
+  afterFirstPaint(() => {
+    void import('./store/activity-foreground')
+      .then(({ startActivityForegroundReporting }) => {
+        startActivityForegroundReporting()
+      })
+      .catch((error: unknown) => {
+        console.warn('[kun-gui] activity foreground reporting unavailable:', error)
+      })
+  })
+}
+// Recovery boot views are built from the deferred sheets, so they load them up
+// front; every other window can wait for the first frame.
+if (storageRelocationMode || runtimeMigrationRecoveryMode) loadDeferredSurfaceStyles()
+else afterFirstPaint(loadDeferredSurfaceStyles)
+
+/** Runs `task` once the first frame is on screen, so it cannot delay that paint. */
+function afterFirstPaint(task: () => void): void {
+  if (typeof window.requestAnimationFrame !== 'function') {
+    window.setTimeout(task, 0)
+    return
+  }
+  window.requestAnimationFrame(() => window.requestAnimationFrame(task))
+}
+
+/**
+ * Settings, Write, Workflow and canvas chrome are large CSS sheets that no
+ * first screen uses; a late chunk keeps their parse out of first paint while
+ * still covering every window mode (all of them load it unconditionally).
+ */
+function loadDeferredSurfaceStyles(): void {
+  void import('./styles/deferred-surfaces').catch((error: unknown) => {
+    console.warn('[kun-gui] deferred surface styles unavailable:', error)
+  })
 }
 
 // The renderer owns exactly one React root for the whole app lifecycle.

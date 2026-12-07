@@ -13,6 +13,7 @@ import {
   resolveKunRuntimeBuildId
 } from '../resolve-kun-binary'
 import {
+  currentKunChild,
   isKunChildRunning,
   getKunServiceManagerBinding,
   reclaimKunPort,
@@ -20,6 +21,7 @@ import {
   startKunChild,
   stopKunChildAndWait
 } from '../kun-process'
+import { reserveIdleRuntimeStop, runtimeStopDeferred } from './idle-runtime-stop'
 import { getKunBaseUrl } from '../kun-base-url'
 import {
   inspectSharedRuntime
@@ -27,6 +29,7 @@ import {
 import type { RuntimeClientOwnerKind } from '../../../kun/src/contracts/runtime-owner.js'
 import type { RuntimeDiscoveryRecord } from '../../../kun/src/server/runtime-discovery.js'
 import { stopSharedRuntimeForReplacement } from './kun-serve-replacement'
+import { isHostedRuntimeChild } from './hosted-runtime-child'
 import {
   resolveCliRuntimeFlavor,
   runtimeBuildIdForFlavor
@@ -109,8 +112,19 @@ export const kunRuntimeAdapter = {
     return refreshResolvedKunRuntime(settings)
   },
 
-  async stopSharedAndWait(settings: AppSettingsV1): Promise<void> {
-    void settings
+  async stopSharedAndWait(settings: AppSettingsV1, stillNeeded?: () => boolean): Promise<void> {
+    const child = currentKunChild()
+    if (!child) return
+    const discovery = getKunServiceManagerBinding()?.discovery
+    if (!child.pid || !discovery) throw runtimeStopDeferred()
+    const expiresAt = await reserveIdleRuntimeStop({
+      manager: { discovery }, pid: child.pid,
+      baseUrl: getRuntimeBaseUrlForSettings(settings), headers: runtimeAuthHeaders(settings)
+    })
+    // Keep the full 15s stop budget inside the reservation. Do not yield
+    // between checking the exact child and signalling it.
+    if (currentKunChild() !== child || getKunServiceManagerBinding()?.discovery !== discovery ||
+        expiresAt - Date.now() < 15_000 || stillNeeded?.() === false) throw runtimeStopDeferred()
     await stopKunChildAndWait()
   },
 
@@ -120,6 +134,9 @@ export const kunRuntimeAdapter = {
    * use a narrowly verified termination fallback when graceful shutdown fails.
    */
   async stopSharedForReplacementAndWait(settings: AppSettingsV1): Promise<void> {
+    if (isHostedRuntimeChild(currentKunChild())) {
+      await stopKunChildAndWait()
+    }
     const dataDir = expandDataDir(getKunRuntimeSettings(settings).dataDir)
     await stopSharedRuntimeForReplacement(dataDir, fetch, sharedRuntimeScope(dataDir))
     await stopKunChildAndWait()

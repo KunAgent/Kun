@@ -367,7 +367,7 @@ async function scenario(input, name, record, persistReport) {
             catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return null; throw error }
             if (!Number.isSafeInteger(discovery.pid) || discovery.pid <= 0 || !processIsAlive(discovery.pid)) return null
             return probeAutomaticRuntime(discovery, { version: name === 'rollback' ? input.baselineVersion : input.version,
-              oldRuntimePid: oldRuntime.pid, guiCreatedAt: relaunched.createdAt, dataDir })
+              oldRuntimePid: oldRuntime.pid, oldRuntimeInstanceId: oldRuntime.instanceId, guiCreatedAt: relaunched.createdAt, dataDir })
           },
           readReconciliation: async () => {
             const state = await readReconciliationState(userData, installerRecovery, join(root, 'installer.log'),
@@ -431,7 +431,15 @@ async function scenario(input, name, record, persistReport) {
       const turn = await request(gui.page, `/v1/threads/${active.thread.id}/turns/${active.turn.turnId}`)
       assert.notEqual(turn.status, 'running')
     }
-    if (process.platform === 'win32') assert.equal(processIsAlive(oldRuntime.pid), false)
+    if (process.platform === 'win32') {
+      const currentRuntime = parseInstallerJson(await readFile(join(dataDir, 'runtime.json'), 'utf8'))
+      assert.notEqual(currentRuntime.instanceId, oldRuntime.instanceId)
+      assert.ok(Date.parse(currentRuntime.startedAt) > Date.parse(oldRuntime.startedAt))
+      if (currentRuntime.pid !== oldRuntime.pid) {
+        const live = await windowsGuiProcesses(executable)
+        assert.equal(live.some(entry => entry.pid === oldRuntime.pid && Date.parse(entry.createdAt) <= Date.parse(oldRuntime.startedAt)), false)
+      }
+    }
     await gui.page.screenshot({ path: join(root, 'after.png') })
     record.version = expectedVersion
     journal.phase('post_upgrade_verified', { version: expectedVersion, pid: gui.processInfo.pid })

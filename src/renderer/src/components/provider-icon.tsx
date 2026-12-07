@@ -207,6 +207,7 @@ const ICON_BY_PRESET_ID: Readonly<Record<string, ProviderBrandIconKey>> = {
   pipellm: 'pipellm',
   siliconflow: 'siliconflow',
   stepfun: 'stepfun',
+  stepthesis: 'stepfun',
   'tencent-tokenhub': 'tencentcloud',
   tencentcloud: 'tencentcloud',
   three02ai: 'ai302',

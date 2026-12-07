@@ -523,9 +523,8 @@ describe.skipIf(process.platform === 'win32' || !existsSync(cliEntry) || !tuiNod
       await waitFor(() => {
         const view = sanitizeTerminalText(tui.screen.view().join('\n'))
         // Formatted for the dialog's inner width, so long labels are elided.
-        return view.includes('GRAPH ·') && view.includes('Phase 1 · Implemen')
+        return view.includes('GRAPH ·') && view.includes('Phase 1 · Implemen') && view.includes('Node')
       }).catch((error) => { throw new Error(`${String(error)}\nPTY screen:\n${tui.screen.view().join('\n')}`) })
-      expect(sanitizeTerminalText(tui.screen.view().join('\n'))).toContain('Node')
 
       terminal.write('\x1b')
       await waitFor(() => !sanitizeTerminalText(tui.screen.view().join('\n')).includes('GRAPH ·'))

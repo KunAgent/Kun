@@ -16,6 +16,7 @@ describe('room popover viewport placement', () => {
       viewportWidth: 900, viewportHeight: 600, width: 280, height: 240, zoom: 1.5, side: 'bottom', align: 'end' })
     expect(placed.left + placed.width).toBeLessThanOrEqual(588)
     expect(placed.top + Math.min(240, placed.maxHeight)).toBeLessThan(350)
+    expect(placed.transformOrigin).toBe(`${420 - placed.left}px ${365 - placed.top}px`)
   })
   it('lets a long action menu grow past the default cap while staying inside the viewport', () => {
     const anchor = { left: 600, right: 640, top: 20, bottom: 52 }

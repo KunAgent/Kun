@@ -1,4 +1,5 @@
 {
+  "workbenchRetryLoad": "ลองอีกครั้ง",
   "appName": "คุน",
   "runtimeStatusRestarting": "คุนกำลังรีสตาร์ทโดยอัตโนมัติ...",
   "runtimeStatusRestartingAttempt": "คุนกำลังรีสตาร์ทโดยอัตโนมัติ (พยายาม {{attempt}}/{{max}})...",

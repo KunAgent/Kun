@@ -1,3 +1,5 @@
+import '../../styles/paired-tabs.css'
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -85,7 +87,7 @@ export function SubagentDetailPanel({ className, onCollapse }: Props): ReactElem
   return (
     <div className={`ds-no-drag flex h-full min-h-0 flex-col overflow-hidden bg-ds-sidebar ${className ?? ''}`}>
       <SubagentPanelHeader onCollapse={onCollapse} />
-      <div role="tablist" aria-label={t('subagents', 'Subagents')} className="mx-4 mb-3 mt-1 grid shrink-0 grid-cols-2 gap-0.5 rounded-[10px] bg-ds-card-muted p-[3px]">
+      <div role="tablist" onKeyDown={selectTabByKey} aria-label={t('subagents', 'Subagents')} className="ds-paired-tabs mx-4 mb-3 mt-1 shrink-0 rounded-[10px] bg-ds-card-muted p-[3px]">
         {([
           ['run', t('subagentsPanel.tab.run', 'This chat'), runCount],
           ['roles', t('subagentsPanel.tab.roles', 'Roles'), null]
@@ -94,10 +96,10 @@ export function SubagentDetailPanel({ className, onCollapse }: Props): ReactElem
             key={id}
             type="button"
             role="tab"
-            aria-selected={tab === id}
+            aria-selected={tab === id} tabIndex={tab === id ? 0 : -1}
             onClick={() => setTab(id)}
             className={`flex h-[30px] items-center justify-center gap-1.5 rounded-[8px] text-[13px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
-              tab === id ? 'bg-ds-card font-semibold text-ds-ink shadow-sm shadow-black/10' : 'font-medium text-ds-muted hover:text-ds-ink'
+              tab === id ? 'font-semibold text-ds-ink' : 'font-medium text-ds-muted hover:text-ds-ink'
             }`}
           >
             {label}

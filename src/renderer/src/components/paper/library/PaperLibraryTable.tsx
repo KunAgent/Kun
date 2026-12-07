@@ -7,6 +7,8 @@ import type {
   PaperUnitReadingActivity
 } from '@shared/paper/paper-library-types'
 import { PaperTitleText } from '../PaperTitleText'
+import { ListExitRow } from '../../sidebar/ListExitRow'
+import type { ListExitEntry } from '../../sidebar/use-list-exit-motion'
 import { PaperReadingHeat } from './PaperReadingHeat'
 
 type Translate = (key: string, opts?: Record<string, unknown>) => string
@@ -131,6 +133,7 @@ function RowCheck({ checked, label, onToggle, quiet }: {
  */
 export function PaperLibraryTable({
   rows,
+  rowEntries,
   sort,
   selection,
   activity,
@@ -146,6 +149,7 @@ export function PaperLibraryTable({
   t
 }: {
   rows: PaperLibraryEntry[]
+  rowEntries?: ListExitEntry<PaperLibraryEntry>[]
   sort: PaperLibrarySort
   selection: ReadonlySet<string>
   activity: Record<string, PaperUnitReadingActivity>
@@ -165,6 +169,7 @@ export function PaperLibraryTable({
   t: Translate
 }): ReactElement {
   const allSelected = rows.length > 0 && rows.every((row) => selection.has(row.unitDir))
+  const renderedRows: ListExitEntry<PaperLibraryEntry>[] = rowEntries ?? rows.map((item) => ({ item, exiting: false }))
   const [wrapRef, compact] = useCompactList()
   const columns = gridColumns(compact)
   return (
@@ -191,23 +196,24 @@ export function PaperLibraryTable({
         <span aria-hidden />
       </div>
       <div role="list" className="flex flex-col gap-0.5">
-        {rows.map((entry) => (
-          <PaperLibraryRow
-            key={entry.unitDir}
-            entry={entry}
-            columns={columns}
-            compact={compact}
-            activity={activity[entry.unitDir]}
-            selected={selection.has(entry.unitDir)}
-            focused={focused === entry.unitDir}
-            onToggle={() => onToggleSelected(entry.unitDir)}
-            onOpen={() => onOpen(entry)}
-            onFocus={onFocus ? () => onFocus(entry) : undefined}
-            onMenu={(x, y) => onMenu(entry, x, y)}
-            sessions={sessionCounts?.[entry.unitDir] ?? 0}
-            onOpenSessions={onOpenSessions ? () => onOpenSessions(entry) : undefined}
-            t={t}
-          />
+        {renderedRows.map(({ item: entry, exiting }) => (
+          <ListExitRow key={entry.unitDir} exiting={exiting} gap={2}>
+            <PaperLibraryRow
+              entry={entry}
+              columns={columns}
+              compact={compact}
+              activity={activity[entry.unitDir]}
+              selected={!exiting && selection.has(entry.unitDir)}
+              focused={!exiting && focused === entry.unitDir}
+              onToggle={() => onToggleSelected(entry.unitDir)}
+              onOpen={() => onOpen(entry)}
+              onFocus={onFocus ? () => onFocus(entry) : undefined}
+              onMenu={(x, y) => onMenu(entry, x, y)}
+              sessions={sessionCounts?.[entry.unitDir] ?? 0}
+              onOpenSessions={onOpenSessions ? () => onOpenSessions(entry) : undefined}
+              t={t}
+            />
+          </ListExitRow>
         ))}
       </div>
     </div>

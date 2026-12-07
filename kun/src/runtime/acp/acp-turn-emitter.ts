@@ -30,6 +30,31 @@ export type AcpDraftEmitterDeps = {
   subagents?: ExternalSubagentRouting
 }
 
+export const ACP_DELTA_COALESCE_MAX_BYTES = 4 * 1024
+export const ACP_DELTA_COALESCE_MAX_DELAY_MS = 40
+
+export type AcpDraftEmitterOptions = {
+  /**
+   * Kun-gateway turns are metered call by call by the loopback gateway
+   * (`source: 'harness-gateway'`); the agent's own report of the same calls
+   * would count them twice.
+   */
+  gatewayMetered?: boolean
+  /** Coalesce fine-grained text/reasoning chunks into bounded persistence events. */
+  coalesceDeltas?: boolean | { maxBytes?: number; maxDelayMs?: number }
+}
+
+type PendingDelegatedDelta = {
+  kind: 'assistant_text_delta' | 'assistant_reasoning_delta'
+  itemKind: 'assistant_text' | 'assistant_reasoning'
+  itemId: string
+  createdAt: string
+  deltaOffset: number
+  parts: string[]
+  bytes: number
+  cumulativeText: string
+}
+
 export class AcpDraftEmitter {
   // Keyed by item id so transports that stream several items per turn (Codex
   // interleaves agentMessage/reasoning itemIds) never corrupt each other's
@@ -38,6 +63,14 @@ export class AcpDraftEmitter {
   private readonly reasoningAccums = new Map<string, string>()
   private readonly materializedItems = new Set<string>()
   private readonly itemTimes = new DelegatedItemTimes()
+  private readonly coalesceEnabled: boolean
+  private readonly coalesceMaxBytes: number
+  private readonly coalesceMaxDelayMs: number
+  private pendingDelta: PendingDelegatedDelta | undefined
+  private deltaTimer: ReturnType<typeof setTimeout> | undefined
+  private deltaWriteTail: Promise<void> = Promise.resolve()
+  private deltaWriteError: unknown
+  private hasDeltaWriteError = false
   /** Bound by Kun after session/new or session/load, never taken from tool parameters. */
   outputLocator?: AcpOutputLocator
 
@@ -45,21 +78,41 @@ export class AcpDraftEmitter {
     private readonly deps: AcpDraftEmitterDeps,
     private readonly threadId: string,
     private readonly turnId: string,
-    /**
-     * Kun-gateway turns are metered call by call by the loopback gateway
-     * (`source: 'harness-gateway'`); the agent's own report of the same calls
-     * would count them twice.
-     */
-    private readonly options: { gatewayMetered?: boolean } = {}
-  ) {}
+    private readonly options: AcpDraftEmitterOptions = {}
+  ) {
+    const cfg = options.coalesceDeltas
+    this.coalesceEnabled = Boolean(cfg)
+    this.coalesceMaxBytes = Math.max(
+      1,
+      Math.floor((typeof cfg === 'object' ? cfg.maxBytes : undefined) ?? ACP_DELTA_COALESCE_MAX_BYTES)
+    )
+    this.coalesceMaxDelayMs = Math.max(
+      1,
+      Math.floor((typeof cfg === 'object' ? cfg.maxDelayMs : undefined) ?? ACP_DELTA_COALESCE_MAX_DELAY_MS)
+    )
+  }
 
   async emitAll(drafts: readonly RuntimeEventDraft[]): Promise<void> {
     for (const draft of drafts) await this.emit(draft)
   }
 
+  async flush(): Promise<void> {
+    this.cancelDeltaTimer()
+    this.enqueuePendingDelta()
+    await this.deltaWriteTail
+    this.throwDeltaWriteError()
+  }
+
+  dispose(): void {
+    this.cancelDeltaTimer()
+    this.pendingDelta = undefined
+  }
+
   async emit(input: RuntimeEventDraft): Promise<void> {
+    this.throwDeltaWriteError()
     if (input.kind === 'usage' && this.options.gatewayMetered) return
     if (this.deps.subagents && isExternalSubagentThreadId(input.threadId)) {
+      await this.flush()
       // A subagent's own step: persisted on its side thread, never this turn.
       if ('item' in input && input.item) await this.deps.subagents.store.apply(input)
       else await this.deps.subagents.store.record(input)
@@ -74,6 +127,7 @@ export class AcpDraftEmitter {
       case 'assistant_text_delta':
       case 'assistant_reasoning_delta': {
         if (!item || !('text' in item) || typeof item.text !== 'string') {
+          await this.flush()
           await this.deps.events.record(draft)
           return
         }
@@ -90,31 +144,59 @@ export class AcpDraftEmitter {
         }
         const next = acc + item.text
         accums.set(item.id, next)
-        const running =
-          item.kind === 'assistant_reasoning' || !textKind
-            ? makeAssistantReasoningItem({
-                id: item.id,
-                threadId: this.threadId,
-                turnId: this.turnId,
-                text: next,
-                status: 'running'
-              })
-            : makeAssistantTextItem({
-                id: item.id,
-                threadId: this.threadId,
-                turnId: this.turnId,
-                text: next,
-                status: 'running'
-              })
-        await this.deps.turns.applyAssistantDelta(
-          this.threadId,
-          { ...running, createdAt: item.createdAt },
-          item.text,
-          draft.deltaOffset
-        )
+        const itemKind = item.kind === 'assistant_reasoning' || !textKind
+          ? 'assistant_reasoning' as const
+          : 'assistant_text' as const
+        if (!this.coalesceEnabled) {
+          await this.persistDelta({
+            kind: draft.kind,
+            itemKind,
+            itemId: item.id,
+            createdAt: item.createdAt,
+            deltaOffset: draft.deltaOffset,
+            parts: [item.text],
+            bytes: Buffer.byteLength(item.text, 'utf8'),
+            cumulativeText: next
+          })
+          return
+        }
+        if (
+          this.pendingDelta &&
+          (this.pendingDelta.kind !== draft.kind || this.pendingDelta.itemId !== item.id)
+        ) {
+          await this.flush()
+        }
+        const chunkBytes = Buffer.byteLength(item.text, 'utf8')
+        if (
+          this.pendingDelta &&
+          this.pendingDelta.bytes > 0 &&
+          this.pendingDelta.bytes + chunkBytes > this.coalesceMaxBytes
+        ) {
+          await this.flush()
+        }
+        if (!this.pendingDelta) {
+          this.pendingDelta = {
+            kind: draft.kind,
+            itemKind,
+            itemId: item.id,
+            createdAt: item.createdAt,
+            deltaOffset: draft.deltaOffset,
+            parts: [item.text],
+            bytes: chunkBytes,
+            cumulativeText: next
+          }
+          if (chunkBytes >= this.coalesceMaxBytes) await this.flush()
+          else this.armDeltaTimer()
+        } else {
+          this.pendingDelta.parts.push(item.text)
+          this.pendingDelta.bytes += chunkBytes
+          this.pendingDelta.cumulativeText = next
+          if (this.pendingDelta.bytes >= this.coalesceMaxBytes) await this.flush()
+        }
         return
       }
       case 'item_created':
+        await this.flush()
         if (item) {
           await this.deps.turns.applyItem(this.threadId, item)
           this.materializedItems.add(item.id)
@@ -125,6 +207,7 @@ export class AcpDraftEmitter {
         return
       case 'tool_call_started':
       case 'tool_call_finished':
+        await this.flush()
         if (item) {
           await this.deps.turns.applyItem(this.threadId, item)
           this.materializedItems.add(item.id)
@@ -133,6 +216,7 @@ export class AcpDraftEmitter {
         await this.deps.events.record(draft)
         return
       case 'item_updated':
+        await this.flush()
         if (item) {
           const updated = await this.deps.turns.updateItem(this.threadId, item.id, item)
           if (!updated) {
@@ -146,7 +230,68 @@ export class AcpDraftEmitter {
         await this.deps.events.record(draft)
         return
       default:
+        await this.flush()
         await this.deps.events.record(draft)
     }
+  }
+
+  private armDeltaTimer(): void {
+    if (this.deltaTimer) return
+    this.deltaTimer = setTimeout(() => {
+      this.deltaTimer = undefined
+      this.enqueuePendingDelta()
+    }, this.coalesceMaxDelayMs)
+    this.deltaTimer.unref?.()
+  }
+
+  private cancelDeltaTimer(): void {
+    if (!this.deltaTimer) return
+    clearTimeout(this.deltaTimer)
+    this.deltaTimer = undefined
+  }
+
+  private enqueuePendingDelta(): void {
+    const pending = this.pendingDelta
+    if (!pending) return
+    this.pendingDelta = undefined
+    this.deltaWriteTail = this.deltaWriteTail.then(async () => {
+      if (this.hasDeltaWriteError) return
+      try {
+        await this.persistDelta(pending)
+      } catch (error) {
+        this.hasDeltaWriteError = true
+        this.deltaWriteError = error
+      }
+    })
+  }
+
+  private async persistDelta(pending: PendingDelegatedDelta): Promise<void> {
+    const chunk = pending.parts.length === 1 ? pending.parts[0]! : pending.parts.join('')
+    const running =
+      pending.itemKind === 'assistant_reasoning'
+        ? makeAssistantReasoningItem({
+            id: pending.itemId,
+            threadId: this.threadId,
+            turnId: this.turnId,
+            text: pending.cumulativeText,
+            status: 'running'
+          })
+        : makeAssistantTextItem({
+            id: pending.itemId,
+            threadId: this.threadId,
+            turnId: this.turnId,
+            text: pending.cumulativeText,
+            status: 'running'
+          })
+    await this.deps.turns.applyAssistantDelta(
+      this.threadId,
+      { ...running, createdAt: pending.createdAt },
+      chunk,
+      pending.deltaOffset
+    )
+  }
+
+  private throwDeltaWriteError(): void {
+    if (this.hasDeltaWriteError) throw this.deltaWriteError
   }
 }

@@ -418,6 +418,7 @@ function KeyValueEditor({
   disabled: boolean
   onChange: (entries: McpKeyValue[]) => void
 }): ReactElement {
+  const { t } = useTranslation('settings')
   const updateEntry = (index: number, patch: Partial<McpKeyValue>): void => {
     onChange(entries.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)))
   }
@@ -449,6 +450,7 @@ function KeyValueEditor({
           />
           <button data-settings-action="danger-ghost" data-settings-size="icon"
             type="button"
+            aria-label={`${t('delete')} ${entry.key || label} ${index + 1}`}
             onClick={() => removeEntry(index)}
             disabled={disabled}
             className="shrink-0 rounded-lg p-1.5 text-ds-muted transition hover:bg-red-500/10 hover:text-red-600 disabled:opacity-55 dark:hover:text-red-300"

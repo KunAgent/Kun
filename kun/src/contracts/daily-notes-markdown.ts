@@ -1,6 +1,8 @@
 // Pure Markdown parser and surgical mutators for Daily Notes tasks, shared by
 // the Kun runtime (Xiao Kun tools) and the desktop Daily Notes renderer.
 
+import { readDailyNoteAttachmentId, stripDailyNoteAttachments } from './daily-notes-attachments.js'
+
 export type DailyNoteQuadrant = 1 | 2 | 3 | 4
 
 export const DAILY_NOTE_QUADRANTS: readonly DailyNoteQuadrant[] = [1, 2, 3, 4]
@@ -21,11 +23,14 @@ export type DailyNoteTask = {
   line: number
   indent: number
   parentLine: number | null
+  taskId?: string
+  idRange?: DailyNoteRange
   done: boolean
   text: string
   quadrant: DailyNoteQuadrant | null
   link: DailyNoteTaskLink | null
   notes: string[]
+  attachmentIds?: string[]
   /** Byte range of all indented descendant lines (notes and sub-tasks), or null when none exist. */
   subRange: DailyNoteRange | null
   /** Count of non-empty descendant lines inside `subRange`. */
@@ -48,6 +53,14 @@ export type DailyNoteTask = {
 }
 
 export type DailyNoteTextChange = { from: number; to: number; insert: string }
+
+export function protectedTodoTitle(title: string): string {
+  return /(?:\s![1-4]|<!--kun:literal-->)$/.test(title) ? title+' <!--kun:literal-->' : title
+}
+export function protectedTodoNote(line: string): string {
+  return !line || line !== line.trim() || /^(?:[-+*]\s+\[|<!--kun:note-->)/.test(line)
+    ? '<!--kun:note-->'+line : line
+}
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const TASK = /^(\s*[-+*]\s+\[)([ xX])\](.*)$/
@@ -130,8 +143,10 @@ export function parseDailyNoteTasks(markdown: string): DailyNoteTask[] {
     if (!match) continue
 
     const taskIndent = /^\s*/.exec(source)![0].length
-    const bodyFrom = offset + match[1].length + 2
-    const rest = match[3]
+    const markerEnd = offset + match[1].length + 2
+    const identity = /^ +<!--kun:todo=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-->/.exec(match[3])
+    const bodyFrom = markerEnd + (identity?.[0].length ?? 0)
+    const rest = match[3].slice(bodyFrom - markerEnd)
     let working = rest
     let quadrant: DailyNoteQuadrant | null = null
     let quadrantRange: DailyNoteRange | null = null
@@ -175,6 +190,7 @@ export function parseDailyNoteTasks(markdown: string): DailyNoteTask[] {
 
     // Collect indented non-task continuation lines directly below this task.
     const notes: string[] = []
+    const attachmentIds: string[] = []
     let blockEnd = end
     for (let next = line + 1; next < rawLines.length; next++) {
       const nextRaw = rawLines[next]
@@ -182,7 +198,10 @@ export function parseDailyNoteTasks(markdown: string): DailyNoteTask[] {
       if (!nextSource.trim() || FENCE.test(nextSource) || TASK.test(nextSource)) break
       const nextIndent = /^\s*/.exec(nextSource)![0].length
       if (nextIndent <= taskIndent) break
-      notes.push(nextSource.trim())
+      const content = nextSource.slice(nextIndent)
+      const attachmentId = readDailyNoteAttachmentId(content)
+      if (attachmentId) attachmentIds.push(attachmentId)
+      else notes.push(identity && content.startsWith('<!--kun:note-->') ? content.slice('<!--kun:note-->'.length) : nextSource.trim())
       blockEnd = lineOffsets[next] + nextSource.length
     }
 
@@ -215,11 +234,13 @@ export function parseDailyNoteTasks(markdown: string): DailyNoteTask[] {
       line,
       indent: taskIndent,
       parentLine,
+      ...(identity ? { taskId: identity[1], idRange: { from: markerEnd, to: bodyFrom } } : {}),
       done: match[2] !== ' ',
-      text: working.trim(),
+      text: identity ? working.trim().replace(/ <!--kun:literal-->$/, '') : working.trim(),
       quadrant,
       link,
       notes,
+      ...(attachmentIds.length ? { attachmentIds } : {}),
       subRange,
       subLineCount,
       marker: offset + match[1].length,
@@ -255,7 +276,7 @@ export function setDailyNoteTaskLinkChange(task: DailyNoteTask, link: DailyNoteL
 
 export function setDailyNoteTaskTitleChange(task: DailyNoteTask, title: string): DailyNoteTextChange {
   const clean = title.replace(/[\r\n]+/g, ' ').trim()
-  return { from: task.bodyFrom, to: task.metaFrom, insert: clean ? ` ${clean}` : ' ' }
+  return { from: task.bodyFrom, to: task.metaFrom, insert: clean ? ` ${task.taskId ? protectedTodoTitle(clean) : clean}` : ' ' }
 }
 
 export function extractDailyNoteTaskSubtree(markdown: string, task: DailyNoteTask): string {
@@ -320,7 +341,7 @@ export function buildDailyNoteTaskPrompt(
   options?: { includeParents?: boolean }
 ): string {
   const tasksByLine = new Map(parseDailyNoteTasks(markdown).map(item => [item.line, item]))
-  const subtree = extractDailyNoteTaskSubtree(markdown, task)
+  const subtree = stripDailyNoteAttachments(extractDailyNoteTaskSubtree(markdown, task))
   const ancestors: DailyNoteTask[] = []
   if (options?.includeParents) {
     let cursor = task.parentLine
@@ -344,7 +365,13 @@ export function buildDailyNoteTaskPrompt(
       lines.push(sub.trim() ? childPad + sub : '')
     }
   }
-  return lines.join('\n')
+  return stripDailyTodoIds(lines.join('\n'))
+}
+
+export function stripDailyTodoIds(text: string): string {
+  return text.replace(/ <!--kun:todo=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-->/g, '')
+    .replace(/ <!--kun:literal-->(?=\s*(?:$|!|\[))/gm, '')
+    .replace(/^(\s*)<!--kun:note-->/gm, '$1')
 }
 
 export function appendDailyNoteTaskChange(
@@ -397,7 +424,16 @@ export function rolloverIncompleteDailyNoteTasks(
   if (openLines.size === 0) return { nextFrom: fromMarkdown, nextTo: toMarkdown, movedCount: 0 }
 
   // Skip open tasks whose parent task is also open so the parent moves its whole subtree intact.
-  const openRoots = allTasks.filter(task => openLines.has(task.line) && (task.parentLine === null || !openLines.has(task.parentLine)))
+  const byLine = new Map(allTasks.map(task => [task.line, task]))
+  const openRoots = allTasks.filter(task => {
+    if (!openLines.has(task.line)) return false
+    let parent = task.parentLine
+    while (parent !== null) {
+      if (openLines.has(parent)) return false
+      parent = byLine.get(parent)?.parentLine ?? null
+    }
+    return true
+  })
   const existingTexts = new Set(parseDailyNoteTasks(toMarkdown).map(task => normalizeTaskText(task.text)))
   const blocksToAppend: string[] = []
   let nextFrom = fromMarkdown
@@ -413,7 +449,7 @@ export function rolloverIncompleteDailyNoteTasks(
       cutFrom -= nextFrom[cutFrom - 2] === '\r' ? 2 : 1
     }
     nextFrom = nextFrom.slice(0, cutFrom) + nextFrom.slice(cutTo)
-    if (!existingTexts.has(normalizeTaskText(task.text))) {
+    if (task.taskId || !existingTexts.has(normalizeTaskText(task.text))) {
       blocksToAppend.unshift(block)
     }
   }

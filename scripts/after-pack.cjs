@@ -100,6 +100,7 @@ const {
   TESSERACT_LSTM_CORE_FILES,
   TESSERACT_NODE_LSTM_ALIASES,
   prunePackedBetterSqliteBuildFiles,
+  validatePackedBetterSqlitePayload,
   prunePackedTesseractResources
 } = require('./after-pack-prune-resources.cjs')
 const KUN_ROOT_HOISTED_DEPENDENCY_PATHS = [
@@ -315,7 +316,7 @@ function prunePackedHoistedKunDependencies(context) {
 
 function prunePackedApplicationPayload(context) {
   prunePackedClaudeCodeBinary(context)
-  prunePackedBetterSqliteBuildFiles(context, { unpackedAppRoot })
+  prunePackedBetterSqliteBuildFiles(context, { unpackedAppRoot, normalizePlatform, normalizeArch })
   prunePackedTesseractResources(context, { unpackedAppRoot })
   checkPackedSanottsRuntime(context, { unpackedAppRoot })
   trimPackedNodePtyPayload(context, { unpackedAppRoot, normalizePlatform, normalizeArch })
@@ -346,15 +347,13 @@ function validatePackedApplicationPayload(context) {
     `on-demand Claude Code binary package ${claudePlatformPackage}`
   )
 
-  const sqliteRoot = join(modules, 'better-sqlite3')
-  assertExists(
-    join(sqliteRoot, 'build', 'Release', 'better_sqlite3.node'),
-    'better-sqlite3 native binding'
-  )
-  assertExists(join(sqliteRoot, 'lib', 'index.js'), 'better-sqlite3 runtime JavaScript')
-  for (const relativePath of BETTER_SQLITE_BUILD_PATHS) {
-    assertMissing(join(sqliteRoot, relativePath), `better-sqlite3 build path ${relativePath}`)
-  }
+  validatePackedBetterSqlitePayload(context, {
+    unpackedAppRoot,
+    normalizePlatform,
+    normalizeArch,
+    assertExists,
+    assertMissing
+  })
 
   const coreRoot = join(modules, 'tesseract.js-core')
   for (const entry of TESSERACT_LSTM_CORE_FILES) {
@@ -637,6 +636,10 @@ async function afterPack(context) {
   await maybeSignBundledOfficeCli(context)
   prunePackedWhisperResources(context)
   ensureNodePtyHelpersExecutable(unpackedAppRoot(context))
+  const packedNativeGuard = join(packedResourcesDir(context), 'native', 'owned-process-guard')
+  if (process.platform !== 'win32' && existsSync(packedNativeGuard)) {
+    chmodSync(packedNativeGuard, 0o755)
+  }
   validateNoBundledControlPayload(packedResourcesDir(context))
   writeRuntimeIntegrityManifest(context, packedResourcesDir(context))
   installCliLaunchers(context)
@@ -659,6 +662,7 @@ exports._internals = {
   claudeAgentSdkPlatformPackage,
   prunePackedClaudeCodeBinary,
   prunePackedBetterSqliteBuildFiles,
+  validatePackedBetterSqlitePayload,
   prunePackedTesseractResources,
   prunePackedKunBinLaunchers,
   prunePackedHoistedKunDependencies,

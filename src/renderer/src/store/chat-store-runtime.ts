@@ -26,13 +26,15 @@ import type { TurnCompleteNotificationSource } from '@shared/kun-gui-api'
 import { isBackgroundShellNoticeUserMessage } from '@shared/background-shell-notice'
 import type { ChatState } from './chat-store-types'
 import { drainBackgroundQueuedMessage } from './chat-store-background-queue'
-import { isPendingQueuedMessage, saveQueuedMessagesForThread } from './queued-message-persistence'
+import { isPendingQueuedMessage, pauseQueuedMessagesForInterrupt, saveQueuedMessagesForThread } from './queued-message-persistence'
+import { armBusyWatchdog, createHeartbeatStaleBusyProbe, isQueueBlockingRuntimeErrorCode } from './chat-store-heartbeat-watchdog'
 import {
   clearThreadAwaitingUserInput,
   markThreadAwaitingUserInput,
   withoutAwaitingUserInput
 } from './awaiting-user-input-registry'
 import { reconcileCompletedTurnFromThreadDetail } from './chat-store-runtime-reconcile'
+import { applyThreadRuntimeState, runtimeStateMatchesThread } from './chat-store-thread-activity-reconcile'
 import { createBatchedStoreAccess } from './chat-store-batch'
 import { hydrateBlockModelLabels, isClawThread } from './chat-store-helpers'
 import {
@@ -85,7 +87,6 @@ import {
   receiveGraphRuntimeEvent
 } from '../graph/graph-store'
 import {
-  armBusyWatchdog as armBusyWatchdogImpl,
   clearBusyWatchdog,
   resetBusyRecoveryAttempts,
   syncTurnCompletionPoll as syncTurnCompletionPollImpl
@@ -93,7 +94,6 @@ import {
 
 import {
   BUSY_WATCHDOG_MS,
-  MAX_BUSY_RECOVERY_ATTEMPTS,
   MAX_PENDING_CHILD_TOOL_UPDATES,
   clearRuntimeStreamRecoveringError,
   clearWatchedCompletionNotification,
@@ -108,8 +108,6 @@ import {
   watchCompletionNotificationSources
 } from './chat-store-runtime-notifications'
 import {
-  finalizeTurnTiming,
-  flushLiveBlocks,
   goalTimelineText,
   isDetachedSubagentToolEvent,
   publishLiveOfficePreviewForToolEvent,
@@ -126,29 +124,8 @@ import {
 } from './thread-presentation-readiness'
 
 export * from './chat-store-runtime-reexports'
+export { armBusyWatchdog } from './chat-store-heartbeat-watchdog'
 export type { ThreadEventSinkBinding } from './thread-presentation-readiness'
-
-export function armBusyWatchdog(
-  set: (partial: Partial<ChatState> | ((state: ChatState) => Partial<ChatState>)) => void,
-  get: () => ChatState
-): void {
-  armBusyWatchdogImpl(set, get, {
-    timeoutMs: BUSY_WATCHDOG_MS,
-    maxAttempts: MAX_BUSY_RECOVERY_ATTEMPTS,
-    finalizeBusyState: finalizeTurnTiming,
-    // Settle stuck running/pending blocks alongside the live flush: a
-    // timed-out turn that leaves a tool block "running" keeps
-    // hasPendingRuntimeWork true, which queues every later message
-    // forever ("queued, sends after current reply") with nothing to
-    // drain it.
-    flushLiveBlocks: (state, base) => {
-      const flushed = flushLiveBlocks(state, base)
-      const blocks = settlePendingRuntimeWorkAfterInterrupt(flushed.blocks ?? state.blocks)
-      return { ...flushed, blocks }
-    },
-    busyTimeoutMessage: () => i18n.t('common:busyTimeout', { minutes: Math.round((BUSY_WATCHDOG_MS * MAX_BUSY_RECOVERY_ATTEMPTS) / 60_000) })
-  })
-}
 
 export function syncTurnCompletionPoll(
   set: (partial: Partial<ChatState> | ((state: ChatState) => Partial<ChatState>)) => void,
@@ -165,6 +142,7 @@ export function syncTurnCompletionPoll(
     },
     loadThreadStates: async (_state, threadIds) => {
       const provider = getProvider()
+      const watchKeys = new Map(threadIds.map((id) => [id, watchCompletionNotificationKeys.get(id)]))
       const results = await loadProviderThreadStates(provider, threadIds)
       return results.map((result) => result.ok
         ? {
@@ -172,9 +150,7 @@ export function syncTurnCompletionPoll(
             ok: true as const,
             state: {
               ...result.state,
-              ...(watchCompletionNotificationKeys.get(result.id)
-                ? { completionWatchKey: watchCompletionNotificationKeys.get(result.id) }
-                : {})
+              completionWatchKey: watchKeys.get(result.id)
             }
           }
         : {
@@ -193,12 +169,12 @@ export function syncTurnCompletionPoll(
       // claim so they never fire for a watch that was not actually removed.
       let claimed: typeof done = []
       setState((snapshot) => {
-        const accepted = done.filter(({ id, completionWatchKey, latestTurnId }) => {
-          if (!snapshot.watchTurnCompletion[id]) return false
-          if (
-            completionWatchKey &&
-            watchCompletionNotificationKeys.get(id) !== completionWatchKey
-          ) return false
+        const currentById = new Map(snapshot.threads.map((thread) => [thread.id, thread]))
+        const accepted = done.filter((completion) => {
+          const { id, completionWatchKey, latestTurnId } = completion
+          if (!snapshot.watchTurnCompletion[id] || watchCompletionNotificationKeys.get(id) !== completionWatchKey) return false
+          const current = currentById.get(id)
+          if (current && !runtimeStateMatchesThread(completion, current)) return false
           // A slow poll can answer for an already-replaced turn. Never claim
           // the newer watch with terminal evidence whose turn identity no
           // longer matches the thread's current turn.
@@ -225,19 +201,17 @@ export function syncTurnCompletionPoll(
           unreadThreadIds,
           threads: snapshot.threads.map((thread) => {
             const completion = completedById.get(thread.id)
-            if (!completion) return thread
-            return {
-              ...thread,
-              status: thread.archived ? thread.status : 'idle',
-              ...(completion.latestTurnId ? { latestTurnId: completion.latestTurnId } : {}),
-              ...(completion.latestTurnStatus ? { latestTurnStatus: completion.latestTurnStatus } : {})
-            }
+            return completion ? applyThreadRuntimeState(thread, completion) : thread
+          }),
+          adeThreads: (snapshot.adeThreads ?? []).map((thread) => {
+            const completion = completedById.get(thread.id)
+            return completion ? applyThreadRuntimeState(thread, completion) : thread
           })
         }
       })
       if (claimed.length === 0) return
       const notificationState = getState()
-      for (const { id, completionWatchKey, latestTurnId } of claimed) {
+      for (const { id, completionWatchKey, latestTurnId, latestTurnStatus } of claimed) {
         const notificationSource = watchCompletionNotificationSources.get(id)
         notifyTurnComplete(
           id,
@@ -248,7 +222,8 @@ export function syncTurnCompletionPoll(
         )
         clearWatchedCompletionNotification(id)
         invalidateThreadSnapshot(id)
-        await drainBackgroundQueuedMessage({
+        if (latestTurnStatus !== 'failed' && latestTurnStatus !== 'aborted') {
+          await drainBackgroundQueuedMessage({
           threadId: id,
           completedTurnId: latestTurnId,
           provider: getProvider(),
@@ -264,7 +239,8 @@ export function syncTurnCompletionPoll(
               void getState().recoverActiveTurn()
             }
           }
-        })
+          })
+        }
       }
       void getState().refreshThreads()
     },
@@ -339,11 +315,25 @@ export function buildThreadEventSink(
     syncTurnCompletionPoll,
     loadThreadDetail
   })
+  const heartbeatProbe = createHeartbeatStaleBusyProbe({
+    threadId: boundThreadId,
+    timeoutMs: BUSY_WATCHDOG_MS,
+    get,
+    isCurrentStream,
+    reconcileIdle: () => {
+      const s = get()
+      void reconcileCompletedTurnFromThreadDetail({
+        threadId: boundThreadId || s.activeThreadId, turnId: s.currentTurnId,
+        userBlockId: s.currentTurnUserId, loadThreadDetail, set, get
+      })
+    }
+  })
 
   return {
     runEventBatch: (work) => batch.run(work),
     onSeq: (seq) => {
       if (!isCurrentStream()) return
+      heartbeatProbe.noteRealActivity()
       resetBusyRecoveryAttempts()
       // Every event/heartbeat postpones recovery; only stream inactivity
       // should trip the busy watchdog during a long-running tool call.
@@ -352,6 +342,12 @@ export function buildThreadEventSink(
         ...replayCursorPatch(s, seq),
         error: clearRuntimeStreamRecoveringError(s.error)
       }))
+    },
+    onHeartbeat: (seq) => {
+      if (!isCurrentStream()) return
+      resetBusyRecoveryAttempts()
+      if (get().busy) { armBusyWatchdog(set, get); heartbeatProbe.onHeartbeat() }
+      set((s) => ({ ...replayCursorPatch(s, seq), error: clearRuntimeStreamRecoveringError(s.error) }))
     },
     onReplaySynchronized: (cursor) => {
       if (!isCurrentStream()) return
@@ -621,10 +617,17 @@ export function buildThreadEventSink(
           get
         })
       }
+      const queueBlockedByInterrupt = terminal && isQueueBlockingRuntimeErrorCode(getRuntimeErrorCode(err))
+      if (queueBlockedByInterrupt && state.activeThreadId && get().queuedMessages.length > 0) {
+        const paused = pauseQueuedMessagesForInterrupt(get().queuedMessages)
+        set({ queuedMessages: paused })
+        saveQueuedMessagesForThread(state.activeThreadId, paused)
+      }
       if (terminal) {
         runEffects(terminalFailureProjectionEffects(
           state.activeThreadId,
-          !get().queuedMessages.some(isPendingQueuedMessage)
+          !get().queuedMessages.some(isPendingQueuedMessage),
+          !queueBlockedByInterrupt
         ))
         return
       }

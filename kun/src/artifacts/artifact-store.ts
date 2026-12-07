@@ -67,6 +67,7 @@ export type ReadRangeOptions = {
 export interface ArtifactStore {
   put(input: PutArtifactInput): Promise<PutArtifactResult>
   releaseOwner?(ownerId: string): Promise<{ released: number; deleted: number }>
+  releaseOwners?(ownerIds: readonly string[]): Promise<{ released: number; deleted: number }>
   delete?(id: string): Promise<void>
   list?(): Promise<StoredArtifactMeta[]>
   get(id: string): Promise<string | null>
@@ -242,12 +243,20 @@ export class InMemoryArtifactStore implements ArtifactStore {
   }
 
   async releaseOwner(ownerId: string): Promise<{ released: number; deleted: number }> {
+    return this.releaseOwners([ownerId])
+  }
+
+  async releaseOwners(ownerIds: readonly string[]): Promise<{ released: number; deleted: number }> {
+    const owners = new Set(ownerIds.filter(Boolean))
+    if (owners.size === 0) return { released: 0, deleted: 0 }
     let released = 0
     let deleted = 0
     for (const [id, current] of this.metas) {
-      if (current.retention !== 'linked' || !current.linkedOwners?.includes(ownerId)) continue
-      released += 1
-      const linkedOwners = current.linkedOwners.filter((owner) => owner !== ownerId)
+      if (current.retention !== 'linked' || !current.linkedOwners?.length) continue
+      const linkedOwners = current.linkedOwners.filter((owner) => !owners.has(owner))
+      const matched = current.linkedOwners.length - linkedOwners.length
+      if (matched === 0) continue
+      released += matched
       if (linkedOwners.length === 0) {
         this.contents.delete(id)
         this.metas.delete(id)
@@ -277,6 +286,10 @@ export class InMemoryArtifactStore implements ArtifactStore {
 export class FileArtifactStore implements ArtifactStore {
   private ready?: Promise<void>
   private writeQueue: Promise<unknown> = Promise.resolve()
+  private linkedOwnersIndex: {
+    byOwner: Map<string, Set<string>>
+    byArtifact: Map<string, Set<string>>
+  } | null = null
 
   constructor(
     private readonly dir: string,
@@ -326,6 +339,7 @@ export class FileArtifactStore implements ArtifactStore {
           await writeFile(metaTemporaryPath, JSON.stringify(meta), { encoding: 'utf8', mode: 0o600 })
           await rename(contentTemporaryPath, this.contentPath(id))
           await rename(metaTemporaryPath, this.metaPath(id))
+          this.indexArtifactMeta(meta)
         } finally {
           await Promise.all([
             rm(contentTemporaryPath, { force: true }),
@@ -341,6 +355,7 @@ export class FileArtifactStore implements ArtifactStore {
             encoding: 'utf8',
             mode: 0o600
           })
+          this.indexArtifactMeta(meta)
         }
       }
       return { meta, summary, deduped }
@@ -363,30 +378,56 @@ export class FileArtifactStore implements ArtifactStore {
         rm(this.contentPath(id), { force: true }),
         rm(this.metaPath(id), { force: true })
       ])
+      this.removeArtifactFromOwnerIndex(id)
     })
   }
 
   async releaseOwner(ownerId: string): Promise<{ released: number; deleted: number }> {
+    return this.releaseOwners([ownerId])
+  }
+
+  async releaseOwners(ownerIds: readonly string[]): Promise<{ released: number; deleted: number }> {
+    const owners = new Set(ownerIds.filter(Boolean))
+    if (owners.size === 0) return { released: 0, deleted: 0 }
     return this.enqueueWrite(async () => {
+      const index = await this.ensureLinkedOwnersIndex()
+      const candidateIds = new Set<string>()
+      for (const ownerId of owners) {
+        const ids = index.byOwner.get(ownerId)
+        if (!ids) continue
+        for (const id of ids) candidateIds.add(id)
+      }
+      if (candidateIds.size === 0) return { released: 0, deleted: 0 }
       let released = 0
       let deleted = 0
-      const metas = await this.list()
-      for (const current of metas) {
-        if (current.retention !== 'linked' || !current.linkedOwners?.includes(ownerId)) continue
-        released += 1
-        const linkedOwners = current.linkedOwners.filter((owner) => owner !== ownerId)
+      for (const id of candidateIds) {
+        const current = await this.stat(id)
+        if (!current || current.retention !== 'linked' || !current.linkedOwners?.length) {
+          this.removeArtifactFromOwnerIndex(id)
+          continue
+        }
+        const linkedOwners = current.linkedOwners.filter((owner) => !owners.has(owner))
+        const matched = current.linkedOwners.length - linkedOwners.length
+        if (matched === 0) {
+          this.indexArtifactMeta(current)
+          continue
+        }
+        released += matched
         if (linkedOwners.length === 0) {
           await Promise.all([
             rm(this.contentPath(current.id), { force: true }),
             rm(this.metaPath(current.id), { force: true })
           ])
+          this.removeArtifactFromOwnerIndex(current.id)
           deleted += 1
           continue
         }
-        await writeFile(this.metaPath(current.id), JSON.stringify({ ...current, linkedOwners }), {
+        const updated: StoredArtifactMeta = { ...current, linkedOwners }
+        await writeFile(this.metaPath(current.id), JSON.stringify(updated), {
           encoding: 'utf8',
           mode: 0o600
         })
+        this.indexArtifactMeta(updated)
       }
       return { released, deleted }
     })
@@ -484,18 +525,25 @@ export class FileArtifactStore implements ArtifactStore {
 
   async list(): Promise<StoredArtifactMeta[]> {
     await this.ensureDir()
-    const entries = await readdir(this.dir).catch(() => [])
-    return (await Promise.all(entries
+    const entries = (await readdir(this.dir).catch(() => []))
       .filter((entry) => entry.endsWith('.json'))
-      .map(async (entry) => {
+    if (entries.length === 0) return []
+    const metas: StoredArtifactMeta[] = []
+    const concurrency = 32
+    let nextIndex = 0
+    await Promise.all(Array.from({ length: Math.min(concurrency, entries.length) }, async () => {
+      while (nextIndex < entries.length) {
+        const entry = entries[nextIndex]!
+        nextIndex += 1
         try {
-          return JSON.parse(await readFile(join(this.dir, entry), 'utf8')) as StoredArtifactMeta
+          const meta = JSON.parse(await readFile(join(this.dir, entry), 'utf8')) as StoredArtifactMeta
+          if (meta && isValidArtifactId(meta.id)) metas.push(meta)
         } catch {
-          return null
+          // Ignore corrupt or concurrently removed metadata files.
         }
-      })))
-      .filter((meta): meta is StoredArtifactMeta =>
-        Boolean(meta && isValidArtifactId(meta.id)))
+      }
+    }))
+    return metas
   }
 
   private async enforceQuota(incomingBytes: number): Promise<void> {
@@ -507,6 +555,50 @@ export class FileArtifactStore implements ArtifactStore {
     if (totalBytes + incomingBytes > maxTotalBytes || metas.length + 1 > maxArtifacts) {
       throw new Error('artifact store quota exceeded; remove unneeded artifacts before retrying')
     }
+  }
+
+  private async ensureLinkedOwnersIndex(): Promise<{
+    byOwner: Map<string, Set<string>>
+    byArtifact: Map<string, Set<string>>
+  }> {
+    if (!this.linkedOwnersIndex) {
+      this.linkedOwnersIndex = { byOwner: new Map(), byArtifact: new Map() }
+      for (const meta of await this.list()) {
+        this.indexArtifactMeta(meta)
+      }
+    }
+    return this.linkedOwnersIndex
+  }
+
+  private indexArtifactMeta(meta: StoredArtifactMeta): void {
+    if (!this.linkedOwnersIndex) return
+    this.removeArtifactFromOwnerIndex(meta.id)
+    if (meta.retention !== 'linked' || !meta.linkedOwners?.length) return
+    const owners = new Set(meta.linkedOwners.filter(Boolean))
+    if (owners.size === 0) return
+    this.linkedOwnersIndex.byArtifact.set(meta.id, owners)
+    for (const owner of owners) {
+      let ids = this.linkedOwnersIndex.byOwner.get(owner)
+      if (!ids) {
+        ids = new Set()
+        this.linkedOwnersIndex.byOwner.set(owner, ids)
+      }
+      ids.add(meta.id)
+    }
+  }
+
+  private removeArtifactFromOwnerIndex(id: string): void {
+    const index = this.linkedOwnersIndex
+    if (!index) return
+    const owners = index.byArtifact.get(id)
+    if (!owners) return
+    for (const owner of owners) {
+      const ids = index.byOwner.get(owner)
+      if (!ids) continue
+      ids.delete(id)
+      if (ids.size === 0) index.byOwner.delete(owner)
+    }
+    index.byArtifact.delete(id)
   }
 
   private async enqueueWrite<T>(operation: () => Promise<T>): Promise<T> {

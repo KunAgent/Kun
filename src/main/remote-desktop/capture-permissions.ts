@@ -9,9 +9,9 @@ export function permitsDesktopCapture(permission: string, details: CapturePermis
   if (details.isMainFrame === false) return false
   if (permission === 'display-capture') return systemLoopback || !details.mediaTypes?.includes('audio')
   if (permission !== 'media') return false
-  // Electron 43.1 reports display requests as media + [], and display checks as
-  // media + "unknown". Camera/microphone requests have nonempty mediaTypes.
-  // https://github.com/electron/electron/blob/v43.1.0/shell/browser/web_contents_permission_helper.cc
+  // Electron 45+ reports display capture as display-capture. Keep the narrow
+  // media + [] / "unknown" fallback for older Electron semantics; camera and
+  // microphone requests always carry nonempty mediaTypes.
   return phase === 'request'
     ? Array.isArray(details.mediaTypes) && details.mediaTypes.length === 0
     : details.mediaType === 'unknown'

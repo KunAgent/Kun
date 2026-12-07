@@ -1,3 +1,6 @@
+import { SettingsReadFailure } from './SettingsReadFailure'
+import { openHarnessAccountSettings } from '../lib/harness-account-settings'
+import type { ManagedHarnessAccountId } from '../../../../kun/src/contracts/harness-accounts'
 import {
   APP_LOCALE_OPTIONS,
   DEFAULT_MODEL_PROVIDER_ID,
@@ -130,6 +133,7 @@ export function InitialSetupDialog(): ReactElement {
   const [recoveringCredentials, setRecoveringCredentials] = useState(false)
   const [credentialRecoveryRequired, setCredentialRecoveryRequired] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   /** The permission the user picked but did not confirm in Main's prompt. */
   const [declinedPermission, setDeclinedPermission] = useState<KunToolPermissionMode | null>(null)
   const formRef = useRef<AppSettingsV1 | null>(null)
@@ -173,9 +177,9 @@ export function InitialSetupDialog(): ReactElement {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
       })
     return () => { cancelled = true }
-    // The guide reads settings once per opening.
+    // A failed read can be retried without restarting the guide.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [loadAttempt])
 
   const updateForm = (patch: SetupFormPatch): void => {
     const current = formRef.current
@@ -369,14 +373,17 @@ export function InitialSetupDialog(): ReactElement {
     leave(() => finishInitialSetup({ mode: initialSetupMode, openCode, closeInitialSetup }))
   }
 
-  const openAgentCenter = (): void => {
-    leave(() => {
+  const openAgentCenter = (owner?: ManagedHarnessAccountId): void => {
+    const navigate = (): void => {
       closeInitialSetup()
-      openSettings('agentsHarnesses')
-    })
+      if (owner) openHarnessAccountSettings(owner, openSettings)
+      else openSettings('agentsHarnesses')
+    }
+    if (saved) leave(navigate)
+    else handleClose(navigate)
   }
 
-  const handleClose = (): void => {
+  const handleClose = (destination?: () => void): void => {
     if (!closeAllowed) return
     if (saved) { finish(); return }
     setSaving('saving')
@@ -384,24 +391,23 @@ export function InitialSetupDialog(): ReactElement {
     void dismissInitialSetup({
       mode: initialSetupMode,
       persistCompletion: async () => {
-        const next = await rendererRuntimeClient.setSettings({ initialSetupCompleted: true })
+        const next = await rendererRuntimeClient.setSettings({ initialSetupCompleted: true,
+          ...(destination && form ? { locale: form.locale, theme: form.theme } : {}) })
         emitRendererSettingsChanged(next)
       },
       reloadUiSettings,
       probeRuntime,
-      closeInitialSetup
-    }).catch((e: unknown) => {
-      reportSetupError(e)
-    }).finally(() => {
-      setSaving(null)
-    })
+      closeInitialSetup: destination ?? closeInitialSetup
+    }).catch(reportSetupError).finally(() => setSaving(null))
   }
 
   if (!form || !drafts) {
     return (
       <div className="ds-no-drag fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4 backdrop-blur-md dark:bg-black/70">
         <div className="rounded-xl border border-ds-border bg-ds-card/95 px-5 py-4 text-sm text-ds-muted shadow-panel backdrop-blur-xl">
-          {error ?? t('loading')}
+          {error ? <SettingsReadFailure message={error} onBack={closeAllowed ? closeInitialSetup : undefined}
+            onRetry={() => { setError(null); setLoadAttempt(value => value + 1) }} />
+            : <span role="status">{t('loading')}</span>}
         </div>
       </div>
     )
@@ -530,7 +536,8 @@ export function InitialSetupDialog(): ReactElement {
         onTheme={(theme: ThemePref) => { updateForm({ theme }); applyTheme(theme) }}
       />
     )
-    footer = <><span />{primaryButton(t('onboarding.welcome.start'))}</>
+    footer = <><button type="button" className="kun-onb-ghost" disabled={busy} onClick={() => openAgentCenter()}>
+      {t('onboarding.ready.openAgentCenter')}</button>{primaryButton(t('onboarding.welcome.start'))}</>
   } else if (step === 'model') {
     title = t('onboarding.model.title')
     if (modelPhase === 'pick') {
@@ -607,7 +614,7 @@ export function InitialSetupDialog(): ReactElement {
   } else if (step === 'agents') {
     title = t('onboarding.agents.title')
     subtitle = t('onboarding.agents.subtitle')
-    body = <OnboardingAgentsStep settings={harnessSettings} patch={harness.patch} beforeCheck={harness.beforeCheck} />
+    body = <OnboardingAgentsStep settings={harnessSettings} patch={harness.patch} beforeCheck={harness.beforeCheck} onManageAccount={openAgentCenter} />
     footer = (
       <>
         {backButton()}
@@ -649,7 +656,7 @@ export function InitialSetupDialog(): ReactElement {
     )
     footer = (
       <>
-        <button type="button" className="kun-onb-ghost" onClick={openAgentCenter} disabled={leaving}>
+        <button type="button" className="kun-onb-ghost" onClick={() => openAgentCenter()} disabled={leaving}>
           <LayoutGrid size={16} strokeWidth={1.8} aria-hidden="true" />{t('onboarding.ready.openAgentCenter')}
         </button>
         {primaryButton(t(isPreview ? 'onboarding.ready.done' : 'onboarding.ready.start'), { large: true })}
@@ -672,7 +679,7 @@ export function InitialSetupDialog(): ReactElement {
       optional={step === 'agents' || step === 'account'}
       skipLabel={t(isPreview ? 'onboarding.close' : saved ? 'onboarding.skipRest' : 'onboarding.skip')}
       skipDisabled={busy}
-      onSkip={closeAllowed && step !== 'ready' ? handleClose : undefined}
+      onSkip={closeAllowed && step !== 'ready' ? () => handleClose() : undefined}
       onStepSelect={(target) => {
         if (target === 'model') setModelPhase(saved ? 'configure' : 'pick')
         goTo(target)

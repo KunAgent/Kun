@@ -158,5 +158,12 @@
   "directTurnFact_files": "改动文件",
   "directTurnFact_approvals": "确认",
   "directTurnFact_failed": "失败步骤",
-  "directTurnOpenRun": "在 Agent 会话中查看这一轮"
+  "directTurnOpenRun": "在 Agent 会话中查看这一轮",
+  "directActivityViewProcess": "查看过程",
+  "directActivityViewing": "正在查看",
+  "directActivityStep": "第 {{count}} 步",
+  "directActivityEarlier": "+{{count}} 更早",
+  "directComposerLiveHint": "{{name}} 正在回复 · 补充内容会并入当前回复",
+  "directTurnStepsCount_one": "{{count}} 步",
+  "directTurnStepsCount_other": "{{count}} 步"
 }

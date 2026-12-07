@@ -5,8 +5,10 @@ import type { ProviderQuotaSourceSnapshot } from './provider-quota-service-core.
 import { providerQuotaIdentity } from './provider-quota-security.js'
 import { validClaudeToken } from './provider-subscription-quota-metrics.js'
 import { parseStoredCodexOAuthCredentials } from './codex-oauth-credential-refresher.js'
+import { isAntigravitySubscriptionProfile } from './antigravity-native-quota-profile.js'
+import { CURSOR_SUBSCRIPTION_METER_IDS } from './cursor-subscription-quota.js'
 
-export type NativeSubscriptionProfileResolver = (harnessId: 'claude-code' | 'codex' | 'antigravity' | 'devin') => Promise<ProviderQuotaProbeProfile | undefined>
+export type NativeSubscriptionProfileResolver = (harnessId: 'claude-code' | 'codex' | 'devin') => Promise<ProviderQuotaProbeProfile | undefined>
 type Selection = { profile: ProviderQuotaProbeProfile; supported: boolean }
 
 /** The composer's exact billing route, with no model-name/preset-first account inference. */
@@ -18,34 +20,38 @@ export async function queryComposerSubscriptionQuota(query: ComposerSubscription
   publicScopeKey: (identity: string) => string
 }): Promise<ComposerSubscriptionQuotaResponse> {
   const empty = (): ComposerSubscriptionQuotaResponse => ({ entry: null, refreshedAt: deps.nowIso() })
-  if (!['kun', 'claude-code', 'codex', 'antigravity', 'devin'].includes(query.harnessId) || query.gatewayBinding) return empty()
+  if (!['kun', 'claude-code', 'codex', 'devin', 'antigravity', 'cursor'].includes(query.harnessId) ||
+    query.gatewayBinding || query.credentialMode === 'kun-gateway') return empty()
   const select = async (): Promise<Selection | undefined> => {
     const source = await deps.loadSource()
     const mode = query.credentialMode ?? (query.harnessId === 'kun' ? 'provider' : 'native-login')
     const native = mode === 'native-login'
     const id = query.providerId?.trim() ?? ''
     let profile: ProviderQuotaProbeProfile | undefined
-    if (native && (!id || id === 'default' || (query.harnessId === 'devin' && id === 'native:devin'))) {
-      if ((query.harnessId !== 'claude-code' && query.harnessId !== 'codex' && query.harnessId !== 'antigravity' && query.harnessId !== 'devin') || query.accountId) return undefined
+    if (native && query.harnessId === 'antigravity' && (!id || id === 'default' || id === 'native:antigravity' ||
+      (id === 'antigravity-cli' && !source.profiles.some((item) => item.id === id)))) {
+      if (query.accountId) return undefined
+      profile = source.nativeAntigravityProfile
+    } else if (native && (!id || id === 'default' || (query.harnessId === 'devin' && id === 'native:devin'))) {
+      if ((query.harnessId !== 'claude-code' && query.harnessId !== 'codex' && query.harnessId !== 'devin') || query.accountId) return undefined
       // The SDK uses the runtime default token only when that default itself
       // is the matching subscription route; otherwise it launches the system login.
       const defaultProfile = source.profiles.find((item) => item.id === (source.defaultProviderId ?? 'default'))
       profile = query.harnessId === 'claude-code' && defaultProfile?.kind === 'agent-sdk'
         ? defaultProfile
-        : query.harnessId === 'antigravity' && defaultProfile?.kind === 'antigravity-cli'
-          ? defaultProfile
-          : await deps.native(query.harnessId)
+        : await deps.native(query.harnessId)
     } else {
       if (!id || (native && (query.harnessId === 'codex' || query.harnessId === 'devin'))) return undefined
       profile = source.profiles.find((item) => item.id === id)
       if (query.accountId && profile?.accountId !== query.accountId) return undefined
       if (native && query.harnessId === 'claude-code' && profile?.kind !== 'agent-sdk') return undefined
-      if (native && query.harnessId === 'antigravity' && profile?.kind !== 'antigravity-cli') return undefined
     }
+    if (query.harnessId === 'antigravity' && profile?.kind !== 'antigravity-cli') return undefined
+    if (query.harnessId === 'cursor' && profile?.kind !== 'cursor-sdk') return undefined
     // Legacy single-engine defaults predate preset metadata. Their SDK kind
     // and OAuth credential still identify the exact official account route.
     if (profile?.kind === 'agent-sdk' && !profile.presetId) profile = { ...profile, presetId: 'claude-subscription' }
-    if (profile?.kind === 'antigravity-cli' && !profile.presetId) profile = { ...profile, presetId: 'gemini-subscription' }
+    if (profile?.kind === 'cursor-sdk' && !profile.presetId) profile = { ...profile, presetId: 'cursor-subscription' }
     // A configured SDK route without an explicit/protected credential uses
     // the local Claude login, exactly as the turn factory does. A missing
     // managed credential must never fall through to another account.
@@ -54,14 +60,6 @@ export async function queryComposerSubscriptionQuota(query: ComposerSubscription
       const ambient = await deps.native('claude-code')
       if (ambient) profile = { ...ambient, id: profile.id, name: profile.name, accountId: profile.accountId,
         proxyUrl: profile.proxyUrl || ambient.proxyUrl }
-    }
-    if ((query.harnessId === 'antigravity' || query.harnessId === 'kun') && profile?.kind === 'antigravity-cli' &&
-      profile.id !== 'native:antigravity' && profile.configured !== false &&
-      officialSubscriptionProfile(profile) && !profile.apiKey.trim() && !profile.credentialSourceId) {
-      const ambient = await deps.native('antigravity')
-      profile = ambient
-        ? { ...ambient, id: profile.id, name: profile.name, accountId: profile.accountId ?? ambient.accountId, proxyUrl: profile.proxyUrl || ambient.proxyUrl }
-        : { ...profile, configured: false }
     }
     if (profile && (profile.presetId || profile.id) === 'codex') {
       const stored = parseStoredCodexOAuthCredentials(profile.apiKey)
@@ -93,15 +91,20 @@ export async function queryComposerSubscriptionQuota(query: ComposerSubscription
     try { current = await select() } catch { return empty() }
     if (!current?.supported || providerQuotaIdentity(current.profile) !== identity) continue
     // Only official renewing subscription windows can reach this surface.
-    const metrics = entry.metrics.filter((metric) => metric.unit === 'percent' &&
-      typeof metric.usedPercent === 'number' && Number.isFinite(metric.usedPercent) &&
-      metric.usedPercent >= 0 && metric.usedPercent <= 100)
+    const metrics = entry.metrics.filter((metric) => {
+      const allowedUnit = metric.unit === 'percent' ||
+        (entry.presetId === 'cursor-subscription' && metric.unit === 'USD' && CURSOR_SUBSCRIPTION_METER_IDS.has(metric.id))
+      return allowedUnit &&
+        typeof metric.usedPercent === 'number' && Number.isFinite(metric.usedPercent) &&
+        metric.usedPercent >= 0 && metric.usedPercent <= 100
+    })
     return { entry: { ...entry, metrics, localCost: undefined }, refreshedAt: entry.updatedAt ?? deps.nowIso(), scopeKey: deps.publicScopeKey(identity) }
   }
   return empty()
 }
 
 function officialSubscriptionProfile(profile: ProviderQuotaProbeProfile): boolean {
+  if (profile.kind === 'antigravity-cli') return isAntigravitySubscriptionProfile(profile)
   const preset = profile.presetId || profile.id
   if (profile.authType === 'api-key' || profile.authType === 'none') return false
   if (profile.authProfile?.mode === 'header') return false
@@ -112,9 +115,6 @@ function officialSubscriptionProfile(profile: ProviderQuotaProbeProfile): boolea
   if (preset === 'codex' && profile.kind === 'http' && officialHost(profile.baseUrl, 'chatgpt.com')) {
     return !/^sk-/i.test(profile.apiKey.trim())
   }
-  if (preset === 'gemini-subscription' && profile.kind === 'antigravity-cli') {
-    return !profile.apiKey.trim() && !profile.credentialSourceId
-  }
   if (
     preset === 'devin-subscription' &&
     profile.kind === 'http' &&
@@ -122,6 +122,13 @@ function officialSubscriptionProfile(profile: ProviderQuotaProbeProfile): boolea
       officialHost(profile.baseUrl, 'server-beta.codeium.com'))
   ) {
     return Boolean(profile.apiKey.trim())
+  }
+  if (preset === 'cursor-subscription' && profile.kind === 'cursor-sdk') {
+    if (profile.baseUrl &&
+      !officialHost(profile.baseUrl, 'cursor.com') &&
+      !officialHost(profile.baseUrl, 'www.cursor.com') &&
+      !officialHost(profile.baseUrl, 'api2.cursor.sh')) return false
+    return true
   }
   return false
 }

@@ -82,5 +82,7 @@ export function kunAccountPanelPlacement({ anchor, viewportWidth, viewportHeight
   const width = Math.max(0, Math.min(KUN_ACCOUNT_PANEL_WIDTH, vw - MARGIN * 2))
   const left = Math.min(Math.max(anchor.left / zoom, MARGIN), Math.max(MARGIN, vw - MARGIN - width))
   const top = anchor.top / zoom
-  return { left, bottom: Math.max(MARGIN, vh - top + GAP), width, maxHeight: Math.max(160, top - GAP - MARGIN) }
+  // A short window can leave less than one usable menu above the card.
+  const bottom = Math.max(MARGIN, Math.min(vh - top + GAP, vh - MARGIN - 160))
+  return { left, bottom, width, maxHeight: Math.max(0, vh - bottom - MARGIN) }
 }

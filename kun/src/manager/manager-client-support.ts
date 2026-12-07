@@ -38,7 +38,13 @@ import { sameCanonicalPath } from './canonical-path.js'
 import { KUN_MANAGER_CAPABILITIES } from './service-manager.js'
 import { withRuntimeDataDirAncillaryWriter } from '../server/runtime-data-dir-lease.js'
 
-import { ServiceManagerHttpError, ServiceManagerTransportError } from './usage-errors.js'
+import {
+  isManagerPersistenceRejection,
+  managerErrorCode,
+  ServiceManagerHttpError,
+  ServiceManagerTransportError
+} from './usage-errors.js'
+import { UnadmittedTurnWrite, resumeUnadmittedTurnWrite, waitForManagerPersistence } from './manager-persistence-retry.js'
 import type { ServiceManagerConnection } from './manager-client.js'
 import { openManagerRequestSignal } from './manager-client-lifetime.js'
 
@@ -50,6 +56,8 @@ export type ManagerRequestOptions = {
   signal?: AbortSignal
   /** Explicitly read-only RPCs may retry after an ambiguous socket failure. */
   retrySafe?: boolean
+  /** Only for RPCs that reject with manager_persistence_degraded before execution. */
+  retryRejectedMutation?: boolean | 'fenced-turn'
   /** Bounded transport attempts, only useful for reads or deduplicated writes. */
   maxAttempts?: number
 }
@@ -59,7 +67,25 @@ export async function requestManagerJson(
   path: string,
   options: ManagerRequestOptions
 ): Promise<unknown> {
-  return performManagerRequest(manager, path, options, requireManagerJson, true)
+  // The desktop can rebind its shared connection object after replacement.
+  // A parked write must never follow that object to a different endpoint.
+  if (options.retryRejectedMutation === 'fenced-turn') manager = { discovery: manager.discovery }
+  const deadline = Date.now() + 5 * 60_000
+  for (let rejection = 0; ; rejection++) {
+    try {
+      return await performManagerRequest(manager, path, options, requireManagerJson, true)
+    } catch (error) {
+      if (!(error instanceof UnadmittedTurnWrite)) throw error
+      const wait = openManagerRequestSignal(options.signal, Math.max(1, deadline - Date.now()))
+      try {
+        const body = await resumeUnadmittedTurnWrite(error, manager.discovery, rejection, deadline,
+          options.timeoutMs ?? 5_000, wait.signal, options.fetch ?? fetch)
+        options = { ...options, body }
+      } finally {
+        wait.dispose()
+      }
+    }
+  }
 }
 
 export async function requestManagerResponse(
@@ -106,7 +132,10 @@ async function performManagerAttempts<T>(
 ): Promise<T> {
   const body = options.body === undefined ? undefined : JSON.stringify(options.body)
   const maxAttempts = Math.min(5, Math.max(1, Math.floor(options.maxAttempts ?? 3)))
-  for (let attempt = 0; ; attempt += 1) {
+  const deadline = Date.now() + (options.timeoutMs ?? 5_000)
+  let rejected = 0
+  let attempt = 0
+  for (;;) {
     signal.throwIfAborted()
     let receivedResponse = false
     try {
@@ -122,12 +151,23 @@ async function performManagerAttempts<T>(
       receivedResponse = true
       return await consume(response)
     } catch (error) {
+      if (options.retryRejectedMutation && isManagerPersistenceRejection(error)) {
+        // Never extend the replay window after even one ambiguous transport
+        // attempt. Its original request could still be executing on the server.
+        if (options.retryRejectedMutation === 'fenced-turn' && attempt === 0 && body) {
+          signal.throwIfAborted()
+          throw new UnadmittedTurnWrite(error, body)
+        }
+        await waitForManagerPersistence(error, rejected++, deadline, signal)
+        continue
+      }
       const failure = classifyManagerTransportError(error)
       if (signal.aborted || attempt + 1 >= maxAttempts || !(failure instanceof ServiceManagerTransportError) ||
         (!retrySafe && (receivedResponse || failure.kind !== 'connection_refused'))) throw failure
       // Stay on the authenticated Manager instance. A new Manager requires
       // ownership/lease recovery, never a blind data-plane endpoint swap.
       await delayRequestRetry(100 * (2 ** attempt), undefined, { signal })
+      attempt += 1
     }
   }
 }
@@ -144,15 +184,6 @@ export async function requireManagerJson(response: Response): Promise<unknown> {
     )
   }
   return response.json()
-}
-
-function managerErrorCode(body: string): string | undefined {
-  try {
-    const parsed = JSON.parse(body) as { code?: unknown }
-    return typeof parsed.code === 'string' && parsed.code ? parsed.code : undefined
-  } catch {
-    return undefined
-  }
 }
 
 function classifyManagerTransportError(error: unknown): Error {

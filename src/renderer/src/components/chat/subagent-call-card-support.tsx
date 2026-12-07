@@ -292,7 +292,28 @@ function parseFastContextEvidence(value: unknown): FastContextEvidence | undefin
 function parseDetailObject(detail: string | undefined): Record<string, unknown> | undefined {
   if (!detail || !detail.trim()) return undefined
   try {
-    return recordValue(JSON.parse(detail))
+    const obj = recordValue(JSON.parse(detail))
+    if (!obj) return undefined
+    if (obj.childId !== undefined || obj.evidencePack !== undefined || obj.tasks !== undefined || obj.launcher !== undefined) {
+      return obj
+    }
+    // Unwrap MCP CallToolResult (`{ content: [{ type: 'text', text }] }`) emitted by Codex / Pi / SDK bridges.
+    if (Array.isArray(obj.content)) {
+      for (const entry of obj.content) {
+        const text = recordValue(entry)?.text
+        if (typeof text !== 'string' || !text.trim().startsWith('{')) continue
+        try {
+          const parsed = recordValue(JSON.parse(text))
+          if (parsed) return parsed
+        } catch {
+          // Non-JSON text block.
+        }
+      }
+    }
+    // Unwrap delegated running-call argument wrappers (`{ arguments: { tasks } }` for Codex, `{ rawInput: { tasks } }` for ACP).
+    const nestedArgs = recordValue(obj.arguments) ?? recordValue(obj.rawInput)
+    if (nestedArgs && Array.isArray(nestedArgs.tasks)) return nestedArgs
+    return obj
   } catch {
     return undefined
   }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { withManagerDataMutex } from './data-mutex.js'
+import { withManagerDataMutex, type ManagerDataMutexOperationContext } from './data-mutex.js'
 
 const BASE_URL = 'http://127.0.0.1:19001'
 
@@ -50,6 +50,52 @@ describe('withManagerDataMutex', () => {
       }
     }, identity)
     expect(operations).toEqual(['acquire', 'release'])
+  })
+
+  it('waits on rejected admission without replaying the operation or its commit', async () => {
+    vi.useFakeTimers()
+    stubManagerEnv()
+    const seen: string[] = []
+    const send = managerFetch(async (operation) => {
+      seen.push(operation)
+      if (['acquire', 'commit-begin'].includes(operation) && seen.indexOf(operation) === seen.length - 1) {
+        return jsonResponse({ code: 'manager_persistence_degraded' }, 503)
+      }
+      if (operation === 'acquire') return acquireResponse(true)
+      if (operation === 'commit-begin') return commitResponse(10)
+      return releaseResponse()
+    })
+    vi.stubGlobal('fetch', send)
+    const commit = vi.fn(async () => 'done')
+    const run = vi.fn(({ withCommit }: ManagerDataMutexOperationContext) => withCommit(commit))
+    const pending = withManagerDataMutex('recovery', run)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await pending).toBe('done')
+    expect(seen).toEqual(['acquire', 'acquire', 'commit-begin', 'commit-begin', 'commit-end', 'release'])
+    expect(send.mock.calls[2]?.[0]).toBe(send.mock.calls[3]?.[0])
+    expect(run).toHaveBeenCalledOnce()
+    expect(commit).toHaveBeenCalledOnce()
+  })
+
+  it('stops retrying commit admission immediately when the resource lease is lost', async () => {
+    vi.useFakeTimers()
+    stubManagerEnv()
+    const send = managerFetch(async (operation) => {
+      if (operation === 'acquire') return acquireResponse(true)
+      if (operation === 'commit-begin') return jsonResponse({ code: 'manager_persistence_degraded' }, 503)
+      if (operation === 'renew') return staleResponse()
+      return releaseResponse()
+    })
+    vi.stubGlobal('fetch', send)
+    const commit = vi.fn(async () => undefined)
+    const rejected = expect(withManagerDataMutex('lost', ({ withCommit }) => withCommit(commit)))
+      .rejects.toThrow('lease was lost')
+    await vi.advanceTimersByTimeAsync(3_001)
+    await rejected
+    const attempts = send.mock.calls.length
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(send.mock.calls).toHaveLength(attempts)
+    expect(commit).not.toHaveBeenCalled()
   })
 
   it('runs the operation while token-conditional renewals keep the lease alive', async () => {

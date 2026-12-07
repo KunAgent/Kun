@@ -30,6 +30,32 @@ const LazyWorkbenchApp = lazy(async () => {
   return { default: mod.default }
 })
 
+let workbenchPreload: Promise<void> | null = null
+// Late import keeps this module free of the workbench storage implementation so
+// the gate stays part of the small entry chunk. Memoizing the in-flight promise
+// (instead of letting the loader reassign itself) makes StrictMode's double
+// effect install once; a failed install is forgotten so retry can install again.
+let sharedStorageInstall: Promise<void> | null = null
+
+/**
+ * Warms the workbench bundle while the splash screen still covers runtime
+ * startup. A failed speculative import is dropped instead of cached: the
+ * gated boot retries it through withModuleImportRetry and reports the error.
+ */
+function preloadWorkbenchModules(): Promise<void> {
+  workbenchPreload ??= loadAppModule()
+    .then((module) => module.preloadWorkbenchApp())
+    .catch(() => {
+      workbenchPreload = null
+    })
+  return workbenchPreload
+}
+
+export function resetWorkbenchPreloadForTests(): void {
+  workbenchPreload = null
+  sharedStorageInstall = null
+}
+
 const fallback = <div className="kun-startup__fill bg-ds-canvas" />
 export const STARTUP_STATE_TIMEOUT_MS = 10_000
 
@@ -146,7 +172,11 @@ export function StartupGate({
   const [startupAttempt, setStartupAttempt] = useState(0)
   const [recoveryActionError, setRecoveryActionError] = useState<string | null>(null)
   const [boot, setBoot] = useState<WorkbenchBootState>({ status: 'idle' })
-  const bootRunRef = useRef(0)
+  // One boot attempt at a time. A duplicated effect (StrictMode, or a state
+  // flush that still sees `boot.status === 'idle'`) joins the attempt already
+  // in flight instead of invalidating it, and every attempt always publishes a
+  // terminal ready/error state so the gate can never stay on the splash.
+  const bootInFlightRef = useRef<Promise<void> | null>(null)
 
   useEffect(() => {
     if (storageRelocationMode || runtimeMigrationRecoveryMode) return
@@ -226,21 +256,24 @@ export function StartupGate({
   }, [])
 
   const startWorkbench = useCallback(() => {
-    bootRunRef.current += 1
-    const run = bootRunRef.current
+    if (bootInFlightRef.current) return
     setBoot({ status: 'loading' })
-    void (async () => {
+    bootInFlightRef.current = (async () => {
       try {
         await withModuleImportRetry(async () => {
-          await installSharedBusinessStorageForWorkbench()
+          // Shared business storage must exist before the store boots against
+          // it. The workbench chunk itself is already warmed by the splash
+          // preload, so this import resolves from the module cache instead of
+          // serializing a download behind the install.
+          await installSharedBusinessStorageOnce()
           const app = await loadAppModule()
           await app.prepareWorkbenchApp()
         })
-        if (bootRunRef.current === run) setBoot({ status: 'ready' })
+        setBoot({ status: 'ready' })
       } catch (error) {
-        if (bootRunRef.current === run) {
-          setBoot({ status: 'error', message: workbenchBootErrorMessage(error) })
-        }
+        setBoot({ status: 'error', message: workbenchBootErrorMessage(error) })
+      } finally {
+        bootInFlightRef.current = null
       }
     })()
   }, [])
@@ -261,6 +294,15 @@ export function StartupGate({
     runtimeMigrationRecoveryMode,
     startWorkbench
   ])
+
+  useEffect(() => {
+    if (storageRelocationMode || runtimeMigrationRecoveryMode) return
+    // Desktop keeps the splash while the runtime starts; use that window to
+    // download the workbench bundle instead of waiting for the ready phase.
+    // Remote web pages are excluded so a phone never pulls the desktop chunk.
+    if (window.kunGui?.isRemoteWeb === true) return
+    void preloadWorkbenchModules()
+  }, [storageRelocationMode, runtimeMigrationRecoveryMode])
 
   if (storageRelocationMode) {
     return (
@@ -374,12 +416,17 @@ export function StartupGate({
   )
 }
 
-// Late import keeps this module free of the workbench storage implementation
-// so the gate stays part of the small entry chunk.
-let installSharedBusinessStorageForWorkbench = async (): Promise<void> => {
-  const { installSharedBusinessStorage } = await import('./lib/shared-business-storage')
-  installSharedBusinessStorageForWorkbench = async () => {
-    await installSharedBusinessStorage()
-  }
-  await installSharedBusinessStorageForWorkbench()
+// The install is launched lazily so the gate chunk never pulls the storage
+// implementation, and the in-flight promise is memoized so concurrent callers
+// (StrictMode double effects, a retried boot) share one install.
+function installSharedBusinessStorageOnce(): Promise<void> {
+  if (sharedStorageInstall) return sharedStorageInstall
+  const pending = import('./lib/shared-business-storage')
+    .then(({ installSharedBusinessStorage }) => installSharedBusinessStorage())
+  sharedStorageInstall = pending
+  void pending.catch(() => {
+    // Forget a failed install so the explicit retry path can install again.
+    if (sharedStorageInstall === pending) sharedStorageInstall = null
+  })
+  return pending
 }

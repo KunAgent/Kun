@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react'
+import { namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
+import { useClaudeAccounts } from '../../hooks/use-claude-accounts'
 import { useTranslation } from 'react-i18next'
 import { harnessProfileReady, readyHarnessProfiles } from '@shared/harness-enablement'
 import { kunToolPermissionModeSettings } from '@shared/app-settings'
@@ -11,7 +13,7 @@ import type { SideComposerConfigPatch } from '../../store/chat-store-types'
 import type { SideComposerConfig } from '../../store/side-composer-config'
 import {
   adeHarnessModelGroups, aliasCredentialGroupKey, credentialGroupFromKey,
-  credentialGroupKey, harnessSwitchNeedsConfirmation, type AdeCredentialGroupLabels
+  harnessModelGroupKey, harnessSwitchNeedsConfirmation, offersSystemLoginModels, type AdeCredentialGroupLabels
 } from '../../lib/ade-composer-harness'
 import { useHarnessDefaults } from '../../lib/harness-defaults'
 import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'
@@ -32,8 +34,12 @@ export function useSideComposerControls(input: SideComposerConfig & {
   const rowsLoading = useHarnessStore((state) => state.rowsLoading && state.rows.length === 0)
   const cache = useHarnessStore((state) => state.models[harnessId])
   const providers = useHarnessStore((state) => state.providerGroups[harnessId])
+  const claudeAccounts = useClaudeAccounts(enabled && harnessId === 'claude-code')
+  const accountsError = useHarnessStore((state) => state.claudeAccountsError)
+  const named = namedClaudeAccountId(harnessId, credentialMode, providerId)
   const defaults = useHarnessDefaults(enabled)
   const row = rows.find((entry) => entry.definition.id === harnessId)
+  const systemCatalog = row ? offersSystemLoginModels(row) : harnessId !== 'cursor' && !named
   const isExternalAgent = harnessId !== 'kun'
   const fingerprint = harnessModelFingerprint(row)
   const refreshRows = useCallback(() => {
@@ -43,16 +49,16 @@ export function useSideComposerControls(input: SideComposerConfig & {
     if (hasPendingEnabled) void loadHarnesses(true, { waitMs: 3_000 })
     else void loadHarnesses()
     if (harnessId !== 'kun') {
-      void loadHarnessModels(harnessId, true)
+      if (systemCatalog) void loadHarnessModels(harnessId, true)
       void loadHarnessProviderGroups(harnessId, true)
     }
-  }, [harnessId])
+  }, [harnessId, systemCatalog])
   useEffect(() => { if (enabled) void loadHarnesses(false, { waitMs: 3_000 }) }, [enabled])
   useEffect(() => {
     if (!enabled || harnessId === 'kun') return
-    void loadHarnessModels(harnessId)
+    if (systemCatalog) void loadHarnessModels(harnessId)
     void loadHarnessProviderGroups(harnessId)
-  }, [enabled, harnessId, fingerprint])
+  }, [enabled, harnessId, fingerprint, systemCatalog])
   const labels = useMemo<AdeCredentialGroupLabels>(() => ({
     nativeLogin: t('adeCredential.nativeLogin'), provider: t('adeCredential.provider'),
     kunGateway: t('adeCredential.kunGateway'),
@@ -63,13 +69,13 @@ export function useSideComposerControls(input: SideComposerConfig & {
     }
   }), [groups, t])
   const modelGroups = useMemo(() => isExternalAgent ? adeHarnessModelGroups({
-    row, models: cache?.models ?? [], modelInfo: cache?.modelInfo,
+    row, claudeAccounts, models: cache?.models ?? [], modelInfo: cache?.modelInfo,
     providerGroups: providers?.groups ?? [], aliasGroups: providers?.aliasGroups ?? [],
     labels, hasConfiguredProvider: groups.length > 0
-  }) : groups.filter(isKunModelProviderGroup), [isExternalAgent, row, cache, providers, labels, groups])
+  }) : groups.filter(isKunModelProviderGroup), [isExternalAgent, row, cache, providers, labels, groups, claudeAccounts])
   const modelGroupId = gatewayBinding ? aliasCredentialGroupKey(gatewayBinding)
     : isExternalAgent && credentialMode
-      ? `${credentialGroupKey(credentialMode)}${providerId ? `:${providerId}` : ''}` : providerId
+      ? harnessModelGroupKey(credentialMode, providerId) ?? '' : providerId
   const onModelChange = (nextModel: string, groupId?: string): void => {
     if (!enabled) return
     if (!isExternalAgent) {
@@ -109,7 +115,9 @@ export function useSideComposerControls(input: SideComposerConfig & {
     const catalog = useHarnessStore.getState()
     const native = catalog.models[nextId]
     const providerCatalog = catalog.providerGroups[nextId]
-    const models = profile.credentialMode === 'native-login' ? native?.models ?? nextRow!.definition.staticModels ?? []
+    const models = namedClaudeAccountId(nextId, profile.credentialMode, profile.providerId)
+      ? claudeAccounts?.find((entry) => entry.id === profile.providerId)?.models ?? []
+      : profile.credentialMode === 'native-login' ? native?.models ?? nextRow!.definition.staticModels ?? []
       : providerCatalog?.groups.find((group) => group.providerId === profile.providerId)?.models ?? []
     const alias = profile.gatewayBinding && providerCatalog?.aliasGroups?.find((item) => item.routeId === profile.gatewayBinding!.main.routeId)
     const preferredModel = preference?.model && models.includes(preference.model) ? preference.model : undefined
@@ -127,8 +135,8 @@ export function useSideComposerControls(input: SideComposerConfig & {
     rows: rows.filter(harnessRowRunsTurns), rowsLoading, harnessId,
     harnessLabel: row?.definition.displayName ?? harnessId, isExternalAgent,
     modelGroups, modelProviderId: modelGroupId, pickList: [...new Set(modelGroups.flatMap((group) => group.modelIds))],
-    modelsLoading: cache?.loading === true,
-    modelsError: cache?.error ? cache.errorCode ?? 'unavailable' : undefined,
+    modelsLoading: named ? !claudeAccounts && !accountsError : harnessId === 'cursor' ? providers?.loading === true : cache?.loading === true,
+    modelsError: named ? accountsError && 'unavailable' : harnessId === 'cursor' ? providers?.error && 'unavailable' : cache?.error ? cache.errorCode ?? 'unavailable' : undefined,
     nativeProfileReady: selectedReady,
     selectionReady: selectedReady && (modelReady || (!isExternalAgent && groups.length === 0 && Boolean(model))),
     permissionModes: row?.definition.permissionModes, transport: row?.definition.transport,

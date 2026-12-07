@@ -1,4 +1,5 @@
 {
+  "paperReferencesUnavailable": "このウィンドウでは参考文献や引用を読み込めません。Kun で論文を開き直して再試行してください。",
   "paperWorkspacePreparing": "論文ワークスペースを準備中",
   "paperWorkspacePreparingHint": "論文、ノート、研究のためのローカルスペースを準備しています。",
   "paperWorkspaceUnavailable": "論文ワークスペースを開けません",

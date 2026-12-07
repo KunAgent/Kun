@@ -12,12 +12,15 @@ import {
   SidebarSectionHeader,
   SidebarTreeRow
 } from '../sidebar/SidebarPrimitives'
+import { ListExitRow } from '../sidebar/ListExitRow'
+import type { ListExitController } from '../sidebar/use-list-exit-motion'
 
 type ClawSidebarContentProps = {
   channels: ClawImChannelV1[]
   activeChannelId: string
   activeThreadId: string | null
   runtimeReady: boolean
+  channelExits?: ListExitController<ClawImChannelV1>
   onSelectChannel: (channelId: string) => void
   onAddChannel: () => void
   onResetChannel: (channelId: string) => void
@@ -30,6 +33,7 @@ export function ClawSidebarContent({
   activeChannelId,
   activeThreadId,
   runtimeReady,
+  channelExits,
   onSelectChannel,
   onAddChannel,
   onResetChannel,
@@ -40,6 +44,9 @@ export function ClawSidebarContent({
     () => [...channels].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
     [channels]
   )
+  const renderedChannels = channelExits
+    ? channelExits.merge('claw-sidebar', sortedChannels)
+    : sortedChannels.map((item) => ({ item, exiting: false }))
 
   return (
     <div className="ds-no-drag flex min-h-0 flex-1 flex-col">
@@ -67,7 +74,7 @@ export function ClawSidebarContent({
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-0.5 pb-1">
-        {channels.length === 0 ? (
+        {renderedChannels.length === 0 ? (
           <div className="mx-2 mt-2 rounded-2xl border border-dashed border-ds-border-muted bg-ds-main/35 px-3 py-4">
             <p className="text-[14px] font-medium text-ds-muted">{t('clawNoImTitle')}</p>
             <p className="mt-1 text-[13px] leading-5 text-ds-faint">
@@ -83,9 +90,9 @@ export function ClawSidebarContent({
             </button>
           </div>
         ) : (
-          <div className="space-y-1 pt-1">
-            {sortedChannels.map((channel) => {
-              const active = channel.id === activeChannelId
+          <div className="flex flex-col gap-1 pt-1">
+            {renderedChannels.map(({ item: channel, exiting }) => {
+              const active = !exiting && channel.id === activeChannelId
               const sortedConversations = [...channel.conversations].sort(
                 (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
               )
@@ -100,13 +107,13 @@ export function ClawSidebarContent({
                 || `${providerLabel} · ${channel.model}`
 
               return (
-                <div key={channel.id} className="mb-1">
+                <ListExitRow key={channel.id} exiting={exiting} gap={4}>
                   <SidebarTreeRow
                     active={active}
                     activeVariant="outline"
                     className={disabled ? 'opacity-55' : undefined}
                     title={disabled ? t('clawImDisabledSidebar') : channel.label}
-                    disabled={!runtimeReady || disabled}
+                    disabled={!runtimeReady || disabled || exiting}
                     onClick={() => onSelectChannel(channel.id)}
                     trailing={
                       <span
@@ -122,7 +129,7 @@ export function ClawSidebarContent({
                     actions={
                       <SidebarIconButton
                         onClick={() => onResetChannel(channel.id)}
-                        disabled={!runtimeReady || disabled}
+                        disabled={!runtimeReady || disabled || exiting}
                         title={t('clawClearSession')}
                         ariaLabel={t('clawClearSession')}
                         stopPropagation
@@ -140,7 +147,7 @@ export function ClawSidebarContent({
                       </span>
                     </span>
                   </SidebarTreeRow>
-                </div>
+                </ListExitRow>
               )
             })}
           </div>

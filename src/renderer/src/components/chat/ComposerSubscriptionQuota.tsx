@@ -9,30 +9,16 @@ import {
   quotaSeverity
 } from '../usage/quota-view-model'
 import { quotaResetText } from '../usage/QuotaMeter'
-import { composerQuotaWindowLabel, composerQuotaWindows } from './composer-subscription-quota-model'
+import {
+  composerQuotaCountText,
+  composerQuotaWindowLabel,
+  composerQuotaWindows,
+  formatComposerPlanSummary
+} from './composer-subscription-quota-model'
 import './composer-subscription-quota.css'
 
 const INLINE_RING_RADIUS = 7
 const INLINE_RING_LENGTH = 2 * Math.PI * INLINE_RING_RADIUS
-
-function deduplicatePlanSummary(
-  providerName: string | undefined,
-  summary: string | undefined
-): string | undefined {
-  const trimmedSummary = summary?.trim()
-  if (!trimmedSummary) return undefined
-  const trimmedProvider = providerName?.trim()
-  if (!trimmedProvider) return trimmedSummary
-  const lowerSummary = trimmedSummary.toLowerCase()
-  const lowerProvider = trimmedProvider.toLowerCase()
-  if (lowerSummary === lowerProvider) return undefined
-  const prefix = `${lowerProvider} · `
-  if (lowerSummary.startsWith(prefix)) {
-    const rest = trimmedSummary.slice(prefix.length).trim()
-    return rest || undefined
-  }
-  return trimmedSummary
-}
 
 export function ComposerSubscriptionQuota({ entry, refreshedAt, refreshing, onRefresh }: {
   entry: ProviderQuotaEntry
@@ -50,7 +36,7 @@ export function ComposerSubscriptionQuota({ entry, refreshedAt, refreshing, onRe
   if (!windows.length) return null
   const remainingById = new Map(windows.map((window) => [window.metric.id, window.remainingPercent]))
   const groups = groupQuotaMetrics(windows.map((window) => window.metric))
-  const planSummary = deduplicatePlanSummary(entry.providerName, entry.summary)
+  const planSummary = formatComposerPlanSummary(entry.providerName, entry.summary, entry.presetId)
   const locale = i18n.resolvedLanguage ?? i18n.language
   const updated = Date.parse(entry.updatedAt ?? refreshedAt ?? '')
   const updatedText = Number.isFinite(updated)
@@ -120,15 +106,18 @@ export function ComposerSubscriptionQuota({ entry, refreshedAt, refreshing, onRe
       )) : windows.map(({ metric, remainingPercent }) => {
         const label = composerQuotaWindowLabel(metric, t)
         const remaining = formatPercent(remainingPercent)
+        const count = composerQuotaCountText(metric, locale)
         const reset = quotaResetText(metric, now, t, locale)
+        const valueText = count ? `${count} · ${t('subscriptionQuota.remaining', { percent: remaining })}` : t('subscriptionQuota.remaining', { percent: remaining })
         return <div className="ds-composer-subscription-window" key={metric.id} data-quota-window={metric.id} data-severity={quotaSeverity(100 - remainingPercent)}>
           <div className="ds-composer-subscription-window-heading">
             <span>{label}</span><strong>{t('subscriptionQuota.remaining', { percent: remaining })}</strong>
           </div>
           <div className="ds-composer-subscription-track" role="progressbar" aria-label={t('subscriptionQuota.windowRemaining', { window: label })}
-            aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(remainingPercent)} aria-valuetext={t('subscriptionQuota.remaining', { percent: remaining })}>
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(remainingPercent)} aria-valuetext={valueText}>
             <span style={{ width: `${remainingPercent}%` }} />
           </div>
+          {count ? <p className="ds-composer-subscription-count">{count}</p> : null}
           {reset ? <p className="ds-composer-subscription-reset">{reset}</p> : null}
         </div>
       })}

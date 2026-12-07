@@ -115,9 +115,11 @@ export class LlmDebugRecorder implements LlmDebugSink {
   }
 
   beginHttpAttempt(round: LlmDebugRound, meta: LlmHttpAttemptMeta): ModelRequestTraceRecord {
+    const ws = meta.codexTransfer?.strategy === 'ws-full' || meta.codexTransfer?.strategy === 'ws-delta'
     return this.beginAttempt(round, {
-      transport: 'http',
-      method: 'POST',
+      transport: ws ? 'websocket' : 'http',
+      method: ws ? 'WS' : 'POST',
+      codexTransfer: meta.codexTransfer,
       endpointFormat: meta.endpointFormat,
       attempt: meta.attempt,
       reason: meta.reason,
@@ -192,8 +194,9 @@ export class LlmDebugRecorder implements LlmDebugSink {
   private beginAttempt(
     round: LlmDebugRound,
     meta: {
-      transport: 'http' | 'cli' | 'sdk'
-      method: 'POST' | 'CLI' | 'SDK'
+      codexTransfer?: ModelRequestTraceRecord['codexTransfer']
+      transport: 'http' | 'websocket' | 'cli' | 'sdk'
+      method: 'POST' | 'WS' | 'CLI' | 'SDK'
       endpointFormat: string
       attempt: number
       reason: LlmHttpAttemptReason
@@ -231,6 +234,7 @@ export class LlmDebugRecorder implements LlmDebugSink {
       provider: round.provider,
       model: round.model,
       transport: meta.transport,
+      ...(meta.codexTransfer ? { codexTransfer: meta.codexTransfer } : {}),
       ...(meta.phase ? { phase: meta.phase } : {}),
       ...(meta.failureOrigin ? { failureOrigin: meta.failureOrigin } : {}),
       ...(meta.diagnosticCode ? { diagnosticCode: meta.diagnosticCode } : {}),
@@ -293,11 +297,23 @@ export class LlmDebugRecorder implements LlmDebugSink {
   captureHttpResponse(round: LlmDebugRound, record: ModelRequestTraceRecord, response: Response): void {
     const responseStartedAt = new Date().toISOString()
     record.responseStartedAt = responseStartedAt
-    record.timeToHeadersMs = elapsedMs(record.startedAt, responseStartedAt)
+    if (record.transport === 'websocket' && record.codexTransfer) {
+      record.codexTransfer.firstEventMs = elapsedMs(record.startedAt, responseStartedAt)
+    } else record.timeToHeadersMs = elapsedMs(record.startedAt, responseStartedAt)
+    // The decoder sees a local SSE adapter. Only the upgrade status belongs
+    // to the socket, and adapter-generated HTTP headers are not wire data.
+    const upgraded = record.transport === 'websocket' && response.ok
     record.response = {
-      status: response.status,
-      statusText: response.statusText,
-      headers: round.captureContent ? sanitizeModelTraceHeaders(response.headers) : emptyHeaders()
+      status: upgraded ? 101 : response.status,
+      statusText: upgraded ? 'Switching Protocols' : response.statusText,
+      headers: round.captureContent && !upgraded ? sanitizeModelTraceHeaders(response.headers) : emptyHeaders()
+    }
+    if (record.transport === 'websocket' && !response.ok) {
+      // A later successful HTTP fallback must not turn the refused socket
+      // attempt into a second successful generation in the trajectory.
+      record.status = 'failed'
+      record.diagnosticCode = 'websocket_refused'
+      finishRecord(record)
     }
     if (!round.captureContent) return
     let clone: Response
@@ -497,7 +513,7 @@ export class LlmDebugRecorder implements LlmDebugSink {
     }
     await Promise.all([
       this.store?.deleteThread(threadId),
-      this.contentStore?.deleteThread(threadId)
+      this.contentStore?.deleteThread(threadId, { deferBlobGc: true })
     ])
   }
 
@@ -513,7 +529,10 @@ export class LlmDebugRecorder implements LlmDebugSink {
   }
 
   async shutdown(): Promise<void> {
-    await this.store?.shutdown()
+    await Promise.all([
+      this.store?.shutdown(),
+      this.contentStore?.shutdown()
+    ])
   }
 
   clear(): void {
@@ -562,7 +581,7 @@ export class LlmDebugRecorder implements LlmDebugSink {
         }
       }
       if (record.response) record.response.body = accumulator.finish()
-      record.status = 'completed'
+      if (record.transport !== 'websocket') record.status = 'completed'
     } catch (error) {
       if (record.response) {
         record.response.body = accumulator.finish()

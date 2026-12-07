@@ -16,6 +16,7 @@ import {
   type SidebarWorkspaceGroup
 } from './sidebar-project-selectors'
 import { removeSidebarThreadAssignments, type SidebarFolderRegistry } from './sidebar-folders'
+import type { ListExitController } from '../sidebar/use-list-exit-motion'
 import type {
   MoveThreadDialogState,
   RenameThreadDialogState,
@@ -60,6 +61,8 @@ type Params = {
   onArchiveThread: (threadId: string) => Promise<void>
   onDeleteThread: (threadId: string) => Promise<void>
   onRestoreThread: (threadId: string) => Promise<void>
+  showArchived?: boolean
+  threadExits?: ListExitController<NormalizedThread>
 }
 
 export function createSidebarProjectThreadActions({
@@ -84,7 +87,9 @@ export function createSidebarProjectThreadActions({
   onPinThread,
   onArchiveThread,
   onDeleteThread,
-  onRestoreThread
+  onRestoreThread,
+  showArchived = false,
+  threadExits
 }: Params) {
   const openActionDialog = (dialog: Omit<SidebarActionDialogState, 'submitting'>): void => {
     setActionDialog({ ...dialog, submitting: false })
@@ -129,8 +134,21 @@ export function createSidebarProjectThreadActions({
       confirmLabel: t('sidebarThreadDeleteConfirmButton'),
       danger: true,
       onConfirm: () => withThreadBusy(threadId, async () => {
-        await onDeleteThread(threadId)
-        persistSidebarFolders((current) => removeSidebarThreadAssignments(current, [threadId]))
+        const errorBefore = useChatStore.getState().error
+        threadExits?.hold(threadId)
+        try {
+          await onDeleteThread(threadId)
+          const errorAfter = useChatStore.getState().error
+          if (errorAfter && errorAfter !== errorBefore) {
+            threadExits?.cancel(threadId)
+            return
+          }
+          persistSidebarFolders((current) => removeSidebarThreadAssignments(current, [threadId]))
+          threadExits?.commit(threadId)
+        } catch (error) {
+          threadExits?.cancel(threadId)
+          throw error
+        }
       })
     })
   }
@@ -143,7 +161,23 @@ export function createSidebarProjectThreadActions({
       description: t('sidebarThreadArchiveDialogDescription'),
       detail: t('sidebarThreadArchiveDialogDetail'),
       confirmLabel: t('sidebarThreadArchiveConfirmButton'),
-      onConfirm: () => withThreadBusy(threadId, () => onArchiveThread(threadId))
+      onConfirm: () => withThreadBusy(threadId, async () => {
+        const errorBefore = useChatStore.getState().error
+        const leavesList = !showArchived
+        if (leavesList) threadExits?.hold(threadId)
+        try {
+          await onArchiveThread(threadId)
+          const errorAfter = useChatStore.getState().error
+          if (errorAfter && errorAfter !== errorBefore) {
+            threadExits?.cancel(threadId)
+            return
+          }
+          if (leavesList) threadExits?.commit(threadId)
+        } catch (error) {
+          threadExits?.cancel(threadId)
+          throw error
+        }
+      })
     })
   }
 
@@ -261,7 +295,23 @@ export function createSidebarProjectThreadActions({
   const handleRestoreThread = async (thread: NormalizedThread): Promise<void> => {
     const threadId = thread.id.trim()
     if (!threadId || deletingThreadIds[threadId]) return
-    await withThreadBusy(threadId, () => onRestoreThread(threadId))
+    await withThreadBusy(threadId, async () => {
+      const errorBefore = useChatStore.getState().error
+      const leavesList = showArchived
+      if (leavesList) threadExits?.hold(threadId)
+      try {
+        await onRestoreThread(threadId)
+        const errorAfter = useChatStore.getState().error
+        if (errorAfter && errorAfter !== errorBefore) {
+          threadExits?.cancel(threadId)
+          return
+        }
+        if (leavesList) threadExits?.commit(threadId)
+      } catch (error) {
+        threadExits?.cancel(threadId)
+        throw error
+      }
+    })
   }
 
   const handlePinThread = async (thread: NormalizedThread, pinned: boolean): Promise<void> => {

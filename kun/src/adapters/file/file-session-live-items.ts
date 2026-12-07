@@ -110,6 +110,41 @@ export function liveReplayAfterSeq(entries: readonly LiveItemCheckpoint[]): numb
   )
 }
 
+export function mergeLiveCheckpoints(
+  disk: readonly LiveItemCheckpoint[],
+  pending: readonly LiveItemCheckpoint[]
+): LiveItemCheckpoint[] {
+  if (pending.length === 0) return [...disk]
+  const byId = new Map(disk.map((entry) => [entry.item.id, entry]))
+  for (const entry of pending) {
+    const existing = byId.get(entry.item.id)
+    if (!existing || entry.representedSeq >= existing.representedSeq) {
+      byId.set(entry.item.id, entry)
+    }
+  }
+  return [...byId.values()]
+}
+
+/** Recover both views from the same events without caching buffered text as durable. */
+export async function readRecoveredLiveSnapshot(
+  path: string,
+  pendingCheckpoints: () => readonly LiveItemCheckpoint[],
+  loadEvents: (sinceSeq: number) => Promise<RuntimeEvent[]>
+): Promise<{ disk: LiveItemCheckpoint[]; live: LiveItemCheckpoint[]; replayAfterSeq?: number }> {
+  const disk = await readLiveItems(path)
+  const pending = pendingCheckpoints()
+  const merged = mergeLiveCheckpoints(disk, pending)
+  const replayAfterSeq = liveReplayAfterSeq(merged)
+  if (replayAfterSeq === undefined) return { disk, live: merged }
+  const events = await loadEvents(Math.min(replayAfterSeq, liveReplayAfterSeq(disk) ?? replayAfterSeq))
+  const recoveredDisk = replayLiveItemDeltas(disk, events)
+  return {
+    disk: recoveredDisk,
+    live: pending.length === 0 ? recoveredDisk : replayLiveItemDeltas(merged, events),
+    replayAfterSeq
+  }
+}
+
 /** Apply durable offset-bearing deltas that landed after each checkpoint. */
 export function replayLiveItemDeltas(
   entries: readonly LiveItemCheckpoint[],
@@ -242,18 +277,27 @@ function liveItemTextBytes(item: TurnItem): number {
   return Buffer.byteLength(JSON.stringify(item), 'utf8')
 }
 
+const CUMULATIVE_SNAPSHOT_MIN_CHARS = 4
+
 function mergeAssistantDelta(existing: string, fragment: string, offset?: number): string {
-  if (!fragment || existing === fragment || existing.startsWith(fragment)) return existing
-  if (fragment.startsWith(existing)) return fragment
-  if (offset === undefined || !Number.isSafeInteger(offset) || offset < 0 || offset > existing.length) {
-    return `${existing}${fragment}`
+  if (!fragment) return existing
+  if (
+    offset !== undefined &&
+    Number.isSafeInteger(offset) &&
+    offset >= 0 &&
+    offset < existing.length
+  ) {
+    const overlapLength = Math.min(existing.length - offset, fragment.length)
+    if (existing.slice(offset, offset + overlapLength) !== fragment.slice(0, overlapLength)) {
+      return existing
+    }
+    return existing.slice(0, offset) + fragment + existing.slice(offset + overlapLength)
   }
-  const overlapLength = Math.min(existing.length - offset, fragment.length)
-  if (existing.slice(offset, offset + overlapLength) !== fragment.slice(0, overlapLength)) {
-    if (existing.includes(fragment)) return existing
-    return offset === existing.length ? `${existing}${fragment}` : existing
+  if (existing.trim().length >= CUMULATIVE_SNAPSHOT_MIN_CHARS) {
+    if (existing === fragment) return existing
+    if (fragment.startsWith(existing)) return fragment
   }
-  return existing.slice(0, offset) + fragment + existing.slice(offset + overlapLength)
+  return `${existing}${fragment}`
 }
 
 function isTerminalStatus(status: TurnItem['status']): boolean {

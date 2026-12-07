@@ -13,6 +13,7 @@ import {
   parseGatewayModelId
 } from '../harness/gateway-model-id.js'
 import { legacyProviderKindFor } from '../harness/harness-provider-kind.js'
+import { harnessAccountKind, harnessOwnsAccountKind } from '../contracts/harness-accounts.js'
 import type { ManagerRuntimeDeps, ManagerToolContext } from './manager-runtime.js'
 import type { WorkerCreateInput } from './manager-worker-inputs.js'
 import type { WorkerRouteHealth } from './worker-route-health.js'
@@ -96,8 +97,9 @@ async function resolveWorkerRouteInput(input: {
   if (requested?.harnessId) {
     const def = input.catalog.get(requested.harnessId as HarnessId)
     if (!def) return { error: `unknown harness ${requested.harnessId}` }
-    const defaults = input.harnessDefaults?.(def.id)
-    const credentialMode = requested.credentialMode?.trim() || (requested.gatewayBinding ? 'kun-gateway' : defaults?.credentialMode)
+    const configuredDefaults = input.harnessDefaults?.(def.id)
+    const credentialMode = requested.credentialMode?.trim() ||
+      (requested.gatewayBinding ? 'kun-gateway' : configuredDefaults?.credentialMode)
     if (credentialMode && !def.credentialModes.includes(credentialMode as HarnessCredentialMode)) {
       return {
         error: `credentialMode ${credentialMode} is not supported by harness ${def.id}`
@@ -105,7 +107,10 @@ async function resolveWorkerRouteInput(input: {
     }
     const effectiveMode =
       (credentialMode as HarnessCredentialMode | undefined) ?? def.credentialModes[0]
-    const model = requested.model?.trim() || defaults?.model?.trim()
+    const defaults = configuredDefaults?.credentialMode &&
+      configuredDefaults.credentialMode !== effectiveMode ? undefined : configuredDefaults
+    const sameSource = !requested.providerId || requested.providerId === defaults?.providerId
+    const model = requested.model?.trim() || (sameSource ? defaults?.model?.trim() : undefined)
     const binding = requested.gatewayBinding ?? (!requested.providerId && effectiveMode === 'kun-gateway' ? defaults?.gatewayBinding : undefined)
     if (binding) {
       if (effectiveMode !== 'kun-gateway' || requested.providerId || !input.resolveGatewayAliases) return { error: 'Agent aliases require gateway mode and an available alias resolver, without a provider ID' }
@@ -114,6 +119,15 @@ async function resolveWorkerRouteInput(input: {
         if (!main || (requested.model && requested.model !== 'default' && requested.model !== main.alias)) return { error: 'The worker model does not match its gateway alias' }
         return { route: { harnessId: def.id, credentialMode: 'kun-gateway', model: main.alias, gatewayBinding: binding } }
       } catch (error) { return { error: error instanceof Error ? error.message : 'Agent alias is unavailable' } }
+    }
+    const kind = harnessAccountKind(def.id, effectiveMode)
+    const accountId = requested.providerId?.trim() || defaults?.providerId ||
+      (kind === 'cursor-sdk' ? input.managerProviderId?.trim() : undefined)
+    if (kind && (kind === 'cursor-sdk' || (accountId && accountId !== 'default'))) {
+      const account = accountId ? await input.providerPool?.(accountId) : undefined
+      if (account?.kind !== kind) return { error: `This account cannot serve harness ${def.id}. Select an available ${def.displayName} account in the Agent Center.` }
+      if (model && model !== 'default' && !account.models.includes(model)) return { error: `Model is unavailable for the selected ${def.displayName} account` }
+      return { route: { harnessId: def.id, credentialMode: effectiveMode, providerId: accountId, model: model ?? account.models[0] ?? 'default' } }
     }
     if (effectiveMode === 'kun-gateway' || effectiveMode === 'provider') {
       return providerRoute(input, def, effectiveMode, model, defaults)
@@ -367,7 +381,7 @@ async function providerRoute(
       return { error: `provider "${providerId}" is not eligible for model gateway export` }
     }
     const requiredKind = mode === 'provider' ? legacyProviderKindFor(def.id) : undefined
-    if (requiredKind && pool.kind && pool.kind !== requiredKind) {
+    if (mode === 'provider' && (requiredKind ? pool.kind && pool.kind !== requiredKind : harnessOwnsAccountKind(pool.kind))) {
       return {
         error: `provider "${providerId}" is a ${pool.kind} connection ` +
           `and cannot serve harness ${def.id}`

@@ -116,7 +116,6 @@ describe('RestartBudget', () => {
 describe('KunRuntimeSupervisor', () => {
   function harness(overrides: {
     healthy?: boolean
-    restartError?: Error
     ensureError?: Error
     stopped?: boolean
     childRunning?: boolean
@@ -143,15 +142,11 @@ describe('KunRuntimeSupervisor', () => {
       if (overrides.ensureError) throw overrides.ensureError
       return settings
     })
-    const restartRuntime = vi.fn(async (_settings: TestSettings) => {
-      if (overrides.restartError) throw overrides.restartError
-    })
     const checkHealth = vi.fn(async (_settings: TestSettings) => overrides.healthy ?? false)
     const deps = {
       loadSettings,
       canAutoRestart: (_settings: TestSettings) => overrides.canAutoRestart ?? true,
       ensureRuntime,
-      restartRuntime,
       checkHealth,
       isChildRunning: () => overrides.childRunning ?? true,
       isStopped: () => overrides.stopped ?? false,
@@ -172,16 +167,16 @@ describe('KunRuntimeSupervisor', () => {
         baseDelayMs: 0
       })
     })
-    return { supervisor, statuses, deps, loadSettings, ensureRuntime, restartRuntime, checkHealth }
+    return { supervisor, statuses, deps, loadSettings, ensureRuntime, checkHealth }
   }
 
-  it('restarts after the configured consecutive watchdog failures', async () => {
+  it('rechecks a live Runtime after consecutive failures without announcing a premature restart', async () => {
     const h = harness()
     h.supervisor.setManagedRuntimeExpected(true)
     await h.supervisor.watchdogTick()
     expect(h.statuses).toEqual([])
     await h.supervisor.watchdogTick()
-    expect(h.statuses.map((status) => status.state)).toEqual(['restarting', 'running'])
+    expect(h.statuses.map((status) => status.state)).toEqual(['running'])
   })
 
   it('takes the missing/ensure path when health clears a stale childRunning cache (#1116)', async () => {
@@ -200,7 +195,6 @@ describe('KunRuntimeSupervisor', () => {
     await h.supervisor.watchdogTick()
 
     expect(h.ensureRuntime).toHaveBeenCalledOnce()
-    expect(h.restartRuntime).not.toHaveBeenCalled()
     expect(h.statuses.map((status) => status.state)).toEqual(['restarting', 'running'])
   })
 
@@ -278,7 +272,7 @@ describe('KunRuntimeSupervisor', () => {
   })
 
   it('publishes failed when watchdog restart fails', async () => {
-    const h = harness({ restartError: new Error('restart failed') })
+    const h = harness({ ensureError: new Error('restart failed') })
     h.supervisor.setManagedRuntimeExpected(true)
     await h.supervisor.watchdogTick()
     await h.supervisor.watchdogTick()
@@ -287,7 +281,7 @@ describe('KunRuntimeSupervisor', () => {
 
   it('clears a stale watchdog failure after the preserved Runtime becomes healthy again', async () => {
     const h = harness({
-      restartError: new Error('preserved live Runtime did not stop'),
+      ensureError: new Error('preserved live Runtime did not stop'),
       watchdogFailureThreshold: 1
     })
     h.supervisor.setManagedRuntimeExpected(true)
@@ -299,11 +293,10 @@ describe('KunRuntimeSupervisor', () => {
     await h.supervisor.watchdogTick()
 
     expect(h.statuses.map((status) => status.state)).toEqual([
-      'restarting',
       'failed',
       'running'
     ])
-    expect(h.restartRuntime).toHaveBeenCalledOnce()
+    expect(h.ensureRuntime).toHaveBeenCalledOnce()
   })
 
   it('owns single-flight ensure operations for one runtime fingerprint', async () => {
@@ -351,7 +344,6 @@ describe('KunRuntimeSupervisor', () => {
 
     expect(h.supervisor.isManagedRuntimeExpected).toBe(false)
     expect(h.ensureRuntime).not.toHaveBeenCalled()
-    expect(h.restartRuntime).not.toHaveBeenCalled()
     expect(h.statuses).toEqual([])
   })
 
@@ -441,6 +433,17 @@ describe('KunRuntimeSupervisor', () => {
     expect(h.statuses.at(-1)).not.toHaveProperty('message')
   })
 
+  it('refunds a deferred recovery so later failures can still recover', async () => {
+    const h = harness({ maxRestarts: 1, watchdogFailureThreshold: 1 })
+    h.supervisor.setManagedRuntimeExpected(true)
+    h.ensureRuntime.mockRejectedValueOnce(Object.assign(new Error('active work'), { code: 'runtime_busy' }))
+    await h.supervisor.watchdogTick()
+    expect(h.statuses).toEqual([])
+    await h.supervisor.watchdogTick()
+    expect(h.ensureRuntime).toHaveBeenCalledTimes(2)
+    expect(h.statuses.at(-1)?.state).toBe('running')
+  })
+
   it('shares one restart budget between watchdog recovery and unexpected exits', async () => {
     const h = harness({ childRunning: false, maxRestarts: 1 })
     h.supervisor.setManagedRuntimeExpected(true)
@@ -499,11 +502,10 @@ describe('KunRuntimeSupervisor', () => {
     await watchdog
 
     expect(h.ensureRuntime).toHaveBeenCalledOnce()
-    expect(h.restartRuntime).not.toHaveBeenCalled()
     expect(h.statuses.filter((status) => status.state === 'restarting')).toHaveLength(1)
   })
 
-  it('reloads settings after watchdog backoff before restarting an unresponsive Runtime', async () => {
+  it('reloads settings after watchdog backoff before checking an unresponsive Runtime', async () => {
     const sleepGate = createGate()
     const sleepStarted = createGate()
     const initial = { autoStart: true, revision: 1 }
@@ -524,8 +526,7 @@ describe('KunRuntimeSupervisor', () => {
     await tick
 
     expect(h.loadSettings).toHaveBeenCalledTimes(2)
-    expect(h.restartRuntime).toHaveBeenCalledWith(latest)
-    expect(h.ensureRuntime).not.toHaveBeenCalled()
+    expect(h.ensureRuntime).toHaveBeenCalledWith(latest)
   })
 
   it('does not consume restart budget when a lifecycle operation supersedes watchdog backoff', async () => {

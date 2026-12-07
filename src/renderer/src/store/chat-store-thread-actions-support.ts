@@ -144,8 +144,7 @@ import { GitCheckpointAvailabilityCache } from '../lib/git-checkpoint-availabili
 import { readDesignThreadRegistry } from '../design/design-thread-registry'
 import { readSddThreadRegistry } from '../sdd/sdd-thread-registry'
 import type { ComposerContextAttachment } from '@kun/extension-api'
-import { mergeChatBlocks } from '../agent/kun-mapper'
-import { orderSourceHistoryBlocks } from '../agent/source-history-order'
+export { prependOlderHistoryBlocks } from './chat-projection-history-merge'
 
 const GUIDED_MESSAGE_RACE_WINDOW_MS = 5_000
 
@@ -178,26 +177,6 @@ export function hasRuntimeUserBlockForGuidance(
       createdAt >= requestStartedAt - GUIDED_MESSAGE_RACE_WINDOW_MS &&
       createdAt <= requestCompletedAt + GUIDED_MESSAGE_RACE_WINDOW_MS
   })
-}
-
-export function prependOlderHistoryBlocks(
-  current: readonly ChatBlock[],
-  older: readonly ChatBlock[]
-): ChatBlock[] {
-  const currentIds = new Set(current.map((block) => block.id))
-  const olderTools = new Map(
-    older.flatMap((block) => block.kind === 'tool' ? [[block.id, block] as const] : [])
-  )
-  const mergedCurrent = current.map((block) => {
-    const olderTool = block.kind === 'tool' ? olderTools.get(block.id) : undefined
-    return olderTool ? mergeChatBlocks([olderTool, block])[0]! : block
-  })
-  return orderSourceHistoryBlocks([
-    ...older.filter((block) => !currentIds.has(block.id)),
-    // Preserve native page order while enriching a result whose call item
-    // fell on the preceding page. Source items use their recorded ordinals.
-    ...mergedCurrent
-  ])
 }
 
 export type SseAbortRef = { current: AbortController | null }

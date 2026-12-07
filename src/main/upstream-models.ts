@@ -228,11 +228,15 @@ export function modelListFromSharedConnections(
     }
   }
   const defaultModelId = typeof root.defaultModel === 'string' ? root.defaultModel.trim() : ''
-  const usableDefaultModelId = modelIds.includes(defaultModelId) ? defaultModelId : ''
+  const defaultProviderId = typeof root.defaultProviderId === 'string' ? root.defaultProviderId.trim() : ''
+  const defaultGroup = groups.find((group) =>
+    group.providerId === defaultProviderId && group.modelIds.includes(defaultModelId))
   return {
     ok: true,
     modelIds: sortComposerModelIds(modelIds),
-    ...(usableDefaultModelId ? { defaultModelId: usableDefaultModelId } : {}),
+    ...(defaultGroup
+      ? { defaultModelId, defaultModel: { providerId: defaultGroup.providerId, modelId: defaultModelId } }
+      : !defaultProviderId && modelIds.includes(defaultModelId) ? { defaultModelId } : {}),
     modelGroups: mergeModelGroups(groups)
   }
 }

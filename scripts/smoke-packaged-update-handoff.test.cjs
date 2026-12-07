@@ -6,6 +6,7 @@ const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { runInNewContext } = require('node:vm')
 const test = require('node:test')
+const { checkTerminal } = require('./smoke-packaged-native-runtime.cjs')
 const {
   preloadBridgeProbe
 } = require('./smoke-packaged-preload.cjs')
@@ -29,6 +30,55 @@ const {
 const {
   platformDesktopArguments
 } = require('./smoke-packaged-extension-desktop-runtime.cjs')
+
+function fakeTerminal(emit) {
+  const events = new EventEmitter()
+  const calls = { kills: 0, writes: [] }
+  const subscribe = (event, listener) => {
+    events.on(event, listener)
+    return { dispose: () => events.off(event, listener) }
+  }
+  return {
+    events,
+    calls,
+    spawn(executable, args, options) {
+      Object.assign(calls, { executable, args, options })
+      queueMicrotask(() => emit(events))
+      return {
+        onData: (listener) => subscribe('data', listener),
+        onExit: (listener) => subscribe('exit', listener),
+        write: (data) => calls.writes.push(data),
+        kill: () => { calls.kills++ }
+      }
+    }
+  }
+}
+
+test('Windows packaged PTY uses a console program and requires both the marker and a clean exit', async () => {
+  const terminal = fakeTerminal((events) => {
+    events.emit('data', 'kun-packaged-')
+    events.emit('data', 'pty-ready\r\n')
+    events.emit('exit', { exitCode: 0 })
+  })
+  await checkTerminal(terminal.spawn, { platform: 'win32' })
+  assert.match(terminal.calls.executable, /(?:^|[\\/])cmd\.exe$/i)
+  assert.deepEqual(terminal.calls.args, ['/d', '/q', '/c', 'echo', 'kun-packaged-pty-ready'])
+  assert.equal(terminal.calls.options.useConpty, true)
+  assert.deepEqual(terminal.calls.writes, [])
+  assert.equal(terminal.calls.kills, 0)
+  assert.deepEqual(terminal.events.eventNames(), [])
+
+  const noOutput = fakeTerminal((events) => events.emit('exit', { exitCode: 0 }))
+  await assert.rejects(checkTerminal(noOutput.spawn, { platform: 'win32' }), /probe failed/)
+  assert.deepEqual(noOutput.events.eventNames(), [])
+})
+
+test('packaged PTY probe kills a still-running terminal and disposes listeners on timeout', async () => {
+  const terminal = fakeTerminal(() => {})
+  await assert.rejects(checkTerminal(terminal.spawn, { platform: 'win32', timeoutMs: 10 }), /timed out/)
+  assert.equal(terminal.calls.kills, 1)
+  assert.deepEqual(terminal.events.eventNames(), [])
+})
 
 test('release matrix covers both update paths, active work, and auto-start off', () => {
   assert.deepEqual(POSITIVE_SCENARIOS.map((scenario) => scenario.name), [

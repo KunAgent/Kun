@@ -1,3 +1,4 @@
+import { withRemoteNoteDirectory } from '../adapters/file/account-note-directory.js'
 import { registerWorkboardRoutes } from './workboard/routes.js'
 import { registerSharedTaskRoutes } from './sharing/routes.js'
 import { registerRemoteDirectoryRoutes } from './directory/routes.js'
@@ -8,6 +9,7 @@ import { RemoteNotificationFeed } from './notifications/feed.js'
 import { projectRemoteGroupEvent } from './groups/events.js'
 import { REMOTE_SCOPES } from '@kun/remote-protocol'
 import { transferReceipt } from './files/transfer-receipts.js'
+import { registerHtmlFileSyncRoutes } from './files/html-file-sync-routes.js'
 import { z } from 'zod'
 import type { Router } from '../server/router.js'
 import type { ServerRuntime } from '../server/routes/server-runtime.js'
@@ -25,6 +27,7 @@ export function registerRemoteRoutes(router: Router, runtime: ServerRuntime) {
   registerWorkboardRoutes(router, runtime)
   if (!runtime.rooms) return
   const facade = new RemoteFacade(runtime, router)
+  registerHtmlFileSyncRoutes(router, runtime, facade.htmlFiles)
   registerTerminalOriginRoute(router, runtime, facade)
   registerCodeSyncRoutes(router, runtime, facade)
   registerDesktopScheduleAudit(router, runtime)
@@ -142,7 +145,7 @@ export function registerRemoteRoutes(router: Router, runtime: ServerRuntime) {
     const body = await readJsonBody(request, 262144)
     if (!body.ok) return body.response
     try {
-      return jsonResponse(await facade.execute(body.value))
+      return jsonResponse(await withRemoteNoteDirectory(request, body.value, () => facade.execute(body.value)))
     } catch (error) {
       return jsonResponse(
         {

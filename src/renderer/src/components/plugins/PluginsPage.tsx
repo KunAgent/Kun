@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 
@@ -56,6 +57,7 @@ export function PluginsPage({
         type="button"
         role="tab"
         aria-selected={active}
+        tabIndex={active ? 0 : -1}
         onClick={() => onKind(value)}
         className={`-mb-px border-b-2 pb-[11px] pt-2.5 text-[14px] font-semibold transition ${active ? `${underline} text-ds-ink` : 'border-transparent text-ds-muted hover:text-ds-ink'}`}
       >
@@ -87,7 +89,7 @@ export function PluginsPage({
             </div>
             <div className="flex flex-wrap items-center gap-2">{actions}</div>
           </div>
-          <nav role="tablist" aria-label={t('pluginsKind')} className={`mt-[18px] flex gap-[26px] border-b border-ds-border-muted ${compact ? 'mt-3' : ''}`}>
+          <nav role="tablist" onKeyDown={selectTabByKey} aria-label={t('pluginsKind')} className={`mt-[18px] flex gap-[26px] border-b border-ds-border-muted ${compact ? 'mt-3' : ''}`}>
             {tab('mcp', t('pluginsTabMcp'))}
             {tab('skill', t('pluginsTabSkill'))}
           </nav>

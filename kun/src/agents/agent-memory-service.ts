@@ -46,7 +46,7 @@ export const AgentMemoryPage = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30), cursor: z.string().max(2048).optional(),
   includeDeleted: z.boolean().default(false)
 }).strict()
-const Cursor = z.object({ agentId: Id, updatedAt: z.string(), id: z.string().max(256) }).strict()
+const Cursor = z.object({ agentId: Id, conversationId: Id.optional(), updatedAt: z.string(), id: z.string().max(256) }).strict()
 
 /**
  * Pending capture snapshots are scrubbed against the forgetting ledger. Every
@@ -75,7 +75,7 @@ export class AgentMemoryService {
     return store
   }
   async available(): Promise<boolean> { return Boolean(this.storage()) && this.enabled() && (await this.agents.features()).memory }
-  async list(agentId: string, raw: unknown) {
+  async list(agentId: string, raw: unknown, conversationId?: string) {
     await this.agents.get(agentId)
     const input = AgentMemoryPage.parse(raw)
     let before: MemoryListFilter['before']
@@ -83,22 +83,25 @@ export class AgentMemoryService {
       let parsed: unknown
       try { parsed = JSON.parse(Buffer.from(input.cursor, 'base64url').toString('utf8')) } catch { parsed = null }
       const cursor = Cursor.parse(parsed)
-      if (cursor.agentId !== agentId) throw new RoomStoreConflictError('memory cursor belongs to another agent')
+      if (cursor.agentId !== agentId || cursor.conversationId !== conversationId) {
+        throw new RoomStoreConflictError('memory cursor belongs to another scope')
+      }
       before = cursor
     }
-    const records = await this.store().list({ agent: { agentId, manage: true }, includeDeleted: input.includeDeleted,
+    const agent = { agentId, conversationId, manage: true }
+    const records = await this.store().list({ agent, includeDeleted: input.includeDeleted,
       limit: input.limit + 1, before })
     const selected = records.slice(0, input.limit)
     const last = selected.at(-1)
-    return { topics: buildMemoryTopicIndex(selected, { agent: { agentId, manage: true } }), memories: selected.map((memory) => ({ memory: { ...memory, history: [] }, fingerprint: canonicalMemoryHash(memory) })),
+    return { topics: buildMemoryTopicIndex(selected, { agent }), memories: selected.map((memory) => ({ memory: { ...memory, history: [] }, fingerprint: canonicalMemoryHash(memory) })),
       ...(records.length > input.limit && last ? { nextCursor: Buffer.from(JSON.stringify({
-        agentId, id: last.id, updatedAt: last.updatedAt })).toString('base64url') } : {}),
+        agentId, conversationId, id: last.id, updatedAt: last.updatedAt })).toString('base64url') } : {}),
       available: await this.available() }
   }
-  async find(agentId: string, id: string): Promise<MemoryRecord> {
+  async find(agentId: string, id: string, conversationId?: string): Promise<MemoryRecord> {
     const store = this.store()
     if (!store.getById) throw new Error('scoped memory lookup unavailable')
-    return store.getById(id, { agent: { agentId, manage: true } })
+    return store.getById(id, { agent: { agentId, conversationId, manage: true } })
   }
 
   async evidence(agentId: string, conversationId: string, sourceIds: string[]) {
@@ -145,9 +148,9 @@ export class AgentMemoryService {
     }))
     return { memory, fingerprint: canonicalMemoryHash(memory) }
   }
-  async edit(agentId: string, id: string, raw: unknown) {
+  async edit(agentId: string, id: string, raw: unknown, conversationId?: string) {
     try {
-      return await editAgentMemory(this, agentId, id, raw)
+      return await editAgentMemory(this, agentId, id, raw, conversationId)
     } finally {
       this.scrubDue = true
     }

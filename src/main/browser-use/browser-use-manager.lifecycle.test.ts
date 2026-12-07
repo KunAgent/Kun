@@ -94,6 +94,7 @@ function fakeHarness(settingsPatch: Partial<KunBrowserUseSettingsV1> = {}) {
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
   const debuggerListeners = new Map<string, Array<(...args: unknown[]) => void>>()
   let currentUrl = ''
+  let currentZoom = 1
   let currentTitle = 'Example'
   let currentBox = [10, 10, 110, 10, 110, 50, 10, 50]
   let currentTarget = {
@@ -200,7 +201,8 @@ function fakeHarness(settingsPatch: Partial<KunBrowserUseSettingsV1> = {}) {
     }),
     stop: vi.fn(),
     getURL: () => currentUrl,
-    getZoomFactor: () => 1,
+    getZoomFactor: () => currentZoom,
+    setZoomFactor: vi.fn((factor: number) => { currentZoom = factor }),
     getTitle: () => currentTitle,
     capturePage: vi.fn(async () => {
       if (holdCapture) {
@@ -320,6 +322,44 @@ async function openAuthorized(
 }
 
 describe('BrowserUseManager', () => {
+  it('zooms only the isolated page and rejects stale turns or invalid percentages', async () => {
+    const h = fakeHarness()
+    await openAuthorized(h)
+    const beforeBounds = h.view.setBounds.mock.calls.length
+    expect(h.manager.setZoom('thread-1', 125, 'turn-1').tabs[0].zoomPercent).toBe(125)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.25)
+    expect(h.states.at(-1)?.tabs[0].zoomPercent).toBe(125)
+    expect(h.window.webContents.getZoomFactor()).toBe(1)
+    expect(h.view.setBounds).toHaveBeenCalledTimes(beforeBounds)
+    h.webContents.setZoomFactor.mockClear()
+    expect(() => h.manager.setZoom('thread-1', 100, 'old-turn')).toThrow('turn')
+    for (const zoom of [49, 201, 100.5, NaN]) expect(() => h.manager.setZoom('thread-1', zoom, 'turn-1')).toThrow()
+    expect(h.webContents.setZoomFactor).not.toHaveBeenCalled()
+    h.manager.stop('thread-1', 'turn-1')
+    expect(() => h.manager.setZoom('thread-1', 100, 'turn-1')).toThrow()
+  })
+
+  it('scales the page proportionally for frameless picture-in-picture bounds while preserving user zoom', async () => {
+    const h = fakeHarness()
+    await openAuthorized(h)
+    const pip320 = h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 320, height: 200 }, true, true, 'turn-1', 12, 1280)
+    expect(h.view.setBorderRadius).toHaveBeenLastCalledWith(12)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.25)
+    expect(pip320.tabs[0].zoomPercent).toBe(100)
+
+    h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 640, height: 400 }, true, true, 'turn-1', 12, 1280)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.5)
+
+    const zoomed = h.manager.setZoom('thread-1', 125, 'turn-1')
+    expect(zoomed.tabs[0].zoomPercent).toBe(125)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.625)
+
+    const docked = h.manager.mount('thread-1', h.window as never, { x: 0, y: 0, width: 700, height: 600 }, true, true, 'turn-1', 0)
+    expect(h.view.setBorderRadius).toHaveBeenLastCalledWith(0)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.25)
+    expect(docked.tabs[0].zoomPercent).toBe(125)
+  })
+
   it('cancels a pending decision when the owning supervision surface is hidden', async () => {
     const harness = fakeHarness({ approvalMode: 'always-ask' })
     await openAuthorized(harness)

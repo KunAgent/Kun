@@ -1,3 +1,4 @@
+import { KUN_HUB_SOURCE_ID } from '@shared/market/market-types'
 import { describe, expect, it } from 'vitest'
 import type { MarketCatalog, MarketMcpInstallPlan, MarketSourceInfo } from '@shared/market/market-types'
 import {
@@ -9,6 +10,7 @@ import {
 import {
   marketItemsFromCatalogs,
   marketLanguage,
+  marketSourceOptions,
   matchesMarketSource,
   mcpConfigFromMarketPlan,
   pickMarketText
@@ -114,6 +116,47 @@ describe('market item conversion', () => {
     expect(item?.market?.originUrl).toBeUndefined()
   })
 
+  it('places curated Kun Hub items ahead of external markets regardless of input order', () => {
+    const hubSource: MarketSourceInfo = { id: KUN_HUB_SOURCE_ID, label: { en: 'Kun Picks', zh: 'Kun 精选' } }
+    const hubCatalog: MarketCatalog = {
+      sourceId: KUN_HUB_SOURCE_ID,
+      fetchedAt: 2,
+      skillTags: [],
+      mcpCategories: [],
+      skills: [{
+        sourceId: KUN_HUB_SOURCE_ID,
+        id: 'hub-skill',
+        name: { en: 'Hub Skill', zh: '精选技能' },
+        description: {},
+        tags: [],
+        downloadUrl: 'https://hub.example.test/hub-skill.zip',
+        release: { itemId: 'item-1', versionId: 'ver-1' }
+      }],
+      mcpServers: [{
+        sourceId: KUN_HUB_SOURCE_ID,
+        id: 'hub-mcp',
+        name: { en: 'Hub MCP' },
+        description: {},
+        transport: 'remote',
+        url: 'https://hub.example.test/mcp',
+        requiredEnvKeys: [],
+        optionalEnvKeys: []
+      }]
+    }
+    const items = marketItemsFromCatalogs(
+      [{ source: SOURCE, catalog: CATALOG }, { source: hubSource, catalog: hubCatalog }],
+      { language: 'zh', reservedIds }
+    )
+    expect(items.filter((item) => item.kind === 'skill').map((item) => `${item.market?.sourceId}:${item.id}`)).toEqual([
+      `${KUN_HUB_SOURCE_ID}:hub-skill`,
+      'youdao:hr-recruitment'
+    ])
+    expect(items.filter((item) => item.kind === 'mcp').map((item) => `${item.market?.sourceId}:${item.id}`)).toEqual([
+      `${KUN_HUB_SOURCE_ID}:hub-mcp`,
+      'youdao:tavily'
+    ])
+  })
+
   it('gives the same id from two markets distinct card keys', () => {
     const a: MarketplaceItem = { id: 'x', kind: 'skill', group: 'recommended', market: { sourceId: 'a', sourceLabel: 'A' } }
     const b: MarketplaceItem = { ...a, market: { sourceId: 'b', sourceLabel: 'B' } }
@@ -136,6 +179,20 @@ describe('market filters', () => {
     const market = items[0] as MarketplaceItem
     expect(matchesMarketSource(market, 'builtin')).toBe(false)
     expect(matchesMarketSource(market, 'youdao')).toBe(true)
+  })
+
+  it('counts and filters Hub items with Kun picks while keeping Youdao separate', () => {
+    const hubSource: MarketSourceInfo = { id: KUN_HUB_SOURCE_ID, label: { en: 'Kun Hub' } }
+    const builtin = {}
+    const hub = { market: { sourceId: hubSource.id, sourceLabel: 'Kun Picks' } }
+    const youdao = { market: { sourceId: SOURCE.id, sourceLabel: 'Youdao Market' } }
+    const mix = [builtin, hub, youdao]
+    expect(mix.filter((item) => matchesMarketSource(item, 'builtin'))).toEqual([builtin, hub])
+    expect(marketSourceOptions(mix, [SOURCE, hubSource], new Map([[SOURCE.id, 'Youdao Market']]), 'All', 'Kun Picks')).toEqual([
+      { id: 'all', label: 'All', count: 3 },
+      { id: 'builtin', label: 'Kun Picks', count: 2 },
+      { id: SOURCE.id, label: 'Youdao Market', count: 1 }
+    ])
   })
 
   it('picks the right language with fallbacks', () => {

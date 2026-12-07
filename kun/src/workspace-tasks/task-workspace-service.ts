@@ -490,11 +490,8 @@ export class TaskWorkspaceService {
       }
       await this.runSettingUp(workspaceId, repo.root, path, signal)
     } catch (error) {
-      if (signal.aborted) {
-        await this.rollbackWorktree(workspaceId)
-        return this.fail(workspaceId, 'cancelled')
-      }
-      return this.fail(workspaceId, boundedError(error))
+      await this.rollbackWorktree(workspaceId)
+      return this.fail(workspaceId, signal.aborted ? 'cancelled' : boundedError(error))
     }
   }
 

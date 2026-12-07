@@ -104,6 +104,26 @@ export type CompatRequestCodecDeps = {
 
 const DEFAULT_MESSAGES_MAX_TOKENS = 8_192
 const DEFAULT_MESSAGES_REASONING_MAX_TOKENS = 32_768
+const SAFE_REPLAY_TOOL_NAME = /^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/
+
+/**
+ * Normalizes a persisted historical tool name for wire replay across OpenAI
+ * Responses, Chat Completions, Anthropic Messages, and Gemini APIs. External
+ * harness items (such as ACP `acp:other` or `acp:fs.write`) can contain
+ * characters like `:` that providers reject with HTTP 400 `invalid_value`.
+ */
+export function sanitizeReplayToolName(
+  name: string,
+  declaredToolNames?: ReadonlySet<string>
+): string {
+  const trimmed = name.trim()
+  if (trimmed && declaredToolNames?.has(trimmed)) return trimmed
+  if (SAFE_REPLAY_TOOL_NAME.test(trimmed)) return trimmed
+  let sanitized = trimmed.replace(/[^a-zA-Z0-9_-]/g, '_')
+  if (!sanitized) return 'tool'
+  if (!/^[a-zA-Z_]/.test(sanitized)) sanitized = `tool_${sanitized}`
+  return sanitized.slice(0, 64)
+}
 
 function isGpt56FamilyModel(model: string): boolean {
   const normalized = model.trim().toLowerCase()

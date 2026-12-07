@@ -70,7 +70,6 @@ function ControllerHarness(): null {
     activeThreadId: 'thread-current',
     codeThreads: [{ ...requirementThread, id: 'thread-current', workspace: '/workspace/current' }],
     conversationWorkspaceRoot: '/workspace/conversations',
-    input: '',
     rightPanelMode: null,
     runtimeConnection: 'offline',
     workspaceRoot: '/workspace/fallback',

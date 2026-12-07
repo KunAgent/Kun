@@ -1,3 +1,4 @@
+import {allowTodoLogout} from '../daily-notes/account-sync'
 import { EngagementSync } from '../engagement/service'
 import { guestStorage } from '../engagement/guest-storage'
 import type { AccountSessionEnding, ArtAccountAccess } from '../art-assets/account-access'
@@ -83,7 +84,11 @@ export function registerKunAccountIpc(getMainWindow: () => BrowserWindow | null,
     [channels.get, 'getState'], [channels.login, 'login'], [channels.reopen, 'reopenLogin'], [channels.cancel, 'cancelLogin'],
     [channels.refresh, 'refresh'], [channels.logout, 'logout']
   ] as const) {
-    ipcMain.handle(channel, (event) => { assertTrustedWorkbenchSender(event, getMainWindow); return account()[action]() })
+    ipcMain.handle(channel, async event => {
+      assertTrustedWorkbenchSender(event, getMainWindow)
+      if(action==='logout' && !await allowTodoLogout())return account().getState()
+      return account()[action]()
+    })
   }
   ipcMain.handle(channels.manage, async (event) => {
     assertTrustedWorkbenchSender(event, getMainWindow)

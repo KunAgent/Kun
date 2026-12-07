@@ -14,6 +14,8 @@ import type {
 import type { AgentDispatchIntent } from '../contracts/agent-dispatch-intents.js'
 import { replacedWorkerIds } from './worker-dispatch-ids.js'
 import { dispatchPreferenceSection } from './dispatch-guidance.js'
+import { AUTOPILOT_CHIEF_ROLE_GUIDANCE } from './autopilot-guidance.js'
+import { formatTopicBriefForModelContext, type TopicBriefDocument } from '../contracts/topic-brief.js'
 
 export type AdeManagerContextDeps = {
   teams: { byManager(managerThreadId: string): Promise<TeamRecord | null> }
@@ -29,6 +31,8 @@ export type AdeManagerContextDeps = {
    * is otherwise invisible to the manager on its next step.
    */
   dispatchIntents?: { list(threadId: string): Promise<AgentDispatchIntent[]> }
+  /** Persistent per-topic brief and Autopilot switch, outside raw transcript. */
+  topicBriefs?: { get(threadId: string): Promise<TopicBriefDocument> }
   /** The user's Agent/model preferences for new work, read live from settings. */
   dispatchPreference?: () => string | undefined
   capacity?: (threadId: string) => Promise<import('../contracts/ade.js').WorkerCapacity>
@@ -175,13 +179,21 @@ export function createAdeManagerContext(
 ): (input: { threadId: string; newWorkAllowed?: boolean }) => Promise<string | undefined> {
   return async ({ threadId, newWorkAllowed }) => {
     const nowMs = deps.nowMs?.() ?? Date.now()
-    const [team, harnessSummary, intents] = await Promise.all([
+    const [team, harnessSummary, intents, topicBrief] = await Promise.all([
       deps.teams.byManager(threadId).catch(() => null),
       deps.harnessSummary().catch(() => undefined),
-      deps.dispatchIntents?.list(threadId).catch(() => [] as AgentDispatchIntent[]) ?? []
+      deps.dispatchIntents?.list(threadId).catch(() => [] as AgentDispatchIntent[]) ?? [],
+      deps.topicBriefs?.get(threadId).catch(() => undefined)
     ])
     const canStartNewWork = newWorkAllowed !== false && deps.canStartNewWork?.() !== false
-    const sections: string[] = [canStartNewWork ? ROLE_GUIDANCE : EXISTING_TEAM_GUIDANCE]
+    const roleGuidance = !canStartNewWork
+      ? EXISTING_TEAM_GUIDANCE
+      : topicBrief?.autopilot === true
+        ? AUTOPILOT_CHIEF_ROLE_GUIDANCE
+        : ROLE_GUIDANCE
+    const sections: string[] = [roleGuidance]
+    const briefBlock = topicBrief ? formatTopicBriefForModelContext(topicBrief) : undefined
+    if (briefBlock) sections.push(briefBlock)
     const capacity = deps.capacity ? await deps.capacity(threadId) : capacityForTeam(team)
     sections.push(deps.language?.()?.toLowerCase().startsWith('zh')
       ? `Worker 容量：${capacity.active}/${capacity.limit}，可用 ${capacity.available}。此快照不预留名额，启动时复核。`
@@ -217,8 +229,11 @@ export function createAdeManagerContext(
     }
     if (harnessSummary) sections.push(harnessSummary)
     const block = sections.join('\n')
-    // The user's own preference never squeezes out the team state it sits beside.
-    const limit = MAX_BLOCK_CHARS + preference.length
+    // The user's own preference and Autopilot Chief brief never squeeze out team state.
+    const autopilotAllowance = topicBrief?.autopilot
+      ? Math.min(2_400, Math.max(0, roleGuidance.length - ROLE_GUIDANCE.length) + (briefBlock?.length ?? 0))
+      : 0
+    const limit = MAX_BLOCK_CHARS + preference.length + autopilotAllowance
     return block.length <= limit
       ? block
       : `${block.slice(0, limit - 1)}…`

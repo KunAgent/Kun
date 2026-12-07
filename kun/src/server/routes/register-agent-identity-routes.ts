@@ -1,8 +1,14 @@
 import { canonicalMemoryHash } from '../../memory/memory-record-normalizer.js'
 import { agentOnboardingState, updateAgentOnboarding } from '../../agents/agent-onboarding.js'
 import { listAgentMemoryCandidates, decideAgentMemoryCandidate } from '../../agents/agent-memory-candidates.js'
+import { runAgentMemoryTidyUp } from '../../agents/agent-memory-tidy-up.js'
 import { agentDirectoryPage } from '../../agents/agent-directory-query.js'
 import { AgentMemoryPage } from '../../agents/agent-memory-service.js'
+import { MemoryNotFoundError } from '../../memory/memory-not-found-error.js'
+import type { MemorySourceEvidence } from '../../contracts/memory.js'
+import { RoomIdSchema, type RoomMessage } from '../../contracts/rooms.js'
+import type { RoomRunRecord } from '../../contracts/room-runs.js'
+import type { RoomTaskExecution } from '../../rooms/room-runtime-types.js'
 import { z } from 'zod'
 import type { RoomRuntime } from '../../rooms/room-runtime.js'
 import type { RouteContext } from '../router.js'
@@ -18,7 +24,70 @@ async function body(request: Request) {
   if (!parsed.ok) throw new z.ZodError([{ code: 'custom', path: [], message: 'invalid request body' }])
   return parsed.value
 }
+async function privateMemoryScope(rooms: RoomRuntime, params: RouteContext['params']) {
+  const roomId = RoomIdSchema.parse(params.roomId), agentId = ParticipantAgentId.parse(params.agentId)
+  const room = await rooms.service.get(roomId)
+  if (room.deletedAt || room.conversationKind !== 'user_agent' || room.members[0]?.participantAgentId !== agentId || room.members[0].removedAt) {
+    throw new MemoryNotFoundError()
+  }
+  return { roomId, agentId }
+}
+
+// Ownership of the memory is not proof that its evidence was captured in that room.
+async function privateSource(rooms: RoomRuntime, roomId: string, agentId: string, source: MemorySourceEvidence) {
+  const locator = source.locator
+  if (!locator?.startsWith(`room:${roomId}/`)) return null
+  const match = /^(message|run|task):([\w-]+)(\/.*)?$/.exec(locator.slice(`room:${roomId}/`.length))
+  if (!match) return null
+  const [, kind, id, suffix] = match
+  const store = rooms.deps.store
+  if (kind === 'message' && !suffix) {
+    const row = await store.get<RoomMessage>('message', id)
+    if (row?.roomId !== roomId || row.value.status !== 'final' ||
+      (row.value.authorKind !== 'user' && row.value.authorAgentId !== agentId)) return null
+  } else if (kind === 'run' && !suffix) {
+    const row = await store.get<RoomRunRecord>('room_run', id)
+    if (row?.roomId !== roomId || row.value.participantAgentId !== agentId) return null
+  } else if (kind === 'task' && suffix) {
+    const task = await store.get<RoomTaskExecution>('task', id)
+    const target = /^\/(delivery|review):([\w-]+)(?:\/verification:\d+)?$/.exec(suffix)
+    if (!target || task?.roomId !== roomId) return null
+    const [, type, sourceId] = target
+    const owner = type === 'review' ? task.value.reviewer : task.value.task.memberSnapshot
+    if (owner?.participantAgentId !== agentId) return null
+    const row = await store.get<{ taskId: string }>(type === 'review' ? 'review' : 'delivery', sourceId)
+    if (row?.roomId !== roomId || row.value.taskId !== id) return null
+  } else return null
+  return { locator, excerpt: source.excerpt }
+}
+
+const PrivateMemoryPatch = z.union([
+  z.object({ clientRequestId: ParticipantAgentId, expectedFingerprint: z.string(), content: z.string() }).strict(),
+  z.object({ clientRequestId: ParticipantAgentId, expectedFingerprint: z.string(), forget: z.literal(true) }).strict()
+])
+
 export function registerAgentIdentityRoutes(add: Add): void {
+  const privateMemories = '/v1/rooms/:roomId/agents/:agentId/memories'
+  add('GET', privateMemories, async (rooms, request, { params }) => {
+    const query = new URL(request.url).searchParams
+    const { roomId, agentId } = await privateMemoryScope(rooms, params)
+    const page = await rooms.agentMemory.list(agentId, { limit: query.get('limit') ?? undefined,
+      cursor: query.get('cursor') ?? undefined }, roomId)
+    const entries = await Promise.all(page.memories.map(async ({ memory, fingerprint }) => ({
+      id: memory.id, content: memory.content, updatedAt: memory.updatedAt, fingerprint,
+      sources: await Promise.all(memory.sources.map((source) => privateSource(rooms, roomId, agentId, source)))
+    })))
+    return { entries, nextCursor: page.nextCursor }
+  })
+  add('PATCH', privateMemories + '/:memoryId', async (rooms, request, { params }) => {
+    const id = ParticipantAgentId.parse(params.memoryId)
+    const input = PrivateMemoryPatch.parse(await body(request))
+    return rooms.exclusive(async () => {
+      const { roomId, agentId } = await privateMemoryScope(rooms, params)
+      await rooms.agentMemory.edit(agentId, id, input, roomId)
+      return { ok: true }
+    })
+  })
   add('GET', '/v1/agents/onboarding', (rooms) => rooms.exclusive(() => agentOnboardingState(rooms.agents)))
   add('POST', '/v1/agents/onboarding', async (rooms, request) => {
     const input = await body(request)
@@ -107,6 +176,11 @@ export function registerAgentIdentityRoutes(add: Add): void {
   add('POST', '/v1/agents/:agentId/memories', async (rooms, request, { params }) => {
     const id = ParticipantAgentId.parse(params.agentId), input = await body(request)
     return rooms.exclusive(() => rooms.agentMemory.create(id, input))
+  })
+  add('POST', '/v1/agents/:agentId/memories/tidy-up', async (rooms, request, { params }) => {
+    const id = ParticipantAgentId.parse(params.agentId)
+    const input = z.object({ clientRequestId: ParticipantAgentId }).strict().parse(await body(request))
+    return rooms.exclusive(() => runAgentMemoryTidyUp(rooms.deps, id, input.clientRequestId))
   })
   add('GET', '/v1/agents/:agentId/memories/:memoryId', async (rooms, _request, { params }) => {
     const agentId = ParticipantAgentId.parse(params.agentId), memoryId = ParticipantAgentId.parse(params.memoryId)

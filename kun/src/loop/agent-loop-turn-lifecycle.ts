@@ -1,4 +1,4 @@
-import { ServiceManagerTransportError } from '../manager/usage-errors.js'
+import { isManagerUnavailable } from '../manager/usage-errors.js'
 import { redactSecretText } from '../config/secret-redaction.js'
 import type { DelegatedTurnRuntime } from '../runtime/delegated-turn-runtime.js'
 import type { HarnessId } from '../contracts/harness.js'
@@ -72,7 +72,7 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
         await this.opts.turns.finishTurn({
           threadId, turnId, status: 'failed',
           error: redactSecretText(error instanceof Error ? error.message : String(error)),
-          ...(error instanceof ServiceManagerTransportError ? { code: 'service_manager_unavailable' } : {})
+          ...(isManagerUnavailable(error) ? { code: 'service_manager_unavailable' } : {})
         }).catch(() => undefined)
         throw error
       })
@@ -302,7 +302,9 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
       // user message is in place, in parallel with the main reply. Only uses
       // user input; never blocks the agent loop.
       if (!resumedGraphLead && !turnRecord?.paperContext) {
-        void this.threadTitle.generateAfterTurn(threadId, turnId, signal).catch(() => {})
+        runWithoutTurnMutationFence(() => {
+          void this.threadTitle.generateAfterTurn(threadId, turnId, signal).catch(() => {})
+        })
       }
       if (delegatedSdkRuntime) {
         // The delegated SDK owns its model stream and cannot consume Kun's
@@ -426,7 +428,7 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
         // A slow or restarting local Manager is not a provider failure. Keep
         // the typed code so the renderer explains it as such and the turn stays
         // resumable instead of reporting a model-request timeout.
-        ...(error instanceof ServiceManagerTransportError ? { code: 'service_manager_unavailable' } : {})
+        ...(isManagerUnavailable(error) ? { code: 'service_manager_unavailable' } : {})
       })
       finalStatus = statusFromSettlement(settlement, 'failed')
       finalError = errorFromSettlement(settlement)
@@ -440,14 +442,14 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
         if (turnRecord?.paperContext) {
           this.goalTurns.suppressResume(turnId)
         } else if (suspended) {
-          await this.goalTurns.afterSuspended(threadId, goalTimer)
+          await runWithoutTurnMutationFence(() => this.goalTurns.afterSuspended(threadId, goalTimer))
         } else {
-          await this.goalTurns.afterTerminal({
+          await runWithoutTurnMutationFence(() => this.goalTurns.afterTerminal({
             threadId,
             turnId,
             finalStatus: finalStatus ?? 'failed',
             timer: goalTimer
-          })
+          }))
         }
       } finally {
         this.turnContextResolver.releaseTurn(threadId, turnId)
@@ -462,12 +464,12 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
         this.turnFailures.delete(turnId)
         this.telemetry.clearPromptPressure(threadId)
         if (!suspended && !turnRecord?.paperContext) {
-          await runTurnEndLifecycleHooks(this.lifecycleHookDeps(), {
+          await runWithoutTurnMutationFence(() => runTurnEndLifecycleHooks(this.lifecycleHookDeps(), {
             threadId,
             turnId,
             status: finalStatus ?? 'failed',
             ...(finalError ? { error: finalError } : {})
-          })
+          }))
           try {
             runWithoutTurnMutationFence(() => {
               if (!owningThread?.roomContext) this.opts.memoryDistillation?.schedule({

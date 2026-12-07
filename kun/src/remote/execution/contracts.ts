@@ -9,6 +9,7 @@ export const ExecutionQueueParamSchemas = {
   'execution.queue.enqueue': z.object({ ...Thread, ...Input }).strict(),
   'execution.queue.update': z.object({ ...Queue, turnId: Id, ...Input }).strict(),
   'execution.queue.remove': z.object({ ...Queue, turnId: Id }).strict(),
+  'execution.queue.sendNow': z.object({ ...Queue, turnId: Id, activeTurnId: Id }).strict().refine(p => p.turnId !== p.activeTurnId),
   'execution.resume': z.object(Queue).strict(),
   'execution.steer': z.object({ ...Thread, turnId: Id, ...Input }).strict()
 } as const

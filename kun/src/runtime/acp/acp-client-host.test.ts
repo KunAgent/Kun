@@ -513,4 +513,22 @@ describe('AcpClientHost', () => {
     expect(spawnedArgs).toEqual([{ cmd: '/bin/sh', args: ['-c', longScript] }])
     await h.host.turnEnded('turn_1')
   })
+
+  test('bounds oversized acp:fs.write output diffs instead of persisting unbounded file bodies', async () => {
+    const h = await makeHarness({ approve: async () => 'allow' })
+    const largeBody = 'z'.repeat(300 * 1024)
+    await h.call(ACP_CLIENT_METHODS.fsWriteTextFile, {
+      sessionId: 'sess-1',
+      path: 'large.txt',
+      content: largeBody
+    })
+    expect(await readFile(join(h.workspace, 'large.txt'), 'utf8')).toBe(largeBody)
+    const result = h.recorded[1] as { toolName: string; output: Record<string, unknown> }
+    expect(result.toolName).toBe('acp:fs.write')
+    expect(result.output).toMatchObject({
+      path: join(h.workspace, 'large.txt'),
+      _truncated: true
+    })
+    expect(result.output.diffs).toBeUndefined()
+  })
 })

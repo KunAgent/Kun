@@ -11,7 +11,8 @@ function fixture() {
   const apply = (value: Record<string, unknown>) => mapper.apply(parseAcpSessionUpdate(value))
   const item = (draft: RuntimeEventDraft) => {
     if (!('item' in draft) || !draft.item || !('meta' in draft.item)) throw new Error('Expected tool evidence')
-    return { meta: { delegatedTool: draft.item.meta?.delegatedTool as DelegatedToolPresentation } }
+    expect(draft.item.meta?.delegatedTool).toBeUndefined()
+    return { meta: { delegatedTool: draft.item.meta?.toolPresentation as DelegatedToolPresentation } }
   }
   return { mapper, apply, item }
 }
@@ -46,5 +47,29 @@ describe('ACP tool evidence', () => {
     f.apply({ sessionUpdate: 'tool_call', toolCallId: 'shell', title: 'Execute', kind: 'execute', content: [{ type: 'terminal', terminalId: 't' }] })
     const draft = f.mapper.recordTerminal({ terminalId: 't', command: 'pwd', cwd: '/repo', output: '/repo\n', truncated: false, exitCode: 0 })
     expect(f.item(draft[0]).meta.delegatedTool.terminals?.[0]).toMatchObject({ command: 'pwd', output: '/repo\n', exitCode: 0 })
+  })
+
+  it('stores toolPresentation once and bounds large tool_result output payloads', () => {
+    const f = fixture()
+    const huge = 'a'.repeat(40_000)
+    const drafts = f.apply({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'big-edit',
+      title: 'Edit large file',
+      kind: 'edit',
+      status: 'completed',
+      content: [{ type: 'diff', path: '/repo/big.ts', oldText: huge, newText: `${huge}b` }]
+    })
+    const finished = drafts.find((draft) => draft.kind === 'tool_call_finished')
+    expect(finished && 'item' in finished ? finished.item : undefined).toMatchObject({
+      kind: 'tool_result',
+      output: { diffPaths: ['/repo/big.ts'], _truncated: true }
+    })
+    const resultItem = finished && 'item' in finished ? finished.item : undefined
+    expect(resultItem && 'meta' in resultItem ? resultItem.meta?.delegatedTool : undefined).toBeUndefined()
+    const presentation = resultItem && 'meta' in resultItem
+      ? resultItem.meta?.toolPresentation as DelegatedToolPresentation
+      : undefined
+    expect(presentation?.diffs).toEqual([{ path: '/repo/big.ts', oldText: huge, newText: `${huge}b` }])
   })
 })

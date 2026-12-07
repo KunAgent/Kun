@@ -207,17 +207,19 @@ it('preserves unknown top-level content and restores it after fallback cleanup',
     expect(existsSync(journal)).toBe(false)
   })
 
-  it('recovers an interrupted preservation journal idempotently', () => {
+  it('recovers an interrupted preservation journal idempotently without stashing the Electron runtime', () => {
     const root = makeTempRoot()
     const source = join(root, 'Custom Install')
     const journal = join(root, 'recovery', 'journal.json')
     mkdirSync(source, { recursive: true })
     writeFileSync(join(source, 'Kun.exe'), 'app')
+    writeFileSync(join(source, 'electron_wer.dll'), 'old runtime')
     writeFileSync(join(source, 'personal.txt'), 'personal')
 
     const prepared = runHelper({ action: 'Prepare', source, target: source, journal })
     expect(prepared.status, processError(prepared)).toBe(0)
     expect(existsSync(join(source, 'personal.txt'))).toBe(false)
+    expect(readFileSync(join(source, 'electron_wer.dll'), 'utf8')).toBe('old runtime')
 
     const firstRecovery = runHelper({ action: 'Recover', source, target: source, journal })
     expect(firstRecovery.status, processError(firstRecovery)).toBe(0)
@@ -225,7 +227,7 @@ it('preserves unknown top-level content and restores it after fallback cleanup',
 
     const secondRecovery = runHelper({ action: 'Recover', source, target: source, journal })
     expect(secondRecovery.status, processError(secondRecovery)).toBe(0)
-    expect(readdirSync(source).sort()).toEqual(['Kun.exe', 'personal.txt'])
+    expect(readdirSync(source).sort()).toEqual(['Kun.exe', 'electron_wer.dll', 'personal.txt'])
   })
 
   it('rejects a recovery journal whose application identity was changed', () => {

@@ -551,9 +551,10 @@ body,
   height: 100%;
   margin: 0;
   overflow: hidden;
-  -webkit-app-region: drag;
 }
 
+/* Keep native drag regions in the window chrome so content can receive clicks. */
+.ds-workbench-shell header.ds-topbar-surface,
 .ds-drag {
   -webkit-app-region: drag;
 }

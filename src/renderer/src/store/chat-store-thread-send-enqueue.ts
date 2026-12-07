@@ -234,9 +234,14 @@ export async function submitToRuntimeQueue(input: RuntimeQueueSendInput): Promis
         message.id === queuedRow.id ||
         Boolean(queuedRow.clientRequestId && message.clientRequestId === queuedRow.clientRequestId)
       )
+      const queueIsPaused = !s.busy && s.queuedMessages.some((message, index) =>
+        index !== existingIndex &&
+        message.deliveryState === 'paused' &&
+        Boolean(message.clientRequestId || message.deliveryTurnId)
+      )
       const admittedRow = {
         ...queuedRow,
-        deliveryState: 'in_flight' as const,
+        deliveryState: (accepted.status === 'queued' && queueIsPaused ? 'paused' : 'in_flight') as 'paused' | 'in_flight',
         deliveryTurnId: accepted.turnId,
         deliveryUserMessageItemId: accepted.userMessageItemId ?? queuedRow.id
       }

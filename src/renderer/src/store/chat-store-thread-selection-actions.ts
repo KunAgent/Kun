@@ -1,4 +1,5 @@
 import { restoredThreadContextSnapshot } from './thread-context-snapshot'
+import { mergePaginatedHistoryBlocks } from './chat-projection-history-merge'
 import { createLiveThreadSubscription } from './chat-store-live-thread-subscription'
 import { threadSnapshotNeedsRefresh } from './thread-snapshot-refresh'
 import { restoreThreadWorkspaceOwner } from './restore-thread-workspace-owner'
@@ -453,6 +454,42 @@ export function createThreadSelectionActions(
       const hasLivePendingUserInput = blocks.some(
         (block) => block.kind === 'user_input' && block.status === 'pending' && block.live === true
       )
+      const priorHistory = cached
+        ? {
+            blocks: cached.blocks,
+            hasMore: cached.threadHasMoreHistory,
+            cursor: cached.threadHistoryCursor
+          }
+        : refreshingActiveThread
+          ? {
+              blocks: get().blocks,
+              hasMore: get().threadHasMoreHistory,
+              cursor: get().threadHistoryCursor
+            }
+          : null
+      const mergedHistory = priorHistory
+        ? mergePaginatedHistoryBlocks({
+            current: priorHistory.blocks,
+            currentHasMore: priorHistory.hasMore,
+            currentCursor: priorHistory.cursor,
+            incoming: blocks,
+            incomingHasMore: hasMoreHistory,
+            incomingCursor: historyCursor
+          })
+        : {
+            blocks,
+            threadHasMoreHistory: hasMoreHistory,
+            threadHistoryCursor: historyCursor ?? null,
+            preservedPrefix: false
+          }
+      const sameConfirmedRunningTurn = Boolean(
+        busy &&
+        cached &&
+        cached.busy &&
+        !cached.busyUnconfirmed &&
+        detail.activeTurn?.id &&
+        detail.activeTurn.id === cached.currentTurnId
+      )
       set({
         watchTurnCompletion: nextWatch,
         unreadThreadIds: nextUnread,
@@ -466,21 +503,23 @@ export function createThreadSelectionActions(
         activeThreadId: id,
         threadLoadingId: busy && (!refreshingActiveThread || get().threadLoadingId === id) ? id : null,
         threadRefreshingId: null,
-        threadHistoryCursor: historyCursor ?? null,
-        threadHasMoreHistory: hasMoreHistory,
+        threadHistoryCursor: mergedHistory.threadHistoryCursor,
+        threadHasMoreHistory: mergedHistory.threadHasMoreHistory,
         threadHistoryLoading: false,
         activeThreadRelation: threadRelation ?? 'primary',
         activeThreadParentId: threadParentId ?? null,
         activeThreadGoal: goal ?? null,
         activeThreadTodos: threadTodosForProjection(get(), id, todos),
-        blocks,
+        blocks: mergedHistory.blocks,
         lastContextSnapshot: restoredThreadContextSnapshot(id, detail.contextSnapshot, get().lastContextSnapshot),
         lastSeq: latestSeq,
         ...restoredLiveProjection(latestSeq, busy ? liveProjection : undefined),
         error: null,
         busy,
-        // Replay synchronization confirms the restored running claim.
-        busyUnconfirmed: busy,
+        // Replay synchronization confirms cold/unconfirmed running claims; a
+        // refresh of an already-confirmed active turn stays confirmed to avoid
+        // transiently folding intermediate process text.
+        busyUnconfirmed: busy && !sameConfirmedRunningTurn,
         ...hydratedTurnTimingPatch({
           busy,
           latestTurnId: detail.activeTurn !== undefined ? detail.activeTurn?.id : latestTurnId,
@@ -497,7 +536,11 @@ export function createThreadSelectionActions(
               ...thread,
               status: thread.archived ? thread.status : (busy ? 'running' : 'idle'),
               ...(latestTurnId ? { latestTurnId } : {}),
-              ...(latestTurnStatus ? { latestTurnStatus } : {}),
+              ...(latestTurnStatus && (busy || latestTurnStatus !== 'queued')
+                ? { latestTurnStatus }
+                : latestTurnStatus === 'queued' && !busy
+                  ? { latestTurnStatus: undefined }
+                  : {}),
               ...(threadDesignProfile ? { designProfile: threadDesignProfile } : {})
             }
           : thread),
@@ -506,7 +549,11 @@ export function createThreadSelectionActions(
               ...thread,
               status: thread.archived ? thread.status : (busy ? 'running' : 'idle'),
               ...(latestTurnId ? { latestTurnId } : {}),
-              ...(latestTurnStatus ? { latestTurnStatus } : {})
+              ...(latestTurnStatus && (busy || latestTurnStatus !== 'queued')
+                ? { latestTurnStatus }
+                : latestTurnStatus === 'queued' && !busy
+                  ? { latestTurnStatus: undefined }
+                  : {})
             }
           : thread),
         ...(remembersCodeThread ? { lastCodeThreadId: id } : {}),

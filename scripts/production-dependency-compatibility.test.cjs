@@ -9,7 +9,7 @@ const { DelegatedRole } = require(join(dirname(entry), 'role.js'))
 const minimatch = require(require.resolve('minimatch/package.json', { paths: [dirname(entry)] }))
 
 test('TUF uses the patched minimatch version for delegation', () => {
-  assert.equal(minimatch.version, '11.0.3')
+  assert.equal(minimatch.version, '11.0.10')
   const role = new DelegatedRole({
     keyIDs: ['key-id'],
     threshold: 1,

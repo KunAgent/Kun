@@ -168,7 +168,7 @@ export function createWriteLocalTool(_options: WriteLocalToolOptions = {}): Loca
           },
           meta: fileStateMeta(absolutePath, content)
         }
-      })
+      }, { signal: context.abortSignal })
     })
   })
 }
@@ -258,7 +258,7 @@ export function createEditLocalTool(_options: EditLocalToolOptions = {}): LocalT
         } finally {
           await handle?.close()
         }
-      })
+      }, { signal: context.abortSignal })
     })
   })
 }

@@ -37,15 +37,21 @@ import {
   readChromiumCookiesForDomainsWithDiagnosis,
   type ChromiumCookieDatabaseCandidate
 } from './chromium-browser-cookies.js'
-import { defaultRuntime, probeGoogleCodeAssistQuota, probeGrokSubscriptionQuota, resolveAntigravityCredential, resolveClaudeToken, resolveCursorSession } from './provider-subscription-quota-credentials.js'
+import { defaultRuntime, probeGoogleCodeAssistQuota, probeGrokSubscriptionQuota, resolveClaudeToken, resolveCursorSession } from './provider-subscription-quota-credentials.js'
 import { grpcWebDataFrames, looksLikeProtobufPayload, mergeProtobufScan, type ProtobufScan, requestCodexSubscriptionQuota, requestJson, sameNumberPath, scanProtobuf, startsWithNumberPath } from './provider-subscription-quota-transport.js'
-import { codexAdditionalLimitLabel, codexWindowMetric, cursorMoneyMetric, firstUsageRecord, googleQuotaMetric, percentageMetric, percentageWindowMetric } from './provider-subscription-quota-metrics.js'
+import { codexAdditionalLimitLabel, codexWindowMetric, googleQuotaMetric, percentageWindowMetric } from './provider-subscription-quota-metrics.js'
 import { clearOpenCodeGoCookieCache, getOpenCodeGoCookieFailureReason, OPENCODE_GO_KEYCHAIN_MESSAGE, OPENCODE_GO_SIGN_IN_MESSAGE, resolveOpenCodeGoCookie } from './provider-subscription-quota-opencode-cookie.js'
+import {
+  CursorQuotaMissingCredentialError,
+  parseCursorSubscriptionQuota as parseCursorSubscriptionQuotaImpl,
+  probeCursorSubscriptionQuota
+} from './cursor-subscription-quota.js'
 import {
   probeDevinSubscriptionQuota,
   type DevinQuotaCredential
 } from './devin-subscription-quota.js'
 import { parseAntigravityQuotaSummary } from './antigravity-quota-pools.js'
+import type { AntigravityQuotaLaunch } from './antigravity-cli-quota.js'
 import { clampPercentage, isoDateValue, numberValue, optionalRecord, requireRecord, stringValue } from './provider-subscription-quota-support.js'
 
 export const execFileAsync = promisify(execFile)
@@ -72,6 +78,8 @@ export type ProviderQuotaProbeProfile = {
   headers?: Record<string, string>
   credentialSourceId?: string
   proxyUrl?: string
+  /** Local metadata probe. Kept in Runtime and never serialized. */
+  antigravityCli?: AntigravityQuotaLaunch
   /** User-named balance endpoint (fragment = JSON pointer) on the provider's host or `balanceHost`. */
   balanceUrl?: string
   /** Unit for that balance when the response names none. */
@@ -87,7 +95,6 @@ export type SubscriptionQuotaProbeKind =
   | 'codex-subscription'
   | 'grok-subscription'
   | 'cursor-subscription'
-  | 'antigravity-subscription'
   | 'devin-subscription'
   | 'gemini-cli-subscription'
   | 'opencode-go-local'
@@ -117,11 +124,6 @@ export type CursorSession = {
   cookieHeader: string
 }
 
-export type GoogleCredential = {
-  accessToken: string
-  accountEmail?: string
-}
-
 export type SubscriptionQuotaRuntime = {
   resolveClaudeToken(provider: ProviderQuotaProbeProfile): Promise<string | undefined>
   resolveCodexCredential(
@@ -135,10 +137,6 @@ export type SubscriptionQuotaRuntime = {
     context?: ProbeContext
   ): Promise<GrokCredential | undefined>
   resolveCursorSession(): Promise<CursorSession | undefined>
-  resolveAntigravityCredential(
-    context: ProbeContext,
-    rejectedAccessToken?: string
-  ): Promise<GoogleCredential | undefined>
   resolveDevinCredential(
     provider: ProviderQuotaProbeProfile
   ): Promise<DevinQuotaCredential | undefined>
@@ -251,39 +249,17 @@ export async function runSubscriptionQuotaProbe(
     }
   }
   if (kind === 'cursor-subscription') {
-    const session = await runtime.resolveCursorSession()
-    if (!session) {
-      throw new ProviderQuotaMissingCredentialError(
-        'Sign in to Cursor.app on this computer before refreshing quota.'
-      )
-    }
-    return parseCursorSubscriptionQuota(await requestJson(
-      'https://cursor.com/api/usage-summary',
-      { headers: { Accept: 'application/json', Cookie: session.cookieHeader } },
-      context
-    ))
-  }
-  if (kind === 'antigravity-subscription') {
-    const credential = await runtime.resolveAntigravityCredential(context)
-    if (!credential) {
-      throw new ProviderQuotaMissingCredentialError(
-        'Sign in with agy login or the official Antigravity app before refreshing quota.'
-      )
-    }
     try {
-      return await probeGoogleCodeAssistQuota(credential, context, 'antigravity')
+      return await probeCursorSubscriptionQuota(provider, {
+        requestJson: (url, input) => requestJson(url, input, context),
+        resolveCursorSession: () => runtime.resolveCursorSession(),
+        isAuthError: (error) => error instanceof ProviderQuotaAuthorizationError
+      })
     } catch (error) {
-      if (!(error instanceof ProviderQuotaAuthorizationError)) throw error
-      const refreshed = await runtime.resolveAntigravityCredential(
-        context,
-        credential.accessToken
-      )
-      if (!refreshed || refreshed.accessToken === credential.accessToken) {
-        throw new ProviderQuotaMissingCredentialError(
-          'The Antigravity login expired. Run agy login or sign in to Antigravity again.'
-        )
+      if (error instanceof CursorQuotaMissingCredentialError) {
+        throw new ProviderQuotaMissingCredentialError(error.message)
       }
-      return probeGoogleCodeAssistQuota(refreshed, context, 'antigravity')
+      throw error
     }
   }
   if (kind === 'devin-subscription') {
@@ -318,7 +294,7 @@ export async function runSubscriptionQuotaProbe(
       'Run Gemini CLI and sign in with Google before refreshing quota.'
     )
   }
-  return probeGoogleCodeAssistQuota({ accessToken }, context, 'gemini-cli')
+  return probeGoogleCodeAssistQuota(accessToken, context)
 }
 
 export async function probeOpenCodeGoLocalQuota(
@@ -503,48 +479,7 @@ export function parseCursorSubscriptionQuota(payload: unknown): {
   metrics: ProviderQuotaMetric[]
   summary?: string
 } {
-  const root = requireRecord(payload, 'Cursor returned an invalid usage response.')
-  const individual = optionalRecord(root.individualUsage)
-  const team = optionalRecord(root.teamUsage)
-  const plan = optionalRecord(individual?.plan)
-  const overall = optionalRecord(individual?.overall)
-  const pooled = optionalRecord(team?.pooled)
-  const reset = isoDateValue(root.billingCycleEnd)
-  const metrics: ProviderQuotaMetric[] = []
-  const primary = firstUsageRecord(plan, overall, pooled)
-  const primaryMetric = cursorMoneyMetric('included-plan', 'Included plan usage', primary, reset)
-  if (primaryMetric) {
-    const explicitPercent = numberValue(plan?.totalPercentUsed)
-    metrics.push({
-      ...primaryMetric,
-      ...(explicitPercent === undefined ? {} : { usedPercent: clampPercentage(explicitPercent) })
-    })
-  }
-  const autoPercent = numberValue(plan?.autoPercentUsed)
-  if (autoPercent !== undefined) {
-    metrics.push(percentageMetric('auto-composer', 'Auto + Composer usage', autoPercent, reset))
-  }
-  const apiPercent = numberValue(plan?.apiPercentUsed)
-  if (apiPercent !== undefined) {
-    metrics.push(percentageMetric('api-models', 'Named model usage', apiPercent, reset))
-  }
-  const onDemand = cursorMoneyMetric(
-    'on-demand',
-    'On-demand usage',
-    optionalRecord(individual?.onDemand),
-    reset
-  )
-  const teamOnDemand = cursorMoneyMetric(
-    'team-on-demand',
-    'Team on-demand usage',
-    optionalRecord(team?.onDemand),
-    reset
-  )
-  if (onDemand) metrics.push(onDemand)
-  if (teamOnDemand) metrics.push(teamOnDemand)
-  if (!metrics.length) throw new Error('Cursor did not return a recognized plan allowance.')
-  const summary = stringValue(root.membershipType)
-  return { metrics, ...(summary ? { summary } : {}) }
+  return parseCursorSubscriptionQuotaImpl(payload)
 }
 
 export function parseGoogleCodeAssistQuota(payload: unknown): ProviderQuotaMetric[] {

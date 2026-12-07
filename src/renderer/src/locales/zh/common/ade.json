@@ -1,5 +1,7 @@
 {
   "agentRuntimeError": {
+    "cursorAuthentication": "请在 Agent 中心检查 Cursor 账号的 User API Key，并确认网络连接正常。",
+    "account": "请在 Agent 中心重新连接当前账号，然后重试。",
     "permission": "此 Agent 不支持当前权限模式。请前往「Agent 接入」检查权限配置后重试。",
     "nativeAgent": "此 Agent 的默认权限模式（build/plan）已被其插件替换。请在输入框的 Agent 选择器（人形图标）里选一个 Agent 后重试。",
     "changed": "Agent 配置已变化。请前往「Agent 接入」重新检查并启用后重试。",
@@ -57,7 +59,7 @@
   "adeReadiness": {
     "checking": "检查中…",
     "provider": {
-      "label": "总管模型供应商",
+      "label": "Kun 模型供应商",
       "ready": "{{name}}",
       "missing": "还没有可用的供应商",
       "action": "去配置"
@@ -71,7 +73,7 @@
     "gateway": {
       "label": "Kun 网关",
       "ready": "已开启",
-      "missing": "未开启 — harness 无法走供应商",
+      "missing": "未开启，仅影响网关模型",
       "action": "去管理"
     }
   },
@@ -280,6 +282,10 @@
     "title": "执行 Agent",
     "continueLocalSession": "接续本机会话",
     "nextTurnHint": "对下一轮生效，当前轮次继续使用原 Agent。",
+    "browseCatalogs": "浏览模型",
+    "catalogNextMessage": "选择模型后，仅用于接下来发送的消息。",
+    "catalogReadOnly": "当前仅可浏览模型。",
+    "catalogWorkspaceBlocked": "此 Agent 不支持当前多目录工作区，仅可浏览模型。",
     "switchConfirmTitle": "切换到 {{name}}？",
     "workspaceScope": "工作范围不变 · {{total}} 个目录",
     "workspaceUnsupported": "{{name}} 暂不支持多目录工作范围，已保留 Kun 与全部目录。",
@@ -530,6 +536,7 @@
   "reviewManagerPreparedElsewhere": "这批意见已保存。请回到主任务添加反馈，当前会话保持不变。",
   "codeDefaultAgentUnavailable": "默认 Agent {{agent}} 暂不可用：{{reason}}。请前往设置 → 助手修复，或明确选择其他 Agent。",
   "codeDefaultAgentReason": {
+    "account": "请在 Agent 中心选择账号并检查连接",
     "detecting": "连接检查尚未完成",
     "disabled": "此 Agent 已停用",
     "unavailable": "Agent 缺失或未连接",
@@ -574,6 +581,7 @@
     "preview": "预览版",
     "unavailable": "就绪检查暂不可用。请启动 Kun 运行时后重试。",
     "chooseProvider": "选择供应商",
+    "chooseAccount": "选择 Cursor 账号",
     "failed": "无法确认就绪状态。请查看检查结果，修复配置后重试。",
     "timeout": "检查超时。请确认命令及连接配置后重试。",
     "cancelled": "已取消检查",
@@ -620,5 +628,13 @@
     "smallAlias": "小模型路由",
     "smallAliasSame": "与主模型使用同一路由",
     "smallAliasUnsupported": "这个 Agent 没有独立的小模型配置，使用主模型路由。"
+  },
+  "composerModelEngines": {
+    "title": "用其他 Agent 运行此模型",
+    "runIn": "改用 {{agent}} 运行"
+  },
+  "composerHandoff": {
+    "notice": "下一条消息将交接给 {{agent}} 执行，并自动附带对话摘要。",
+    "undo": "改回 {{agent}}"
   }
 }

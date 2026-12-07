@@ -1,4 +1,5 @@
 import type { HarnessGatewayBinding, HarnessGatewayAliasGrant } from '../contracts/harness-gateway-binding.js'
+import { harnessAccountKind } from '../contracts/harness-accounts.js'
 import type { HarnessDefinition, HarnessRoute, HarnessStatus } from '../contracts/harness.js'
 import type { HarnessReadiness, HarnessTestHandshake, HarnessTestRequest, HarnessTestResponse } from '../contracts/harness-test.js'
 import type { HarnessEnabledProfile } from '../config/kun-config-harnesses.js'
@@ -20,6 +21,7 @@ import { effectiveReadinessProvider, harnessProfile, harnessProfileKey, nativeHa
   readinessFingerprint, type ReadinessOptions } from './harness-readiness-profile.js'
 import { readinessProbeEnvironment } from './harness-readiness-env.js'
 import { probeCursorSdkReadiness } from './cursor-sdk-readiness.js'
+import { cursorAccountListedModel } from './cursor-subscription-catalog.js'
 import { spawnCaptured } from './harness-detector.js'
 import { AGY_MODELS_TIMEOUT_MS, agyModelsHandshake } from './antigravity-readiness-probe.js'
 import { harnessTurnPermissionMode } from './harness-turn-permissions.js'
@@ -74,6 +76,7 @@ export type HarnessReadinessDeps = {
   resolveGatewayAliases?: (binding: HarnessGatewayBinding) => Promise<HarnessGatewayAliasGrant[]>
   resolveSecretEnv?: HarnessSecretRefResolver
   resolveProviderCredential?: (sourceId: string) => Promise<{ apiKey: string } | null>
+  resolveHarnessCredential?: (sourceId: string) => Promise<{ apiKey: string } | null>
   sdkHandshake?: (definition: HarnessDefinition, env: Record<string, string>, signal: AbortSignal) => Promise<Handshake>
   /** Receives the model catalog a successful handshake already read. */
   onCatalog?: (definition: HarnessDefinition, catalog: HarnessModelCatalog) => void
@@ -147,8 +150,9 @@ export class HarnessReadinessService {
   }
 
   route(definition: HarnessDefinition, input: Pick<HarnessTestRequest, 'credentialMode' | 'providerId' | 'model' | 'gatewayBinding'>): HarnessRoute {
-    const defaults = this.deps.options().harnesses?.defaults?.[definition.id]
-    const credentialMode = input.credentialMode ?? defaults?.credentialMode ?? definition.credentialModes[0]!
+    const saved = this.deps.options().harnesses?.defaults?.[definition.id]
+    const credentialMode = input.credentialMode ?? saved?.credentialMode ?? definition.credentialModes[0]!
+    const defaults = saved?.credentialMode && saved.credentialMode !== credentialMode ? undefined : saved
     const gatewayBinding = input.gatewayBinding ?? (credentialMode === 'kun-gateway' ? defaults?.gatewayBinding : undefined)
     const providerId = gatewayBinding ? undefined : input.providerId ?? (input.credentialMode === 'native-login' ? undefined : defaults?.providerId)
     const aliasModel = gatewayBinding ? this.deps.options().routePools?.find((pool) => pool.id === gatewayBinding.main.routeId)?.modelId : undefined
@@ -156,7 +160,8 @@ export class HarnessReadinessService {
       ...(gatewayBinding ? { gatewayBinding } : providerId ? { providerId } : credentialMode !== 'native-login' ? { providerId: 'default' } : {}),
       // Kun's own main model is never an external Agent's provider model; an
       // unselected native or provider route lets the Agent pick its default.
-      model: (gatewayBinding && input.model === 'default' ? undefined : input.model) ?? aliasModel ?? defaults?.model ??
+      model: (gatewayBinding && input.model === 'default' ? undefined : input.model) ?? aliasModel ??
+        (providerId === defaults?.providerId ? defaults?.model : undefined) ??
         (credentialMode === 'native-login' || credentialMode === 'provider' ? 'default' : this.deps.options().model ?? '') }
   }
 
@@ -547,7 +552,9 @@ export class HarnessReadinessService {
     const provider = effectiveReadinessProvider(options, definition, route)
     let apiKey = provider?.apiKey?.trim() ?? ''
     if (provider?.credentialSourceId) {
-      apiKey = (await this.deps.resolveProviderCredential?.(provider.credentialSourceId))?.apiKey?.trim() ?? ''
+      const resolve = route.credentialMode !== 'kun-gateway' && options.harnessAccounts && (provider.kind === 'agent-sdk' || provider.kind === 'cursor-sdk')
+        ? this.deps.resolveHarnessCredential : this.deps.resolveProviderCredential
+      apiKey = (await resolve?.(provider.credentialSourceId))?.apiKey?.trim() ?? ''
       // Bind the resolved credential value, not just its durable reference.
       secretEnv.__KUN_READINESS_PROVIDER = apiKey
     }
@@ -586,18 +593,29 @@ export class HarnessReadinessService {
       configured &&= validProvider && Boolean(route.model) && (!gateway || Boolean(definition.gateway))
       const modelPool = [...(provider?.models ?? []), ...(provider?.selectedModel ? [provider.selectedModel] : [])]
       // "Agent default model" defers to the provider profile's own default.
-      const agentDefault = !gateway && route.model === 'default' && modelPool.length > 0
-      if ((gateway || modelPool.length) && !agentDefault && !modelPool.includes(parseGatewayModelId(route.model)?.model ?? route.model)) { configured = false; detail = 'Selected model is not in this provider profile' }
-      if (!validProvider) detail = 'Select a supported provider profile'
+      const cursor = definition.transport === 'cursor-sdk'
+      const agentDefault = !gateway && (route.model === 'default' && modelPool.length > 0 || cursor && route.model === 'auto')
+      const listed = cursor && cursorAccountListedModel(apiKey, route.model)
+      if ((gateway || modelPool.length) && !agentDefault && !listed && !modelPool.includes(parseGatewayModelId(route.model)?.model ?? route.model)) {
+        configured = false
+        detail = cursor ? 'Selected model is unavailable for this Cursor account' : 'Selected model is not in this provider profile'
+      }
+      if (!validProvider) detail = definition.transport === 'cursor-sdk'
+        ? 'Select a Cursor account in the Agent Center' : 'Select a supported provider profile'
       // Protocol initialization must not consume the provider key or issue a gateway grant.
       // Its model route and credential are checked locally, independently of login.
     } else if (provider && route.providerId && module?.nativeAccount && provider.kind === module.nativeAccount.kind) {
       // A native account profile carries the engine's own credential.
       if (apiKey) env[module.nativeAccount.credentialEnv] = apiKey
-      if (module.nativeAccount.countsAsEvidence) hasKey ||= Boolean(apiKey)
+      if (provider.credentialSourceId && !apiKey) { configured = false; detail = 'The selected Agent account credential is unavailable' }
+      if (module.nativeAccount.countsAsEvidence || (route.providerId !== 'default' && harnessAccountKind(definition.id, route.credentialMode))) {
+        hasKey ||= Boolean(apiKey)
+      }
     }
     if (route.credentialMode === 'native-login' && route.providerId && route.providerId !== 'default' &&
-      (!module?.nativeAccount || !provider || provider.kind !== module.nativeAccount.kind)) { configured = false; detail = 'Native login cannot use an unrelated provider profile; choose the system account for native login or switch the connection to a provider profile' }
+      (!module?.nativeAccount || !provider || provider.kind !== module.nativeAccount.kind)) { configured = false; detail = harnessAccountKind(definition.id, route.credentialMode)
+        ? `Select a connected ${definition.displayName} account or the system login in the Agent Center`
+        : 'Native login cannot use an unrelated provider profile; choose the system account for native login or switch the connection to a provider profile' }
     if (nativeAgentNetworkStatus(definition).networkSource === 'explicit-required') {
       configured = false; detail = 'Configure an explicit proxy for this Agent'
     }

@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { useState, type ReactElement } from 'react'
 import { Link2, Plus, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -83,13 +84,14 @@ export function OnboardingModelPicker({ state, selectedId, customSelected, onSta
 
       {query ? null : (
         <div className="kun-onb-tabs-row">
-          <div className="kun-onb-tabs" role="tablist" aria-label={t('onboarding.model.tabsLabel')}>
+          <div className="kun-onb-tabs" role="tablist" onKeyDown={selectTabByKey} aria-label={t('onboarding.model.tabsLabel')}>
             {TABS.map((tab) => (
               <button
                 key={tab}
                 type="button"
                 role="tab"
                 aria-selected={state.tab === tab}
+                tabIndex={state.tab === tab ? 0 : -1}
                 className="kun-onb-tab"
                 onClick={() => onState({ tab })}
                 data-onboarding-provider-tab={tab}

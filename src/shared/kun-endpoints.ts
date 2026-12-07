@@ -330,6 +330,9 @@ export function kunTeamRaceActionPath(
 export const KUN_HARNESSES_PATH = '/v1/harnesses'
 export const KUN_HARNESSES_TEMPLATE = '/v1/harnesses'
 export const KUN_HARNESS_MODELS_TEMPLATE = '/v1/harnesses/{id}/models'
+export const KUN_HARNESS_ACCOUNTS_TEMPLATE = '/v1/harnesses/{id}/accounts'
+export const KUN_HARNESS_ACCOUNT_TEMPLATE = `${KUN_HARNESS_ACCOUNTS_TEMPLATE}/{accountId}`
+export const KUN_HARNESS_ACCOUNT_MODELS_TEMPLATE = `${KUN_HARNESS_ACCOUNT_TEMPLATE}/models`
 export const KUN_HARNESS_SUBSCRIPTION_QUOTA_TEMPLATE = '/v1/harnesses/{id}/subscription-quota'
 export const KUN_HARNESS_PROBE_TEMPLATE = '/v1/harnesses/{id}/probe'
 /** Re-validate this Agent's stale readiness proofs (composer selection, not polling). */
@@ -395,6 +398,11 @@ export function kunThreadPath(threadId: string): string {
 export const KUN_THREAD_SUMMARY_TEMPLATE = '/v1/threads/{id}/summary'
 export function kunThreadSummaryPath(threadId: string): string {
   return `${kunThreadPath(threadId)}/summary`
+}
+
+export const KUN_THREAD_TOPIC_BRIEF_TEMPLATE = '/v1/threads/{id}/topic-brief'
+export function kunThreadTopicBriefPath(threadId: string): string {
+  return `${kunThreadPath(threadId)}/topic-brief`
 }
 
 export const KUN_THREAD_EXECUTION_CONFIG_TEMPLATE = '/v1/threads/{id}/execution-config'

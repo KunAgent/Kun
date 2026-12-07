@@ -32,6 +32,11 @@ import {
   designHistoryMenuEntries,
   designRailHeaderTitle
 } from './design-ai-rail-history'
+import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
+import {
+  useWorkbenchLiveAssistant,
+  useWorkbenchLiveReasoning
+} from '../workbench/workbench-live-text'
 
 type ChildThreadViewState = {
   blocks: ChatBlock[]
@@ -46,16 +51,16 @@ type ChildThreadViewState = {
  * content so there is only ever one interactive composer per design thread.
  */
 export function DesignConversationContent({
-  input,
-  setInput,
+  input: inputProp,
+  setInput: setInputProp,
   mode,
   setMode,
   busy,
   runtimeConnection,
   activeThreadId,
   blocks,
-  liveReasoning,
-  liveAssistant,
+  liveReasoning: liveReasoningProp,
+  liveAssistant: liveAssistantProp,
   composerModel,
   composerProviderId,
   composerPickList,
@@ -91,16 +96,16 @@ export function DesignConversationContent({
   drawingCreationSubmitting: drawingCreationSubmittingOverride,
   showActiveThreadConversation = false
 }: {
-  input: string
-  setInput: (value: string) => void
+  input?: string
+  setInput?: (value: string) => void
   mode: 'plan' | 'agent' | 'auto'
   setMode: (value: 'plan' | 'agent' | 'auto') => void
   busy: boolean
   runtimeConnection: RuntimeConnectionStatus
   activeThreadId: string | null
   blocks: ChatBlock[]
-  liveReasoning: string
-  liveAssistant: string
+  liveReasoning?: string
+  liveAssistant?: string
   composerModel: string
   composerProviderId?: string
   composerPickList: string[]
@@ -204,6 +209,14 @@ export function DesignConversationContent({
       if (pollTimer !== null) window.clearTimeout(pollTimer)
     }
   }, [childThreadId])
+
+  const draftInput = useComposerDraftText()
+  const input = inputProp ?? draftInput
+  const setInput: (value: string) => void = setInputProp ?? setComposerDraft
+  const liveAssistantFromStore = useWorkbenchLiveAssistant()
+  const liveReasoningFromStore = useWorkbenchLiveReasoning()
+  const liveAssistant = liveAssistantProp ?? liveAssistantFromStore
+  const liveReasoning = liveReasoningProp ?? liveReasoningFromStore
 
   const historyMenuEntries = designHistoryMenuEntries({
     registeredThreadIds: designHistoryThreadIds,

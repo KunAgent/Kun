@@ -1,3 +1,4 @@
+import type { MarketHubRelease, MarketSkillEntry } from '@shared/market/market-types'
 import type { SkillListItem } from '@shared/kun-gui-api'
 import type { CoreRuntimeToolDiagnosticsJson } from '../../agent/kun-contract'
 import {
@@ -39,6 +40,7 @@ type MarketLookup = (id: string) => {
   description?: string
   title?: string
   requiredEnvKeys: string[]
+  requiredHeaderNames?: string[]
 } | undefined
 
 function stringField(record: Record<string, unknown> | undefined, key: string): string {
@@ -111,7 +113,7 @@ export function buildInstalledMcpRows(input: {
     const systemManaged = builtinIds.has(id) && !server
     const pick = input.kunPicks.find((item) => item.id === id)
     const market = systemManaged || pick ? undefined : input.market(id)
-    const missingKeys = systemManaged ? [] : missingEnvForServer(server, market?.requiredEnvKeys ?? [])
+    const missingKeys = systemManaged ? [] : missingEnvForServer(server, market?.requiredEnvKeys ?? [], market?.requiredHeaderNames)
     const status = statusFor({ diagnostic, server, missingKeys })
     const toolCount = typeof diagnostic?.toolCount === 'number' ? diagnostic.toolCount : undefined
     const copy = builtin ? input.translate(builtin) : pick ? input.translate(pick) : undefined
@@ -162,7 +164,7 @@ export type InstalledSkillRow = {
   rootPath: string
   skillDir: string
   readOnly: boolean
-  market?: { sourceId: string; label: string; version?: string }
+  market?: { sourceId: string; label: string; version?: string; release?: MarketHubRelease }
   latestVersion?: string
   canUpdate: boolean
   enabled: boolean
@@ -179,12 +181,20 @@ export function buildInstalledSkillRows(input: {
   disabledIds: readonly string[]
   marketLabel: (sourceId: string) => string | undefined
   latestVersion: (sourceId: string, skillId: string) => string | undefined
+  latestHubSkill?: (sourceId: string, skillId: string, release: MarketHubRelease) => MarketSkillEntry | undefined
 }): InstalledSkillRow[] {
   const disabled = new Set(input.disabledIds)
   return input.skills.map((skill) => {
     const label = skill.market ? input.marketLabel(skill.market.sourceId) : undefined
-    const latest = skill.market ? input.latestVersion(skill.market.sourceId, skill.id) : undefined
+    const release = skill.market?.release
+    const hubEntry = release && skill.market ? input.latestHubSkill?.(skill.market.sourceId, skill.id, release) : undefined
+    const latest = release ? hubEntry?.version
+      : skill.market ? input.latestVersion(skill.market.sourceId, skill.id) : undefined
     const installed = skill.market?.version
+    const folderName = skill.root.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1)
+    const hasUpdate = release
+      ? Boolean(hubEntry?.release && hubEntry.id === folderName && hubEntry.release.versionId !== release.versionId)
+      : Boolean(latest && installed && compareVersions(latest, installed) > 0)
     return {
       id: skill.id,
       name: skill.name,
@@ -193,10 +203,10 @@ export function buildInstalledSkillRows(input: {
       skillDir: skill.root,
       readOnly: skill.builtin === true,
       ...(skill.market && label
-        ? { market: { sourceId: skill.market.sourceId, label, ...(installed ? { version: installed } : {}) } }
+        ? { market: { sourceId: skill.market.sourceId, label, ...(installed ? { version: installed } : {}), ...(release ? { release } : {}) } }
         : {}),
       ...(latest ? { latestVersion: latest } : {}),
-      canUpdate: Boolean(skill.market && label && latest && installed && compareVersions(latest, installed) > 0),
+      canUpdate: Boolean(skill.market && label && hasUpdate),
       enabled: !disabled.has(skill.id)
     }
   })

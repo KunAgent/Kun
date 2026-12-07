@@ -17,11 +17,12 @@ import {
 } from './runtime/kun-adapter'
 import {
   configureKunManagerDataPlaneForCurrentProcess,
-  isKunChildRunning,
+  currentKunChild,
   resolveKunManagerDataDirFromSettings,
   waitForKunStartupSettled
 } from './kun-process'
 import { clearHistoricalKunServeProcesses } from './runtime/kun-serve-process-cleanup'
+import { runtimeStopDeferred } from './runtime/idle-runtime-stop'
 import { waitForRuntimeTurnsIdle } from './runtime/managed-runtime-idle'
 import { retireVerifiablyIdleLegacyManager } from '../../kun/src/manager/legacy-manager-retire.js'
 import { AppSessionConflictError } from '../../kun/src/manager/app-session-reservation.js'
@@ -174,12 +175,15 @@ export async function ensureKunRuntime(settings: AppSettingsV1): Promise<AppSett
   if (recoveredManager) {
     mainState.activeServiceManager = configureKunManagerDataPlaneForCurrentProcess(recoveredManager)
   }
-  const token = await ensureManagedKunRuntimeToken(settings, 'runtime-start')
-  const currentSettings = token.settings
-  if (token.generated && kunRuntimeAdapter.isChildRunning()) {
-    // Only stop the controller-held child that inherited the old empty token.
-    await kunRuntimeAdapter.stopAndWait()
+  // A queued settings snapshot can predate credential generation. Never
+  // rotate or stop its live child on the strength of that stale snapshot.
+  if (!getKunRuntimeSettings(settings).runtimeToken.trim() && kunRuntimeAdapter.isChildRunning()) {
+    const persisted = await mainState.store.load()
+    if (!getKunRuntimeSettings(persisted).runtimeToken.trim()) {
+      await kunRuntimeAdapter.stopSharedAndWait(persisted)
+    }
   }
+  const { settings: currentSettings } = await ensureManagedKunRuntimeToken(settings, 'runtime-start')
   const connectionResolved = await kunRuntimeAdapter.resolveConnection(currentSettings)
 
   const runtime = getKunRuntimeSettings(currentSettings)
@@ -211,28 +215,26 @@ export async function ensureKunRuntime(settings: AppSettingsV1): Promise<AppSett
     // window — interrupting a slow-but-healthy boot is the #544 restart storm.
     await waitForKunStartupSettled()
     if (kunRuntimeAdapter.isChildRunning()) {
-      // Give a merely-busy runtime a real chance to answer before judging it
-      // hung, so one long synchronous step does not cost the user their turn.
-      const recovered = await kunRuntimeHealthMonitor.waitForHealthy(currentSettings, RUNTIME_HUNG_CONFIRM_MS)
+      const child = currentKunChild()
+      const stillOwned = () => Boolean(child && currentKunChild() === child &&
+        !runtimeSupervisor.isHostLivenessPaused() && !desktopProcessStack.isStopping())
+      let recovered = await kunRuntimeHealthMonitor.waitForHealthy(currentSettings, RUNTIME_HUNG_CONFIRM_MS)
+      if (!recovered && kunRuntimeAdapter.isChildRunning()) {
+        if (!stillOwned()) throw runtimeStopDeferred()
+        // One bounded activity check. Never hold the lifecycle queue waiting
+        // for a long turn, and discard a timeout if health has since recovered.
+        const idle = await waitForRuntimeTurnsIdle({ settings: currentSettings, timeoutMs: 0 })
+        recovered = (await kunRuntimeHealthMonitor.probeOnce(currentSettings)).healthy
+        if (!recovered && kunRuntimeAdapter.isChildRunning()) {
+          if (idle !== 'idle' || !stillOwned()) throw runtimeStopDeferred()
+          await kunRuntimeAdapter.stopSharedAndWait(currentSettings, stillOwned)
+        }
+      }
       if (recovered) {
         const runtimeApi = await probeRuntimeApi(currentSettings)
-        if (runtimeApi.ok) {
-          return noteSuccessfulRuntimeSettings('ensure', currentSettings)
-        }
-        throw runtimeJsonError(runtimeApi.error, runtimeApi.message)
+        if (!runtimeApi.ok) throw runtimeJsonError(runtimeApi.error, runtimeApi.message)
+        return noteSuccessfulRuntimeSettings('ensure', currentSettings)
       }
-      if (!isKunChildRunning()) {
-        throw runtimeJsonError(
-          'runtime_unhealthy',
-          'Kun is still running but temporarily unresponsive. Its active runtime was preserved; retry after it recovers.'
-        )
-      }
-      // The controller-held GUI child can be replaced safely in place.
-      logWarn(
-        'runtime-start',
-        `GUI-private Kun child stopped responding on port ${runtime.port}; restarting it in place`
-      )
-      await kunRuntimeAdapter.stopSharedAndWait(currentSettings)
     }
   }
 

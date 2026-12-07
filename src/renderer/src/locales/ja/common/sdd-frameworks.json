@@ -524,6 +524,7 @@
   "thoughtStep": "思考（{{count}}歩）",
   "thoughtSteps": "考えたこと（{{count}}歩）",
   "timelineShowEarlierTurns": "{{count}} 個前のターンを表示",
+  "timelineShowEarlierHistory": "さらに前の履歴を表示",
   "timelineCollapseEarlierTurns": "最近のターンのみを表示",
   "timelineJumpRailLabel": "質問にジャンプ",
   "timelineJumpTurn": "質問 {{index}} に移動",

@@ -53,6 +53,24 @@ test('automatic readiness verifies fresh authenticated Runtime identity, not mer
     assert.equal(await probeAutomaticRuntime({ ...discovery, ...change }, expected, fixture.fetch), null)
   }
 })
+test('automatic readiness tolerates Windows PID reuse when runtime instanceId is fresh', async () => {
+  const recycledDiscovery = { ...discovery, pid: expected.oldRuntimePid }
+  const expectedWithInstance = { ...expected, oldRuntimeInstanceId: 'previous-runtime-instance' }
+  const recycledFetch = async (url) => ({
+    ok: true,
+    json: async () => url.endsWith('/health')
+      ? { status: 'ok', service: 'kun', mode: 'serve' }
+      : { pid: recycledDiscovery.pid, instanceId: recycledDiscovery.instanceId, buildId: recycledDiscovery.buildId,
+          startedAt: recycledDiscovery.startedAt, dataDir: expected.dataDir.toLowerCase() }
+  })
+  const ready = await probeAutomaticRuntime(recycledDiscovery, expectedWithInstance, recycledFetch)
+  assert.equal(ready.identityAuthenticated, true)
+  assert.equal(ready.pid, expected.oldRuntimePid)
+  assert.equal(
+    await probeAutomaticRuntime({ ...recycledDiscovery, instanceId: expectedWithInstance.oldRuntimeInstanceId }, expectedWithInstance, recycledFetch),
+    null
+  )
+})
 test('runtime credentials never go to a non-loopback or credential-bearing discovery URL', () => {
   for (const baseUrl of ['https://127.0.0.1:18899', 'http://example.com', 'http://127.0.0.1:18899/path',
     'http://user:password@127.0.0.1:18899', 'http://127.0.0.1:18899?token=secret']) {

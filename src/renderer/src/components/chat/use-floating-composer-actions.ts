@@ -14,8 +14,13 @@ import {
 } from './floating-composer-policy'
 import type { QueuedComposerMessage } from './FloatingComposerQueuedMessages'
 import { extraRootsForWorkspace } from '../../lib/code-workspace-folder-lookup'
+import { toggleTrayReference, trayReferenceFromComposerContext } from '../../lib/tray-reference-attachment'
+import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
+import { cardKanbanPhase } from '../../project-board/project-board-selectors'
+import { useProjectBoardStore } from '../../project-board/project-board-store'
 import { useChatStore } from '../../store/chat-store'
-import type { ComposerFileDropOptions } from './composer-file-drop'
+import type { TrayTone } from './composer-tray/tray-kind'
+import type { ComposerFileDropOptions, DraggedBoardCardReference } from './composer-file-drop'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
 
 /** An open popup (picker, menu) whose trigger lives inside the composer. */
@@ -506,6 +511,59 @@ export function useFloatingComposerActions(
     })
   }
 
+  const handleAddBoardCardReferences = (cards: DraggedBoardCardReference[]): void => {
+    const normalizedRoot = normalizeWorkspaceRoot(effectiveWorkspaceRoot)
+    const snapshot = useProjectBoardStore.getState().snapshotByWorkspace[normalizedRoot]
+    const allCards = snapshot?.cards ?? []
+    const totalSteps = Math.max(1, allCards.filter((card) => !card.archived).length, cards.length)
+    const scopeWorkspace = effectiveWorkspaceRoot.trim()
+    const currentChat = useChatStore.getState()
+    const alreadyReferenced = new Set<string>()
+    for (const entry of currentChat.extensionComposerContexts) {
+      if (entry.threadId && entry.threadId !== activeThreadId) continue
+      if (scopeWorkspace && normalizeWorkspaceRoot(entry.workspaceRoot) !== normalizedRoot) continue
+      const parsed = trayReferenceFromComposerContext(entry.attachment)
+      if (parsed?.targetKind === 'todo') alreadyReferenced.add(parsed.targetId)
+    }
+
+    void (async () => {
+      for (const item of cards) {
+        if (alreadyReferenced.has(item.id)) continue
+        const full = allCards.find((candidate) => candidate.id === item.id)
+        const phase = full ? cardKanbanPhase(full) : item.status
+        const tone: TrayTone =
+          phase === 'completed'
+            ? 'done'
+            : phase === 'in_progress'
+              ? 'running'
+              : phase === 'needs_confirmation'
+                ? 'waiting'
+                : 'default'
+        const seq = item.seq ?? full?.source.seq ?? 1
+        const title = item.title?.trim() || full?.title || item.id
+        const statusLabel = phase === 'needs_confirmation'
+          ? t('projectBoardNeedsConfirmation', { defaultValue: 'To confirm' })
+          : phase === 'in_progress'
+            ? t('projectBoardInProgress', { defaultValue: 'In progress' })
+            : phase === 'completed'
+              ? t('projectBoardCompleted', { defaultValue: 'Done' })
+              : t('projectBoardPending', { defaultValue: 'Backlog' })
+        await toggleTrayReference({
+          targetKind: 'todo',
+          targetId: item.id,
+          stepIndex: seq,
+          totalSteps,
+          title,
+          statusLabel,
+          tone,
+          note: item.description ?? full?.description,
+          ownerLabel: item.agentName ?? full?.source.agentName,
+          sourceLabel: item.label ?? full?.source.label
+        })
+      }
+    })()
+  }
+
   const composerFileDropOptions: ComposerFileDropOptions = {
     canPickAttachment,
     canPickLocalFileReference,
@@ -514,6 +572,9 @@ export function useFloatingComposerActions(
     extraWorkspaceRoots,
     onPickAttachments,
     onAddFileReference,
+    ...((route === 'chat' || route === 'ade') && canEditComposer
+      ? { onAddBoardCardReferences: handleAddBoardCardReferences }
+      : {}),
     getPathForFile: (file) => window.kunGui.getPathForFile(file)
   }
 

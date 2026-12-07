@@ -45,6 +45,7 @@ export function addRuntimeRegistrationRoute(
       if (!flavor.success) return validation('invalid runtime flavor')
       const body = await readJsonBody(request)
       if (!body.ok) return body.response
+      if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
       const registration = RuntimeRegistrationSchema.safeParse(body.value)
       if (!registration.success || registration.data.flavor !== flavor.data) {
         return validation(
@@ -80,6 +81,7 @@ export function addRuntimeRegistrationRoute(
         if (input.isDraining?.()) return jsonResponse({ code: 'manager_stopping' }, 409)
         await input.recordParticipant?.(registration.data)
         if (input.isDraining?.()) return jsonResponse({ code: 'manager_stopping' }, 409)
+        if (isManagerPersistenceDegraded(input.statePersistence)) return managerPersistenceDegradedResponse()
         const registered = input.state.register(registration.data)
         try {
           await input.flushState?.()

@@ -162,9 +162,9 @@ function packageDependencies(manifestPath) {
     return Object.keys(manifest.dependencies || {}).filter(
       (name) =>
         !name.startsWith('@types/') &&
-        // better-sqlite3 uses this only from its install script. The packaged
-        // runtime already includes the Electron-rebuilt native binding.
-        !(manifest.name === 'better-sqlite3' && name === 'prebuild-install')
+        // better-sqlite3 only uses prebuild-install / node-addon-api at build
+        // time. The packaged runtime loads its shipped N-API / rebuilt binding.
+        !(manifest.name === 'better-sqlite3' && (name === 'prebuild-install' || name === 'node-addon-api'))
     )
   } catch {
     return []

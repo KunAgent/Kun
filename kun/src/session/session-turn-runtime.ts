@@ -19,7 +19,7 @@ import type { HarnessTransport } from '../contracts/harness.js'
 import type { ApprovalRequest } from '../domain/approval.js'
 import { makeDelegatedAwaitApproval } from '../ade/delegated-approval.js'
 import { resolveTurnClientSurface } from '../loop/turn-context-resolver.js'
-import { resolveSessionUserInput, sessionUserItem, sessionUserTextWithDocuments } from './session-user-input.js'
+import { resolveSessionGuidanceInput, resolveSessionUserInput, sessionUserItem, sessionUserTextWithDocuments } from './session-user-input.js'
 import { buildClientSurfaceInstruction } from '../prompt/kun-prompt-context.js'
 import type { ApprovalGate } from '../ports/approval-gate.js'
 import type { ApprovalReviewPort } from '../ports/approval-review.js'
@@ -56,7 +56,9 @@ import { acpDiagnosticText } from '../runtime/acp/acp-diagnostic-text.js'
 import { maybeExternalSubagentRouting } from '../runtime/external-subagent-routing.js'
 
 import { HarnessAgentPool } from './harness-pool.js'
+import type { KunToolBridgeHost } from '../harness/kun-tool-bridge-host.js'
 import type { KunToolsMcpProvider } from '../runtime/acp/kun-tools-mcp.js'
+import { resolveSessionKunToolsInstruction, sessionEffectiveCapabilitiesV2, sessionEffectiveLegacyCapabilities } from './session-kun-tools.js'
 import type { McpServer } from '../runtime/acp/acp-schema.js'
 import {
   resolveDelegatedCredentialContext
@@ -73,7 +75,7 @@ import {
   type DelegatedTrace
 } from './delegated-trace.js'
 import { KunTimelineTurnSink } from './turn-sink.js'
-import { followUpTurnInput, SessionLiveSteering } from './session-live-steering.js'
+import { SessionLiveSteering } from './session-live-steering.js'
 import { harnessTurnTiming } from '../runtime/harness-turn-timing.js'
 import {
   HarnessTransportError,
@@ -121,6 +123,8 @@ export type SessionTurnRuntimeDeps = SessionTurnContextDeps & {
   imageCapable?: boolean
   /** Turn-scoped Kun Tools MCP grants (main runtime only; dispatched workers get none). */
   kunToolsMcp?: KunToolsMcpProvider
+  /** Optional bridge read seam to gate prompt hints on actually advertised tools. */
+  kunToolBridge?: Pick<KunToolBridgeHost, 'listTools' | 'releaseTurn'>
 }
 
 export class SessionTurnRuntime implements DelegatedTurnRuntime {
@@ -139,11 +143,11 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
   }
 
   capabilities(): DelegatedRuntimeCapabilities {
-    return this.deps.capabilities
+    return sessionEffectiveLegacyCapabilities(this.deps.capabilities, this.deps.kunToolsMcp?.canDeliver() === true)
   }
 
   capabilitiesV2(): HarnessCapabilities {
-    return this.deps.capabilitiesV2
+    return sessionEffectiveCapabilitiesV2(this.deps.capabilitiesV2, this.deps.kunToolsMcp?.canDeliver() === true)
   }
 
   async runTurn(
@@ -245,10 +249,14 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
     }
 
     let session: HarnessSession
+    let kunToolsInstruction: string | undefined
     try {
       await validateLaunch()
-      session = await this.ensureSession(agent, ctx, signal)
+      const ensured = await this.ensureSession(agent, ctx, signal)
+      session = ensured.session
+      kunToolsInstruction = ensured.kunToolsInstruction
     } catch (error) {
+      this.deps.kunToolBridge?.releaseTurn(threadId, turnId)
       this.deps.kunToolsMcp?.revokeTurn(turnId)
       lease.release()
       if (signal.aborted) {
@@ -265,7 +273,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       turnId,
       // Only a kun-gateway route is metered by the loopback gateway; a native login
       // (which may carry its own API key in the environment) reports its own usage.
-      { gatewayMetered: ctx.credentialMode === 'kun-gateway' }
+      { gatewayMetered: ctx.credentialMode === 'kun-gateway', coalesceDeltas: true }
     )
     const approveCore = makeDelegatedAwaitApproval(
       {
@@ -322,7 +330,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
     const inputContext = { ...ctx, userItem: sessionUserItem(ctx.userItem, session.preparation.pendingUserMessages) }
     const input = this.deps.buildTurnInput
       ? this.deps.buildTurnInput(inputContext, session)
-      : await this.defaultTurnInput(inputContext, session, turnHandoff?.brief.text)
+      : await this.defaultTurnInput(inputContext, session, turnHandoff?.brief.text, kunToolsInstruction)
 
     let trace = await startDelegatedTrace(this.deps.debugSink, {
       threadId,
@@ -345,7 +353,10 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       typeof session.steer === 'function' && typeof this.deps.turns.openDelegatedSteering === 'function'
       ? new SessionLiveSteering({
           steering: this.deps.turns.openDelegatedSteering(threadId, turnId),
-          steer: (text) => session.steer!(text),
+          steer: (text, images) => session.steer!(text, images),
+          resolveEntries: (entries) => resolveSessionGuidanceInput({
+            entries, attachmentStore: this.deps.attachmentStore, threadId, workspace: ctx.workspace, imageCapable: this.deps.imageCapable === true
+          }),
           diagnostic: (summary) => this.debug(summary)
         })
       : undefined
@@ -372,7 +383,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
         if (late.length && result.status === 'completed' && !signal.aborted) {
           harnessTurnTiming(threadId, turnId).requestStarted()
           live.begin()
-          result = await session.runTurn(followUpTurnInput(input, late), sink, signal)
+          result = await session.runTurn(await live.followUpInput(input, late), sink, signal)
         } else if (live.sealIfEmpty()) break
       }
       await sink.flush()
@@ -436,10 +447,12 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       await this.failFromError(threadId, turnId, error, false)
       return 'failed'
     } finally {
+      sink.dispose()
       live?.dispose()
       if (interruptTimer) clearTimeout(interruptTimer)
       signal.removeEventListener('abort', onAbort)
       session.detach()
+      this.deps.kunToolBridge?.releaseTurn(threadId, turnId)
       this.deps.kunToolsMcp?.revokeTurn(turnId)
       lease.release()
     }
@@ -450,7 +463,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
     agent: HarnessAgent,
     ctx: SessionTurnContext,
     signal: AbortSignal
-  ): Promise<HarnessSession> {
+  ): Promise<{ session: HarnessSession; kunToolsInstruction?: string }> {
     const coordinator = this.deps.sessionCoordinator
     if (!coordinator) {
       throw new HarnessTransportError(
@@ -482,6 +495,13 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       allowNativeCapabilityResume: this.deps.transport === 'codex-app-server',
       priorItems: priorItemsForDelegatedTurn(ctx.items, ctx.turn.id)
     })
+    const clientSurface = resolveTurnClientSurface(ctx.turn)
+    const kunTools = this.kunToolServers(ctx)
+    const kunToolsInstruction = await resolveSessionKunToolsInstruction({
+      transport: this.deps.transport, harnessId: ctx.definition.id, threadId: ctx.thread.id,
+      turnId: ctx.turn.id, clientSurface, actingModelRoute: ctx.actingModelRoute,
+      kunToolServers: kunTools.kunToolServers, kunToolBridge: this.deps.kunToolBridge
+    })
     const input = {
       threadId: ctx.thread.id,
       turnId: ctx.turn.id,
@@ -496,10 +516,11 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       items: ctx.items,
       systemInstructions: [
         ...ctx.instructionBlocks.filter((block) => !ctx.turnDynamicContext?.instructions?.includes(block)),
-        buildClientSurfaceInstruction(resolveTurnClientSurface(ctx.turn))
+        buildClientSurfaceInstruction(clientSurface),
+        ...(kunToolsInstruction ? [kunToolsInstruction] : [])
       ],
       preparation,
-      ...this.kunToolServers(ctx),
+      ...kunTools,
       signal
     }
     const validateSession = async (): Promise<void> => {
@@ -510,7 +531,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
     await validateSession()
     if (preparation.resumed && preparation.nativeSessionId && agent.resumeSession) {
       try {
-        return await agent.resumeSession(input)
+        return { session: await agent.resumeSession(input), kunToolsInstruction }
       } catch (error) {
         signal.throwIfAborted()
         const cause = error instanceof HarnessSessionUnavailableError ? error.detail : error
@@ -527,10 +548,10 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
         await validateSession()
         const rebased = await coordinator.rejectResume(preparation)
         await validateSession()
-        return agent.startSession({ ...input, preparation: rebased })
+        return { session: await agent.startSession({ ...input, preparation: rebased }), kunToolsInstruction }
       }
     }
-    return agent.startSession(input)
+    return { session: await agent.startSession(input), kunToolsInstruction }
   }
 
   /**
@@ -577,7 +598,8 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
   private async defaultTurnInput(
     ctx: SessionTurnContext,
     session: HarnessSession,
-    handoffBrief: string | undefined
+    handoffBrief: string | undefined,
+    kunToolsInstruction?: string
   ): Promise<HarnessTurnInput> {
     const userInput = await resolveSessionUserInput({
       userItem: ctx.userItem,
@@ -590,7 +612,8 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       instructionBlocks: sessionInstructions(session.preparation, ctx.definition.id === 'codex'
         ? ctx.turnDynamicContext?.instructions ?? [] : [
         ...ctx.instructionBlocks,
-        buildClientSurfaceInstruction(resolveTurnClientSurface(ctx.turn))
+        buildClientSurfaceInstruction(resolveTurnClientSurface(ctx.turn)),
+        ...(kunToolsInstruction ? [kunToolsInstruction] : [])
       ], false, ctx.turnDynamicContext?.instructions ?? []),
       userText: sessionUserTextWithDocuments(userInput),
       images: userInput.images,
@@ -638,8 +661,8 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       ...(session.preparation.rebaseReason
         ? { reason: session.preparation.rebaseReason }
         : {}),
-      capabilities: this.deps.capabilities,
-      capabilitiesV2: this.deps.capabilitiesV2
+      capabilities: this.capabilities(),
+      capabilitiesV2: this.capabilitiesV2()
     })
   }
 
@@ -647,37 +670,13 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
     this.deps.debug?.({ direction: 'note', summary })
   }
 
-  private async fail(
-    threadId: string,
-    turnId: string,
-    error: string,
-    code?: string
-  ): Promise<'failed'> {
-    await this.deps.turns.finishTurn({
-      threadId,
-      turnId,
-      status: 'failed',
-      error,
-      ...(code ? { code } : {}),
-      severity: 'error'
-    })
+  private async fail(threadId: string, turnId: string, error: string, code?: string): Promise<'failed'> {
+    await this.deps.turns.finishTurn({ threadId, turnId, status: 'failed', error, ...(code ? { code } : {}), severity: 'error' })
     return 'failed'
   }
 
-  private async failFromError(
-    threadId: string,
-    turnId: string,
-    error: unknown,
-    startup: boolean
-  ): Promise<void> {
+  private async failFromError(threadId: string, turnId: string, error: unknown, startup: boolean): Promise<void> {
     const mapped = mapHarnessFailure(error, startup, this.deps.transport)
-    await this.deps.turns.finishTurn({
-      threadId,
-      turnId,
-      status: 'failed',
-      error: mapped.message,
-      code: mapped.code,
-      severity: 'error'
-    })
+    await this.deps.turns.finishTurn({ threadId, turnId, status: 'failed', error: mapped.message, code: mapped.code, severity: 'error' })
   }
 }

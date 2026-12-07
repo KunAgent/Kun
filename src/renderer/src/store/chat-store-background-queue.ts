@@ -168,6 +168,10 @@ export async function drainBackgroundQueuedMessage(
     } else {
       messages = settleCompletedDelivery(messages, input.completedTurnId)
     }
+    if (messages.some((message) => message.deliveryState === 'paused')) {
+      saveQueuedMessagesForThread(threadId, messages)
+      return { status: 'none' }
+    }
     const sendable = (message: QueuedUserMessage): boolean => isPendingQueuedMessage(message) ||
       Boolean(message.deliveryState === 'starting' && message.clientRequestId && !queueAdmissionPending(message.id))
     let next = messages.find(sendable)

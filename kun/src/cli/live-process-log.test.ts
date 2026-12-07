@@ -1,4 +1,6 @@
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -11,6 +13,67 @@ afterEach(() => {
 })
 
 describe('live process log', () => {
+  it('survives delayed disk errors on real inherited process streams and logs after recovery', () => {
+    const fixture = createFixture()
+    try {
+      // Inject at Writable._write so Node emits its real asynchronous error.
+      // Run out of process: a missing listener must fail only this child.
+      const entry = new URL('./live-process-log.ts', import.meta.url).href
+      const script = `
+        import { installLiveProcessLog } from ${JSON.stringify(entry)}
+        let now = 0
+        const log = installLiveProcessLog({
+          logPath: process.argv[1], options: { now: () => now, maintenanceIntervalMs: 0 }
+        })
+        for (const stream of [process.stdout, process.stderr]) {
+          const write = stream._write
+          stream._write = function (chunk, encoding, callback) {
+            this._write = write
+            callback(Object.assign(new Error('full'), { code: 'ENOSPC' }))
+          }
+          stream.write('lost')
+        }
+        await new Promise(resolve => setImmediate(resolve))
+        console.warn('dropped')
+        now += 1001
+        console.warn('stderr resumed')
+        console.log('stdout resumed')
+        log.close()
+      `
+      const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, fixture.path], {
+        stdio: ['ignore', fixture.fd, fixture.fd], timeout: 10_000
+      })
+      const output = readFileSync(fixture.path, 'utf8')
+      expect(child.status, output).toBe(0)
+      expect(output).toContain('stderr resumed')
+      expect(output).toContain('stdout resumed')
+      expect(output).not.toContain('dropped')
+    } finally {
+      closeSync(fixture.fd)
+    }
+  })
+
+  it('keeps sink errors local, preserves callbacks and restores the original writer', async () => {
+    const full = Object.assign(new Error('quota'), { code: 'EDQUOT' })
+    const write = (() => { throw full }) as NodeJS.WriteStream['write']
+    const stream = Object.assign(new EventEmitter(), { write })
+    const handle = installLiveProcessLog({ stdout: stream, stderr: stream })
+    const failures: unknown[] = []
+    try {
+      expect(stream.listenerCount('error')).toBe(1)
+      stream.write('first', (error) => failures.push(error))
+      stream.write('second', 'utf8', (error) => failures.push(error))
+      expect(failures).toEqual([])
+      await Promise.resolve()
+      expect(failures).toEqual([full, full])
+      expect(() => stream.emit('error', new Error('programming bug'))).toThrow('programming bug')
+    } finally {
+      handle.close()
+    }
+    expect(stream.write).toBe(write)
+    expect(stream.listenerCount('error')).toBe(0)
+  })
+
   it('rotates with copy-truncate while the inherited append fd stays open', () => {
     const fixture = createFixture()
     const handle = installLiveProcessLog({

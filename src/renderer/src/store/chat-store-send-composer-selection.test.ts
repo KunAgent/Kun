@@ -47,6 +47,20 @@ describe('ADE first-send composer selection', () => {
       composerAccountId: '' })
   })
 
+  it('does not reroute a queued message when the composer selects a different Agent', () => {
+    const state = draftState({ route: 'chat', activeThreadId: 'thread', adeDraftOpen: false,
+      composerHarnessId: 'codex', composerCredentialMode: 'native-login', composerModel: 'gpt-5', composerProviderId: '' })
+    const queued = { id: 'queued', text: 'already submitted', harnessId: 'claude-code', credentialMode: 'native-login' as const,
+      model: 'sonnet', providerId: 'team-account' }
+    const input = { state, overrides: undefined, adeEligible: true, adeDraft: undefined }
+    expect(resolveDirectSendComposerSelection({ ...input, queued })).toMatchObject({
+      composerHarnessId: 'claude-code', composerCredentialMode: 'native-login', composerModel: 'sonnet', composerProviderId: 'team-account'
+    })
+    expect(resolveDirectSendComposerSelection({ ...input, queued: undefined })).toMatchObject({
+      composerHarnessId: 'codex', composerCredentialMode: 'native-login', composerModel: 'gpt-5', composerProviderId: 'default'
+    })
+  })
+
   it('keeps the Kun manager selection submitted before async store changes', () => {
     const original = draftState()
     const adeDraft = captureAdeDraftSendSnapshot(original)

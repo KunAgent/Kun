@@ -158,5 +158,12 @@
   "directTurnFact_files": "Files changed",
   "directTurnFact_approvals": "Approvals",
   "directTurnFact_failed": "Failed steps",
-  "directTurnOpenRun": "Open this turn in the Agent session"
+  "directTurnOpenRun": "Open this turn in the Agent session",
+  "directActivityViewProcess": "View process",
+  "directActivityViewing": "Viewing",
+  "directActivityStep": "Step {{count}}",
+  "directActivityEarlier": "+{{count}} earlier",
+  "directComposerLiveHint": "{{name}} is replying · Additional details join the current reply",
+  "directTurnStepsCount_one": "{{count}} step",
+  "directTurnStepsCount_other": "{{count}} steps"
 }

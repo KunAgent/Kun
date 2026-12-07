@@ -7,6 +7,7 @@ import {
   currentManagerDataMutexContext
 } from '../manager/data-mutex-context.js'
 import { extensionError } from './errors.js'
+import { isInPhysicalManagerScope } from '../manager/physical-owner-context.js'
 import type { ManagerResourceFence } from '../manager/resource-lease-state.js'
 import { isServiceManagerTimeoutError } from '../manager/usage-errors.js'
 
@@ -219,6 +220,7 @@ const ManagerAtomicJsonReadSchema = z.object({
 })
 
 export function managerAtomicJsonConfig(path: string): ManagerAtomicJsonConfig | null {
+  if (isInPhysicalManagerScope()) return null
   const baseUrl = explicitManagerAtomicJsonConfig?.baseUrl ?? process.env.KUN_MANAGER_BASE_URL?.trim()
   const token = explicitManagerAtomicJsonConfig?.token ?? process.env.KUN_MANAGER_TOKEN?.trim()
   const configuredDataDir = explicitManagerAtomicJsonConfig?.dataDir ??
@@ -246,6 +248,7 @@ export function isManagerAtomicJsonPath(path: string): boolean {
 
 /** Prevent security-sensitive stores from silently falling back to local RMW. */
 export function assertManagerAtomicJsonPath(path: string): void {
+  if (isInPhysicalManagerScope()) return
   const managerConfigured = Boolean(
     (explicitManagerAtomicJsonConfig?.baseUrl ?? process.env.KUN_MANAGER_BASE_URL?.trim()) &&
     (explicitManagerAtomicJsonConfig?.token ?? process.env.KUN_MANAGER_TOKEN?.trim()) &&

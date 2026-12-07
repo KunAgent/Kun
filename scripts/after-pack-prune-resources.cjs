@@ -23,6 +23,7 @@ const BETTER_SQLITE_BUILD_PATHS = [
   'binding.gyp',
   'deps',
   'src',
+  'node_modules/node-addon-api',
   'build/Makefile',
   'build/binding.Makefile',
   'build/better_sqlite3.target.mk',
@@ -35,6 +36,11 @@ const BETTER_SQLITE_BUILD_PATHS = [
   'build/Release/test_extension.node'
 ]
 
+function targetBetterSqlitePrebuildName(context, helpers) {
+  if (!helpers.normalizePlatform || !helpers.normalizeArch) return null
+  return `${helpers.normalizePlatform(context.electronPlatformName)}-${helpers.normalizeArch(context.arch)}.node`
+}
+
 function prunePackedBetterSqliteBuildFiles(context, helpers) {
   const { unpackedAppRoot } = helpers
   const packageRoot = join(unpackedAppRoot(context), 'node_modules', 'better-sqlite3')
@@ -42,7 +48,38 @@ function prunePackedBetterSqliteBuildFiles(context, helpers) {
   for (const relativePath of BETTER_SQLITE_BUILD_PATHS) {
     rmSync(join(packageRoot, relativePath), { recursive: true, force: true })
   }
+  const targetPrebuild = targetBetterSqlitePrebuildName(context, helpers)
+  const prebuildsDir = join(packageRoot, 'prebuilds')
+  if (targetPrebuild && existsSync(prebuildsDir)) {
+    for (const entry of readdirSync(prebuildsDir)) {
+      if (entry === targetPrebuild) continue
+      rmSync(join(prebuildsDir, entry), { recursive: true, force: true })
+      console.log(`[after-pack] Removed foreign better-sqlite3 prebuild: ${entry}`)
+    }
+  }
   console.log('[after-pack] Removed better-sqlite3 build sources and intermediates.')
+}
+
+function validatePackedBetterSqlitePayload(context, helpers) {
+  const { unpackedAppRoot, assertExists, assertMissing } = helpers
+  const sqliteRoot = join(unpackedAppRoot(context), 'node_modules', 'better-sqlite3')
+  const targetPrebuild = targetBetterSqlitePrebuildName(context, helpers)
+  const compiledBinding = join(sqliteRoot, 'build', 'Release', 'better_sqlite3.node')
+  const prebuiltBinding = targetPrebuild ? join(sqliteRoot, 'prebuilds', targetPrebuild) : null
+  if (!existsSync(compiledBinding) && !(prebuiltBinding && existsSync(prebuiltBinding))) {
+    assertExists(prebuiltBinding ?? compiledBinding, 'better-sqlite3 native binding')
+  }
+  assertExists(join(sqliteRoot, 'lib', 'index.js'), 'better-sqlite3 runtime JavaScript')
+  const prebuildsDir = join(sqliteRoot, 'prebuilds')
+  if (targetPrebuild && existsSync(prebuildsDir)) {
+    const foreign = readdirSync(prebuildsDir).filter((entry) => entry !== targetPrebuild)
+    if (foreign.length > 0) {
+      throw new Error(`[after-pack] Unexpected foreign better-sqlite3 prebuilds: ${foreign.join(', ')}`)
+    }
+  }
+  for (const relativePath of BETTER_SQLITE_BUILD_PATHS) {
+    assertMissing(join(sqliteRoot, relativePath), `better-sqlite3 build path ${relativePath}`)
+  }
 }
 
 function prunePackedTesseractResources(context, helpers) {
@@ -76,5 +113,6 @@ module.exports = {
   TESSERACT_LSTM_CORE_FILES,
   TESSERACT_NODE_LSTM_ALIASES,
   prunePackedBetterSqliteBuildFiles,
+  validatePackedBetterSqlitePayload,
   prunePackedTesseractResources
 }

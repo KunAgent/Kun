@@ -1,0 +1,99 @@
+.room-approval-dock {
+  flex: 0 0 auto;
+  margin: 0 14px 8px;
+  border: 1px solid color-mix(in srgb, #f59e0b 45%, var(--ds-border));
+  border-radius: 14px;
+  background: color-mix(in srgb, #f59e0b 6%, var(--ds-surface-card));
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ds-text) 8%, transparent);
+  overflow: hidden;
+}
+.room-approval-dock-header {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--ds-text);
+  font-size: 12.5px;
+  text-align: left;
+}
+.room-approval-dock-header:hover {
+  background: color-mix(in srgb, #f59e0b 10%, transparent);
+}
+.room-approval-dock-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.room-approval-dock-title svg {
+  color: #b45309;
+  flex: none;
+}
+[data-theme='dark'] .room-approval-dock-title svg {
+  color: #f4b061;
+}
+.room-approval-dock-body {
+  display: grid;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 0 12px 10px;
+}
+.room-approval-dock-group-item {
+  display: grid;
+  gap: 4px;
+}
+.room-approval-dock-meta {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ds-text-muted);
+}
+.room-approval-dock-workbench {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface-card);
+}
+.room-approval-dock-workbench-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.room-approval-dock-workbench-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--ds-text);
+}
+.room-approval-dock-workbench-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--ds-text-muted);
+}
+.room-approval-dock-jump {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface-subtle);
+  color: var(--ds-text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.room-approval-dock-jump:hover {
+  border-color: var(--ds-accent);
+  color: var(--ds-accent);
+}

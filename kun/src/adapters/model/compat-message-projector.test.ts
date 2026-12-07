@@ -374,4 +374,80 @@ describe('compat composer context projection', () => {
     expect(messages[1]?.tool_calls?.map((call) => call.id)).toEqual(['im', 'ask'])
     expect(String(messages[3]?.content)).toContain('Research')
   })
+
+  it('sanitizes historical ACP tool names with colons for wire replay while preserving valid tool names', () => {
+    const ids = { threadId: 'thread-acp', turnId: 'turn-acp' }
+    const request: ModelRequest = {
+      ...ids,
+      model: 'gpt-6.2-sol',
+      prefix: [],
+      history: [
+        makeUserItem({ ...ids, id: 'user', text: 'Redesign using the mockup' }),
+        makeToolCallItem({ ...ids, id: 'call-1', callId: 'c1', toolName: 'acp:other', arguments: { step: 1 }, status: 'completed' }),
+        makeToolCallItem({ ...ids, id: 'call-2', callId: 'c2', toolName: 'acp:fs.write', arguments: { path: 'a.tsx' }, status: 'completed' }),
+        makeToolCallItem({ ...ids, id: 'call-3', callId: 'c3', toolName: 'read_file', arguments: { path: 'a.tsx' }, status: 'completed' }),
+        makeToolResultItem({ ...ids, id: 'res-1', callId: 'c1', toolName: 'acp:other', output: 'ok' }),
+        makeToolResultItem({ ...ids, id: 'res-2', callId: 'c2', toolName: 'acp:fs.write', output: 'ok' }),
+        makeToolResultItem({ ...ids, id: 'res-3', callId: 'c3', toolName: 'read_file', output: 'ok' })
+      ],
+      tools: [
+        { name: 'read_file', description: 'Read a file', inputSchema: { type: 'object', properties: {} } }
+      ],
+      abortSignal: new AbortController().signal
+    }
+
+    const messages = projectCompatMessages(request, { thinkingMode: false, supportsImages: false })
+    expect(messages[1]?.tool_calls?.map((call) => call.function.name)).toEqual([
+      'acp_other',
+      'acp_fs_write',
+      'read_file'
+    ])
+
+    const codecs = createCompatRequestCodecs()
+    const responsesBody = codecs.build({
+      endpointFormat: 'responses',
+      baseUrl: 'https://chatgpt.com/backend-api/codex/responses',
+      model: 'gpt-6.2-sol',
+      stream: true,
+      isCodex: true,
+      isCodexLite: false,
+      codexNativeImageGeneration: false,
+      messages: [
+        { role: 'user', content: 'hi' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'c1', type: 'function', function: { name: 'acp:other', arguments: '{}' } }]
+        },
+        { role: 'tool', tool_call_id: 'c1', content: 'ok' }
+      ],
+      tools: [],
+      request
+    })
+    const responseInput = responsesBody.input as Array<Record<string, unknown>>
+    expect(responseInput.find((item) => item.type === 'function_call')?.name).toBe('acp_other')
+
+    const anthropicBody = codecs.build({
+      endpointFormat: 'messages',
+      baseUrl: 'https://api.anthropic.com/v1',
+      model: 'claude-sonnet-4-5',
+      stream: true,
+      isCodex: false,
+      isCodexLite: false,
+      codexNativeImageGeneration: false,
+      messages: [
+        { role: 'user', content: 'hi' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'c1', type: 'function', function: { name: 'acp:fs.write', arguments: '{}' } }]
+        },
+        { role: 'tool', tool_call_id: 'c1', content: 'ok' }
+      ],
+      tools: [],
+      request
+    })
+    const anthropicMessages = anthropicBody.messages as Array<{ content: Array<Record<string, unknown>> }>
+    expect(anthropicMessages[1]?.content.find((block) => block.type === 'tool_use')?.name).toBe('acp_fs_write')
+  })
 })

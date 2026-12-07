@@ -121,4 +121,55 @@ describe('Manager lease settlement rewind recovery', () => {
     expect(await store.sessionStore.loadItems(thread.id)).toEqual([])
     await store.close()
   })
+
+  it('settles an expired turn with queued siblings to idle and pauses the queue for restart recovery', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kun-manager-lease-queued-'))
+    roots.push(root)
+    const store = await ManagerSharedDataStore.create(join(root, 'data'))
+    const thread = createThreadRecord({
+      id: 'thread-expired-with-queue',
+      title: 'Expired with queue',
+      workspace: '/tmp/workspace',
+      model: 'test-model'
+    })
+    const running = createTurnRecord({
+      id: 'turn-running',
+      threadId: thread.id,
+      prompt: 'Running work',
+      status: 'running'
+    })
+    const queued = createTurnRecord({
+      id: 'turn-queued',
+      threadId: thread.id,
+      prompt: 'Queued follow-up',
+      status: 'queued'
+    })
+    await store.executeThread('upsert', {
+      thread: { ...thread, status: 'running', turns: [running, queued] }
+    })
+
+    await expect(store.reconcileExpiredLease({
+      threadId: thread.id,
+      turnId: running.id,
+      ownerFlavor: 'production',
+      ownerInstanceId: 'runtime-expired',
+      fencingToken: 1,
+      acquiredAt: '2026-09-02T00:00:00.000Z',
+      expiresAt: '2026-09-02T00:00:30.000Z'
+    })).resolves.toBe(true)
+
+    const settled = await store.threadStore.get(thread.id)
+    expect(settled).toMatchObject({
+      status: 'idle',
+      queueControl: {
+        reason: 'restart_recovery',
+        sourceTurnId: running.id
+      }
+    })
+    expect(settled?.turns.map((turn) => [turn.id, turn.status])).toEqual([
+      ['turn-running', 'failed'],
+      ['turn-queued', 'queued']
+    ])
+    await store.close()
+  })
 })

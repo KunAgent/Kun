@@ -13,9 +13,40 @@ type TaskWorkspaceFile = z.infer<typeof TaskWorkspaceFileSchema>
 const STORE_MUTEX_RESOURCE = 'ade/task-workspaces'
 const MAX_RECORDS = 10_000
 
+const TERMINAL_WORKSPACE_STATES = new Set([
+  'removed',
+  'integrated',
+  'failed',
+  'orphaned'
+])
+
+function pruneTaskWorkspaceRecords(records: readonly TaskWorkspaceRecord[]): TaskWorkspaceRecord[] {
+  if (records.length <= MAX_RECORDS) return [...records]
+  const excess = records.length - MAX_RECORDS
+  const drop = new Set(
+    records
+      .map((record, index) => ({ record, index }))
+      .filter(({ record }) => TERMINAL_WORKSPACE_STATES.has(record.state))
+      .sort((a, b) => a.record.updatedAt.localeCompare(b.record.updatedAt) || a.index - b.index)
+      .slice(0, excess)
+      .map((entry) => entry.index)
+  )
+  const kept = records.filter((_, index) => !drop.has(index))
+  return kept.length <= MAX_RECORDS ? kept : kept.slice(-MAX_RECORDS)
+}
+
 function parseFile(value: unknown): TaskWorkspaceFile {
   const parsed = TaskWorkspaceFileSchema.safeParse(value)
-  return parsed.success ? parsed.data : { version: 1, records: [] }
+  if (parsed.success) return parsed.data
+  if (value && typeof value === 'object' && 'records' in value && Array.isArray((value as { records: unknown }).records)) {
+    const recovered: TaskWorkspaceRecord[] = []
+    for (const item of (value as { records: unknown[] }).records) {
+      const entry = TaskWorkspaceRecordSchema.safeParse(item)
+      if (entry.success) recovered.push(entry.data)
+    }
+    return { version: 1, records: pruneTaskWorkspaceRecords(recovered) }
+  }
+  return { version: 1, records: [] }
 }
 
 /**
@@ -66,7 +97,7 @@ export class TaskWorkspaceStore {
     const parsed = TaskWorkspaceRecordSchema.parse(record)
     this.records.push(parsed)
     if (this.records.length > MAX_RECORDS) {
-      this.records = this.records.slice(-MAX_RECORDS)
+      this.records = pruneTaskWorkspaceRecords(this.records)
     }
     this.scheduleFlush()
     return parsed

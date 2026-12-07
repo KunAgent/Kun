@@ -1,3 +1,4 @@
+import { focusTabByKey } from '../../../lib/tab-list-navigation'
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { BookOpenText, Eye, FileText, Loader2, RotateCw, Search, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -178,7 +179,7 @@ export function PaperVenuePane({
       ) : null}
 
       {seriesList.length ? (
-        <div className="flex flex-wrap gap-1" role="tablist" aria-label={t('writePaperVenueSeries')}>
+        <div className="flex flex-wrap gap-1" role="tablist" onKeyDown={focusTabByKey} aria-label={t('writePaperVenueSeries')}>
           {seriesList.map((series) => {
             const active = series === activeSeries
             return (
@@ -186,7 +187,7 @@ export function PaperVenuePane({
                 key={series}
                 type="button"
                 role="tab"
-                aria-selected={active}
+                aria-selected={active} tabIndex={(activeSeries ? active : series === seriesList[0]) ? 0 : -1}
                 onClick={() => {
                   const newest = editions(catalog, series)[0]
                   if (newest && !active) loadVenue(newest.id, '')

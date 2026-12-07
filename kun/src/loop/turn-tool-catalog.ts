@@ -10,7 +10,7 @@ export type ToolCatalogDrift =
 
 type FrozenTurnToolCatalog = {
   tools: ListedTool[]
-  snapshot: ToolCatalogSnapshot
+  snapshot: ToolCatalogFingerprint
   lastReportedLiveFingerprint?: string
 }
 
@@ -21,6 +21,7 @@ export class TurnToolCatalogFreezer {
 
   resolve(threadId: string, turnId: string, liveTools: ListedTool[], scopeKey = ''): {
     tools: ListedTool[]
+    snapshot: ToolCatalogFingerprint
     pendingDrift: ToolCatalogDrift
     pendingCatalog?: ToolCatalogFingerprint
   } {
@@ -38,26 +39,26 @@ export class TurnToolCatalogFreezer {
         existing.snapshot.fingerprint === liveCatalog.fingerprint ||
         existing.lastReportedLiveFingerprint === liveCatalog.fingerprint
       ) {
-        return { tools: existing.tools, pendingDrift: { kind: 'none' } }
+        return { tools: existing.tools, snapshot: existing.snapshot, pendingDrift: { kind: 'none' } }
       }
       existing.lastReportedLiveFingerprint = liveCatalog.fingerprint
       const pendingDrift = isAdditiveToolCatalogChange(existing.snapshot, liveCatalog)
         ? { kind: 'additive' as const, previous: existing.snapshot }
         : { kind: 'breaking' as const, previous: existing.snapshot }
-      return { tools: existing.tools, pendingDrift, pendingCatalog: liveCatalog }
+      return { tools: existing.tools, snapshot: existing.snapshot, pendingDrift, pendingCatalog: liveCatalog }
     }
 
     const tools = liveTools.map((tool) => ({
       ...tool,
       inputSchema: structuredClone(tool.inputSchema)
     }))
-    const snapshot = buildToolCatalogFingerprint(tools)
+    const snapshot = liveCatalog
     this.catalogs.set(key, { tools, snapshot })
     if (this.catalogs.size > this.maxCatalogs) {
       const oldest = this.catalogs.keys().next().value
       if (oldest !== undefined) this.catalogs.delete(oldest)
     }
-    return { tools, pendingDrift: { kind: 'none' } }
+    return { tools, snapshot, pendingDrift: { kind: 'none' } }
   }
 }
 

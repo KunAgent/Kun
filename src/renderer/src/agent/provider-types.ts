@@ -183,6 +183,8 @@ export type ThreadEventSink = {
   /** Persisted replay reached the server's fixed synchronization boundary. */
   onReplaySynchronized?(cursor: number): void
   onSeq(seq: number): void
+  /** Pure SSE heartbeat reusing the current seq without new turn output. */
+  onHeartbeat?(seq: number): void
   onDeltas(deltas: ThreadDeltaEvent[]): void
   onAssistantItem?(item: AssistantItemSnapshotPayload): void
   onUserMessage(ev: UserMessageEventPayload, seq?: number): void

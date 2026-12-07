@@ -175,6 +175,7 @@
   "workflowEnvVars": "변수",
   "workflowEnvVarsHint": "이 Create Loop를 통해 공유됩니다. $env.key가 있는 모든 노드에서 참조합니다. 비밀 유형의 값은 실행 기록에서 수정됩니다.",
   "workflowEnvEmpty": "아직 변수가 없습니다. $env.key를 통해 노드에서 참조하려면 하나를 추가하세요.",
+  "workflowEnvType": "변수 유형",
   "workflowEnvKey": "열쇠",
   "workflowEnvValue": "가치",
   "workflowEnvAdd": "변수 추가",

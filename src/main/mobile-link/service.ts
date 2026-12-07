@@ -3,19 +3,17 @@ import { ComputerHostAccess, COMPUTER_DESKTOP_SCOPES } from './computer-host-acc
 import { HostDirectory } from './host-directory'
 import { PhonePairingApproval, visiblePairings } from './phone-pairing-approval'
 import { requireComputerRemote } from '../computer-access/membership'
-import { appendHostMetadata } from './catalog-metadata'
 import { MobileShareHosts } from './share-host'
-import { desktopScheduleDescriptors } from './desktop-schedules'
 import { MobileNotifications } from './notifications'
 import { MobileWorkboard } from './workboard'
 import { MobileLinkAuthorities } from './authorities'
 import { mobileLinkScopes, computerDesktopScopes, MOBILE_DEFAULT_SCOPES, MOBILE_REMOTE_SCOPES } from '../../shared/mobile-link-scopes'
-import { conditionalCall, conditionalResult } from './read-version'
 import { randomUUID } from 'node:crypto'
 import {
   RemoteApi,
   RequestBudget,
   RemoteClient,
+  type ClientDependencies,
   type RelayNotice,
   type DeviceIdentity,
   type Frame
@@ -23,18 +21,9 @@ import {
 import type { AccountSessionEnding } from '../art-assets/account-access'
 import { hasKunAccountSession } from '../../shared/kun-account'
 import type { MobileLinkStatus } from '../../shared/mobile-link'
-import type { ProtectedRuntimeRequestLease } from '../ipc/app-ipc-handler-options'
 import { MobileSubscriptions, type SubscriptionAuthority } from './subscriptions'
-import { refreshAfterWrite } from './write-refresh'
 import { disableHost, notifyReconnectedPeers, sessionOperation } from './lifecycle'
 import { registerMobileHost } from './device-registration'
-// Kun refuses these before any receipt or mutation, so the phone may treat them as not applied.
-const CERTAIN_REJECTIONS = new Set([
-  'INVALID_REQUEST',
-  'REQUEST_EXPIRED',
-  'AGENT_NOT_AVAILABLE',
-  'MODEL_NOT_AVAILABLE'
-])
 /**
  * The relay enforces grants itself: each lease renewal re-reads the peer set into the lease, and a grant change
  * closes this socket so the next ticket lists grants again. Renewal only refreshes local grant metadata, so it
@@ -201,15 +190,15 @@ export class MobileLinkService {
   }
   reconnect(reason = 'NETWORK_RECOVERY') {
     if (!this.enabled || this.sessionEnding || !this.client) return
+    const networkHint = reason === 'NETWORK_CHANGED' || reason === 'NETWORK_ONLINE'
+    if (networkHint && this.suspended) return
     this.shared.recover(reason)
-    if (reason === 'NETWORK_ONLINE' && this.online) return
-    if (reason === 'NETWORK_CHANGED' && this.online) {
-      // USB/debug/VPN interfaces can churn while the active route is healthy.
-      // Probe it; the existing pong deadline decides whether recovery is needed.
-      this.deps.diagnostic?.('NETWORK_HINT_CHECK')
-      try { this.client.resume() }
-      catch { this.reconnect('NETWORK_RECOVERY') }
-      return
+    if (networkHint) {
+      // Interface churn can outpace ticket acquisition and hello. Let the transport
+      // keep their deadlines, wake a parked retry or probe an established socket.
+      this.deps.diagnostic?.(this.online ? 'NETWORK_HINT_CHECK' : reason)
+      try { this.client.resume(); return }
+      catch { reason = 'NETWORK_RECOVERY' }
     }
     if (!this.suspended && !this.online && Date.now() - this.lastRecoveryAt < 1000) return
     this.lastRecoveryAt = Date.now()
@@ -461,7 +450,7 @@ export class MobileLinkService {
       this.updateGrants(grants)
       peersListedAt = Date.now()
     }
-    const transport = {
+    const transport: ClientDependencies = {
       ticket: async (signal?: AbortSignal) => {
         const started = Date.now(), epoch = ++this.transportEpoch
         const [ticket] = await Promise.all([
@@ -526,7 +515,7 @@ export class MobileLinkService {
       frame: (frame: Frame) => {
         if (generation === this.generation) void this.receive(frame, generation)
       },
-      diagnostic: (code: string, details?: { attempt?: number; elapsedMs?: number }) => {
+      diagnostic: (code, details) => {
         if (generation === this.generation) this.deps.diagnostic?.(code, details)
       }
     }
@@ -582,9 +571,16 @@ export class MobileLinkService {
     if (this.authorities.set(peer, id, scopes)) this.permissionsChanged(peer)
     return this.status()
   }
+  htmlSyncTarget(grantId: string) {
+    const peer = this.grantPeers.get(grantId)
+    const authority = peer && this.peerAuthority(peer)
+    if (!this.owner || !this.enabled || !this.phoneAccess || this.sessionEnding || !peer || !this.peers.has(peer) || this.deniedGrants.has(grantId)) return
+    if (!authority || authority.grantId !== grantId || authority.purpose || !authority.scopes.includes('personal')) return
+    return { accountId: this.owner, grantId, authority: authority.id }
+  }
   private peerAuthority(peer: string) {
     const grantId = [...this.grantPeers].find(([, controllerId]) => controllerId === peer)?.[0]
-    return { id: this.authorities.identity(this.authorizationId, peer, grantId),
+    return { grantId, id: this.authorities.identity(this.authorizationId, peer, grantId),
       purpose: this.authorities.purpose(peer, grantId),
       syncKey: this.authorities.identity('', peer, grantId), scopes: this.authorities.scopes(peer, grantId) }
   }

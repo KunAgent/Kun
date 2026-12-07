@@ -1,4 +1,4 @@
-import type { ThreadRecord } from '../contracts/threads.js'
+import type { ThreadRecord, ThreadStatus } from '../contracts/threads.js'
 import type { Turn } from '../contracts/turns.js'
 
 /** Queue inputs (including cancelled/rejected ones) are not executed attempts. */
@@ -31,10 +31,26 @@ export function isRejectedQueuedTurn(turn: Turn): boolean {
 }
 
 /** Legacy terminal records remain a stop/recovery barrier until explicit resume. */
-export function isQueueExecutionBlocked(thread: ThreadRecord): boolean {
+export function isQueueExecutionBlocked(
+  thread: Pick<ThreadRecord, 'turns' | 'queueControl' | 'queueResumeSourceTurnId'>
+): boolean {
   if (thread.queueControl) return true
   const latest = latestExecutedTurn(thread)
   if (!latest || thread.queueResumeSourceTurnId === latest.id) return false
   return latest.status === 'aborted' || (latest.status === 'failed' &&
     ['orphaned_after_restart', 'owner_lease_expired'].includes(latest.terminalCode ?? ''))
+}
+
+/**
+ * Derive durable thread status without letting paused/blocked queued inputs
+ * pin a settled thread in `running`. Archival stays a visibility overlay.
+ */
+export function threadStatusForRecord(
+  thread: Pick<ThreadRecord, 'status' | 'turns' | 'queueControl' | 'queueResumeSourceTurnId'>
+): ThreadStatus {
+  if (thread.status === 'archived') return 'archived'
+  if (hasRunningTurn(thread)) return 'running'
+  return thread.turns.some((turn) => turn.status === 'queued') && !isQueueExecutionBlocked(thread)
+    ? 'running'
+    : 'idle'
 }

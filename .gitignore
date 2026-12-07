@@ -59,6 +59,7 @@ TestResults.xml
 .workbuddy/
 .kun-design/
 .kun/images/
+.kun/research/
 # Generated images from releases before the Kun directory migration.
 .deepseekgui-images/
 .kun-canvas/
@@ -74,6 +75,7 @@ resources/native/remote-desktop-input
 resources/native/remote-desktop-input.exe
 resources/native/linux-desktop/
 resources/native/pet-activity
+resources/native/owned-process-guard
 # Test-only self-signed CA for the 0.3.7 standalone TUI self-update harness.
 !scripts/fixtures/tui-self-update-ca/cert.pem
 !scripts/fixtures/tui-self-update-ca/key.pem

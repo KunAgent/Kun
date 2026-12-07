@@ -1,5 +1,8 @@
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import type { ReactElement, ReactNode } from 'react'
 import type { TFunction } from 'i18next'
+import { managedAccountForRoute } from '../../../../../kun/src/contracts/harness-accounts'
+import { useAccountModelGroups } from '../../hooks/use-account-model-groups'
 import { ChevronDown, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import type { ModelReasoningEffort } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
@@ -137,16 +140,20 @@ export function CategoryBatchControls({
   t: TFunction<'common'>
 }): ReactElement {
   const shared = sharedCategoryModel(agents)
+  const first = agents[0]?.profile
+  const owner = managedAccountForRoute(first?.harnessId, first?.credentialMode)
+  const mixedOwners = agents.some(({ profile }) => managedAccountForRoute(profile.harnessId, profile.credentialMode) !== owner)
+  const modelGroups = useAccountModelGroups(first, groups)
   const sharedReasoning = sharedCategoryReasoning(agents)
   const ids = agents.map((agent) => agent.profile.id)
   const hasOverrides = agents.some((agent) =>
     Boolean(agent.profile.model || agent.profile.providerId || agent.profile.reasoningEffort))
   const sharedOptions = REASONING_OPTIONS.filter((option) => agents.every((agent) =>
-    resolveReasoningOptions(groups, agent.profile.model ?? '', agent.profile.providerId ?? '')
+    resolveReasoningOptions(mixedOwners ? [] : modelGroups, agent.profile.model ?? '', agent.profile.providerId ?? '')
       .some((supported) => supported.id === option.id)))
   const reasoningOptions = shared.mixed
     ? sharedOptions.length ? sharedOptions : REASONING_OPTIONS.filter((option) => option.id === 'auto')
-    : resolveReasoningOptions(groups, shared.model, shared.providerId)
+    : resolveReasoningOptions(modelGroups, shared.model, shared.providerId)
   return (
     <div
       data-testid="subagent-category-configuration"
@@ -178,7 +185,7 @@ export function CategoryBatchControls({
           <ModelSelect
             value={shared.model}
             providerId={shared.providerId}
-            groups={groups}
+            groups={mixedOwners ? [] : modelGroups}
             stretch
             emptyLabel={shared.mixed
               ? t('subagentsPanel.mixedModels', 'Mixed models')
@@ -234,13 +241,13 @@ export function SurfaceTabs({
   t: TFunction<'common'>
 }): ReactElement {
   return (
-    <div className="mb-3 grid grid-cols-4 gap-1 rounded-xl bg-ds-card-muted p-1" role="tablist">
+    <div className="mb-3 grid grid-cols-4 gap-1 rounded-xl bg-ds-card-muted p-1" role="tablist" onKeyDown={selectTabByKey}>
       {SURFACE_TABS.map((surface) => (
         <button
           key={surface}
           type="button"
           role="tab"
-          aria-selected={value === surface}
+          aria-selected={value === surface} tabIndex={value === surface ? 0 : -1}
           onClick={() => onChange(surface)}
           className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
             value === surface

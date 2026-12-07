@@ -235,9 +235,11 @@ const DOWNLOAD_EXTENSIONS: Record<string, string> = {
 
 const MAX_HIGHLIGHT_CHARS = 250_000
 export const MAX_HIGHLIGHT_CACHE_ENTRIES = 120
+export const MAX_HIGHLIGHT_CACHE_BYTES = 4 * 1024 * 1024
 
 let shikiPromise: Promise<typeof import('shiki')> | null = null
-const highlightCache = new Map<string, string>()
+const highlightCache = new Map<string, { html: string; bytes: number }>()
+let highlightCacheBytes = 0
 const inflightHighlights = new Map<string, Promise<string>>()
 
 function highlightCacheKey(code: string, language: string): string {
@@ -250,21 +252,30 @@ function readHighlightCache(cacheKey: string): string | undefined {
   if (cached === undefined) return undefined
   highlightCache.delete(cacheKey)
   highlightCache.set(cacheKey, cached)
-  return cached
+  return cached.html
 }
 
 function writeHighlightCache(cacheKey: string, html: string): void {
-  highlightCache.delete(cacheKey)
-  highlightCache.set(cacheKey, html)
-  while (highlightCache.size > MAX_HIGHLIGHT_CACHE_ENTRIES) {
-    const oldestKey = highlightCache.keys().next().value
-    if (!oldestKey) break
-    highlightCache.delete(oldestKey)
+  const bytes = (cacheKey.length + html.length) * 2
+  const previous = highlightCache.get(cacheKey)
+  if (previous) {
+    highlightCacheBytes = Math.max(0, highlightCacheBytes - previous.bytes)
+    highlightCache.delete(cacheKey)
+  }
+  if (bytes > MAX_HIGHLIGHT_CACHE_BYTES) return
+  highlightCache.set(cacheKey, { html, bytes })
+  highlightCacheBytes += bytes
+  while (highlightCache.size > MAX_HIGHLIGHT_CACHE_ENTRIES || highlightCacheBytes > MAX_HIGHLIGHT_CACHE_BYTES) {
+    const oldest = highlightCache.entries().next().value
+    if (!oldest) break
+    highlightCache.delete(oldest[0])
+    highlightCacheBytes = Math.max(0, highlightCacheBytes - oldest[1].bytes)
   }
 }
 
 export function clearHighlightCodeCache(): void {
   highlightCache.clear()
+  highlightCacheBytes = 0
   inflightHighlights.clear()
 }
 

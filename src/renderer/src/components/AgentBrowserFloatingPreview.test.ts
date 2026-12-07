@@ -127,6 +127,10 @@ describe('AgentBrowserFloatingPreview', () => {
 
     const preview = renderer.root.findByProps({ 'aria-label': 'Agent Browser' })
     expect(preview).toBeTruthy()
+    expect(preview.props.style).toMatchObject({ width: 320, height: 200 })
+    expect(renderer.root.findByProps({ 'data-browser-preview-tools': true }).props['data-browser-preview-tools-visible']).toBe(false)
+    await act(async () => preview.props.onPointerEnter())
+    expect(renderer.root.findByProps({ 'data-browser-preview-tools': true }).props['data-browser-preview-tools-visible']).toBe(true)
     expect(renderer.root.findByProps({
       'data-browser-use-variant': 'pip'
     })).toBeTruthy()
@@ -280,9 +284,9 @@ describe('AgentBrowserFloatingPreview', () => {
     const fixture = setup(state({ turnId: 'turn-1' }))
     fixture.api.setBrowserUseZoom.mockResolvedValue(state({ turnId: 'turn-1' }))
     const renderer = await renderPreview()
+    await act(async () => renderer.root.findByProps({ 'aria-label': 'More browser actions' }).props.onClick())
     await act(async () => renderer.root.findByProps({ 'aria-label': 'Page zoom' }).props.onChange({ target: { value: '125' } }))
     expect(fixture.api.setBrowserUseZoom).toHaveBeenCalledWith({ threadId: 'thread-1', expectedTurnId: 'turn-1', zoomPercent: 125 })
-    await act(async () => renderer.root.findByProps({ 'aria-label': 'More browser actions' }).props.onClick())
     await act(async () => renderer.root.findByProps({ 'aria-label': 'Clear session' }).props.onClick())
     expect(renderer.root.findByProps({ role: 'alertdialog' })).toBeTruthy()
     expect(renderer.root.findByType(AgentBrowserPanel).props.displayVisible).toBe(false)

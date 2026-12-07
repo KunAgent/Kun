@@ -3,6 +3,7 @@ import { mergeBuiltinSubagentProfiles } from '../delegation/builtin-profiles.js'
 import { AgentRoster, type AgentRosterLearnedProfile } from '../delegation/agent-roster.js'
 import type { AgentRosterEngineAccess } from '../delegation/agent-roster-lanes.js'
 import type { HarnessRuntimeMap } from '../harness/harness-router.js'
+import { configuredHarnessModel } from '../harness/harness-route-resolution.js'
 import { createCapabilitiesForRoute } from './runtime-composition-manager.js'
 import { activeModelConnectionProviderId } from './runtime-factory-model.js'
 import type { KunServeRuntimeOptions } from './runtime-factory-types.js'
@@ -36,9 +37,7 @@ export function createRuntimeAgentRoster(input: {
       ...(input.harnesses.probedModels
         ? { probedModels: (definition) => input.harnesses.probedModels?.(definition) }
         : {}),
-      configuredModel: (_harnessId, providerId) => providerId
-        ? options().providers?.[providerId]?.selectedModel ?? options().providers?.[providerId]?.models?.[0]
-        : undefined,
+      configuredModel: (id, source, mode) => configuredHarnessModel(options(), id, source, mode),
       gatewayAliasModel: (binding) =>
         options().routePools?.find((pool) => pool.id === binding.main.routeId && pool.enabled)?.modelId
     },

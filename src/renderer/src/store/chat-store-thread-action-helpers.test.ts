@@ -186,4 +186,42 @@ describe('subscribeThreadEventsWithRecovery', () => {
       expect(recoverActiveTurn).toHaveBeenCalledWith({ reason: 'sse_disconnect', forceTimeline: false })
     }
   )
+
+  it('forces timeline hydration without failing the turn on replay_stream_error or oversized SSE frames', async () => {
+    vi.useFakeTimers()
+    const recoverActiveTurn = vi.fn(async () => true)
+    const state = {
+      activeThreadId: 'thread_frame_err',
+      busy: true,
+      recoverActiveTurn
+    } as unknown as ChatState
+    const frameError = Object.assign(new Error('SSE frame exceeds 5242880 bytes'), {
+      code: 'replay_stream_error',
+      threadId: state.activeThreadId
+    })
+    const provider = {
+      subscribeThreadEvents: vi.fn(async (
+        _threadId: string,
+        _sinceSeq: number,
+        recoverySink: ThreadEventSink
+      ) => {
+        recoverySink.onError(frameError)
+      })
+    } as unknown as AgentProvider
+    const sink = { onError: vi.fn() } as unknown as ThreadEventSink
+
+    subscribeThreadEventsWithRecovery(
+      provider,
+      state.activeThreadId!,
+      7,
+      sink,
+      new AbortController().signal,
+      () => state
+    )
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(500)
+
+    expect(sink.onError).not.toHaveBeenCalled()
+    expect(recoverActiveTurn).toHaveBeenCalledWith({ reason: 'sse_disconnect', forceTimeline: true })
+  })
 })

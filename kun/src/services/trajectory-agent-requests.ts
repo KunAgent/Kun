@@ -330,7 +330,7 @@ export function agentToolLabel(call: Extract<TurnItem, { kind: 'tool_call' }>): 
   argumentPreview: string
 } | null {
   if (!call.toolName.startsWith('acp:')) return null
-  const side = recordOf(call.meta?.delegatedTool)
+  const side = recordOf(call.meta?.toolPresentation ?? call.meta?.delegatedTool)
   const args = recordOf(call.arguments)
   const input = recordOf(side.input ?? args.rawInput)
   const location = recordOf(Array.isArray(args.locations) ? args.locations[0] : undefined)

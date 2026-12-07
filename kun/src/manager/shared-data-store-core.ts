@@ -35,6 +35,7 @@ import {
   GraphRunStatusSchema
 } from '../contracts/graph.js'
 import { TurnItem } from '../contracts/items.js'
+import { threadStatusForRecord } from '../domain/queue-execution-state.js'
 import {
   MemoryCreateRequest,
   MemoryUpdateRequest
@@ -300,16 +301,19 @@ export abstract class ManagerSharedDataStoreCore {
             error: ownerLeaseExpiredMessage(lease)
           }
         : turn)
-      await this.threadStore.upsert({
+      const hasQueuedTurns = turns.some((turn) => turn.status === 'queued')
+      const nextQueueControl = hasQueuedTurns && thread.queueControl?.reason !== 'user_stop'
+        ? { reason: 'restart_recovery' as const, sourceTurnId: lease.turnId, pausedAt: now }
+        : thread.queueControl
+      const nextThread = {
         ...thread,
         turns,
-        status: thread.status === 'archived'
-          ? 'archived'
-          : turns.some((turn) => turn.status === 'queued' || turn.status === 'running')
-            ? 'running'
-            : 'idle',
+        ...(nextQueueControl ? { queueControl: nextQueueControl } : {}),
+        status: thread.status,
         updatedAt: now
-      })
+      }
+      nextThread.status = threadStatusForRecord(nextThread)
+      await this.threadStore.upsert(nextThread)
       const seq = await this.allocateEventSeq(lease.threadId)
       await this.executeSessionNow('appendEvent', {
         threadId: lease.threadId,

@@ -88,6 +88,7 @@ export function buildMainDelegatedRuntime(
   const providerConfigs = Object.fromEntries(
     Object.entries(input.options.providers ?? {}).map(([id, provider]) => [id, { ...provider }])
   )
+  const legacyAccount = input.options.harnessAccounts?.[input.options.legacyHarnessAccountId ?? '']
   const sdkRuntimeDeps: AgentSdkRuntimeFactoryDeps = {
     readiness: services.harnesses.readiness,
     registry: input.registry,
@@ -99,19 +100,16 @@ export function buildMainDelegatedRuntime(
     events,
     ids,
     prefix,
-    providerConfigs,
+    providerConfigs: { ...providerConfigs, ...input.options.harnessAccounts },
     agentSdkProviderIds: new Set(agentSdkProviderIdsForOptions(input.options)),
     defaultApprovalPolicy: input.options.approvalPolicy,
     defaultSandboxMode: input.options.sandboxMode,
     defaultApprovalReviewer: input.options.approvalReviewer ?? DEFAULT_APPROVAL_REVIEWER,
-    defaultModel: input.options.model,
+    defaultModel: legacyAccount?.kind === 'agent-sdk' ? legacyAccount.selectedModel : undefined,
     defaultIsAgentSdk,
-    defaultToken: input.options.apiKey,
-    defaultCredentialSourceId: input.options.credentialSourceId,
-    resolveCredentialSource: async (sourceId) => {
-      const resolved = await resolveLegacyRequestCredentials(sourceId)
-      return resolved.apiKey.trim() ? { apiKey: resolved.apiKey } : null
-    },
+    defaultToken: legacyAccount?.kind === 'agent-sdk' ? legacyAccount.apiKey : undefined,
+    defaultCredentialSourceId: legacyAccount?.kind === 'agent-sdk' ? legacyAccount.credentialSourceId : undefined,
+    resolveCredentialSource: model.resolveHarnessCredential,
     turnLimits: input.options.runtime?.turnLimits,
     approvalGate,
     approvalReview: approvalReviewService,
@@ -171,16 +169,13 @@ export function buildMainDelegatedRuntime(
     registry: input.registry,
     toolHost,
     receipts: canvasReceipts,
-    providerConfigs,
+    providerConfigs: input.options.harnessAccounts ?? providerConfigs,
     providerIds: new Set(cursorSdkProviderIdsForOptions(input.options)),
     defaultIsCursor: defaultIsCursorSdk,
-    defaultApiKey: input.options.apiKey,
-    defaultCredentialSourceId: input.options.credentialSourceId,
-    resolveCredentialSource: async (sourceId) => {
-      const resolved = await resolveLegacyRequestCredentials(sourceId)
-      return resolved.apiKey.trim() ? { apiKey: resolved.apiKey } : null
-    },
-    defaultModel: input.options.model,
+    defaultApiKey: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.apiKey : undefined,
+    defaultCredentialSourceId: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.credentialSourceId : undefined,
+    resolveCredentialSource: model.resolveHarnessCredential,
+    defaultModel: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.selectedModel : undefined,
     defaultApprovalPolicy: input.options.approvalPolicy,
     defaultSandboxMode: input.options.sandboxMode,
     defaultApprovalReviewer: input.options.approvalReviewer ?? DEFAULT_APPROVAL_REVIEWER,
@@ -224,7 +219,7 @@ export function buildMainDelegatedRuntime(
     sessionManager: core.acpSessionManager,
     approvalGate, approvalReview: approvalReviewService,
     userInputGate, workerCallbacks: services.workerCallbacks,
-    kunToolsMcp: services.kunToolsMcp, credentialEnv: services.acpCredentialEnv,
+    kunToolsMcp: services.kunToolsMcp, kunToolBridge: ctx.designDelivery.bridge, credentialEnv: services.acpCredentialEnv,
     designDelivery: ctx.designDelivery,
     ...(input.attachmentStore ? { attachmentStore: input.attachmentStore } : {}),
     deterministicHandoff: input.options.ade?.deterministicHandoff !== false,
@@ -262,6 +257,7 @@ export function buildMainDelegatedRuntime(
       taskWorkspaces: input.taskWorkspaces,
       debugSink: llmDebug,
       kunToolsMcp: services.kunToolsMcp,
+      kunToolBridge: ctx.designDelivery.bridge,
       nowIso
     }),
     // native `pi --mode rpc` transport on the shared session layer;
@@ -281,6 +277,8 @@ export function buildMainDelegatedRuntime(
       attachmentStore: input.attachmentStore,
       taskWorkspaces: input.taskWorkspaces,
       debugSink: llmDebug,
+      kunToolsMcp: services.kunToolsMcp,
+      kunToolBridge: ctx.designDelivery.bridge,
       nowIso
     }),
     // External-agent usage is folded into the same cumulative ledger as

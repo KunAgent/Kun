@@ -51,13 +51,16 @@ const settings = (patch: Partial<KunHarnessSettingsV1> = {}): KunHarnessSettings
 })
 
 describe('onboarding agents', () => {
-  it('offers only native-login chat Agents', () => {
+  it('offers chat Agents with their own login or SDK account', () => {
     const base = settings()
     expect(onboardingAgentEligible(row('claude-code'), base)).toBe(true)
     expect(onboardingAgentEligible(row('kun', { transport: 'native-loop' }), base)).toBe(false)
     expect(onboardingAgentEligible(row('crush', { transport: 'terminal' }), base)).toBe(false)
     expect(onboardingAgentEligible(row('zed', { transport: 'application' }), base)).toBe(false)
-    expect(onboardingAgentEligible(row('cursor', { credentialModes: ['provider'] }), base)).toBe(false)
+    const cursor = row('cursor', { transport: 'cursor-sdk', credentialModes: ['provider'] })
+    expect(onboardingAgentEligible(cursor, base)).toBe(true)
+    expect(onboardingAgentStatus(cursor, base)).toBe('login')
+    expect(onboardingAgentEligible(row('other', { credentialModes: ['provider'] }), base)).toBe(false)
     expect(onboardingAgentEligible(row('codex', { credentialModes: ['native-login', 'kun-gateway'] }), settings({
       defaults: { codex: { credentialMode: 'kun-gateway' } }
     }))).toBe(false)

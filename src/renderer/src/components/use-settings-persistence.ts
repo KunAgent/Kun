@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   type AppSettingsPatch,
   type AppSettingsV1
@@ -21,6 +21,12 @@ type SettingsPatch = AppSettingsPatch
 export function useSettingsPersistence(scope: Record<string, any>): Record<string, any> {
   const { closeSettings, openInitialSetup, applyI18n, reloadUiSettings, probeRuntime, form, setForm, setSaveStatus, setSaveError, setSaveIssue, saveTimer, statusTimer, draftVersion, pendingSnapshotRef, persistedSettingsRef, flushOnUnmountRef, settingsPlatform, settingsHomeDir } = scope
   const inFlight = useRef<Promise<boolean> | null>(null)
+  useEffect(() => () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current)
+    if (statusTimer.current) clearTimeout(statusTimer.current)
+    // Leaving settings must flush the latest edit, including one still waiting for debounce.
+    flushOnUnmountRef.current()
+  }, [saveTimer, statusTimer, flushOnUnmountRef])
   const saveSnapshot = async (snapshot: AppSettingsV1, version: number): Promise<boolean> => {
     if (!hasValidPort(snapshot)) return false
     setSaveStatus('saving')

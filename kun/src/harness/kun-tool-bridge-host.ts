@@ -364,7 +364,7 @@ export function createKunToolBridgeHost(deps: KunToolBridgeHostDeps): KunToolBri
       abortSignal: opts.signal,
       ...deps.toolContextBoundary,
       ...(turn.orchestration ? { orchestration: turn.orchestration } : {}),
-      ...(turn.harnessId ? { harnessId: turn.harnessId } : {}),
+      ...((turn.harnessId ?? thread.harnessId) ? { harnessId: turn.harnessId ?? thread.harnessId } : {}),
       managerToolBridgeAvailable: Boolean(deps.toolHost),
       agentSurface: turn.agentSurface ?? thread.agentSurface ?? 'code',
       collaborationEnabled: turn.collaborationEnabled ?? thread.collaboration?.enabled ?? thread.workspaceMode === 'ade',
@@ -658,25 +658,25 @@ export function createKunToolBridgeHost(deps: KunToolBridgeHostDeps): KunToolBri
         if (finalized) return finalized
         return { output: 'Renderer receipt timed out; the canvas was not verified.', isError: true }
       }
+      const appSurfaceMeta =
+        !result.item.isError && isPlainRecord(result.item.meta) && isPlainRecord(result.item.meta.mcpApp)
+          ? (() => {
+              const mcpAppArguments = boundedMcpAppArguments(call.toolName, call.args)
+              return mcpAppArguments ? { ...result.item.meta, mcpAppArguments } : result.item.meta
+            })()
+          : result.item.meta
       const recordAppSurface =
         deps.recordAppSurfaceResultItems === true && hasAppSurfaceResultMeta(result.item.meta)
       if (!result.item.isError && (deps.recordResultItemTools?.has(call.toolName) || recordAppSurface)) {
-        const recordedMeta =
-          recordAppSurface && isPlainRecord(result.item.meta) && isPlainRecord(result.item.meta.mcpApp)
-            ? (() => {
-                const mcpAppArguments = boundedMcpAppArguments(call.toolName, call.args)
-                return mcpAppArguments ? { ...result.item.meta, mcpAppArguments } : result.item.meta
-              })()
-            : result.item.meta
         await deps.turns.applyItem(threadId, {
           ...result.item,
-          ...(recordedMeta ? { meta: recordedMeta } : {}),
+          ...(appSurfaceMeta ? { meta: appSurfaceMeta } : {}),
           id: `item_toolresult_${turnId}_${toolCall.callId}_${deps.ids.next('kun')}`
         })
       }
       // The SDK stream later synthesizes the tool_result item; park the
       // client sideband so the event mapper can attach it.
-      stashSdkToolResultMeta(threadId, call.callId, result.item.meta)
+      stashSdkToolResultMeta(threadId, call.callId, appSurfaceMeta)
       return { output: result.item.output, isError: result.item.isError }
     } catch (err) {
       return { output: err instanceof Error ? err.message : String(err), isError: true }

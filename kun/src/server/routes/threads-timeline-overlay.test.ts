@@ -316,6 +316,15 @@ describe('getThreadTimeline child-backed tool overlay', () => {
     const { body, item } = await timelineItem(setup)
     expect(item.output).toMatchObject({ status: 'failed', resumeCount: 0 })
     expect(body.latestSeq).toBe(0)
+
+    await setup.store.appendItem('thr_resume', {
+      ...delegateResult('thr_resume', 'thr_resume_turn', { status: 'queued', resumeCount: 1 }),
+      id: 'item_resumed_result'
+    })
+    const visibleResume = await timelineItem(setup)
+    expect(visibleResume.item.output).toMatchObject({ status: 'failed', resumeCount: 0 })
+    expect(visibleResume.body.turns[0].items[1].output).toMatchObject({ status: 'running', resumeCount: 1 })
+    expect(visibleResume.body.latestSeq).toBe(9)
   })
 
   it('updates only delegate results with a matching child id', async () => {
@@ -348,6 +357,49 @@ describe('getThreadTimeline child-backed tool overlay', () => {
     expect(response.status).toBe(200)
     expect(body.latestSeq).toBe(0)
     expect(item.output).toMatchObject({ status: 'queued', detached: false })
+  })
+
+  it('overlays bridged mcp__kun__fast_context JSON string and mcp:kun/fast_context CallToolResult outputs', async () => {
+    const baseItem = fastContextResult('thr_bridged_fc', 'thr_bridged_fc_turn', 'queued') as Extract<
+      TurnItem,
+      { kind: 'tool_result' }
+    >
+    const basePayload = baseItem.output
+    const setup = await timelineSetup('thr_bridged_fc', [
+      {
+        ...baseItem,
+        id: 'item_fc_claude',
+        toolName: 'mcp__kun__fast_context',
+        callId: 'call_fc_claude',
+        output: JSON.stringify(basePayload)
+      },
+      {
+        ...baseItem,
+        id: 'item_fc_codex',
+        toolName: 'mcp:kun/fast_context',
+        callId: 'call_fc_codex',
+        output: {
+          content: [{ type: 'text', text: JSON.stringify(basePayload) }]
+        }
+      }
+    ], [childRun('thr_bridged_fc', 'running', {
+      id: 'child_fast_context',
+      launcher: 'fast_context',
+      profile: 'explore',
+      detached: false
+    })])
+
+    const { body } = await timelineItem(setup)
+    expect(body.turns[0].items[0].output).toMatchObject({
+      childId: 'child_fast_context',
+      status: 'running',
+      child: { childId: 'child_fast_context', status: 'running' }
+    })
+    expect(body.turns[0].items[1].output).toMatchObject({
+      childId: 'child_fast_context',
+      status: 'running',
+      child: { childId: 'child_fast_context', status: 'running' }
+    })
   })
 
   it('does not load child runs when no delegate result is on the page', async () => {

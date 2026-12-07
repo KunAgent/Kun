@@ -12,7 +12,7 @@ import {
 } from './PluginPrimitives'
 import {
   isSecretField,
-  missingEnvKeys,
+  missingMcpCredentials,
   validateMcpServerForm,
   type McpFormError,
   type McpKeyValue,
@@ -27,6 +27,8 @@ export type McpConfigSheetProps = {
   title: string
   initial: McpServerForm
   requiredKeys: readonly string[]
+  requiredHeaders?: readonly string[]
+  lockLaunch?: boolean
   sourceBadge?: { tone: BadgeTone; label: string }
   statusPill?: { tone: PillTone; label: string }
   pinned?: { packageName: string; version: string }
@@ -50,11 +52,12 @@ function errorText(t: Translate, error: McpFormError): string {
   }
 }
 
-function KeyValueRows({ t, rows, keyPlaceholder, onChange, secretValues }: {
+function KeyValueRows({ t, rows, keyPlaceholder, onChange, secretValues, lockedKeys = [] }: {
   t: Translate
   rows: McpKeyValue[]
   keyPlaceholder: string
   secretValues: boolean
+  lockedKeys?: readonly string[]
   onChange: (rows: McpKeyValue[]) => void
 }): ReactElement {
   const update = (index: number, patch: Partial<McpKeyValue>): void =>
@@ -63,9 +66,9 @@ function KeyValueRows({ t, rows, keyPlaceholder, onChange, secretValues }: {
     <div className="flex flex-col gap-2">
       {rows.map((row, index) => (
         <div key={index} className="grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)_32px] items-center gap-2">
-          <input aria-label={keyPlaceholder} placeholder={keyPlaceholder} value={row.key} spellCheck={false} onChange={(event) => update(index, { key: event.target.value })} className={`${inputBase} border-ds-border font-mono text-[12.5px]`} />
-          <input aria-label={t('pluginsEnvValuePlaceholder')} placeholder={t('pluginsEnvValuePlaceholder')} value={row.value} spellCheck={false} type={secretValues && isSecretField(row.key) ? 'password' : 'text'} onChange={(event) => update(index, { value: event.target.value })} className={`${inputBase} border-ds-border`} />
-          <button type="button" aria-label={t('pluginsRemoveRow')} onClick={() => onChange(rows.filter((_, i) => i !== index))} className="flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
+          <input aria-label={keyPlaceholder} placeholder={keyPlaceholder} value={row.key} readOnly={lockedKeys.includes(row.key)} spellCheck={false} onChange={(event) => update(index, { key: event.target.value })} className={`${inputBase} border-ds-border font-mono text-[12.5px]`} />
+          <input aria-label={t('pluginsEnvValuePlaceholder')} placeholder={t('pluginsEnvValuePlaceholder')} value={row.value} spellCheck={false} type={secretValues && (lockedKeys.includes(row.key) || isSecretField(row.key)) ? 'password' : 'text'} onChange={(event) => update(index, { value: event.target.value })} className={`${inputBase} border-ds-border`} />
+          <button type="button" aria-label={t('pluginsRemoveRow')} disabled={lockedKeys.includes(row.key)} onClick={() => onChange(rows.filter((_, i) => i !== index))} className="flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -87,7 +90,7 @@ export function McpConfigSheet(props: McpConfigSheetProps): ReactElement {
   const [showErrors, setShowErrors] = useState(false)
 
   const required = useMemo(() => new Set(requiredKeys), [requiredKeys])
-  const missing = form.transport === 'stdio' ? missingEnvKeys(form.env, requiredKeys) : []
+  const missing = missingMcpCredentials(form, requiredKeys, props.requiredHeaders ?? [])
   const errors = validateMcpServerForm(form)
   const otherEnv = form.env.filter((row) => !required.has(row.key))
 
@@ -150,6 +153,14 @@ export function McpConfigSheet(props: McpConfigSheetProps): ReactElement {
           </div>
         ) : null}
 
+        {props.lockLaunch && form.transport === 'stdio' ? (
+          <section>
+            <h3 className="mb-2 mt-0 text-[12px] font-semibold text-ds-muted">{t('pluginsCommand')}</h3>
+            <code className="block break-all rounded-lg bg-ds-subtle px-3 py-2 text-[12px] text-ds-ink">
+              {form.command} {form.args.map((arg) => JSON.stringify(arg)).join(' ')}
+            </code>
+          </section>
+        ) : null}
         {form.transport === 'stdio' ? (
           <>
             {requiredKeys.length > 0 ? (
@@ -162,7 +173,7 @@ export function McpConfigSheet(props: McpConfigSheetProps): ReactElement {
                   {requiredKeys.map((key) => {
                     const row = form.env.find((entry) => entry.key === key)
                     const value = row?.value ?? ''
-                    const secret = isSecretField(key)
+                    const secret = props.lockLaunch || isSecretField(key)
                     const empty = !value.trim()
                     const id = `mcp-env-${key}`
                     return (
@@ -213,7 +224,7 @@ export function McpConfigSheet(props: McpConfigSheetProps): ReactElement {
                 <div className="grid grid-cols-2 gap-2.5 px-3.5 pb-3.5">
                   <div className="flex flex-col gap-1.5">
                     {label(t('pluginsCommand'), 'mcp-command')}
-                    <input id="mcp-command" value={form.command} spellCheck={false} onChange={(event) => setForm((prev) => ({ ...prev, command: event.target.value }))} className={`${inputBase} border-ds-border font-mono`} />
+                    <input id="mcp-command" value={form.command} readOnly={props.lockLaunch} spellCheck={false} onChange={(event) => setForm((prev) => ({ ...prev, command: event.target.value }))} className={`${inputBase} border-ds-border font-mono`} />
                   </div>
                   <div className="flex flex-col gap-1.5">
                     {label(t('pluginsTimeout'), 'mcp-timeout')}
@@ -221,7 +232,7 @@ export function McpConfigSheet(props: McpConfigSheetProps): ReactElement {
                   </div>
                   <div className="col-span-2 flex flex-col gap-1.5">
                     {label(t('pluginsArgs'), 'mcp-args')}
-                    <textarea id="mcp-args" rows={3} value={form.args.join('\n')} spellCheck={false} onChange={(event) => setForm((prev) => ({ ...prev, args: event.target.value.split('\n') }))} className="min-h-[64px] w-full rounded-[9px] border border-ds-border bg-ds-card px-2.5 py-2 font-mono text-[12.5px] leading-5 text-ds-ink outline-none focus-visible:outline-none focus:border-[#6f8bff] focus:ring-[3px] focus:ring-accent-soft" />
+                    <textarea id="mcp-args" rows={3} value={form.args.join('\n')} readOnly={props.lockLaunch} spellCheck={false} onChange={(event) => setForm((prev) => ({ ...prev, args: event.target.value.split('\n') }))} className="min-h-[64px] w-full rounded-[9px] border border-ds-border bg-ds-card px-2.5 py-2 font-mono text-[12.5px] leading-5 text-ds-ink outline-none focus-visible:outline-none focus:border-[#6f8bff] focus:ring-[3px] focus:ring-accent-soft" />
                   </div>
                 </div>
               ) : null}
@@ -231,11 +242,11 @@ export function McpConfigSheet(props: McpConfigSheetProps): ReactElement {
           <>
             <div className="flex flex-col gap-1.5">
               {label(t('pluginsUrl'), 'mcp-url')}
-              <input id="mcp-url" value={form.url} spellCheck={false} onChange={(event) => setForm((prev) => ({ ...prev, url: event.target.value }))} className={`${inputBase} border-ds-border font-mono`} />
+              <input id="mcp-url" value={form.url} readOnly={props.lockLaunch} spellCheck={false} onChange={(event) => setForm((prev) => ({ ...prev, url: event.target.value }))} className={`${inputBase} border-ds-border font-mono`} />
             </div>
             <section>
               <h3 className="mb-2.5 mt-0 text-[12px] font-semibold tracking-wide text-ds-muted">{t('pluginsHeaders')}</h3>
-              <KeyValueRows t={t} rows={form.headers} keyPlaceholder={t('pluginsHeaderPlaceholder')} secretValues onChange={(headers) => setForm((prev) => ({ ...prev, headers }))} />
+              <KeyValueRows t={t} rows={form.headers} keyPlaceholder={t('pluginsHeaderPlaceholder')} secretValues lockedKeys={props.lockLaunch ? props.requiredHeaders : undefined} onChange={(headers) => setForm((prev) => ({ ...prev, headers }))} />
               <button type="button" onClick={() => setForm((prev) => ({ ...prev, headers: [...prev.headers, { key: '', value: '' }] }))} className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[12.5px] font-semibold text-[#3651cf] hover:bg-accent-soft dark:text-[#b7c4ff]">
                 <Plus className="h-3.5 w-3.5" strokeWidth={2.4} />
                 {t('pluginsAddHeader')}
@@ -277,7 +288,7 @@ export function McpConfigSheet(props: McpConfigSheetProps): ReactElement {
         <button type="button" className={pluginButton.base} onClick={props.onCancel}>{t('pluginsCancel')}</button>
         {mode === 'install' ? (
           <>
-            {missing.length > 0 ? (
+            {missing.length > 0 && !props.lockLaunch ? (
               <button type="button" disabled={props.busy} className={pluginButton.base} onClick={() => save(false)}>{t('pluginsSaveLater')}</button>
             ) : null}
             <button type="button" disabled={props.busy || missing.length > 0} className={pluginButton.dark} onClick={() => save(true)}>

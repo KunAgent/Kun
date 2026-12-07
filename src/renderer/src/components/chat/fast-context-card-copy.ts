@@ -1,12 +1,71 @@
-import type { ToolBlock } from '../../agent/types'
+import type { ChatBlock, ToolBlock } from '../../agent/types'
+import { readToolPresentation } from '../../agent/tool-presentation'
 import { parseDelegateDetail } from './subagent-call-card-support'
 
 const BARE_TOOL_NAMES = /^(delegate_task|fast_context|explore_agent|generate_subagent)$/i
+const KUN_ACP_SERVER_RE = /^kun-tools(?:_[a-f0-9]{8})?$/
+const BRIDGED_FAST_CONTEXT_NAME_RE = /^(?:mcp__kun__fast_context|mcp:kun\/fast_context|mcp_kun-tools(?:_[a-f0-9]{8})?_fast_context)$/
+
+export function isBridgedFastContextToolName(name: string | undefined | null): boolean {
+  const value = name?.trim() ?? ''
+  return value ? BRIDGED_FAST_CONTEXT_NAME_RE.test(value) : false
+}
+
+/** True when `block` is a raw MCP/ACP/Pi transport wrapper for Kun's `/mcp/kun` `fast_context` tool. */
+export function isKunToolsFastContextWrapperBlock(block: ToolBlock): boolean {
+  const toolName = typeof block.meta?.toolName === 'string' ? block.meta.toolName.trim() : ''
+  if (toolName === 'mcp:kun/fast_context' || /^mcp_kun-tools(?:_[a-f0-9]{8})?_fast_context$/.test(toolName)) {
+    return true
+  }
+  if (toolName.startsWith('acp:')) {
+    const presentation = readToolPresentation(block)
+    return (
+      presentation.kind === 'mcp' &&
+      presentation.name === 'fast_context' &&
+      typeof presentation.server === 'string' &&
+      KUN_ACP_SERVER_RE.test(presentation.server)
+    )
+  }
+  if (toolName === 'fast_context' && block.id.startsWith('pi_tool_')) {
+    return true
+  }
+  return false
+}
+
+function isCanonicalFastContextBlock(block: ChatBlock): block is ToolBlock {
+  if (block.kind !== 'tool' || block.meta?.externalSubagent) return false
+  const toolName = typeof block.meta?.toolName === 'string' ? block.meta.toolName.trim() : ''
+  return (toolName === 'fast_context' || toolName === 'explore_agent') && !isKunToolsFastContextWrapperBlock(block)
+}
+
+/**
+ * `/mcp/kun` records a canonical `fast_context` result item on success so ACP,
+ * Codex, and Pi turns get the full evidence pack even when the harness reports
+ * an empty or truncated MCP output. Suppress the redundant completed raw wrapper
+ * row in the same turn while keeping running and failed wrapper calls visible.
+ */
+export function isRedundantBridgedFastContextBlock(
+  block: ChatBlock,
+  turnBlocks: readonly ChatBlock[]
+): boolean {
+  if (block.kind !== 'tool' || block.status !== 'success') return false
+  if (!isKunToolsFastContextWrapperBlock(block)) return false
+  const wrapperChildId = parseDelegateDetail(block.detail).childId
+  if (wrapperChildId) {
+    return turnBlocks.some(
+      (candidate) =>
+        candidate !== block &&
+        isCanonicalFastContextBlock(candidate) &&
+        parseDelegateDetail(candidate.detail).childId === wrapperChildId
+    )
+  }
+  return turnBlocks.some((candidate) => candidate !== block && isCanonicalFastContextBlock(candidate))
+}
 
 export function isBareSubagentToolName(text: string | undefined | null): boolean {
   const value = text?.trim() ?? ''
   if (!value) return true
-  return BARE_TOOL_NAMES.test(value)
+  return BARE_TOOL_NAMES.test(value) || isBridgedFastContextToolName(value)
 }
 
 function readDetailString(detail: string | undefined, key: string): string | undefined {
@@ -25,7 +84,14 @@ export function isFastContextToolBlock(block: ToolBlock): boolean {
   // Another Agent's `explore` subagent is not Kun's repository explorer.
   if (block.meta?.externalSubagent) return false
   const toolName = typeof block.meta?.toolName === 'string' ? block.meta.toolName.trim() : ''
-  if (toolName === 'fast_context' || toolName === 'explore_agent') return true
+  if (
+    toolName === 'fast_context' ||
+    toolName === 'explore_agent' ||
+    isBridgedFastContextToolName(toolName) ||
+    isKunToolsFastContextWrapperBlock(block)
+  ) {
+    return true
+  }
   if (readDetailString(block.detail, 'profile') === 'explore') return true
   const child = block.meta?.child
   if (child && typeof child === 'object' && !Array.isArray(child)) {

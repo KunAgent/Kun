@@ -182,11 +182,12 @@ export class HybridThreadDocumentRepository {
     threadId: string,
     entry: { metadataSig: string; itemsSig: string; record: ThreadRecord }
   ): void {
-    // Replacing the hydrated record must preserve the offsets just read.
+    // Replacing the hydrated record must preserve the incremental JSONL mirrors
+    // just read, otherwise oversized threads (>cacheMaxBytes/2) thrash full
+    // from-zero reparses on every read.
     this.removeCachedRecord(threadId)
     const bytes = threadRecordBytesUpTo(entry.record, this.cacheMaxBytes / 2)
     if (bytes > this.cacheMaxBytes / 2 || bytes > this.cacheMaxBytes) {
-      this.invalidate(threadId)
       return
     }
     this.cache.set(threadId, { ...entry, bytes })
@@ -197,7 +198,7 @@ export class HybridThreadDocumentRepository {
     ) {
       const oldest = this.cache.keys().next().value
       if (oldest === undefined) break
-      this.invalidate(oldest)
+      this.removeCachedRecord(oldest)
     }
   }
 

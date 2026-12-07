@@ -27,9 +27,20 @@ export async function readItemPageFromJsonl(
   const beforeWindow = createItemPageWindow()
   let beforeFound = options.before === undefined
   const anchor = { item: null as TurnItem | null }
-  const tail = { turnId: undefined as string | undefined, reply: null as TurnItem | null }
   const anchorTurnId = options.before ? undefined : options.anchorTurnId?.trim()
+  const maxPinItems = Math.max(2, Math.floor(maxItems / 3))
+  const anchorTurnTexts: TurnItem[] = []
+  const tail = { turnId: undefined as string | undefined, reply: null as TurnItem | null }
   let remainder = ''
+
+  const pushTurnText = (bucket: TurnItem[], safeItem: TurnItem): void => {
+    bucket.push(safeItem)
+    while (bucket.length > maxPinItems) bucket.shift()
+  }
+  const updateTurnText = (bucket: TurnItem[], safeItem: TurnItem): void => {
+    const idx = bucket.findIndex((entry) => entry.id === safeItem.id)
+    if (idx >= 0) bucket[idx] = safeItem
+  }
 
   const acceptLine = (line: string): void => {
     if (!line.trim()) return
@@ -55,18 +66,20 @@ export async function readItemPageFromJsonl(
       seenIds.add(item.id)
       if (isPublicTurnItem(item)) {
         appendPageWindowItem(latestWindow, safeItem, maxItems, maxBytes)
-        if (tail.turnId !== item.turnId) {
+        if (anchorTurnId && tail.turnId !== item.turnId) {
           tail.turnId = item.turnId
           tail.reply = null
         }
-        if (item.kind === 'assistant_text' && item.text.trim()) tail.reply = safeItem
-        if (
-          anchorTurnId &&
-          !anchor.item &&
-          item.kind === 'user_message' &&
-          item.turnId === anchorTurnId
-        ) {
-          anchor.item = safeItem
+        if (anchorTurnId && item.kind === 'assistant_text' && item.text.trim()) {
+          tail.reply = safeItem
+        }
+        if (anchorTurnId && item.turnId === anchorTurnId) {
+          if (!anchor.item && item.kind === 'user_message') {
+            anchor.item = safeItem
+          }
+          if (item.kind === 'user_message' || (item.kind === 'assistant_text' && item.text.trim())) {
+            pushTurnText(anchorTurnTexts, safeItem)
+          }
         }
       }
       if (!beforeFound && item.id === options.before) {
@@ -87,6 +100,7 @@ export async function readItemPageFromJsonl(
         anchor.item = safeItem
       }
       if (tail.reply && item.id === tail.reply.id) tail.reply = safeItem
+      updateTurnText(anchorTurnTexts, safeItem)
     }
   }
 
@@ -125,35 +139,42 @@ export async function readItemPageFromJsonl(
     const item = selectedWindow.items.get(id)
     return item ? [item] : []
   })
-  // The anchor is only materialized when the running turn's opening user
-  // message was trimmed out of the rolling window; the helper re-locates it
-  // by turn and re-applies the item/byte budget.
-  const anchorCandidateId = anchor.item?.id
+  // Materialize pinned items from outside the rolling window (opening anchor,
+  // guided user inputs, and stage/closing assistant text of the target turn)
+  // in chronological order; buildPublicItemHistoryPage re-applies the budget.
+  const prefixPins: TurnItem[] = []
+  const prefixIds = new Set<string>()
+  const pushPrefix = (candidate: TurnItem | null | undefined): void => {
+    if (!candidate || selectedWindow.items.has(candidate.id) || prefixIds.has(candidate.id)) return
+    prefixIds.add(candidate.id)
+    prefixPins.push(candidate)
+  }
+  const hasToolTraffic = windowItems.some((item) => item.kind === 'tool_call' || item.kind === 'tool_result')
   const anchoredPage = Boolean(
     !options.before &&
-    anchorCandidateId !== undefined &&
-    !selectedWindow.items.has(anchorCandidateId)
+    anchor.item &&
+    !selectedWindow.items.has(anchor.item.id)
   )
-  // Likewise the newest turn's closing assistant text must survive a window
-  // flooded by tool results; the builder pins it from this prefix.
-  const replyId = tail.reply?.id
-  const pinnedReply = !options.before && tail.reply && tail.reply.turnId === tail.turnId &&
-    !selectedWindow.items.has(replyId!) && replyId !== anchor.item?.id
-    ? tail.reply
-    : null
+  if (anchorTurnId) {
+    if (anchoredPage) pushPrefix(anchor.item)
+    if (hasToolTraffic) {
+      for (const candidate of anchorTurnTexts) pushPrefix(candidate)
+    }
+    if (tail.reply && tail.reply.turnId === tail.turnId) pushPrefix(tail.reply)
+  }
   const page = buildPublicItemHistoryPage(
-    [...(anchoredPage ? [anchor.item!] : []), ...(pinnedReply ? [pinnedReply] : []), ...windowItems],
+    [...prefixPins, ...windowItems],
     {
-      ...(anchoredPage ? { anchorTurnId: anchorTurnId! } : {}),
+      ...(anchorTurnId ? { anchorTurnId } : {}),
       maxItems,
       maxBytes
     }
   )
-  if (selectedWindow.droppedBefore && page.items[0]) {
-    // On an anchored page the cursor stays at the retained continuous window
-    // so the next older page covers the anchor and the gap between it and
-    // the window.
-    const cursor = anchoredPage && page.items.length > 1 ? page.items[1] : page.items[0]
+  if (selectedWindow.droppedBefore && page.items[0] && !page.hasMore) {
+    // On a pinned page the cursor stays at the retained continuous window so
+    // the next older page covers every pin and the gap between them and the
+    // window.
+    const cursor = page.items.find((item) => !prefixIds.has(item.id)) ?? page.items[0]
     return { ...page, nextCursor: cursor.id, hasMore: true }
   }
   return page

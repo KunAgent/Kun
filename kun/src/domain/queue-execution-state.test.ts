@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createThreadRecord } from './thread.js'
 import { createTurnRecord } from './turn.js'
-import { latestExecutedTurn, restartSourceIsCurrent, isQueueExecutionBlocked } from './queue-execution-state.js'
+import { latestExecutedTurn, restartSourceIsCurrent, isQueueExecutionBlocked, threadStatusForRecord } from './queue-execution-state.js'
 
 function thread() {
   return { ...createThreadRecord({ id: 'thread', title: '', workspace: '/tmp', model: 'test' }),
@@ -36,4 +36,21 @@ it('respects legacy Stop and orphaned terminal evidence until explicit resume', 
   ] }
   expect(isQueueExecutionBlocked(legacy)).toBe(true)
   expect(isQueueExecutionBlocked({ ...legacy, queueResumeSourceTurnId: 'A' })).toBe(false)
+})
+
+it('derives idle thread status when queued turns exist behind a blocked queue barrier', () => {
+  const value = thread()
+  expect(threadStatusForRecord({ ...value, status: 'running' })).toBe('idle')
+  expect(threadStatusForRecord({ ...value, status: 'archived' })).toBe('archived')
+  expect(threadStatusForRecord({
+    ...value,
+    status: 'idle',
+    queueControl: undefined,
+    queueResumeSourceTurnId: 'A'
+  })).toBe('running')
+  expect(threadStatusForRecord({
+    ...value,
+    status: 'idle',
+    turns: [createTurnRecord({ id: 'run', threadId: 'thread', prompt: 'R', status: 'running' })]
+  })).toBe('running')
 })

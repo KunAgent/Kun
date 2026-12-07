@@ -1,4 +1,6 @@
 {
+  "composerReasoningDefault": "既定",
+  "composerReasoningCodexDefaultHint": "Codex の推論設定を使用",
   "composerFastModeOn": "高速モード：オン",
   "composerFastModeOff": "高速モード：オフ",
   "composerFastModeHint": "Codex の応答が速くなりますが、サブスクリプション使用量が増えます。",

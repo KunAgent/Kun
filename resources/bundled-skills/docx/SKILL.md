@@ -1,8 +1,3 @@
----
-name: docx
-description: "Inspect, edit, validate, and preview existing Word documents while preserving structure and unrelated content."
----
-
 # DOCX Documents
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

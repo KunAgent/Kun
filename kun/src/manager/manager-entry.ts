@@ -11,12 +11,18 @@ import {
 import { startServiceManager } from './service-manager.js'
 import { RuntimeBuildIdSchema } from '../contracts/runtime-info.js'
 import { installLiveProcessLog } from '../cli/live-process-log.js'
+import {
+  resolveEventLoopHardStallThresholdMs,
+  resolveEventLoopStallThresholdMs,
+  startEventLoopMonitor
+} from '../server/event-loop-monitor.js'
 import { appSessionOwnerFromEnvironment, KUN_APP_SESSION_RESERVATION_ENV } from '../contracts/app-session-owner.js'
 import {
   drainManagerAfterOwnerLoss,
   monitorManagerOwner,
   stopManagerAfterOwnerLoss
 } from './manager-owner-channel.js'
+import { attachHostedRuntimeIpc } from './manager-hosted-runtime.js'
 
 export const KUN_MANAGER_READY_PREFIX = 'KUN_MANAGER_READY '
 
@@ -58,18 +64,22 @@ export async function main(): Promise<number> {
       : {})
   })
   process.title = 'kun-service-manager'
+  const hostedRuntime = attachHostedRuntimeIpc(handle)
   process.stdout.write(`${KUN_MANAGER_READY_PREFIX}${JSON.stringify({
     pid: process.pid,
     instanceId,
     baseUrl: handle.discovery.baseUrl,
     protocolVersion: handle.discovery.protocolVersion
   })}\n`)
+  let exitCode = 0
   await new Promise<void>((resolve) => {
     let stopping = false
     const stop = (ownerLost = false) => {
       if (stopping) return
       stopping = true
+      hostedRuntime.dispose()
       void (async () => {
+        await hostedRuntime.stopActive(10_000).catch(() => undefined)
         if (ownerLost) {
           await stopManagerAfterOwnerLoss(handle)
           return
@@ -78,9 +88,10 @@ export async function main(): Promise<number> {
         await drainManagerAfterOwnerLoss(handle, { wait: 'all' })
         await handle.close()
       })().then(resolve, (error) => {
+        exitCode = 70
         process.stderr.write(`kun Manager cleanup failed: ${String(error)}\n`)
         if (!ownerLost) resolve()
-        else void handle.close().finally(() => resolve())
+        else void handle.close().then(resolve, resolve)
       })
     }
     process.once('SIGTERM', () => stop(false))
@@ -92,14 +103,18 @@ export async function main(): Promise<number> {
     }
   })
   ownerMonitor?.dispose()
-  return 0
+  return exitCode
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const liveLog = process.env.KUN_MANAGER_LOG_PATH?.trim()
-    ? installLiveProcessLog({ logPath: process.env.KUN_MANAGER_LOG_PATH.trim() })
-    : undefined
-  main().finally(() => liveLog?.close()).then(
+  // Keep stdio protected through the final cleanup/error writes and process exit.
+  installLiveProcessLog({ logPath: process.env.KUN_MANAGER_LOG_PATH?.trim() })
+  startEventLoopMonitor({
+    stallThresholdMs: resolveEventLoopStallThresholdMs(process.env),
+    hardStallThresholdMs: resolveEventLoopHardStallThresholdMs(process.env),
+    context: () => [`manager pid ${process.pid}`]
+  })
+  main().then(
     (code) => process.exit(code),
     (error) => {
       process.stderr.write(`kun service manager: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`)

@@ -34,9 +34,13 @@ try {
   fs.open = async (path, flags, ...args) => {
     if (!tracked(path)) return originalOpen(path, flags, ...args)
     const file = relative(output, path)
+    // Record the verification/durability handles, not the initial writes.
+    // Tar uses numeric flags or 'w' to create files, depending on the OS.
+    if (flags !== 'r' && flags !== 'r+') return originalOpen(path, flags, ...args)
     events.push({ file, operation: 'open', flags })
-    const writable = Boolean((await fs.stat(path)).mode & 0o200)
-    if (flags === 'r+' && !writable) throw Object.assign(new Error('Read-only Windows file'), { code: 'EACCES' })
+    if (flags === 'r+' && !((await fs.stat(path)).mode & 0o200)) {
+      throw Object.assign(new Error('Read-only Windows file'), { code: 'EACCES' })
+    }
     const handle = await originalOpen(path, flags, ...args)
     const sync = handle.sync.bind(handle), close = handle.close.bind(handle)
     handle.sync = async () => {

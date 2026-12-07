@@ -89,4 +89,24 @@ describe('withFileMutationQueue', () => {
     await expect(queued).resolves.toBe('done')
     expect(entered).toBe(true)
   })
+
+  it('aborts promptly when signal fires while waiting for an external lock', async () => {
+    const path = await tempFile()
+    const key = await realpath(path)
+    const lockPath = lockPathForKey(key)
+    lockPaths.add(lockPath)
+    await mkdir(lockRoot, { recursive: true })
+    await mkdir(lockPath)
+    await writeFile(
+      join(lockPath, 'owner.json'),
+      JSON.stringify({ pid: process.pid, createdAtMs: Date.now(), key }),
+      'utf8'
+    )
+
+    const controller = new AbortController()
+    const queued = withFileMutationQueue(path, async () => 'should-not-run', { signal: controller.signal })
+    await delay(40)
+    controller.abort(new Error('lease_lost'))
+    await expect(queued).rejects.toThrow('lease_lost')
+  })
 })

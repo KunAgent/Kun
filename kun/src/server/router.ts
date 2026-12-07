@@ -30,7 +30,7 @@ export class Router {
     })
   }
 
-  match(method: string, path: string): { handler: RouteHandler; params: Record<string, string> } | undefined {
+  match(method: string, path: string): { handler: RouteHandler; params: Record<string, string>; pattern: string } | undefined {
     const upperMethod = method.toUpperCase()
     const segments = path.split('/').filter(Boolean)
     for (const route of this.routes) {
@@ -61,7 +61,7 @@ export class Router {
           break
         }
       }
-      if (matches) return { handler: route.handler, params }
+      if (matches) return { handler: route.handler, params, pattern: route.pattern }
     }
     return undefined
   }

@@ -26,14 +26,17 @@ export const WORKBENCH_LIMITS = {
 export const WorkbenchLinkKindSchema = z.enum(['code_task', 'work_task', 'work_document', 'work_edit', 'board_card', 'watch', 'schedule_series'])
 export const WorkbenchLinkSurfaceSchema = z.enum(['code', 'work'])
 export const WorkbenchLinkStatusSchema = z.enum([
-  'awaiting_confirmation', 'queued', 'running', 'needs_attention',
+  'awaiting_confirmation', 'queued', 'running', 'waiting', 'needs_attention',
   'completed', 'failed', 'cancelled', 'dismissed', 'recovery_required', 'scheduled', 'missed', 'plan_ready', 'active', 'paused', 'ended'
 ])
+export const WorkbenchWaitReasonSchema = z.enum(['usage_limit', 'rate_limit', 'external'])
 export type WorkbenchLinkKind = z.infer<typeof WorkbenchLinkKindSchema>
 export type WorkbenchLinkStatus = z.infer<typeof WorkbenchLinkStatusSchema>
+export type WorkbenchWaitReason = z.infer<typeof WorkbenchWaitReasonSchema>
 
 export const WORKBENCH_TERMINAL_STATUSES: readonly WorkbenchLinkStatus[] = ['completed', 'failed', 'cancelled', 'dismissed', 'ended']
 export const WORKBENCH_ACTIVE_STATUSES: readonly WorkbenchLinkStatus[] = ['queued', 'running', 'needs_attention', 'recovery_required']
+export const WORKBENCH_SNOOZABLE_STATUSES: readonly WorkbenchLinkStatus[] = ['awaiting_confirmation', 'needs_attention', 'plan_ready', 'waiting', 'missed']
 export const isWorkbenchTerminal = (status: WorkbenchLinkStatus) => WORKBENCH_TERMINAL_STATUSES.includes(status)
 
 export const WorkbenchBoardDraftSchema = z.object({
@@ -176,6 +179,16 @@ export const WorkbenchLinkSchema = z.object({
   /** Isolated worktree this task waits for or runs in. */
   taskWorkspaceId: z.string().min(1).max(256).optional(),
   scheduledFor: Timestamp.optional(),
+  /** Why a waiting link is paused (e.g. provider usage/rate limit). */
+  waitReason: WorkbenchWaitReasonSchema.optional(),
+  /** ISO instant when a waiting link should automatically resume. */
+  waitUntil: Timestamp.optional(),
+  /** Short user-facing explanation of the wait state. */
+  waitDetail: z.string().max(400).optional(),
+  /** Bounded count of automatic usage/rate-limit resumes already consumed. */
+  usageLimitRetries: z.number().int().nonnegative().max(10).optional(),
+  /** Suppresses attention badges until this instant; cleared automatically on expiry. */
+  snoozedUntil: Timestamp.optional(),
   phase: z.enum(['plan', 'build']).optional(),
   planPath: z.string().max(4096).optional(),
   goal: z.object({ status: z.string(), tokensUsed: z.number().int().nonnegative(),
@@ -219,6 +232,14 @@ export const ResolveWorkbenchLinkSchema = z.object({
   clientRequestId: ClientRequestId,
   expectedRevision: z.number().int().nonnegative()
 }).strict()
+
+export const SnoozeWorkbenchLinkSchema = z.object({
+  clientRequestId: ClientRequestId,
+  expectedRevision: z.number().int().nonnegative(),
+  /** ISO timestamp to snooze until, or null to unsnooze immediately. */
+  until: Timestamp.nullable()
+}).strict()
+export type SnoozeWorkbenchLink = z.infer<typeof SnoozeWorkbenchLinkSchema>
 
 export const WatchWorkbenchThreadSchema = z.object({
   clientRequestId: ClientRequestId,

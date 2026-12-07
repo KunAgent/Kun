@@ -179,6 +179,9 @@
   "roomsState_queued": "Queued",
   "roomsState_waiting_dependency": "Waiting for dependency",
   "roomsState_running": "Running",
+  "roomsState_idle": "Idle",
+  "roomsState_archived": "Archived",
+  "roomsState_deleted": "Deleted",
   "roomsState_needs_input": "Needs your input",
   "roomsState_needs_approval": "Needs approval",
   "roomsState_recovery_required": "Recovery needs confirmation",
@@ -455,5 +458,16 @@
   "roomsAgentSessionEarlier": "Load earlier conversation",
   "roomsAgentSessionEmpty": "No conversation yet. Send a message and the Agent's full session appears here.",
   "roomsAgentSessionNewContext": "New context",
-  "roomsAgentSessionOpenRun": "Open alone"
+  "roomsAgentSessionOpenRun": "Open alone",
+  "roomsRunTabProcess": "Process",
+  "roomsRunTabContext": "Context",
+  "roomsRunTabUsage": "Usage",
+  "roomsRunUsageInput": "Input",
+  "roomsRunUsageOutput": "Output",
+  "roomsRunUsageReasoning": "Reasoning",
+  "roomsRunUsageCacheHit": "Cache hit",
+  "roomsRunUsageTotal": "Total",
+  "roomsRunWorkspace": "Workspace",
+  "roomsRunContextEmpty": "No additional context recorded for this run.",
+  "roomsRunStartedAt": "Started at {{time}}"
 }

@@ -7,6 +7,7 @@
 import type {
   HarnessSession,
   HarnessSessionStartInput,
+  HarnessTurnImage,
   HarnessTurnInput,
   HarnessTurnResult,
   HarnessTurnSink
@@ -156,7 +157,10 @@ export class CodexSession implements HarnessSession {
    * Mid-turn user message (`turn/steer`). Waits for a turn that is still
    * starting; rejects when none is running.
    */
-  async steer(text: string): Promise<void> {
+  async steer(
+    text: string,
+    images: readonly HarnessTurnImage[] = []
+  ): Promise<void> {
     const turnId = this.activeCodexTurnId ?? await this.turnStarted?.catch(() => undefined)
     if (!turnId) {
       throw new HarnessTransportError(
@@ -167,7 +171,7 @@ export class CodexSession implements HarnessSession {
     await this.client.turnSteer({
       threadId: this.providerSessionId,
       expectedTurnId: turnId,
-      input: [{ type: 'text', text }]
+      input: toCodexWireInput(text, images)
     })
   }
 
@@ -442,19 +446,50 @@ function toCodexSandboxPolicy(
 }
 
 function toCodexUserInput(input: HarnessTurnInput): CodexUserInput[] {
-  const text = [
+  const baseParts = [
     ...input.instructionBlocks,
     input.historyTranscript ?? '',
     input.handoffBrief ?? '',
     input.userText,
     input.clientSurfaceInstruction ?? ''
-  ]
-    .filter((s) => s && s.trim().length > 0)
-    .join('\n\n')
-  const out: CodexUserInput[] = [{ type: 'text', text }]
-  for (const attachment of input.attachmentPaths) {
-    out.push({ type: 'localImage', path: attachment })
+  ].filter((s) => s && s.trim().length > 0)
+  const baseText = baseParts.join('\n\n')
+  // `attachmentPaths` carries workspace `@file` references, not image files;
+  // keep unmentioned paths as readable text hints rather than invalid localImage items.
+  const unmentionedPaths = input.attachmentPaths
+    .map((path) => path.trim())
+    .filter((path) => path.length > 0 && !baseText.includes(path))
+  const text = unmentionedPaths.length > 0
+    ? [
+        ...baseParts,
+        [
+          'The user attached files. Read them through the workspace file tools:',
+          ...unmentionedPaths.map((path) => `- ${path}`)
+        ].join('\n')
+      ].join('\n\n')
+    : baseText
+  return toCodexWireInput(text, input.images)
+}
+
+function toCodexWireInput(
+  text: string,
+  images: readonly HarnessTurnImage[]
+): CodexUserInput[] {
+  const imageInputs: CodexUserInput[] = []
+  for (const image of images) {
+    const mediaType = image.mediaType.trim()
+    const base64 = image.base64.trim()
+    if (!mediaType || !base64) continue
+    imageInputs.push({
+      type: 'image',
+      url: `data:${mediaType};base64,${base64}`
+    })
   }
+  const out: CodexUserInput[] = []
+  if (text.trim().length > 0 || imageInputs.length === 0) {
+    out.push({ type: 'text', text })
+  }
+  out.push(...imageInputs)
   return out
 }
 

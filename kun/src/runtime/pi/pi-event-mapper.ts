@@ -33,17 +33,23 @@ export class PiEventMapper {
   private readonly textOffsets = new Map<number, number>()
   private readonly reasoningOffsets = new Map<number, number>()
   private readonly toolNamesByCallId = new Map<string, string>()
+  private messageSeq = 0
   private usageDrafts: RuntimeEventDraft[] = []
 
   constructor(private readonly ctx: PiMapperContext) {}
 
-  /** pi contentIndex → Kun timeline item id (stable, namespaced). */
+  private itemNamespace(): string {
+    const messagePrefix = this.messageSeq > 0 ? `m${this.messageSeq}_` : ''
+    return `${this.ctx.turnId}_${this.ctx.idPrefix ?? ''}${messagePrefix}`
+  }
+
+  /** pi contentIndex → Kun timeline item id (stable, turn- and message-namespaced). */
   kunTextItemId(contentIndex: number): string {
-    return `${this.ctx.idPrefix ?? ''}pi_msg_${contentIndex}`
+    return `${this.itemNamespace()}pi_msg_${contentIndex}`
   }
 
   kunReasoningItemId(contentIndex: number): string {
-    return `${this.ctx.idPrefix ?? ''}pi_think_${contentIndex}`
+    return `${this.itemNamespace()}pi_think_${contentIndex}`
   }
 
   /** Returns drafts for one pi event; [] when it carries nothing mappable. */
@@ -160,11 +166,16 @@ export class PiEventMapper {
     ]
   }
 
-  /** Full assistant message: usage snapshot + final text + error surface. */
+  /** Full assistant message: usage snapshot + advance message namespace for later steps. */
   private messageEnd(event: PiEvent): RuntimeEventDraft[] {
     const message = event.message as ItemRecord | undefined
     if (!message || message.role !== 'assistant') return []
     const drafts: RuntimeEventDraft[] = []
+    if (this.textOffsets.size > 0 || this.reasoningOffsets.size > 0) {
+      this.messageSeq += 1
+      this.textOffsets.clear()
+      this.reasoningOffsets.clear()
+    }
     const usage = message.usage as
       | {
           input?: number

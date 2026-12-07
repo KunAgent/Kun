@@ -4,8 +4,11 @@ import type { UsageSnapshot } from '../contracts/usage.js'
 import type { ModelClient } from '../ports/model-client.js'
 import { trimTrailingToolCalls } from './context-compactor.js'
 import type { ContextCompactionConfig } from './model-context-profile.js'
+import { repairModelHistoryItemsForModel } from '../domain/model-history-repair.js'
+import { applyRequestHistoryHygiene } from './request-history-hygiene.js'
+import { capToolResultImages } from './tool-result-image.js'
 
-export const DEFAULT_COMPACTION_SUMMARY_TIMEOUT_MS = 15_000
+export const DEFAULT_COMPACTION_SUMMARY_TIMEOUT_MS = 45_000
 export const DEFAULT_COMPACTION_SUMMARY_MAX_TOKENS = 2_048
 /** @deprecated The compaction-mode path feeds real conversation messages, not a byte-capped transcript. Kept for config back-compat. */
 export const DEFAULT_COMPACTION_SUMMARY_INPUT_MAX_BYTES = 96 * 1024
@@ -204,13 +207,34 @@ export async function summarizeCompactionWithModel(input: {
   )
   const controller = new AbortController()
   const onAbort = (): void => controller.abort()
-  const timeout = setTimeout(() => controller.abort(), timeoutMs)
+  const hardTimeoutMs = Math.max(timeoutMs, Math.min(timeoutMs * 4, 180_000))
+  let timedOutAfterMs = timeoutMs
+  let idleTimeout: ReturnType<typeof setTimeout> | undefined
+  const resetIdleTimeout = (): void => {
+    if (idleTimeout) clearTimeout(idleTimeout)
+    idleTimeout = setTimeout(() => {
+      timedOutAfterMs = timeoutMs
+      controller.abort()
+    }, timeoutMs)
+    idleTimeout.unref?.()
+  }
+  resetIdleTimeout()
+  const hardTimeout = setTimeout(() => {
+    timedOutAfterMs = hardTimeoutMs
+    controller.abort()
+  }, hardTimeoutMs)
+  hardTimeout.unref?.()
   input.signal.addEventListener('abort', onAbort, { once: true })
   try {
     // Feed the real conversation as model messages (compaction mode), not a
-    // serialized transcript. Trailing tool calls without results are dropped
-    // so the request stays well-formed for OpenAI-compatible providers.
-    const conversation = trimTrailingToolCalls(input.items)
+    // serialized transcript. Repair orphaned tool calls/results and bound raw
+    // tool outputs/images first so oversized histories cannot fail with 400.
+    const repaired = repairModelHistoryItemsForModel(input.items)
+    const hygienized = applyRequestHistoryHygiene(
+      capToolResultImages(repaired, 2),
+      { maxCumulativeToolResultTokens: 96_000, keepRecentToolResults: 4 }
+    )
+    const conversation = trimTrailingToolCalls(hygienized)
     const continuationItem: TurnItem = {
       id: `item_${input.turnId}_compaction_continuation`,
       turnId: input.turnId,
@@ -248,11 +272,14 @@ export async function summarizeCompactionWithModel(input: {
       if (input.signal.aborted) return undefined
       if (controller.signal.aborted) {
         await recordFallback(
-          `Model compaction summary timed out after ${timeoutMs}ms; using heuristic summary.`
+          `Model compaction summary timed out after ${timedOutAfterMs}ms; using heuristic summary.`
         )
         return undefined
       }
-      if (chunk.kind === 'assistant_text_delta') text += chunk.text
+      if (chunk.kind === 'assistant_text_delta') {
+        resetIdleTimeout()
+        text += chunk.text
+      }
       if (chunk.kind === 'usage') await input.recordUsage?.(chunk.usage)
       if (chunk.kind === 'error') {
         await recordFallback(
@@ -270,12 +297,13 @@ export async function summarizeCompactionWithModel(input: {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const reason = controller.signal.aborted && !input.signal.aborted
-      ? `Model compaction summary timed out after ${timeoutMs}ms`
+      ? `Model compaction summary timed out after ${timedOutAfterMs}ms`
       : `Model compaction summary threw: ${message}`
     await recordFallback(`${reason}; using heuristic summary.`)
     return undefined
   } finally {
-    clearTimeout(timeout)
+    if (idleTimeout) clearTimeout(idleTimeout)
+    clearTimeout(hardTimeout)
     input.signal.removeEventListener('abort', onAbort)
   }
 }

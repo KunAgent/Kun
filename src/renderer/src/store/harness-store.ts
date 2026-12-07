@@ -9,6 +9,8 @@ import type {
 } from '@shared/ade-harnesses'
 import { harnessProfileKey, readyHarnessProfiles } from '@shared/harness-enablement'
 import { getProvider } from '../agent/registry'
+import { harnessAccountsClient } from '../agent/kun-harness-accounts-client'
+import type { HarnessAccount } from '../../../../kun/src/contracts/harness-accounts'
 import type { HarnessNativeAgent } from '../../../../kun/src/contracts/harness-native-agents'
 import { rememberAgentIconAliases } from '../lib/agent-icon-aliases'
 import { rendererRuntimeClient } from '../agent/runtime-client'
@@ -81,6 +83,9 @@ type HarnessStoreState = {
   rowsLoading: boolean
   rowsError?: string
   models: Record<string, HarnessModelCacheEntry>
+  claudeAccounts?: HarnessAccount[]
+  claudeAccountsError?: string
+  claudeAccountsRevision?: number
   /**
    * Provider-grouped models for `provider`/`kun-gateway` credential modes:
    * the exposable providers each harness turn could address. The
@@ -292,11 +297,39 @@ export async function loadHarnesses(
 
 export function invalidateHarnessModels(id: string): void {
   modelRequestGeneration.set(id, generationFor(id) + 1)
+  if (id === 'claude-code') pendingClaudeAccounts = undefined
   useHarnessStore.setState((state) => {
     const models = { ...state.models }, providerGroups = { ...state.providerGroups }
     delete models[id]; delete providerGroups[id]
-    return { models, providerGroups }
+    return { models, providerGroups, ...(id === 'claude-code' ? { claudeAccounts: undefined, claudeAccountsError: undefined, claudeAccountsRevision: undefined } : {}) }
   })
+}
+
+let pendingClaudeAccounts: Promise<void> | undefined
+export function publishClaudeAccounts(snapshot: { accounts: HarnessAccount[]; revision: number }): void {
+  useHarnessStore.setState((state) => snapshot.revision < (state.claudeAccountsRevision ?? -1) ? state : {
+    claudeAccounts: snapshot.accounts, claudeAccountsRevision: snapshot.revision, claudeAccountsError: undefined
+  })
+}
+export function loadClaudeAccounts(): Promise<void> {
+  if (useHarnessStore.getState().claudeAccounts) return Promise.resolve()
+  if (pendingClaudeAccounts) return pendingClaudeAccounts
+  const generation = generationFor('claude-code')
+  const request = harnessAccountsClient('claude-code').list().then((snapshot) => {
+    if (generation === generationFor('claude-code')) publishClaudeAccounts(snapshot)
+  }).catch((error: unknown) => {
+    if (generation === generationFor('claude-code')) useHarnessStore.setState({ claudeAccountsError: error instanceof Error ? error.message : String(error) })
+  }).finally(() => { if (pendingClaudeAccounts === request) pendingClaudeAccounts = undefined })
+  pendingClaudeAccounts = request
+  return request
+}
+
+export async function refreshClaudeAccountModels(accountId: string): Promise<void> {
+  const generation = generationFor('claude-code')
+  const client = harnessAccountsClient('claude-code')
+  const { revision } = await client.list()
+  const snapshot = await client.refreshModels(accountId, revision)
+  if (generation === generationFor('claude-code')) publishClaudeAccounts(snapshot)
 }
 
 const NATIVE_CATALOG_SEED_KEY = 'kun.native-model-catalog.v1'
@@ -414,7 +447,8 @@ export async function loadHarnessProviderGroups(
     const modes = useHarnessStore.getState().rows.find((row) => row.definition.id === harnessId)?.definition.credentialModes
     const mode = modes?.includes('kun-gateway') ? 'kun-gateway'
       : modes?.includes('provider') || harnessId === 'cursor' || harnessId === 'kun' ? 'provider' : 'kun-gateway'
-    const result = await provider.listHarnessModels(harnessId, mode)
+    const result = force ? await provider.listHarnessModels(harnessId, mode, undefined, { refresh: true })
+      : await provider.listHarnessModels(harnessId, mode)
     if (generation !== generationFor(harnessId)) return
     useHarnessStore.setState((state) => ({
       providerGroups: {

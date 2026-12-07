@@ -176,6 +176,46 @@ describe('FileSessionItemIndex pagination cache', () => {
     })
     expect(page?.items.map((item) => item.id)).toEqual(['user_bytes', 'large_2'])
   })
+
+  it('pins both the running turn anchor and latest assistant reply when tool results fill maxBytes', async () => {
+    const h = await harness('thread_reply_pin')
+    const user = makeUserItem({
+      id: 'user_1', threadId: h.threadId, turnId: 'turn_latest', text: 'do the edits'
+    })
+    const reply = makeAssistantTextItem({
+      id: 'reply_1', threadId: h.threadId, turnId: 'turn_latest', text: 'Working through batch 1 now.', status: 'completed'
+    })
+    await h.index.append({ ...h, item: user, record: JSON.stringify(user) })
+    await h.index.append({ ...h, item: reply, record: JSON.stringify(reply) })
+    for (let value = 0; value < 10; value += 1) {
+      const tool = makeToolResultItem({
+        id: `tool_${String(value).padStart(2, '0')}`,
+        threadId: h.threadId,
+        turnId: 'turn_latest',
+        callId: `call_${value}`,
+        toolName: 'acp:edit',
+        output: { text: 'x'.repeat(20 * 1024) },
+        status: 'completed'
+      })
+      await h.index.append({ ...h, item: tool, record: JSON.stringify(tool) })
+    }
+    h.index.clearSource(h.sourcePath)
+
+    const page = await h.index.loadPage({
+      ...h, options: { anchorTurnId: 'turn_latest', maxItems: 300, maxBytes: 80 * 1024 }
+    })
+    expect(page?.items.map((item) => item.id)).toContain('user_1')
+    expect(page?.items.map((item) => item.id)).toContain('reply_1')
+    expect(page?.items.at(-1)?.id).toBe('tool_09')
+    expect(page?.hasMore).toBe(true)
+    expect(page?.nextCursor).not.toBe('user_1')
+    expect(page?.nextCursor).not.toBe('reply_1')
+
+    const older = await h.index.loadPage({
+      ...h, options: { before: page?.nextCursor, maxItems: 300, maxBytes: 80 * 1024 }
+    })
+    expect(older?.items.map((item) => item.id)).toContain('tool_05')
+  })
 })
 
 describe('ItemIndexViewCache bounds', () => {

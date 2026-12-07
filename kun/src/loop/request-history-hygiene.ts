@@ -81,12 +81,14 @@ type CompactResult<T> = {
 export function applyRequestHistoryHygiene(
   items: TurnItem[],
   options: RequestHistoryHygieneOptions = {},
-  scope: RequestHistoryHygieneScope = {}
+  _scope: RequestHistoryHygieneScope = {}
 ): TurnItem[] {
   const limits = normalizeOptions(options)
+  // Per-item hygiene is deterministic from each persisted tool call/result pair
+  // alone, so applying it uniformly across all turns keeps prior-turn bytes
+  // identical on turn k+1 instead of un-compacting them and busting KV cache.
   const failureSafeCallIds = new Set(
     items.flatMap((item) =>
-      shouldCleanItem(item, scope) &&
       item.kind === 'tool_call' &&
       FAILURE_SAFE_ARGUMENT_COMPACTION_TOOLS.has(item.toolName)
         ? [item.callId]
@@ -95,7 +97,6 @@ export function applyRequestHistoryHygiene(
   const compactableToolCallIds = new Set(
     items
       .flatMap((item) =>
-        shouldCleanItem(item, scope) &&
         item.kind === 'tool_result' &&
         (item.isError !== true || failureSafeCallIds.has(item.callId))
           ? [item.callId]
@@ -104,7 +105,6 @@ export function applyRequestHistoryHygiene(
   )
   let changed = false
   const next = items.map((item) => {
-    if (!shouldCleanItem(item, scope)) return item
     if (item.kind === 'tool_result') {
       // Forwarded screenshots/images must keep their base64 payload — the
       // model client turns it into a real image part. The agent loop has
@@ -132,13 +132,9 @@ export function applyRequestHistoryHygiene(
     }
     return item
   })
-  const budgeted = applyCumulativeToolResultBudget(next, limits, scope)
+  const budgeted = applyCumulativeToolResultBudget(next, limits)
   if (budgeted !== next) changed = true
   return changed ? budgeted : items
-}
-
-function shouldCleanItem(item: TurnItem, scope: RequestHistoryHygieneScope): boolean {
-  return !scope.currentTurnId || item.turnId === scope.currentTurnId
 }
 
 function isAtomicSourcePage(toolName: string, output: unknown): boolean {
@@ -171,58 +167,76 @@ function isAtomicSourcePage(toolName: string, output: unknown): boolean {
  */
 function applyCumulativeToolResultBudget(
   items: TurnItem[],
-  limits: Required<RequestHistoryHygieneOptions>,
-  scope: RequestHistoryHygieneScope
+  limits: Required<RequestHistoryHygieneOptions>
 ): TurnItem[] {
   const highWatermark = limits.maxCumulativeToolResultTokens
   if (highWatermark <= 0) return items
 
-  const toolResultIndexes: number[] = []
+  // Partition cumulative checkpoints per turnId so each finished turn's
+  // digested prefix stays byte-identical on every subsequent turn (no KV cache
+  // invalidation when currentTurnId advances) while each individual turn stays
+  // bounded by the cumulative budget.
+  const indexesByTurn = new Map<string, number[]>()
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index]
-    if (!item) continue
-    if (shouldCleanItem(item, scope) && item.kind === 'tool_result') toolResultIndexes.push(index)
+    if (!item || item.kind !== 'tool_result') continue
+    const list = indexesByTurn.get(item.turnId)
+    if (list) list.push(index)
+    else indexesByTurn.set(item.turnId, [index])
   }
-  if (toolResultIndexes.length === 0) return items
+  if (indexesByTurn.size === 0) return items
 
-  // Forwarded images are never digested (that would drop the screenshot)
-  // and are charged a flat vision-token cost rather than their base64
-  // length, which would otherwise be hundreds of thousands of "tokens".
-  type Entry = { index: number; cost: number; image: boolean }
-  const entries: Entry[] = []
-  let total = 0
-  for (const index of toolResultIndexes) {
-    const item = items[index]
-    if (item.kind !== 'tool_result') continue
-    const image = isModelVisibleImageOutput(item.output)
-    const cost = image ? IMAGE_TOOL_RESULT_TOKEN_ESTIMATE : estimateTokens(stringifyOutput(item.output))
-    total += cost
-    entries.push({ index, cost, image })
-  }
-  if (entries.length === 0) return items
-
-  // Cache-stable checkpoint stride in estimated tokens. The raw cumulative
-  // total must exceed a whole multiple of the high watermark before any
-  // collapse happens, and each further multiple crossed collapses one more
-  // batch of the oldest results. The stride is derived, not configurable:
-  // checkpoints sit exactly at k * maxCumulativeToolResultTokens.
   const stride = Math.max(1, highWatermark)
-  // The active checkpoint boundary is the largest multiple of `stride`
-  // strictly below the raw cumulative total. It depends only on the
-  // persisted history: appending a result cannot move it until the total
-  // crosses the next multiple, which is exactly the hysteresis that keeps
-  // the projection append-only between checkpoint advances.
-  const boundary = stride * Math.floor((total - 1) / stride)
-  if (boundary <= 0) return items
-
-  const alwaysKeep = new Set(toolResultIndexes.slice(-limits.keepRecentToolResults))
   const collapse = new Set<number>()
-  let cumulative = 0
-  for (const entry of entries) {
-    cumulative += entry.cost
-    if (cumulative > boundary) break
-    if (alwaysKeep.has(entry.index) || entry.image) continue
-    collapse.add(entry.index)
+  type Entry = { index: number; cost: number; image: boolean }
+  const allEntries: Entry[] = []
+  for (const toolResultIndexes of indexesByTurn.values()) {
+    // Forwarded images are never digested (that would drop the screenshot)
+    // and are charged a flat vision-token cost rather than their base64
+    // length, which would otherwise be hundreds of thousands of "tokens".
+    const entries: Entry[] = []
+    let total = 0
+    for (const index of toolResultIndexes) {
+      const item = items[index]
+      if (!item || item.kind !== 'tool_result') continue
+      const image = isModelVisibleImageOutput(item.output)
+      const cost = image ? IMAGE_TOOL_RESULT_TOKEN_ESTIMATE : estimateTokens(stringifyOutput(item.output))
+      total += cost
+      const entry = { index, cost, image }
+      entries.push(entry)
+      allEntries.push(entry)
+    }
+    if (entries.length === 0) continue
+
+    const boundary = stride * Math.floor((total - 1) / stride)
+    if (boundary <= 0) continue
+
+    const alwaysKeep = new Set(toolResultIndexes.slice(-limits.keepRecentToolResults))
+    let cumulative = 0
+    for (const entry of entries) {
+      cumulative += entry.cost
+      if (cumulative > boundary) break
+      if (alwaysKeep.has(entry.index) || entry.image) continue
+      collapse.add(entry.index)
+    }
+  }
+  if (indexesByTurn.size > 1) {
+    const crossTurnStride = stride * 2
+    const remaining = allEntries
+      .filter((entry) => !collapse.has(entry.index))
+      .sort((a, b) => a.index - b.index)
+    const remainingTotal = remaining.reduce((sum, entry) => sum + entry.cost, 0)
+    const crossBoundary = crossTurnStride * Math.floor((remainingTotal - 1) / crossTurnStride)
+    if (crossBoundary > 0) {
+      const globalKeep = new Set(remaining.slice(-limits.keepRecentToolResults).map((entry) => entry.index))
+      let cumulative = 0
+      for (const entry of remaining) {
+        cumulative += entry.cost
+        if (cumulative > crossBoundary) break
+        if (globalKeep.has(entry.index) || entry.image) continue
+        collapse.add(entry.index)
+      }
+    }
   }
   if (collapse.size === 0) return items
 

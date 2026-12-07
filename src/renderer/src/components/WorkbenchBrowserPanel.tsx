@@ -5,6 +5,7 @@ import { AgentBrowserSurfaceSlot } from './AgentBrowserSurfaceSlot'
 import { DevBrowserPanel, type DevBrowserPanelProps } from './DevBrowserPanel'
 import { isBrowserUseSessionActive, useAgentBrowserPreviewStore } from './agent-browser-preview-state'
 import { useAgentBrowserPreview } from './use-agent-browser-preview'
+import { useIdleHibernate } from '../lib/use-idle-hibernate'
 
 export function WorkbenchBrowserPanel({ active = true, ...props }: DevBrowserPanelProps & { active?: boolean }) {
   const { t } = useTranslation('common')
@@ -12,6 +13,7 @@ export function WorkbenchBrowserPanel({ active = true, ...props }: DevBrowserPan
   const { state: observed, presentation } = useAgentBrowserPreview(active ? threadId : null)
   const state = observed.sessionId ? observed : presentation?.snapshot ?? observed
   const docked = active && isBrowserUseSessionActive(state, threadId) && presentation?.surface === 'panel'
+  const devBrowserHibernated = useIdleHibernate(active && !docked)
   const tab = state.tabs.find((item) => item.id === state.activeTabId) ?? state.tabs[0]
   const title = tab?.title || t('browserUseFloatingTitle')
   const onTitleChange = props.onTitleChange
@@ -31,7 +33,7 @@ export function WorkbenchBrowserPanel({ active = true, ...props }: DevBrowserPan
     }
   }, [docked, state.threadId, state.sessionId, state.turnId])
 
-  if (!docked) return <DevBrowserPanel {...props} />
+  if (!docked) return devBrowserHibernated ? null : <DevBrowserPanel {...props} />
   return <section className={`flex h-full min-h-0 flex-col ${props.className ?? ''}`} aria-label={t('browserUseFloatingTitle')}>
     <header className="flex min-h-10 shrink-0 items-center gap-2 border-b border-ds-border px-3 py-1.5">
       <span className="min-w-0 flex-1 truncate text-xs font-medium text-ds-ink">{title}</span>

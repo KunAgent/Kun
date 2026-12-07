@@ -211,6 +211,49 @@ describe('Rooms run inspector', () => {
     expect(texts()).toContain('Read-only · follows the live conversation')
   })
 
+  it('switches between Process, Context and Usage tabs with real run metrics and no form inputs', async () => {
+    api.request.mockImplementation(async (path: string) =>
+      path.endsWith('/items')
+        ? page([
+            item('10', '', { kind: 'tool_call', toolName: 'web_search', callId: 'c1', arguments: { query: 'orca' } }),
+            item('20', 'Recorded response')
+          ])
+        : {
+            ...runDetail('run-a', {
+              model: 'gpt-6.2-sol',
+              elapsedMs: 24_000,
+              usage: {
+                promptTokens: 12_400,
+                completionTokens: 600,
+                totalTokens: 13_000,
+                cacheHitRate: 0.81,
+                turns: 1
+              }
+            }),
+            workspaceRoot: '/Users/me/personal-workspace'
+          }
+    )
+    await render()
+    expect(texts()).toContain('12.4k')
+    expect(texts()).toContain('81%')
+    const tabs = renderer!.root.findAllByProps({ role: 'tab' })
+    expect(tabs).toHaveLength(3)
+    expect(tabs[0].props['aria-selected']).toBe(true)
+
+    await act(async () => tabs[1].props.onClick())
+    expect(tabs[1].props['aria-selected']).toBe(true)
+    expect(texts()).toContain('/Users/me/personal-workspace')
+    expect(texts()).toContain('Original requirement run-a')
+
+    await act(async () => tabs[2].props.onClick())
+    expect(tabs[2].props['aria-selected']).toBe(true)
+    expect(texts()).toContain('12.4k')
+    expect(texts()).toContain('600')
+    expect(texts()).toContain('81%')
+    expect(renderer!.root.findAllByType('input')).toHaveLength(0)
+    expect(renderer!.root.findAllByType('form')).toHaveLength(0)
+  })
+
   it('copies the visible transcript without issuing a write request', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createKunToolBridgeHost } from './kun-tool-bridge-host.js'
+import { takeSdkToolResultMeta } from '../runtime/agent-sdk/sdk-tool-result-meta.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { WorkspaceRootSet } from '../runtime/workspace-roots.js'
 import type { ToolHostContext, ToolHost } from '../ports/tool-host.js'
@@ -149,6 +150,10 @@ describe('KunToolBridgeHost result item recording', () => {
       signal: new AbortController().signal
     })
     expect(disabled.applied).toEqual([])
+    expect(takeSdkToolResultMeta('thread_1', 'mcp_12')).toEqual({
+      mcpApp,
+      mcpAppArguments: { title: 'Disabled' }
+    })
   })
 })
 

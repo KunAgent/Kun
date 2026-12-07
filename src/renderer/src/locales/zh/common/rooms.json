@@ -179,6 +179,9 @@
   "roomsState_queued": "排队中",
   "roomsState_waiting_dependency": "等待前置任务",
   "roomsState_running": "执行中",
+  "roomsState_idle": "空闲",
+  "roomsState_archived": "已归档",
+  "roomsState_deleted": "已删除",
   "roomsState_needs_input": "等待补充信息",
   "roomsState_needs_approval": "等待审批",
   "roomsState_recovery_required": "恢复待确认",
@@ -454,5 +457,16 @@
   "roomsAgentSessionEarlier": "加载更早的对话",
   "roomsAgentSessionEmpty": "还没有对话记录。发一条消息后，这里会显示 Agent 的完整会话。",
   "roomsAgentSessionNewContext": "新的上下文",
-  "roomsAgentSessionOpenRun": "单独查看"
+  "roomsAgentSessionOpenRun": "单独查看",
+  "roomsRunTabProcess": "过程",
+  "roomsRunTabContext": "上下文",
+  "roomsRunTabUsage": "用量",
+  "roomsRunUsageInput": "输入",
+  "roomsRunUsageOutput": "输出",
+  "roomsRunUsageReasoning": "思考",
+  "roomsRunUsageCacheHit": "缓存命中",
+  "roomsRunUsageTotal": "总计",
+  "roomsRunWorkspace": "工作区",
+  "roomsRunContextEmpty": "本次运行没有额外上下文记录。",
+  "roomsRunStartedAt": "开始于 {{time}}"
 }

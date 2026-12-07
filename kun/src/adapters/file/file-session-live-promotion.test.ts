@@ -1,3 +1,4 @@
+import '../../../tests/support/disk-space-test-support.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +7,7 @@ import { makeUserItem, makeAssistantTextItem } from '../../domain/item.js'
 import { delegatedHistoryDigest } from '../../runtime/delegated-session-binding.js'
 import { FileSessionStore } from './file-session-store.js'
 import { ItemsCache } from './file-session-items-cache.js'
+import { replayLiveItemDeltas } from './file-session-live-items.js'
 
 const roots: string[] = []
 const stores: FileSessionStore[] = []
@@ -67,4 +69,26 @@ test('compaction reloads durable deltas newer than the live checkpoint', async (
   expect(warm.find((x) => x.id === live.id)).toMatchObject({ text: 'live updated' })
   s.clearThreadMemory('thread')
   expect(await s.loadItems('thread')).toEqual(warm)
+})
+
+test('replayLiveItemDeltas preserves repeated opening-prefix tokens during recovery', () => {
+  const base = makeAssistantTextItem({ id: 'live_md', threadId: 'thread', turnId: 'one', text: '#', status: 'running' })
+  const chunks = ['#', '#', ' Title\n', '- ', 'One\n', '- ', 'Two']
+  let offset = 1
+  const events = chunks.map((text, index) => {
+    const event = {
+      seq: index + 2,
+      timestamp: new Date().toISOString(),
+      kind: 'assistant_text_delta' as const,
+      threadId: 'thread',
+      turnId: 'one',
+      itemId: base.id,
+      deltaOffset: offset,
+      item: makeAssistantTextItem({ id: base.id, turnId: base.turnId, threadId: base.threadId, text, status: 'running' })
+    }
+    offset += text.length
+    return event
+  })
+  const recovered = replayLiveItemDeltas([{ item: base, representedSeq: 1 }], events)
+  expect(recovered[0]?.item).toMatchObject({ text: '### Title\n- One\n- Two' })
 })

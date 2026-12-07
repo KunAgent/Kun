@@ -16,7 +16,9 @@ import {
 } from '@shared/app-settings'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { confirmDialog } from '../../lib/confirm-dialog'
+import { ListExitRow } from '../sidebar/ListExitRow'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import { parseWorkflowDsl, serializeWorkflowDsl } from '@shared/workflow-dsl'
 import { WorkflowEditorView } from './WorkflowEditorView'
 import { WorkflowHookTriggers } from './WorkflowHookTriggers'
@@ -54,6 +56,7 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
   const [error, setError] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [runInputTarget, setRunInputTarget] = useState<WorkflowV1 | null>(null)
+  const workflowExits = useListExitMotion<WorkflowV1>((workflow) => workflow.id)
 
   const refreshStatus = useCallback(async (): Promise<void> => {
     if (typeof window.kunGui?.getWorkflowStatus !== 'function') return
@@ -229,9 +232,16 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
   const handleDelete = useCallback(
     async (id: string): Promise<void> => {
       if (!(await confirmDialog(t('workflowDeleteConfirm')))) return
-      await persist(workflows.filter((workflow) => workflow.id !== id))
+      workflowExits.hold(id)
+      try {
+        await persist(workflows.filter((workflow) => workflow.id !== id))
+        workflowExits.commit(id)
+      } catch (cause) {
+        workflowExits.cancel(id)
+        throw cause
+      }
     },
-    [persist, t, workflows]
+    [persist, t, workflowExits, workflows]
   )
 
   const handleToggleEnabled = useCallback(
@@ -395,7 +405,7 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
         <div className="mx-auto flex w-full max-w-[880px] flex-col gap-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-[14px] leading-6 text-ds-faint">{t('workflowSubtitle')}</p>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 [&>button:disabled]:opacity-50">
               <input
                 ref={importInputRef}
                 type="file"
@@ -409,6 +419,7 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
               />
               <button
                 type="button"
+                disabled={!settings}
                 onClick={() => setShowHooks(true)}
                 className="inline-flex items-center gap-2 rounded-xl border border-ds-border bg-ds-card px-3.5 py-2 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
               >
@@ -417,6 +428,7 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
               </button>
               <button
                 type="button"
+                disabled={!settings}
                 onClick={() => importInputRef.current?.click()}
                 className="inline-flex items-center gap-2 rounded-xl border border-ds-border bg-ds-card px-3.5 py-2 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
               >
@@ -425,6 +437,7 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
               </button>
               <button
                 type="button"
+                disabled={!settings}
                 onClick={() => void handleCreate()}
                 className="inline-flex items-center gap-2 rounded-xl bg-ds-userbubble px-4 py-2 text-[13px] font-semibold text-ds-userbubbleFg shadow-sm transition hover:opacity-90"
               >
@@ -435,27 +448,36 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
           </div>
 
           {error ? (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-[13px] text-red-700 dark:text-red-200">
-              {error}
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-[13px] text-red-700 dark:text-red-200">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span>
+              {!settings ? (
+                <button type="button" disabled={loading} className="py-1 underline"
+                  onClick={() => { setLoading(true); void load() }}>{t('workbenchRetryLoad')}</button>
+              ) : null}
             </div>
           ) : null}
 
           {loading ? (
-            <p className="text-[13px] text-ds-faint">{t('loading')}</p>
-          ) : workflows.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-ds-border px-6 py-16 text-center">
-              <WorkflowIcon className="h-8 w-8 text-ds-faint" strokeWidth={1.5} />
-              <p className="text-[14px] font-medium text-ds-ink">{t('workflowEmpty')}</p>
-              <p className="max-w-[360px] text-[13px] text-ds-faint">{t('workflowEmptyHint')}</p>
-            </div>
-          ) : (
+            <p role="status" className="text-[13px] text-ds-muted">{t('loading')}</p>
+          ) : !settings ? null : (() => {
+            const renderedWorkflows = workflowExits.merge('workflows', workflows)
+            if (renderedWorkflows.length === 0) {
+              return (
+                <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-ds-border px-6 py-16 text-center">
+                  <WorkflowIcon className="h-8 w-8 text-ds-faint" strokeWidth={1.5} />
+                  <p className="text-[14px] font-medium text-ds-ink">{t('workflowEmpty')}</p>
+                  <p className="max-w-[360px] text-[13px] text-ds-faint">{t('workflowEmptyHint')}</p>
+                </div>
+              )
+            }
+            return (
             <div className="flex flex-col gap-3">
-              {workflows.map((workflow) => {
-                const running = runningIds.has(workflow.id)
+              {renderedWorkflows.map(({ item: workflow, exiting }) => {
+                const running = !exiting && runningIds.has(workflow.id)
                 const lastStatus: WorkflowV1['lastStatus'] = running ? 'running' : workflow.lastStatus
                 return (
+                  <ListExitRow key={workflow.id} exiting={exiting} gap={12}>
                   <div
-                    key={workflow.id}
                     className="flex flex-col gap-3 rounded-2xl border border-ds-border bg-ds-card px-4 py-3.5 shadow-sm"
                   >
                     {/* Title + status + the row's real actions (run / export / edit / delete). */}
@@ -549,10 +571,12 @@ export function WorkflowView({ leftSidebarCollapsed, onToggleLeftSidebar }: Prop
                       />
                     </div>
                   </div>
+                  </ListExitRow>
                 )
               })}
             </div>
-          )}
+            )
+          })()}
         </div>
       </main>
 

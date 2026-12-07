@@ -6,13 +6,17 @@ import { engagementClient, EngagementHttpError, type Identity } from './client'
 import type { guestStorage, GuestSession } from './guest-storage'
 import type { EngagementEntry } from '../../../kun/src/rooms/engagement/queue'
 const ROOT='/v1/rooms/engagement'
+const ACTIVE_POLL_MS=1500
+const IDLE_POLL_MAX_MS=30_000
 type Queue={actor:string|null;entries:EngagementEntry[]}
 type Ticket={ticketId:string;expiresAt:string}
 /** Network owner for both guests and accounts. The runtime holds durable lifecycle facts. */
 export class EngagementSync {
   private identity:Identity|null=null
   private epoch=0
-  private timer?:ReturnType<typeof setInterval>
+  private timer?:ReturnType<typeof setTimeout>
+  private pollMs=ACTIVE_POLL_MS
+  private started=false
   private busy:Promise<void>|null=null
   private leaseAt=0
   private guest?:GuestSession
@@ -27,9 +31,16 @@ export class EngagementSync {
     this.request=engagementClient(deps.account,deps.fetch)
   }
   start() {
+    this.started=true
     this.unsubscribe=this.deps.account.onState(s=>this.changed(s))
     void this.deps.account.getState().then(s=>this.changed(s)).catch(()=>undefined)
-    this.timer=setInterval(()=>{void this.sync()},1500);this.timer.unref?.()
+    this.scheduleNext(ACTIVE_POLL_MS)
+  }
+  private scheduleNext(delayMs:number) {
+    if(this.disposed || !this.started)return
+    if(this.timer)clearTimeout(this.timer)
+    this.timer=setTimeout(()=>{this.timer=undefined;void this.sync()},delayMs)
+    this.timer.unref?.()
   }
   private changed(state:KunAccountState) {
     if(hasKunAccountSession(state) && state.user) {
@@ -45,6 +56,7 @@ export class EngagementSync {
     }
     this.retryAt=0
     this.issueBlocked=undefined
+    this.pollMs=ACTIVE_POLL_MS
     // Clear the prior actor promptly even when a previous network request is still in flight.
     void this.runtime('/actor',{actor:this.identity?.actor??null}).catch(()=>undefined)
     void this.sync()
@@ -55,10 +67,15 @@ export class EngagementSync {
     return JSON.parse(r.body)
   }
   async sync():Promise<void> {
-    if(this.disposed || Date.now()<this.retryAt)return
+    if(this.disposed)return
+    if(Date.now()<this.retryAt){this.scheduleNext(Math.max(ACTIVE_POLL_MS,this.retryAt-Date.now()));return}
     if(this.busy)return this.busy
     const epoch=this.epoch
-    this.busy=this.tick().then(()=>{if(this.epoch===epoch)this.failures=0}).catch(async error=>{
+    let hasActiveWork=false
+    this.busy=this.tick().then((active)=>{
+      hasActiveWork=active
+      if(this.epoch===epoch)this.failures=0
+    }).catch(async error=>{
       if(this.epoch!==epoch || this.disposed)return
       this.retryAt=Date.now()+Math.min(60000,2000*2**Math.min(5,this.failures++))
       if(error instanceof EngagementHttpError && error.status===401 && this.identity?.actor.startsWith('g:')) {
@@ -67,11 +84,18 @@ export class EngagementSync {
         await this.runtime('/actor',{actor:null}).catch(()=>undefined)
       }
       this.deps.log(error instanceof EngagementHttpError?'http_'+error.status:'unavailable')
-    }).finally(()=>{this.busy=null})
+    }).finally(()=>{
+      this.busy=null
+      if(!this.disposed && this.started) {
+        this.pollMs=hasActiveWork ? ACTIVE_POLL_MS : Math.min(IDLE_POLL_MAX_MS,this.pollMs*2)
+        const nextDelay=this.retryAt>Date.now() ? Math.min(this.pollMs,Math.max(ACTIVE_POLL_MS,this.retryAt-Date.now())) : this.pollMs
+        this.scheduleNext(nextDelay)
+      }
+    })
     return this.busy
   }
-  private async tick() {
-    if(!this.initialized)return
+  private async tick():Promise<boolean> {
+    if(!this.initialized)return false
     const epoch=this.epoch
     if(!this.identity || this.identity.actor.startsWith('g:') && Date.parse(this.guest?.expiresAt??'')<=Date.now()) {
       const saved=await this.deps.storage.read()
@@ -82,24 +106,24 @@ export class EngagementSync {
         await this.deps.storage.write({...saved,session})
       }
       this.guest=session
-      if(this.epoch!==epoch)return
+      if(this.epoch!==epoch)return false
       this.identity={actor:'g:'+session.guestId,credential:session.credential}
     }
     const identity=this.identity
-    if(this.epoch!==epoch || !identity)return
+    if(this.epoch!==epoch || !identity)return false
     if(Date.now()-this.leaseAt>10_000) {
       await this.runtime('/actor',{actor:identity.actor});this.leaseAt=Date.now()
     }
     const q=await this.runtime('') as Queue
-    if(q.actor!==identity.actor || this.epoch!==epoch)return
+    if(q.actor!==identity.actor || this.epoch!==epoch)return false
     const entries=q.entries.filter(e=>e.actor===identity.actor && e.phase!=='done')
     // Issue live activities first. Terminal activities only ever look up a previously issued ticket.
     for(const entry of entries.sort((a,b)=>Number(Boolean(a.status))-Number(Boolean(b.status)))) {
-      if(this.epoch!==epoch || this.disposed)return
+      if(this.epoch!==epoch || this.disposed)return true
       if(!entry.ticketId && !entry.status && this.issueBlocked?.actor===identity.actor &&
         Date.now()<this.issueBlocked.until)continue
       try { await this.process(entry,identity,epoch) } catch(error) {
-        if(this.epoch!==epoch || this.disposed)return
+        if(this.epoch!==epoch || this.disposed)return true
         if(error instanceof EngagementHttpError && error.code==='engagement_pending_limit') {
           const attempts=this.issueBlocked?.actor===identity.actor ? this.issueBlocked.attempts+1 : 1
           const delay=Math.min(60_000,5000*2**Math.min(attempts-1,4))*(0.8+Math.random()*0.2)
@@ -110,6 +134,7 @@ export class EngagementSync {
         } else throw error
       }
     }
+    return entries.length>0
   }
   private async process(entry:EngagementEntry,identity:Identity,epoch:number) {
     const base={actor:identity.actor,key:entry.key}
@@ -152,5 +177,5 @@ export class EngagementSync {
     }
     await this.runtime('/receipt',{...base,receipt:result.receipt,serverRevision:result.revision,...(result.wardrobe?{wardrobe:{...(result.wardrobe as object),progress:result.progress}}:{})})
   }
-  dispose() {this.disposed=true;this.epoch++;clearInterval(this.timer);this.unsubscribe?.()}
+  dispose() {this.disposed=true;this.started=false;this.epoch++;if(this.timer)clearTimeout(this.timer);this.timer=undefined;this.unsubscribe?.()}
 }

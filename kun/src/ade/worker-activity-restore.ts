@@ -5,6 +5,7 @@ import type { ActivityStore } from '../services/activity-store.js'
 import type { TaskWorkspaceService } from '../workspace-tasks/task-workspace-service.js'
 import type { FileDispatchStore } from './dispatch-store.js'
 import type { FileTeamStore } from './team-store.js'
+import { isQueueExecutionBlocked, latestExecutedTurn } from '../domain/queue-execution-state.js'
 
 /** Same window ActivityStore.hydrate applies to ordinary threads. */
 const RESTORE_WINDOW_MS = 7 * 24 * 60 * 60_000
@@ -37,8 +38,11 @@ export async function restoreWorkerActivityRows(deps: {
       const touchedAt = Date.parse(thread?.updatedAt ?? worker.createdAt)
       if (!Number.isFinite(touchedAt) || touchedAt < cutoff) continue
       const lastTurn = thread?.turns.at(-1)
-      const state = lastTurn
-        ? turnState(lastTurn.status)
+      const effectiveTurnStatus = lastTurn && thread && lastTurn.status === 'queued' && isQueueExecutionBlocked(thread)
+        ? (latestExecutedTurn(thread)?.status ?? 'aborted')
+        : lastTurn?.status
+      const state = effectiveTurnStatus
+        ? turnState(effectiveTurnStatus)
         : dispatchState(await deps.dispatches.listByWorker(team.teamId, worker.workerId).catch(() => []))
       const workspace = worker.taskWorkspaceId ? deps.taskWorkspaces?.get(worker.taskWorkspaceId) : undefined
       deps.activity.register({

@@ -1,8 +1,3 @@
----
-name: office-editor
-description: "Inspect and atomically edit existing DOCX, XLSX, and PPTX files with hash-protected structured operations."
----
-
 # Office Editor
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

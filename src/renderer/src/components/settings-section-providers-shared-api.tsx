@@ -1,3 +1,4 @@
+import { harnessOwnsAccountKind } from '../../../../kun/src/contracts/harness-accounts'
 import type {
   ModelEndpointFormat,
   ModelProviderEndpointsV1,
@@ -84,7 +85,7 @@ export function sharedProviderSetupNeedsApiKey(
   snapshot: SharedModelConnectionsSnapshot | null
 ): boolean {
   if (!snapshot) return false
-  return !providers.some((provider) =>
+  return !providers.filter((provider) => !harnessOwnsAccountKind(provider.kind)).some((provider) =>
     !modelProviderRequiresApiKey(provider) ||
     Boolean(provider.apiKey.trim()) ||
     snapshot.providers.some((connection) =>
@@ -130,7 +131,8 @@ export function SharedDefaultModelPicker({
   const [placement, setPlacement] = useState<'down' | 'up'>('down')
   const [activeProviderId, setActiveProviderId] = useState('')
   const [query, setQuery] = useState('')
-  const providers = useMemo(() => snapshot?.providers.filter((provider) => provider.enabled !== false) ?? [], [snapshot?.providers])
+  const providers = useMemo(() => snapshot?.providers.filter((provider) =>
+    provider.enabled !== false && !harnessOwnsAccountKind(provider.kind)) ?? [], [snapshot?.providers])
   const defaultProvider = providers.find((connection) =>
     connection.id === snapshot?.defaultProviderId
   )

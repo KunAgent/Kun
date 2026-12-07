@@ -3,6 +3,7 @@ import {
   DeleteManualProjectBoardCardRequestSchema,
   PatchManualProjectBoardCardRequestSchema,
   PatchProjectBoardCardStatusesRequestSchema,
+  PatchProjectBoardDispatchOverlayRequestSchema,
   PatchProjectBoardTodoOverlayRequestSchema,
   PatchThreadTodoRequestSchema,
   PatchThreadTodoResponseSchema,
@@ -86,6 +87,18 @@ export async function patchProjectBoardCard(
   cardId: string,
   request: Request
 ): Promise<JsonResponse | Response> {
+  if (cardId.startsWith('dispatch:')) {
+    const dispatchParsed = await parseBody(request, PatchProjectBoardDispatchOverlayRequestSchema)
+    if (!dispatchParsed.ok) return dispatchParsed.response
+    try {
+      return jsonResponse(await service.patchDispatchCard(
+        cardId.slice('dispatch:'.length),
+        dispatchParsed.data
+      ))
+    } catch (error) {
+      return boardMutationError(service, dispatchParsed.data.workspace, error)
+    }
+  }
   const parsed = await parseBody(request, PatchManualProjectBoardCardRequestSchema)
   if (!parsed.ok) return parsed.response
   try {

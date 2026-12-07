@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NormalizedThread } from '../agent/types'
+import type { ThreadRuntimeStateBatchResult } from '../agent/provider-types'
+import { sidebarThreadActivity } from '../components/chat/sidebar-project-selectors'
+import { stopTurnCompletionPoll } from './chat-store-schedulers'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import type { BrowserStorageLike } from '../lib/browser-storage'
@@ -111,6 +114,7 @@ describe('refreshThreads runtime state reconciliation transport', () => {
   })
 
   afterEach(() => {
+    stopTurnCompletionPoll()
     rendererRuntimeClient.invalidateSettings()
     vi.unstubAllGlobals()
   })
@@ -183,6 +187,60 @@ describe('refreshThreads runtime state reconciliation transport', () => {
       latestTurnStatus: 'running'
     })
     expect(harness.state.watchTurnCompletion).toEqual({ thr_live: true })
+  })
+
+  function refreshFixture(local: NormalizedThread, listed: NormalizedThread, readStates: () => Promise<ThreadRuntimeStateBatchResult[]>) {
+    const getThreadStates = vi.fn(readStates)
+    registryMock.getProvider.mockReturnValue({
+      listThreadsPage: vi.fn(async () => ({ threads: [listed], workbenchScopeApplied: true, hasMore: false })),
+      getThreadStates
+    })
+    vi.stubGlobal('window', {
+      localStorage: new MemoryStorage(),
+      kunGui: { getSettings: vi.fn(async () => ({ write: { defaultWorkspaceRoot: '', activeWorkspaceRoot: '', workspaces: [] } })) }
+    })
+    const harness = buildHarness()
+    harness.state.threads = [local]
+    return { harness, getThreadStates }
+  }
+
+  const leanRow = {
+    ...thread({ id: 'thr_background', title: 'Background conversation', workspace: '/project' }),
+    status: 'running', latestSeq: 120, turnCount: 2
+  }
+  const completedA = { ...leanRow, status: 'idle', latestSeq: 100, turnCount: 1, latestTurnId: 'turn_A', latestTurnStatus: 'completed' }
+  const runningB = { ...leanRow, latestTurnId: 'turn_B', latestTurnStatus: 'running' }
+
+  it.each(['running', 'completed'] as const)('rechecks a new lean-list turn against its actual %s state', async (status) => {
+    const { harness, getThreadStates } = refreshFixture(completedA, leanRow, async () => [{
+      id: leanRow.id, ok: true, state: { ...runningB, latestSeq: 125, latestTurnStatus: status }
+    }])
+    await harness.actions.refreshThreads()
+
+    expect(getThreadStates.mock.calls[0]).toEqual([[leanRow.id]])
+    const row = harness.state.threads[0]!
+    expect(row).toMatchObject({ latestTurnId: 'turn_B', latestTurnStatus: status, latestSeq: 125 })
+    expect(sidebarThreadActivity(row, harness.state)).toBe(status === 'running' ? 'running' : 'read')
+    expect(Boolean(harness.state.watchTurnCompletion[row.id])).toBe(status === 'running')
+  })
+
+  it('keeps a turn that starts locally while the previous turn’s terminal batch response is in flight', async () => {
+    const oldResponse = deferred<ThreadRuntimeStateBatchResult[]>()
+    const activeA = { ...completedA, status: 'running', latestTurnStatus: 'running' }
+    const { harness, getThreadStates } = refreshFixture(activeA, { ...leanRow, latestSeq: 100, turnCount: 1 }, () => oldResponse.promise)
+    harness.state.watchTurnCompletion = { [leanRow.id]: true }
+    const refresh = harness.actions.refreshThreads()
+    await vi.waitFor(() => expect(getThreadStates).toHaveBeenCalled())
+    harness.state.threads = [runningB]
+    oldResponse.resolve([{ id: leanRow.id, ok: true, state: completedA }])
+    await refresh
+    // The immediate completion poll reads the same stale response after the list commits.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(getThreadStates.mock.calls.length).toBeGreaterThan(1)
+
+    expect(harness.state.threads[0]).toMatchObject(runningB)
+    expect(harness.state.watchTurnCompletion[leanRow.id]).toBe(true)
+    expect(harness.state.unreadThreadIds).toEqual({})
   })
 
   it('uses the latest tombstone when a project is removed during refresh', async () => {

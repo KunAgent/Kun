@@ -24,6 +24,8 @@ type MeterProps = {
 }
 
 export function quotaWindowLabel(metric: ProviderQuotaMetric, t: TFunction, short = false): string {
+  // StepThesis publishes an opaque period key, not a window duration.
+  if (metric.id === 'stepthesis-usage') return metric.label
   const name = quotaWindowName(metric)
   if (!name.span) return name.raw ?? metric.label
   const span = t(

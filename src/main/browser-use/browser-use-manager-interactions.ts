@@ -466,11 +466,12 @@ export abstract class BrowserUseManagerInteractions extends BrowserUseManagerNav
     const documentGeneration = entry.documentGeneration
     this.assertOperationActive(entry, signal, tab, documentGeneration)
     const horizontal = direction === 'left' || direction === 'right'
+    const scale = tab.view.webContents.getZoomFactor?.() || 1
     await this.withAgentInputDispatch(entry, () =>
       tab.view.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type: 'mouseWheel',
-        x: Math.max(1, Math.round((entry.mount?.bounds.width ?? 800) / 2)),
-        y: Math.max(1, Math.round((entry.mount?.bounds.height ?? 600) / 2)),
+        x: Math.max(1, Math.round((entry.mount?.bounds.width ?? 800) / (2 * scale))),
+        y: Math.max(1, Math.round((entry.mount?.bounds.height ?? 600) / (2 * scale))),
         deltaX: horizontal ? (direction === 'left' ? -amount : amount) : 0,
         deltaY: horizontal ? 0 : (direction === 'up' ? -amount : amount)
       }))

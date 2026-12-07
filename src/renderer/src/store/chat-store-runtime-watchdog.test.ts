@@ -203,4 +203,52 @@ describe('busy watchdog re-arming on live ticks (#goal-recovering-banner)', () =
     // Watchdog fires once, sees busy=false, and bails without recovery.
     expect(recoverActiveTurn).not.toHaveBeenCalled()
   })
+
+  it('routes pure heartbeats to onHeartbeat instead of onSeq', async () => {
+    let onData: (payload: { streamId: string; events: unknown[]; batchId?: string }) => void = () => undefined
+    let activeStreamId = ''
+    vi.stubGlobal('window', {
+      kunGui: {
+        onSseEvent: vi.fn((handler) => { onData = handler; return () => undefined }),
+        onSseEnd: vi.fn(() => () => undefined),
+        onSseError: vi.fn(() => () => undefined),
+        onSseOpen: vi.fn(() => () => undefined),
+        startSse: vi.fn(async (_t: string, _s: number, streamId: string) => {
+          activeStreamId = streamId
+          return { streamId }
+        }),
+        stopSse: vi.fn(async () => true),
+        ackSse: vi.fn(async () => true)
+      } as unknown as Window['kunGui']
+    })
+    const onSeq = vi.fn()
+    const onHeartbeat = vi.fn()
+    const controller = new AbortController()
+    const subscription = new KunRuntimeProvider().subscribeThreadEvents('thread-hb', 50, {
+      onSeq,
+      onHeartbeat,
+      onDeltas: vi.fn(),
+      onUserMessage: vi.fn(),
+      onTool: vi.fn(),
+      onCompaction: vi.fn(),
+      onApproval: vi.fn(),
+      onUserInput: vi.fn(),
+      onUserInputStatus: vi.fn(),
+      onGoal: vi.fn(),
+      onTurnComplete: vi.fn(),
+      onError: vi.fn()
+    }, controller.signal)
+    for (let turn = 0; turn < 3; turn += 1) await Promise.resolve()
+    onData({
+      streamId: activeStreamId,
+      events: [{ kind: 'heartbeat', seq: 50, threadId: 'thread-hb' }],
+      batchId: 'hb-1'
+    })
+    for (let turn = 0; turn < 6; turn += 1) await Promise.resolve()
+
+    expect(onHeartbeat).toHaveBeenCalledWith(50)
+    expect(onSeq).not.toHaveBeenCalled()
+    controller.abort()
+    await subscription
+  })
 })

@@ -41,6 +41,10 @@ try {
         listMemories: async ({workspace}) => (await window.memoryFixture.api('/v1/memory?workspace='+encodeURIComponent(workspace))).memories,
         updateMemory: async (id,patch,access) => (await window.memoryFixture.api('/v1/memory/'+encodeURIComponent(id)+'?project='+encodeURIComponent(access.project), 'PATCH', patch)).memory
       });`, loader: 'js' }))
+      builder.onLoad({ filter: /renderer\/src\/i18n\.ts$/ }, () => ({
+        contents: `import i18next from 'i18next'; export default i18next;`,
+        loader: 'js'
+      }))
       builder.onLoad({ filter: /rooms\/useRoomEvents\.ts$/ }, () => ({ contents: `
         export const roomEventsLive = () => true;
         export const acknowledgeRoomAttention = () => {};

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { ArrowDown, Lock, PanelRightOpen, RefreshCw } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, Lock, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { RoomRunListPage, RoomRunRecord } from '@shared/rooms-api'
 import { sessionRuns } from './room-agent-session-runs'
 import { RoomMessageBody } from './RoomMessageBody'
+import { formatCompactTokens, runCacheHitPercent } from './RoomRunInspectorPanels'
 import { presentRoomRunItems } from './room-run-presentation'
 import { useRoomRun } from './useRoomRun'
 import { roomPath, roomsRequest } from './rooms-client'
@@ -117,7 +118,7 @@ export function RoomAgentSession({ roomId, active = true, refreshKey, onOpenRun 
       atBottom.current = true
       setAway(false)
     }}><ArrowDown size={13} />{t('roomsRunScrollToBottom')}</button> : null}
-    <footer className="rooms-run-readonly-footer"><Lock size={13} strokeWidth={1.9} /><span>{t('roomsRunReadOnlyFooter')}</span></footer>
+    <footer className="rooms-run-readonly-footer"><div className="rooms-run-readonly-note"><Lock size={12} strokeWidth={1.9} /><span>{t('roomsRunReadOnlyFooter')}</span></div></footer>
   </section>
 }
 
@@ -137,17 +138,26 @@ function RoomAgentSessionRun({ roomId, run: listed, active, newContext, viewport
   const turns = useMemo(() => groupTurns(blocks), [blocks])
   const hasUserBubble = turns.some((turn) => turn.user)
   const time = new Date(run.createdAt)
+  const cacheHit = runCacheHitPercent(run.usage)
   return <TimelineFilePreviewWorkspaceProvider workspaceRoot={state.detail?.workspaceRoot ?? ''} threadId={run.threadId}>
     <article className="rooms-agent-session-run" data-run-id={run.id}>
       {newContext ? <p className="rooms-agent-session-context">{t('roomsAgentSessionNewContext')}</p> : null}
       <header className="rooms-agent-session-meta">
-        {processing ? <span className="rooms-run-status-dot is-running" /> : null}
+        <span className={`rooms-run-status-pill is-${run.status}`}>
+          <span className={`rooms-run-status-dot${processing ? ' is-running' : ''}`} aria-hidden="true" />
+          <span>{t(`roomsRunStatus_${run.status}`, { defaultValue: run.status })}</span>
+        </span>
         <time dateTime={run.createdAt}>{Number.isNaN(time.getTime()) ? '' : time.toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
-        <span className={processing ? 'is-running' : ''}>{t(`roomsRunStatus_${run.status}`, { defaultValue: run.status })}</span>
         {run.model ? <span className="rooms-run-model">{run.model}</span> : null}
-        {run.elapsedMs !== undefined ? <span>{formatDuration(run.elapsedMs)}</span> : null}
+        {run.elapsedMs !== undefined ? <span className="rooms-run-elapsed">{formatDuration(run.elapsedMs)}</span> : null}
+        {run.usage ? <span className="rooms-agent-session-usage">
+          {formatCompactTokens(run.usage.promptTokens)} / {formatCompactTokens(run.usage.completionTokens)}
+          {cacheHit !== null ? ` · ${cacheHit}%` : ''}
+        </span> : null}
         {onOpenRun ? <button type="button" className="rooms-agent-session-open" title={t('roomsAgentSessionOpenRun')}
-          aria-label={t('roomsAgentSessionOpenRun')} onClick={() => onOpenRun(run.id)}><PanelRightOpen size={12} aria-hidden="true" /></button> : null}
+          aria-label={t('roomsAgentSessionOpenRun')} onClick={() => onOpenRun(run.id)}>
+          <span>{t('roomsAgentSessionOpenRun')}</span><ArrowUpRight size={12} aria-hidden="true" />
+        </button> : null}
       </header>
       {run.input && !hasUserBubble ? <div className="rooms-run-user-bubble">
         <RoomMessageBody body={run.input} attachmentIds={run.attachmentIds} />

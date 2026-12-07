@@ -107,8 +107,10 @@ const operationSchema = z.union([
 
 const ELEMENT_GUIDE = 'Elements are Excalidraw skeletons: { id?, type: rectangle|ellipse|diamond|text|arrow|line|frame, x, y, width?, height?, ' +
   'text? (text elements), label?: { text } (shapes and arrows), strokeColor?, backgroundColor?, fillStyle?: solid|hachure|cross-hatch, ' +
-  'strokeWidth?, strokeStyle?: solid|dashed|dotted, roughness?: 0|1|2, fontSize?, start?: { id }, end?: { id } (arrow bindings), points? }. ' +
-  'Give elements short stable ids so later edits can target them.'
+  'strokeWidth?, strokeStyle?: solid|dashed|dotted, roughness?: 0|1|2, fontSize?, points?: [[x, y], ...] (lines and arrows) }. ' +
+  'For frames, use name for the title and children?: string[] for member element ids. ' +
+  'Arrows can use start?: { id } and end?: { id } to bind to rectangles, ellipses, diamonds or text on this canvas. ' +
+  'Give elements unique, short, stable ids so later edits can target them.'
 
 export function createCanvasMcpServer(options: LaunchOptions): McpServer {
   const store = new CanvasBoardStore(options.dataDir)

@@ -119,14 +119,35 @@ function collaborationLines(worker: WorkerRecord, language: ReportLanguage): str
   ]
 }
 
+function researchBoundaryLines(dispatch: DispatchRecord, language: ReportLanguage): string[] {
+  if (dispatch.taskKind !== 'research') return []
+  const target = dispatch.artifactPath ?? '.kun/research/report.md'
+  if (language === 'zh') {
+    return [
+      '- 本轮任务为只读调研方案（`taskKind: research`），**严禁修改任何业务源码、测试或配置文件**。',
+      `- 请将完整的调研分析、备选方案对比、推荐结论及需用户拍板的关键取舍写入 \`${target}\`。`,
+      '- 完成后调用 `submit_result`，在 `summary` 中给出精炼结论摘要与报告路径。'
+    ]
+  }
+  return [
+    '- This is a read-only research assignment (`taskKind: research`). **Do NOT modify any source, test, or config files.**',
+    `- Write the complete investigation, options comparison, recommendation, and open product decisions to \`${target}\`.`,
+    '- When done, call `submit_result` with a concise summary of key findings and the report path.'
+  ]
+}
+
 export function renderAssignment(input: AssignmentTemplateInput): string {
   const { dispatch, worker, workspace } = input
   const language = input.language ?? 'en'
   const zh = language === 'zh'
   const from = input.managerLabel?.trim() || (zh ? '总管' : 'Manager')
   const context = contextLines(dispatch, language)
+  const researchBoundary = researchBoundaryLines(dispatch, language)
   const sections = [
     `${zh ? '## 任务' : '## Task'}\n${dispatch.task.trim()}`,
+    ...(researchBoundary.length
+      ? [`${zh ? '## 调研边界' : '## Research Boundary'}\n${researchBoundary.join('\n')}`]
+      : []),
     ...(context.length
       ? [`${zh ? '## 背景与约束' : '## Context'}\n${context.join('\n\n')}`]
       : []),

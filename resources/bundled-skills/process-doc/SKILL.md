@@ -1,8 +1,3 @@
----
-name: process-doc
-description: "Turn an operational process into a clear SOP, role model, control map, and improvement backlog."
----
-
 # Process Documentation
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

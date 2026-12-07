@@ -63,6 +63,7 @@ export function codeProjectDefaultsPatch(
       composerCredentialMode: resolved.route.credentialMode,
       composerModel: resolved.route.model,
       composerProviderId: resolved.route.providerId,
+      composerGatewayBinding: resolved.route.gatewayBinding,
       composerReasoningEffort: composerReasoningEffortForSelection(
         state.composerModelGroups, resolved.route.model, resolved.route.providerId,
         { nativeAgent: isNativeAgentRoute(resolved.route.harnessId, resolved.route.credentialMode) }
@@ -73,6 +74,7 @@ export function codeProjectDefaultsPatch(
       composerCredentialMode: route.credentialMode ?? '',
       composerModel: route.model,
       composerProviderId: route.providerId ?? '',
+      composerGatewayBinding: route.gatewayBinding,
       composerReasoningEffort: composerReasoningEffortForSelection(
         state.composerModelGroups, route.model, route.providerId ?? '',
         { nativeAgent: isNativeAgentRoute(route.harnessId, route.credentialMode) }

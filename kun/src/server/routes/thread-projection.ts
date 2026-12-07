@@ -236,7 +236,53 @@ export function projectPublicThreadRecord(thread: ThreadRecord): ThreadRecord {
   return { ...publicThread, ...(executionTasks ? { todos: executionTasksAsTodos(thread.id, executionTasks) } : {}), turns }
 }
 
-const CHILD_BACKED_TOOL_NAMES = new Set(['delegate_task', 'fast_context'])
+const CHILD_BACKED_TOOL_NAMES = new Set([
+  'delegate_task',
+  'fast_context',
+  'mcp__kun__delegate_task',
+  'mcp__kun__fast_context',
+  'mcp:kun/delegate_task',
+  'mcp:kun/fast_context'
+])
+
+function isFastContextToolName(toolName: string): boolean {
+  return (
+    toolName === 'fast_context' ||
+    toolName === 'mcp__kun__fast_context' ||
+    toolName === 'mcp:kun/fast_context'
+  )
+}
+
+function unwrapChildBackedOutput(output: unknown): Record<string, unknown> | undefined {
+  if (typeof output === 'string') {
+    const trimmed = output.trim()
+    if (!trimmed.startsWith('{')) return undefined
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return undefined
+  const record = output as Record<string, unknown>
+  if (typeof record.childId === 'string' || typeof record.status === 'string') return record
+  // MCP CallToolResult payloads (Codex / Pi) wrap Kun's JSON output in `content[].text`.
+  if (Array.isArray(record.content)) {
+    for (const entry of record.content) {
+      const text =
+        entry && typeof entry === 'object' && !Array.isArray(entry)
+          ? (entry as { text?: unknown }).text
+          : undefined
+      if (typeof text !== 'string') continue
+      const parsed = unwrapChildBackedOutput(text)
+      if (parsed) return parsed
+    }
+  }
+  return record
+}
 
 /** True when the page contains a child-backed tool result linked to a child run. */
 export function hasChildBackedToolResult(items: readonly TurnItem[]): boolean {
@@ -258,6 +304,8 @@ export function overlayChildRunsOnToolResults(
   childRuns: readonly ChildRunRecord[]
 ): { items: TurnItem[]; unresolved: boolean } {
   const runsById = new Map(childRuns.map((run) => [run.id, run]))
+  const representedRuns = new Set<string>()
+  const pendingResumedRuns = new Set<string>()
   let changed = false
   let unresolved = false
   const next = items.map((item): TurnItem => {
@@ -268,34 +316,51 @@ export function overlayChildRunsOnToolResults(
       return item
     }
     const run = runsById.get(attempt.childId)
+    const runResumeCount = run?.resumeCount ?? 0
     if (
       !run ||
       run.parentTurnId !== item.turnId ||
-      (run.resumeCount ?? 0) !== attempt.resumeCount
+      runResumeCount !== attempt.resumeCount
     ) {
-      unresolved = true
+      // Only a non-terminal persisted result truly needs replay fallback when
+      // its child run is missing; historical terminal results whose child runs
+      // were already pruned must not force replayFloor = 0 on every load.
+      if (childBackedPersistedStatusIsActive(item)) unresolved = true
+      // The old result cannot stand in for a newer live attempt in this turn.
+      // If its wrapper is still missing, let the client replay its progress.
+      if (run?.parentTurnId === item.turnId && runResumeCount > attempt.resumeCount &&
+        (run.status === 'queued' || run.status === 'running')) {
+        pendingResumedRuns.add(run.id)
+      }
       return item
     }
+    representedRuns.add(run.id)
     changed = true
     return overlayChildRunOnToolResult(item, run)
   })
-  return { items: changed ? next : items, unresolved }
+  return {
+    items: changed ? next : items,
+    unresolved: unresolved || [...pendingResumedRuns].some((id) => !representedRuns.has(id))
+  }
+}
+
+function childBackedPersistedStatusIsActive(item: ToolResultTurnItem): boolean {
+  const output = unwrapChildBackedOutput(item.output)
+  if (!output) return false
+  const status = output.status
+  return status === 'queued' || status === 'running'
 }
 
 function childBackedProgressNeedsOverlay(item: ToolResultTurnItem): boolean {
   if (childBackedAttempt(item)) return true
-  const output = item.output
-  if (!output || typeof output !== 'object' || Array.isArray(output)) return false
-  const status = (output as Record<string, unknown>).status
-  return status === 'queued' || status === 'running'
+  return childBackedPersistedStatusIsActive(item)
 }
 
 function childBackedAttempt(
   item: ToolResultTurnItem
 ): { childId: string; resumeCount: number } | undefined {
-  const output = item.output
-  if (!output || typeof output !== 'object' || Array.isArray(output)) return undefined
-  const record = output as Record<string, unknown>
+  const record = unwrapChildBackedOutput(item.output)
+  if (!record) return undefined
   const childId = record.childId
   if (typeof childId !== 'string' || !childId.trim()) return undefined
   const resumeCount = typeof record.resumeCount === 'number' &&
@@ -309,9 +374,7 @@ function overlayChildRunOnToolResult(
   item: ToolResultTurnItem,
   run: ChildRunRecord
 ): ToolResultTurnItem {
-  const persistedOutput = (item.output && typeof item.output === 'object' && !Array.isArray(item.output))
-    ? item.output as Record<string, unknown>
-    : {}
+  const persistedOutput = unwrapChildBackedOutput(item.output) ?? {}
   const persistedChild = persistedOutput.child &&
     typeof persistedOutput.child === 'object' &&
     !Array.isArray(persistedOutput.child)
@@ -348,7 +411,7 @@ function overlayChildRunOnToolResult(
     durationMs: run.durationMs,
     queuedMs: run.queuedMs
   }
-  if (item.toolName === 'fast_context' || persistedChild) {
+  if (isFastContextToolName(item.toolName) || persistedChild) {
     output.child = {
       ...(persistedChild ?? {}),
       childId: run.id,

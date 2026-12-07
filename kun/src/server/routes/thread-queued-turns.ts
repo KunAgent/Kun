@@ -1,4 +1,5 @@
 import { QueuedTurnsResponseSchema } from '../../contracts/turns.js'
+import { isQueueExecutionBlocked } from '../../domain/queue-execution-state.js'
 import type { ThreadService } from '../../services/thread-service.js'
 import { jsonResponse, type JsonResponse } from '../response.js'
 import { loadThreadMetadata } from './thread-projection.js'
@@ -32,7 +33,11 @@ export async function getQueuedTurns(
     .map((turn) => ({ turnId: turn.id, clientRequestId: turn.clientRequestId, createdAt: turn.createdAt }))
   const settledTurns = thread.turns.filter((turn) => turn.status !== 'queued' && !turn.admissionPending && turn.clientRequestId)
     .map((turn) => ({ turnId: turn.id, clientRequestId: turn.clientRequestId, status: turn.status, terminalCode: turn.terminalCode }))
+  const queueBlocked = isQueueExecutionBlocked(thread)
+  const queuePauseReason = thread.queueControl?.reason
   return jsonResponse(QueuedTurnsResponseSchema.parse({ queuedTurns,
+    ...(queueBlocked ? { queueBlocked: true } : {}),
+    ...(queuePauseReason ? { queuePauseReason } : {}),
     ...(pendingAdmissions.length ? { pendingAdmissions } : {}),
     ...(settledTurns.length ? { settledTurns } : {})
   }))

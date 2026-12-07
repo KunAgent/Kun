@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { bootstrapThread, makeHarness, makeSilentModel } from '../../tests/loop-test-harness.js'
-import { ServiceManagerTransportError } from '../manager/usage-errors.js'
+import { ServiceManagerHttpError, ServiceManagerTransportError } from '../manager/usage-errors.js'
 import type { ModelClient } from '../ports/model-client.js'
 
 describe('AgentLoop data-service disconnect cleanup', () => {
@@ -25,6 +25,17 @@ describe('AgentLoop data-service disconnect cleanup', () => {
     const turn = await h.turns.getTurn(h.threadId, h.turnId)
     expect(turn).toMatchObject({ status: 'failed', terminalCode: 'service_manager_unavailable' })
     expect(h.turns.isTurnExecutionActive(h.turnId)).toBe(false)
+  })
+
+  it('classifies exhausted storage admission as a local Manager failure', async () => {
+    const h = makeHarness(makeSilentModel())
+    await bootstrapThread(h)
+    const error = new ServiceManagerHttpError(503, 'manager_persistence_degraded', 'storage unavailable')
+    vi.spyOn(h.threadStore, 'get').mockRejectedValueOnce(error)
+    await expect(h.loop.runTurn(h.threadId, h.turnId)).rejects.toBe(error)
+    expect(await h.turns.getTurn(h.threadId, h.turnId)).toMatchObject({
+      status: 'failed', terminalCode: 'service_manager_unavailable'
+    })
   })
 
   it('keeps an in-turn Manager timeout typed so the turn stays resumable', async () => {

@@ -1,8 +1,3 @@
----
-name: scientific-problem-selection
-description: "Evaluate and prioritize research questions by importance, novelty, tractability, evidence, resources, ethics, and falsifiability."
----
-
 # Scientific Problem Selection
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

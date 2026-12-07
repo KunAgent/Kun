@@ -2,6 +2,7 @@ import js from '@eslint/js'
 import globals from 'globals'
 import reactHooks from 'eslint-plugin-react-hooks'
 import tseslint from 'typescript-eslint'
+import electronProcessBoundaries from './scripts/eslint-rules/electron-process-boundaries.mjs'
 
 export default tseslint.config(
   {
@@ -52,6 +53,15 @@ export default tseslint.config(
       'no-redeclare': 'off',
       'no-undef': 'off'
     }
+  },
+  {
+    files: [
+      'src/{renderer,preload,shared}/**/*.{js,mjs,cjs,ts,tsx}',
+      'kun/src/contracts/**/*.{js,mjs,cjs,ts,tsx}'
+    ],
+    ignores: ['**/*.{test,spec,test-support}.{js,mjs,cjs,ts,tsx}', '**/{__fixtures__,testing}/**'],
+    plugins: { kun: { rules: { 'electron-process-boundaries': electronProcessBoundaries } } },
+    rules: { 'kun/electron-process-boundaries': 'error' }
   },
   {
     files: ['src/renderer/**/*.{ts,tsx}'],

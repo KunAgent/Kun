@@ -1,4 +1,5 @@
 import { TurnConflictError } from './turn-conflict-error.js'
+import { isQueueExecutionBlocked, threadStatusForRecord } from '../domain/queue-execution-state.js'
 import { nativeFollowUpOperations } from './native-followup-admission.js'
 import type { NativeFollowUpAdmission } from '../contracts/native-followup-requests.js'
 import type { ThreadAgentSurface, ThreadRecord, ThreadStatus } from '../contracts/threads.js'
@@ -184,29 +185,7 @@ export class ThreadClosingError extends TurnConflictError {
   }
 }
 
-export class TaskSurfaceLockedError extends TurnConflictError {
-  constructor(
-    readonly lockedSurface: ThreadAgentSurface,
-    readonly requestedSurface: ThreadAgentSurface
-  ) {
-    super(`task surface is locked to ${lockedSurface}; received ${requestedSurface}`)
-    this.name = 'TaskSurfaceLockedError'
-  }
-}
-
-export class DesignProfileLockedError extends TurnConflictError {
-  constructor(
-    readonly lockedAtTurnId: string,
-    readonly details: {
-      lockedDocumentId?: string
-      lockedBoardArtifactId?: string
-      mismatch?: 'profile' | 'document-target'
-    } = {}
-  ) {
-    super('Design task profile is locked and does not match the submitted profile')
-    this.name = 'DesignProfileLockedError'
-  }
-}
+export { DesignProfileLockedError, TaskSurfaceLockedError } from './turn-service-lock-errors.js'
 
 /**
  * The serve runtime has accepted as many active turns as it is configured to
@@ -319,6 +298,8 @@ export class TurnService {
   private deps: TurnServiceDeps
   private readonly leasedTurns = new Map<string, ThreadExecutionLease>()
   private readonly inflightTurns = new Map<string, AbortController>()
+  private readonly pendingTurnAborts = new Map<string, unknown>()
+  private readonly localInterruptions = new Set<string>()
   /** Turn ids that own one global admission slot. */
   private readonly admittedTurnThreads = new Map<string, string>()
 
@@ -369,8 +350,8 @@ export class TurnService {
     userItem: TurnItem
   }) => Promise<StartTurnResponse>
   declare private tryAdmitTurn: (turnId: string, threadId: string) => boolean
-  declare private clearRuntimeTurnState: (threadId: string, turnId: string, options?: { abort?: boolean; releaseLease?: boolean } ) => void
-  declare private releaseRuntimeTurnExecution: (threadId: string, turnId: string, options?: { abort?: boolean; releaseLease?: boolean } ) => void
+  declare private clearRuntimeTurnState: (threadId: string, turnId: string, options?: { abort?: boolean; releaseLease?: boolean; settlementStatus?: TerminalTurnStatus } ) => void
+  declare private releaseRuntimeTurnExecution: (threadId: string, turnId: string, options?: { abort?: boolean; releaseLease?: boolean; settlementStatus?: TerminalTurnStatus } ) => void
   declare private finalizeOpenItems: (turn: Turn, status: Extract<TurnStatus, 'completed' | 'failed' | 'aborted'>) => Turn
   declare private discardTurnItems: (threadId: string, turnId: string) => Promise<void>
   declare private finalizePersistedOpenItems: (threadId: string, turnId: string, status: Extract<TurnStatus, 'completed' | 'failed' | 'aborted'>) => Promise<void>
@@ -449,6 +430,16 @@ export class TurnService {
     this.deps.withFollowUpAdmission = guard
   }
 
+  registerInflightTurn(turnId: string, controller = new AbortController()): AbortController {
+    this.inflightTurns.set(turnId, controller)
+    if (this.pendingTurnAborts.has(turnId)) {
+      const reason = this.pendingTurnAborts.get(turnId)
+      this.pendingTurnAborts.delete(turnId)
+      if (!controller.signal.aborted) controller.abort(reason)
+    }
+    return controller
+  }
+
   /** Global persisted workload, including room and delegated side threads. */
   async capacitySnapshot(): Promise<TurnCapacitySnapshot> {
     const { threadStore } = this.deps
@@ -459,9 +450,11 @@ export class TurnService {
       const thread = await (
         threadStore.getMetadata?.(summary.id) ?? threadStore.get(summary.id)
       )
-      for (const turn of thread?.turns ?? []) {
+      if (!thread) continue
+      const blocked = isQueueExecutionBlocked(thread)
+      for (const turn of thread.turns) {
         if (turn.status === 'running') activeTurns += 1
-        if (turn.status === 'queued') queuedTurns += 1
+        if (turn.status === 'queued' && !blocked) queuedTurns += 1
       }
     }
     return {
@@ -543,8 +536,16 @@ export function terminalStatus(status: TurnStatus): TerminalTurnStatus {
   }
 }
 
-export function threadStatusFromTurns(turns: Turn[]): ThreadStatus {
-  return turns.some(isActiveTurn) ? 'running' : 'idle'
+export function threadStatusFromTurns(
+  turns: Turn[],
+  queueState?: Pick<ThreadRecord, 'queueControl' | 'queueResumeSourceTurnId'>
+): ThreadStatus {
+  return threadStatusForRecord({
+    status: 'idle',
+    turns,
+    queueControl: queueState?.queueControl,
+    queueResumeSourceTurnId: queueState?.queueResumeSourceTurnId
+  })
 }
 
 /**
@@ -552,8 +553,17 @@ export function threadStatusFromTurns(turns: Turn[]): ThreadStatus {
  * execution state. A turn may finish or be interrupted after archival, but
  * that settlement must not implicitly unarchive the thread.
  */
-export function threadStatusAfterTurnTransition(currentStatus: ThreadStatus, turns: Turn[]): ThreadStatus {
-  return currentStatus === 'archived' ? 'archived' : threadStatusFromTurns(turns)
+export function threadStatusAfterTurnTransition(
+  currentStatus: ThreadStatus,
+  turns: Turn[],
+  queueState?: Pick<ThreadRecord, 'queueControl' | 'queueResumeSourceTurnId'>
+): ThreadStatus {
+  return threadStatusForRecord({
+    status: currentStatus,
+    turns,
+    queueControl: queueState?.queueControl,
+    queueResumeSourceTurnId: queueState?.queueResumeSourceTurnId
+  })
 }
 
 export function normalizeMaxConcurrentTurns(value: number | undefined): number {

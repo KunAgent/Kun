@@ -36,6 +36,7 @@ import { useProjectBoardEnabled } from '../../project-board/use-project-board-en
 import { WorkspaceModeTabs } from './WorkspaceModeTabs'
 import { SidebarFrame } from '../sidebar/SidebarPrimitives'
 import { SidebarStandardFooter } from '../sidebar/SidebarStandardFooter'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import { openArtifactsPage } from '../../artifacts/artifact-library-store'
 import { openCodeProjectCreate } from '../../store/code-workspace-project-editor'
 import { ColabNavBadge, ColabSidebarContent } from '../../colab/notebook/ColabSidebarContent'
@@ -113,6 +114,7 @@ export function Sidebar({
   onNewConversation
 }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
+  const clawChannelExits = useListExitMotion<ClawImChannelV1>((channel) => channel.id)
   // 对话 is the agent-chat route: the sidebar lists conversations instead of projects.
   const chatsScope = useChatStore((state) => state.route === 'agent-chat')
   const iconProps = { className: 'h-4 w-4', strokeWidth: 1.75 }
@@ -278,6 +280,7 @@ export function Sidebar({
           activeChannelId={activeClawChannelId}
           activeThreadId={activeThreadId}
           runtimeReady={runtimeReady}
+          channelExits={clawChannelExits}
           onSelectChannel={(channelId) => void selectClawChannel(channelId)}
           onAddChannel={() => setImDialogMode('add')}
           onResetChannel={(channelId) => void resetClawChannelSession(channelId)}
@@ -379,7 +382,16 @@ export function Sidebar({
         onAddProvider={(provider, agentProfile, platformCredential, options) =>
           addClawChannel(provider, agentProfile, platformCredential, options)
         }
-        onDeleteChannel={(channelId) => deleteClawChannel(channelId)}
+        onDeleteChannel={async (channelId) => {
+          clawChannelExits.hold(channelId)
+          try {
+            await deleteClawChannel(channelId)
+            clawChannelExits.commit(channelId)
+          } catch (error) {
+            clawChannelExits.cancel(channelId)
+            throw error
+          }
+        }}
         t={t}
       />
     ) : null}

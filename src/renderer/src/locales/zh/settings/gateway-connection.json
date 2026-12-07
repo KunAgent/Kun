@@ -51,7 +51,7 @@
     "copied": "已复制",
     "copyFailed": "复制失败，请手动选择并复制预览内容。",
     "restoreHint": "撤销时，停止使用此启动配置并撤销客户端密钥。若手动替换过文件，请恢复自己的备份。OpenCode 可能合并其他全局或项目设置；使用前请检查最终配置。",
-    "boundaries": "Cursor 保持其受支持的原生供应商路径。Gemini CLI 已不再作为 harness 支持。WorkBuddy 暂无受支持的集成。订阅 / OAuth 凭据不会通过公开网关导出。",
+    "boundaries": "Cursor 账号在 Agent 中心管理。Gemini CLI 已不再作为 harness 支持。WorkBuddy 暂无受支持的集成。订阅 / OAuth 凭据不会通过公开网关导出。",
     "messagesDesc": "兼容 Anthropic Messages 的请求使用相同的公开路由别名和独立本地网关密钥。",
     "messagesLimits": "仅接受受支持的消息和工具内容；不支持的上游特性会被拒绝。模型请求可能消耗供应商配额。",
     "authRequired": "包括 GET /models 在内的请求都需要认证。模型列表验证本地网关访问权限，不验证上游供应商认证。",

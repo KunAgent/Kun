@@ -99,9 +99,10 @@ export type HarnessRuntimeComposition = {
  * re-apply does not need to rebuild the detector.
  */
 export function createHarnessComposition(
-  options: () => Pick<KunServeRuntimeOptions, 'providers' | 'harnesses' | 'dataDir' | 'nativeAgentNetwork' | 'apiKey' | 'baseUrl' | 'model' | 'credentialSourceId'> &
+  options: () => Pick<KunServeRuntimeOptions, 'providers' | 'harnessAccounts' | 'harnesses' | 'dataDir' | 'nativeAgentNetwork' | 'apiKey' | 'baseUrl' | 'model' | 'credentialSourceId'> &
     Partial<Pick<KunServeRuntimeOptions, 'approvalPolicy' | 'sandboxMode' | 'approvalReviewer' | 'routePools'>>,
   deps: { resolveGatewayAliases?: (binding: HarnessGatewayBinding) => Promise<HarnessGatewayAliasGrant[]>; revision?: () => number; resolveSecretEnv?: HarnessSecretRefResolver; resolveProviderCredential?: (sourceId: string) => Promise<{ apiKey: string } | null>
+    resolveHarnessCredential?: (sourceId: string) => Promise<{ apiKey: string } | null>
     /** Persist display readiness proofs here (the live Runtime only, never a probe composition). */
     readinessProofStorePath?: string
     /** Persist Agent model catalogs here (the live Runtime only, never a probe composition). */
@@ -138,7 +139,12 @@ export function createHarnessComposition(
     // so merely opening Agent settings cannot bootstrap a disabled agent.
     probeLogin: (def, command, probeOptions) =>
       probeHarnessLogin(def, {
-        providers: () => (options().providers ?? {}) as Record<string, ServeProviderConfig>,
+        providers: () => {
+          const current = options()
+          return providerModule(def.id)?.nativeAccount?.kind === 'cursor-sdk'
+            ? current.harnessAccounts ?? current.providers ?? {}
+            : current.providers ?? {}
+        },
         spawnCaptured, signal: probeOptions?.signal
       }, command),
     nowMs: () => Date.now(),
@@ -214,6 +220,7 @@ export function createHarnessComposition(
     return run
   }
   const readiness = new HarnessReadinessService({ options, catalog, detector, revision: deps.revision,
+    resolveHarnessCredential: deps.resolveHarnessCredential,
     resolveSecretEnv: deps.resolveSecretEnv, resolveProviderCredential: deps.resolveProviderCredential,
     resolveGatewayAliases: deps.resolveGatewayAliases,
     sdkHandshake: (definition, env, signal) => agentSdkModels.probeReadiness(definition, env, signal),
@@ -294,13 +301,13 @@ export function createHarnessComposition(
     antigravityModels,
     cursorModels: {
       async list({ providerId, refresh, signal }) {
-        const provider = options().providers?.[providerId]
+        const current = options()
+        const provider = (current.harnessAccounts ?? current.providers)?.[providerId]
         if (!provider || provider.kind !== 'cursor-sdk') return undefined
         const direct = provider.apiKey?.trim()
-        const resolved = !direct && provider.credentialSourceId && deps.resolveProviderCredential
-          ? (await deps.resolveProviderCredential(provider.credentialSourceId).catch(() => null))?.apiKey?.trim()
-          : undefined
-        const apiKey = direct || resolved
+        const resolve = current.harnessAccounts ? deps.resolveHarnessCredential : deps.resolveProviderCredential
+        const apiKey = provider.credentialSourceId
+          ? (await resolve?.(provider.credentialSourceId).catch(() => null))?.apiKey?.trim() : direct
         if (!apiKey) return undefined
         const proxyUrl = provider.useProxy ? provider.modelProxyUrl?.trim() : undefined
         return loadCursorSubscriptionCatalog({ apiKey, refresh, signal, ...(proxyUrl ? { proxyUrl } : {}) })

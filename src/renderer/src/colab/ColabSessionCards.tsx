@@ -170,6 +170,7 @@ export function ColabSessionCards({
             <button
               type="button"
               aria-haspopup="menu"
+              aria-label={t('moreActionsLabel')}
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((v) => !v)}
               className="rounded-md p-1 text-ds-faint hover:bg-ds-hover hover:text-ds-ink"

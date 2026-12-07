@@ -79,4 +79,23 @@ describe('prepareCodeCanvasResend', () => {
     expect(prepared).toBeNull()
     expect(buildOutboundText).not.toHaveBeenCalled()
   })
+
+  it('skips legacy Kun-only whiteboard routing when resending on an external harness', async () => {
+    const buildOutboundText = vi.fn(async () => 'unused')
+
+    const prepared = await prepareCodeCanvasResend({
+      route: 'chat',
+      harnessId: 'devin',
+      text: '\u7ed9\u6211\u8bbe\u8ba1\u4e00\u4e2a\u67b6\u6784\u56fe',
+      previousCanvasTurn: true,
+      fallbackWorkspaceRoot: '/workspace',
+      threadId: 'thread-1'
+    }, {
+      buildOutboundText,
+      readLiveState: () => liveState
+    })
+
+    expect(prepared).toBeNull()
+    expect(buildOutboundText).not.toHaveBeenCalled()
+  })
 })

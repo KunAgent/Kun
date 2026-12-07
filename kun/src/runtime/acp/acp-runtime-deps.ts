@@ -32,6 +32,7 @@ import type { AcpSessionHandle, AcpSessionManager } from './acp-session-manager.
 import type { AcpSpawnFn } from './acp-process.js'
 import type { AcpCredentialEnvInput } from './acp-runtime-support.js'
 import type { AcpDebugLog } from './acp-jsonrpc.js'
+import type { KunToolBridgeHost } from '../../harness/kun-tool-bridge-host.js'
 import type { KunToolsMcpProvider } from './kun-tools-mcp.js'
 import type { AcpDesignDeliveryHost } from './acp-design-delivery.js'
 import type { HarnessDefaultsEntry } from '../../config/kun-config-application.js'
@@ -78,6 +79,8 @@ export interface AcpRuntimeDeps {
   attachmentStore?: AttachmentStore
   /** Kun Tools MCP provider: per-turn kun-tools grant + descriptor. */
   kunToolsMcp?: KunToolsMcpProvider
+  /** Optional bridge read seam to gate prompt hints on actually advertised tools. */
+  kunToolBridge?: Pick<KunToolBridgeHost, 'listTools' | 'releaseTurn'>
   /**
    * Main desktop ACP only: the Kun Design canvas delivery gate. Absent for
    * child/delegated scopes, which never publish to the desktop canvas.

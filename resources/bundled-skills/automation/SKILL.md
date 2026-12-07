@@ -1,8 +1,3 @@
----
-name: automation
-description: "Create, inspect, update, delete, and run Kun scheduled tasks or saved workflows."
----
-
 # Kun Automation
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

@@ -42,6 +42,7 @@ import { shutdownRuntimeExecutionForHost } from './runtime-graph-lifecycle.js'
 import { disposeProxyAgents } from '../adapters/model/proxy-fetch.js'
 import type { ServerRuntime } from './runtime-factory-dependencies.js'
 import { createAcpToolOutputReader } from '../services/acp-tool-output-reader.js'
+import { AutopilotPhaseCompactor } from '../services/autopilot-phase-compactor.js'
 import { mutateMcpServer } from './runtime-mcp-mutation.js'
 import { createRuntimeRoomComposition } from './runtime-composition-rooms.js'
 import { CodeWardrobeObserver } from '../rooms/code-wardrobe-observer.js'
@@ -83,6 +84,7 @@ export function createServerRuntimeComposition(
     prefix,
     threadService,
     projectBoardService,
+    topicBriefService,
     artifactStore,
     graphConfig,
     graphRuntime
@@ -223,12 +225,21 @@ export function createServerRuntimeComposition(
   services.taskSuggestionService.attach(new TaskSuggestionLauncher({
     threads: threadService, turns: turnService, taskWorkspaces, roster: agent.agentRoster }))
   events.addObserver({ record: (event) => services.taskSuggestionService.observe(event) })
+  const autopilotCompactor = new AutopilotPhaseCompactor({
+    topicBriefs: topicBriefService,
+    threads: stores.threadStore,
+    sessionStore,
+    turns: turnService,
+    contextWindowForModel: (modelId, providerId) => core.modelCapabilities(modelId ?? config.activeOptions.model, providerId).contextWindowTokens
+  })
+  events.addObserver({ record: (event) => autopilotCompactor.observe(event) })
   roomComposition.rooms.workbench.attach({ taskWorkspaces, projectBoard: projectBoardService, agentDispatch: services.agentDispatchService,
     harnesses: new WorkbenchHarnessService({ catalog: services.harnesses.catalog, detector: services.harnesses.detector, readiness: services.harnesses.readiness,
       runtimes: agent.harnessRuntimeMap, router: agent.harnessRouter,
       probedModels: (definition) => services.harnesses.probedModels(definition),
       probeModels: (definition) => services.harnesses.probeModelsInBackground(definition),
-      snapshot: () => modelConnections.snapshot(), defaultModel: () => roomComposition.rooms.deps.model() }) })
+      snapshot: () => modelConnections.snapshot(), accountSnapshot: () => modelConnections.harnessAccounts.snapshot(),
+      defaultModel: () => roomComposition.rooms.deps.model() }) })
   return {
     readAcpToolOutput: createAcpToolOutputReader(threadService, sessionStore, core.delegatedSessions.store),
     threadService,
@@ -242,6 +253,7 @@ export function createServerRuntimeComposition(
     historyReferences: core.historyReferences,
     rooms: roomComposition.rooms,
     projectBoardService,
+    topicBriefService,
     genUi: { store: core.genUiStore },
     mcpApps: () => services.mcpProviders.apps,
     turnService,
@@ -392,6 +404,7 @@ export function createServerRuntimeComposition(
 	        () => config.activeOptions.localModelGateway?.middleware ?? [])
 	    },
 	    modelConnections,
+	    harnessAccounts: modelConnections.harnessAccounts,
 	    modelConnectionOAuth,
 	    officialProviderCli,
 	    officialProviderAuth,

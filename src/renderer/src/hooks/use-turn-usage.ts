@@ -198,9 +198,35 @@ export function useTurnUsageState(
       : { ...current, loading: true })
 
     const load = (attempt: number): void => {
-      void loadTurnUsage(threadId, String(refreshKey)).then((byTurnId) => {
+      void loadTurnUsage(threadId, String(refreshKey)).then((loadedByTurnId) => {
         if (cancelled) return
-        setState({ byTurnId, loading: false, loaded: true, stale: false })
+        setState((current) => {
+          let byTurnId: ReadonlyMap<string, TurnUsageSummary> = loadedByTurnId
+          if (current.byTurnId.size > 0) {
+            const merged = new Map<string, TurnUsageSummary>()
+            let reusedAll = current.byTurnId.size === loadedByTurnId.size
+            for (const [id, nextSummary] of loadedByTurnId) {
+              const prev = current.byTurnId.get(id)
+              const unchanged = Boolean(
+                prev &&
+                prev.requests === nextSummary.requests &&
+                prev.inputTokens === nextSummary.inputTokens &&
+                prev.outputTokens === nextSummary.outputTokens &&
+                prev.reasoningTokens === nextSummary.reasoningTokens &&
+                prev.cachedTokens === nextSummary.cachedTokens &&
+                prev.cacheWriteTokens === nextSummary.cacheWriteTokens &&
+                prev.totalTokens === nextSummary.totalTokens &&
+                prev.estimateCoverage === nextSummary.estimateCoverage &&
+                prev.referenceEstimateUsd === nextSummary.referenceEstimateUsd &&
+                prev.actualCost?.amount === nextSummary.actualCost?.amount
+              )
+              if (!unchanged) reusedAll = false
+              merged.set(id, unchanged && prev ? prev : nextSummary)
+            }
+            byTurnId = reusedAll ? current.byTurnId : merged
+          }
+          return { byTurnId, loading: false, loaded: true, stale: false }
+        })
       }).catch(() => {
         if (cancelled) return
         const delay = TURN_USAGE_RETRY_DELAYS_MS[attempt]

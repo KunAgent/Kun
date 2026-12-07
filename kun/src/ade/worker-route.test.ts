@@ -10,6 +10,7 @@ const catalog = {
 const POOL: Record<string, WorkerProviderPoolEntry> = {
   deepseek: { kind: 'http', gatewayExportable: true, models: ['deepseek-chat', 'deepseek-reasoner'] },
   'cursor-prov': { kind: 'cursor-sdk', models: ['composer-2'] },
+  'claude-work': { kind: 'agent-sdk', models: ['work-model'] },
   empty: { kind: 'http', gatewayExportable: true, models: [] }
 }
 const providerPool = async (providerId: string) => POOL[providerId]
@@ -195,6 +196,21 @@ describe('resolveWorkerRoute', () => {
     })
   })
 
+  it('routes named Agent accounts without an HTTP provider and refuses them for Kun', async () => {
+    for (const [harnessId, credentialMode, providerId, model] of [
+      ['claude-code', 'native-login', 'claude-work', 'work-model'],
+      ['cursor', 'provider', 'cursor-prov', 'composer-2']
+    ] as const) {
+      const pool = async (id: string) => id === providerId ? POOL[id] : undefined
+      const resolved = await resolveWorkerRoute({ catalog, providerPool: pool, managerModel: 'unrelated',
+        agent: { harnessId, credentialMode, providerId } })
+      expect(resolved).toEqual({ route: { harnessId, credentialMode, providerId, model } })
+      expect(await resolveWorkerRoute({ catalog, providerPool: pool,
+        agent: { harnessId: 'kun', credentialMode: 'provider', providerId, model } }))
+        .toMatchObject({ error: expect.stringContaining('cannot serve harness kun') })
+    }
+  })
+
   it('keeps the manager fallback when no agent is pinned and no selector is wired', async () => {
     const resolved = await resolveWorkerRoute({
       catalog: catalog as never,
@@ -251,6 +267,7 @@ describe('resolveWorkerRoute', () => {
       credentialMode: 'native-login',
       model: 'claude-haiku-4-5-20251001'
     })
+    expect(resolved.route).not.toHaveProperty('providerId')
   })
 
   it('defaults providerId resolves a provider-mode pin without a provider', async () => {

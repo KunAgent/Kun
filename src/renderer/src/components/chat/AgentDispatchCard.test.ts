@@ -85,6 +85,18 @@ async function render(): Promise<string> {
 }
 
 describe('Agent dispatch card', () => {
+  it('renders the same dispatch card after its intent arrives', async () => {
+    state.intent = undefined
+    expect(await render()).toContain('dispatchIntent.loading')
+
+    state.intent = fixture({ state: 'running' })
+    await act(async () => { renderer!.update(createElement(AgentDispatchGroup, { blocks: [block] })) })
+
+    const card = renderer!.root.findByProps({ 'data-agent-dispatch-card': true })
+    expect(card.props['data-state']).toBe('running')
+    expect(card.findAllByProps({ 'data-dispatch-open-board': true })).toHaveLength(1)
+  })
+
   it.each(['Team worker capacity limit is full (8/8); no worker was created.',
     '团队 worker 名额已满（8/8），未创建 worker。'])('shows prelaunch refusal without a running worker: %s', async error => {
     state.intent = fixture({ state: 'failed', error, target: { threadId: 'parent', workerIds: ['preallocated'], dispatchIds: ['refused'] } })

@@ -2,7 +2,6 @@ import { useState, type ReactElement, type ReactNode } from 'react'
 import { ArrowLeftRight, ArrowUpRight, ChevronRight, Eye, EyeOff, Globe, KeyRound, MonitorSmartphone, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { DEFAULT_MODEL_PROVIDER_ID, defaultModelProviderSettings, type ModelEndpointFormat } from '@shared/app-settings'
-import { ClaudeSubscriptionSection } from '../claude-subscription-section'
 import { CodexLoginSection } from '../settings-section-providers-codex-login'
 import { GeminiCliApiSubscriptionSection, GeminiSubscriptionSection } from '../settings-section-providers-gemini'
 import { GrokLoginSection } from '../settings-section-providers-grok-login'
@@ -167,9 +166,6 @@ export function OnboardingModelConfigure({ entry, profileId, draft, mode, issue,
         return <CodexLoginSection provider={profile} onCredentialChange={(apiKey) => onDraft({ apiKey })} t={t} />
       case 'grok':
         return <GrokLoginSection provider={profile} onCredentialChange={(apiKey) => onDraft({ apiKey })} t={t} />
-      case 'claude':
-        return <ClaudeSubscriptionSection provider={profile} onTokenChange={(apiKey) => onDraft({ apiKey })}
-          onModelsChange={(models) => onDraft({ models })} t={t} />
       case 'antigravity':
         return <GeminiSubscriptionSection t={t}
           onModelsChange={(catalog) => onDraft({ profilePatch: antigravityProviderCatalogPatch(catalog, profile.modelProfiles) })} />

@@ -83,7 +83,6 @@ function fakeHarness(settingsPatch: Partial<KunBrowserUseSettingsV1> = {}) {
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
   const debuggerListeners = new Map<string, Array<(...args: unknown[]) => void>>()
   let currentUrl = ''
-  let currentZoom = 1
   let currentTitle = 'Example'
   let currentBox = [10, 10, 110, 10, 110, 50, 10, 50]
   let currentTarget = {
@@ -175,8 +174,7 @@ function fakeHarness(settingsPatch: Partial<KunBrowserUseSettingsV1> = {}) {
     }),
     stop: vi.fn(),
     getURL: () => currentUrl,
-    getZoomFactor: vi.fn(() => currentZoom),
-    setZoomFactor: vi.fn((factor: number) => { currentZoom = factor }),
+    getZoomFactor: () => 1,
     getTitle: () => currentTitle,
     capturePage: vi.fn(async () => image),
     isDestroyed: () => false,
@@ -336,23 +334,6 @@ describe('BrowserUseManager', () => {
       entry.origin === 'https://example.com'
     )).toBe(true)
     expect(JSON.stringify(harness.manager.auditSnapshot())).not.toContain('secret=redacted')
-  })
-
-  it('zooms only the isolated page and rejects stale turns or invalid percentages', async () => {
-    const h = fakeHarness()
-    await openAuthorized(h)
-    const beforeBounds = h.view.setBounds.mock.calls.length
-    expect(h.manager.setZoom('thread-1', 125, 'turn-1').tabs[0].zoomPercent).toBe(125)
-    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.25)
-    expect(h.states.at(-1)?.tabs[0].zoomPercent).toBe(125)
-    expect(h.window.webContents.getZoomFactor()).toBe(1)
-    expect(h.view.setBounds).toHaveBeenCalledTimes(beforeBounds)
-    h.webContents.setZoomFactor.mockClear()
-    expect(() => h.manager.setZoom('thread-1', 100, 'old-turn')).toThrow('turn')
-    for (const zoom of [49, 201, 100.5, NaN]) expect(() => h.manager.setZoom('thread-1', zoom, 'turn-1')).toThrow()
-    expect(h.webContents.setZoomFactor).not.toHaveBeenCalled()
-    h.manager.stop('thread-1', 'turn-1')
-    expect(() => h.manager.setZoom('thread-1', 100, 'turn-1')).toThrow()
   })
 
   it('keeps manual control when the preview is hidden but still supervised', async () => {

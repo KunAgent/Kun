@@ -96,33 +96,22 @@ import {
   type SidebarOrderRegistry
 } from './sidebar-order'
 import {
-  isSidebarFolderCollapsed,
   isSidebarWorkspaceCollapsed,
   readSidebarCollapseRegistry,
-  removeSidebarFolderCollapse,
   saveSidebarCollapseRegistry,
-  setSidebarFolderCollapsed,
   setSidebarWorkspaceCollapsed,
   setSidebarWorkspacesCollapsed,
   type SidebarCollapseRegistry
 } from './sidebar-collapse'
 import {
-  createSidebarFolder,
-  deleteSidebarFolder,
-  moveThreadToSidebarFolder,
   readSidebarFolderRegistry,
   removeSidebarThreadAssignments,
-  renameSidebarFolder,
   saveSidebarFolderRegistry,
-  sidebarChildFolders,
-  sidebarFolderIdForThread,
-  sidebarFolderNameExists,
-  sidebarFolderThreadCount,
-  sidebarFoldersForWorkspace,
-  type SidebarFolderRegistry,
-  type SidebarVirtualFolder
+  type SidebarFolderRegistry
 } from './sidebar-folders'
 import { createSidebarProjectThreadActions } from './sidebar-project-thread-actions'
+import { createSidebarProjectFolderActions } from './sidebar-project-folder-actions'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import { splitSidebarTaskThreads } from './sidebar-task-threads'
 import { hiddenScheduledTaskThreadCount, withoutScheduledTaskThreads } from './scheduled-task-threads'
 import { SidebarTaskThreadsProvider } from './SidebarTaskThreads'
@@ -273,6 +262,9 @@ export function SidebarProjectsSection({
   )
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Record<string, SidebarProjectExpansionStage>>({})
   const [deletingThreadIds, setDeletingThreadIds] = useState<Record<string, boolean>>({})
+  const threadExits = useListExitMotion<NormalizedThread>((thread) => thread.id)
+  const clearThreadExits = threadExits.clear
+  useEffect(() => { clearThreadExits() }, [clearThreadExits, searchQuery, showArchived])
   const [searchOpen, setSearchOpen] = useState(false)
   const [threadContextMenu, setThreadContextMenu] = useState<ThreadContextMenuState | null>(null)
   const [workspaceContextMenu, setWorkspaceContextMenu] = useState<WorkspaceContextMenuState | null>(null)
@@ -502,107 +494,29 @@ export function SidebarProjectsSection({
     onPinThread,
     onArchiveThread,
     onDeleteThread,
-    onRestoreThread
+    onRestoreThread,
+    showArchived,
+    threadExits
   })
 
-  const openCreateFolderDialog = (
-    workspacePath: string,
-    parentId: string | null = null
-  ): void => {
-    setFolderDialog({
-      mode: 'create',
-      workspacePath,
-      parentId,
-      value: ''
-    })
-    setWorkspaceContextMenu(null)
-    setFolderContextMenu(null)
-  }
-
-  const openRenameFolderDialog = (
-    workspacePath: string,
-    folder: SidebarVirtualFolder
-  ): void => {
-    setFolderDialog({
-      mode: 'rename',
-      workspacePath,
-      folder,
-      value: folder.name
-    })
-    setFolderContextMenu(null)
-  }
-
-  const submitFolderDialog = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault()
-    const dialog = folderDialog
-    const name = dialog?.value.trim() ?? ''
-    if (!dialog || !name) return
-    const folders = sidebarFoldersForWorkspace(sidebarFolders, dialog.workspacePath)
-    const parentId = dialog.mode === 'create'
-      ? dialog.parentId ?? null
-      : dialog.folder?.parentId ?? null
-    if (sidebarFolderNameExists(folders, name, dialog.folder?.id, parentId)) {
-      setFolderDialog((current) => current ? {
-        ...current,
-        value: name,
-        error: t('sidebarFolderNameExists')
-      } : current)
-      return
-    }
-    if (dialog.mode === 'create') {
-      const folderId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `folder-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-      persistSidebarFolders((current) =>
-        createSidebarFolder(current, dialog.workspacePath, {
-          id: folderId,
-          name,
-          parentId
-        })
-      )
-    } else if (dialog.folder) {
-      persistSidebarFolders((current) =>
-        renameSidebarFolder(current, dialog.workspacePath, dialog.folder?.id ?? '', name)
-      )
-    }
-    setFolderDialog(null)
-  }
-
-  const handleCreateThreadInFolder = async (
-    workspacePath: string,
-    folderId: string
-  ): Promise<void> => {
-    persistSidebarCollapse((current) =>
-      setSidebarFolderCollapsed(current, workspacePath, folderId, false)
-    )
-    const threadId = await onCreateThreadInWorkspace(workspacePath, { forceNew: true })
-    if (!threadId) return
-    persistSidebarFolders((current) =>
-      moveThreadToSidebarFolder(current, workspacePath, threadId, folderId)
-    )
-  }
-
-  const handleDeleteFolder = (
-    workspacePath: string,
-    folder: SidebarVirtualFolder
-  ): void => {
-    openActionDialog({
-      title: t('sidebarFolderDeleteDialogTitle', { name: folder.name }),
-      description: t('sidebarFolderDeleteDialogDescription'),
-      detail: t('sidebarFolderDeleteDialogDetail', { count: folder.threadIds.length }),
-      confirmLabel: t('sidebarFolderDeleteConfirmButton'),
-      danger: true,
-      onConfirm: async () => {
-        persistSidebarFolders((current) =>
-          deleteSidebarFolder(current, workspacePath, folder.id)
-        )
-        persistSidebarCollapse((current) =>
-          removeSidebarFolderCollapse(current, workspacePath, folder.id)
-        )
-      }
-    })
-    setFolderContextMenu(null)
-  }
+  const {
+    openCreateFolderDialog,
+    openRenameFolderDialog,
+    submitFolderDialog,
+    handleCreateThreadInFolder,
+    handleDeleteFolder
+  } = createSidebarProjectFolderActions({
+    t,
+    sidebarFolders,
+    folderDialog,
+    setFolderDialog,
+    setWorkspaceContextMenu,
+    setFolderContextMenu,
+    persistSidebarFolders,
+    persistSidebarCollapse,
+    openActionDialog,
+    onCreateThreadInWorkspace
+  })
 
   const {
     handleFolderDragLeave,
@@ -669,11 +583,11 @@ export function SidebarProjectsSection({
     onArchiveThread
   })
   return <SidebarTaskThreadsProvider value={{ childrenByParent: taskSplit.childrenByParent, activityOf: (thread) => sidebarThreadActivity(thread, sidebarThreadActivityContext), activeThreadId,
-    onSelect: onSelectThread, onContextMenu: openThreadContextMenu, onArchive: handleArchiveThread, onDelete: handleDeleteThread }}><SidebarProjectsContent {...{
+    onSelect: onSelectThread, onContextMenu: openThreadContextMenu, onArchive: handleArchiveThread, onDelete: handleDeleteThread, threadExits }}><SidebarProjectsContent {...{
     t, runtimeReady, workspaceRoot, searchQuery, showArchived, allGroupsCollapsed, searchVisible,
     busy, activeView, activeThreadId, locale, displayGroups, sidebarCollapse, sidebarOrder, orderTracker,
     threadListStatus, threadListError, onRetryThreads, onLoadMoreThreads, threadListCursorByWorkspace,
-    sidebarFolders, expandedWorkspaces, deletingThreadIds, draggingWorkspacePath, draggingThreadId,
+    sidebarFolders, expandedWorkspaces, deletingThreadIds, threadExits, draggingWorkspacePath, draggingThreadId,
     workspaceOrderDropTarget, threadOrderDropTarget, dragOverWorkspace, folderDropTarget,
     threadWorktrees, sidebarThreadActivityContext, threadContextMenu, workspaceContextMenu,
     folderContextMenu, actionDialog, renameThreadDialog, moveThreadDialog, folderDialog,

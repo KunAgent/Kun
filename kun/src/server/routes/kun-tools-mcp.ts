@@ -1,5 +1,4 @@
-import { projectAnthropicToolInputSchema } from '../../adapters/model/anthropic-tool-schema-projection.js'
-import { providerModule } from '../../harness/providers/registry.js'
+import { projectKunToolsMcpList } from '../../harness/providers/mcp-tool-list.js'
 import { KUN_VERSION } from '../../version.js'
 import type { HarnessTokenGrant } from '../../harness/harness-token-service.js'
 import { mapKunResultToSdkContent } from '../../runtime/agent-sdk/sdk-tool-bridge.js'
@@ -29,7 +28,14 @@ export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
   '2025-11-25'
 ] as const
 
-const MCP_BODY_LIMIT_BYTES = 1024 * 1024
+export const KUN_TOOLS_MCP_INSTRUCTIONS = [
+  'Kun host tools for the active turn, including budgeted repository retrieval (fast_context, when advertised), the built-in editable Kun canvas (mcp_kun_canvas_canvas_create, mcp_kun_canvas_canvas_open, mcp_kun_canvas_canvas_read, mcp_kun_canvas_canvas_apply, mcp_kun_canvas_canvas_list, mcp_kun_canvas_canvas_export),',
+  'UI design boards (design_open), interactive widgets (render_widget), and other Kun-managed capabilities.',
+  'If your client loads MCP tools lazily, list the tools on kun-tools before concluding fast_context, a Kun canvas, or a desktop capability is unavailable.'
+].join(' ')
+
+// Must accommodate multi-screen design_open HTML payloads (up to 6 x 400 KB plus JSON escaping).
+const MCP_BODY_LIMIT_BYTES = 4 * 1024 * 1024
 const JSON_RPC = '2.0'
 const PARSE_ERROR = -32700
 const INVALID_REQUEST = -32600
@@ -72,47 +78,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** The turn MCP calls attach to: the thread's running, admitted turn. */
 function activeTurn(thread: ThreadRecord | null): ThreadRecord['turns'][number] | undefined {
   return thread?.turns.find((turn) => turn.status === 'running' && !turn.admissionPending)
-}
-
-function mcpToolList(
-  tools: readonly {
-    name: string
-    description: string
-    inputSchema: Record<string, unknown>
-    providerId?: string
-    providerKind?: string
-  }[],
-  harnessId: string
-): {
-  tools: Array<{
-    name: string
-    description: string
-    inputSchema: Record<string, unknown>
-    _meta?: Record<string, unknown>
-  }>
-} {
-  const acp = providerModule(harnessId)?.acp
-  const project = acp?.projectToolInputSchema ?? ((schema: Record<string, unknown>) => schema)
-  const projected = tools.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    // Downstream gateways (Anthropic-format) reject top-level oneOf/anyOf/allOf.
-    inputSchema: project(projectAnthropicToolInputSchema(tool.inputSchema)),
-    providerId: tool.providerId,
-    providerKind: tool.providerKind
-  }))
-  const metas = acp?.mcpToolListMeta?.(projected)
-  return {
-    tools: projected.map((tool, index) => {
-      const meta = metas?.[index]
-      return {
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-        ...(meta ? { _meta: meta } : {})
-      }
-    })
-  }
 }
 
 export async function handleKunToolsMcp(
@@ -168,7 +133,8 @@ export async function handleKunToolsMcp(
       return rpcResult(id, {
         protocolVersion,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'kun', version: KUN_VERSION }
+        serverInfo: { name: 'kun', version: KUN_VERSION },
+        instructions: KUN_TOOLS_MCP_INSTRUCTIONS
       })
     }
     case 'ping':
@@ -194,7 +160,7 @@ async function handleToolMethod(
   if (message.method === 'tools/list') {
     if (!turn) return rpcError(id, NO_ACTIVE_TURN, 'no active turn for this session')
     const tools = await host.listTools(grant.threadId, turn.id)
-    return rpcResult(id, mcpToolList(tools, grant.harnessId))
+    return rpcResult(id, projectKunToolsMcpList(tools, grant.harnessId))
   }
 
   const params = isRecord(message.params) ? message.params : undefined

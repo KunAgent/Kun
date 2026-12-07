@@ -320,7 +320,7 @@ export async function resolveCursorTurnCredentials(input: {
   deps: Pick<
     CursorSdkRuntimeDeps,
     'providerConfigs' | 'defaultCredentialSourceId' | 'defaultApiKey' |
-    'resolveCredentialSource' | 'defaultModel' | 'turns'
+    'resolveCredentialSource' | 'defaultIsCursor' | 'defaultModel' | 'turns'
   >
   thread: ThreadRecord
   turn: Turn
@@ -341,7 +341,7 @@ export async function resolveCursorTurnCredentials(input: {
       : undefined
   )
   const actingModelRoute: ActingTurnModelRoute = turn.actingModelRoute ?? {
-    model: normalizeCursorModel(turn.model || thread.model || deps.defaultModel),
+    model: normalizeCursorModel(turn.model || thread.model || (deps.defaultIsCursor ? deps.defaultModel : undefined)),
     providerId: fallbackProviderId,
     ...(requestedAccountId ? { accountId: requestedAccountId } : {})
   }
@@ -349,27 +349,24 @@ export async function resolveCursorTurnCredentials(input: {
   const resolvedAccountId =
     actingModelRoute.accountId ??
     requestedAccountId
-  const provider = deps.providerConfigs[resolvedProviderId]
-  const credentialSourceId = provider?.credentialSourceId ?? (
-    resolvedProviderId === 'cursor-subscription'
-      ? deps.defaultCredentialSourceId
-      : undefined
-  )
+  const candidate = deps.providerConfigs[resolvedProviderId]
+  const provider = candidate?.kind === 'cursor-sdk' ? candidate : undefined
+  const legacyDefault = !candidate && deps.defaultIsCursor && (resolvedProviderId === 'default' ||
+    (resolvedProviderId === 'cursor-subscription' && !requestedProviderId && !turn.actingModelRoute?.providerId && !thread.providerId))
+  const credentialSourceId = provider?.credentialSourceId ?? (legacyDefault ? deps.defaultCredentialSourceId : undefined)
   const resolvedCredential = credentialSourceId
     ? await deps.resolveCredentialSource?.(credentialSourceId).catch(() => null)
     : undefined
   const apiKey = credentialSourceId
     ? resolvedCredential?.apiKey?.trim() ?? ''
     : provider?.apiKey?.trim() ||
-      (resolvedProviderId === 'cursor-subscription'
-        ? deps.defaultApiKey?.trim() || ''
-        : '')
+      (legacyDefault ? deps.defaultApiKey?.trim() || '' : '')
   if (!apiKey) {
     await deps.turns.finishTurn({
       threadId,
       turnId,
       status: 'failed',
-      error: 'Cursor subscription API key is not configured',
+      error: 'The Cursor account API key is unavailable. Reconnect the account in the Agent Center.',
       code: 'cursor_sdk_missing_credential',
       severity: 'error'
     })

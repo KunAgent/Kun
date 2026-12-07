@@ -18,7 +18,7 @@ type ActiveContextBlock = Readonly<{
 
 type InactiveContextBlock = ModelContextBlockState & { state: 'inactive' }
 
-const THREAD_WIDE_CONTEXT_STATE_MARKER =
+export const THREAD_WIDE_CONTEXT_STATE_MARKER =
   'Active block state persists across later model steps and user turns until a later update for the same key replaces it or marks it inactive.'
 
 export type ModelContextUpdate = Readonly<{
@@ -138,8 +138,9 @@ function latestBlockStates(
   const states = new Map<string, ModelContextBlockState>()
   const contexts = history.filter((item): item is ModelContextTurnItem =>
     item.kind === 'model_context')
+  const markerLower = THREAD_WIDE_CONTEXT_STATE_MARKER.toLowerCase()
   const threadWideStart = contexts.findIndex((item) =>
-    item.text.includes(THREAD_WIDE_CONTEXT_STATE_MARKER))
+    item.text.toLowerCase().includes(markerLower))
   if (threadWideStart < 0) return states
   for (const item of contexts.slice(threadWideStart)) {
     for (const block of item.blocks) states.set(block.key, block)

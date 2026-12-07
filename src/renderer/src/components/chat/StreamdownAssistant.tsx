@@ -1,10 +1,26 @@
-import { useEffect, useState, type ComponentPropsWithRef, type MouseEvent, type ReactElement } from 'react'
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentPropsWithRef,
+  type MouseEvent,
+  type ReactElement
+} from 'react'
 import { Streamdown, type StreamdownProps } from 'streamdown'
 import remarkGfm from 'remark-gfm'
 import { harden } from 'rehype-harden'
 import 'streamdown/styles.css'
 import { parseFileReferenceHref, rehypeFileReferences } from '../../lib/file-references'
+import {
+  BOARD_TASK_REFERENCE_SCHEME,
+  parseBoardTaskReferenceHref,
+  rehypeBoardTaskReferences
+} from '../../lib/board-task-references'
 import { useValidatedFileReference } from '../../lib/file-reference-validation'
+import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
+import { useProjectBoardStore } from '../../project-board/project-board-store'
+import { requestOpenProjectBoardPanel } from '../../topic-brief/topic-brief-types'
 import { openWorkspacePathInEditor } from '../../lib/open-workspace-path'
 import { loadKatexCopyTex } from '../../lib/katex-copy-tex'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
@@ -14,7 +30,18 @@ import { ResolvedPreviewImage } from '../workspace-file-preview-support'
 import { localImageSource, LOCAL_IMAGE_SCHEME, rehypeLocalImages } from './rehype-local-images'
 import { StreamdownCode } from './StreamdownCode'
 import { StreamFadeChar } from './StreamFadeChar'
-import { createStreamFadeSource, rehypeStreamFade, STREAM_FADE_TAG } from './rehype-stream-fade'
+import {
+  createStreamFadeSource,
+  rehypeStreamFade,
+  STREAM_FADE_TAG,
+  type StreamFadeSnapshot
+} from './rehype-stream-fade'
+import {
+  assistantMarkdownBlockKey,
+  clipSplitToFade,
+  rebaseFade,
+  splitAssistantMarkdown
+} from './assistant-markdown-blocks'
 import { useAssistantTextReveal } from './use-assistant-text-reveal'
 import { useTimelineFilePreviewWorkspaceRoot } from './timeline-file-preview-workspace'
 import { createMathPlugin } from '@streamdown/math'
@@ -24,6 +51,7 @@ export { visibleTextForTypewriter } from './assistant-text-reveal'
 
 const rehypePlugins = [
   rehypeFileReferences,
+  rehypeBoardTaskReferences,
   rehypeLocalImages,
   [
     harden,
@@ -32,7 +60,7 @@ const rehypePlugins = [
       // Internal scheme synthesized by rehypeFileReferences; StreamdownLink
       // re-validates every target against the workspace before any click
       // handling, so allowing this protocol does not widen access.
-      allowedProtocols: ['deepseek-file:', LOCAL_IMAGE_SCHEME],
+      allowedProtocols: ['deepseek-file:', BOARD_TASK_REFERENCE_SCHEME, LOCAL_IMAGE_SCHEME],
       // Local image references are wrapped by rehypeLocalImages and loaded
       // through the workspace image bridge in StreamdownImage.
       allowedImagePrefixes: ['*'],
@@ -66,10 +94,23 @@ export function remarkHideHtmlComments(): (tree: MarkdownAstNode) => void {
   return removeHtmlCommentNodes
 }
 
+// Module scope keeps these props referentially stable: Streamdown reuses its
+// cached processor by option identity, and a fresh array on every typewriter
+// tick defeats both that cache check and `memo` around each rendered block.
+// Both variants reach every closed block and the tail, so the reasoning filter
+// still covers the whole reply now that the source is rendered in pieces.
+const remarkPlugins: StreamdownProps['remarkPlugins'] = [remarkGfm]
+const hiddenCommentRemarkPlugins: StreamdownProps['remarkPlugins'] = [
+  remarkGfm,
+  remarkHideHtmlComments
+]
+
 const math = createMathPlugin({
   singleDollarTextMath: false,
   errorColor: 'var(--ds-text-muted)'
 })
+
+const mathPlugins: StreamdownProps['plugins'] = { math }
 
 const components = {
   code: StreamdownCode,
@@ -109,10 +150,48 @@ function StreamdownLink({
   title
 }: StreamdownLinkProps): ReactElement {
   const workspaceRoot = useTimelineFilePreviewWorkspaceRoot()
+  const boardTaskSeq = parseBoardTaskReferenceHref(href)
+  const boardCard = useProjectBoardStore((state) => {
+    if (boardTaskSeq == null) return null
+    const root = normalizeWorkspaceRoot(workspaceRoot ?? '')
+    const cards = (root ? state.snapshotByWorkspace[root]?.cards : undefined) ??
+      state.snapshotByWorkspace[state.selectedWorkspaceRoot]?.cards
+    return cards?.find((card) => card.source.seq === boardTaskSeq) ?? null
+  })
   const fileTarget = parseFileReferenceHref(href)
   const validation = useValidatedFileReference(fileTarget, workspaceRoot)
   const isExternal = href ? /^(https?:|mailto:)/i.test(href) : false
-  const cleanClassName = className?.replace(/\bds-file-reference-link\b/g, '').trim()
+  const cleanClassName = className
+    ?.replace(/\bds-file-reference-link\b/g, '')
+    .replace(/\bds-board-task-link\b/g, '')
+    .trim()
+
+  if (boardTaskSeq != null) {
+    if (!boardCard) {
+      return (
+        <span className={cleanClassName} title={title}>
+          {children}
+        </span>
+      )
+    }
+    return (
+      <button
+        type="button"
+        data-board-task-seq={boardTaskSeq}
+        title={boardCard.title}
+        onClick={(event) => {
+          event.preventDefault()
+          requestOpenProjectBoardPanel({
+            highlightCardId: boardCard.id,
+            highlightSeq: boardTaskSeq
+          })
+        }}
+        className="mx-0.5 inline-flex items-baseline rounded bg-accent/12 px-1.5 py-0.5 font-mono text-[0.9em] font-semibold text-accent transition hover:bg-accent/20"
+      >
+        {children}
+      </button>
+    )
+  }
 
   if (fileTarget && validation.status !== 'valid') {
     return (
@@ -188,6 +267,80 @@ type Props = {
   hideHtmlComments?: boolean
 }
 
+type MarkdownBlockProps = {
+  text: string
+  hideHtmlComments: boolean
+}
+
+/**
+ * One closed block of the reply. Memoized on its own source, so once a block
+ * has been handed over the rest of the reply can keep streaming without it
+ * ever being parsed again.
+ */
+const ClosedMarkdownBlock = memo(function ClosedMarkdownBlock({
+  text,
+  hideHtmlComments
+}: MarkdownBlockProps): ReactElement {
+  return (
+    <Streamdown
+      mode="static"
+      parseIncompleteMarkdown={false}
+      isAnimating={false}
+      // The pacing hook is the typewriter and rehypeStreamFade the fade. Keep
+      // Streamdown's own streaming/remend pipeline disabled: in long Markdown
+      // responses with GFM tables, its block repair path can leave stale text
+      // fragments next to the repaired block, producing copied DOM text such
+      // as "Work Workstreamstream".
+      animated={false}
+      remarkPlugins={hideHtmlComments ? hiddenCommentRemarkPlugins : remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      components={components}
+      plugins={mathPlugins}
+    >
+      {text}
+    </Streamdown>
+  )
+})
+
+type TailBlockProps = MarkdownBlockProps & {
+  /** Fading graphemes, already rebased onto this block's own offsets. */
+  fade: StreamFadeSnapshot | null
+  /** Remount key; see the settled-text note where it is built. */
+  remountKey: string
+}
+
+/** The still-growing remainder: the only part that re-parses per tick. */
+function TailMarkdownBlock({
+  text,
+  hideHtmlComments,
+  fade,
+  remountKey
+}: TailBlockProps): ReactElement {
+  const [fadeSource] = useState(createStreamFadeSource)
+  const [fadingRehypePlugins] = useState(
+    () => [...rehypePlugins, [rehypeStreamFade, fadeSource]] as StreamdownProps['rehypePlugins']
+  )
+  // Read by the plugin while Streamdown renders below in this same pass.
+  fadeSource.current = fade
+  return (
+    <Streamdown
+      key={remountKey}
+      mode="static"
+      parseIncompleteMarkdown={false}
+      isAnimating={false}
+      animated={false}
+      remarkPlugins={hideHtmlComments ? hiddenCommentRemarkPlugins : remarkPlugins}
+      // Settled text shares the default processor; only a reply that is
+      // still fading uses its own.
+      rehypePlugins={fade ? fadingRehypePlugins : rehypePlugins}
+      components={components}
+      plugins={mathPlugins}
+    >
+      {text}
+    </Streamdown>
+  )
+}
+
 export function StreamdownAssistant({
   text,
   streaming,
@@ -199,45 +352,42 @@ export function StreamdownAssistant({
   useEffect(() => {
     void loadKatexCopyTex()
   }, [])
-  const [fadeSource] = useState(createStreamFadeSource)
-  const [fadingRehypePlugins] = useState(
-    () => [...rehypePlugins, [rehypeStreamFade, fadeSource]] as StreamdownProps['rehypePlugins']
-  )
-  // Read by the plugin while Streamdown renders below in this same pass.
-  fadeSource.current = fade
-  const remarkPlugins = hideHtmlComments
-    ? [remarkGfm, remarkHideHtmlComments]
-    : [remarkGfm]
+  const split = useMemo(() => splitAssistantMarkdown(pacedText), [pacedText])
+  // Fading graphemes are addressed by their offset in the parsed source, so
+  // blocks that still hold any have to stay in the tail.
+  const visible = fade === null ? split : clipSplitToFade(split, fade.fadeFrom)
+  const tailFade = fade === null ? null : rebaseFade(fade, visible.tail.start)
 
-  // While streaming, keep a stable key so the typewriter doesn't tear down
-  // mid-stroke. Once settled, key on `text.length` — any subsequent edit
-  // remounts Streamdown clean instead of relying on its block-diff to swap
-  // children in place, which has been observed to leave stale fragments
-  // (bullet tail spliced into the next paragraph) on bullet→paragraph
-  // transitions containing inline code.
-  const streamdownKey = streaming ? 'live' : `static:${displayText.length}`
+  // Each block keys on its own source (`assistantMarkdownBlockKey`), so an
+  // unchanged block is reused and changed source remounts instead of being
+  // diffed in place. The tail keeps the streaming `live` key so the typewriter
+  // doesn't tear down mid-stroke, and once settled keys on `text.length` — any
+  // subsequent edit then remounts it clean rather than relying on Streamdown's
+  // block diff to swap children in place, which has been observed to leave
+  // stale fragments (bullet tail spliced into the next paragraph) on
+  // bullet→paragraph transitions containing inline code.
+  const tailKey = streaming ? 'live' : `static:${displayText.length}`
 
   return (
-    <Streamdown
-      key={streamdownKey}
-      className={className}
-      mode="static"
-      parseIncompleteMarkdown={false}
-      isAnimating={false}
-      // The pacing hook above is the typewriter and rehypeStreamFade the
-      // fade. Keep Streamdown's own streaming/remend pipeline disabled here:
-      // in long Markdown responses with GFM tables, its block repair path can
-      // leave stale text fragments next to the repaired block, producing
-      // copied DOM text such as "Work Workstreamstream".
-      animated={false}
-      remarkPlugins={remarkPlugins}
-      // Settled text shares the default processor; only a reply that is
-      // still fading uses its own.
-      rehypePlugins={fade ? fadingRehypePlugins : rehypePlugins}
-      components={components}
-      plugins={{ math }}
-    >
-      {pacedText}
-    </Streamdown>
+    // One container keeps the caller's Markdown class (and its
+    // `:first-child`/`:last-child` spacing resets) on the element it was
+    // written for, exactly like the plain-text Suspense fallback does.
+    <div className={className}>
+      {visible.blocks.map((block, index) => (
+        <ClosedMarkdownBlock
+          key={assistantMarkdownBlockKey(block, index)}
+          text={block.text}
+          hideHtmlComments={hideHtmlComments}
+        />
+      ))}
+      {visible.tail.text.trim() === '' ? null : (
+        <TailMarkdownBlock
+          text={visible.tail.text}
+          hideHtmlComments={hideHtmlComments}
+          fade={tailFade}
+          remountKey={tailKey}
+        />
+      )}
+    </div>
   )
 }

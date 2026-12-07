@@ -5,6 +5,11 @@ import { delimiter, isAbsolute, resolve } from 'node:path'
 import type { Writable } from 'node:stream'
 import { OWNED_PROCESS_GUARD_SOURCE } from './owned-process-guard.js'
 import {
+  resolveNativeGuardBinary,
+  startNativeGuard,
+  type OwnedProcessGuard
+} from './owned-process-native-guard.js'
+import {
   beginWindowsOwnedProcessShutdown,
   shutdownWindowsOwnedProcesses,
   resumeWindowsOwnedProcessAdmission,
@@ -21,12 +26,7 @@ export type SpawnOwnedProcessOptions = SpawnOptions & {
   /** Revalidate admission after preparation and before releasing executable code. */
   beforeLaunch?: () => Promise<unknown>
 }
-type Guard = {
-  child: ChildProcess
-  scopeOwnerPid?: number
-  scopeOwnerBirth?: string
-  request(message: Record<string, unknown>): Promise<void>
-}
+type Guard = OwnedProcessGuard
 const owned = new Map<ChildProcess, Guard>()
 let guardPromise: Promise<Guard> | undefined
 let activeGuard: Guard | undefined
@@ -63,7 +63,7 @@ function scheduleGuardRetirement(): void {
   guardIdleTimer = setTimeout(() => {
     guardIdleTimer = undefined
     if (stopping || admissionsInFlight > 0 || activeGuard !== guard || guardHasGroups(guard)) return
-    if (guardChildDead(guard.child)) return
+    if (!guard.isAlive()) return
     // Detach first so a concurrent launch starts a fresh guard instead of
     // registering with the one that is about to exit.
     activeGuard = undefined
@@ -79,7 +79,16 @@ function cancelGuardRetirement(): void {
   guardIdleTimer = undefined
 }
 
-function startGuard(): Promise<Guard> {
+function onGuardGroupGone(pid: number): void {
+  for (const target of owned.keys()) {
+    if (target.pid !== pid) continue
+    retired.add(target)
+    owned.delete(target)
+  }
+  scheduleGuardRetirement()
+}
+
+function startJsGuard(): Promise<Guard> {
   return new Promise((resolveGuard, rejectGuard) => {
     const child = spawn(process.execPath, ['-e', OWNED_PROCESS_GUARD_SOURCE], {
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
@@ -99,6 +108,7 @@ function startGuard(): Promise<Guard> {
     }, 5000)
     const guard: Guard = {
       child,
+      isAlive: () => child.exitCode === null && child.signalCode === null && child.connected,
       request: (message) => new Promise<void>((accept, reject) => {
         if (!child.connected) { reject(new Error('Owned process guard is unavailable')); return }
         const id = ++nextId
@@ -128,12 +138,7 @@ function startGuard(): Promise<Guard> {
         return
       }
       if (message.gone !== undefined) {
-        for (const target of owned.keys()) {
-          if (target.pid !== message.gone) continue
-          retired.add(target)
-          owned.delete(target)
-        }
-        scheduleGuardRetirement()
+        onGuardGroupGone(message.gone)
         return
       }
       if (message.id === undefined) return
@@ -154,8 +159,19 @@ function startGuard(): Promise<Guard> {
   })
 }
 
-function guardChildDead(child: ChildProcess): boolean {
-  return child.exitCode !== null || child.signalCode !== null || !child.connected
+async function startGuard(): Promise<Guard> {
+  const nativeBinary = resolveNativeGuardBinary()
+  if (nativeBinary) {
+    try {
+      return await startNativeGuard(nativeBinary, {
+        onGone: onGuardGroupGone,
+        onReady: (guard) => { activeGuard = guard }
+      })
+    } catch {
+      // Fall back cleanly to the Node guard if the native helper cannot start.
+    }
+  }
+  return startJsGuard()
 }
 
 function groupGone(pid: number): boolean {
@@ -169,7 +185,7 @@ function getGuard(): Promise<Guard> {
   // brick every future launch in this generation: start a fresh guard for
   // new registrations. Groups the dead guard supervised stay orphaned only
   // until their own exit or the next real owner loss.
-  if (guardStartFailed || (activeGuard !== undefined && guardChildDead(activeGuard.child))) {
+  if (guardStartFailed || (activeGuard !== undefined && !activeGuard.isAlive())) {
     guardStartFailed = false
     activeGuard = undefined
     guardPromise = undefined
@@ -268,7 +284,8 @@ async function spawnWithGuard(
     env: {
       ...(spawnOptions.env ?? process.env),
       KUN_PROCESS_STACK_OWNER_PID: String(guard.scopeOwnerPid),
-      KUN_PROCESS_STACK_OWNER_BIRTH: guard.scopeOwnerBirth
+      KUN_PROCESS_STACK_OWNER_BIRTH: guard.scopeOwnerBirth,
+      ...(guard.nativeBinary ? { KUN_OWNED_PROCESS_GUARD_BIN: guard.nativeBinary } : {})
     },
     detached: true,
     stdio
@@ -370,7 +387,7 @@ export async function stopOwnedProcess(
       timeoutMs: options.timeoutMs ?? 5000
     })
   } catch (error) {
-    if (!guardChildDead(guard.child)) throw error
+    if (guard.isAlive()) throw error
     const pid = child.pid
     if (typeof pid !== 'number' || pid <= 1) throw error
     if (child.exitCode === null && child.signalCode === null) {

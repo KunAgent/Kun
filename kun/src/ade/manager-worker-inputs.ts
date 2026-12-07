@@ -1,4 +1,6 @@
 import { HarnessGatewayBindingSchema } from '../contracts/harness-gateway-binding.js'
+import { WorkerTaskKindSchema } from '../contracts/ade.js'
+import { isValidResearchArtifactPath } from './research-artifact-sync.js'
 import { z } from 'zod'
 
 /** `worker_create` tool input. */
@@ -8,6 +10,16 @@ export const WorkerCreateInputSchema = z
     role: z.string().max(64).optional(),
     /** Agent roster id: the role this worker plays (and its bound engine). */
     profile: z.string().min(1).max(128).optional(),
+    /** Research tasks produce only a `.kun/research/*.md` plan/report; implement tasks edit code. */
+    taskKind: WorkerTaskKindSchema.optional(),
+    /** Workspace-relative `.kun/research/*.md` report path for research tasks. */
+    artifactPath: z.string().trim().min(1).max(260)
+      .refine(isValidResearchArtifactPath, {
+        message: 'artifactPath must be a workspace-relative .md file under .kun/research/'
+      })
+      .optional(),
+    /** Upstream `#seq` task number (e.g. an implement task following a research task). */
+    parentTaskSeq: z.number().int().positive().optional(),
     task: z.string().min(1).max(32_000),
     context: z
       .object({

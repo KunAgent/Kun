@@ -1,5 +1,15 @@
+import type { ManagedHarnessAccountId } from '../../../../kun/src/contracts/harness-accounts'
+
+export function accountForCredentialError(code: string | null): ManagedHarnessAccountId | undefined {
+  if (code === 'cursor_sdk_missing_credential' || code === 'cursor_sdk_authentication_failed') return 'cursor'
+  if (code === 'agent_sdk_credential_unavailable') return 'claude-code'
+  return undefined
+}
+
 /** Match known native Agent failures without replacing unrelated provider errors. */
 export function harnessRuntimeErrorKey(code: string | null, text: string): string | undefined {
+  if (code === 'cursor_sdk_authentication_failed') return 'agentRuntimeError.cursorAuthentication'
+  if (accountForCredentialError(code)) return 'agentRuntimeError.account'
   if (/(?:requires a newer version|upgrade to the latest app or cli)/i.test(text)) return 'agentRuntimeError.update'
   // The session offers other Agents but not the mode Kun maps this permission to
   // (OpenCode with plugins that replace build/plan): the fix is in the composer.

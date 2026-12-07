@@ -1,4 +1,5 @@
-import { BrowserWindow, clipboard, dialog, nativeImage } from 'electron'
+import { BrowserWindow, dialog, nativeImage } from 'electron'
+import { readClipboardNativeImage, writeClipboardNativeImage } from '../electron-clipboard'
 import {
   mkdir,
   open as openFile,
@@ -155,7 +156,7 @@ export function buildClipboardTempImagePath(now = new Date()): string {
 
 export async function readClipboardImage(): Promise<ClipboardImageReadResult> {
   try {
-    const image = clipboard.readImage()
+    const image = await readClipboardNativeImage()
     if (image.isEmpty()) {
       return { ok: false, message: 'Clipboard does not currently contain an image.' }
     }
@@ -240,7 +241,7 @@ export async function writeClipboardImage(
       return { ok: false, message: 'This image could not be copied as a bitmap.' }
     }
 
-    clipboard.writeImage(image)
+    await writeClipboardNativeImage(image)
     return { ok: true }
   } catch (error) {
     return {
@@ -257,7 +258,7 @@ export async function saveWorkspaceClipboardImage(
     const currentFilePath = await resolveOpenTargetPath(payload.currentFilePath, payload.workspaceRoot, {
       allowBasenameFallback: false
     })
-    const image = clipboard.readImage()
+    const image = await readClipboardNativeImage()
     if (image.isEmpty()) {
       return { ok: false, message: 'Clipboard does not currently contain an image.' }
     }

@@ -26,6 +26,7 @@ export async function composeForwardedModelRequest(input: {
   serviceTier?: 'priority'
   modeInstruction?: string
   contextInstructions: readonly string[]
+  skillContextInstructions?: readonly string[]
   redactedRequestValues?: readonly string[]
   historyRoutesByTurnId: Readonly<Record<string, ModelHistoryRoute>>
   requestToolSpecs: readonly ModelToolSpec[]
@@ -75,6 +76,7 @@ export async function composeForwardedModelRequest(input: {
       : {}),
     ...(input.modeInstruction ? { modeInstruction: input.modeInstruction } : {}),
     contextInstructions: input.contextInstructions,
+    skillContextInstructions: input.skillContextInstructions,
     ...(input.redactedRequestValues?.length
       ? { redactedRequestValues: input.redactedRequestValues }
       : {}),

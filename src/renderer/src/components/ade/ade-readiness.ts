@@ -65,7 +65,7 @@ export function buildAdeReadinessChecks(input: {
     ? getModelProviderSettings(input.settings).localGateway.enabled
     : null
   return [
-    { id: 'provider', ok: provider.ok, detail: provider.detail, section: 'agents' },
+    { id: 'provider', ok: provider.ok, detail: provider.detail, section: 'providers' },
     {
       id: 'agents',
       ok: !input.rowsLoaded ? null : readyAgents > 0,

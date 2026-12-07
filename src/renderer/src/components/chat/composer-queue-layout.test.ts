@@ -40,12 +40,14 @@ describe('composer queue row layout', () => {
     expect(rule('.statusLabel')).not.toMatch(/flex: none/)
   })
 
-  it('moves the first row actions into the hover overlay when the tray is narrow', () => {
+  it('keeps the narrow menu reachable while hiding the other overlay actions until hover or keyboard focus', () => {
     const query = css.match(/@container composer-queue \(max-width: 480px\) \{([\s\S]*?)\n\}/)?.[1] ?? ''
     expect(rule('.dock')).toMatch(/container: composer-queue \/ inline-size;/)
     expect(rule(".row[data-first='true'] .actions", query)).toMatch(/position: absolute;/)
-    expect(rule(".row[data-first='true'] .actions", query)).toMatch(/opacity: 0;/)
-    expect(query).toMatch(/\.row\[data-first='true'\]:has\(:focus-visible\) \.actions/)
+    const idle = ".row:not(:hover, :has(:focus-visible), :has([aria-expanded='true'])) .actions"
+    expect(rule(idle, query)).toMatch(/pointer-events: none;/)
+    expect(rule(`${idle} > :not([aria-haspopup])`, query)).toMatch(/opacity: 0;/)
+    expect(rule('.actions > [aria-haspopup]', query)).toMatch(/pointer-events: auto;/)
   })
 
   it('keeps the paused count outside the ellipsized reason', () => {

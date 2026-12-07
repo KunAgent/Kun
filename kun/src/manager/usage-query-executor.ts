@@ -5,6 +5,7 @@ import type {
 } from '../contracts/usage-query.js'
 import type { SessionUsageRecord } from '../ports/session-store.js'
 import { UsageIndexUnavailableError } from './usage-errors.js'
+import { runtimeFileUrl } from '../runtime/runtime-file-paths.js'
 
 export const USAGE_QUERY_TIMEOUT_MS = 20_000
 const USAGE_QUERY_RESULT_TTL_MS = 1_000
@@ -92,7 +93,7 @@ export class UsageQueryExecutor {
     liveRecords: SessionUsageRecord[]
   ): Promise<SessionUsageAggregateResponse> {
     return new Promise((resolve, reject) => {
-      const worker = new Worker(new URL('./usage-query-worker.js', import.meta.url), {
+      const worker = new Worker(runtimeFileUrl(import.meta.url, 'manager/usage-query-worker.js'), {
         workerData: { sqlitePath: this.sqlitePath, query, liveRecords }
       })
       const timer = setTimeout(() => {

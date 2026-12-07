@@ -6,11 +6,74 @@
  */
 import type { WorkspaceRootSet } from '../workspace-roots.js'
 import type { HarnessId } from '../../contracts/harness.js'
+import type { ActingTurnModelRoute, TurnClientSurface } from '../../contracts/turns.js'
+import { FAST_CONTEXT_TOOL_NAME } from '../../adapters/tool/fast-context-tool-provider.js'
 import {
   HARNESS_TOKEN_PREFIX,
   type HarnessTokenService
 } from '../../harness/harness-token-service.js'
+import type { KunToolBridgeHost } from '../../harness/kun-tool-bridge-host.js'
+import { projectKunToolsMcpList } from '../../harness/providers/mcp-tool-list.js'
+import { buildDelegatedFastContextInstruction } from '../../prompt/kun-prompt-context.js'
 import { capabilityFlagOn, type McpServer } from './acp-schema.js'
+
+/**
+ * Stable session-level guidance for harnesses attached to Kun's MCP bridge.
+ * Lazy MCP clients (such as Devin) only list server names until the model
+ * explicitly queries `mcp_list_tools`, so name the server and its desktop
+ * canvas surface without granting ambient authority.
+ */
+export function buildKunToolsMcpInstruction(
+  serverName: string,
+  surface: TurnClientSurface,
+  options: { fastContext?: boolean; directTools?: boolean } = {}
+): string {
+  const desktopSurfaces = surface === 'gui'
+    ? 'the built-in editable Kun canvas (mcp_kun_canvas_canvas_create, mcp_kun_canvas_canvas_open, mcp_kun_canvas_canvas_read, mcp_kun_canvas_canvas_apply, mcp_kun_canvas_canvas_list, mcp_kun_canvas_canvas_export), UI design boards, interactive widgets, '
+    : ''
+  const fastContextSummary = options.fastContext ? 'fast repository retrieval (fast_context), ' : ''
+  if (options.directTools) {
+    return [
+      `Kun-managed capabilities (${fastContextSummary}${desktopSurfaces}MCP tools, skills, memory, media, and delegation) are registered directly as Kun tools when advertised for this turn.`,
+      ...(options.fastContext ? [buildDelegatedFastContextInstruction({ toolName: FAST_CONTEXT_TOOL_NAME })] : []),
+      'Use only the tools actually advertised for this turn; their execution remains governed by Kun approval and sandbox policy.'
+    ].join(' ')
+  }
+  const target = options.fastContext
+    ? (surface === 'gui' ? 'fast_context, a Kun canvas, or a Kun tool' : 'fast_context or a Kun tool')
+    : (surface === 'gui' ? 'a Kun canvas or Kun tool' : 'a Kun tool')
+  return [
+    `Kun-managed capabilities (${fastContextSummary}${desktopSurfaces}MCP tools, skills, memory, media, and delegation) are exposed on the "${serverName}" MCP server when advertised for this turn.`,
+    `If your client loads MCP tools lazily, list tools on "${serverName}" (for example via mcp_list_tools) before concluding ${target} is unavailable.`,
+    ...(options.fastContext
+      ? [buildDelegatedFastContextInstruction({ toolName: FAST_CONTEXT_TOOL_NAME, serverName })]
+      : []),
+    'Use only the tools actually advertised for this turn; their execution remains governed by Kun approval and sandbox policy.'
+  ].join(' ')
+}
+
+/** Check whether `fast_context` survives the harness's exact wire projection for this turn. */
+export async function isFastContextAdvertisedForTurn(
+  bridge: Pick<KunToolBridgeHost, 'listTools'> | undefined,
+  input: {
+    threadId: string
+    turnId: string
+    harnessId: string
+    actingModelRoute?: ActingTurnModelRoute
+  }
+): Promise<boolean> {
+  if (!bridge) return false
+  try {
+    const tools = await bridge.listTools(input.threadId, input.turnId, {
+      ...(input.actingModelRoute ? { actingModelRoute: input.actingModelRoute } : {})
+    })
+    return projectKunToolsMcpList(tools, input.harnessId).tools.some(
+      (tool) => tool.name === FAST_CONTEXT_TOOL_NAME
+    )
+  } catch {
+    return false
+  }
+}
 
 /** What an agent's `initialize` response advertises for MCP transports. */
 export type AcpMcpCapabilities = {

@@ -28,7 +28,12 @@ import {
   turnCompleteNotificationSource,
   watchTurnCompletionNotification
 } from './chat-store-runtime'
-import { collectRunningWatchTargets } from './chat-store-thread-activity-reconcile'
+import {
+  applyThreadRuntimeState,
+  collectRunningWatchTargets,
+  normalizeListedThreadActivity,
+  runtimeStateMatchesThread
+} from './chat-store-thread-activity-reconcile'
 import {
   persistSidebarActivityCheckpoints,
   readSidebarActivityCheckpoints,
@@ -197,12 +202,19 @@ async function runSync(
   })
   const runtimeStates = new Map<string, Awaited<ReturnType<typeof provider.getThreadState>>>()
   const missingRuntimeStateIds = new Set<string>()
-  const candidateIds = new Set(candidates.map((thread) => thread.id))
+  const candidateById = new Map(candidates.map((thread) => [thread.id, thread]))
   if (candidates.length > 0) {
     const results = await loadThreadStates(provider, candidates.map((thread) => thread.id))
+    const currentById = new Map(get().threads.map((thread) => [thread.id, thread]))
     for (const result of results) {
-      if (result.ok) runtimeStates.set(result.id, result.state)
-      else if (result.error.code === 'not_found') missingRuntimeStateIds.add(result.id)
+      if (!result.ok) {
+        if (result.error.code === 'not_found') missingRuntimeStateIds.add(result.id)
+        continue
+      }
+      const listed = candidateById.get(result.id)
+      if (listed && runtimeStateMatchesThread(result.state, currentById.get(result.id) ?? listed, listed)) {
+        runtimeStates.set(result.id, result.state)
+      }
     }
   }
   if (generation !== syncGeneration) return
@@ -215,7 +227,7 @@ async function runSync(
   }
   for (const thread of recentThreads) {
     if (
-      candidateIds.has(thread.id) &&
+      candidateById.has(thread.id) &&
       !runtimeStates.has(thread.id)
     ) continue
     nextCheckpoints.threads[thread.id] = {
@@ -260,7 +272,7 @@ async function runSync(
       const runtimeState = runtimeStates.get(thread.id)
       if (!summary) return thread
       if (
-        typeof thread.latestSeq === 'number' &&
+        !runtimeState && typeof thread.latestSeq === 'number' &&
         typeof summary.latestSeq === 'number' &&
         thread.latestSeq > summary.latestSeq
       ) return thread
@@ -268,8 +280,9 @@ async function runSync(
         checkpoints.threads[thread.id]?.checkpoint,
         summary
       )
-      const running = runtimeState ? threadLooksRunning(runtimeState) : threadLooksRunning(summary)
-      const latestTurnStatus = runtimeState?.latestTurnStatus
+      const listed = normalizeListedThreadActivity(summary, thread)
+      const activity = runtimeState ? applyThreadRuntimeState(listed, runtimeState) : listed
+      const running = threadLooksRunning(activity)
       if (running && thread.id !== state.activeThreadId && watchTurnCompletion[thread.id] !== true) {
         setWatched(thread.id)
         watchTurnCompletionNotification(
@@ -283,7 +296,7 @@ async function runSync(
         // restored watch must settle even on the initial/unchanged snapshot.
         clearWatched(thread.id)
         clearWatchedCompletionNotification(thread.id)
-        const outcome = completionOutcomeForTurnStatus(latestTurnStatus)
+        const outcome = completionOutcomeForTurnStatus(runtimeState.latestTurnStatus)
         if (changed && outcome) {
           unreadThreadIds = resolveUnreadCompletionForTurn(
             unreadThreadIds,
@@ -295,40 +308,27 @@ async function runSync(
         }
       }
       const updatedAt = summary.updatedAt
-      const latestSeq = typeof summary.latestSeq === 'number'
-        ? summary.latestSeq
-        : thread.latestSeq
+      const latestSeq = activity.latestSeq ?? thread.latestSeq
+      const turnCount = activity.turnCount ?? thread.turnCount
       const status = thread.archived ? thread.status : running ? 'running' : 'idle'
-      const latestTurnId = runtimeState?.latestTurnId ?? thread.latestTurnId
-      const nextLatestTurnStatus = latestTurnStatus ?? thread.latestTurnStatus
+      const { latestTurnId, latestTurnStatus } = activity
       if (
         thread.updatedAt === updatedAt &&
-        thread.latestSeq === latestSeq &&
-        thread.status === status &&
-        thread.latestTurnId === latestTurnId &&
-        thread.latestTurnStatus === nextLatestTurnStatus
+        thread.latestSeq === latestSeq && thread.turnCount === turnCount &&
+        thread.status === status && thread.latestTurnId === latestTurnId && thread.latestTurnStatus === latestTurnStatus
       ) return thread
       threadsChanged = true
       return {
         ...thread,
         updatedAt,
-        ...(typeof latestSeq === 'number' ? { latestSeq } : {}),
-        status,
-        ...(latestTurnId ? { latestTurnId } : {}),
-        ...(nextLatestTurnStatus ? { latestTurnStatus: nextLatestTurnStatus } : {})
+        latestSeq, turnCount, status, latestTurnId, latestTurnStatus
       }
     })
     if (threads.length !== state.threads.length) threadsChanged = true
     for (const summary of directlyVisibleUnknownThreads) {
       if (threads.some((thread) => thread.id === summary.id)) continue
       const runtimeState = runtimeStates.get(summary.id)
-      const running = runtimeState ? threadLooksRunning(runtimeState) : threadLooksRunning(summary)
-      threads.push({
-        ...summary,
-        status: summary.archived ? summary.status : running ? 'running' : 'idle',
-        ...(runtimeState?.latestTurnId ? { latestTurnId: runtimeState.latestTurnId } : {}),
-        ...(runtimeState?.latestTurnStatus ? { latestTurnStatus: runtimeState.latestTurnStatus } : {})
-      })
+      threads.push(runtimeState ? applyThreadRuntimeState(summary, runtimeState) : normalizeListedThreadActivity(summary))
       threadsChanged = true
     }
     if (threadsChanged) {
@@ -403,8 +403,41 @@ async function runSync(
       ? state.scheduledThreadActivities
       : nextScheduledActivities
     const stableThreads = threadsChanged ? threads : state.threads
+    const updatedById = threadsChanged ? new Map(threads.map((thread) => [thread.id, thread])) : null
+    let adeThreadsChanged = false
+    const nextAdeThreads = (state.adeThreads ?? []).filter((thread) => !deletedIds.has(thread.id)).map((thread) => {
+      const synced = updatedById?.get(thread.id)
+      if (!synced) {
+        const runtimeState = runtimeStates.get(thread.id)
+        if (!runtimeState) return thread
+        const applied = applyThreadRuntimeState(thread, runtimeState)
+        if (applied !== thread) adeThreadsChanged = true
+        return applied
+      }
+      if (
+        thread.updatedAt === synced.updatedAt &&
+        thread.latestSeq === synced.latestSeq &&
+        thread.turnCount === synced.turnCount &&
+        thread.status === synced.status &&
+        thread.latestTurnId === synced.latestTurnId &&
+        thread.latestTurnStatus === synced.latestTurnStatus
+      ) return thread
+      adeThreadsChanged = true
+      return {
+        ...thread,
+        updatedAt: synced.updatedAt,
+        latestSeq: synced.latestSeq,
+        turnCount: synced.turnCount,
+        status: synced.status,
+        latestTurnId: synced.latestTurnId,
+        latestTurnStatus: synced.latestTurnStatus
+      }
+    })
+    if (nextAdeThreads.length !== (state.adeThreads?.length ?? 0)) adeThreadsChanged = true
+    const stableAdeThreads = adeThreadsChanged ? nextAdeThreads : state.adeThreads
     if (
       stableThreads === state.threads &&
+      stableAdeThreads === state.adeThreads &&
       watchTurnCompletion === state.watchTurnCompletion &&
       unreadThreadIds === state.unreadThreadIds &&
       awaitingUserInputThreadIds === state.awaitingUserInputThreadIds &&
@@ -412,6 +445,7 @@ async function runSync(
     ) return state
     return {
       threads: stableThreads,
+      ...(stableAdeThreads !== state.adeThreads ? { adeThreads: stableAdeThreads } : {}),
       watchTurnCompletion,
       unreadThreadIds,
       awaitingUserInputThreadIds,

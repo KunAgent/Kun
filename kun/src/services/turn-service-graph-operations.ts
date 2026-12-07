@@ -273,8 +273,7 @@ async resumeGraphPlanningTurn(this: TurnService, input: {
         if (!lifecycle || lifecycle.state !== 'planning') {
           throw new TurnConflictError(`Graph planning draft is not resumable: ${input.turnId}`)
         }
-        const controller = new AbortController()
-        this['inflightTurns'].set(input.turnId, controller)
+        const controller = this.registerInflightTurn(input.turnId)
         this['deps'].inflight.begin({
           id: input.turnId,
           kind: 'model',
@@ -392,8 +391,7 @@ async resumeGraphLeadTurn(this: TurnService, input: {
           this['leasedTurns'].set(input.turnId, lease)
         }
         const now = this['deps'].nowIso()
-        const controller = new AbortController()
-        this['inflightTurns'].set(input.turnId, controller)
+        const controller = this.registerInflightTurn(input.turnId)
         this['deps'].inflight.begin({
           id: input.turnId,
           kind: 'model',

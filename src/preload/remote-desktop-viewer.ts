@@ -8,6 +8,7 @@ const bridge: ComputerViewerBridge = {
   invoke: (method, params) => ipcRenderer.invoke(channels.invoke, method, params),
   ice: () => ipcRenderer.invoke(channels.ice),
   restart: () => ipcRenderer.invoke(channels.restart),
+  resumeAfterLogin: () => ipcRenderer.invoke(channels.restart, true),
   systemLogin: address => navigator.userActivation.isActive ? ipcRenderer.invoke(channels.systemLogin, address) : Promise.reject(Error('DESKTOP_WINDOW_INACTIVE')),
   onEvent(listener) {
     const receive = (_event: Electron.IpcRendererEvent, value: ComputerViewerEvent) => listener(value)

@@ -347,4 +347,56 @@ describe('ThreadLifecycleFence persistence guard', () => {
     await turns.interruptTurn({ threadId: firstThreadId, turnId: first.turnId })
     await turns.interruptTurn({ threadId: secondThreadId, turnId: second.turnId })
   })
+
+  it('reads thread metadata once on standard delete and forwards it to onDeleting', async () => {
+    const rawThreadStore = new InMemoryThreadStore()
+    const fence = new ThreadLifecycleFence()
+    const threadStore = new LifecycleFencedThreadStore(rawThreadStore, fence)
+    const sessionStore = new LifecycleFencedSessionStore(new InMemorySessionStore(), fence)
+    const eventBus = new InMemoryEventBus()
+    const nowIso = () => '2026-07-10T00:00:00.000Z'
+    const events = new RuntimeEventRecorder({
+      eventBus,
+      sessionStore,
+      allocateSeq: (id) => eventBus.allocateSeq(id),
+      nowIso,
+      lifecycleFence: fence
+    })
+    let metadataReads = 0
+    const origGet = threadStore.get.bind(threadStore)
+    threadStore.get = async (id: string) => {
+      metadataReads += 1
+      return origGet(id)
+    }
+    const origGetMetadata = threadStore.getMetadata?.bind(threadStore)
+    if (origGetMetadata) {
+      ;(threadStore as { getMetadata?: (id: string) => Promise<ReturnType<typeof createThreadRecord> | null> }).getMetadata = async (id: string) => {
+        metadataReads += 1
+        return origGetMetadata(id)
+      }
+    }
+    let receivedMetadataId: string | null | undefined
+    const threads = new ThreadService({
+      threadStore,
+      deleteThreadStore: rawThreadStore,
+      sessionStore,
+      events,
+      ids: new SequentialIdGenerator(),
+      nowIso,
+      lifecycleFence: fence,
+      onDeleting: (_id, metadata) => {
+        receivedMetadataId = metadata?.id ?? null
+      }
+    })
+    await rawThreadStore.upsert(createThreadRecord({
+      id: 'thr_single_read',
+      title: 'Single read',
+      workspace: '/tmp/workspace',
+      model: 'model'
+    }))
+
+    await expect(threads.delete('thr_single_read')).resolves.toBe(true)
+    expect(metadataReads).toBe(1)
+    expect(receivedMetadataId).toBe('thr_single_read')
+  })
 })

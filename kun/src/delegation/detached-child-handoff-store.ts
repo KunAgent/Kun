@@ -77,10 +77,16 @@ export class DetachedChildHandoffStore {
   }
 
   async list(): Promise<DetachedChildHandoff[]> {
-    await this.ensureRoot()
-    const names = await readdir(this.root)
-    const values = await Promise.all(names
-      .filter((name) => name.endsWith('.json'))
+    let names: string[]
+    try {
+      names = await readdir(this.root)
+    } catch (error) {
+      if (isMissingFileError(error)) return []
+      throw error
+    }
+    const jsonNames = names.filter((name) => name.endsWith('.json'))
+    if (jsonNames.length === 0) return []
+    const values = await Promise.all(jsonNames
       .map((name) => readFile(join(this.root, name), 'utf8')
         .then((text) => DetachedChildHandoffSchema.parse(JSON.parse(text)))
         .catch(() => undefined)))

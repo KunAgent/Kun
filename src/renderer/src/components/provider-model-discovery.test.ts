@@ -16,6 +16,25 @@ vi.mock('./provider-mutation-flush', () => ({ flushProviderMutations: vi.fn() })
 afterEach(() => vi.unstubAllGlobals())
 
 describe('quick-add provider discovery through the IPC schema', () => {
+  it('keeps the built-in StepThesis model selectable without probing a model list', async () => {
+    const target = modelProviderPresetProfile(getModelProviderPreset('stepthesis')!, 'synthetic-plan-key')
+    const sharedConnectionFor = vi.fn(() => undefined)
+    const fetchModelsDevCatalogFor = vi.fn(async () => pendingPublicCatalog())
+    const probeModelProvider = vi.fn()
+    vi.stubGlobal('window', { kunGui: { probeModelProvider } })
+    const result = await discoverProviderModels(target, {
+      t: (key) => key, sharedConnectionFor, fetchModelsDevCatalogFor,
+      importPickedModels: vi.fn(async () => 0), setProbeStates: vi.fn()
+    })
+    expect(result).toEqual({ added: 0, firstChatModel: 'step-5', mergedProvider: target })
+    expect(target.modelProfiles['step-5']).toMatchObject({ contextWindowTokens: 1_000_000,
+      maxOutputTokens: 64_000, inputModalities: ['text', 'image'], outputModalities: ['text'],
+      supportsToolCalling: true, reasoning: { requestProtocol: 'openai-chat-completions' } })
+    expect(sharedConnectionFor).not.toHaveBeenCalled()
+    expect(fetchModelsDevCatalogFor).not.toHaveBeenCalled()
+    expect(probeModelProvider).not.toHaveBeenCalled()
+  })
+
   it('imports Magpie models before a shared connection is available', async () => {
     const preset = getModelProviderPreset('magpie')
     if (!preset) throw new Error('Magpie preset is missing')

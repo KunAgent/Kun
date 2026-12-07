@@ -1,4 +1,5 @@
 {
+  "workbenchRetryLoad": "Повторить",
   "appName": "Кун",
   "runtimeStatusRestarting": "Кун автоматически перезагружается…",
   "runtimeStatusRestartingAttempt": "Кун автоматически перезагружается (попытка {{attempt}}/{{max}})…",

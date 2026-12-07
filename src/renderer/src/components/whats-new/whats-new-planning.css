@@ -1,0 +1,267 @@
+/* 0.4.9: a quiet release header, one stack of highlights, and a fixed footer. */
+.kun-wn-dialog[data-release-layout='planning'] {
+  --wn-planning-panel: var(--ds-surface-elevated);
+  --wn-planning-line: var(--ds-border);
+  --wn-planning-tint: color-mix(in srgb, var(--ds-accent) 11%, var(--wn-planning-panel));
+  --wn-planning-hero: color-mix(in srgb, var(--ds-accent) 5%, var(--wn-planning-panel));
+  --wn-accent-ink: color-mix(in srgb, var(--ds-accent) 74%, #000);
+  --wn-primary-bg: var(--wn-accent-ink);
+  --wn-primary-fg: #fff;
+  --wn-planning-ok: color-mix(in srgb, var(--ds-success) 79%, #000);
+  --wn-planning-ok-bg: color-mix(in srgb, var(--ds-success) 10%, var(--wn-planning-panel));
+  width: min(840px, 100%);
+  max-height: min(740px, 100%);
+  border-radius: 22px;
+  background: var(--wn-planning-panel);
+}
+
+[data-theme='dark'] .kun-wn-dialog[data-release-layout='planning'] {
+  --wn-planning-hero: color-mix(in srgb, var(--ds-accent) 10%, var(--wn-planning-panel));
+  --wn-accent-ink: color-mix(in srgb, var(--ds-accent) 60%, #fff);
+  --wn-primary-bg: var(--ds-accent);
+  --wn-primary-fg: var(--ds-bg-main);
+  --wn-planning-ok: var(--ds-success);
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(164px, 244px);
+  align-items: center;
+  height: auto;
+  gap: 20px;
+  padding: 24px 32px;
+  border-bottom: 1px solid var(--wn-planning-line);
+  background: var(--wn-planning-hero);
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-heading {
+  position: static;
+  grid-area: 1 / 1;
+  min-width: 0;
+  gap: 8px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-workbench-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-research-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 9999px;
+  background: var(--wn-planning-ok-bg);
+  color: var(--wn-planning-ok);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-path {
+  font-size: 12px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-title {
+  margin: 0;
+  font-size: 30px;
+  letter-spacing: -0.025em;
+  line-height: 1.22;
+  overflow-wrap: anywhere;
+}
+
+.kun-wn-planning-intro {
+  max-width: 54ch;
+  margin: 0;
+  color: var(--wn-text-3);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.kun-wn-planning-preview {
+  grid-area: 1 / 2;
+  width: 100%;
+  height: auto;
+  max-height: 124px;
+  padding-right: 8px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-body {
+  gap: 8px;
+  padding: 16px 32px 20px;
+  overscroll-behavior: contain;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-label {
+  margin: 0;
+  color: var(--wn-text-3);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-highlights {
+  gap: 0;
+  margin: 0 0 4px;
+  border: 1px solid var(--wn-planning-line);
+  border-radius: 12px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-highlight {
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 0;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-highlight + .kun-wn-highlight {
+  border-top: 1px solid var(--wn-planning-line);
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-tile {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--wn-planning-tint);
+  color: var(--wn-accent-ink);
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-highlight-body {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] :is(.kun-wn-fixes, .kun-wn-more-features, .kun-wn-older) {
+  margin: 0;
+  padding-top: 0;
+  border: 1px solid var(--wn-planning-line);
+  border-radius: 10px;
+  background: transparent;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-disclosure {
+  padding-inline: 12px;
+  border-radius: 8px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-disclosure:focus-visible {
+  outline-offset: -2px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-older > .kun-wn-label {
+  padding: 8px 12px 0;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-count {
+  min-width: 24px;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  background: var(--wn-surface-2);
+  text-align: center;
+  font-size: 12px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-fix-list:not([hidden]) {
+  gap: 8px;
+  padding: 2px 12px 12px;
+  list-style: none;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-fixes .kun-wn-fix-list > li {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-fixes .kun-wn-fix-list svg {
+  color: var(--wn-planning-ok);
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-fix-list p {
+  margin: 2px 0 0;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-feature-list {
+  margin: 0;
+  border-inline: 0;
+  border-bottom: 0;
+  border-radius: 0 0 9px 9px;
+  background: transparent;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-footer {
+  padding: 12px 32px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-revisit {
+  color: var(--wn-text-3);
+  font-size: 12px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] .kun-wn-primary {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding-inline: 16px;
+}
+
+.kun-wn-dialog[data-release-layout='planning'] :is(.kun-wn-link, .kun-wn-primary, .kun-wn-revisit) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px), (max-height: 480px) {
+  .kun-wn:has(> .kun-wn-dialog[data-release-layout='planning']) {
+    padding: 16px;
+  }
+
+  .kun-wn-dialog[data-release-layout='planning'] :is(.kun-wn-hero, .kun-wn-body, .kun-wn-footer) {
+    padding-inline: 20px;
+  }
+
+  .kun-wn-dialog[data-release-layout='planning'] .kun-wn-hero {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 18px;
+  }
+
+  .kun-wn-dialog[data-release-layout='planning'] .kun-wn-heading {
+    padding-inline-end: 32px;
+  }
+
+  .kun-wn-dialog[data-release-layout='planning'] :is(.kun-wn-planning-preview, .kun-wn-revisit) {
+    display: none;
+  }
+
+  .kun-wn-dialog[data-release-layout='planning'] .kun-wn-title {
+    font-size: 24px;
+  }
+}
+
+@media (max-width: 410px) {
+  .kun-wn:has(> .kun-wn-dialog[data-release-layout='planning']) {
+    padding-inline: 12px;
+  }
+
+  .kun-wn-dialog[data-release-layout='planning'] :is(.kun-wn-hero, .kun-wn-body, .kun-wn-footer) {
+    padding-inline: 16px;
+  }
+
+  .kun-wn-dialog[data-release-layout='planning'] .kun-wn-highlight-body {
+    font-size: 12.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kun-wn-dialog[data-release-layout='planning'],
+  .kun-wn:has(> .kun-wn-dialog[data-release-layout='planning']) > .kun-wn-scrim {
+    animation: none;
+  }
+}

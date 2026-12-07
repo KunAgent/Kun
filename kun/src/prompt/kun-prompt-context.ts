@@ -143,6 +143,25 @@ export function appendKunTurnContextBlock(
   ])
 }
 
+/**
+ * Shared guidance for delegated third-party harnesses whenever Kun actually
+ * advertises `fast_context` on the current turn (SDK bridge, Cursor custom
+ * tools, MCP `/mcp/kun`, or Pi extension bridge). Never emit this block unless
+ * `fast_context` survived tool filtering for the active harness.
+ */
+export function buildDelegatedFastContextInstruction(input: {
+  toolName: string
+  serverName?: string
+}): string {
+  const ref = input.serverName
+    ? `\`${input.toolName}\` on the "${input.serverName}" MCP server (use its advertised tool name)`
+    : `\`${input.toolName}\``
+  return [
+    `For repository exploration, multi-file code search, symbol or call-path tracing, and pre-change context gathering, call ${ref} first with 1-4 non-overlapping \`tasks\` (pass \`hintPaths\` when relevant files or directories are already known).`,
+    '`fast_context` runs a budgeted read-only retrieval child (grep/glob/read) and returns compact file-and-line evidence instead of raw search dumps; after it returns (or if it fails), use native tools for narrow follow-up verification, edits, and final checks.'
+  ].join(' ')
+}
+
 function escapeAttribute(value: string): string {
   return value
     .replace(/&/g, '&amp;')

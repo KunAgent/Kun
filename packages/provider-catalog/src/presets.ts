@@ -26,6 +26,7 @@ import preset22 from './definitions/grok-subscription.json' with { type: 'json' 
 import preset23 from './definitions/opper.json' with { type: 'json' }
 import preset24 from './definitions/vercel-ai-gateway.json' with { type: 'json' }
 import preset25 from './definitions/stepfun.json' with { type: 'json' }
+import stepThesis from './definitions/stepthesis.json' with { type: 'json' }
 import preset26 from './definitions/openai-api.json' with { type: 'json' }
 import preset27 from './definitions/anthropic-api.json' with { type: 'json' }
 import preset28 from './definitions/gemini-api.json' with { type: 'json' }
@@ -87,6 +88,7 @@ export const PROVIDER_CATALOG: readonly ProviderCatalogPreset[] = validateProvid
   preset23,
   preset24,
   preset25,
+  stepThesis,
   preset26,
   preset27,
   preset28,

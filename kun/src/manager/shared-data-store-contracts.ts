@@ -190,6 +190,7 @@ export const ManagerDataRequestEnvelopeSchema = z.object({
 export type ManagerArtifactStoreOperation =
   | 'put'
   | 'releaseOwner'
+  | 'releaseOwners'
   | 'delete'
   | 'list'
   | 'get'
@@ -304,6 +305,15 @@ export function mutationTurnId(value: unknown): string | null {
     if (nested.success) return nested.data[key].turnId
   }
   return null
+}
+
+// Admission during storage recovery and client transport retries must agree on
+// reads. New operations are writes until explicitly reviewed.
+export const managerHistoryReads: Record<'thread' | 'session', readonly string[]> = {
+  thread: ['list', 'listPage', 'get', 'getMetadata', 'hasHistoryReference'],
+  session: ['itemHistoryVersion', 'loadItemSnapshot', 'loadEventsSince', 'loadEventPage', 'eventReplayFloorSeq',
+    'loadItems', 'searchItemText', 'loadItemPage', 'loadSession', 'highestSeq',
+    'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestUsageSnapshots']
 }
 
 export function isThreadMutation(operation: ManagerThreadStoreOperation): boolean {

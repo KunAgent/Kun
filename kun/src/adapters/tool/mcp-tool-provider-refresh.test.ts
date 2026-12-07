@@ -282,4 +282,59 @@ describe('mcp tool provider runtime reconnect catalog commit', () => {
     expect(built.connectedServers).toBe(1)
     expect(built.toolCount).toBe(2)
   })
+
+  it('keeps the built-in kun_canvas server directly exposed even when search mode activates', async () => {
+    const canvasClient = new MockMcpClient(
+      [
+        { name: 'canvas_create', description: 'Create canvas', inputSchema: { type: 'object', properties: {} } },
+        { name: 'canvas_open', description: 'Open canvas', inputSchema: { type: 'object', properties: {} } }
+      ],
+      vi.fn(async () => ({ ok: true }))
+    )
+    const docsClient = new MockMcpClient([], vi.fn(async () => ({ ok: true })))
+    docsClient.listTools
+      .mockResolvedValueOnce({ tools: descriptors(1, 'd') })
+      .mockResolvedValueOnce({ tools: descriptors(5, 'd') })
+
+    const mixedConfig = McpCapabilityConfig.parse({
+      enabled: true,
+      servers: { kun_canvas: server, docs: server },
+      search: {
+        enabled: true,
+        mode: 'auto',
+        autoThresholdToolCount: 5,
+        topKDefault: 5,
+        topKMax: 10,
+        minScore: 0.15
+      }
+    })
+    const built = await buildMcpToolProviders(mixedConfig, {
+      clientFactory: vi.fn(async (serverId) => (serverId === 'kun_canvas' ? canvasClient : docsClient))
+    })
+
+    expect(built.search.active).toBe(false)
+    expect(built.providers.map((provider) => provider.id)).toContain('mcp:kun_canvas')
+    expect(built.providers.map((provider) => provider.id)).toContain('mcp:docs')
+
+    const unregistered: string[] = []
+    await built.startBackgroundReconnect({
+      register: () => undefined,
+      unregister: (providerId) => unregistered.push(providerId),
+      replace: () => undefined
+    })
+
+    const refresh = built.providers
+      .flatMap((provider) => provider.tools)
+      .find((tool) => tool.name === 'mcp_refresh_catalog')!
+    await refresh.execute({}, context)
+
+    expect(built.search.active).toBe(true)
+    expect(unregistered).toContain('mcp:docs')
+    expect(unregistered).not.toContain('mcp:kun_canvas')
+    // Gateway tools (search + facade) plus the 2 always-direct kun_canvas tools stay advertised.
+    const gatewayCount = built.providers
+      .filter((provider) => provider.id === 'mcp:search' || provider.id === 'mcp:facade')
+      .reduce((total, provider) => total + provider.tools.length, 0)
+    expect(built.search.advertisedToolCount).toBe(gatewayCount + 2)
+  })
 })

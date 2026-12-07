@@ -1,33 +1,43 @@
 import type {
   ProjectBoardCard,
   ProjectBoardFilters,
+  ProjectBoardKanbanPhase,
   ProjectBoardStatus
 } from './project-board-types'
 
 const PRIORITY_ORDER = new Map([['P0', 0], ['P1', 1], ['P2', 2]])
+
+export function cardKanbanPhase(card: ProjectBoardCard): ProjectBoardKanbanPhase {
+  return card.phase ?? card.status
+}
 
 export function selectVisibleProjectBoardCards(input: {
   cards: ProjectBoardCard[]
   searchQuery: string
   filters: ProjectBoardFilters
   archived: boolean
+  threadId?: string | null
 }): ProjectBoardCard[] {
   const query = input.searchQuery.trim().toLocaleLowerCase()
   return input.cards.filter((card) => {
     if (card.archived !== input.archived) return false
+    if (input.threadId && card.source.threadId !== input.threadId) return false
     if (!input.archived && !input.filters.showCompleted && card.status === 'completed') return false
     if (input.filters.categories.length &&
       (card.category === 'plan' || !input.filters.categories.includes(card.category))) return false
     const priority = card.priority ?? 'none'
     if (input.filters.priorities.length && !input.filters.priorities.includes(priority)) return false
-    const source = card.kind === 'manual' ? 'manual' : 'plan'
-    if (input.filters.sources.length && !input.filters.sources.includes(source)) return false
+    const source = card.kind === 'manual' ? 'manual' : card.kind === 'agent_dispatch' ? 'dispatch' : 'plan'
+    if (input.filters.sources.length && !input.filters.sources.includes(source as 'manual' | 'plan')) return false
     if (!query) return true
+    const seqText = card.source.seq !== undefined ? `#${card.source.seq}` : ''
     return [
+      seqText,
       card.title,
       card.description,
       card.source.threadTitle,
-      card.source.sectionTitle
+      card.source.sectionTitle,
+      card.source.agentName
     ].filter(Boolean).some((value) => value?.toLocaleLowerCase().includes(query))
   }).sort(compareProjectBoardCards)
 }
@@ -39,6 +49,17 @@ export function groupProjectBoardCards(
     pending: cards.filter((card) => card.status === 'pending'),
     in_progress: cards.filter((card) => card.status === 'in_progress'),
     completed: cards.filter((card) => card.status === 'completed')
+  }
+}
+
+export function groupProjectBoardCardsByKanbanPhase(
+  cards: ProjectBoardCard[]
+): Record<ProjectBoardKanbanPhase, ProjectBoardCard[]> {
+  return {
+    pending: cards.filter((card) => cardKanbanPhase(card) === 'pending'),
+    in_progress: cards.filter((card) => cardKanbanPhase(card) === 'in_progress'),
+    needs_confirmation: cards.filter((card) => cardKanbanPhase(card) === 'needs_confirmation'),
+    completed: cards.filter((card) => cardKanbanPhase(card) === 'completed')
   }
 }
 

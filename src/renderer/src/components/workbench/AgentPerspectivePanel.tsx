@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
   AlertTriangle,
@@ -315,7 +316,7 @@ export function AgentPerspectivePanel({
               <>
                 <EventHero event={selected} />
                 <nav
-                  role="tablist"
+                  role="tablist" onKeyDown={selectTabByKey}
                   aria-label={t('agentPerspectiveDetailSections')}
                   className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-ds-border-muted px-2"
                 >
@@ -324,7 +325,7 @@ export function AgentPerspectivePanel({
                       key={item.id}
                       type="button"
                       role="tab"
-                      aria-selected={section === item.id}
+                      aria-selected={section === item.id} tabIndex={section === item.id ? 0 : -1}
                       onClick={() => setSection(item.id)}
                       className={`whitespace-nowrap border-b-2 px-2 py-2 text-[9px] font-medium transition ${
                         section === item.id

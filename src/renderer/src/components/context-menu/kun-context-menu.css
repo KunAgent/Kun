@@ -15,7 +15,7 @@
   animation: kun-context-menu-in 120ms var(--kun-ease-out, ease-out) both;
 }
 @keyframes kun-context-menu-in {
-  from { opacity: 0; transform: translateY(-3px); }
+  from { opacity: 0; transform: scale(.94); }
 }
 .kun-context-menu-item {
   display: flex;

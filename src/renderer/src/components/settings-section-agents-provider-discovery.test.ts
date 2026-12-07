@@ -17,8 +17,7 @@ import {
   rendererText,
   resetSharedProviderMutationCoordinatorForTests,
   vi,
-  type AntigravitySubscriptionModelCatalog, type ClaudeSubscriptionProbeResult,
-  type CursorSubscriptionModel,
+  type AntigravitySubscriptionModelCatalog,
   type ModelProviderProbeResult,
   type ModelProviderProfileV1,
   type ModelsDevCatalogResult,
@@ -82,14 +81,6 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
         }
       ]
     }))
-    const claudeSubscriptionStatus = vi.fn(async () => ({
-      loggedIn: true,
-      source: 'cli' as const
-    }))
-    const claudeSubscriptionProbe = vi.fn(async (): Promise<ClaudeSubscriptionProbeResult> => ({
-      ok: true as const,
-      latencyMs: 23
-    }))
     const geminiCliSubscriptionStatus = vi.fn(async () => ({
       installed: true,
       authenticated: true,
@@ -108,55 +99,26 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       path: '/Applications/Kun.app/Contents/Resources/agy'
     }))
     const geminiSubscriptionModels = vi.fn(async () => antigravityCatalog)
-    const cursorSubscriptionDiscover = vi.fn(async (): Promise<{
-      account: {
-        apiKeyName: string
-        userEmail?: string
-        userFirstName?: string
-        userLastName?: string
-      }
-      models: CursorSubscriptionModel[]
-    }> => ({
-      account: { apiKeyName: 'test-key', userEmail: 'cursor@example.com' },
-      models: [{ id: 'auto', displayName: 'Auto' }]
-    }))
-    const openExternal = vi.fn(async () => undefined)
     let mountedRenderers: ReactTestRenderer[] = []
 
     beforeEach(() => {
       ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
       probeModelProvider.mockClear()
       fetchModelsDevCatalog.mockClear()
-      claudeSubscriptionStatus.mockClear()
-      claudeSubscriptionProbe.mockReset()
-      claudeSubscriptionProbe.mockResolvedValue({ ok: true, latencyMs: 23 })
       geminiCliSubscriptionStatus.mockClear()
       geminiCliSubscriptionModels.mockClear()
       geminiSubscriptionCliStatus.mockClear()
       geminiSubscriptionModels.mockClear()
-      cursorSubscriptionDiscover.mockReset()
-      cursorSubscriptionDiscover.mockResolvedValue({
-        account: { apiKeyName: 'test-key', userEmail: 'cursor@example.com' },
-        models: [{ id: 'auto', displayName: 'Auto' }]
-      })
-      openExternal.mockClear()
       mountedRenderers = []
       vi.stubGlobal('window', {
         kunGui: {
           probeModelProvider,
           fetchModelsDevCatalog,
-          cursorSubscriptionDiscover,
           geminiCliSubscriptionStatus,
           geminiCliSubscriptionModels,
           geminiSubscriptionCliStatus,
           geminiSubscriptionModels,
-          onGeminiSubscriptionCliProgress: vi.fn(() => () => undefined),
-          openExternal,
-          claudeSubscriptionStatus,
-          claudeSubscriptionProbe,
-          claudeSubscriptionSdkStatus: vi.fn(async () => ({ installed: true })),
-          claudeSubscriptionModels: vi.fn(async () => []),
-          onClaudeSubscriptionSdkProgress: vi.fn(() => () => undefined)
+          onGeminiSubscriptionCliProgress: vi.fn(() => () => undefined)
         },
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
@@ -228,27 +190,6 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       Object.assign(window.kunGui, { runtimeRequest })
       return runtimeRequest
     }
-
-    it('opens the official Cursor User API Keys page from the connection form', async () => {
-      const settings = defaultModelProviderSettings()
-      const cursor = modelProviderPresetProfile(
-        getModelProviderPreset('cursor-subscription')!,
-        ''
-      )
-      const renderer = await mountProviders({
-        ...baseCtx(),
-        provider: { ...settings, providers: [...settings.providers, cursor] },
-        kun: { ...defaultKunRuntimeSettings(), providerId: cursor.id, model: 'auto' }
-      })
-
-      expect(activePanelText(renderer)).toContain('Enter an API key created in the Cursor dashboard.')
-      await act(async () => findButton(renderer, 'Get Cursor API key').props.onClick())
-
-      expect(openExternal).toHaveBeenCalledOnce()
-      expect(openExternal).toHaveBeenCalledWith(
-        'https://cursor.com/dashboard/api?section=user-keys#user-api-keys'
-      )
-    })
 
     it('renders Gemini CLI direct API as a keyless provider separate from Antigravity', async () => {
       const settings = defaultModelProviderSettings()
@@ -411,36 +352,6 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       expect(saved?.modelProfiles['claude-sonnet-4-6']?.metadata?.observations.some((row) => row.match === 'family' && row.values.contextWindowTokens === 200_000)).toBe(true)
     })
 
-    it('turns a stale Cursor discovery handler error into restart guidance', async () => {
-      cursorSubscriptionDiscover.mockRejectedValueOnce(
-        new Error(
-          "Error invoking remote method 'cursor-subscription:discover': "
-          + "Error: No handler registered for 'cursor-subscription:discover'"
-        )
-      )
-      const settings = defaultModelProviderSettings()
-      const cursor = modelProviderPresetProfile(
-        getModelProviderPreset('cursor-subscription')!,
-        'cursor-secret'
-      )
-      const renderer = await mountProviders({
-        ...baseCtx(),
-        provider: { ...settings, providers: [...settings.providers, cursor] },
-        kun: { ...defaultKunRuntimeSettings(), providerId: cursor.id, model: 'auto' }
-      })
-
-      await act(async () => {
-        findButton(renderer, 'Test connection').props.onClick()
-        await Promise.resolve()
-        await Promise.resolve()
-      })
-
-      expect(rendererText(renderer)).toContain(
-        'Connection failed: Fully quit Kun and reopen it, then try again.'
-      )
-      expect(rendererText(renderer)).not.toContain('No handler registered')
-    })
-
     it('offers the detected system proxy and lets users copy the probe error', async () => {
       probeModelProvider.mockResolvedValueOnce({
         ok: false,
@@ -513,140 +424,5 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       ) && JSON.stringify(patch).includes('"useProxy":false'))).toBe(true)
     })
 
-    it('imports Cursor mixed-vendor context, vision, and SDK aliases', async () => {
-      cursorSubscriptionDiscover.mockResolvedValueOnce({
-        account: { apiKeyName: 'test-key', userEmail: 'cursor@example.com' },
-        models: [{
-          id: 'gemini-3.6-flash',
-          displayName: 'Gemini 3.6 Flash',
-          aliases: ['gemini-flash-latest']
-        }]
-      })
-      fetchModelsDevCatalog.mockResolvedValueOnce({
-        status: 'ok',
-        providerKey: 'cursor-mixed',
-        providerName: 'Cursor',
-        matchMode: 'enrichment-only',
-        stale: false,
-        models: [{
-          id: 'gemini-3.6-flash',
-          providerKey: 'google',
-          inputModalities: ['text', 'image'],
-          outputModalities: ['text'],
-          contextWindowTokens: 1_048_576,
-          maxOutputTokens: 65_536,
-          reasoning: true,
-          toolCalling: true
-        }]
-      })
-      const settings = defaultModelProviderSettings()
-      const cursor = modelProviderPresetProfile(
-        getModelProviderPreset('cursor-subscription')!,
-        'cursor-secret'
-      )
-      const update = vi.fn()
-      const renderer = await mountProviders({
-        ...baseCtx(),
-        provider: { ...settings, providers: [...settings.providers, cursor] },
-        kun: { ...defaultKunRuntimeSettings(), providerId: cursor.id, model: 'auto' },
-        update
-      })
-
-      await act(async () => findButton(renderer, 'Models').props.onClick())
-      await act(async () => {
-        findButton(renderer, 'Fetch models').props.onClick()
-        await Promise.resolve()
-        await Promise.resolve()
-        await Promise.resolve()
-      })
-
-      expect(fetchModelsDevCatalog).toHaveBeenCalledWith({
-        providerId: 'cursor-subscription',
-        baseUrl: '',
-        forceRefresh: true,
-        modelHints: [{
-          id: 'gemini-3.6-flash',
-          aliases: ['gemini-flash-latest']
-        }]
-      })
-      expect(findButton(renderer, 'Import 1').props.disabled).toBe(false)
-      await act(async () => findButton(renderer, 'Import 1').props.onClick())
-
-      const updatedProviders = update.mock.calls[0]?.[0]?.provider?.providers as ModelProviderProfileV1[]
-      const updatedCursor = updatedProviders.find((item) => item.id === cursor.id)
-      expect(updatedCursor?.models).toEqual(['auto', 'gemini-3.6-flash'])
-      const profile = updatedCursor?.modelProfiles['gemini-3.6-flash']
-      expect(profile?.aliases).toEqual(['gemini-flash-latest'])
-      expect(profile?.contextWindowTokens).toBeUndefined()
-      expect(profile?.inputModalities).toEqual(['text'])
-      expect(profile?.metadata?.observations).toEqual(expect.arrayContaining([expect.objectContaining({
-        source: 'catalog', match: 'family', values: expect.objectContaining({ contextWindowTokens: 1_048_576 })
-      })]))
-    })
-
-    it('repairs missing metadata for an existing pulled Cursor model list', async () => {
-      fetchModelsDevCatalog.mockResolvedValueOnce({
-        status: 'ok',
-        providerKey: 'cursor-mixed',
-        providerName: 'Cursor',
-        matchMode: 'enrichment-only',
-        stale: false,
-        models: [{
-          id: 'gemini-3.6-flash',
-          providerKey: 'google',
-          inputModalities: ['text', 'image'],
-          outputModalities: ['text'],
-          contextWindowTokens: 1_048_576,
-          maxOutputTokens: 65_536,
-          reasoning: true,
-          toolCalling: true
-        }]
-      })
-      const settings = defaultModelProviderSettings()
-      const cursor = {
-        ...modelProviderPresetProfile(
-          getModelProviderPreset('cursor-subscription')!,
-          'cursor-secret'
-        ),
-        models: ['gemini-3.6-flash'],
-        modelProfiles: {}
-      }
-      const update = vi.fn()
-      const renderer = await mountProviders({
-        ...baseCtx(),
-        provider: { ...settings, providers: [...settings.providers, cursor] },
-        kun: {
-          ...defaultKunRuntimeSettings(),
-          providerId: cursor.id,
-          model: 'gemini-3.6-flash'
-        },
-        update
-      })
-
-      await act(async () => {
-        findButton(renderer, 'Models').props.onClick()
-        await Promise.resolve()
-        await Promise.resolve()
-        await Promise.resolve()
-      })
-
-      expect(fetchModelsDevCatalog).toHaveBeenCalledWith({
-        providerId: 'cursor-subscription',
-        baseUrl: '',
-        forceRefresh: false,
-        modelHints: [{
-          id: 'gemini-3.6-flash'
-        }]
-      })
-      const updatedProviders = update.mock.calls.at(-1)?.[0]?.provider?.providers as
-        | ModelProviderProfileV1[]
-        | undefined
-      const updatedCursor = updatedProviders?.find((item) => item.id === cursor.id)
-      const profile = updatedCursor?.modelProfiles['gemini-3.6-flash']
-      expect(profile?.contextWindowTokens).toBeUndefined()
-      expect(profile?.metadata?.observations).toEqual(expect.arrayContaining([expect.objectContaining({
-        source: 'catalog', match: 'family', values: expect.objectContaining({ contextWindowTokens: 1_048_576, maxOutputTokens: 65_536 })
-      })]))
-    })
   })
 })

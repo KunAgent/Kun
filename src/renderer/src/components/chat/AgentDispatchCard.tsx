@@ -2,7 +2,10 @@ import { useTeamWorkers } from '../workers/use-team-workers'
 import { useChatStore } from '../../store/chat-store'
 import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, GitBranch, ShieldCheck, Timer } from 'lucide-react'
+import { Check, Columns3, GitBranch, ShieldCheck, Timer } from 'lucide-react'
+import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
+import { useProjectBoardStore } from '../../project-board/project-board-store'
+import { requestOpenProjectBoardPanel } from '../../topic-brief/topic-brief-types'
 import {
   AgentDispatchIntentPublicSchema,
   type AgentDispatchAssignmentRoute,
@@ -88,6 +91,13 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
   const intentState = intent?.state
   // The editor belongs to a paused card; any other transition (resume elsewhere, cancel) closes it.
   useEffect(() => { if (intentState && intentState !== 'paused') setDraft(undefined) }, [intentState])
+  const normalizedWorkspace = normalizeWorkspaceRoot(intent?.recommendation.workspace)
+  const boardCard = useProjectBoardStore((state) => {
+    if (!normalizedWorkspace) return null
+    return state.snapshotByWorkspace[normalizedWorkspace]?.cards.find(
+      (card) => card.id === `dispatch:${id}` || card.source.dispatchIntentId === id
+    ) ?? null
+  })
   if (!intent) return <section className="rounded-2xl border border-ds-border bg-ds-card p-4 text-[13px] text-ds-muted" role="status">
     {error || t('dispatchIntent.loading')}
   </section>
@@ -152,6 +162,23 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
     </div> : null}
     <footer className="space-y-2.5 border-t border-ds-border-muted px-4 py-3">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ds-faint">
+        <button
+          type="button"
+          data-dispatch-open-board
+          onClick={() => requestOpenProjectBoardPanel({
+            highlightCardId: `dispatch:${id}`,
+            ...(boardCard?.source.seq !== undefined ? { highlightSeq: boardCard.source.seq } : {})
+          })}
+          className="inline-flex items-center gap-1 rounded bg-ds-subtle px-1.5 py-0.5 font-mono text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover hover:text-accent"
+          title={t('projectBoardOpen', { defaultValue: 'Open in board' })}
+        >
+          <Columns3 size={11} aria-hidden />
+          <span>
+            {boardCard?.source.seq !== undefined
+              ? `#${boardCard.source.seq}`
+              : t('rightPanelBoard', { defaultValue: 'Board' })}
+          </span>
+        </button>
         {workspaceName ? <span className="inline-flex min-w-0 items-center gap-1" title={recommendation.workspace}>
           <GitBranch size={12} className="shrink-0" aria-hidden /><span className="truncate">{workspaceName}</span>
         </span> : null}

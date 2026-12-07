@@ -15,6 +15,7 @@ import type { ThreadRecord } from '../contracts/threads.js'
 import type { RuntimeEventObserver } from './runtime-event-recorder.js'
 import { projectRuntimeEvent } from './activity-event-projection.js'
 import { rollupState } from './activity-rollup.js'
+import { isQueueExecutionBlocked, latestExecutedTurn } from '../domain/queue-execution-state.js'
 
 const DEFAULT_MAX_ROWS = 2_000
 const DEFAULT_CHANGES_CAPACITY = 4_096
@@ -292,7 +293,10 @@ export class ActivityStore implements RuntimeEventObserver {
       if (Date.parse(record.updatedAt) < cutoff) continue
       const lastTurn = record.turns[record.turns.length - 1]
       if (!lastTurn) continue
-      const patch = hydratedState(lastTurn.status)
+      const effectiveTurnStatus = lastTurn.status === 'queued' && isQueueExecutionBlocked(record)
+        ? (latestExecutedTurn(record)?.status ?? 'aborted')
+        : lastTurn.status
+      const patch = hydratedState(effectiveTurnStatus)
       if (!patch.mainState) continue
       this.register({
         unitId: record.id,
@@ -493,10 +497,15 @@ export class ActivityStore implements RuntimeEventObserver {
       }
     }
     if (this.rows.size <= maxRows) return
-    const idle = [...this.rows.values()]
-      .filter((row) => row.state === 'idle' || row.state === 'closed')
+    const evictable = [...this.rows.values()]
+      .filter((row) =>
+        row.state === 'idle' ||
+        row.state === 'closed' ||
+        row.state === 'done' ||
+        row.state === 'failed'
+      )
       .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt))
-    for (const row of idle) {
+    for (const row of evictable) {
       if (this.rows.size <= maxRows) break
       this.remove(row.unitId)
     }

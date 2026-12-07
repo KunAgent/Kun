@@ -1,5 +1,5 @@
 import { useId, useState, type ReactElement, type ReactNode } from 'react'
-import { ArrowRight, Check, Circle, CircleCheck, CircleDot, CircleSlash, CircleX } from 'lucide-react'
+import { ArrowRight, AtSign, Check, Circle, CircleCheck, CircleDot, CircleSlash, CircleX } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ThreadTodoItem, ThreadTodoList } from '../../../agent/types'
 import {
@@ -286,6 +286,43 @@ function TodoTrayRow({
     </span>
   ) : undefined
 
+  const hasRestingTrailing = Boolean(flag || owner)
+  const showHoverHint = canReference && !referenced
+  const trailing = hasRestingTrailing || referenced || showHoverHint ? (
+    <span
+      className="ds-composer-tray-todo-trailing"
+      data-has-rest={hasRestingTrailing ? 'true' : 'false'}
+      data-has-reveal={showHoverHint ? 'true' : 'false'}
+      data-referenced={referenced ? 'true' : undefined}
+    >
+      {hasRestingTrailing ? (
+        <span className="ds-composer-tray-todo-rest">
+          {flag ? <TrayStatusPill tone={TODO_FLAG_TONE[flag]}>{statusLabel}</TrayStatusPill> : null}
+          {owner ? <TodoOwnerLabel ownerThreadId={owner} compact={compact} /> : null}
+        </span>
+      ) : null}
+      {referenced ? (
+        <span
+          className="ds-composer-tray-ref-badge"
+          data-todo-referenced-badge={item.id}
+        >
+          <Check className="h-3 w-3" strokeWidth={2.3} aria-hidden="true" />
+          {t('composerTray.referencedAction')}
+        </span>
+      ) : null}
+      {showHoverHint ? (
+        <span
+          className="ds-composer-tray-todo-reveal"
+          data-todo-hover-ref={item.id}
+          aria-hidden="true"
+        >
+          <AtSign className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+          {t('composerTray.referenceAction')}
+        </span>
+      ) : null}
+    </span>
+  ) : undefined
+
   return (
     <TrayRow
       role="listitem"
@@ -317,29 +354,15 @@ function TodoTrayRow({
         : undefined}
       leading={<span aria-hidden="true" className="inline-flex"><TodoRowIcon state={state} /></span>}
       title={(
-        // One flex line, so the step text keeps the space: the owner name
-        // gives way first (down to its avatar), the meta stays at most 45%.
         <span className="flex min-w-0 items-baseline gap-2">
           <span className={`min-w-0 truncate ${textClass}`} title={item.content}>
             {flag ? null : <span className="sr-only">{statusLabel}: </span>}
             {item.content}
           </span>
           {current && !flag ? <TodoCurrentMeta item={item} live={live} /> : null}
-          {flag ? (
-            <TrayStatusPill tone={TODO_FLAG_TONE[flag]} className="ml-auto self-center">{statusLabel}</TrayStatusPill>
-          ) : null}
-          {owner ? <TodoOwnerLabel ownerThreadId={owner} compact={compact} className={flag ? undefined : 'ml-auto'} /> : null}
-          {referenced ? (
-            <span
-              className={`ds-composer-tray-ref-badge self-center ${!flag && !owner ? 'ml-auto' : ''}`.trim()}
-              data-todo-referenced-badge={item.id}
-            >
-              <Check className="h-3 w-3" strokeWidth={2.3} aria-hidden="true" />
-              {t('composerTray.referencedAction')}
-            </span>
-          ) : null}
         </span>
       )}
+      trailing={trailing}
       detail={detail}
     />
   )

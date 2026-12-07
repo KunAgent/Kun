@@ -1,8 +1,14 @@
+import { bindingEnvironment } from './daily-notes/account-sync'
 import { nativeAgentNetworkLaunchEnvironment } from './runtime/native-agent-network'
 import { rememberManagerStartupInput } from './runtime/kun-startup-manager-recovery'
 import { desktopProcessStack } from './runtime/desktop-process-stack'
 import { app } from 'electron'
 import { spawnOwnedProcess, stopOwnedProcess } from '../../kun/src/process/owned-process.js'
+import {
+  isHostedRuntimeChild,
+  stopHostedRuntimeChild,
+  tryLaunchHostedRuntimeInManager
+} from './runtime/hosted-runtime-child'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -282,6 +288,10 @@ function expandHomePath(path: string): string {
 export function isKunChildRunning(): boolean {
   return processController.isRunning()
 }
+/** An exact child identity to recheck after asynchronous idle probes. */
+export function currentKunChild(): { readonly pid?: number } | null {
+  return processController.isRunning() ? processController.child : null
+}
 function isCurrentKunChildPid(pid: number): boolean {
   return processController.isCurrentPid(pid)
 }
@@ -504,6 +514,7 @@ async function prepareKunLaunch(
     KUN_OPENALEX_MAILTO: paperSearch.search.openAlexMailto || paperSearch.scholar.crossrefMailto || '',
     KUN_UNPAYWALL_EMAIL: paperSearch.search.unpaywallEmail || '',
     KUN_PPT_TOOLCHAIN_DIR: pptToolchainDirectory,
+    ...bindingEnvironment(),
     KUN_DAILY_NOTES_DIR: join(app.getPath('userData'), 'daily-notes'),
     ...(activeProviderKind ? { KUN_RUNTIME_PROVIDER_KIND: activeProviderKind } : {}),
     ...(claudeBinary ? { KUN_CLAUDE_BINARY: claudeBinary } : {}),
@@ -561,20 +572,33 @@ async function startKunChildOnce(
   }
   const launch = await prepareKunLaunch(settings, runtime)
   desktopProcessStack.assertCanStart()
-  const startedChild = await spawnOwnedProcess(launch.command, launch.args, {
-    env: {
-      ...launch.env,
-      KUN_RUNTIME_TOKEN: runtime.runtimeToken,
-      KUN_RUNTIME_LAUNCH_MODE: 'gui',
-      [KUN_RUNTIME_CLIENT_OWNER_KIND_ENV]: 'gui'
-    },
+  const runtimeEnv: NodeJS.ProcessEnv = {
+    ...launch.env,
+    KUN_RUNTIME_TOKEN: runtime.runtimeToken,
+    KUN_RUNTIME_LAUNCH_MODE: 'gui',
+    [KUN_RUNTIME_CLIENT_OWNER_KIND_ENV]: 'gui'
+  }
+  const hostedChild = tryLaunchHostedRuntimeInManager({
+    binaryPath: runtime.binaryPath,
+    hasManagerBinding: Boolean(mainManagerBinding),
+    managerChild: desktopProcessStack.managerChild(),
+    launchArgs: launch.args,
+    env: runtimeEnv,
+    timeoutMs: desktopProcessStack.startupAttempt
+      ? Math.max(5_000, desktopProcessStack.startupAttempt.workDeadline - performance.now())
+      : 60_000
+  })
+  const startedChild = hostedChild ?? await spawnOwnedProcess(launch.command, launch.args, {
+    env: runtimeEnv,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     beforeLaunch: async () => desktopProcessStack.assertCanStart(),
     ownerLossGraceMs: 20_000
   })
   processController.child = startedChild
   try { desktopProcessStack.assertCanStart() } catch (error) {
-    await stopOwnedProcess(startedChild, { graceMs: 0, timeoutMs: 3_000 })
+    if (!await stopHostedRuntimeChild(startedChild, 3_000)) {
+      await stopOwnedProcess(startedChild, { graceMs: 0, timeoutMs: 3_000 })
+    }
     processController.clearChild(startedChild)
     throw error
   }
@@ -583,7 +607,7 @@ async function startKunChildOnce(
   const startedLogCapture = createKunChildLogCapture(startedChild.pid)
   processController.logCapture = startedLogCapture
   processController.stderrTail = ''
-  startedLogCapture.logLifecycle(`spawned on port ${runtime.port} using data dir ${launch.dataDir}`)
+  startedLogCapture.logLifecycle(`${hostedChild ? 'hosted in service-manager' : 'spawned'} on port ${runtime.port} using data dir ${launch.dataDir}`)
   startedChild.stdout?.on('data', startedLogCapture.captureStdout)
   startedChild.stderr?.on('data', (chunk: Buffer | string) => {
     processController.stderrTail = appendTail(
@@ -645,19 +669,23 @@ export async function stopKunChildAndWait(options: { deadline?: number } = {}): 
   processController.markIntentionalStop(stoppingChild)
   const capture = processController.logCapture
   const deadline = options.deadline ?? Date.now() + 15_000
-  if (stoppingChild.exitCode === null && stoppingChild.signalCode === null) {
-    try {
-      if (stoppingChild.connected) {
-        stoppingChild.send({ type: 'kun-runtime-stop' }, () => undefined)
+  if (isHostedRuntimeChild(stoppingChild)) {
+    await stopHostedRuntimeChild(stoppingChild, Math.max(1_000, Math.min(10_000, deadline - Date.now())))
+  } else {
+    if (stoppingChild.exitCode === null && stoppingChild.signalCode === null) {
+      try {
+        if (stoppingChild.connected) {
+          stoppingChild.send({ type: 'kun-runtime-stop' }, () => undefined)
+        }
+        if (process.platform !== 'win32') stoppingChild.kill('SIGTERM')
+      } catch {
+        /* already gone */
       }
-      if (process.platform !== 'win32') stoppingChild.kill('SIGTERM')
-    } catch {
-      /* already gone */
     }
+    await waitForKunChildExit(stoppingChild, Math.max(0, Math.min(10_000, deadline - Date.now() - 1_000)))
+    // A direct child's exit is not proof that its shell/helper descendants died.
+    await stopOwnedProcess(stoppingChild, { graceMs: 0, timeoutMs: Math.max(1, deadline - Date.now()) })
   }
-  await waitForKunChildExit(stoppingChild, Math.max(0, Math.min(10_000, deadline - Date.now() - 1_000)))
-  // A direct child's exit is not proof that its shell/helper descendants died.
-  await stopOwnedProcess(stoppingChild, { graceMs: 0, timeoutMs: Math.max(1, deadline - Date.now()) })
   processController.clearChild(stoppingChild)
   if (capture) {
     processController.logCapture = null

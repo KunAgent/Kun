@@ -1,7 +1,8 @@
 import type { AgentIdentity } from '../contracts/agent-identities.js'
 import { resolveThreadAgentSurface } from '../domain/thread.js'
 import {
-  ConfirmWorkbenchLinkSchema, ResolveWorkbenchLinkSchema, WatchWorkbenchThreadSchema, WORKBENCH_ACTIVE_STATUSES, WORKBENCH_LIMITS,
+  ConfirmWorkbenchLinkSchema, ResolveWorkbenchLinkSchema, SnoozeWorkbenchLinkSchema, WatchWorkbenchThreadSchema,
+  WORKBENCH_ACTIVE_STATUSES, WORKBENCH_LIMITS, WORKBENCH_SNOOZABLE_STATUSES,
   isWorkbenchTerminal, WorkbenchRequestSchema, type WorkbenchLink, type WorkbenchLinkEntry
 } from '../contracts/workbench-links.js'
 import { interactionFingerprint, interactionId, interactionReplay, interactionRoom } from '../rooms/room-interaction-store.js'
@@ -14,6 +15,7 @@ import { firstScheduleAt, seriesHasLiveChild } from './schedule.js'
 import { updateWorkbenchDispatch } from './dispatch.js'
 import { reconcileWorkbenchCancellation } from './task-admission.js'
 import { projectWorkbenchReplacement } from './dispatch-replacement.js'
+import { resumeWaitingLinkPatch } from './usage-limit-wait.js'
 
 const LONG_RUNNING = ['code_task', 'work_task'] as const
 
@@ -129,9 +131,11 @@ export async function requestWorkbenchCancel(bridge: WorkbenchBridge, roomId: st
     return updateWorkbenchLink(bridge.store, roomId, linkId, () => ({ status: 'ended', scheduledFor: undefined }),
       decision ? { expectedRevision: decision.expectedRevision } : {})
   }
-  if (link.status === 'scheduled' || link.status === 'missed' || link.status === 'plan_ready') {
-    return updateWorkbenchLink(bridge.store, roomId, linkId, () => ({ status: 'cancelled', scheduledFor: undefined, cancelRequested: true }),
-      decision ? { expectedRevision: decision.expectedRevision } : {})
+  if (link.status === 'scheduled' || link.status === 'missed' || link.status === 'plan_ready' || link.status === 'waiting') {
+    return updateWorkbenchLink(bridge.store, roomId, linkId, () => ({
+      status: 'cancelled', scheduledFor: undefined, waitReason: undefined, waitUntil: undefined, waitDetail: undefined,
+      snoozedUntil: undefined, cancelRequested: true
+    }), decision ? { expectedRevision: decision.expectedRevision } : {})
   }
   if ((link.kind === 'code_task' || link.kind === 'work_task') &&
     !(link.status === 'awaiting_confirmation' && !link.dispatchIntentId)) {
@@ -219,8 +223,25 @@ export async function runNowWorkbenchLink(bridge: WorkbenchBridge, roomId: strin
   }
   if (replay) return replay
   const result = await decide(bridge, roomId, linkId, 'run-now', input, (current) => {
+    if (current.status === 'waiting') return resumeWaitingLinkPatch(current)
     if (current.status !== 'scheduled' && current.status !== 'missed') throw new RoomStoreConflictError('task is not scheduled', current.revision)
-    return { status: 'queued', scheduledFor: undefined, error: undefined }
+    return { status: 'queued', scheduledFor: undefined, snoozedUntil: undefined, error: undefined }
+  })
+  bridge.wake()
+  return result
+}
+
+/** Suppresses active attention badges until `until` (or clears snooze when `until` is null). */
+export async function snoozeWorkbenchLink(bridge: WorkbenchBridge, roomId: string, linkId: string, raw: unknown) {
+  const input = SnoozeWorkbenchLinkSchema.parse(raw)
+  if (input.until !== null && Date.parse(input.until) <= Date.now()) {
+    throw new RoomStoreConflictError('snooze time must be in the future')
+  }
+  const result = await decide(bridge, roomId, linkId, 'snooze', input, (current) => {
+    if (input.until !== null && !WORKBENCH_SNOOZABLE_STATUSES.includes(current.status)) {
+      throw new RoomStoreConflictError('task cannot be snoozed in its current state', current.revision)
+    }
+    return { snoozedUntil: input.until ?? undefined }
   })
   bridge.wake()
   return result

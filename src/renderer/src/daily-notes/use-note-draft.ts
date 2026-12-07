@@ -12,6 +12,14 @@ type Draft = Page & {
 
 const unsavedDrafts = new Map<string, DailyNoteSnapshot>()
 
+export function clearRemovedNotebookDrafts(scopes:readonly string[]) {
+  const retired=new Set(scopes)
+  if(!retired.size)return
+  const belongs=(key:string)=>{const match=/^kun\.dailyNotes\.draft\.v1\.(?:window|docked)\.(account-[a-f0-9-]{36})\./.exec(key);return !!match && retired.has(match[1])}
+  for(const key of unsavedDrafts.keys())if(belongs(key))unsavedDrafts.delete(key)
+  try{for(const key of Object.keys(localStorage))if(belongs(key))localStorage.removeItem(key)}catch{/* Local storage may be unavailable. */}
+}
+
 function readDraft(key: string): DailyNoteSnapshot | undefined {
   const remembered = unsavedDrafts.get(key)
   if (remembered) return remembered
@@ -45,11 +53,12 @@ export function useNoteDraft(
   api: DailyNotesApi,
   surface: 'window' | 'docked',
   recordSummary: (day: string, markdown: string) => void,
-  onSaved: (day: string) => void
+  onSaved: (day: string) => void, scope?: string
 ) {
   const [page, setPage] = useState<Page>()
   const current = useRef<Draft>(undefined)
-  const draftKey = useCallback((day: string) => `kun.dailyNotes.draft.v1.${surface}.${day}`, [surface])
+  const draftKey = useCallback((day: string, owner = surface) =>
+    `kun.dailyNotes.draft.v1.${owner}.${scope && scope !== 'local' ? scope + '.' : ''}${day}`, [surface, scope])
 
   const publish = useCallback((target: Draft) => {
     if (current.current !== target) return
@@ -90,12 +99,13 @@ export function useNoteDraft(
         const ownsStoredDraft = stored?.markdown === latest && stored.revision === revision
         target.revision = result.revision
         if (latest === markdown) {
+          if(result.markdown!==undefined)target.markdown=result.markdown
           clearDraft(key, markdown, revision)
           target.status = 'saved'
           return
         }
         // Only a successful save advances the base of edits made during I/O.
-        if (!ownsStoredDraft) {
+        if (!ownsStoredDraft || (result.markdown!==undefined && result.markdown!==markdown)) {
           target.status = 'conflict'
           return
         }
@@ -109,15 +119,18 @@ export function useNoteDraft(
     })
   }, [api, draftKey, onSaved, publish])
 
-  const edit = useCallback((day: string, markdown: string) => {
+  const edit = useCallback((day: string, content: string | ((markdown: string) => string)): boolean => {
     const target = current.current
-    if (!target || target.day !== day || target.markdown === markdown) return
+    if (!target || target.day !== day) return false
+    const markdown = typeof content === 'string' ? content : content(target.markdown)
+    if (target.markdown === markdown) return false
     target.refresh += 1
     target.markdown = markdown
     writeDraft(draftKey(day), markdown, target.revision)
     recordSummary(day, markdown)
     save(target)
     publish(target)
+    return true
   }, [draftKey, publish, recordSummary, save])
 
   const finish = useCallback(async (): Promise<boolean> => {
@@ -160,5 +173,41 @@ export function useNoteDraft(
     replace(day, latest)
   }, [api, draftKey, replace])
 
-  return { current, page, replace, edit, finish, refresh, retry, copyDraftAndReload }
+  const canWriteDay = useCallback((day: string): boolean => {
+    const target = current.current
+    if (target && !isClean(target)) return false
+    return !readDraft(draftKey(day, 'window')) && !readDraft(draftKey(day, 'docked'))
+  }, [draftKey])
+
+  const applyToDay = useCallback(async (
+    day: string, change: (markdown: string) => string | null
+  ): Promise<DailyNoteSnapshot | null> => {
+    if (!await finish() || !canWriteDay(day)) return null
+    const target = current.current
+    if (target?.day === day) {
+      const next = change(target.markdown)
+      if (next === null) return null
+      if (next !== target.markdown) edit(day, next)
+      if (!await finish() || current.current !== target) return null
+      return { markdown: target.markdown, revision: target.revision }
+    }
+    try {
+      const snapshot = await api.read(day)
+      if (!canWriteDay(day) || current.current !== target) return null
+      const next = change(snapshot.markdown)
+      if (next === null) return null
+      if (next === snapshot.markdown) return snapshot
+      const result = await api.save(day, next, snapshot.revision)
+      if (result.status !== 'saved') return null
+      const markdown = result.markdown ?? next
+      if (current.current?.day === day) await refresh(day)
+      else recordSummary(day, markdown)
+      onSaved(day)
+      return { markdown, revision: result.revision }
+    } catch {
+      return null
+    }
+  }, [api, canWriteDay, edit, finish, onSaved, recordSummary, refresh])
+
+  return { current, page, replace, edit, finish, refresh, retry, copyDraftAndReload, applyToDay, canWriteDay }
 }

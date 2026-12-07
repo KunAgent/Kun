@@ -4,6 +4,7 @@ import type {
   ModelProviderProfileV1
 } from '@shared/app-settings'
 import { modelProviderRequiresApiKey } from '@shared/app-settings-provider-core'
+import { resolveModelProviderPresetSource } from '@shared/model-provider-presets'
 import type { ModelsDevCatalogResult } from '@shared/kun-gui-api'
 import type { Dispatch, SetStateAction } from 'react'
 import { sharedModelConnectionHasUsableCredential } from '../lib/provider-credential-readiness'
@@ -61,6 +62,10 @@ export async function discoverProviderModels(
     setProbeStates: Dispatch<SetStateAction<Record<string, ProbeState>>>
   }
 ): Promise<ProviderModelDiscovery> {
+  const source = resolveModelProviderPresetSource(target)
+  if (source?.mode === 'api' && source.preset.noList) {
+    return { added: 0, firstChatModel: target.models[0], mergedProvider: target }
+  }
   const { t, providerProxy, sharedConnectionFor, fetchModelsDevCatalogFor, importPickedModels, setProbeStates } = deps
   // The committed profile is always secret-free, so the probe-state
   // fingerprint must be computed without the draft key — otherwise the

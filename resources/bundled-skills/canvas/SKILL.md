@@ -1,8 +1,3 @@
----
-name: canvas
-description: "Create and edit Kun Design screens, editable shapes, diagrams, design systems, layouts, and motion."
----
-
 # Kun Canvas
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

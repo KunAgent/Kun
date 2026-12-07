@@ -22,7 +22,7 @@ type Dependencies = {
   event?(value: ComputerViewerEvent): void
   openSystemLogin?(protocol: SystemLoginProtocol, address: unknown, current: () => boolean): Promise<void>
 }
-type Active = { hostId: string; name: string; phase: 'opening' | 'connected' | 'closing' | 'unconfirmed'; pairing?: boolean; preflight?: boolean; gameSupported?: boolean; startId?: string; session?: DesktopSession; generation: number }
+type Active = { hostId: string; name: string; phase: 'opening' | 'connected' | 'closing' | 'unconfirmed'; pairing?: boolean; preflight?: boolean; grantCurrent?: () => boolean; gameSupported?: boolean; startId?: string; session?: DesktopSession; generation: number }
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value)
 
 /** The trusted controller owns credentials and the stop record even after its viewer is destroyed. */
@@ -210,11 +210,22 @@ export class ComputerAccessService {
       delay = Math.min(1500, delay * 2)
     }
   }
-  async open(hostId: string) {
+  /** Only a new window can request pairing. Every retry in the same window must retain the original grant. */
+  returnPermission(hostId: string) {
+    const generation = this.generation, owner = this.owner
+    const previous = this.devices.find(item => item.id === hostId)
+    return () => {
+      const device = this.devices.find(item => item.id === hostId)
+      return !this.ending && this.generation === generation && !!owner && this.owner === owner &&
+        !!previous?.grantId && device?.grantId === previous.grantId && device.installationId === previous.installationId
+    }
+  }
+  async open(hostId: string, returning?: () => boolean) {
     await this.refresh()
     await this.requireMax(true)
     if (this.active) throw Error(this.active.phase === 'unconfirmed' ? 'DESKTOP_CLEANUP_UNCONFIRMED' : 'DESKTOP_BUSY')
     const device = this.device(hostId)
+    if (returning && (!device.grantId || !returning())) throw Error('DESKTOP_AUTHORITY_CHANGED')
     this.gate.claim(this.gateKey, 'outgoing')
     const active: Active = { hostId, name: device.name, phase: 'opening', pairing: !device.grantId, preflight: true, generation: this.generation }
     this.active = active; this.closing = undefined
@@ -233,6 +244,8 @@ export class ComputerAccessService {
       if (!access.viewAllowed) throw Error('DESKTOP_VIEW_REQUIRED')
       if (!access.capabilities.includes(DESKTOP_DEVICE_CAPABILITY) || !access.capabilities.includes(DESKTOP_SCOPED_CAPABILITY)) throw Error('COMPUTER_HOST_UPDATE_REQUIRED')
       if (access.busy) throw Error('DESKTOP_BUSY')
+      if (returning && !returning()) throw Error('DESKTOP_AUTHORITY_CHANGED')
+      active.grantCurrent = this.returnPermission(hostId)
       active.gameSupported = access.capabilities.includes(DESKTOP_GAME_CAPABILITY)
       return this.configuration()
     } catch (error) { if (!active.startId) this.finished(active); throw error }
@@ -243,9 +256,14 @@ export class ComputerAccessService {
     const active = this.active, client = this.client
     const cleanup = DESKTOP_STOP_METHODS.has(method) || method === 'desktop.session.get' || method === 'desktop.control.release'
     if (!active || !client?.online || this.ending && !cleanup) throw Error('DESKTOP_SESSION_EXPIRED')
+    // The viewer may have waited for a display choice since its preflight. Check the directory
+    // again before starting. Stop and cancellation must remain available after a revocation.
+    if (method === 'desktop.session.start') await this.refresh()
     if (!cleanup) await this.requireMax(method === 'desktop.session.start' || method === 'desktop.control.acquire')
     if (this.active !== active) throw Error('DESKTOP_SESSION_EXPIRED')
     if (!cleanup && ['closing', 'unconfirmed'].includes(active.phase)) throw Error('DESKTOP_CLEANUP_UNCONFIRMED')
+    if (!cleanup && active.grantCurrent && !active.grantCurrent()) throw Error('DESKTOP_AUTHORITY_CHANGED')
+    if (method === 'desktop.session.start') this.device(active.hostId)
     if (!cleanup && this.pending >= 4) throw Error('BACKPRESSURE')
     const value = params as Record<string, any>
     if (method === 'desktop.session.start') {

@@ -220,6 +220,9 @@ exports[`preset request URLs > builds stable URLs for every preset, region and p
     "chat_completions": "https://api.stepfun.com/step_plan/v1/chat/completions",
     "messages": "https://api.stepfun.com/step_plan/v1/messages",
   },
+  "stepthesis": {
+    "chat_completions": "https://co.air-outer.com/v1/chat/completions",
+  },
   "tencent-tokenhub": {
     "chat_completions": "https://tokenhub.tencentmaas.com/v1/chat/completions",
     "messages": "https://tokenhub.tencentmaas.com/v1/messages",

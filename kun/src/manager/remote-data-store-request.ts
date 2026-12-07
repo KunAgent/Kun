@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { MANAGER_MUTATION_REPLAY_CAPABILITY } from '../contracts/manager-request-replay.js'
 import { requestManagerJson, type ServiceManagerConnection } from './manager-client.js'
-import { isSessionMutation, isThreadMutation } from './shared-data-store-contracts.js'
+import { isSessionMutation, isThreadMutation, managerHistoryReads } from './shared-data-store-contracts.js'
 import { mutationFenceForValue } from './turn-mutation-context.js'
 import { currentNativeFollowUpWriteScope } from './native-followup-write-scope.js'
 import { isServiceManagerTimeoutError } from './usage-errors.js'
@@ -35,7 +35,8 @@ export async function callManagerStore(
   // Only short-budget reads get a second full budget. A 120 s timeline read
   // that already consumed its deadline must not double the turn's stall, and a
   // mutation may have reached the Manager, so it is never replayed this way.
-  const budgets = isManagerStoreRead(store, operation) && timeoutMs <= MANAGER_USAGE_REQUEST_TIMEOUT_MS
+  const read = isManagerStoreRead(store, operation)
+  const budgets = read && timeoutMs <= MANAGER_USAGE_REQUEST_TIMEOUT_MS
     ? MANAGER_READ_TIMEOUT_BUDGETS
     : 1
   for (let budget = 1; ; budget += 1) {
@@ -43,7 +44,8 @@ export async function callManagerStore(
       const response = await requestManagerJson(manager, `/v1/data/${store}/${operation}`, {
         method: 'POST',
         signal,
-        retrySafe: isManagerStoreRead(store, operation) || replay !== undefined,
+        retrySafe: read || replay !== undefined,
+        retryRejectedMutation: turnFence && replay ? 'fenced-turn' : !read && (store === 'thread' || store === 'session'),
         ...(replay ? { maxAttempts: 5 } : {}),
         body: store === 'thread' || store === 'session'
           ? { value: value ?? {}, ...(turnFence ? { turnFence } : {}),
@@ -83,10 +85,7 @@ export function resolveManagerDataRequestTimeoutMs(
 /** Explicit read allowlist: new/unknown RPCs fail closed rather than replay writes. */
 export function isManagerStoreRead(store: ManagerStore, operation: string): boolean {
   const reads: Record<ManagerStore, readonly string[]> = {
-    thread: ['list', 'listPage', 'get', 'getMetadata', 'hasHistoryReference'],
-    session: ['itemHistoryVersion', 'loadItemSnapshot', 'loadEventsSince', 'loadEventPage', 'eventReplayFloorSeq',
-      'loadItems', 'searchItemText', 'loadItemPage', 'loadSession', 'highestSeq',
-      'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestUsageSnapshots'],
+    ...managerHistoryReads,
     artifact: ['list', 'get', 'readRange', 'stat'],
     memory: [
       'relationContext',

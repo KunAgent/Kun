@@ -19,15 +19,24 @@ const ARROW_DELTAS: Record<string, readonly [number, number]> = {
 }
 
 export function useAgentBrowserPreviewFrame(
-  canvas: RefObject<HTMLDivElement | null>, state: BrowserUseViewState, open: boolean, expanded = false
+  canvas: RefObject<HTMLDivElement | null>, state: BrowserUseViewState, open: boolean, expanded = false, forceAttention = false
 ) {
   const [container, setContainer] = useState<BrowserPreviewSize>({ width: 0, height: 0 })
+  const [activeGesture, setActiveGesture] = useState<'move' | BrowserPreviewResizeDirection | null>(null)
   const gesture = useRef<Gesture | null>(null)
   const suppressClick = useRef(false)
   const geometry = useAgentBrowserPreviewStore((store) => state.threadId ? store.byThreadId[state.threadId]?.geometry : undefined)
-  const frame = resolveBrowserPreviewFrame(container, geometry, browserUsePreviewNeedsAttention(state, state.threadId ?? null), expanded)
+  const frame = resolveBrowserPreviewFrame(
+    container,
+    geometry,
+    forceAttention || browserUsePreviewNeedsAttention(state, state.threadId ?? null),
+    expanded
+  )
 
-  useLayoutEffect(() => { gesture.current = null }, [state.threadId, state.sessionId, state.turnId, expanded, open])
+  useLayoutEffect(() => {
+    gesture.current = null
+    setActiveGesture(null)
+  }, [state.threadId, state.sessionId, state.turnId, expanded, open])
 
   useLayoutEffect(() => {
     const element = canvas.current
@@ -35,7 +44,10 @@ export function useAgentBrowserPreviewFrame(
     const measure = () => {
       const rect = element.getBoundingClientRect()
       const scale = bodyZoom()
-      if (gesture.current && gesture.current.scale !== scale) gesture.current = null
+      if (gesture.current && gesture.current.scale !== scale) {
+        gesture.current = null
+        setActiveGesture(null)
+      }
       const width = toLayoutPx(rect.width, scale)
       const height = toLayoutPx(rect.height, scale)
       setContainer((before) => before.width === width && before.height === height ? before : { width, height })
@@ -51,6 +63,7 @@ export function useAgentBrowserPreviewFrame(
     if (event.button !== 0 || expanded) return
     gesture.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, frame, owner: state, direction, scale: bodyZoom() }
     suppressClick.current = false
+    setActiveGesture(direction ?? 'move')
     event.currentTarget.setPointerCapture(event.pointerId)
     event.preventDefault()
     event.stopPropagation()
@@ -61,6 +74,7 @@ export function useAgentBrowserPreviewFrame(
     if (current.scale !== bodyZoom() || current.owner.threadId !== state.threadId ||
       current.owner.sessionId !== state.sessionId || current.owner.turnId !== state.turnId) {
       gesture.current = null
+      setActiveGesture(null)
       return
     }
     const delta = { x: toLayoutPx(event.clientX - current.x, current.scale), y: toLayoutPx(event.clientY - current.y, current.scale) }
@@ -73,6 +87,7 @@ export function useAgentBrowserPreviewFrame(
   const end = (event: PointerEvent<HTMLElement>) => {
     if (gesture.current?.pointerId !== event.pointerId) return
     gesture.current = null
+    setActiveGesture(null)
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
   }
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -85,7 +100,7 @@ export function useAgentBrowserPreviewFrame(
     save(state, next)
   }
   return {
-    frame, ready: container.width > 0 && container.height > 0, suppressClick,
+    frame, container, activeGesture, ready: container.width > 0 && container.height > 0, suppressClick,
     begin, keyDown, pointerEvents: { onPointerMove: move, onPointerUp: end, onPointerCancel: end }
   }
 }

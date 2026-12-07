@@ -13,6 +13,11 @@ import type { DesignComposerContext } from '../../design/design-composer-context
 import { FloatingComposer } from '../../components/chat/FloatingComposer'
 import { LazyMessageTimeline } from '../../components/chat/LazyMessageTimeline'
 import type { WorkbenchChatStageProps } from '../../components/workbench/WorkbenchChatStage'
+import { setComposerDraft, useComposerDraftText } from '../../store/composer-draft-store'
+import {
+  useWorkbenchLiveAssistant,
+  useWorkbenchLiveReasoning
+} from '../../components/workbench/workbench-live-text'
 import { useWorkComposerReferenceProps } from '../../components/write/use-work-composer-references'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import { useChatStore } from '../../store/chat-store'
@@ -27,8 +32,6 @@ import type { ColabNotebookRuntime } from './use-colab-notebook-runtime'
 export type ColabKunChatHost = Pick<
   WorkbenchChatStageProps,
   | 'blocks'
-  | 'liveReasoning'
-  | 'liveAssistant'
   | 'activeThreadId'
   | 'busy'
   | 'runtimeConnection'
@@ -59,6 +62,10 @@ export function ColabKunPane({
   sessionControl?: ColabKunSessionControl
 }): ReactElement {
   const { t } = useTranslation('common')
+  // Live text and the composer draft are subscribed here, not in the workbench shell.
+  const liveAssistant = useWorkbenchLiveAssistant()
+  const liveReasoning = useWorkbenchLiveReasoning()
+  const composerInput = useComposerDraftText()
   const threads = useChatStore((s) => s.threads)
   const activePath = useColabNotebookStore((s) => s.activePath)
   const cells = useColabNotebookStore((s) => s.cells)
@@ -188,13 +195,13 @@ export function ColabKunPane({
   const composer = chat.composerProps
 
   const send = async (): Promise<void> => {
-    const request = composer.input.trim()
+    const request = composerInput.trim()
     if (!request) return
     if (dirty) await saveNotebook()
     captureKunBaseline()
     const sentRefs = referenceProps.fileReferences
     if (sentRefs.length > 0) useWorkComposerReferences.getState().consume(sentRefs)
-    composer.setInput('')
+    setComposerDraft('')
     const driveState = runtime.session
       ? useColabDriveStore.getState().states[runtime.session.id]
       : undefined
@@ -217,7 +224,7 @@ export function ColabKunPane({
       }
     })
     if (!res.sent) {
-      composer.setInput(request)
+      setComposerDraft(request)
       if (sentRefs.length > 0) useWorkComposerReferences.getState().restore(sentRefs)
       return
     }
@@ -236,8 +243,8 @@ export function ColabKunPane({
   const hasTimeline =
     showing &&
     (chat.blocks.length > 0 ||
-      chat.liveAssistant.trim().length > 0 ||
-      chat.liveReasoning.trim().length > 0)
+      liveAssistant.trim().length > 0 ||
+      liveReasoning.trim().length > 0)
 
   const explainTitle =
     selectedCellNumber != null
@@ -277,13 +284,13 @@ export function ColabKunPane({
         {hasTimeline ? (
           <LazyMessageTimeline
             blocks={chat.blocks}
-            liveReasoning={chat.liveReasoning}
-            live={chat.liveAssistant}
+            liveReasoning={liveReasoning}
+            live={liveAssistant}
             activeThreadId={chat.activeThreadId}
             runtimeConnection={chat.runtimeConnection}
             onRetryConnection={chat.onRetryConnection}
             onOpenSettings={chat.onOpenSettings}
-            onSelectSuggestion={(text) => composer.setInput(text)}
+            onSelectSuggestion={(text) => setComposerDraft(text)}
             compactCards
           />
         ) : (
@@ -316,7 +323,7 @@ export function ColabKunPane({
                   <button
                     key={item.title}
                     type="button"
-                    onClick={() => composer.setInput(item.prompt)}
+                    onClick={() => setComposerDraft(item.prompt)}
                     className="group flex items-center gap-2.5 rounded-[10px] border border-ds-border-muted bg-ds-card px-2.5 py-2 text-left transition hover:border-accent-tint/40 hover:bg-ds-hover"
                   >
                     <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] bg-ds-surface-subtle text-ds-muted transition group-hover:bg-accent-tint/10 group-hover:text-accent">
@@ -359,8 +366,8 @@ export function ColabKunPane({
           agentSwitcher
           {...referenceProps}
           workspaceRootOverride={runtime.wsKey}
-          input={composer.input}
-          setInput={composer.setInput}
+          input={composerInput}
+          setInput={setComposerDraft}
           mode={composer.mode}
           setMode={composer.setMode}
           busy={busy}

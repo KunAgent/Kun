@@ -128,7 +128,7 @@ function pointer(x: number, y: number) {
 }
 async function renderFrame() {
   useAgentBrowserPreviewStore.getState().observe(state, 'thread')
-  useAgentBrowserPreviewStore.getState().setGeometry(state, { width: 642, position: { x: 100, y: 100 } })
+  useAgentBrowserPreviewStore.getState().setGeometry(state, { width: 320, position: { x: 100, y: 100 } })
   await act(async () => { renderer = create(createElement(Frame), { createNodeMock: () => ({
     getBoundingClientRect: () => ({ x: 0, y: 0, width: 1200 * scale, height: 900 * scale })
   }) }) })
@@ -137,13 +137,13 @@ async function renderFrame() {
 it.each([0.8, 1, 1.25, 1.5])('uses layout coordinates for drag and proportional resize at UI scale %s', async (zoom) => {
   scale = zoom
   await renderFrame()
-  expect(gestures.frame).toMatchObject({ x: 100, y: 100, width: 642, height: 522 })
+  expect(gestures.frame).toMatchObject({ x: 100, y: 100, width: 320, height: 200 })
   await act(async () => gestures.begin(pointer(0, 0)))
   await act(async () => gestures.pointerEvents.onPointerMove(pointer(80 * zoom, 40 * zoom)))
-  expect(gestures.frame).toMatchObject({ x: 180, y: 140, width: 642 })
+  expect(gestures.frame).toMatchObject({ x: 180, y: 140, width: 320 })
   await act(async () => gestures.begin(pointer(0, 0), 'se'))
   await act(async () => gestures.pointerEvents.onPointerMove(pointer(160 * zoom, 100 * zoom)))
-  expect(gestures.frame).toMatchObject({ x: 180, y: 140, width: 802, height: 622 })
+  expect(gestures.frame).toMatchObject({ x: 180, y: 140, width: 480, height: 300 })
 })
 
 it('cancels an in-flight gesture when the UI scale changes', async () => {
@@ -152,5 +152,5 @@ it('cancels an in-flight gesture when the UI scale changes', async () => {
   scale = 1.25
   await act(async () => { for (const update of [...observers]) update() })
   await act(async () => gestures.pointerEvents.onPointerMove(pointer(200, 100)))
-  expect(gestures.frame).toMatchObject({ x: 100, y: 100, width: 642 })
+  expect(gestures.frame).toMatchObject({ x: 100, y: 100, width: 320 })
 })

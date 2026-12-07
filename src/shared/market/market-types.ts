@@ -8,6 +8,13 @@
  */
 
 /** Per-language copy as published by the market. Missing languages fall back. */
+export const KUN_HUB_SOURCE_ID = 'kun-hub'
+
+export type MarketHubRelease = {
+  itemId: string
+  versionId: string
+}
+
 export type MarketLocalizedText = { en?: string; zh?: string }
 
 export type MarketSourceInfo = {
@@ -29,6 +36,8 @@ export type MarketSkillEntry = {
   version?: string
   tags: string[]
   downloadUrl: string
+  release?: MarketHubRelease
+  sha256?: string
   origin?: MarketOrigin
 }
 
@@ -38,6 +47,9 @@ type MarketMcpEntryBase = {
   name: MarketLocalizedText
   description: MarketLocalizedText
   category?: string
+  release?: MarketHubRelease
+  version?: string
+  origin?: MarketOrigin
   icon?: string
 }
 
@@ -52,6 +64,7 @@ export type MarketMcpEntry =
   | (MarketMcpEntryBase & {
       transport: 'remote'
       url: string
+      requiredHeaderNames?: string[]
       requiredEnvKeys: string[]
       optionalEnvKeys: string[]
     })
@@ -90,6 +103,7 @@ export type MarketInstallSkillRequest = {
   sourceId: string
   skillId: string
   rootPath: string
+  release?: MarketHubRelease
   /** Replace an earlier install that came from the same market (upgrade). */
   overwrite?: boolean
 }
@@ -98,7 +112,11 @@ export type MarketInstallSkillResult =
   | { ok: true; path: string; version?: string }
   | { ok: false; code: 'exists' | 'failed'; message: string }
 
-export type MarketMcpInstallRequest = { sourceId: string; serverId: string }
+export type MarketMcpInstallRequest = {
+  sourceId: string
+  serverId: string
+  release?: MarketHubRelease
+}
 
 /**
  * What the renderer needs to write one market MCP server into the Kun config.
@@ -119,6 +137,7 @@ export type MarketMcpInstallPlan =
       transport: 'remote'
       id: string
       url: string
+      requiredHeaderNames?: string[]
       requiredEnvKeys: string[]
       optionalEnvKeys: string[]
     }
@@ -133,6 +152,7 @@ export type MarketSkillProvenance = {
   skillId: string
   version?: string
   installedAt: string
+  release?: MarketHubRelease
   downloadUrl: string
 }
 

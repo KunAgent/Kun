@@ -140,7 +140,7 @@ export function useWorkbenchDirectorySync(enabled = true): void {
     let stopped = false
     let dailyNotesRootCache: string | undefined
     const push = async () => {
-      if (!dailyNotesRootCache && window.kunGui?.dailyNotes) {
+      if (window.kunGui?.dailyNotes) {
         dailyNotesRootCache = await window.kunGui.dailyNotes.getDirectory().catch(() => undefined)
       }
       const work = useWriteWorkspaceStore.getState()
@@ -161,10 +161,11 @@ export function useWorkbenchDirectorySync(enabled = true): void {
     }
     const schedule = () => { clearTimeout(timer); timer = setTimeout(() => void push(), 800) }
     schedule()
+    const offScope = window.kunGui?.dailyNotes?.onCloudScopeChanged?.(schedule)
     const offWork = useWriteWorkspaceStore.subscribe((state, previous) => {
       if (state.workspaceRoots !== previous.workspaceRoots || state.defaultWorkspaceRoot !== previous.defaultWorkspaceRoot) schedule()
     })
     const offCode = useChatStore.subscribe((state, previous) => { if (state.codeWorkspaceRoots !== previous.codeWorkspaceRoots) schedule() })
-    return () => { stopped = true; clearTimeout(timer); offWork(); offCode() }
+    return () => { stopped = true; clearTimeout(timer); offScope?.(); offWork(); offCode() }
   }, [enabled])
 }

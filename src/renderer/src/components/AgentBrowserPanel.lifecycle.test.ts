@@ -93,7 +93,7 @@ describe('AgentBrowserPanel lifecycle fences', () => {
       threadId: 'thread-1', active: true, variant: 'pip', layoutVersion: 'moved'
     })))
     expect(api.mountBrowserUse).toHaveBeenLastCalledWith(expect.objectContaining({
-      bounds, visible: true, supervisionActive: true, cornerRadius: 0
+      bounds, visible: true, supervisionActive: true, cornerRadius: 12, fitWidth: 1280
     }))
     await act(async () => renderer.update(createElement(AgentBrowserPanel, {
       threadId: 'thread-1', active: true, variant: 'full', layoutVersion: 'docked'
@@ -101,6 +101,7 @@ describe('AgentBrowserPanel lifecycle fences', () => {
     expect(api.mountBrowserUse).toHaveBeenLastCalledWith(expect.objectContaining({
       bounds, visible: true, supervisionActive: true, cornerRadius: 0
     }))
+    expect(api.mountBrowserUse.mock.calls.at(-1)?.[0]).not.toHaveProperty('fitWidth')
     expect(api.mountBrowserUse.mock.calls.some(([input]) => input.supervisionActive === false)).toBe(false)
   })
 

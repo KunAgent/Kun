@@ -1,7 +1,7 @@
 import {
   type AppSettingsV1
 } from '@shared/app-settings'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import {
   applyChatContentMaxWidth,
@@ -18,7 +18,8 @@ import {
   coerceRendererSettings
 } from './settings-utils'
 
-export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWriteDebugEntries: () => Promise<void> } {
+export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWriteDebugEntries: () => Promise<void>; retryLoad: () => void } {
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const { category, setCategory, form, setForm, setLoadError, setLogPath, setWriteCompletionDebugEntries, setWriteCompletionDebugSelectedId, setWriteDebugLoading, setWriteDebugError, extensionContributionSnapshotReady, extensionSettingsAvailable, settingsScrollerRef, persistedSettingsRef, formTheme, formUiFontScale, formChatContentMaxWidthPx, writeTypography, formCursorSpotlight, formCursorSpotlightColor, formDarkUiColors } = scope
   useEffect(() => {
     if (
@@ -26,7 +27,7 @@ export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWrit
       extensionContributionSnapshotReady &&
       !extensionSettingsAvailable
     ) setCategory('general')
-  }, [category, extensionContributionSnapshotReady, extensionSettingsAvailable])
+  }, [category, extensionContributionSnapshotReady, extensionSettingsAvailable, setCategory])
 
   useEffect(() => {
     let cancelled = false
@@ -49,7 +50,7 @@ export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWrit
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [loadAttempt, persistedSettingsRef, setForm, setLoadError])
 
   useEffect(() => {
     if (!formTheme || formUiFontScale == null || formChatContentMaxWidthPx == null) return
@@ -88,12 +89,12 @@ export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWrit
     }
     window.addEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged)
     return () => window.removeEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged)
-  }, [])
+  }, [persistedSettingsRef, setForm])
 
   useEffect(() => {
     if (typeof window.kunGui?.getLogPath !== 'function') return
     void window.kunGui.getLogPath().then((p) => setLogPath(p)).catch(() => undefined)
-  }, [category])
+  }, [category, setLogPath])
 
   const loadWriteDebugEntries = useCallback(async (): Promise<void> => {
     setWriteDebugLoading(true)
@@ -113,7 +114,7 @@ export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWrit
     } finally {
       setWriteDebugLoading(false)
     }
-  }, [])
+  }, [setWriteCompletionDebugEntries, setWriteCompletionDebugSelectedId, setWriteDebugError, setWriteDebugLoading])
 
   useEffect(() => {
     if (category !== 'write') return
@@ -122,6 +123,10 @@ export function useSettingsViewBootstrap(scope: Record<string, any>): { loadWrit
 
   useEffect(() => {
     settingsScrollerRef.current?.scrollTo({ top: 0, behavior: 'auto' })
-  }, [category])
-  return { loadWriteDebugEntries }
+  }, [category, settingsScrollerRef])
+  const retryLoad = (): void => {
+    setLoadError(null)
+    setLoadAttempt(attempt => attempt + 1)
+  }
+  return { loadWriteDebugEntries, retryLoad }
 }

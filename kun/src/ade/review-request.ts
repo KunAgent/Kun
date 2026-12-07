@@ -142,6 +142,7 @@ export class ReviewRequests {
     const admission = checkHarnessAdmission({
       usage: 'manager-worker',
       credentialMode: route.credentialMode,
+      providerId: route.providerId,
       harness: definition,
       effective,
       status,

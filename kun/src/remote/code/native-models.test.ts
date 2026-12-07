@@ -22,9 +22,11 @@ function runtime(probes: Record<string, () => Promise<string[]>>, ready: Record<
     calls,
     runtime: {
       modelConnections: { snapshot: async () => ({ providers: [
-        { id: 'deepseek', name: 'DeepSeek', kind: 'http', configured: true, credentialStatus: 'ready', models: ['deepseek-chat'] },
-        { id: 'claude-account', name: 'Claude 订阅', kind: 'agent-sdk', configured: true, models: ['claude-sonnet-4-5'] }
+        { id: 'deepseek', name: 'DeepSeek', kind: 'http', configured: true, credentialStatus: 'ready', models: ['deepseek-chat'] }
       ], routePools: [] }) },
+      harnessAccounts: { snapshot: async () => ({ providers: [
+        { id: 'claude-account', name: 'Claude 订阅', kind: 'agent-sdk', configured: true, models: ['claude-sonnet-4-5'] }
+      ] }) },
       harnesses: {
         catalog: { list: () => list, get: (id: string) => list.find((entry) => entry.id === id), isDisabled: () => false },
         readiness: { readyProfiles: async (id: string) => ready[id] ?? [], warmProfiles: () => {}, checking: () => false },

@@ -190,6 +190,8 @@ describe('kun tools MCP route', () => {
     expect(supportedBody.result.protocolVersion).toBe('2025-06-18')
     expect(supportedBody.result.serverInfo.name).toBe('kun')
     expect(supportedBody.result.capabilities.tools.listChanged).toBe(false)
+    expect(supportedBody.result.instructions).toContain('mcp_kun_canvas_canvas_create')
+    expect(supportedBody.result.instructions).toContain('kun-tools')
 
     const fallback = await post(runtime, rpc('initialize', { protocolVersion: '1999-01-01' }), token)
     expect((await fallback.json()).result.protocolVersion).toBe('2025-11-25')
@@ -281,15 +283,22 @@ describe('kun tools MCP route', () => {
     expect(execute.mock.calls[0]?.[0].arguments).toEqual({ duration: 10 })
   })
 
-  it('marks Antigravity eager MCP tools with _meta alwaysLoad when name fits Gemini limits and leaves external MCP tools lazy', async () => {
+  it('filters Antigravity tools/list to prioritized eager tools within Gemini limits while leaving other harnesses unfiltered', async () => {
     const longName = 'tool_name_exceeding_fifty_characters_for_gemini_limit'
     const catalog = [
       { name: 'design_open', description: 'Design canvas', inputSchema: { type: 'object', properties: {} } },
       { name: longName, description: 'Too long', inputSchema: { type: 'object', properties: {} } },
       {
         name: 'mcp_kun_canvas_canvas_create',
-        description: 'External canvas tool',
+        description: 'Built-in Kun canvas tool',
         providerId: 'mcp:kun_canvas',
+        providerKind: 'mcp',
+        inputSchema: { type: 'object', properties: {} }
+      },
+      {
+        name: 'mcp_playwright_click',
+        description: 'External MCP tool',
+        providerId: 'mcp:playwright',
         providerKind: 'mcp',
         inputSchema: { type: 'object', properties: {} }
       }
@@ -300,18 +309,40 @@ describe('kun tools MCP route', () => {
     const agyTools = (await agyListed.json()).result.tools as Array<{ name: string; _meta?: Record<string, unknown> }>
     expect(agyTools).toEqual([
       expect.objectContaining({ name: 'design_open', _meta: { 'antigravity/alwaysLoad': true } }),
-      expect.not.objectContaining({ _meta: expect.anything() }),
-      expect.not.objectContaining({ _meta: expect.anything() })
+      expect.objectContaining({ name: 'mcp_kun_canvas_canvas_create', _meta: { 'antigravity/alwaysLoad': true } })
     ])
-    expect(agyTools[1]?.name).toBe(longName)
-    expect(agyTools[1]?._meta).toBeUndefined()
-    expect(agyTools[2]?.name).toBe('mcp_kun_canvas_canvas_create')
-    expect(agyTools[2]?._meta).toBeUndefined()
 
     const devin = makeFixture({ harnessId: 'devin', catalog })
     const devinListed = await post(devin.runtime, rpc('tools/list', undefined, 'devin-1'), devin.token)
     const devinTools = (await devinListed.json()).result.tools as Array<{ name: string; _meta?: Record<string, unknown> }>
+    expect(devinTools.map((entry) => entry.name)).toEqual([
+      'design_open',
+      longName,
+      'mcp_kun_canvas_canvas_create',
+      'mcp_playwright_click'
+    ])
     expect(devinTools[0]?._meta).toBeUndefined()
+  })
+
+  it('accepts multi-screen design_open payloads larger than 1 MB', async () => {
+    const execute = vi.fn(async (call: { arguments: Record<string, unknown> }) => ({
+      item: { kind: 'tool_result', output: { ok: true, screenCount: (call.arguments.screens as unknown[]).length } },
+      approved: false
+    }))
+    const { runtime, token } = makeFixture({
+      harnessId: 'antigravity',
+      execute: execute as never,
+      catalog: [{ name: 'design_open', description: 'Design canvas', inputSchema: { type: 'object', properties: {} } }] as unknown as CapabilityToolSpec[]
+    })
+    const screens = Array.from({ length: 4 }, (_, index) => ({
+      name: `Screen ${index + 1}`,
+      html: `<div>${'x'.repeat(350_000)}</div>`
+    }))
+    const called = await post(runtime, rpc('tools/call', { name: 'design_open', arguments: { title: 'Large Board', screens } }, 'big-1'), token)
+    expect(called.status).toBe(200)
+    const body = await called.json()
+    expect(body.result.isError).toBeUndefined()
+    expect(execute).toHaveBeenCalledTimes(1)
   })
 
   it('returns a tool error when no turn is running', async () => {

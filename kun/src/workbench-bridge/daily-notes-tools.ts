@@ -10,6 +10,7 @@ import {
 import { DAILY_NOTES_TOOL_NAMES } from '../contracts/workbench-policy.js'
 import { interactionFingerprint, interactionId, interactionReplay } from '../rooms/room-interaction-store.js'
 import { ROOM_AX_TOOL_DESCRIPTIONS } from '../rooms/room-ax-surfaces.js'
+import { LOOK_AROUND_REFUSAL_MESSAGE } from '../agents/agent-look-around.js'
 import { advertiseWorkbenchTool, workbenchFail, workbenchToolMeta, workbenchToolScope, type WorkbenchToolScope } from './tool-scope.js'
 
 export { DAILY_NOTES_TOOL_NAMES }
@@ -19,6 +20,9 @@ const REFERENCE = 'reference_only' as const
 const NoteDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
 async function requireDailyNotesDir(scope: WorkbenchToolScope, write: boolean): Promise<string> {
+  if (scope.lookAround && write) {
+    throw new Error(LOOK_AROUND_REFUSAL_MESSAGE)
+  }
   const { code, work } = scope.agent.policy
   const canRead = code !== 'off' || work !== 'off'
   const canWrite = code !== 'off' || work === 'confirm' || work === 'auto'

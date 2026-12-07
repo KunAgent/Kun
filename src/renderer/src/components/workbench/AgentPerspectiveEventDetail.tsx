@@ -146,12 +146,11 @@ export function EventSummary({ event }: { event: AgentPerspectiveEvent }): React
   const metrics: Array<[string, string]> = [
     [
       t('agentPerspectiveStatus'),
-      record.response ? `HTTP ${record.response.status}` : statusLabel(t, record)
+      record.transport === 'websocket' ? 'WebSocket' : record.response ? `HTTP ${record.response.status}` : statusLabel(t, record)
     ],
-    [
-      t('agentPerspectiveTimeToHeaders'),
-      record.timeToHeadersMs === undefined ? '—' : formatMilliseconds(record.timeToHeadersMs)
-    ],
+    record.transport === 'websocket'
+      ? [t('agentPerspectiveFirstEvent'), record.codexTransfer?.firstEventMs === undefined ? '—' : formatMilliseconds(record.codexTransfer.firstEventMs)]
+      : [t('agentPerspectiveTimeToHeaders'), record.timeToHeadersMs === undefined ? '—' : formatMilliseconds(record.timeToHeadersMs)],
     [
       t('agentPerspectiveDuration'),
       record.durationMs === undefined ? '—' : formatMilliseconds(record.durationMs)

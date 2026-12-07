@@ -301,7 +301,7 @@ export function makeCodexAgentFactory(options: {
 export const CODEX_APP_SERVER_LEGACY_CAPABILITIES = {
   nativeResume: true,
   structuredStreaming: true,
-  kunTools: false,
+  kunTools: true,
   externalApproval: true,
   liveSteering: true,
   nativeContextTelemetry: true,

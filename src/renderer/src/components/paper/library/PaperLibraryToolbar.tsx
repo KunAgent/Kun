@@ -1,3 +1,4 @@
+import { selectTabByKey } from '../../../lib/tab-list-navigation'
 import type { ReactElement } from 'react'
 import { FileDown, FileWarning, Import, Info, RefreshCw, Search, X } from 'lucide-react'
 import type { PaperLibraryFilter } from '@shared/paper/paper-library-types'
@@ -85,7 +86,7 @@ export function PaperLibraryToolbar({
         ) : null}
       </label>
 
-      <div role="tablist" aria-label={t('writePaperFilterStatus')} className="flex items-center gap-0.5">
+      <div role="tablist" onKeyDown={selectTabByKey} aria-label={t('writePaperFilterStatus')} className="flex items-center gap-0.5">
         {STATUS_TABS.map(({ key, labelKey }) => {
           const active = activeTab === key
           const count = countFor[key]
@@ -94,7 +95,7 @@ export function PaperLibraryToolbar({
               key={key}
               type="button"
               role="tab"
-              aria-selected={active}
+              aria-selected={active} tabIndex={active ? 0 : -1}
               onClick={() => onFilter(
                 key === 'recent'
                   ? { recent: true, status: '' }

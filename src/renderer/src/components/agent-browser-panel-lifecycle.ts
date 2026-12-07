@@ -26,8 +26,8 @@ export function useAgentBrowserPanelLifecycle(
   threadId: string | null,
   expectedTurnId: string | undefined,
   hostRef: RefObject<HTMLDivElement | null>,
-  { layoutVersion, cornerRadius = 0, displayVisible = true }: {
-    layoutVersion?: string | number; cornerRadius?: number; displayVisible?: boolean
+  { layoutVersion, cornerRadius = 0, fitWidth, displayVisible = true }: {
+    layoutVersion?: string | number; cornerRadius?: number; fitWidth?: number; displayVisible?: boolean
   } = {}
 ) {
   const [state, setState] = useState<BrowserUseViewState>(emptyState)
@@ -41,6 +41,7 @@ export function useAgentBrowserPanelLifecycle(
   const mountSync = useRef<(() => void) | undefined>(undefined)
   const visible = useRef(false)
   const radius = useRef(cornerRadius)
+  const fit = useRef(fitWidth)
   const activeTab = state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0]
   // The first origin needs a visible supervised host before Main can create a
   // tab or request consent. Main publishes ready as it releases that mount
@@ -96,8 +97,9 @@ export function useAgentBrowserPanelLifecycle(
   useLayoutEffect(() => {
     visible.current = shouldShowPage
     radius.current = cornerRadius
+    fit.current = fitWidth
     mountSync.current?.()
-  }, [shouldShowPage, layoutVersion, cornerRadius])
+  }, [shouldShowPage, layoutVersion, cornerRadius, fitWidth])
 
   useLayoutEffect(() => {
     const element = hostRef.current
@@ -115,6 +117,7 @@ export function useAgentBrowserPanelLifecycle(
         visible: visible.current,
         supervisionActive: true,
         cornerRadius: radius.current,
+        ...(fit.current !== undefined ? { fitWidth: fit.current } : {}),
         bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
       }
       if (lastInput && JSON.stringify(lastInput) === JSON.stringify(input)) return

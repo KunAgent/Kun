@@ -6,6 +6,35 @@ const TOP_LOAD_TRIGGER_PX = 120
 /** Distance (px) from the bottom within which the timeline is considered
  * "stuck to bottom" and will snap-scroll on new content. */
 const STICK_TO_BOTTOM_PX = 96
+const MAX_REMEMBERED_EXPANDED_THREADS = 32
+
+const rememberedExpandedTurns = new Map<string, number>()
+
+function rememberExpandedTurns(threadId: string | null, visibleCount: number, pageSize: number): void {
+  if (!threadId || visibleCount <= pageSize) return
+  rememberedExpandedTurns.delete(threadId)
+  rememberedExpandedTurns.set(threadId, visibleCount)
+  while (rememberedExpandedTurns.size > MAX_REMEMBERED_EXPANDED_THREADS) {
+    const oldest = rememberedExpandedTurns.keys().next().value
+    if (oldest === undefined) break
+    rememberedExpandedTurns.delete(oldest)
+  }
+}
+
+function forgetExpandedTurns(threadId: string | null): void {
+  if (!threadId) return
+  rememberedExpandedTurns.delete(threadId)
+}
+
+function readRememberedExpandedTurns(threadId: string | null, pageSize: number): number | undefined {
+  if (!threadId) return undefined
+  const value = rememberedExpandedTurns.get(threadId)
+  return value !== undefined && value > pageSize ? value : undefined
+}
+
+export function clearRememberedTimelineExpansion(): void {
+  rememberedExpandedTurns.clear()
+}
 
 type UseTimelineScrollOptions = {
   containerRef: RefObject<HTMLDivElement | null>
@@ -29,6 +58,22 @@ export type UseTimelineScrollResult = {
   loadEarlierTurns: (options?: { userInitiated?: boolean }) => void
   collapseEarlierTurns: () => void
   revealTurnAtIndex: (index: number) => void
+}
+
+export function deriveEarlierTimelineButtonLabel(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  input: { hiddenTurnCount: number; loadedTurnCount: number; threadTurnCount?: number; pageSize: number }
+): string {
+  if (input.hiddenTurnCount > 0) {
+    return t('timelineShowEarlierTurns', { count: Math.min(input.hiddenTurnCount, input.pageSize) })
+  }
+  const remoteTurns = typeof input.threadTurnCount === 'number'
+    ? input.threadTurnCount - input.loadedTurnCount
+    : 0
+  if (remoteTurns > 0) {
+    return t('timelineShowEarlierTurns', { count: Math.min(remoteTurns, input.pageSize) })
+  }
+  return t('timelineShowEarlierHistory')
 }
 
 export function shouldCollapseTimelineHistory(totalTurns: number, pageSize: number): boolean {
@@ -116,33 +161,38 @@ export function useTimelineScroll({
 }: UseTimelineScrollOptions): UseTimelineScrollResult {
   const { contentKey, streaming, userTurnKey } = scrollDeps
   const shouldCollapseHistory = shouldCollapseTimelineHistory(totalTurns, pageSize)
+  const initialRemembered = readRememberedExpandedTurns(activeThreadId, pageSize)
   const [visibleTurnCount, setVisibleTurnCount] = useState(() =>
     deriveTimelineVisibleTurnCount({
-      currentVisibleTurnCount: 0,
+      currentVisibleTurnCount: initialRemembered ?? 0,
       totalTurns,
       pageSize,
       shouldCollapseHistory,
-      historyExpansionRequested: false
+      historyExpansionRequested: initialRemembered !== undefined
     })
   )
-  const historyExpansionRequestedRef = useRef(false)
-  const busyStateRef = useRef({ threadId: activeThreadId, busy: false })
+  const historyExpansionRequestedRef = useRef(initialRemembered !== undefined)
+  const busyStateRef = useRef({ threadId: activeThreadId, busy: initialRemembered !== undefined ? busy : false })
   // Sending from an expanded long thread used to render the whole history for
   // one frame before the effect below collapsed it. That transient Markdown
   // mount can be enough to exhaust Chromium's renderer on very large threads.
+  const rememberedForActive = readRememberedExpandedTurns(activeThreadId, pageSize)
   const renderedVisibleTurnCount = deriveTimelineRenderedTurnCount({
-    visibleTurnCount,
+    visibleTurnCount: rememberedForActive !== undefined
+      ? Math.max(visibleTurnCount, Math.min(totalTurns, rememberedForActive))
+      : visibleTurnCount,
     totalTurns,
     pageSize,
     busy,
-    historyExpansionRequested: historyExpansionRequestedRef.current &&
+    historyExpansionRequested: (historyExpansionRequestedRef.current &&
       busyStateRef.current.threadId === activeThreadId &&
-      busyStateRef.current.busy
+      busyStateRef.current.busy) || rememberedForActive !== undefined
   })
   const hiddenTurnCount = Math.max(0, totalTurns - renderedVisibleTurnCount)
   const hasEarlierTurns = hiddenTurnCount > 0 || hasRemoteHistory
 
   const stickToBottomRef = useRef(true)
+  const lastThreadIdRef = useRef(activeThreadId)
   const lastUserTurnKeyRef = useRef(userTurnKey)
   const pendingPrependRef = useRef<{
     scrollHeight: number
@@ -205,7 +255,11 @@ export function useTimelineScroll({
       const generation = scrollGenerationRef.current
       prependInFlightRef.current = true
       if (hiddenTurnCount > 0) {
-        setVisibleTurnCount((count) => Math.min(totalTurns, count + pageSize))
+        setVisibleTurnCount((count) => {
+          const next = Math.min(totalTurns, count + pageSize)
+          if (options?.userInitiated) rememberExpandedTurns(activeThreadId, next, pageSize)
+          return next
+        })
         return
       }
       remoteLoadStartTotalRef.current = totalTurns
@@ -224,6 +278,7 @@ export function useTimelineScroll({
       })
     },
     [
+      activeThreadId,
       busy,
       containerRef,
       hasRemoteHistory,
@@ -236,38 +291,52 @@ export function useTimelineScroll({
   )
 
   const collapseEarlierTurns = useCallback((): void => {
+    forgetExpandedTurns(activeThreadId)
     historyExpansionRequestedRef.current = false
     setVisibleTurnCount(pageSize)
-  }, [pageSize])
+  }, [activeThreadId, pageSize])
 
   const revealTurnAtIndex = useCallback((index: number): void => {
     invalidateScrollOperations()
     stickToBottomRef.current = false
     historyExpansionRequestedRef.current = true
     busyStateRef.current = { threadId: activeThreadId, busy }
-    setVisibleTurnCount((count) => Math.min(totalTurns, Math.max(count, totalTurns - index)))
-  }, [activeThreadId, busy, invalidateScrollOperations, totalTurns])
+    setVisibleTurnCount((count) => {
+      const next = Math.min(totalTurns, Math.max(count, totalTurns - index))
+      rememberExpandedTurns(activeThreadId, next, pageSize)
+      return next
+    })
+  }, [activeThreadId, busy, invalidateScrollOperations, pageSize, totalTurns])
 
   // A freshly submitted user turn should become visible even if the user was
   // reading older history before pressing Enter. Runs as a layout effect so the
   // stick-to-bottom intent is set before the snap effect below pins (issue #603).
+  // Thread switches also change `userTurnKey`; ignore those so remembered
+  // per-thread expansion survives switching away and back.
   useLayoutEffect(() => {
+    if (lastThreadIdRef.current !== activeThreadId) {
+      lastThreadIdRef.current = activeThreadId
+      lastUserTurnKeyRef.current = userTurnKey
+      return
+    }
     if (!userTurnKey || lastUserTurnKeyRef.current === userTurnKey) return
     lastUserTurnKeyRef.current = userTurnKey
     invalidateScrollOperations()
+    forgetExpandedTurns(activeThreadId)
     historyExpansionRequestedRef.current = false
     stickToBottomRef.current = true
-  }, [invalidateScrollOperations, userTurnKey])
+  }, [activeThreadId, invalidateScrollOperations, userTurnKey])
 
   // Invalidate every delayed write before the new thread can reuse the same
   // DOM nodes. This layout effect intentionally runs before the snap effect.
   useLayoutEffect(() => {
     invalidateScrollOperations()
     stickToBottomRef.current = true
-    historyExpansionRequestedRef.current = false
+    const saved = readRememberedExpandedTurns(activeThreadId, pageSize)
+    historyExpansionRequestedRef.current = saved !== undefined
     lastUserTurnKeyRef.current = userTurnKey
     endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' })
-  }, [activeThreadId, endRef, invalidateScrollOperations])
+  }, [activeThreadId, endRef, invalidateScrollOperations, pageSize])
 
   // Scroll listener: tracks stick-to-bottom + triggers lazy load.
   useEffect(() => {
@@ -300,11 +369,15 @@ export function useTimelineScroll({
     scheduleBottomSnap()
   }, [contentKey, visibleTurnCount, streaming, endRef, scheduleBottomSnap])
 
-  // Reset history bookkeeping on thread switch; delayed scroll writes were
-  // already fenced synchronously by the layout effect above.
+  // Restore any remembered expansion when switching threads; delayed scroll
+  // writes were already fenced synchronously by the layout effect above.
   useEffect(() => {
-    historyExpansionRequestedRef.current = false
-  }, [activeThreadId])
+    const saved = readRememberedExpandedTurns(activeThreadId, pageSize)
+    historyExpansionRequestedRef.current = saved !== undefined
+    if (saved !== undefined) {
+      setVisibleTurnCount(Math.min(totalTurns, saved))
+    }
+  }, [activeThreadId, pageSize])
 
   // Images, expanded cards, Markdown, and Office previews can change height
   // without changing the timeline's block stamp. Follow that growth only
@@ -357,16 +430,26 @@ export function useTimelineScroll({
     remoteLoadSettledRef.current = false
     remoteLoadProgressedRef.current = true
     const addedTurns = totalTurns - startedWith
-    setVisibleTurnCount((count) => Math.min(totalTurns, count + addedTurns))
-  }, [totalTurns])
+    setVisibleTurnCount((count) => {
+      const next = Math.min(totalTurns, count + addedTurns)
+      if (historyExpansionRequestedRef.current) rememberExpandedTurns(activeThreadId, next, pageSize)
+      return next
+    })
+  }, [activeThreadId, pageSize, totalTurns])
 
   // While a turn is running, keep the latest page visible by default without
   // mounting every historical turn. A user who explicitly expands history keeps
-  // that bounded window while the active turn streams.
+  // that bounded window across thread switches while the active turn streams.
   useEffect(() => {
     const wasBusy = busyStateRef.current.threadId === activeThreadId && busyStateRef.current.busy
     busyStateRef.current = { threadId: activeThreadId, busy }
     if (!busy || wasBusy) return
+    const saved = readRememberedExpandedTurns(activeThreadId, pageSize)
+    if (saved !== undefined) {
+      historyExpansionRequestedRef.current = true
+      setVisibleTurnCount(Math.min(totalTurns, saved))
+      return
+    }
     historyExpansionRequestedRef.current = false
     setVisibleTurnCount(Math.min(pageSize, totalTurns))
   }, [activeThreadId, busy, pageSize, totalTurns])

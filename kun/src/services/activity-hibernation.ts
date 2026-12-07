@@ -138,7 +138,7 @@ export class ActivityHibernation {
   ): Promise<boolean> {
     if (row.residency !== 'live') return false
     if (row.kind !== 'worker' && row.kind !== 'terminal-agent') return false
-    if (row.mainState !== 'done' && row.mainState !== 'idle') return false
+    if (row.mainState !== 'done' && row.mainState !== 'idle' && row.mainState !== 'failed') return false
     if (row.children.working + row.children.waiting > 0) return false
     if (await this.deps.hasOpenWork(row)) return false
     if (this.isForeground(row.threadId)) return false

@@ -8,7 +8,8 @@ import { StringDecoder } from 'node:string_decoder'
 import type { HarnessProcess } from './harness-process.js'
 import { HarnessTransportError } from './harness-session.js'
 
-export const JSONL_MAX_FRAME_BYTES = 8 * 1024 * 1024
+// Covers echoed user messages carrying up to MAX_TURN_ATTACHMENT_BYTES (20 MiB raw / ~27 MiB base64).
+export const JSONL_MAX_FRAME_BYTES = 32 * 1024 * 1024
 
 export type JsonlFrameHandler = (value: unknown, raw: string) => void
 export type JsonlDiagnostic = (summary: string) => void

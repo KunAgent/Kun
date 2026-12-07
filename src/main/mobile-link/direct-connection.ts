@@ -55,10 +55,10 @@ export class DirectHostConnection {
     const value = { ...frame, src: this.deps.registry.hostId, dst: this.grant!.deviceId }
     this.sender.enqueue(value, encodeFrames({ v: 1, ...value }))
   }
-  private authority(): SubscriptionAuthority & { id: string; syncKey: string } {
+  private authority(): SubscriptionAuthority & { id: string; syncKey: string; grantId: string } {
     const grant = this.grant!
     return { accountId: this.deps.owner, deviceId: grant.deviceId, authorizationId: grant.id,
-      id: grant.id, syncKey: grant.id, scopes: grant.scopes }
+      id: grant.id, syncKey: grant.id, grantId: grant.id, scopes: grant.scopes }
   }
   private async read(peer: string, authority: SubscriptionAuthority, method: string, params: Record<string, unknown>) {
     if (!this.current()) throw Error('AUTHORIZATION_REJECTED')

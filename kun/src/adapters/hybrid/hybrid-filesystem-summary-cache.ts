@@ -26,6 +26,18 @@ export class HybridFilesystemSummaryCache {
     this.cache = null
   }
 
+  /** Drop one deleted thread without forcing a full-directory rescan. */
+  forget(threadId: string): void {
+    if (this.load) this.generation += 1
+    if (!this.cache) return
+    const next = this.cache.summaries.filter((summary) => summary.id !== threadId)
+    if (next.length !== this.cache.summaries.length) {
+      this.cache = { ...this.cache, summaries: next, generation: this.generation }
+    } else if (this.cache.generation !== this.generation) {
+      this.cache = { ...this.cache, generation: this.generation }
+    }
+  }
+
   /**
    * Read summaries for a specific set of thread ids. When a warm scan is
    * available the result is filtered from it (no re-read); otherwise the ids

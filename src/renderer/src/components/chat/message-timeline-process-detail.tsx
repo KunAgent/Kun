@@ -21,6 +21,7 @@ import {
   parseToolBlockPayload,
   summarizeBackgroundShellToolBlock
 } from './message-timeline-tools'
+import { isFastContextToolBlock } from './fast-context-card-copy'
 import { InjectedMemoryMetaChip } from './injected-memory-meta-chip'
 import { KnowledgeEvidenceDetail, parseKnowledgeEvidence } from './KnowledgeEvidenceDetail'
 import {
@@ -310,7 +311,7 @@ export function summarizeToolBlock(
     return summarizeBackgroundShellToolBlock(block, t)
   }
 
-  if (toolName === 'fast_context' || toolName === 'explore_agent') {
+  if (isFastContextToolBlock(block)) {
     const payload = parseToolBlockPayload(block)
     const title =
       (typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim() : undefined) ||

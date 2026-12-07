@@ -1,3 +1,4 @@
+import { useDialogFocus } from './use-dialog-focus'
 import { useMemo, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { Play, Plus, X } from 'lucide-react'
@@ -34,6 +35,7 @@ export function TerminalProfileEditDialog({
   onTryRun: (profile: TerminalAgentProfileV1) => void
   t: T
 }): ReactElement {
+  const focus = useDialogFocus(onCancel)
   const harnessRows = useHarnessStore((state) => state.rows)
   const [name, setName] = useState(profile?.name ?? '')
   const [command, setCommand] = useState(profile?.command ?? '')
@@ -64,9 +66,9 @@ export function TerminalProfileEditDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="terminal-profile-title"
-        className="flex max-h-[calc(100vh-32px)] w-[600px] max-w-full flex-col overflow-hidden rounded-[18px] bg-ds-card text-ds-ink shadow-[var(--ds-shadow-overlay)]"
+        className="flex max-h-[min(100%,calc(100vh-32px))] w-[600px] max-w-full flex-col overflow-hidden rounded-[18px] bg-ds-card text-ds-ink shadow-[var(--ds-shadow-overlay)]"
         onPointerDown={(event) => event.stopPropagation()}
-        onKeyDown={(event) => { if (event.key === 'Escape') onCancel() }}
+        {...focus}
       >
         <div className="flex items-center gap-2.5 px-[22px] pb-1.5 pt-[18px]">
           <h2 id="terminal-profile-title" className="flex-1 text-[16px] font-semibold">{profile ? t('termSetEditAgentTitle') : t('termSetAddAgentTitle')}</h2>

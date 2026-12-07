@@ -11,7 +11,6 @@ import {
 import { createPortal } from 'react-dom'
 import {
   Blocks,
-  Bot,
   Check,
   ChevronRight,
   CircleHelp,
@@ -19,19 +18,16 @@ import {
   FileText,
   Folder,
   ImagePlus,
-  ListTodo,
   Loader2,
   Paperclip,
   Settings2,
-  Share2,
   Sparkles,
-  Target,
-  UserRound,
-  Users
+  UserRound
 } from 'lucide-react'
 import { LucideIconByName } from '../lucide-icon-by-name'
 import { bodyZoom } from '../../lib/body-zoom'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
+import { FloatingComposerModeMenuItems } from './FloatingComposerModeMenuItems'
 import {
   ComposerActionFlyout, OPEN_PLUGINS_EVENT, useComposerPluginItems,
   type ComposerFlyoutItem, type ComposerFlyoutKind
@@ -164,16 +160,15 @@ export function FloatingComposerActionMenu({
   context: FloatingComposerRenderContext
 }): ReactElement | null {
   const {
-    attachmentUploadBusy, attachmentUploadEnabled, busy, canCompose, canOpenGoalPanel,
+    attachmentUploadBusy, attachmentUploadEnabled, canCompose,
     canPickAttachment, canPickDesignReference, canPickFileReference, canPickLocalFileReference,
-    canToggleAutoPlanBuildMode, canToggleGraphMode, canTogglePlanMode, codeAgentPresets, composerMenuButtonRef,
+    codeAgentPresets, composerMenuButtonRef,
     composerMenuOpen, composerMenuPanelRef, composerPersonaId,
-    fileReferenceEnabled, graphEnabled, handleAttachmentMenuClick, handleDesignReferenceMenuClick,
-    handleFileReferenceMenuClick, handleGoalMenuClick, handleGraphToolbarClick,
-    handleLocalFileReferenceMenuClick, handleAutoPlanBuildToolbarClick, handlePlanToolbarClick, mode, onComposerPersonaChange,
-    onPickAttachments, openSettings, orchestration, resolvedCodeAgentPresets,
-    setComposerMenuOpen, showAutoPlanBuildMenuOption, showGoalMenuOption, showGraphMenuOption, showPlanMenuOption, t,
-    collaborationAvailable, collaborationEnabled, collaborationBusy, collaborationError, toggleCollaboration,
+    fileReferenceEnabled, handleAttachmentMenuClick, handleDesignReferenceMenuClick,
+    handleFileReferenceMenuClick, handleLocalFileReferenceMenuClick, onComposerPersonaChange,
+    onPickAttachments, openSettings, resolvedCodeAgentPresets,
+    setComposerMenuOpen, showAutopilotMenuOption, showAutoPlanBuildMenuOption, showGoalMenuOption,
+    showGraphMenuOption, showPlanMenuOption, t,
     onOpenFileReferencePicker, onOpenDesignReferencePicker
   } = context
   const [personaOpen, setPersonaOpen] = useState(false)
@@ -327,10 +322,7 @@ export function FloatingComposerActionMenu({
     ...(attachmentUploadEnabled ? [{ key: 'image', Icon: attachmentUploadBusy ? Loader2 : ImagePlus, spin: attachmentUploadBusy, label: t('composerAddImage'), disabled: !canPickAttachment || !onPickAttachments, onClick: handleAttachmentMenuClick }] : [])
   ]
   const showCollaboration = context.route === 'chat' && context.taskSurface === 'code' && !context.side
-  const hasModes = showPlanMenuOption || showAutoPlanBuildMenuOption || showGraphMenuOption || showGoalMenuOption || showCollaboration
-  const graphLabel = context.busy
-    ? t('graphModeNextTurnGraph', { defaultValue: 'Next turn: Graph' })
-    : t('graphModeGraph', { defaultValue: 'Graph' })
+  const hasModes = showPlanMenuOption || showAutoPlanBuildMenuOption || showGraphMenuOption || showGoalMenuOption || Boolean(showAutopilotMenuOption) || showCollaboration
 
   const menu = (
     <div
@@ -349,86 +341,13 @@ export function FloatingComposerActionMenu({
         </button>
       ))}
       {attachTiles.length > 0 && hasModes ? <MenuDivider /> : null}
-      {showPlanMenuOption ? (
-        <button role="menuitem" tabIndex={-1} type="button" data-composer-plan-menu-item disabled={!canTogglePlanMode} onClick={handlePlanToolbarClick} className={rowClass}>
-          <ListTodo className={iconClass} strokeWidth={1.8} />
-          <span className="min-w-0 flex-1 truncate">{t('composerMenuPlanMode')}</span>
-          <MenuSwitch checked={mode === 'plan'} />
-        </button>
-      ) : null}
-      {showAutoPlanBuildMenuOption ? (
-        <button role="menuitem" tabIndex={-1} type="button" data-composer-auto-plan-build-menu-item disabled={!canToggleAutoPlanBuildMode} onClick={handleAutoPlanBuildToolbarClick} className={rowClass}>
-          <Bot className={iconClass} strokeWidth={1.8} />
-          <span className="min-w-0 flex-1 truncate">{t('composerMenuAutoPlanBuild')}</span>
-          <MenuSwitch checked={mode === 'auto'} />
-        </button>
-      ) : null}
-      {showGraphMenuOption ? (
-        <button
-          role="menuitem"
-          tabIndex={-1}
-          type="button"
-          data-composer-graph-menu-item
-          disabled={!canToggleGraphMode}
-          onClick={handleGraphToolbarClick}
-          aria-label={graphLabel}
-          title={context.busy
-            ? t('graphModeNextTurnHint', {
-                defaultValue: 'Controls the next turn and cannot change the turn already running'
-              })
-            : !graphEnabled
-              ? t('graphModeDisabledHint', {
-                  defaultValue: 'Enable experimental Graph Mode in Settings → Agents'
-                })
-              : t('graphModeGraphHint', {
-                  defaultValue: 'Graph: plan, delegate, supervise, review, and synthesize'
-                })}
-          className={rowClass}
-        >
-          <Share2 className={iconClass} strokeWidth={1.8} />
-          <span className="min-w-0 flex-1 truncate">{graphLabel}</span>
-          <MenuSwitch checked={mode === 'agent' && orchestration === 'graph'} />
-        </button>
-      ) : null}
-      {showGoalMenuOption ? (
-        <button role="menuitem" tabIndex={-1} type="button" data-composer-goal-menu-item disabled={!canOpenGoalPanel} onClick={handleGoalMenuClick} className={rowClass}>
-          <Target className={iconClass} strokeWidth={1.8} />
-          <span className="min-w-0 flex-1 truncate">{t('composerMenuPursueGoal')}</span>
-          <MenuSwitch checked={Boolean(context.goalMenuChecked)} />
-        </button>
-      ) : null}
-      {showCollaboration ? (
-        <>
-          <button
-            role="menuitem"
-            tabIndex={-1}
-            type="button"
-            disabled={!canCompose || collaborationBusy || (collaborationAvailable && busy)}
-            onClick={() => {
-              close(false)
-              void toggleCollaboration()
-            }}
-            title={collaborationEnabled ? t('codeCollaborationDisable') : undefined}
-            className={rowClass}
-            data-composer-collaboration-menu-item
-          >
-            <Users className={iconClass} strokeWidth={1.8} />
-            <span className="min-w-0 flex-1 truncate">
-              {collaborationAvailable ? t('codeCollaborationEnable') : t('codeCollaborationSetup')}
-            </span>
-            {collaborationBusy
-              ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-ds-faint" strokeWidth={1.9} />
-              : collaborationAvailable
-                ? <MenuSwitch checked={collaborationEnabled} />
-                : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.9} />}
-          </button>
-          {collaborationError ? (
-            <p role="status" className="px-2.5 pb-1 text-[11px] leading-snug text-ds-status-warning">
-              {collaborationError}
-            </p>
-          ) : null}
-        </>
-      ) : null}
+      <FloatingComposerModeMenuItems
+        context={context}
+        rowClass={rowClass}
+        iconClass={iconClass}
+        showCollaboration={showCollaboration}
+        close={close}
+      />
       {personaAvailable || flyoutKinds.length > 0 ? <MenuDivider /> : null}
       {personaAvailable ? (
         <button
@@ -577,15 +496,6 @@ export function FloatingComposerActionMenu({
 
 function MenuDivider(): ReactElement {
   return <div role="separator" className="mx-2.5 my-1 h-px bg-ds-border-muted" />
-}
-
-// Toggle rows read as a plain list: a check marks the active ones.
-function MenuSwitch({ checked }: { checked: boolean }): ReactElement {
-  return (
-    <span role="switch" aria-checked={checked} className="flex h-4 w-4 shrink-0 items-center justify-center text-accent">
-      {checked ? <Check className="h-4 w-4" strokeWidth={2.2} /> : null}
-    </span>
-  )
 }
 
 function PersonaOption({

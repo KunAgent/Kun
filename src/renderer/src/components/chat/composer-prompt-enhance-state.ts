@@ -66,6 +66,7 @@ export function resolvePromptEnhanceTarget(input: {
     const group = input.kunGroups.find((item) => item.providerId === pinnedProviderId)
     return { kind: 'ready', providerId: pinnedProviderId, model: pinnedModel, label: modelLabel(pinnedModel, group?.label ?? '') }
   }
+  if (!input.kunHarness && input.agentLabel) return { kind: 'unsupported', agentLabel: input.agentLabel }
   // Surfaces other than Code pass no provider id; when Kun runs the model, the model alone identifies
   // its group. Another agent's model id may collide with a Kun model, so it never takes this path.
   const providerId = input.providerId.trim() ||

@@ -32,6 +32,7 @@ import {
   type ProjectBoardCard,
   type ProjectBoardStatus
 } from '../../project-board/project-board-types'
+import { LIST_EXIT_CLEAR_CLEANUP_MS, useListExitMotion } from '../sidebar/use-list-exit-motion'
 import { ProjectBoard } from './ProjectBoard'
 import { ProjectBoardArchive } from './ProjectBoardArchive'
 import { ProjectBoardCardDialog, type ProjectBoardCardDraft } from './ProjectBoardCardDialog'
@@ -70,16 +71,20 @@ export function ProjectBoardView(props: Props): ReactElement {
     patchManualCard: state.patchManualCard,
     deleteManualCard: state.deleteManualCard,
     patchTodoOverlay: state.patchTodoOverlay,
+    patchDispatchOverlay: state.patchDispatchOverlay,
     moveCards: state.moveCards
   })))
   const selectBoardWorkspace = board.selectWorkspace
   const loadBoard = board.loadBoard
   const patchManualCard = board.patchManualCard
   const patchTodoOverlay = board.patchTodoOverlay
+  const patchDispatchOverlay = board.patchDispatchOverlay
   const moveBoardCards = board.moveCards
   const deleteManualCard = board.deleteManualCard
   const [dialog, setDialog] = useState<{ card?: ProjectBoardCard; status: ProjectBoardStatus } | null>(null)
   const [selection, setSelection] = useState<ProjectBoardSelection>(EMPTY_PROJECT_BOARD_SELECTION)
+  const cardExits = useListExitMotion<ProjectBoardCard>((card) => card.id, LIST_EXIT_CLEAR_CLEANUP_MS)
+  const clearCardExits = cardExits.clear
   const selected = board.selectedWorkspaceRoot
   const snapshot = board.snapshot
   const roomTarget = useRoomBoardTarget((state) => state.target)
@@ -164,7 +169,8 @@ export function ProjectBoardView(props: Props): ReactElement {
 
   useEffect(() => {
     setSelection(EMPTY_PROJECT_BOARD_SELECTION)
-  }, [selected, board.activeTab])
+    clearCardExits()
+  }, [clearCardExits, selected, board.activeTab, board.searchQuery, board.filters])
 
   useEffect(() => {
     const clearSelection = (event: KeyboardEvent): void => {
@@ -174,10 +180,22 @@ export function ProjectBoardView(props: Props): ReactElement {
     return () => window.removeEventListener('keydown', clearSelection)
   }, [])
 
-  const editOverlay = useCallback((card: ProjectBoardCard, patch: { archived?: boolean }): void => {
-    if (card.kind === 'manual') void patchManualCard(card.id, patch)
-    else void patchTodoOverlay(card, patch)
-  }, [patchManualCard, patchTodoOverlay])
+  const editOverlay = useCallback(async (card: ProjectBoardCard, patch: { archived?: boolean }): Promise<void> => {
+    const leavesBoard = patch.archived === true && board.activeTab !== 'archive'
+    if (leavesBoard) cardExits.hold(card.id)
+    try {
+      if (card.kind === 'manual') await patchManualCard(card.id, patch)
+      else if (card.kind === 'thread_todo') await patchTodoOverlay(card, patch)
+      else if (patch.archived !== undefined) await patchDispatchOverlay(card, { archived: patch.archived })
+      if (leavesBoard) {
+        if (useProjectBoardStore.getState().error) cardExits.cancel(card.id)
+        else cardExits.commit(card.id)
+      }
+    } catch (cause) {
+      if (leavesBoard) cardExits.cancel(card.id)
+      throw cause
+    }
+  }, [board.activeTab, cardExits, patchDispatchOverlay, patchManualCard, patchTodoOverlay])
   const openThread = useCallback((card: ProjectBoardCard): void => {
     if (card.source.threadId) void useChatStore.getState().selectThread(card.source.threadId)
   }, [])
@@ -190,8 +208,9 @@ export function ProjectBoardView(props: Props): ReactElement {
     card: ProjectBoardCard,
     options: { range: boolean }
   ): void => {
+    if (card.kind === 'agent_dispatch') return
     const orderedCardIds = visible
-      .filter((candidate) => candidate.status === card.status)
+      .filter((candidate) => candidate.status === card.status && candidate.kind !== 'agent_dispatch')
       .map((candidate) => candidate.id)
     setSelection((current) => toggleProjectBoardCardSelection({
       selection: current,
@@ -207,33 +226,60 @@ export function ProjectBoardView(props: Props): ReactElement {
   ): void => {
     setSelection(setProjectBoardColumnSelection(
       status,
-      cards.map((card) => card.id),
+      cards.filter((card) => card.kind !== 'agent_dispatch').map((card) => card.id),
       shouldSelect
     ))
   }, [])
   const moveCards = useCallback(async (
     cards: ProjectBoardCard[],
-    status: ProjectBoardStatus
+    status: ProjectBoardStatus,
+    options?: { animateExit?: boolean }
   ): Promise<void> => {
-    const result = await moveBoardCards(cards, status)
+    const animateExit = options?.animateExit !== false
+    const movingIds = animateExit
+      ? cards.filter((card) => card.status !== status).map((card) => card.id)
+      : []
+    for (const id of movingIds) cardExits.hold(id)
+    let result: Awaited<ReturnType<typeof moveBoardCards>>
+    try {
+      result = await moveBoardCards(cards, status)
+    } catch (cause) {
+      for (const id of movingIds) cardExits.cancel(id)
+      throw cause
+    }
     const failed = new Set(result.failedCardIds)
+    for (const id of movingIds) {
+      if (failed.has(id)) cardExits.cancel(id)
+      else cardExits.commit(id)
+    }
     setSelection((current) => {
       const cardIds = current.cardIds.filter((id) => failed.has(id))
       return cardIds.length > 0
         ? { ...current, cardIds, anchorId: cardIds[0] ?? null }
         : EMPTY_PROJECT_BOARD_SELECTION
     })
-  }, [moveBoardCards])
+  }, [cardExits, moveBoardCards])
   const dragCard = useCallback((card: ProjectBoardCard, event: DragEvent<HTMLElement>): void => {
     const dragSelection = selectionForProjectBoardDrag(selection, card)
     if (!sameSelection(selection, dragSelection)) setSelection(dragSelection)
-    event.dataTransfer.effectAllowed = 'move'
+    const draggedCards = visible.filter((item) => dragSelection.cardIds.includes(item.id))
+    event.dataTransfer.effectAllowed = 'copyMove'
     event.dataTransfer.setData(PROJECT_BOARD_DRAG_MIME, JSON.stringify({
+      workspaceRoot: selected,
       cardIds: dragSelection.cardIds,
-      status: dragSelection.status
+      status: dragSelection.status,
+      cards: draggedCards.map((item) => ({
+        id: item.id,
+        seq: item.source.seq,
+        title: item.title,
+        status: item.phase ?? item.status,
+        description: item.description,
+        label: item.source.label,
+        agentName: item.source.agentName
+      }))
     }))
     setProjectBoardDragImage(event, dragSelection.cardIds.length)
-  }, [selection])
+  }, [selection, selected, visible])
   const moveOneCard = useCallback((card: ProjectBoardCard, status: ProjectBoardStatus): void => {
     void moveCards([card], status)
   }, [moveCards])
@@ -241,11 +287,36 @@ export function ProjectBoardView(props: Props): ReactElement {
     setDialog({ card, status: card.status })
   }, [])
   const archiveCard = useCallback((card: ProjectBoardCard, archived: boolean): void => {
-    editOverlay(card, { archived })
+    void editOverlay(card, { archived })
+  }, [editOverlay])
+  const archiveCards = useCallback((cards: ProjectBoardCard[]): void => {
+    const targets = cards.filter((card) => !card.archived)
+    if (targets.length === 0) {
+      setSelection(EMPTY_PROJECT_BOARD_SELECTION)
+      return
+    }
+    void (async () => {
+      for (const card of targets) {
+        try {
+          await editOverlay(card, { archived: true })
+        } catch {
+          // Keep archiving the rest; the store surfaces the failure.
+        }
+      }
+      setSelection(EMPTY_PROJECT_BOARD_SELECTION)
+    })()
   }, [editOverlay])
   const deleteCard = useCallback((card: ProjectBoardCard): void => {
-    if (window.confirm(t('projectBoardDeleteConfirm'))) void deleteManualCard(card.id)
-  }, [deleteManualCard, t])
+    if (!window.confirm(t('projectBoardDeleteConfirm'))) return
+    cardExits.hold(card.id)
+    void deleteManualCard(card.id).then(
+      () => {
+        if (useProjectBoardStore.getState().error) cardExits.cancel(card.id)
+        else cardExits.commit(card.id)
+      },
+      () => { cardExits.cancel(card.id) }
+    )
+  }, [cardExits, deleteManualCard, t])
   const submitDialog = async (draft: ProjectBoardCardDraft): Promise<void> => {
     if (!dialog) return
     if (!dialog.card) {
@@ -299,10 +370,10 @@ export function ProjectBoardView(props: Props): ReactElement {
         </div>
       ) : null}
       {board.error ? (
-        <div className="ds-no-drag flex items-center gap-2 border-b border-red-500/20 bg-red-500/10 px-6 py-2 text-xs text-red-700 dark:text-red-300">
-          <AlertTriangle className="h-3.5 w-3.5" />
-          <span className="min-w-0 flex-1 truncate">{board.error}</span>
-          <button type="button" onClick={() => void board.loadBoard(selected, { force: true })} className="flex items-center gap-1 hover:underline">
+        <div role="alert" className="ds-no-drag flex items-center gap-2 border-b border-red-500/20 bg-red-500/10 px-6 py-2 text-[13px] leading-5 text-red-700 dark:text-red-300">
+          <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
+          <span className="max-h-28 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">{board.error}</span>
+          <button type="button" disabled={board.loading} onClick={() => void board.loadBoard(selected, { force: true })} className="flex shrink-0 items-center gap-1 py-1 hover:underline disabled:opacity-50">
             <RefreshCw className="h-3 w-3" /> {t('projectBoardRetry')}
           </button>
         </div>
@@ -329,12 +400,13 @@ export function ProjectBoardView(props: Props): ReactElement {
               ) : (
                 <ProjectBoard
                   cards={visible}
+                  cardExits={cardExits}
                   disabled={disabled}
                   mutatingCardIds={board.mutatingCardIds}
                   selection={selection}
                   onAdd={(status) => setDialog({ status })}
                   onMove={moveOneCard}
-                  onMoveCards={(cards, status) => void moveCards(cards, status)}
+                  onMoveCards={(cards, status, options) => void moveCards(cards, status, options)}
                   onToggleSelect={toggleSelection}
                   onToggleColumnSelection={toggleColumnSelection}
                   onDragCard={dragCard}
@@ -360,6 +432,7 @@ export function ProjectBoardView(props: Props): ReactElement {
           sourceStatus={selection.status}
           disabled={disabled || selectionBusy}
           onMove={(status) => void moveCards(selectedCards, status)}
+          onArchive={() => archiveCards(selectedCards)}
           onClear={() => setSelection(EMPTY_PROJECT_BOARD_SELECTION)}
         />
       ) : null}
@@ -392,7 +465,19 @@ function BoardEmpty({ onNew }: { onNew: () => void }): ReactElement {
   )
 }
 function BoardSkeleton(): ReactElement {
-  return <div className="grid h-full min-w-[930px] grid-cols-3 gap-4 p-5">{[0, 1, 2].map((column) => <div key={column} className="animate-pulse rounded-2xl border border-ds-border-muted bg-ds-main/50 p-3"><div className="h-5 w-24 rounded bg-ds-card" /><div className="mt-5 h-28 rounded-xl bg-ds-card" /><div className="mt-3 h-28 rounded-xl bg-ds-card" /></div>)}</div>
+  const { t } = useTranslation('common')
+  return (
+    <div role="status" className="grid h-full grid-cols-[repeat(auto-fit,minmax(min(100%,280px),1fr))] gap-4 overflow-hidden p-5">
+      <span className="sr-only">{t('loading')}</span>
+      {[0, 1, 2].map((column) => (
+        <div key={column} aria-hidden className="rounded-2xl border border-ds-border-muted bg-ds-main/50 p-3 motion-safe:animate-pulse">
+          <div className="h-5 w-24 rounded bg-ds-card" />
+          <div className="mt-5 h-28 rounded-xl bg-ds-card" />
+          <div className="mt-3 h-28 rounded-xl bg-ds-card" />
+        </div>
+      ))}
+    </div>
+  )
 }
 function cssId(value: string): string { return value.replace(/[^A-Za-z0-9_-]/g, '-') }
 

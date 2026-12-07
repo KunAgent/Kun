@@ -19,6 +19,7 @@
 import type {
   HarnessSession,
   HarnessSessionStartInput,
+  HarnessTurnImage,
   HarnessTurnInput,
   HarnessTurnResult,
   HarnessTurnSink
@@ -48,6 +49,7 @@ export class PiSession implements HarnessSession {
   private readonly writePermissionMode:
     | ((mode: PiBridgePermissionMode) => void)
     | undefined
+  private readonly onDetach: (() => void) | undefined
   private readonly disposers: (() => void)[] = []
   /** The run in flight: `steer` waits for `ready`, and fails once `ended`. */
   private run: { ready: Promise<void>; ended: boolean } | undefined
@@ -58,7 +60,8 @@ export class PiSession implements HarnessSession {
     client: PiClient,
     providerSessionId: string,
     input: HarnessSessionStartInput,
-    writePermissionMode?: (mode: PiBridgePermissionMode) => void
+    writePermissionMode?: (mode: PiBridgePermissionMode) => void,
+    onDetach?: () => void
   ) {
     this.client = client
     this.providerSessionId = providerSessionId
@@ -66,6 +69,7 @@ export class PiSession implements HarnessSession {
     this.preparation = input.preparation
     this.replayedHistory = !input.preparation.resumed
     this.writePermissionMode = writePermissionMode
+    this.onDetach = onDetach
   }
 
   async runTurn(
@@ -181,18 +185,22 @@ export class PiSession implements HarnessSession {
    * Pi queues a steer sent to an idle agent for its next prompt, so it is only
    * sent while a run is in flight.
    */
-  async steer(text: string): Promise<void> {
+  async steer(
+    text: string,
+    images?: readonly HarnessTurnImage[]
+  ): Promise<void> {
     const run = this.run
     if (!run) throw new HarnessTransportError('harness_not_ready', 'no active pi run to steer')
     await run.ready
     if (run.ended) throw new HarnessTransportError('harness_not_ready', 'pi run ended before the steer was sent')
-    await this.client.steer(escapePiSlashCommand(text))
+    await this.client.steer(escapePiSlashCommand(text), images)
   }
 
   detach(): void {
     if (this.detached) return
     this.detached = true
     for (const dispose of this.disposers.splice(0)) dispose()
+    this.onDetach?.()
   }
 
   // -- turn boundary --------------------------------------------------------------

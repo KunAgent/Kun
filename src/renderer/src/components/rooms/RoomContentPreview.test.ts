@@ -127,3 +127,36 @@ it('keeps the workbench file toolbar available during a scoped loading or retry 
   expect(text()).toContain('roomsContentRetry')
   expect(renderer.root.findAllByProps({ 'aria-label': 'roomsArtifactOpenSource' })).toHaveLength(0)
 })
+
+it('presents a referenced Code session with its type, workspace, status, and a visible open action', async () => {
+  const codeReference: RoomContentReference = { kind: 'code_thread', threadId: 'thread-1', titleSnapshot: 'Fix memory review' }
+  const openTarget = { kind: 'thread' as const, threadId: 'thread-1', turnId: 'turn-1' }
+  const onOpenTarget = vi.fn()
+  mocks.request.mockResolvedValue({
+    reference: codeReference, state: 'available', kind: 'code_thread', title: 'Fix memory review', status: 'running',
+    description: '/workspace/DeepSeek-GUI', openTarget,
+    preview: { type: 'text', text: '继续修复\n\n正在检查', truncated: false }
+  })
+  await act(async () => {
+    renderer = create(createElement(RoomContentPreview, { room, reference: codeReference, variant: 'workbench', onOpenTarget }))
+  })
+  expect(renderer.root.findByProps({ className: 'ds-code-sidebar-file-badge' }).children.join('')).toBe('CODE')
+  expect(text()).toContain('roomsContent_code_thread')
+  expect(text()).toContain('roomsState_running')
+  const bar = renderer.root.findByProps({ className: 'rooms-content-context-bar' })
+  expect(bar.findByProps({ className: 'rooms-content-context' }).children.join('')).toBe('/workspace/DeepSeek-GUI')
+  const open = bar.findByProps({ className: 'rooms-content-open is-prominent' })
+  expect(text()).toContain('roomsContentOpenCode')
+  expect(renderer.root.findAllByType('details')).toHaveLength(0)
+  await act(async () => { open.props.onClick() })
+  expect(onOpenTarget).toHaveBeenCalledWith(openTarget)
+})
+
+it('uses a neutral badge for files without an extension instead of cropping their title', async () => {
+  const noExtension: RoomContentReference = { kind: 'agent_file', workspaceId: 'workspace', relativePath: 'README', artifactId: 'plain', artifactVersion: 2 }
+  mocks.request.mockResolvedValue({ ...result(noExtension), title: 'README' })
+  await act(async () => {
+    renderer = create(createElement(RoomContentPreview, { room, reference: noExtension, variant: 'workbench' }))
+  })
+  expect(renderer.root.findByProps({ className: 'ds-code-sidebar-file-badge' }).children.join('')).toBe('FILE')
+})

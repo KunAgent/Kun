@@ -11,7 +11,7 @@ const SKELETON_INDENTS = [0, 16, 16, 32, 32, 16, 0, 16, 16, 0]
 /** Appears only after 150 ms so quick reads do not flash. */
 export function WorkspaceFilePreviewSkeleton({ label }: { label: string }): ReactElement {
   return (
-    <div className="ds-file-preview-skeleton" aria-busy="true" aria-label={label}>
+    <div className="ds-file-preview-skeleton" role="status" aria-label={label}>
       {SKELETON_WIDTHS.map((width, index) => (
         <span key={index} style={{ width, marginLeft: SKELETON_INDENTS[index] }} />
       ))}

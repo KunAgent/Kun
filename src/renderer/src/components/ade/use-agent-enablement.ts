@@ -95,7 +95,7 @@ export function useAgentEnablement(input: {
     const test = getProvider().testHarness
     if (!test) { setError('agentEnablement.unavailable'); return }
     if (profile.credentialMode !== 'native-login' && !profile.providerId && !profile.gatewayBinding) {
-      setError('agentEnablement.chooseProvider'); return
+      setError(id === 'cursor' ? 'agentEnablement.chooseAccount' : 'agentEnablement.chooseProvider'); return
     }
     const controller = new AbortController()
     active.current = controller

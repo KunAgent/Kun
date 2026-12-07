@@ -118,7 +118,7 @@ export type AcpSessionUsageSource = {
   collect(mark: unknown, input: AcpSessionUsageInput): Promise<AcpSessionUsageSample[]>
 }
 
-/** Projected MCP `tools/list` entry handed to engine-specific `_meta` hooks. */
+/** Projected MCP `tools/list` entry handed to engine-specific hooks. */
 export type AcpMcpListedTool = {
   name: string
   description: string
@@ -127,10 +127,25 @@ export type AcpMcpListedTool = {
   providerKind?: string
 }
 
+/** Wire-format MCP `tools/list` entry returned by `/mcp/kun`. */
+export type AcpMcpWireTool = {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+  _meta?: Record<string, unknown>
+}
+
 /** ACP session behaviour that differs per engine. */
 export type ProviderAcpHooks = {
   /** Wire-only MCP schema adaptation; canonical ToolHost validation stays unchanged. */
   projectToolInputSchema?(schema: Record<string, unknown>): Record<string, unknown>
+  /**
+   * Optional wire-level selection and `_meta` annotation for MCP `tools/list`.
+   * Engines that force every returned ACP MCP tool into a bounded eager budget
+   * and drop oversized tools on overflow return only the prioritized subset
+   * that fits their cap.
+   */
+  selectMcpToolList?(tools: readonly AcpMcpListedTool[]): ReadonlyArray<AcpMcpWireTool>
   /**
    * Extra `_meta` attached to MCP `tools/list` entries for this engine.
    * Receives the full projected list so engines with an eager schema budget

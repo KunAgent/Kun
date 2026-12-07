@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { DEFAULT_KUN_CAPABILITIES_CONFIG } from '../contracts/capabilities.js'
-import { mergeBuiltinSubagentProfiles } from '../delegation/builtin-profiles.js'
+import { mergeRoomSubagentProfiles } from '../delegation/builtin-profiles.js'
 import { MemoryCapabilityConfig } from '../contracts/capabilities.js'
 import { createPersistentMemoryStore } from './runtime-factory-storage.js'
 import { RemoteRoomStore } from '../manager/remote-room-store.js'
@@ -52,9 +52,9 @@ export function createRuntimeRoomComposition(input: {
     // A bridge is insufficient unless the engine also gates its native tools.
     // Unsupported engines fail closed before a room request is admitted.
     unsupportedProviderIds: () => [...roomUnsupportedProviderIdsForOptions(input.options())],
-    profiles: () => mergeBuiltinSubagentProfiles(
+    profiles: () => mergeRoomSubagentProfiles(
       (input.options().capabilities ?? DEFAULT_KUN_CAPABILITIES_CONFIG).subagents
-    ).profiles,
+    ),
     waitForOwnership: (signal) => lease?.waitForOwnership(signal) ?? Promise.resolve(),
     assertOwnership: () => executionStore.assertOwnership()
   }, () => lease?.held ?? true, apiStore)

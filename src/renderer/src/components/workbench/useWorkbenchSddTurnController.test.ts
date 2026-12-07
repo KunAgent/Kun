@@ -55,7 +55,6 @@ function controllerParams(overrides: Partial<SddTurnControllerParams> = {}): Sdd
     composerModelGroups: [],
     composerReasoningEffort: 'auto',
     composerFastMode: false,
-    input: '',
     resolvedWriteAssistantProviderId: '',
     runtimeConnection: 'ready',
     runtimeInfo: null,

@@ -73,17 +73,17 @@ export {
   toolEventChildId
 } from './chat-projection-reducer-support'
 
-function liveBufferMatchesTurn(input: {
+export function liveBufferMatchesTurn(input: {
   text?: string
   itemId?: string
   turnId?: string
   targetTurnId?: string
 }): boolean {
   const text = input.text ?? ''
-  const hasState = Boolean(text.trim() || input.itemId || input.turnId)
+  const hasState = Boolean(text || input.itemId || input.turnId)
   if (!hasState) return true
   return Boolean(
-    text.trim() &&
+    text &&
     input.itemId &&
     input.turnId &&
     input.targetTurnId &&
@@ -185,6 +185,9 @@ export function reduceChatProjection(
         // unconfirmed flag from hydration is now resolved.
         busyUnconfirmed: false,
         currentTurnId: event.turnId ?? state.currentTurnId,
+        ...(event.turnId && (state.lastSettledTurnId === event.turnId || state.lastSettledTurnId === `${state.activeThreadId ?? ''}:${event.turnId}`)
+          ? { lastSettledTurnId: null }
+          : {}),
         currentTurnUserId,
         // A background notice can start a new runtime turn without a new
         // visible user bubble; only same-turn notices retain the old clock.
@@ -237,6 +240,7 @@ export function reduceChatProjection(
           if (delta.seq <= liveDeltaSeqFloor) continue
           liveDeltaSeqFloor = delta.seq
         }
+        if (delta.turnId && turnAlreadyTerminatedInState(state, delta.turnId)) continue
         if (delta.kind === 'agent_reasoning') {
           const targetTurnId = delta.turnId ?? state.currentTurnId ?? undefined
           if (!liveBufferMatchesTurn({
@@ -320,7 +324,12 @@ export function reduceChatProjection(
           sawUnseenDelta = true
         }
       }
-      if (sawUnseenDelta && !state.busy) patch.busy = true
+      const candidateTurnId = liveAssistantTurnId ?? liveReasoningTurnId
+      const deltaFromSettledTurn = turnAlreadyTerminatedInState(state, candidateTurnId)
+      if (sawUnseenDelta && !state.busy && !deltaFromSettledTurn) {
+        patch.busy = true
+        if (!state.currentTurnId && candidateTurnId) patch.currentTurnId = candidateTurnId
+      }
       const userId = state.currentTurnUserId
       if (sawReasoning && userId) {
         if (typeof reasoningFirst[userId] !== 'number') {
@@ -400,9 +409,19 @@ export function reduceChatProjection(
     }
     case 'tool_updated': {
       const event = action.payload
+      const isTerminalToolStatus = event.status !== 'running'
+      const toolFromSettledTurn = turnAlreadyTerminatedInState(state, event.turnId)
       const base: Partial<ChatState> =
-        !state.busy && !event.updateOnly && !isDetachedSubagentToolEvent(event)
-          ? { busy: true, busyUnconfirmed: false }
+        !state.busy &&
+        !event.updateOnly &&
+        !isTerminalToolStatus &&
+        !toolFromSettledTurn &&
+        !isDetachedSubagentToolEvent(event)
+          ? {
+              busy: true,
+              busyUnconfirmed: false,
+              ...(!state.currentTurnId && event.turnId ? { currentTurnId: event.turnId } : {})
+            }
           : {}
       const chartSpec = parseRendererChartSpec(event.meta?.chartSpec)
       const chartIndex = state.blocks.findIndex((block) => block.id === event.itemId)
@@ -606,4 +625,37 @@ export function reduceChatProjection(
     default:
       return reduceLateChatProjection(state, action, context) ?? {}
   }
+}
+
+function turnAlreadyTerminatedInState(state: ChatState, turnId: string | undefined): boolean {
+  if (!turnId) return false
+  if (state.currentTurnId && state.currentTurnId !== turnId) return true
+  const scopedKey = `${state.activeThreadId ?? ''}:${turnId}`
+  if (state.lastSettledTurnId && (state.lastSettledTurnId === scopedKey || state.lastSettledTurnId === turnId)) {
+    return true
+  }
+  const activeThread = state.activeThreadId
+    ? state.threads.find((thread) => thread.id === state.activeThreadId)
+    : undefined
+  if (
+    activeThread?.latestTurnId === turnId &&
+    (activeThread.latestTurnStatus === 'completed' ||
+      activeThread.latestTurnStatus === 'failed' ||
+      activeThread.latestTurnStatus === 'aborted')
+  ) {
+    return true
+  }
+  for (let index = state.blocks.length - 1; index >= 0; index -= 1) {
+    const block = state.blocks[index]
+    if (!block) continue
+    if (
+      block.kind === 'system' &&
+      (block.runtimeError === true || block.severity === 'error') &&
+      (block.turnId === turnId || block.id.startsWith(`item_${turnId}_`))
+    ) {
+      return true
+    }
+    if (block.turnId && block.turnId !== turnId && index < state.blocks.length - 8) break
+  }
+  return false
 }

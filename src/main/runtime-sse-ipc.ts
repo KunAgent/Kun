@@ -19,10 +19,18 @@ type SseControllerState = {
 
 const SSE_RECONNECT_BASE_MS = 750
 const SSE_RECONNECT_MAX_MS = 5_000
+const SSE_EMPTY_EOF_BACKOFF_BASE_MS = 250
+const SSE_EMPTY_EOF_BACKOFF_MAX_MS = 2_000
 const SSE_START_TIMEOUT_MS = 15_000
-export const MAX_SSE_FRAME_BUFFER_BYTES = 1 * 1024 * 1024
+export const MAX_SSE_FRAME_BUFFER_BYTES = 5 * 1024 * 1024
 export const MAX_SSE_BATCH_EVENTS = 128
 export const MAX_SSE_BATCH_BYTES = 512 * 1024
+// Batch parsed events for one short window before flushing so a token stream
+// costs one IPC send (and one renderer ack) per window instead of per token.
+// This is also the hard bound on added delivery latency: a parsed event is held
+// at most this long. EOF, a read error, a batch limit, stop and abort all drain
+// or drop the batch without waiting for the window (see the read-loop finally).
+const SSE_EVENT_COALESCE_MS = 12
 
 
 const sseControllers = new Map<string, SseControllerState>()
@@ -277,10 +285,13 @@ export function registerRuntimeSseIpc(options: {
       let nextSinceSeq = request.sinceSeq
       let nextRunCursor = request.cursor
       let reconnectDelayMs = SSE_RECONNECT_BASE_MS
+      let emptyEofBackoffMs = SSE_EMPTY_EOF_BACKOFF_BASE_MS
       let notFoundRetries = 0
 
       try {
         while (!state.stoppedByClient && !ac.signal.aborted) {
+          const seqBeforeAttempt = nextSinceSeq
+          const runCursorBeforeAttempt = nextRunCursor
           try {
             // A shared runtime may be restarted by the GUI, a TUI, or
             // `kun runtime restart`. Re-resolve discovery before every SSE
@@ -347,6 +358,8 @@ export function registerRuntimeSseIpc(options: {
 
             let pendingEvents: Record<string, unknown>[] = []
             let pendingBytes = 0
+            let coalesceTimer: ReturnType<typeof setTimeout> | null = null
+            let flushChain: Promise<boolean> = Promise.resolve(true)
 
             const flushEvents = async (): Promise<boolean> => {
               if (state.stoppedByClient || ac.signal.aborted) {
@@ -415,6 +428,34 @@ export function registerRuntimeSseIpc(options: {
               return true
             }
 
+            const clearCoalesceTimer = (): void => {
+              if (coalesceTimer === null) return
+              clearTimeout(coalesceTimer)
+              coalesceTimer = null
+            }
+
+            // Every send runs through this chain so the read loop and the
+            // coalescing timer never interleave batches: order is preserved and
+            // ack-window registration still happens right after its own send.
+            const flushPending = (): Promise<boolean> => {
+              clearCoalesceTimer()
+              const queued = flushChain.then(() => flushEvents())
+              flushChain = queued.then(() => true, () => false)
+              return queued
+            }
+
+            const armCoalesceTimer = (): void => {
+              if (coalesceTimer !== null || pendingEvents.length === 0) return
+              coalesceTimer = setTimeout(() => {
+                coalesceTimer = null
+                // A timer-driven flush is not awaited by the reader; a failure
+                // here is an ack-timeout teardown that already aborted upstream.
+                void flushPending().catch(() => {
+                  ac.abort()
+                })
+              }, SSE_EVENT_COALESCE_MS)
+            }
+
             const enqueueParsedEvent = async (block: string): Promise<boolean> => {
               const parsed = parseSseData(block)
               if (parsed === null) return true
@@ -452,20 +493,25 @@ export function registerRuntimeSseIpc(options: {
                 const message = parsed.data && typeof parsed.data === 'object'
                   ? (parsed.data as { message?: unknown }).message
                   : undefined
-                throw new Error(typeof message === 'string' ? message : 'SSE server replay error')
+                throw Object.assign(
+                  new Error(typeof message === 'string' ? message : 'SSE server replay error'),
+                  { code: 'replay_stream_error' as const }
+                )
               }
               const bytes = Buffer.byteLength(block, 'utf8')
               if (
                 pendingEvents.length > 0 &&
                 (pendingEvents.length >= MAX_SSE_BATCH_EVENTS || pendingBytes + bytes > MAX_SSE_BATCH_BYTES)
               ) {
-                if (!await flushEvents()) return false
+                if (!await flushPending()) return false
               }
               pendingEvents.push(coerceSsePayload(parsed))
               pendingBytes += bytes
               if (pendingEvents.length >= MAX_SSE_BATCH_EVENTS || pendingBytes >= MAX_SSE_BATCH_BYTES) {
-                return flushEvents()
+                return flushPending()
               }
+              // Hold the batch briefly so adjacent chunks coalesce into one send.
+              armCoalesceTimer()
               return true
             }
 
@@ -482,22 +528,49 @@ export function registerRuntimeSseIpc(options: {
                   if (!await enqueueParsedEvent(block)) return
                 }
                 if (Buffer.byteLength(buffer, 'utf8') > MAX_SSE_FRAME_BUFFER_BYTES) {
-                  throw new Error(`SSE frame exceeds ${MAX_SSE_FRAME_BUFFER_BYTES} bytes`)
+                  throw Object.assign(
+                    new Error(`SSE frame exceeds ${MAX_SSE_FRAME_BUFFER_BYTES} bytes`),
+                    { code: 'replay_stream_error' as const }
+                  )
                 }
-                if (!await flushEvents()) return
+                // The coalescing timer (or a batch limit) owns the send; the
+                // chain reports a failure from either path.
+                if (!await flushChain) return
               }
               buffer += dec.decode()
               const trailing = buffer.trim()
               if (trailing) {
                 if (!await enqueueParsedEvent(trailing)) return
               }
-              await flushEvents()
+              await flushPending()
             } finally {
+              clearCoalesceTimer()
+              // Deliver whatever the coalescing window still held before the
+              // reader unwinds: a transient read error must not turn a
+              // received-but-unsent batch into a replay. The stop/abort paths
+              // drop the batch inside flushEvents and resume from the last
+              // sent sequence, which is unchanged behaviour.
+              try {
+                await flushPending()
+              } catch {
+                // Undeliverable batch: the reconnect replays it from the last
+                // sent sequence instead.
+              }
               try {
                 await reader.cancel()
               } catch {
                 // Test doubles and already-closed readers may not support a
                 // cancellable body; there is nothing left to retain here.
+              }
+            }
+            if (!state.stoppedByClient && !ac.signal.aborted) {
+              const madeProgress =
+                nextSinceSeq !== seqBeforeAttempt || nextRunCursor !== runCursorBeforeAttempt
+              if (madeProgress) {
+                emptyEofBackoffMs = SSE_EMPTY_EOF_BACKOFF_BASE_MS
+              } else {
+                await sleepWithAbort(emptyEofBackoffMs, ac.signal)
+                emptyEofBackoffMs = Math.min(emptyEofBackoffMs * 2, SSE_EMPTY_EOF_BACKOFF_MAX_MS)
               }
             }
           } catch (e) {
@@ -510,12 +583,19 @@ export function registerRuntimeSseIpc(options: {
               return
             }
             const msg = e instanceof Error ? e.message : String(e)
+            const errorCode = e && typeof e === 'object' && 'code' in e && (e as { code?: unknown }).code === 'replay_stream_error'
+              ? ('replay_stream_error' as const)
+              : undefined
             if (isTransientSseErrorMessage(msg)) {
               await sleepWithAbort(reconnectDelayMs, ac.signal)
               reconnectDelayMs = Math.min(reconnectDelayMs * 2, SSE_RECONNECT_MAX_MS)
               continue
             }
-            if (!sendTerminal('runtime:sse-error', { streamId: id, message: msg })) {
+            if (!sendTerminal('runtime:sse-error', {
+              streamId: id,
+              message: msg,
+              ...(errorCode ? { code: errorCode, threadId: request.threadId } : {})
+            })) {
               state.stoppedByClient = true
               ac.abort()
               return

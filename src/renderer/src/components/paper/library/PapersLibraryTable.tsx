@@ -4,10 +4,13 @@ import { useTranslation } from 'react-i18next'
 import type { PaperLibrarySort, PaperLibrarySortKey } from '@shared/paper/paper-library-types'
 import type { PaperSpaceItem } from '../../../paper/paper-space-store'
 import { PaperTitleText } from '../PaperTitleText'
+import '../../sidebar/list-exit-motion.css'
+import type { ListExitEntry } from '../../sidebar/use-list-exit-motion'
 import { paperByline, statusLabelKey } from './PaperLibraryTable'
 
 type Props = {
   items: PaperSpaceItem[]
+  itemEntries?: ListExitEntry<PaperSpaceItem>[]
   selection: ReadonlySet<string>
   sort: PaperLibrarySort
   onToggle: (key: string) => void
@@ -17,9 +20,10 @@ type Props = {
   onMenu: (item: PaperSpaceItem, x: number, y: number) => void
 }
 
-export function PapersLibraryTable({ items, selection, sort, onToggle, onToggleAll, onSort, onOpen, onMenu }: Props): ReactElement {
+export function PapersLibraryTable({ items, itemEntries, selection, sort, onToggle, onToggleAll, onSort, onOpen, onMenu }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const allSelected = items.length > 0 && items.every((item) => selection.has(item.key))
+  const renderedItems: ListExitEntry<PaperSpaceItem>[] = itemEntries ?? items.map((item) => ({ item, exiting: false }))
   const header = (label: string, key: PaperLibrarySortKey): ReactElement => (
     <button type="button" className="papers-table-sort" onClick={() => onSort(key)}>
       {label}{sort.key === key ? <span aria-hidden>{sort.dir === 'asc' ? ' ↑' : ' ↓'}</span> : null}
@@ -46,13 +50,21 @@ export function PapersLibraryTable({ items, selection, sort, onToggle, onToggleA
         </tr>
       </thead>
       <tbody>
-        {items.map((item) => {
+        {renderedItems.map(({ item, exiting }) => {
           const { entry } = item
           const status = entry.meta.status ?? 'unread'
           const byline = paperByline(entry.meta)
           return (
-            <tr key={item.key} data-paper-source={item.libraryRoot} data-paper-unit={entry.unitDir} data-selected={selection.has(item.key) || undefined}
-              onContextMenu={(event) => { event.preventDefault(); onMenu(item, event.clientX, event.clientY) }}>
+            <tr
+              key={item.key}
+              className={exiting ? 'kun-list-exit-table-row' : undefined}
+              data-exiting={exiting ? 'true' : undefined}
+              aria-hidden={exiting || undefined}
+              data-paper-source={item.libraryRoot}
+              data-paper-unit={entry.unitDir}
+              data-selected={!exiting && selection.has(item.key) || undefined}
+              onContextMenu={exiting ? undefined : (event) => { event.preventDefault(); onMenu(item, event.clientX, event.clientY) }}
+            >
               <td className="papers-check-cell">
                 <label className="papers-check-hit">
                   <input type="checkbox" checked={selection.has(item.key)} onChange={() => onToggle(item.key)} aria-label={entry.meta.title} />

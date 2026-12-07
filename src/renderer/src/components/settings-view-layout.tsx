@@ -139,9 +139,10 @@ function preloadSettingsCategory(category: SettingsCategory): void {
   else SECTION_PRELOADERS[category]?.()
 }
 
-function SettingsSectionFallback(): ReactElement {
+function SettingsSectionFallback({ label }: { label: string }): ReactElement {
   return (
-    <div aria-busy="true" className="ds-settings-skeleton" data-testid="settings-section-fallback">
+    <div role="status" className="ds-settings-skeleton" data-testid="settings-section-fallback">
+      <span className="sr-only">{label}</span>
       <div className="ds-settings-skeleton-bar h-10 w-full max-w-[420px] rounded-full" />
       <div className="ds-settings-skeleton-card">
         <div className="ds-settings-skeleton-bar h-4 w-40 rounded-md" />
@@ -252,7 +253,7 @@ export function SettingsViewLayout({ view }: { view: Record<string, any> }): Rea
                 service={extensionSettingsService}
               />
             ) : null}
-            <Suspense fallback={<SettingsSectionFallback />}>
+            <Suspense fallback={<SettingsSectionFallback label={t('loading')} />}>
               {category === 'appearance' ? <AppearanceSettingsSection ctx={sectionContext} /> : null}
               {category === 'notifications' ? <NotificationsSettingsSection ctx={sectionContext} /> : null}
               {category === 'providers' ? <ProvidersSettingsSection ctx={sectionContext} /> : null}

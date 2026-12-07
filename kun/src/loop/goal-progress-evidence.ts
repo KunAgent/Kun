@@ -58,7 +58,11 @@ export class GoalProgressEvidence {
     const threadId = result.item.threadId
     this.begin(threadId, this.goals.get(threadId)?.key ?? '')
     const seen = this.goals.get(threadId)!.fingerprints
-    if (evidence && !seen.has(evidence) && seen.size < 512) {
+    if (evidence && !seen.has(evidence)) {
+      if (seen.size >= 512) {
+        const oldest = seen.values().next().value
+        if (oldest !== undefined) seen.delete(oldest)
+      }
       seen.add(evidence)
       state.progress = true
       state.withoutProgress = 0

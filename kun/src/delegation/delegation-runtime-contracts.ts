@@ -1,5 +1,5 @@
 import type { HarnessGatewayBinding } from '../contracts/harness-gateway-binding.js'
-import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
@@ -440,6 +440,8 @@ export type ChildRunAggregate = {
 
 export class FileDelegationStore {
   readonly handoffs: DetachedChildHandoffStore
+  private readonly cache = new Map<string, { mtimeMs: number; size: number; record: ChildRunRecord }>()
+  private rootReady?: Promise<void>
 
   constructor(private readonly rootDir: string) {
     this.handoffs = new DetachedChildHandoffStore(rootDir)
@@ -448,51 +450,121 @@ export class FileDelegationStore {
   async upsert(record: ChildRunRecord): Promise<void> {
     await this.ensureRoot()
     const path = join(this.rootDir, `${record.id}.json`)
-    await withManagerDataMutex(`delegation-run:${record.id}`, () =>
-      isManagerAtomicJsonPath(path)
-        ? new AtomicJsonFile(
-            path,
-            (value) => ChildRunRecord.parse(value)
-          ).write(record)
-        : atomicWriteFile(path, JSON.stringify(record, null, 2), {
-            allowDirectWriteFallback: false
-          }))
+    await withManagerDataMutex(`delegation-run:${record.id}`, async () => {
+      if (isManagerAtomicJsonPath(path)) {
+        await new AtomicJsonFile(path, (value) => ChildRunRecord.parse(value)).write(record)
+      } else {
+        await atomicWriteFile(path, JSON.stringify(record, null, 2), {
+          allowDirectWriteFallback: false
+        })
+      }
+      const info = await stat(path).catch(() => null)
+      if (info) this.cache.set(`${record.id}.json`, { mtimeMs: info.mtimeMs, size: info.size, record })
+      else this.cache.delete(`${record.id}.json`)
+    })
   }
 
   async get(childId: string): Promise<ChildRunRecord | undefined> {
     await this.ensureRoot()
+    const entryName = `${childId}.json`
+    const path = join(this.rootDir, entryName)
     try {
-      return ChildRunRecord.parse(JSON.parse(await readFile(join(this.rootDir, `${childId}.json`), 'utf8')))
+      const info = await stat(path)
+      const cached = this.cache.get(entryName)
+      if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.record
+      const parsed = ChildRunRecord.parse(JSON.parse(await readFile(path, 'utf8')))
+      this.cache.set(entryName, { mtimeMs: info.mtimeMs, size: info.size, record: parsed })
+      return parsed
     } catch (error) {
-      if (isNotFound(error)) return undefined
+      if (isNotFound(error)) {
+        this.cache.delete(entryName)
+        return undefined
+      }
       throw error
     }
   }
 
   async delete(childId: string): Promise<void> {
+    const entryName = `${childId}.json`
+    const path = join(this.rootDir, entryName)
+    if (!this.cache.has(entryName)) {
+      const exists = await stat(path).then(() => true, (error) => {
+        if (isNotFound(error)) return false
+        throw error
+      })
+      if (!exists) return
+    }
     await this.ensureRoot()
     await withManagerDataMutex(`delegation-run:${childId}`, async () => {
-      await rm(join(this.rootDir, `${childId}.json`), { force: true })
+      this.cache.delete(entryName)
+      await rm(path, { force: true })
     })
   }
 
   async list(parentThreadId?: string): Promise<ChildRunRecord[]> {
-    await this.ensureRoot()
-    const entries = await readdir(this.rootDir).catch(() => [])
-    const records = await Promise.all(entries
-      .filter((entry) => entry.endsWith('.json'))
-      .map((entry) => readFile(join(this.rootDir, entry), 'utf8')
-        .then((text) => ChildRunRecord.parse(JSON.parse(text)))
-        .catch(() => null)))
-    return records
-      .filter((record): record is ChildRunRecord => Boolean(record))
-      .filter((record) => !parentThreadId || record.parentThreadId === parentThreadId)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    let rawEntries: string[]
+    try {
+      rawEntries = await readdir(this.rootDir)
+    } catch (error) {
+      if (isNotFound(error)) {
+        this.cache.clear()
+        return []
+      }
+      throw error
+    }
+    const entries = rawEntries
+      .filter((entry) => entry.endsWith('.json') && entry !== 'detached-child-handoffs.json')
+    const present = new Set(entries)
+    for (const key of this.cache.keys()) {
+      if (!present.has(key)) this.cache.delete(key)
+    }
+    // A child run's parentThreadId is immutable after creation, so cached entries
+    // belonging to a different parent need no stat() on filtered listings.
+    const candidates = parentThreadId
+      ? entries.filter((entry) => {
+          const cached = this.cache.get(entry)
+          return !cached || cached.record.parentThreadId === parentThreadId
+        })
+      : entries
+    const records: ChildRunRecord[] = []
+    const concurrency = 16
+    for (let offset = 0; offset < candidates.length; offset += concurrency) {
+      const slice = candidates.slice(offset, offset + concurrency)
+      const batch = await Promise.all(slice.map(async (entry) => {
+        const path = join(this.rootDir, entry)
+        try {
+          const info = await stat(path)
+          const cached = this.cache.get(entry)
+          if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+            return cached.record
+          }
+          const parsed = ChildRunRecord.parse(JSON.parse(await readFile(path, 'utf8')))
+          this.cache.set(entry, { mtimeMs: info.mtimeMs, size: info.size, record: parsed })
+          return parsed
+        } catch {
+          this.cache.delete(entry)
+          return null
+        }
+      }))
+      for (const record of batch) {
+        if (record && (!parentThreadId || record.parentThreadId === parentThreadId)) {
+          records.push(record)
+        }
+      }
+    }
+    return records.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   }
 
   private async ensureRoot(): Promise<void> {
-    await mkdir(this.rootDir, { recursive: true, mode: 0o700 })
-    await applyPosixMode(this.rootDir, 0o700)
+    if (!this.rootReady) {
+      this.rootReady = mkdir(this.rootDir, { recursive: true, mode: 0o700 })
+        .then(() => applyPosixMode(this.rootDir, 0o700))
+        .catch((error) => {
+          this.rootReady = undefined
+          throw error
+        })
+    }
+    await this.rootReady
   }
 }
 

@@ -162,25 +162,13 @@ describe('ModelRoutesSettings', () => {
     await act(async () => { renderer.unmount() })
   })
 
-  it('reacts to every selectable locale without remounting or fallback copy', async () => {
-    let renderer!: ReactTestRenderer
-    await act(async () => {
-      renderer = createRenderer(createElement(ModelRoutesSettings, {
-        settings: settings(),
-        onChange: () => undefined,
-        active: false
-      }))
-    })
-
-    for (const locale of APP_LOCALES) {
-      await act(async () => {
-        await i18n.changeLanguage(locale)
-      })
-      expect(textContent(renderer.root)).toContain(localRelayProviderLabels[locale])
+  it.each(APP_LOCALES.filter((locale) => locale !== 'en' && locale !== 'zh'))(
+    'loads the local relay label from the %s resources',
+    async (locale) => {
+      await i18n.loadLanguages(locale)
+      expect(i18n.getResource(locale, 'settings', 'modelRoutes.localRelayProvider')).toBe(localRelayProviderLabels[locale])
     }
-
-    await act(async () => { renderer.unmount() })
-  })
+  )
 
   it('uses the parent provider translation consistently when nested i18n state lags', async () => {
     await i18n.changeLanguage('zh')

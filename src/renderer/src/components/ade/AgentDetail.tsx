@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactElement } from 'react'
+import { harnessProfileModelCount } from '../../lib/ade-composer-harness'
 import type { AdeHarnessRow, AdeHarnessTestResult } from '@shared/ade-harnesses'
 import type { KunHarnessDefaultsEntryV1, KunHarnessSettingsV1 } from '@shared/app-settings'
 import { harnessProfileKey } from '@shared/harness-enablement'
 import { useHarnessStore } from '../../store/harness-store'
-import { useChatStore } from '../../store/chat-store'
 import { SettingRow, SettingsTabPanel } from '../settings-controls'
 import { AgentPermissionModeField } from './AgentPermissionModeField'
 import { settingsButtonClass } from '../settings-button'
@@ -70,7 +70,7 @@ export function AgentDetail({ row, settings, probing, platform, t, tSettings, re
   const gate = useAgentEnablement({ row, settings, patch: onPatchHarness, beforeCheck: beforeEnableCheck, draft,
     onCommitted: () => setDraft({}) })
   const install = useAgentActivityStore((state) => state.install[id])
-  const modelCount = useHarnessStore((state) => state.models[id]?.models.length)
+  const modelCount = useHarnessStore((state) => harnessProfileModelCount(gate.profile, state))
   const updateInfo = useHarnessUpdateStore((state) => state.entries[id]?.info)
   const updateVersion = useHarnessUpdateStore(() => hasHarnessUpdate(id)) ? updateInfo?.latestVersion ?? updateInfo?.candidate?.version : undefined
   const update = useAgentUpdateRunner((state) => state.items[id])
@@ -140,7 +140,7 @@ export function AgentDetail({ row, settings, probing, platform, t, tSettings, re
     switch (action.kind) {
       case 'enable': case 'recheck': recheck(); break
       case 'cancelCheck': gate.cancel(); break
-      case 'configureProvider': useChatStore.getState().openSettings('providers'); break
+      case 'configureAccount': setTab('connection'); break
       case 'docs': void window.kunGui.openExternal(action.url).catch(() => undefined); break
       case 'update': setTab('version'); break
       case 'login':
@@ -191,7 +191,8 @@ export function AgentDetail({ row, settings, probing, platform, t, tSettings, re
       className="flex flex-wrap items-center gap-3.5 rounded-xl border border-[color-mix(in_srgb,var(--ds-warning)_28%,transparent)] bg-[var(--ds-warning-soft)] px-4 py-3">
       <div className="min-w-0 flex-1 basis-60">
         <div className="text-[13px] font-semibold text-ds-ink">{t(`agentCenter.notice.${noticeState}.title`, { name: definition.displayName })}</div>
-        <div className="mt-0.5 text-[12px] leading-[1.5] text-ds-muted">{t(`agentCenter.notice.${noticeState}.body`, {
+        <div className="mt-0.5 text-[12px] leading-[1.5] text-ds-muted">{nextShown.kind === 'configureAccount'
+          ? t('agentCenter.accounts.cursorModeDesc') : t(`agentCenter.notice.${noticeState}.body`, {
           name: definition.displayName, command: nextShown.kind === 'login' ? nextShown.command : '' })}</div>
       </div>
       {providerFallback ? <button type="button" onClick={() => { setTab('connection'); change({ credentialMode: 'provider', providerId: undefined, gatewayBinding: undefined, model: undefined }) }}

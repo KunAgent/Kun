@@ -5,6 +5,7 @@ import type { RoomMessage } from '../contracts/rooms.js'
 import { resolveRoomContent } from '../rooms/room-content-service.js'
 import { bindImMessageService, roomImMessageTool } from '../rooms/room-im-message-tool.js'
 import { resolveBotReferences } from './references.js'
+import { createTurnRecord } from '../domain/turn.js'
 import { workbenchFixture, type WorkbenchFixture } from './workbench-test-support.js'
 
 const open: WorkbenchFixture[] = []
@@ -75,11 +76,14 @@ describe('reference content', () => {
     const f = await fixture()
     const project = await f.makeDirectory('project')
     f.addCodeThread('t1', project)
+    f.stub.threads.get('t1')!.turns.push(createTurnRecord({
+      id: 'turn-t1', threadId: 't1', prompt: 'inspect the memory chain', clientRequestId: 'request-t1', status: 'completed'
+    }))
     const room = await f.service.get(f.room.id)
     const summary = await resolveRoomContent(runtimeOf(f), room, { kind: 'code_thread', threadId: 't1' }, 'summary')
     expect(summary).toMatchObject({ state: 'available', kind: 'code_thread', title: 'Session t1', openTarget: { kind: 'thread', threadId: 't1' } })
     const preview = await resolveRoomContent(runtimeOf(f), room, { kind: 'code_thread', threadId: 't1' }, 'preview')
-    expect(preview.preview).toMatchObject({ type: 'text' })
+    expect(preview).toMatchObject({ description: project, preview: { type: 'text', text: 'inspect the memory chain' } })
     f.stub.threads.delete('t1')
     expect((await resolveRoomContent(runtimeOf(f), room, { kind: 'code_thread', threadId: 't1' }, 'summary')).state).toBe('unavailable')
   })

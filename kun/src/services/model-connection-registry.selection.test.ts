@@ -238,7 +238,8 @@ describe('ModelConnectionRegistry', () => {
         select: true
       }])
 
-      expect((await value.materialize()).providers.get('claude-subscription')).toMatchObject({
+      expect((await value.snapshot()).providers).toEqual([])
+      expect((await value.harnessAccounts.materialize()).providers.get('claude-subscription')).toMatchObject({
         kind: 'agent-sdk',
         apiKey: 'claude-setup-token',
         credentialSourceId: 'model-connection:claude-subscription'

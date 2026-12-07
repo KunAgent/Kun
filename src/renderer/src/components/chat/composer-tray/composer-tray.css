@@ -238,7 +238,7 @@
   color: var(--ds-text);
   font-size: 13px;
   line-height: 18px;
-  transition: background-color 150ms ease-out;
+  transition: background-color 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .ds-composer-tray-row[data-two-line='true'] {
@@ -249,6 +249,7 @@
 }
 
 .ds-composer-tray-row[data-interactive='true']:hover,
+.ds-composer-tray-row[data-interactive='true']:focus-within,
 .ds-composer-tray-row[data-highlighted='true'] {
   background: var(--ds-surface-card);
 }

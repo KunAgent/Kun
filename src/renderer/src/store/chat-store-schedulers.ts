@@ -39,10 +39,14 @@ type BusyWatchdogOptions = {
 
 type ThreadCompletionState = {
   status: string
+  activeTurn?: { id: string; status: string } | null
+  latestSeq?: number
   latestTurnId?: string
   latestTurnStatus?: string
   completionWatchKey?: string
 }
+
+type WatchedCompletion = Omit<ThreadCompletionState, 'status'> & { id: string }
 
 type TurnCompletionPollOptions = {
   loadThreadState: (
@@ -58,12 +62,7 @@ type TurnCompletionPollOptions = {
   >>
   threadLooksRunning: (thread: ThreadCompletionState) => boolean
   onCompletedThreads: (
-    done: Array<{
-      id: string
-      latestTurnId?: string
-      latestTurnStatus?: string
-      completionWatchKey?: string
-    }>,
+    done: WatchedCompletion[],
     state: ChatState,
     set: ChatStoreSet,
     get: ChatStoreGet
@@ -78,13 +77,7 @@ type TurnCompletionPollOptions = {
 }
 
 type CompletionPollOutcome =
-  | {
-      kind: 'completed'
-      id: string
-      latestTurnId?: string
-      latestTurnStatus?: string
-      completionWatchKey?: string
-    }
+  | ({ kind: 'completed' } & WatchedCompletion)
   | { kind: 'missing'; id: string }
   | null
 
@@ -312,17 +305,7 @@ async function pollTurnCompletionWatch(
   const completed = outcomes.filter((outcome): outcome is Extract<CompletionPollOutcome, { kind: 'completed' }> =>
     outcome?.kind === 'completed'
   )
-  const done = completed.map(({
-    id,
-    latestTurnId,
-    latestTurnStatus,
-    completionWatchKey
-  }) => ({
-    id,
-    latestTurnId,
-    latestTurnStatus,
-    completionWatchKey
-  }))
+  const done = completed.map(({ kind: _kind, ...completion }) => completion)
   const missingIds = outcomes.flatMap((outcome) =>
     outcome?.kind === 'missing' ? [outcome.id] : []
   )
@@ -349,6 +332,8 @@ function completionOutcome(
     : {
         kind: 'completed',
         id: threadId,
+        ...(thread.activeTurn !== undefined ? { activeTurn: thread.activeTurn } : {}),
+        latestSeq: thread.latestSeq,
         latestTurnId: thread.latestTurnId,
         latestTurnStatus: thread.latestTurnStatus,
         completionWatchKey: thread.completionWatchKey

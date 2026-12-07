@@ -11,6 +11,22 @@ export const RoomSidebarQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(40), cursor: z.string().max(2048).optional()
 }).strict()
 export type RoomSidebarQuery = z.input<typeof RoomSidebarQuery>
+export type RoomSidebarWorkbenchTask = {
+  id: string
+  kind: 'code_task' | 'work_task' | 'work_document' | 'work_edit' | 'board_card' | 'schedule_series'
+  surface: 'code' | 'work'
+  title: string
+  status: string
+  threadId?: string
+  messageId?: string
+  workspaceRoot?: string
+  attentionSummary?: string
+  waitReason?: string
+  waitUntil?: string
+  snoozedUntil?: string
+  updatedAt: string
+}
+
 export type RoomSidebarEntry = {
   id: string; roomId?: string; agentId?: string; name: string; title: string; avatar?: RoomAvatarReference
   kind: 'user_agent' | 'group' | 'agent_agent'; members: RoomMember[]; pinned: boolean; archived: boolean; deleted: boolean
@@ -20,5 +36,7 @@ export type RoomSidebarEntry = {
   activitySeq?: number; latestMessage?: RoomLatestMessage; latestMessageSeq: number; readSeq: number; runningCount: number; attentionCount: number
   /** Execution tasks and integrations only; runningCount also includes live discussion and participation runs. */
   taskRunningCount?: number
+  /** Active, waiting, or attention-requiring Code/Work tasks spawned from this conversation (Chat Tree). */
+  workbenchTasks?: RoomSidebarWorkbenchTask[]
 }
 export type RoomSidebarPage = { entries: RoomSidebarEntry[]; nextCursor?: string }

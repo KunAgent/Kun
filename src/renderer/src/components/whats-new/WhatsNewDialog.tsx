@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, ArrowUpRight, Check, ChevronDown, Sparkles, Wrench, X } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, ChevronDown, ClipboardList, ListChecks, SlidersHorizontal, Sparkles, Wrench, X } from 'lucide-react'
 import { firstSentence, isCatchAllItem, pickHighlights, type ReleaseNoteItem } from '@shared/release-notes-summary'
 import kunCheerUrl from '../../../../asset/img/kun_cheer.png'
 import kunMagicUrl from '../../../../asset/img/kun_magic.png'
@@ -11,11 +11,13 @@ import { WhatsNewArtifactsSpotlight } from './WhatsNewArtifactsSpotlight'
 import { WhatsNewEverydayHighlights, type WhatsNewEverydayDestination } from './WhatsNewEverydayHighlights'
 import { WhatsNewFocusSpotlight } from './WhatsNewFocusSpotlight'
 import { WhatsNewOlderVersions } from './WhatsNewOlderVersions'
+import { WhatsNewPlanningPreview } from './WhatsNewPlanningPreview'
 import { WhatsNewResearchHighlights, type WhatsNewResearchDestination } from './WhatsNewResearchHighlights'
 import { WhatsNewWorkbenchHighlights } from './WhatsNewWorkbenchHighlights'
 import './whats-new-workbench.css'
 import './whats-new-research.css'
 import './whats-new-everyday.css'
+import './whats-new-planning.css'
 import { SPOTLIGHT_HIGHLIGHT_LIMIT, whatsNewSpotlight } from './whats-new-spotlights'
 
 export type WhatsNewDestination = WhatsNewResearchDestination | WhatsNewEverydayDestination
@@ -27,6 +29,13 @@ type Props = {
 }
 
 const FOCUSABLE = 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+const PLANNING_HIGHLIGHT_ICONS = [ListChecks, ClipboardList, SlidersHorizontal] as const
+const RELEASE_LAYOUT_TITLES = {
+  workbench: 'whatsNewWorkbenchTitle',
+  research: 'whatsNewResearchTitle',
+  everyday: 'whatsNewEverydayTitle',
+  planning: 'whatsNewPlanningTitle'
+} as const
 
 function openChangelog(url: string): void {
   void window.kunGui?.openExternal?.(url)
@@ -54,6 +63,7 @@ function FixRow({ item, workbench = false }: { item: ReleaseNoteItem; workbench?
 export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }: Props): ReactElement {
   const { t } = useTranslation('common')
   const titleId = useId()
+  const highlightsId = useId()
   const featuresId = useId()
   const fixesId = useId()
   const dialogRef = useRef<HTMLElement>(null)
@@ -69,10 +79,13 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
   const research = releaseVersion === '0.4.6' && (summary?.features.length ?? 0) >= 3
   const everyday = releaseVersion === '0.4.7' && (summary?.features.length ?? 0) >= 3
   const editorial = workbench || research || everyday
+  const planning = releaseVersion === '0.4.9' && (picked?.highlights.length ?? 0) >= 3
+  const layout = workbench ? 'workbench' : research ? 'research' : everyday ? 'everyday' : planning ? 'planning' : undefined
+  const titleKey = layout ? RELEASE_LAYOUT_TITLES[layout] : fixesOnly ? 'whatsNewPatchTitle' : 'whatsNewTitle'
   const [featuresOpen, setFeaturesOpen] = useState(false)
   const [fixesOpen, setFixesOpen] = useState(fixesOnly)
   // 0.4.5+ releases have more features than the three primary highlights show.
-  const otherFeatures = summary && (spotlight?.id === 'artifacts' || releaseVersion === '0.4.5' || research || everyday)
+  const otherFeatures = summary && (spotlight?.id === 'artifacts' || releaseVersion === '0.4.5' || research || everyday || planning)
     ? summary.features.filter((item) => !spotlight?.covers.test(item.title) && !isCatchAllItem(item)).slice(picked?.highlights.length ?? 0)
     : []
   const fixesRef = useRef<HTMLDivElement>(null)
@@ -191,13 +204,17 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
         className="kun-wn-dialog"
         data-whats-new-dialog={fixesOnly ? 'patch' : skipped ? 'skipped' : 'release'}
         data-variant={fixesOnly ? 'patch' : undefined}
-        data-release-layout={workbench ? 'workbench' : research ? 'research' : everyday ? 'everyday' : undefined}
+        data-release-layout={layout}
         data-spotlight={spotlight?.id}
         onKeyDown={onKeyDown}
       >
         <header className="kun-wn-hero">
-          <span className="kun-wn-glow" aria-hidden="true" />
-          <img className="kun-wn-art" src={kunCheerUrl} alt="" draggable={false} />
+          {planning ? <WhatsNewPlanningPreview /> : (
+            <>
+              <span className="kun-wn-glow" aria-hidden="true" />
+              <img className="kun-wn-art" src={kunCheerUrl} alt="" draggable={false} />
+            </>
+          )}
           <div className="kun-wn-heading">
             {workbench ? (
               <div className="kun-wn-workbench-meta">
@@ -207,7 +224,7 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
                   <span className="kun-wn-path"><span>{content.previousVersion}</span><ArrowRight size={12} aria-hidden="true" /><span>{content.version}</span></span>
                 ) : null}
               </div>
-            ) : research || everyday ? (
+            ) : research || everyday || planning ? (
               <div className="kun-wn-workbench-meta">
                 <strong>Kun {content.version}</strong>
                 <span className="kun-wn-research-pill">
@@ -225,12 +242,14 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
               </span>
             )}
             <h2 id={titleId} className="kun-wn-title">
-              {t(workbench ? 'whatsNewWorkbenchTitle' : research ? 'whatsNewResearchTitle' : everyday ? 'whatsNewEverydayTitle' : fixesOnly ? 'whatsNewPatchTitle' : 'whatsNewTitle', { version: content.version })}
+              {t(titleKey, { version: content.version })}
             </h2>
             {workbench ? <p className="kun-wn-workbench-description">{t('whatsNewWorkbenchBody')}</p> : research ? (
               <p className="kun-wn-workbench-description">{t('whatsNewResearchBody')}</p>
             ) : everyday ? (
               <p className="kun-wn-workbench-description">{t('whatsNewEverydayBody')}</p>
+            ) : planning ? (
+              summary.intro ? <p className="kun-wn-planning-intro">{summary.intro}</p> : null
             ) : content.previousVersion ? (
               <div className="kun-wn-path">
                 <span>{content.previousVersion}</span>
@@ -244,7 +263,7 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
         </header>
 
         <div className="kun-wn-body">
-          {summary.intro && !fixesOnly && !editorial ? <p className="kun-wn-intro">{summary.intro}</p> : null}
+          {summary.intro && !fixesOnly && !editorial && !planning ? <p className="kun-wn-intro">{summary.intro}</p> : null}
 
           {workbench ? <WhatsNewWorkbenchHighlights /> : null}
           {research ? <WhatsNewResearchHighlights onSelect={selectEditorialFeature} /> : null}
@@ -255,19 +274,22 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
 
           {highlights.length && !editorial ? (
             <>
-              <div className="kun-wn-label">{t('whatsNewHighlights')}</div>
-              <ul className="kun-wn-highlights">
-                {highlights.map((item, index) => (
-                  <li key={`${item.title}-${index}`} className="kun-wn-highlight" data-tone={index % 3}>
-                    <span className="kun-wn-tile" aria-hidden="true">
-                      <Sparkles className="h-[18px] w-[18px]" strokeWidth={1.9} />
-                    </span>
-                    <div className="kun-wn-highlight-text">
-                      {item.title ? <div className="kun-wn-highlight-title">{item.title}</div> : null}
-                      {item.body ? <div className="kun-wn-highlight-body">{item.body}</div> : null}
-                    </div>
-                  </li>
-                ))}
+              <h3 id={highlightsId} className="kun-wn-label">{t('whatsNewHighlights')}</h3>
+              <ul className="kun-wn-highlights" aria-labelledby={highlightsId}>
+                {highlights.map((item, index) => {
+                  const Icon = (planning ? PLANNING_HIGHLIGHT_ICONS[index] : undefined) ?? Sparkles
+                  return (
+                    <li key={`${item.title}-${index}`} className="kun-wn-highlight" data-tone={index % 3}>
+                      <span className="kun-wn-tile" aria-hidden="true">
+                        <Icon size={18} strokeWidth={1.8} />
+                      </span>
+                      <div className="kun-wn-highlight-text">
+                        {item.title ? <div className="kun-wn-highlight-title">{item.title}</div> : null}
+                        {item.body ? <div className="kun-wn-highlight-body">{item.body}</div> : null}
+                      </div>
+                    </li>
+                  )
+                })}
               </ul>
             </>
           ) : null}
@@ -336,9 +358,9 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
               )}
               {fixesOpen ? (
                 <ul id={fixesId} className="kun-wn-fix-list">
-                  {summary.fixes.map((item, index) => <FixRow key={`${item.title}-${index}`} item={item} workbench={editorial} />)}
+                  {summary.fixes.map((item, index) => <FixRow key={`${item.title}-${index}`} item={item} workbench={editorial || planning} />)}
                 </ul>
-              ) : null}
+              ) : planning ? <ul id={fixesId} hidden /> : null}
             </div>
           ) : null}
 
@@ -351,10 +373,10 @@ export default function WhatsNewDialog({ content, onClose: dismiss, onNavigate }
             <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
           </button>
           <div className="kun-wn-footer-actions">
-            {editorial ? <span className="kun-wn-revisit">{t('whatsNewRevisit')}</span> : null}
+            {editorial || planning ? <span className="kun-wn-revisit">{t(planning ? 'whatsNewHint' : 'whatsNewRevisit')}</span> : null}
             <button ref={primaryRef} type="button" className="kun-wn-primary" data-whats-new-primary onClick={onClose}>
               {t(fixesOnly ? 'whatsNewDone' : 'whatsNewStart')}
-              {editorial ? <ArrowRight size={15} strokeWidth={1.7} aria-hidden="true" /> : null}
+              {editorial || planning ? <ArrowRight size={15} strokeWidth={1.7} aria-hidden="true" /> : null}
             </button>
           </div>
         </footer>

@@ -37,6 +37,8 @@
   "usagePanelRetry": "重试",
   "usagePanelRetryProvider": "重试 {{provider}}",
   "usagePanelOpenProviders": "去设置",
+  "usagePanelOpenQuotaGuide": "查看方法",
+  "usagePanelAntigravityQuotaHint": "在 Antigravity 的「设置 → 模型」中查看额度，或在官方 CLI 中输入 /usage。",
   "usagePanelOpenKun": "打开 Kun",
   "usagePanelUnsupportedNote": "另有 {{count}} 个供应商不提供额度查询：{{names}}",
   "usagePanelQuotaEmpty": "还没有可显示的额度",

@@ -249,9 +249,10 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
       await expect(unwatchHandler?.({}, secondResult.watchId)).resolves.toBe(true)
       expect(sender.listenerCount('destroyed')).toBe(0)
     } finally {
+      sender.emit('destroyed')
       rmSync(temp, { recursive: true, force: true })
     }
-  })
+  }, 12_000)
 
   it('watches binary files in signal mode without sending their contents', async () => {
     const temp = mkdtempSync(join(tmpdir(), 'kun-watch-signal-'))

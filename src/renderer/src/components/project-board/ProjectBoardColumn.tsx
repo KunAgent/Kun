@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type ReactElement } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -7,11 +7,14 @@ import {
   type ProjectBoardCard,
   type ProjectBoardStatus
 } from '../../project-board/project-board-types'
+import '../sidebar/list-exit-motion.css'
+import type { ListExitController } from '../sidebar/use-list-exit-motion'
 import { ProjectBoardCard as CardView } from './ProjectBoardCard'
 
 type Props = {
   status: ProjectBoardStatus
   cards: ProjectBoardCard[]
+  cardExits?: ListExitController<ProjectBoardCard>
   disabled: boolean
   mutatingCardIds: Record<string, true>
   selectedCardIds: ReadonlySet<string>
@@ -28,15 +31,38 @@ type Props = {
   onOpenPlan: React.ComponentProps<typeof CardView>['onOpenPlan']
 }
 
+const VIRTUAL_SHIFT_WINDOW_MS = 260
+
 export function ProjectBoardColumn(props: Props): ReactElement {
   const { t } = useTranslation('common')
   const [dragOver, setDragOver] = useState(false)
+  const [shiftActive, setShiftActive] = useState(false)
+  const hadExitingRef = useRef(false)
   const listRef = useRef<HTMLDivElement>(null)
+  const renderedCards = props.cardExits
+    ? props.cardExits.merge(`board:${props.status}`, props.cards)
+    : props.cards.map((item) => ({ item, exiting: false }))
+  const hasExiting = renderedCards.some((entry) => entry.exiting)
+
+  // Enable smooth translateY gliding only while exiting cards finish collapsing out,
+  // so normal scrolling and drag-drop stay instantaneous.
+  useEffect(() => {
+    if (hasExiting) {
+      hadExitingRef.current = true
+      setShiftActive(true)
+      return
+    }
+    if (!hadExitingRef.current) return
+    hadExitingRef.current = false
+    const timer = window.setTimeout(() => setShiftActive(false), VIRTUAL_SHIFT_WINDOW_MS)
+    return () => window.clearTimeout(timer)
+  }, [hasExiting])
+
   const virtualizer = useVirtualizer({
-    count: props.cards.length,
+    count: renderedCards.length,
     getScrollElement: () => listRef.current,
     estimateSize: () => 142,
-    getItemKey: (index) => props.cards[index]?.id ?? index,
+    getItemKey: (index) => renderedCards[index]?.item.id ?? index,
     overscan: 6
   })
   const drop = (event: DragEvent): void => {
@@ -97,36 +123,41 @@ export function ProjectBoardColumn(props: Props): ReactElement {
       <div ref={listRef} data-project-board-virtual-list className="min-h-0 flex-1 overflow-y-auto p-3">
         <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((row) => {
-            const card = props.cards[row.index]
-            if (!card) return null
-            const pending = props.mutatingCardIds[card.id] === true
+            const entry = renderedCards[row.index]
+            if (!entry) return null
+            const { item: card, exiting } = entry
+            const pending = !exiting && props.mutatingCardIds[card.id] === true
             return (
               <div
                 key={card.id}
                 data-index={row.index}
+                data-exiting={exiting ? 'true' : undefined}
+                aria-hidden={exiting || undefined}
                 ref={virtualizer.measureElement}
-                className="absolute left-0 top-0 w-full pb-2.5"
+                className={`absolute left-0 top-0 w-full pb-2.5${!exiting && shiftActive ? ' kun-list-exit-virtual-shift' : ''}`}
                 style={{ transform: `translateY(${row.start}px)` }}
               >
-                <CardView
-                  card={card}
-                  disabled={props.disabled || pending}
-                  pending={pending}
-                  selected={props.selectedCardIds.has(card.id)}
-                  onToggleSelect={props.onToggleSelect}
-                  onDragCard={props.onDragCard}
-                  onMove={props.onMove}
-                  onEdit={props.onEdit}
-                  onArchive={props.onArchive}
-                  onDelete={props.onDelete}
-                  onOpenThread={props.onOpenThread}
-                  onOpenPlan={props.onOpenPlan}
-                />
+                <div className={exiting ? 'kun-list-exit-virtual-card' : undefined}>
+                  <CardView
+                    card={card}
+                    disabled={props.disabled || pending || exiting}
+                    pending={pending}
+                    selected={!exiting && props.selectedCardIds.has(card.id)}
+                    onToggleSelect={props.onToggleSelect}
+                    onDragCard={props.onDragCard}
+                    onMove={props.onMove}
+                    onEdit={props.onEdit}
+                    onArchive={props.onArchive}
+                    onDelete={props.onDelete}
+                    onOpenThread={props.onOpenThread}
+                    onOpenPlan={props.onOpenPlan}
+                  />
+                </div>
               </div>
             )
           })}
         </div>
-        {props.cards.length === 0 ? <p className="px-2 py-8 text-center text-xs text-ds-faint">{t('projectBoardEmptyColumn')}</p> : null}
+        {renderedCards.length === 0 ? <p className="px-2 py-8 text-center text-xs text-ds-faint">{t('projectBoardEmptyColumn')}</p> : null}
       </div>
       <button
         type="button"

@@ -65,7 +65,7 @@ async function startAppSurfacesModelFixture(model) {
     const call = (id, name, args) => ({ role: 'assistant', content: null,
       tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
     let message = { role: 'assistant', content: 'Done.' }
-    const turnKey = (text.match(/\[(gen-ui-smoke|canvas-smoke|canvas-edit-smoke)-(\d+)\]/u) ?? [])
+    const turnKey = (text.match(/\[(gen-ui-smoke|canvas-smoke|canvas-edit-smoke|canvas-open-smoke)-(\d+)\]/u) ?? [])
     if (turnKey[1] === 'gen-ui-smoke' && tools.includes('render_widget') && !toolResult(`gen-ui-${turnKey[2]}`)) {
       const html = turnKey[2] === '2' ? WIDGET_HTML + `<p id="revision-two">Updated controls</p><script>
         window.addEventListener('load', () => {
@@ -80,13 +80,17 @@ async function startAppSurfacesModelFixture(model) {
       message = call(`canvas-${turnKey[2]}`, 'mcp_kun_canvas_canvas_create', {
         title: 'API cache database',
         elements: [
-          { id: 'api', type: 'rectangle', x: 0, y: 0, width: 160, height: 70, label: { text: 'API' } },
+          { id: 'pipeline', type: 'frame', x: 0, y: 0, width: 680, height: 105, label: { text: 'Pipeline' } },
+          { id: 'api', type: 'rectangle', x: 0, y: 0, width: 160, height: 70 },
           { id: 'cache', type: 'rectangle', x: 260, y: 0, width: 160, height: 70, label: { text: 'Cache' }, backgroundColor: '#ffec99' },
           { id: 'db', type: 'ellipse', x: 520, y: 0, width: 160, height: 70, label: { text: 'Database' } },
           { id: 'api-cache', type: 'arrow', x: 160, y: 35, width: 100, height: 0, start: { id: 'api' }, end: { id: 'cache' } },
           { id: 'cache-db', type: 'arrow', x: 420, y: 35, width: 100, height: 0, start: { id: 'cache' }, end: { id: 'db' } }
         ]
       })
+    } else if (turnKey[1] === 'canvas-open-smoke' && tools.includes('mcp_kun_canvas_canvas_open') && !toolResult(`canvas-open-${turnKey[2]}`)) {
+      const boardId = (text.match(/\b(cb_[a-z0-9]{12})\b/u) ?? [])[1]
+      if (boardId) message = call(`canvas-open-${turnKey[2]}`, 'mcp_kun_canvas_canvas_open', { boardId })
     } else if (turnKey[1] === 'canvas-edit-smoke') {
       const boardId = (text.match(/\b(cb_[a-z0-9]{12})\b/u) ?? [])[1]
       const read = toolResult(`canvas-read-${turnKey[2]}`)
@@ -99,8 +103,12 @@ async function startAppSurfacesModelFixture(model) {
           expectedRevision: revision,
           operationId: `smoke-edit-${turnKey[2]}`,
           operations: [
+            { op: 'update', id: 'api', props: { label: { text: 'API' } } },
             { op: 'update', id: 'cache', props: { label: { text: 'Cache x2' }, backgroundColor: '#b2f2bb' } },
-            { op: 'add', element: { id: 'cache-2', type: 'rectangle', x: 260, y: 120, width: 160, height: 70, label: { text: 'Cache replica' } } }
+            { op: 'add', element: { id: 'cache-2', type: 'rectangle', x: 260, y: 120, width: 160, height: 70, label: { text: 'Cache replica' } } },
+            { op: 'add', element: { id: 'replicas', type: 'frame', x: 225, y: 0, width: 230, height: 210, name: 'Replicas', children: ['cache', 'cache-2', 'missing'] } },
+            { op: 'add', element: { id: 'cache-replica', type: 'arrow', x: 340, y: 70, width: 0, height: 50, points: [[0, 0], [0, 50]], start: { id: 'cache' }, end: { id: 'cache-2' } } },
+            { op: 'add', element: { id: 'invalid-link', type: 'arrow', x: 10, y: 110, width: 100, start: { id: 'replicas' }, endBinding: { elementId: 'replicas' } } }
           ]
         })
       }

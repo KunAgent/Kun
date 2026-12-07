@@ -1,4 +1,11 @@
+import { mkdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { withAdeTeamMutex, withAdeCreationMutex } from './ade-file.js'
+import {
+  defaultResearchArtifactPath,
+  normalizeResearchArtifactPath,
+  RESEARCH_ARTIFACT_DIR
+} from './research-artifact-sync.js'
 import { workerCapacity, workerLimitReport } from './team-execution-policy.js'
 import type { ToolHostContext } from '../ports/tool-host.js'
 import type { WorkerRecord, DispatchRecord } from '../contracts/ade.js'
@@ -134,6 +141,7 @@ export class ManagerWorkerCreator {
     const admission = checkHarnessAdmission({
       usage: 'manager-worker',
       credentialMode: route.credentialMode,
+      providerId: route.providerId,
       harness: definition,
       effective,
       status,
@@ -225,6 +233,7 @@ export class ManagerWorkerCreator {
         tws = (await waitForTaskWorkspaceSettlement(
           this.deps.taskWorkspaces!, tws.workspaceId, ctx.signal)) ?? tws
         if (!['ready', 'captured', 'conflict'].includes(tws.state)) {
+          await this.deps.taskWorkspaces?.discard?.(tws.workspaceId, true).catch(() => undefined)
           // The promised isolation could not be materialized — refuse rather
           // than scope the worker to the manager's own workspace.
           return {
@@ -236,21 +245,39 @@ export class ManagerWorkerCreator {
           }
         }
       }
-      return withAdeTeamMutex(team.teamId, async () => {
+      let workerPersisted = false
+      const discardUnusedWorkspace = async (): Promise<void> => {
+        if (tws && !reused && !workerPersisted) {
+          await this.deps.taskWorkspaces?.discard?.(tws.workspaceId, true).catch(() => undefined)
+        }
+      }
+      try {
+        const result = await withAdeTeamMutex(team.teamId, async (): Promise<WorkerCreateResult | { worker: WorkerRecord; dispatch: DispatchRecord }> => {
         const current = allocation ? await this.deps.agentDispatchService?.get(allocation.intentId) : undefined
         if (ctx.signal.aborted || current?.cancellationRequested || current?.takenOver) {
-          return { ok: false, refusal: 'admission', userReport: 'Worker creation was cancelled or taken over.' }
+          return { ok: false, refusal: 'admission' as const, userReport: 'Worker creation was cancelled or taken over.' }
         }
         const existingWorker = allocation ? await this.deps.teams.worker(team.teamId, allocation.workerId) : undefined
         if (existingWorker && (existingWorker.state !== 'active' || existingWorker.control !== 'manager')) {
-          return { ok: false, refusal: 'admission', userReport: 'Worker control changed during workspace preparation.' }
+          return { ok: false, refusal: 'admission' as const, userReport: 'Worker control changed during workspace preparation.' }
         }
         const finalCapacity = await workerCapacity(this.deps, ctx.threadId)
         if (!finalCapacity.available && existingWorker?.state !== 'active') {
-          return { ok: false, refusal: 'worker_limit', capacity: finalCapacity,
+          return { ok: false, refusal: 'worker_limit' as const, capacity: finalCapacity,
             userReport: workerLimitReport(finalCapacity, language) }
         }
-        const security = this.workerSecurity(childSecurity(toolContext), tws?.path ?? ctx.workspace)
+        const workspacePath = tws?.path ?? ctx.workspace
+        const resolvedArtifactPath = input.taskKind === 'research'
+          ? (input.artifactPath ? normalizeResearchArtifactPath(input.artifactPath) : null) ??
+            defaultResearchArtifactPath(input.label)
+          : undefined
+        if (input.taskKind === 'research') {
+          await mkdir(resolve(workspacePath, RESEARCH_ARTIFACT_DIR), { recursive: true }).catch(() => undefined)
+        }
+        const baseSecurity = this.workerSecurity(childSecurity(toolContext), workspacePath)
+        const security = input.taskKind === 'research'
+          ? { ...baseSecurity, allowedWritePaths: [resolve(workspacePath, RESEARCH_ARTIFACT_DIR)] }
+          : baseSecurity
         const nativeMode = definition.permissionModes.find((mode) => mode.id === effectivePermissionMode)
         const policySource = !allocation && effectivePermissionMode !== permission.effective
           ? kunToolPermissionModeSettings(nativeMode?.kunPermissionMode ?? ctx.authority.kunPermissionMode)
@@ -260,6 +287,7 @@ export class ManagerWorkerCreator {
           workerId,
           label: input.label,
           ...(input.role ? { role: input.role } : {}),
+          ...(input.taskKind ? { taskKind: input.taskKind } : {}),
           route,
           ...(allocation?.reasoningEffort ? { reasoningEffort: allocation.reasoningEffort } : {}),
           ...(profileId ? { profileId } : {}),
@@ -275,6 +303,7 @@ export class ManagerWorkerCreator {
           createdAt: this.deps.nowIso()
         }
         await this.deps.teams.upsertWorker(team.teamId, worker)
+        workerPersisted = true
         this.deps.activity?.register({
           unitId: workerId,
           kind: 'worker',
@@ -284,10 +313,10 @@ export class ManagerWorkerCreator {
           harnessId: route.harnessId,
           title: input.label,
           workspace: {
-            path: tws?.path ?? ctx.workspace,
+            path: workspacePath,
             kind: isolation === 'worktree' ? 'worktree' : isolation === 'directory' ? 'directory' : 'local'
           },
-          reviewRequired: true,
+          reviewRequired: input.taskKind !== 'research',
           reviewStatus: 'pending'
       })
       const dispatch: DispatchRecord = {
@@ -298,6 +327,9 @@ export class ManagerWorkerCreator {
         parentTurnId: ctx.turnId,
         title: input.label,
         task: input.task,
+        ...(input.taskKind ? { taskKind: input.taskKind } : {}),
+        ...(resolvedArtifactPath ? { artifactPath: resolvedArtifactPath } : {}),
+        ...(input.parentTaskSeq !== undefined ? { parentTaskSeq: input.parentTaskSeq } : {}),
         ...(input.context ? { context: input.context } : {}),
         mode: input.mode ?? 'queue',
         state: 'pending',
@@ -308,6 +340,14 @@ export class ManagerWorkerCreator {
       await this.deps.dispatches.create(dispatch)
       return { worker, dispatch }
       })
+        if (!('worker' in result)) {
+          await discardUnusedWorkspace()
+        }
+        return result
+      } catch (error) {
+        await discardUnusedWorkspace()
+        throw error
+      }
     })
     if (!('worker' in created)) return created
     const { worker, dispatch } = created

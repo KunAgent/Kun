@@ -226,18 +226,27 @@ export function ScheduleTasksView({ leftSidebarCollapsed, onToggleLeftSidebar, o
               </button>
             ))}
           </nav>
-          {error || operationError ? <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-[13px] text-red-800 dark:text-red-100">{operationError || error}</div> : null}
-          {scheduleSection === 'daemons' ? (
-            schedule ? <SessionDaemonsView schedule={schedule} clawChannels={clawChannels}
+          {error || operationError ? (
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-[13px] text-red-800 dark:text-red-100">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{operationError || error}</span>
+              {error && !operationError ? (
+                <button type="button" className="py-1 underline" disabled={loading || pending}
+                  onClick={() => { if (!schedule) setLoading(true); void load() }}>{t('workbenchRetryLoad')}</button>
+              ) : null}
+            </div>
+          ) : null}
+          {!schedule ? (
+            loading ? <div role="status" className="py-20 text-center text-[14px] text-ds-muted">{t('loading')}</div> : null
+          ) : scheduleSection === 'daemons' ? (
+            <SessionDaemonsView schedule={schedule} clawChannels={clawChannels}
               defaultWorkspaceRoot={settings?.claw.im.workspaceRoot.trim() || ''} onPatchSchedule={persistSchedule}
               onOpenThread={onOpenThread} onConnectWeixin={onConnectWeixin} />
-              : <div className="py-20 text-center text-[14px] text-ds-muted">{t('loading')}</div>
           ) : <>
             <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
               <div><h2 className="mb-2 flex items-center gap-3 text-[24px] font-semibold tracking-tight text-ds-ink">{t('schedule')}
                 <span className="text-[13px] font-normal tracking-normal text-ds-muted">{t('scheduleTaskCount', { total: tasks.length })}</span></h2>
                 <p className="text-[13px] text-ds-muted">{t('scheduleBrowseSubtitle')}</p></div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button type="button" disabled={pending || !schedule} onClick={() => setSettingsDialogOpen(true)}
                   className="inline-flex items-center gap-2 rounded-lg border border-ds-border bg-ds-card px-3 py-2 text-[13px] text-ds-ink hover:bg-ds-hover disabled:opacity-50">
                   <SlidersHorizontal size={16} />{t('scheduleDefaultsTitle')}</button>
@@ -252,10 +261,8 @@ export function ScheduleTasksView({ leftSidebarCollapsed, onToggleLeftSidebar, o
                 <input type="checkbox" checked={Boolean(schedule?.keepAwake)} disabled={pending || !schedule}
                   onChange={(event) => void toggleKeepAwake(event.target.checked)} className="h-4 w-4 accent-accent" /></label>
             </div>
-            {loading ? <div className="py-20 text-center text-[14px] text-ds-muted">{t('loading')}</div> : (
-              <ScheduleTaskBrowser tasks={tasks} status={status} clawChannels={clawChannels} modelProviders={modelProviders}
-                pending={pending} onBulk={bulkTasks} onRun={runTask} onEdit={openEditDialog} onOpenThread={onOpenThread} />
-            )}
+            <ScheduleTaskBrowser tasks={tasks} status={status} clawChannels={clawChannels} modelProviders={modelProviders}
+              pending={pending} onBulk={bulkTasks} onRun={runTask} onEdit={openEditDialog} onOpenThread={onOpenThread} />
           </>}
         </div>
       </main>

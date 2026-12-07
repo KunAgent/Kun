@@ -1,5 +1,5 @@
 import { queueRevision, requirePolicyRevision } from '../domain/remote-policy-revision.js'
-import { latestExecutedTurn } from '../domain/queue-execution-state.js'
+import { latestExecutedTurn, threadStatusForRecord } from '../domain/queue-execution-state.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { TurnService } from './turn-service-core.js'
 import { TurnConflictError } from './turn-service-core.js'
@@ -18,6 +18,7 @@ export const turnServiceQueueControlOperations = {
         const next: ThreadRecord = { ...thread, queueControl: {
           reason, sourceTurnId, pausedAt: this['deps'].nowIso()
         } }
+        next.status = threadStatusForRecord(next)
         if ((await this['commitThreadRecordCAS'](next, thread.revision ?? 0)).applied) return
       }
       throw new TurnConflictError(`thread changed while pausing queue: ${threadId}`)
@@ -32,7 +33,8 @@ export const turnServiceQueueControlOperations = {
         requirePolicyRevision(queueRevision(thread), options?.expectedRevision)
         const sourceTurnId = thread.queueControl?.sourceTurnId ?? latestExecutedTurn(thread)?.id
         if (!thread.queueControl && !sourceTurnId) return
-        const next = { ...thread, queueControl: undefined, queueResumeSourceTurnId: sourceTurnId }
+        const next: ThreadRecord = { ...thread, queueControl: undefined, queueResumeSourceTurnId: sourceTurnId }
+        next.status = threadStatusForRecord(next)
         if ((await this['commitThreadRecordCAS'](next, thread.revision ?? 0)).applied) return
       }
       throw new TurnConflictError(`thread changed while resuming queue: ${threadId}`)

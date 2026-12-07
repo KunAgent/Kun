@@ -1,3 +1,4 @@
+import { harnessOwnsAccountKind } from '../../../../kun/src/contracts/harness-accounts'
 import {
   DEFAULT_MODEL_PROVIDER_ID,
   KUN_TOOL_PERMISSION_MODES,
@@ -60,8 +61,8 @@ export const INITIAL_SETUP_CUSTOM_PRESET_ID = 'custom'
 /** Stable profile id for the provider created by the onboarding custom entry. */
 export const INITIAL_SETUP_CUSTOM_PROFILE_ID = 'custom-provider-onboarding'
 
-/** Every catalog preset can be connected from onboarding. */
-export const INITIAL_SETUP_PROVIDER_PRESETS: readonly ModelProviderPreset[] = MODEL_PROVIDER_PRESETS
+/** SDK accounts are set up in the Agent Center. */
+export const INITIAL_SETUP_PROVIDER_PRESETS: readonly ModelProviderPreset[] = MODEL_PROVIDER_PRESETS.filter((preset) => !harnessOwnsAccountKind(preset.kind))
 
 /** Presets whose drafts are seeded up front so speech/image wiring can be previewed. */
 const SEEDED_PRESET_IDS = new Set(['xiaomi', 'minimax'])

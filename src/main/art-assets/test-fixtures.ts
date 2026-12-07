@@ -6,15 +6,20 @@ import type { ArtManifest } from '../../shared/kun-art'
 import { hash } from './verification'
 const keys = generateKeyPairSync('ed25519')
 export const publicKey = String(keys.publicKey.export({ type: 'spki', format: 'pem' }))
-export async function fixture() {
+export async function fixture({ oneFilePerTier = false } = {}) {
   const root = resolve('src/asset/img/kun-avatar')
   const index = JSON.parse(await readFile(resolve(root, 'manifest.json'), 'utf8'))
   const files: ArtManifest['files'] = {}, assets: ArtManifest['assets'] = {}, objects = new Map<string, Buffer>()
+  const sharedWebp = new Map<string, string>()
   for (const name of index.assetManifests) {
     const rows = JSON.parse(await readFile(resolve(root, name), 'utf8'))
     for (const [key, row] of Object.entries(rows) as [string, { webp: Record<string, string> }][]) {
-      assets[key] = { webp: row.webp }
-      for (const [tier, path] of Object.entries(row.webp)) {
+      assets[key] = { webp: {} }
+      for (const [tier, source] of Object.entries(row.webp)) {
+        const path = oneFilePerTier ? sharedWebp.get(tier) ?? source : source
+        assets[key].webp[tier] = path
+        if (files[path]) continue
+        sharedWebp.set(tier, path)
         const bytes = await readFile(resolve(root, path)), sha256 = hash(bytes)
         files[path] = { sha256, size: bytes.length, width: Number(tier), height: Number(tier) }; objects.set(sha256, bytes)
       }

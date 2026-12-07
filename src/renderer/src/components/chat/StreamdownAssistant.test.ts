@@ -117,3 +117,38 @@ describe('reasoning HTML comment presentation', () => {
     expect(html).toContain('&lt;!-- --&gt;')
   })
 })
+
+describe('closed block splitting', () => {
+  function renderMarkdown(text: string): string {
+    return renderToStaticMarkup(createElement(StreamdownAssistant, { text, streaming: false }))
+  }
+
+  it('renders a paragraph, a GFM table and a code block once each across blocks', () => {
+    const text = [
+      'Intro paragraph.',
+      '',
+      '| Step | Result |',
+      '| - | - |',
+      '| 1 | ok |',
+      '',
+      '```ts',
+      'const value = 1',
+      '```',
+      '',
+      'Done.'
+    ].join('\n')
+    const html = renderMarkdown(text)
+
+    expect((html.match(/Intro paragraph\./g) ?? [])).toHaveLength(1)
+    expect((html.match(/<\/table>/g) ?? [])).toHaveLength(1)
+    expect((html.match(/data-streamdown="code-block"/g) ?? [])).toHaveLength(1)
+    expect(html).toContain('Done.')
+  })
+
+  it('still renders a reply that never closes a block', () => {
+    const html = renderMarkdown('Just one paragraph with `code`.')
+
+    expect(html).toContain('Just one paragraph with')
+    expect(html).toContain('data-streamdown="inline-code"')
+  })
+})

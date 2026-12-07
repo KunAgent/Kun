@@ -126,6 +126,12 @@ export type ManagerRuntimeDeps = {
    */
   /** The agent roster; `worker_create.profile` resolves through it. */
   roster?: Pick<import('../delegation/agent-roster.js').AgentRoster, 'resolve'>
+  /** Persistent Topic Brief & Autopilot switch for wishing-well conversations. */
+  topicBriefs?: import('../services/topic-brief-service.js').TopicBriefService
+  /** True when the user turned on Autopilot (`AUTO` / 托管模式) for this thread. */
+  isAutopilot?: (threadId: string) => Promise<boolean> | boolean
+  /** Allocates a stable workspace-scoped `#seq` task number for a dispatch card. */
+  ensureDispatchSeq?: (workspace: string, intentId: string) => Promise<number | undefined>
   selector?: Omit<
     WorkerSelectorDeps,
     'catalog' | 'detector' | 'capabilitiesForRoute' | 'isolated' | 'unattended' | 'allowUnattendedFullAccess' | 'routeHealth' | 'managerRoute' | 'language'

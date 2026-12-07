@@ -26,6 +26,10 @@ import {
   OpenCodeGoWebQuotaError,
   type OpenCodeGoWebQuotaResult
 } from '../../kun/src/services/opencode-go-web-quota.js'
+import {
+  CursorQuotaMissingCredentialError,
+  probeCursorSubscriptionQuota
+} from '../../kun/src/services/cursor-subscription-quota.js'
 import { probeDevinSubscriptionQuota } from '../../kun/src/services/devin-subscription-quota.js'
 import {
   codexUserAgent,
@@ -44,7 +48,6 @@ import {
   defaultSubscriptionQuotaRuntime,
   probeGoogleCodeAssistQuota,
   probeGrokSubscriptionQuota,
-  resolveAntigravityCredential,
   resolveClaudeToken,
   resolveCodexCredential,
   resolveCursorSession,
@@ -52,8 +55,7 @@ import {
 } from './provider-subscription-quota-credentials'
 import {
   parseClaudeSubscriptionQuota,
-  parseCodexSubscriptionQuota,
-  parseCursorSubscriptionQuota
+  parseCodexSubscriptionQuota
 } from './provider-subscription-quota-parsers'
 import {
   requestCodexRateLimitResetCredits,
@@ -167,44 +169,20 @@ export async function runSubscriptionQuotaProbe(
     }
   }
   if (kind === 'cursor-subscription') {
-    const session = await runtime.resolveCursorSession()
-    if (!session) {
-      throw new ProviderQuotaMissingCredentialError(
-        'Sign in to Cursor.app on this computer before refreshing quota.'
-      )
-    }
-    return parseCursorSubscriptionQuota(await requestSubscriptionJson(
-      'https://cursor.com/api/usage-summary',
-      {
-        headers: {
-          Accept: 'application/json',
-          Cookie: session.cookieHeader
-        }
-      },
-      context
-    ))
-  }
-  if (kind === 'antigravity-subscription') {
-    const credential = await runtime.resolveAntigravityCredential(context)
-    if (!credential) {
-      throw new ProviderQuotaMissingCredentialError(
-        'Sign in with agy login or the official Antigravity app before refreshing quota.'
-      )
-    }
     try {
-      return await probeGoogleCodeAssistQuota(credential, context, 'antigravity')
-    } catch (error) {
-      if (!(error instanceof ProviderQuotaAuthorizationError)) throw error
-      const refreshed = await runtime.resolveAntigravityCredential(
-        context,
-        credential.accessToken
+      return await probeCursorSubscriptionQuota(
+        { apiKey: provider.apiKey ?? '' },
+        {
+          requestJson: (url, input) => requestSubscriptionJson(url, input, context),
+          resolveCursorSession: () => runtime.resolveCursorSession(),
+          isAuthError: (error) => error instanceof ProviderQuotaAuthorizationError
+        }
       )
-      if (!refreshed || refreshed.accessToken === credential.accessToken) {
-        throw new ProviderQuotaMissingCredentialError(
-          'The Antigravity login expired. Run agy login or sign in to Antigravity again.'
-        )
+    } catch (error) {
+      if (error instanceof CursorQuotaMissingCredentialError) {
+        throw new ProviderQuotaMissingCredentialError(error.message)
       }
-      return probeGoogleCodeAssistQuota(refreshed, context, 'antigravity')
+      throw error
     }
   }
   if (kind === 'devin-subscription') {
@@ -283,5 +261,5 @@ export async function runSubscriptionQuotaProbe(
       'Run Gemini CLI and sign in with Google before refreshing quota.'
     )
   }
-  return probeGoogleCodeAssistQuota({ accessToken }, context, 'gemini-cli')
+  return probeGoogleCodeAssistQuota(accessToken, context)
 }

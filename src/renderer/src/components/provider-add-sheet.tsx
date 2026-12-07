@@ -52,7 +52,7 @@ export function ProviderAddSheet(props: SheetProps): ReactElement {
   } = props
   return (
         <div
-          className="ds-no-drag fixed inset-0 z-50 grid place-items-center overscroll-none bg-slate-950/40 p-4 backdrop-blur-md dark:bg-black/65"
+          className="ds-no-drag fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center overscroll-none bg-slate-950/40 p-4 backdrop-blur-md dark:bg-black/65"
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-provider-dialog-title"
@@ -63,7 +63,7 @@ export function ProviderAddSheet(props: SheetProps): ReactElement {
           <section
             ref={dialogRef}
             onKeyDown={onKeyDown}
-            className="flex max-h-[min(720px,calc(100dvh-2rem))] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-panel"
+            className="flex max-h-[min(100%,720px,calc(100dvh-2rem))] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-panel"
           >
             <header className="flex shrink-0 items-start justify-between gap-3 border-b border-ds-border px-5 py-4">
               <div>

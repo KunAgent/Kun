@@ -310,6 +310,8 @@ export function normalizeKunRuntimeTuningSettings(
       defaults.maxWallTimeMs,
       86_400_000
     ),
+    ...(migrated.codexTransport === 'http' || migrated.codexTransport === 'observe' || migrated.codexTransport === 'websocket'
+      ? { codexTransport: migrated.codexTransport } : {}),
     streamIdleTimeoutMs: boundedNonNegativeInt(
       migrated.streamIdleTimeoutMs,
       defaults.streamIdleTimeoutMs,

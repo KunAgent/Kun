@@ -24,7 +24,7 @@ function runtime(cursorModels?: { list: () => Promise<CursorCatalogEntry[] | und
     insecure: false,
     nowIso: () => '2026-01-01T00:00:00.000Z',
     harnesses: { catalog: new HarnessCatalog(), ...(cursorModels ? { cursorModels } : {}) },
-    modelConnections: { snapshot: async () => ({ providers: [
+    harnessAccounts: { snapshot: async () => ({ providers: [
       { id: 'cursor-account', name: 'Cursor account', kind: 'cursor-sdk', authType: 'subscription',
         configured: true, credentialStatus: 'ready', models: ['grok-4.6'],
         modelCapabilities: { 'grok-4.6': { inputModalities: ['text', 'image'] } } }

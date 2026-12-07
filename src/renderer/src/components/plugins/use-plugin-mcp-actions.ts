@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { BUILTIN_GITHUB_MCP_SERVER_ID } from '@shared/github-mcp'
 import { itemTitle } from '../plugin-marketplace-catalog'
 import {
@@ -17,7 +17,7 @@ import { mcpSourceBadge, mcpStatusView } from './PluginsInstalledMcp'
 import {
   applyMcpServerForm,
   formFromPlan,
-  missingEnvKeys,
+  missingMcpCredentials,
   readMcpServer,
   removeMcpServer,
   requiredEnvKeys,
@@ -37,6 +37,8 @@ export type McpSheetState = {
   form: McpServerForm
   original?: McpServerForm
   requiredKeys: string[]
+  requiredHeaders?: string[]
+  hub?: { item: MarketplaceItem; epoch: number }
   sourceBadge?: { tone: BadgeTone; label: string }
   statusPill?: { tone: PillTone; label: string }
   pinned?: { packageName: string; version: string }
@@ -84,6 +86,10 @@ export function usePluginMcpActions(input: {
   const [confirmRow, setConfirmRow] = useState<InstalledMcpRow | null>(null)
   const [oauthItem, setOauthItem] = useState<MarketplaceItem | null>(null)
 
+  useEffect(() => {
+    setSheet((current) => current?.hub && !market.hub.currentEpoch(current.hub.epoch) ? null : current)
+  }, [market.hub.account.epoch, market.hub.currentEpoch])
+
   const openSheet = useCallback((next: McpSheetState) => {
     setSheetError('')
     setSheet(next)
@@ -97,7 +103,8 @@ export function usePluginMcpActions(input: {
     }
     const row = rows.find((entry) => entry.id === id)
     const pick = KUN_PICKS.find((item) => item.kind === 'mcp' && item.id === id)
-    const declared = market.mcpOriginInfo(id)?.requiredEnvKeys ?? (pick ? requiredKeysOf(pick) : [])
+    const origin = market.mcpOriginInfo(id)
+    const declared = origin?.requiredEnvKeys ?? (pick ? requiredKeysOf(pick) : [])
     const form = serverToForm(id, server)
     openSheet({
       mode: 'edit',
@@ -105,6 +112,7 @@ export function usePluginMcpActions(input: {
       form,
       original: form,
       requiredKeys: requiredEnvKeys(server, declared),
+      requiredHeaders: origin?.requiredHeaderNames,
       ...(row ? { sourceBadge: mcpSourceBadge(t, row), statusPill: mcpStatusView(t, row) } : {}),
       ...(pinnedSpec(form) ? { pinned: pinnedSpec(form) } : {}),
       ...(row?.lastError ? { lastError: row.lastError } : {})
@@ -132,16 +140,18 @@ export function usePluginMcpActions(input: {
   }, [mcp, notify, t, workspaceRoot])
 
   const saveForm = useCallback(async (form: McpServerForm, state: McpSheetState): Promise<void> => {
+    const writeOptions = { requiredKeys: state.requiredKeys, preserveArgs: Boolean(state.hub) }
     if (state.mode === 'install' || launchChanged(state.original, form)) {
-      const fragment = JSON.parse(applyMcpServerForm('{}', form, { requiredKeys: state.requiredKeys })) as Record<string, unknown>
+      const fragment = JSON.parse(applyMcpServerForm('{}', form, writeOptions)) as Record<string, unknown>
       const audit = auditMcpConfigSupplyChain(fragment)
       if (!audit.ok) throw new Error(audit.errors.join('\n'))
     }
     const text = await mcp.current()
+    if (state.hub && !market.hub.currentEpoch(state.hub.epoch)) throw new Error(t('marketHubLoginRequired'))
     if (state.mode === 'install' && readMcpServer(text, form.id)) throw new Error(t('pluginAlreadyAdded'))
-    await mcp.write(applyMcpServerForm(text, form, { requiredKeys: state.requiredKeys }), text)
+    await mcp.write(applyMcpServerForm(text, form, writeOptions), text)
     if (state.marketSourceId) market.setMcpOrigin(form.id, state.marketSourceId)
-    const missing = missingEnvKeys(form.env, state.requiredKeys)
+    const missing = missingMcpCredentials(form, state.requiredKeys, state.requiredHeaders ?? [])
     if (state.mode === 'edit') {
       notify({ tone: 'success', message: t('pluginsToastSaved', { name: state.title }) })
     } else if (form.enabled) {
@@ -169,6 +179,7 @@ export function usePluginMcpActions(input: {
     setBusyKey(cardKey)
     try {
       if (item.market) {
+        const epoch = market.hub.account.epoch
         const plan = await market.planMcp(item)
         const form = formFromPlan(plan)
         const state: McpSheetState = {
@@ -176,11 +187,14 @@ export function usePluginMcpActions(input: {
           title,
           form,
           requiredKeys: plan.requiredEnvKeys,
+          ...(plan.transport === 'remote' ? { requiredHeaders: plan.requiredHeaderNames } : {}),
+          ...(item.market.release ? { hub: { item, epoch } } : {}),
           sourceBadge: { tone: 'market', label: item.market.sourceLabel },
           ...(plan.transport === 'stdio' && (plan.pinned ?? pinnedSpec(form)) ? { pinned: plan.pinned ?? pinnedSpec(form) } : {}),
           marketSourceId: item.market.sourceId
         }
-        if (form.env.length === 0) await saveForm(form, state)
+        if (state.hub && !market.hub.currentEpoch(epoch)) return
+        if (!state.hub && form.env.length === 0 && form.headers.length === 0) await saveForm(form, state)
         else openSheet(state)
         return
       }
@@ -212,14 +226,32 @@ export function usePluginMcpActions(input: {
     setSheetBusy(true)
     setSheetError('')
     try {
-      await saveForm(form, sheet)
+      let effectiveForm = form
+      if (sheet.hub) {
+        const { epoch, item } = sheet.hub
+        if (!market.hub.currentEpoch(epoch)) throw new Error(t('marketHubLoginRequired'))
+        const rechecked = formFromPlan(await market.planMcp(item))
+        if (!market.hub.currentEpoch(epoch)) throw new Error(t('marketHubLoginRequired'))
+        if (JSON.stringify(rechecked) !== JSON.stringify(sheet.form)) throw new Error(t('marketHubReleaseChanged'))
+        effectiveForm = {
+          ...rechecked,
+          timeoutSec: form.timeoutSec,
+          enabled: form.enabled,
+          env: form.env,
+          headers: form.headers
+        }
+        if (missingMcpCredentials(effectiveForm, sheet.requiredKeys, sheet.requiredHeaders ?? []).length > 0) {
+          throw new Error(t('marketHubCredentialsRequired'))
+        }
+      }
+      await saveForm(effectiveForm, sheet)
       setSheet(null)
     } catch (error) {
       setSheetError(errorMessage(error))
     } finally {
       setSheetBusy(false)
     }
-  }, [saveForm, sheet])
+  }, [market, saveForm, sheet, t])
 
   const toggle = useCallback(async (row: InstalledMcpRow, enabled: boolean): Promise<void> => {
     if (enabled && row.status === 'needs-config') {

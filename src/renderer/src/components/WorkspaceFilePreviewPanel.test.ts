@@ -44,6 +44,7 @@ vi.mock('react-i18next', async (importOriginal) => {
     filePreviewShowSource: 'Show source',
     filePreviewOpenWith: 'Open with',
     filePreviewMoreActions: 'More actions',
+    filePreviewAllowHtmlScripts: 'Run scripts in HTML preview',
     fileTreeOpen: 'Show file tree',
     fileTreeClose: 'Hide file tree',
     rightPanelCollapse: 'Collapse'
@@ -53,28 +54,35 @@ vi.mock('react-i18next', async (importOriginal) => {
 })
 
 describe('HTML workspace preview', () => {
-  it('opens HTML files in source view before rendering the sandboxed preview', async () => {
+  it('opens HTML files in source view and runs scripts in an opaque sandbox by default when previewed', async () => {
+    let leaseSeq = 0
+    const openWorkspacePreviewResource = vi.fn(async (payload: { allowScripts?: boolean }) => {
+      leaseSeq += 1
+      return {
+        ok: true as const,
+        leaseId: `lease_${leaseSeq}`,
+        url: `kun-workspace-preview://lease/lease_${leaseSeq}/index.html`,
+        mimeType: 'text/html; charset=utf-8',
+        size: 103,
+        mtimeMs: 100,
+        expiresAt: '2026-07-30T00:00:00.000Z',
+        scriptsAllowed: Boolean(payload.allowScripts)
+      }
+    })
+    const releaseWorkspacePreviewResource = vi.fn(async () => ({ ok: true as const }))
     vi.stubGlobal('window', {
       kunGui: {
         platform: 'linux',
         readWorkspaceFile: vi.fn(async () => ({
           ok: true as const,
           path: '/repo/index.html',
-          content: '<!doctype html><html><body><h1>Preview</h1><script>document.body.innerHTML = ""</script></body></html>',
+          content: '<!doctype html><html><body><h1>Preview</h1><script>requestAnimationFrame(()=>{})</script></body></html>',
           size: 103,
           mtimeMs: 100,
           truncated: false
         })),
-        openWorkspacePreviewResource: vi.fn(async () => ({
-          ok: true as const,
-          leaseId: 'lease_1',
-          url: 'kun-workspace-preview://lease/lease_1/index.html',
-          mimeType: 'text/html; charset=utf-8',
-          size: 103,
-          mtimeMs: 100,
-          expiresAt: '2026-07-30T00:00:00.000Z'
-        })),
-        releaseWorkspacePreviewResource: vi.fn(async () => ({ ok: true as const }))
+        openWorkspacePreviewResource,
+        releaseWorkspacePreviewResource
       },
       innerWidth: 1200,
       innerHeight: 800,
@@ -97,6 +105,7 @@ describe('HTML workspace preview', () => {
     })
 
     expect(renderer.root.findAllByType('iframe')).toHaveLength(0)
+    expect(openWorkspacePreviewResource).not.toHaveBeenCalled()
     expect(renderer.root.findAllByProps({ className: 'ds-file-preview-code-html' })).toHaveLength(1)
     expect(renderer.root.findByProps({ 'aria-label': 'Show source' }).props['aria-pressed']).toBe(true)
 
@@ -105,9 +114,78 @@ describe('HTML workspace preview', () => {
 
     await act(async () => renderButton.props.onClick())
 
-    expect(renderer.root.findAllByType('iframe')).toHaveLength(1)
+    expect(openWorkspacePreviewResource).toHaveBeenCalledWith({
+      path: '/repo/index.html',
+      workspaceRoot: '/repo',
+      allowScripts: true
+    })
+    const interactiveFrame = renderer.root.findByType('iframe')
+    expect(interactiveFrame.props.sandbox).toBe('allow-scripts')
     expect(renderer.root.findByProps({ 'aria-label': 'Preview' }).props['aria-pressed']).toBe(true)
     expect(renderer.root.findByProps({ 'aria-label': 'Show source' }).props['aria-pressed']).toBe(false)
+
+    // Disabling scripts in the menu releases the interactive lease and reloads static sandbox="".
+    await act(async () => {
+      renderer.root.findByProps({ 'aria-label': 'More actions' }).props.onClick()
+    })
+    await act(async () => {
+      renderer.root.findByProps({ 'aria-label': 'Run scripts in HTML preview' }).props.onClick()
+    })
+    expect(releaseWorkspacePreviewResource).toHaveBeenCalledWith({ leaseId: 'lease_1' })
+    expect(openWorkspacePreviewResource).toHaveBeenLastCalledWith({
+      path: '/repo/index.html',
+      workspaceRoot: '/repo',
+      allowScripts: false
+    })
+    expect(renderer.root.findByType('iframe').props.sandbox).toBe('')
+    await act(async () => renderer.unmount())
+  })
+
+  it('keeps sandbox empty when the preview bridge does not grant scripts (e.g. Remote mode)', async () => {
+    vi.stubGlobal('window', {
+      kunGui: {
+        platform: 'linux',
+        readWorkspaceFile: vi.fn(async () => ({
+          ok: true as const,
+          path: '/repo/index.html',
+          content: '<!doctype html><html><body><script>1</script></body></html>',
+          size: 58,
+          mtimeMs: 100,
+          truncated: false
+        })),
+        openWorkspacePreviewResource: vi.fn(async () => ({
+          ok: true as const,
+          leaseId: 'remote',
+          url: '/remote/file-preview?workspaceRoot=%2Frepo&path=%2Frepo%2Findex.html',
+          mimeType: 'text/html; charset=utf-8',
+          size: 58,
+          mtimeMs: 100,
+          expiresAt: '2026-07-30T00:00:00.000Z',
+          scriptsAllowed: false
+        })),
+        releaseWorkspacePreviewResource: vi.fn(async () => ({ ok: true as const }))
+      },
+      innerWidth: 1200,
+      innerHeight: 800,
+      requestAnimationFrame: (callback: FrameRequestCallback) => {
+        callback(0)
+        return 1
+      },
+      cancelAnimationFrame: vi.fn(),
+      clearTimeout,
+      setTimeout
+    })
+
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = create(createElement(WorkspaceFilePreviewPanel, {
+        target: { path: '/repo/index.html', workspaceRoot: '/repo' },
+        workspaceRoot: '/repo',
+        onClose: () => undefined
+      }))
+    })
+    await act(async () => renderer.root.findByProps({ 'aria-label': 'Preview' }).props.onClick())
+    expect(renderer.root.findByType('iframe').props.sandbox).toBe('')
     await act(async () => renderer.unmount())
   })
 })

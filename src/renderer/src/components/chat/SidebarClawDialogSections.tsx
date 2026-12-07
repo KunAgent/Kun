@@ -1,10 +1,36 @@
-import type { ReactElement } from 'react'
+import { useLayoutEffect, useRef, type ReactElement } from 'react'
 import { AlertCircle, ArrowLeft, CheckCircle2, ChevronRight, Loader2, Trash2 } from 'lucide-react'
 import { ClawProviderLogo, clawProviderDisplayLabel } from './SidebarClaw'
 import { CLAW_ADD_PROVIDER_OPTIONS, CLAW_DIALOG_STEPS, clawConnectionStatusKey } from './SidebarClawDialogHelpers'
+import { LIST_EXIT_CLEAR_CLEANUP_MS, useListExitMotion } from '../sidebar/use-list-exit-motion'
 
 export function ClawManageSelection({ ctx }: { ctx: Record<string, any> }): ReactElement {
   const { busy, editableChannels, enterManageConfigure, handleDeleteChannel, loadingConfig, mode, onDeleteChannel, providerListTitle, selectedChannelId, t } = ctx
+  const channelExits = useListExitMotion<any>((channel) => channel.id, LIST_EXIT_CLEAR_CLEANUP_MS)
+  const pendingDeleteIdRef = useRef<string | null>(null)
+  const renderedChannels = channelExits.merge('claw-manage-channels', editableChannels)
+
+  useLayoutEffect(() => {
+    const pendingId = pendingDeleteIdRef.current
+    if (!pendingId) return
+    if (!editableChannels.some((channel: any) => channel.id === pendingId)) {
+      pendingDeleteIdRef.current = null
+      channelExits.commit(pendingId)
+    }
+  }, [channelExits, editableChannels])
+
+  const requestDeleteChannel = async (channel: any): Promise<void> => {
+    pendingDeleteIdRef.current = channel.id
+    channelExits.hold(channel.id)
+    try {
+      await handleDeleteChannel(channel)
+    } finally {
+      if (pendingDeleteIdRef.current === channel.id) {
+        pendingDeleteIdRef.current = null
+        channelExits.cancel(channel.id)
+      }
+    }
+  }
 
   return (
                   <div className="rounded-[24px] border border-ds-border-muted bg-ds-main/45 p-5">
@@ -29,22 +55,25 @@ export function ClawManageSelection({ ctx }: { ctx: Record<string, any> }): Reac
                     </div>
 
                     <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                      {editableChannels.map((channel: any) => {
-                        const active = channel.id === selectedChannelId
+                      {renderedChannels.map(({ item: channel, exiting }) => {
+                        const active = !exiting && channel.id === selectedChannelId
                         const option =
                           CLAW_ADD_PROVIDER_OPTIONS.find((item) => item.id === channel.provider)
                           ?? CLAW_ADD_PROVIDER_OPTIONS[0]
                         return (
                           <div
                             key={channel.id}
+                            data-exiting={exiting ? 'true' : undefined}
+                            aria-hidden={exiting || undefined}
                             className={`flex min-h-[82px] min-w-0 items-center gap-2 rounded-2xl border px-3 py-3 transition ${
                               active
                                 ? 'border-accent/55 bg-accent/10 text-ds-ink shadow-sm ring-2 ring-accent/10'
                                 : 'border-ds-border bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
-                            }`}
+                            }${exiting ? ' kun-list-exit-virtual-card' : ''}`}
                           >
                             <button
                               type="button"
+                              disabled={exiting}
                               onClick={() => enterManageConfigure(channel.id)}
                               className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-1 py-0 text-left"
                             >
@@ -69,8 +98,8 @@ export function ClawManageSelection({ ctx }: { ctx: Record<string, any> }): Reac
                             {typeof onDeleteChannel === 'function' ? (
                               <button
                                 type="button"
-                                onClick={() => void handleDeleteChannel(channel)}
-                                disabled={busy}
+                                onClick={() => void requestDeleteChannel(channel)}
+                                disabled={busy || exiting}
                                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ds-faint transition hover:bg-red-500/10 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-red-300"
                                 title={t('clawDeleteIm')}
                                 aria-label={t('clawDeleteIm')}

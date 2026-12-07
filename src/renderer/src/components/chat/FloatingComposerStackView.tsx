@@ -6,6 +6,7 @@ import { ComposerTrayHost } from './composer-tray/ComposerTrayHost'
 import type { TrayKindId } from './composer-tray/tray-kind'
 import { FloatingComposerGoalPanel } from './FloatingComposerGoalPanel'
 import { FloatingComposerSurfaceView } from './FloatingComposerSurfaceView'
+import { TopicBriefCapsule } from './TopicBriefCapsule'
 
 /**
  * The whole composer stack: popover menus (absolutely positioned above it),
@@ -83,7 +84,19 @@ export function FloatingComposerStackView({
       <FloatingComposerSurfaceView
         context={context}
         openTrayKind={openTrayKind}
-        aboveInput={<FloatingComposerAboveInputStack tray={tray} />}
+        aboveInput={(
+          <FloatingComposerAboveInputStack
+            flowPanels={(
+              <TopicBriefCapsule
+                activeThreadId={activeThreadId}
+                workspaceRoot={context.effectiveWorkspaceRoot}
+                route={route}
+                side={context.side}
+              />
+            )}
+            tray={tray}
+          />
+        )}
       />
     </>
   )

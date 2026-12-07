@@ -1,4 +1,6 @@
 {
+  "composerReasoningDefault": "默认",
+  "composerReasoningCodexDefaultHint": "沿用 Codex 的推理设置",
   "composerFastModeOn": "快速模式已开启",
   "composerFastModeOff": "快速模式已关闭",
   "composerFastModeHint": "获得更快的 Codex 响应，但会增加订阅用量。",

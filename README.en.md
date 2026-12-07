@@ -102,7 +102,9 @@ cd Kun && npm ci && npm run dev
 | `npm run dev:tui` | Build the runtime and start the terminal TUI |
 | `npm run typecheck` | TypeScript type checking |
 | `npm run lint` | ESLint and the file-size check |
-| `npm run test` | Run tests |
+| `npm run test` | Run the full test suite |
+| `npm run test:gui -- <test-file>` | Run a specific GUI test file |
+| `npm run test:kun -- <test-file>` | Run a specific Kun runtime test file using a path relative to `kun/` |
 | `npm run build` | Production build |
 | `npm run dist:mac` / `dist:win` / `dist:linux` | Build platform installers |
 

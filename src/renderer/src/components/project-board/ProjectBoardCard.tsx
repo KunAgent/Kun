@@ -43,26 +43,41 @@ function ProjectBoardCardComponent(props: Props): ReactElement {
       } motion-reduce:transition-none`}
     >
       <div className="flex items-start gap-2">
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={props.selected}
-          aria-label={props.selected ? t('projectBoardDeselectTask') : t('projectBoardSelectTask')}
-          onClick={(event) => {
-            event.stopPropagation()
-            props.onToggleSelect(props.card, { range: event.shiftKey })
-          }}
-          className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-            props.selected ? 'border-accent bg-accent text-white' : 'border-ds-border text-transparent'
-          }`}
-        >
-          <span className="text-[10px] leading-none">✓</span>
-        </button>
+        {props.card.kind !== 'agent_dispatch' ? (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={props.selected}
+            aria-label={props.selected ? t('projectBoardDeselectTask') : t('projectBoardSelectTask')}
+            onClick={(event) => {
+              event.stopPropagation()
+              props.onToggleSelect(props.card, { range: event.shiftKey })
+            }}
+            className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+              props.selected ? 'border-accent bg-accent text-white' : 'border-ds-border text-transparent'
+            }`}
+          >
+            <span className="text-[10px] leading-none">✓</span>
+          </button>
+        ) : null}
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {props.card.source.seq !== undefined ? (
+              <span className="font-mono text-[10.5px] font-semibold text-ds-muted">#{props.card.source.seq}</span>
+            ) : null}
             <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${categoryClass(props.card.category)}`}>
-              {props.card.category === 'plan' ? t('projectBoardPlan') : t(`projectBoardCategory_${props.card.category}`)}
+              {props.card.category === 'plan' ? t('projectBoardPlan') : t(`projectBoardCategory_${props.card.category}`, { defaultValue: props.card.category })}
             </span>
+            {props.card.source.agentName ? (
+              <span className="max-w-28 truncate rounded-md bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                {props.card.source.agentName}
+              </span>
+            ) : null}
+            {props.card.source.waitingOnYou ? (
+              <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                {t('boardWaitingOnYou', { defaultValue: 'Waiting on you' })}
+              </span>
+            ) : null}
             {props.card.priority ? (
               <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${priorityClass(props.card.priority)}`}>{props.card.priority}</span>
             ) : null}
@@ -98,6 +113,7 @@ function priorityClass(priority: NonNullable<Card['priority']>): string {
       'bg-blue-500/15 text-blue-700 dark:text-blue-300'
 }
 function categoryClass(category: Card['category']): string {
+  if (category === 'research') return 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
   if (category === 'bug') return 'bg-red-500/15 text-red-700 dark:text-red-300'
   if (category === 'tech_debt' || category === 'chore') return 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
   if (category === 'docs') return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'

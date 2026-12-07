@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactElement } from 'react'
+import type { ReactElement } from 'react'
+import { useDialogFocus } from '../../use-dialog-focus'
 import { createPortal } from 'react-dom'
 import { Loader2, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -21,19 +22,10 @@ export function GitDiscardDialog({
   onConfirm: () => void
 }): ReactElement | null {
   const { t } = useTranslation('common')
-  const cancelRef = useRef<HTMLButtonElement>(null)
+  const focus = useDialogFocus(() => { if (!busy) onCancel() })
   const { tracked, untracked } = discardSummary(entries)
   const total = tracked.length + untracked.length
   const single = total === 1 ? (tracked[0] ?? untracked[0]) : null
-
-  useEffect(() => {
-    cancelRef.current?.focus()
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !busy) onCancel()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [busy, onCancel])
 
   if (typeof document === 'undefined') return null
   const title = single
@@ -46,11 +38,12 @@ export function GitDiscardDialog({
   return createPortal(
     <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/35 p-4" role="presentation">
       <div
+        {...focus}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="git-discard-title"
         aria-describedby="git-discard-body"
-        className="flex w-[420px] max-w-full flex-col gap-3 rounded-[16px] border border-ds-border bg-ds-card p-[18px] shadow-[var(--ds-shadow-overlay)]"
+        className="flex max-h-full w-[420px] max-w-full flex-col overflow-y-auto gap-3 rounded-[16px] border border-ds-border bg-ds-card p-[18px] shadow-[var(--ds-shadow-overlay)]"
       >
         <div className="flex items-start gap-2.5">
           <span className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[9px] bg-ds-danger-soft text-ds-danger">
@@ -80,7 +73,7 @@ export function GitDiscardDialog({
         </ul>
         <div className="flex justify-end gap-2">
           <button
-            ref={cancelRef}
+            data-dialog-initial
             type="button"
             onClick={onCancel}
             disabled={busy}

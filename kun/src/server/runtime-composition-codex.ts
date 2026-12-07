@@ -24,6 +24,7 @@ import type { LlmDebugSink } from '../services/llm-debug-recorder.js'
 import type { TaskWorkspaceLister } from '../handoff/turn-handoff.js'
 import type { KunServeRuntimeOptions } from './runtime-factory-types.js'
 import type { HarnessSecretRefResolver } from '../harness/harness-secret-env.js'
+import type { KunToolBridgeHost } from '../harness/kun-tool-bridge-host.js'
 import type { KunToolsMcpProvider } from '../runtime/acp/kun-tools-mcp.js'
 import { harnessDefaultsFor } from '../harness/harness-defaults.js'
 import { DEFAULT_APPROVAL_REVIEWER } from '../contracts/policy.js'
@@ -48,6 +49,8 @@ export type CodexRuntimeSharedDeps = {
   debugSink?: LlmDebugSink
   /** Kun Tools MCP grants; only the main runtime passes it (workers stay without). */
   kunToolsMcp?: KunToolsMcpProvider
+  /** Optional bridge read seam to gate prompt hints on actually advertised tools. */
+  kunToolBridge?: Pick<KunToolBridgeHost, 'listTools' | 'releaseTurn'>
   nowIso: () => string
 }
 
@@ -94,6 +97,7 @@ export function buildCodexAppServerDeps(
     ...(deps.debugSink ? { debugSink: deps.debugSink } : {}),
     nowIso: deps.nowIso,
     ...(deps.kunToolsMcp ? { kunToolsMcp: deps.kunToolsMcp } : {}),
+    ...(deps.kunToolBridge ? { kunToolBridge: deps.kunToolBridge } : {}),
     ...(deps.taskWorkspaces ? { taskWorkspaces: deps.taskWorkspaces } : {})
   }
 }

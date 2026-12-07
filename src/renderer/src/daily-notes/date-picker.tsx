@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import { lunarLabel, monthCells, monthLabel, monthOf, noteDate, shiftDay, shiftMonth, weekdayLabels } from './calendar'
 import type { DailyNotesCopy } from './copy'
@@ -8,6 +8,8 @@ type Props = {
   locale: string
   copy: DailyNotesCopy
   title: string
+  dateParts?: { label: string; weekday: string }
+  compact?: boolean
   selected: string
   today: string
   days: readonly string[]
@@ -20,13 +22,22 @@ type Props = {
 
 /** Page title that opens a Notion-style month popover for choosing the note day. */
 export function DatePicker({
-  locale, copy, title, selected, today, days, noteDays, summaries, disabled, onInspectMonth, onPick
+  locale, copy, title, dateParts, compact = false, selected, today, days, noteDays, summaries, disabled, onInspectMonth, onPick
 }: Props) {
   const [open, setOpen] = useState(false)
   const [month, setMonth] = useState(() => monthOf(selected))
+  const [cursor, setCursor] = useState(selected)
+  const focusDate = useRef(false)
+  const popoverId = useId()
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const yesterday = shiftDay(today, -1)
+
+  useLayoutEffect(() => {
+    if (!open || !focusDate.current) return
+    focusDate.current = false
+    root.current?.querySelector<HTMLButtonElement>(`[data-day="${cursor}"]`)?.focus()
+  }, [open, cursor])
 
   useEffect(() => {
     if (open) onInspectMonth(month)
@@ -39,24 +50,57 @@ export function DatePicker({
     }
     const escape = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
       setOpen(false)
       trigger.current?.focus()
     }
     document.addEventListener('mousedown', outside)
-    document.addEventListener('keydown', escape)
+    document.addEventListener('keydown', escape, true)
     return () => {
       document.removeEventListener('mousedown', outside)
-      document.removeEventListener('keydown', escape)
+      document.removeEventListener('keydown', escape, true)
     }
   }, [open])
 
   const pick = (day: string): void => {
     setOpen(false)
+    trigger.current?.focus()
     if (day !== selected) onPick(day)
   }
   const toggle = (): void => {
-    if (!open) setMonth(monthOf(selected))
+    if (!open) {
+      setMonth(monthOf(selected))
+      setCursor(selected)
+      focusDate.current = true
+    }
     setOpen(!open)
+  }
+
+  const changeMonth = (delta: number): void => {
+    const next = shiftMonth(month, delta)
+    const lastDay = shiftDay(shiftMonth(next, 1) + '-01', -1)
+    const sameDate = next + cursor.slice(7)
+    setMonth(next)
+    setCursor(sameDate > lastDay ? lastDay : sameDate)
+  }
+  const navigate = (event: ReactKeyboardEvent<HTMLButtonElement>, day: string): void => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    const weekday = noteDate(day).getDay()
+    const offsets: Record<string, number> = {
+      ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -weekday, End: 6 - weekday
+    }
+    if (event.key === 'PageUp' || event.key === 'PageDown') {
+      focusDate.current = true
+      changeMonth(event.key === 'PageUp' ? -1 : 1)
+    } else if (Object.hasOwn(offsets, event.key)) {
+      const next = shiftDay(day, offsets[event.key])
+      focusDate.current = next !== day
+      setMonth(monthOf(next))
+      setCursor(next)
+    } else return
+    event.preventDefault()
+    event.stopPropagation()
   }
 
   const recentSaved = days.filter(day => day !== today && day !== yesterday).slice(0, 2)
@@ -65,22 +109,30 @@ export function DatePicker({
     return noteDate(day).toLocaleDateString(locale, sameYear ? { month: 'short', day: 'numeric' } : { dateStyle: 'short' })
   }
 
+  const DateLabel = compact ? 'div' : 'h1'
   return (
-    <div className="note-date-picker" ref={root}>
-      <h1>
+    <div className={'note-date-picker' + (compact ? ' is-compact' : '')} ref={root}
+      onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}>
+      <DateLabel>
         <button type="button" ref={trigger} className="note-title-button" disabled={disabled}
-          aria-haspopup="dialog" aria-expanded={open} aria-label={copy.chooseDate + ': ' + title}
+          aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? popoverId : undefined} aria-label={copy.chooseDate + ': ' + title}
           data-selected-day={selected} onClick={toggle}>
-          <span>{title}</span><ChevronDown size={20} aria-hidden />
+          {dateParts ? <>
+            <span className="ct-date-day">{dateParts.label}</span>
+            <span className="ct-date-week">{dateParts.weekday}</span>
+          </> : <span>{title}</span>}
+          <ChevronDown size={20} aria-hidden />
         </button>
-      </h1>
-      {open && <div className="note-popover" role="dialog" aria-label={copy.chooseDate} data-month={month}>
+      </DateLabel>
+      {open && <div id={popoverId} className="note-popover" role="dialog" aria-label={copy.chooseDate} data-month={month}>
         <div className="note-popover-head">
-          <span>{monthLabel(locale, month)}</span>
+          <span aria-live="polite">{monthLabel(locale, month)}</span>
           <button type="button" className="note-icon-button" aria-label={copy.previousMonth} title={copy.previousMonth}
-            onClick={() => setMonth(shiftMonth(month, -1))}><ChevronLeft size={16} /></button>
+            onClick={() => changeMonth(-1)}><ChevronLeft size={16} /></button>
           <button type="button" className="note-icon-button" aria-label={copy.nextMonth} title={copy.nextMonth}
-            onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRight size={16} /></button>
+            onClick={() => changeMonth(1)}><ChevronRight size={16} /></button>
         </div>
         <div className="note-mini-grid">
           {weekdayLabels(locale).map((label, index) => <span key={index} className="note-weekday-label" aria-hidden>{label}</span>)}
@@ -90,6 +142,7 @@ export function DatePicker({
             const hasNote = summary ? summary.hasContent : noteDays.has(day)
             const allDone = Boolean(summary && summary.total > 0 && summary.done === summary.total)
             return <button key={day} type="button" data-day={day}
+              tabIndex={day === cursor ? 0 : -1} onKeyDown={(event) => navigate(event, day)}
               className={'note-mini-day' + (inMonth ? '' : ' is-outside') + (day === today ? ' is-today' : '') + (day === selected ? ' is-selected' : '')}
               aria-label={noteDate(day).toLocaleDateString(locale, { dateStyle: 'full' })}
               aria-current={day === today ? 'date' : undefined} aria-pressed={day === selected}

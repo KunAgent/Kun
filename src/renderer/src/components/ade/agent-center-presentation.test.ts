@@ -141,10 +141,10 @@ describe('agentPresentation', () => {
     expect(p).toMatchObject({ state: 'signedOut', next: { kind: 'recheck' } })
   })
 
-  it('sends a provider-only SDK to provider settings instead of a CLI login', () => {
+  it('sends Cursor SDK to its Agent account configuration', () => {
     const sdk = row({ id: 'cursor', transport: 'cursor-sdk', credentialModes: ['provider'] })
     const p = agentPresentation({ ...sdk, readyProfiles: [], enabled: true, status: { ...sdk.status, login: 'signed-out', reasonCode: 'signed_out' } }, ctx({ enabled: true }))
-    expect(p).toMatchObject({ state: 'signedOut', next: { kind: 'configureProvider' } })
+    expect(p).toMatchObject({ state: 'signedOut', next: { kind: 'configureAccount' } })
   })
 
   it('reports a failed handshake as a connection failure with a re-check', () => {

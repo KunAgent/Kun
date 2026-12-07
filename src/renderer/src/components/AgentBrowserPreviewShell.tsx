@@ -1,85 +1,187 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { Maximize2, PanelRight, ShieldCheck } from 'lucide-react'
 import type { BrowserUseViewState } from '@shared/browser-use'
 import { AgentBrowserPreviewControls, type AgentBrowserPreviewActions } from './AgentBrowserPreviewControls'
 import {
-  BROWSER_PREVIEW_CHROME, BROWSER_PREVIEW_FOOTER, BROWSER_PREVIEW_MIN_WIDTH, BROWSER_PREVIEW_RADIUS,
-  BROWSER_PREVIEW_TITLEBAR, BROWSER_PREVIEW_NAVBAR, type BrowserPreviewFrame, type BrowserPreviewResizeDirection
+  BROWSER_PREVIEW_RADIUS, type BrowserPreviewFrame, type BrowserPreviewResizeDirection
 } from './agent-browser-preview-layout'
 import { browserUsePreviewNeedsAttention } from './agent-browser-preview-state'
-import { browserPreviewStatusKey } from './agent-browser-preview-status'
 import { useAgentBrowserPreviewFrame } from './use-agent-browser-preview-frame'
 
 const handles: Array<[BrowserPreviewResizeDirection, string]> = [
-  ['n', '-top-2 left-3 right-3 h-2 cursor-ns-resize'],
-  ['s', '-bottom-2 left-3 right-3 h-2 cursor-ns-resize'],
-  ['e', '-right-2 bottom-3 top-3 w-2 cursor-ew-resize'],
-  ['w', '-left-2 bottom-3 top-3 w-2 cursor-ew-resize'],
-  ['ne', '-right-2 -top-2 size-3 cursor-nesw-resize'],
-  ['nw', '-left-2 -top-2 size-3 cursor-nwse-resize'],
-  ['se', '-bottom-2 -right-2 size-3 cursor-nwse-resize'],
-  ['sw', '-bottom-2 -left-2 size-3 cursor-nesw-resize']
+  ['n', '-top-2.5 left-3 right-3 h-2.5 cursor-ns-resize'],
+  ['s', '-bottom-2.5 left-3 right-3 h-2.5 cursor-ns-resize'],
+  ['e', '-right-2.5 bottom-3 top-3 w-2.5 cursor-ew-resize'],
+  ['w', '-left-2.5 bottom-3 top-3 w-2.5 cursor-ew-resize'],
+  ['ne', '-right-2.5 -top-2.5 size-3.5 cursor-nesw-resize'],
+  ['nw', '-left-2.5 -top-2.5 size-3.5 cursor-nwse-resize'],
+  ['se', '-bottom-2.5 -right-2.5 size-3.5 cursor-nwse-resize'],
+  ['sw', '-bottom-2.5 -left-2.5 size-3.5 cursor-nesw-resize']
 ]
 
-export function AgentBrowserPreviewShell({ state, children, collapsed = false, occluded = false, overlay, ...actions }: AgentBrowserPreviewActions & {
+function pointInsideRect(x: number, y: number, rect: DOMRect | undefined, pad = 0): boolean {
+  if (!rect || rect.width <= 0 || rect.height <= 0) return false
+  return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad
+}
+
+export function AgentBrowserPreviewShell({
+  state, children, collapsed = false, occluded = false, forceAttention = false, overlay, ...actions
+}: AgentBrowserPreviewActions & {
   state: BrowserUseViewState
   collapsed?: boolean
   occluded?: boolean
+  forceAttention?: boolean
   overlay?: ReactNode
   children: (frame: BrowserPreviewFrame, visible: boolean) => ReactNode
 }) {
   const { t } = useTranslation('common')
   const canvas = useRef<HTMLDivElement | null>(null)
+  const frameRef = useRef<HTMLElement | null>(null)
+  const toolsRef = useRef<HTMLDivElement | null>(null)
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [expanded, setExpanded] = useState(false)
-  const gestures = useAgentBrowserPreviewFrame(canvas, state, true, expanded)
-  const { frame, ready } = gestures
-  const usable = frame.width >= BROWSER_PREVIEW_MIN_WIDTH && frame.height >= BROWSER_PREVIEW_CHROME + 300
+  const [hovered, setHovered] = useState(false)
+  const [focusWithin, setFocusWithin] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const gestures = useAgentBrowserPreviewFrame(canvas, state, true, expanded, forceAttention)
+  const { frame, container, activeGesture, ready } = gestures
   const attention = browserUsePreviewNeedsAttention(state, state.threadId ?? null)
   const consent = Boolean(state.pendingOriginConsent || state.pendingActionConsent)
-  const cramped = frame.width < 360 || frame.height < 240
-  useEffect(() => { if (ready && consent && !usable) setExpanded(true) }, [ready, consent, usable])
+  const manual = state.controlOwner === 'manual'
+  const stopped = state.lifecycle === 'stopped'
+  const failed = Boolean(actions.operationError || state.lifecycle === 'error' || state.capabilityStatus === 'unavailable' || state.capabilityStatus === 'disabled')
+  const tab = state.tabs.find((item) => item.id === state.activeTabId) ?? state.tabs[0]
+  const loading = !failed && !stopped && (state.lifecycle === 'loading' || tab?.loading)
+  const resizing = Boolean(activeGesture && activeGesture !== 'move')
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimer.current !== null) {
+      clearTimeout(hideTimer.current)
+      hideTimer.current = null
+    }
+  }, [])
+
+  const showControls = useCallback(() => {
+    clearHideTimer()
+    setHovered(true)
+  }, [clearHideTimer])
+
+  const scheduleHideControls = useCallback(() => {
+    clearHideTimer()
+    hideTimer.current = setTimeout(() => {
+      hideTimer.current = null
+      setHovered(false)
+    }, 220)
+  }, [clearHideTimer])
+
+  useEffect(() => clearHideTimer, [clearHideTimer])
+
+  useEffect(() => {
+    if (collapsed || occluded) {
+      clearHideTimer()
+      setHovered(false)
+      setFocusWithin(false)
+      setMoreOpen(false)
+    }
+  }, [collapsed, occluded, clearHideTimer])
+
+  // Keep hover controls stable when the pointer crosses from the DOM edge into
+  // the native WebContentsView (which sits above DOM and triggers pointerleave),
+  // and dismiss once the pointer moves elsewhere in the workbench or window blurs.
+  useEffect(() => {
+    if (!hovered || collapsed || occluded) return
+    const onWindowPointerMove = (event: globalThis.PointerEvent) => {
+      const inFrame = pointInsideRect(event.clientX, event.clientY, frameRef.current?.getBoundingClientRect(), 12)
+      const inTools = pointInsideRect(event.clientX, event.clientY, toolsRef.current?.getBoundingClientRect(), 12)
+      if (inFrame || inTools) clearHideTimer()
+      else scheduleHideControls()
+    }
+    const onWindowBlur = () => {
+      clearHideTimer()
+      setHovered(false)
+    }
+    window.addEventListener('pointermove', onWindowPointerMove, { passive: true })
+    window.addEventListener('blur', onWindowBlur)
+    return () => {
+      window.removeEventListener('pointermove', onWindowPointerMove)
+      window.removeEventListener('blur', onWindowBlur)
+    }
+  }, [hovered, collapsed, occluded, clearHideTimer, scheduleHideControls])
+
+  const handlePointerLeave = (event: PointerEvent<HTMLElement>) => {
+    // Entering the native WebContentsView inside the frame emits pointerleave
+    // with coordinates still inside the frame bounds; keep the toolbar visible.
+    if (pointInsideRect(event.clientX, event.clientY, frameRef.current?.getBoundingClientRect(), 2)) return
+    if (pointInsideRect(event.clientX, event.clientY, toolsRef.current?.getBoundingClientRect(), 2)) return
+    scheduleHideControls()
+  }
+
+  const controlsVisible = !collapsed && !occluded && !resizing && (
+    hovered || focusWithin || moreOpen || consent || expanded || forceAttention
+  )
+  const placeBelow = !expanded && frame.y < 58
+  const alignLeft = !expanded && frame.x < container.width - (frame.x + frame.width)
+
+  const frameRingClass = failed || consent
+    ? 'ring-2 ring-red-500/80 shadow-[0_18px_42px_-10px_rgba(15,23,42,0.34)]'
+    : manual
+      ? 'ring-2 ring-amber-500/85 shadow-[0_0_20px_rgba(245,158,11,0.24),0_18px_42px_-10px_rgba(15,23,42,0.32)]'
+      : stopped
+        ? 'ring-1 ring-ds-border-strong shadow-[0_16px_36px_-10px_rgba(15,23,42,0.22)]'
+        : 'ring-2 ring-blue-500/75 shadow-[0_0_22px_rgba(59,108,246,0.26),0_18px_42px_-10px_rgba(15,23,42,0.32)]'
+
   const content = <div ref={canvas} className={`pointer-events-none inset-0 z-[80] ${expanded ? 'fixed' : 'absolute'}`} data-browser-preview-canvas>
-    {ready ? <section aria-label={collapsed ? undefined : t('browserUseFloatingTitle')} aria-hidden={collapsed || occluded}
-      data-browser-preview-frame data-browser-preview-expanded={expanded}
-      className="ds-no-drag pointer-events-none absolute select-none rounded-xl border bg-ds-card shadow-[0_20px_55px_rgba(0,0,0,0.25)] border-ds-border-strong"
-      style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height,
-        borderRadius: BROWSER_PREVIEW_RADIUS, visibility: collapsed || occluded ? 'hidden' : 'visible' }}>
-      <div className="pointer-events-auto absolute inset-x-0"
-        style={{ top: cramped && !consent ? 0 : BROWSER_PREVIEW_TITLEBAR + BROWSER_PREVIEW_NAVBAR, bottom: cramped && !consent ? 0 : BROWSER_PREVIEW_FOOTER, minHeight: 1 }}>
-        {children(frame, !collapsed && !occluded && (usable || consent) && !overlay)}
-        {!usable && !collapsed && !consent ? <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-auto bg-ds-card p-4 text-center">
-          {!cramped ? <p className="max-w-xs text-xs leading-5 text-ds-muted">{t('browserUsePreviewTooSmall')}</p> : null}
-          <div className="flex flex-wrap justify-center gap-2">
-            <button type="button" onClick={() => setExpanded(!expanded)}
-              className="inline-flex min-h-8 items-center gap-2 rounded-md border border-ds-border-strong px-3 text-xs text-ds-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-              <Maximize2 size={14} />{t(expanded ? 'browserUseRestorePreview' : 'browserUseExpandPreview')}
-            </button>
-            {cramped ? <button type="button" onClick={actions.onStop} disabled={state.lifecycle === 'stopped' || actions.pendingOperation === 'stop'}
-              className="min-h-8 rounded-md border border-ds-border px-3 text-xs text-ds-ink disabled:opacity-35">{t('browserUseStop')}</button> : null}
-            {actions.onDock ? <button type="button" disabled={Boolean(state.pendingOriginConsent || state.pendingActionConsent)} onClick={actions.onDock}
-              className="inline-flex min-h-8 items-center gap-2 rounded-md border border-ds-border-strong px-3 text-xs text-ds-ink disabled:opacity-35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-              <PanelRight size={14} />{t('browserUseDockPreview')}
-            </button> : null}
-          </div>
-        </div> : null}
+    {ready ? <section ref={frameRef}
+      aria-label={collapsed ? undefined : t('browserUseFloatingTitle')}
+      aria-hidden={collapsed || occluded}
+      data-browser-preview-frame
+      data-browser-preview-expanded={expanded}
+      onPointerEnter={showControls}
+      onPointerLeave={handlePointerLeave}
+      onFocus={() => setFocusWithin(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusWithin(false)
+      }}
+      className={`ds-no-drag pointer-events-auto absolute select-none bg-ds-card transition-shadow duration-150 ${frameRingClass}`}
+      style={{
+        left: frame.x, top: frame.y, width: frame.width, height: frame.height,
+        borderRadius: BROWSER_PREVIEW_RADIUS,
+        visibility: collapsed || occluded ? 'hidden' : 'visible'
+      }}>
+      <div className="pointer-events-auto absolute inset-0 overflow-hidden" style={{ borderRadius: BROWSER_PREVIEW_RADIUS }}>
+        {children(frame, !collapsed && !occluded && !overlay)}
         {overlay}
       </div>
-      {!cramped || consent ? <div className="pointer-events-auto">
-        <AgentBrowserPreviewControls state={state} attention={attention} gestures={gestures} expanded={expanded}
-          onToggleExpanded={() => setExpanded(!expanded)} {...actions} />
+
+      {loading && !collapsed && !occluded ? <div aria-hidden="true"
+        className="pointer-events-none absolute inset-x-3 -bottom-[3px] h-[2px] overflow-hidden rounded-full bg-blue-500/20">
+        <div className="h-full w-1/2 animate-pulse rounded-full bg-blue-500 motion-reduce:animate-none" />
       </div> : null}
-      {!cramped ? <footer className="absolute inset-x-0 bottom-0 flex h-8 items-center gap-1.5 rounded-b-xl border-t border-ds-border-muted px-3 text-[10px] text-ds-muted">
-        <ShieldCheck size={12} className="shrink-0" />
-        <span className="min-w-0 flex-1 truncate" title={actions.operationError || state.reason} aria-live="polite">
-          {t(browserPreviewStatusKey(state, actions.operationError))}
-        </span>
-        {usable ? <span className="shrink-0 tabular-nums">{frame.width - 2} × {frame.height - BROWSER_PREVIEW_CHROME} · 16:10</span> : null}
-      </footer> : null}
+
+      <AgentBrowserPreviewControls
+        state={state}
+        attention={attention}
+        gestures={gestures}
+        expanded={expanded}
+        onToggleExpanded={() => setExpanded(!expanded)}
+        visible={controlsVisible}
+        placeBelow={placeBelow}
+        alignLeft={alignLeft}
+        containerRef={toolsRef}
+        onMoreChange={setMoreOpen}
+        {...actions}
+      />
+
+      {resizing && !collapsed && !occluded ? <div aria-hidden="true"
+        className="pointer-events-none absolute -bottom-7 left-1/2 -translate-x-1/2 rounded-full border border-ds-border-strong bg-ds-card/95 px-2.5 py-0.5 text-[10.5px] font-medium tabular-nums text-ds-ink shadow-md backdrop-blur-md">
+        {frame.width} × {frame.height}
+      </div> : null}
+
       {!expanded && !collapsed ? handles.map(([direction, className]) => <div key={direction} role="presentation"
         title={t('browserUseResizePreview')} data-browser-preview-resize={direction}
         className={`pointer-events-auto absolute z-[90] touch-none ${className}`}
+        onPointerEnter={showControls}
         onPointerDown={(event) => gestures.begin(event, direction)} {...gestures.pointerEvents} />) : null}
     </section> : null}
   </div>

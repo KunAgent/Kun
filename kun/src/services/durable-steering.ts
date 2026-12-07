@@ -1,7 +1,10 @@
-import { PolicyMutationRejected } from '../domain/remote-policy-revision.js'
+import { queueRevision, requirePolicyRevision, PolicyMutationRejected } from '../domain/remote-policy-revision.js'
 import { createHash } from 'node:crypto'
 import type { TurnService } from './turn-service-core.js'
 import { TurnConflictError } from './turn-service-core.js'
+import { resolveTurnHarness } from '../harness/resolve-turn-harness.js'
+import { providerModule } from '../harness/providers/registry.js'
+import type { ThreadRecord } from '../contracts/threads.js'
 import type { SteeringEntry, Turn } from '../contracts/turns.js'
 import { makeUserItem } from '../domain/item.js'
 import { finishTurn } from '../domain/turn.js'
@@ -24,56 +27,90 @@ function compatible(source: Turn, target: Turn): boolean {
     !source.writeContext && !source.guiDesignArtifact && !source.composerContexts?.length
 }
 
+export type QueuedSteerInput = {
+  threadId: string; turnId: string; sourceTurnId: string; operationId: string; expectedRevision: string
+}
+
+function targetTransport(service: TurnService, thread: ThreadRecord, target: Turn) {
+  const deps = service['deps']
+  const id = resolveTurnHarness(thread, target, deps.providerKinds?.() ?? { byId: {}, defaultKind: 'http' })
+  const definition = deps.harnessCatalog?.get(id) ?? providerModule(id)?.definition
+  if (!definition?.capabilities.statuses.sameTurnSteer?.supported) return undefined
+  if (definition.transport === 'acp' && providerModule(id)?.acp?.liveSteering !== true) return undefined
+  return definition.transport
+}
+
+export function canSteerQueuedTurn(service: TurnService, thread: ThreadRecord, source: Turn, target: Turn): boolean {
+  if (target.clientSurface !== 'api' || target.status !== 'running' || target.paperContext ||
+    !service.isTurnExecutionActive(target.id) || service.getAbortController(target.id)?.aborted ||
+    service['deps'].steering.isSealed(target.id)) return false
+  if (source.clientSurface !== 'api' || source.status !== 'queued' || source.admissionPending || source.queueEdit?.pending ||
+    thread.nativeFollowUpRequests?.some(row => row.turnId === source.id) || source.paperContext || source.messageSource ||
+    source.attachmentAliases?.length || !source.prompt.trim() || !compatible(source, target)) return false
+  const transport = targetTransport(service, thread, target)
+  // The native loop preserves images. Delegated live steer currently sends text only.
+  return Boolean(transport && (!source.attachmentIds.length || transport === 'native-loop'))
+}
+
 /** Queue promotion and ownership conversion use the same mutation/CAS boundary. */
-export async function admitDurableSteering(service: TurnService, input: DurableSteerInput): Promise<void> {
+export async function admitDurableSteering(service: TurnService, input: DurableSteerInput | QueuedSteerInput): Promise<void> {
   const release = service['deps'].steering.holdAdmission(input.turnId)
-  const fingerprint = createHash('sha256').update(JSON.stringify({
-    text: input.text, displayText: input.displayText ?? null,
-    attachmentIds: input.attachmentIds ?? [], sourceTurnId: input.sourceTurnId ?? null
+  const queued = 'expectedRevision' in input ? input : undefined
+  const direct = 'text' in input ? input : undefined
+  const fingerprint = createHash('sha256').update(JSON.stringify(queued ? {
+    sourceTurnId: queued.sourceTurnId, expectedRevision: queued.expectedRevision
+  } : {
+    text: direct?.text, displayText: direct?.displayText ?? null,
+    attachmentIds: direct?.attachmentIds ?? [], sourceTurnId: input.sourceTurnId ?? null
   })).digest('hex')
   try {
     await service['withQueueDataMutation'](input.threadId, async () => {
       for (let attempt = 0; attempt < 3; attempt++) {
         const thread = await service['deps'].threadStore.get(input.threadId)
         const target = thread?.turns.find((turn) => turn.id === input.turnId)
-        if (!thread || !target) throw new TurnConflictError('steering_target_missing')
-        if (input.requiredClientSurface && target.clientSurface !== input.requiredClientSurface)
+        const reject = (message: string) => queued ? new PolicyMutationRejected('TASK_BUSY') : new TurnConflictError(message)
+        if (!thread || !target) throw reject('steering_target_missing')
+        if (direct?.requiredClientSurface && target.clientSurface !== direct.requiredClientSurface)
           throw new PolicyMutationRejected('INVALID_REQUEST')
         const existing = target.steeringDeliveries?.find((entry) => entry.operationId === input.operationId)
         if (existing) {
           if (existing.fingerprint !== fingerprint) throw new TurnConflictError('steering_operation_conflict')
           return
         }
-        if (target.status !== 'running' || !service.isTurnExecutionActive(target.id)) {
-          throw new TurnConflictError('steering_target_inactive')
-        }
-        if (service['deps'].steering.isSealed(target.id)) throw new TurnConflictError('steering_target_closed')
         const source = input.sourceTurnId ? thread.turns.find((turn) => turn.id === input.sourceTurnId) : undefined
-        if (input.sourceTurnId && (!source || source.status !== 'queued' || source.admissionPending)) {
-          throw new TurnConflictError('steering_source_not_queued')
+        if (queued) {
+          requirePolicyRevision(queueRevision(thread), queued.expectedRevision)
+          if (!source || !canSteerQueuedTurn(service, thread, source, target)) throw reject('steering_source_not_available')
         }
+        if (target.status !== 'running' || !service.isTurnExecutionActive(target.id)) throw reject('steering_target_inactive')
+        if (service['deps'].steering.isSealed(target.id)) throw reject('steering_target_closed')
+        if (input.sourceTurnId && (!source || source.status !== 'queued' || source.admissionPending)) {
+          throw reject('steering_source_not_queued')
+        }
+        const payload = queued ? { text: source!.prompt, attachmentIds: source!.attachmentIds, displayText: undefined } : direct!
         if (source && (!compatible(source, target) ||
-          JSON.stringify([...(source.attachmentIds ?? [])].sort()) !== JSON.stringify([...(input.attachmentIds ?? [])].sort()))) {
-          throw new TurnConflictError('steering_routing_mismatch')
+          JSON.stringify([...(source.attachmentIds ?? [])].sort()) !== JSON.stringify([...(payload.attachmentIds ?? [])].sort()))) {
+          throw reject('steering_routing_mismatch')
         }
         const receipts = target.steeringDeliveries ?? []
         const volatile = service['deps'].steering.peek(target.id)
         if (receipts.length >= 256 || receipts.filter((entry) => !entry.delivered).length + volatile.length >= 32 ||
-          bytes(input) + [...receipts.filter((entry) => !entry.delivered), ...volatile]
+          bytes(payload) + [...receipts.filter((entry) => !entry.delivered), ...volatile]
             .reduce((total, entry) => total + bytes(entry), 0) > 64 * 1024) {
-          throw new TurnConflictError('steering_capacity')
+          throw reject('steering_capacity')
         }
         const attachmentIds = await validateAndBindImageSteeringAttachments({
-          attachmentIds: input.attachmentIds ?? [], turn: target,
+          attachmentIds: payload.attachmentIds ?? [], turn: target,
           steeringEntries: [...receipts, ...volatile,
             { attachmentIds: service['deps'].steering.drainedAttachmentIds(target.id) },
-            { attachmentIds: input.attachmentIds ?? [] }],
+            { attachmentIds: payload.attachmentIds ?? [] }],
           attachmentStore: service['deps'].attachmentStore?.(), threadId: input.threadId, workspace: thread.workspace
-        })
+        }).catch(error => { if (queued) throw new PolicyMutationRejected('INVALID_REQUEST'); throw error })
+        if (queued && !canSteerQueuedTurn(service, thread, source!, target)) throw reject('steering_target_closed')
         const createdAt = service['deps'].nowIso()
         const itemId = `item_steered_${createHash('sha256').update(`${target.id}:${input.operationId}`).digest('hex')}`
         const receipt = { operationId: input.operationId, itemId, fingerprint,
-          sourceTurnId: input.sourceTurnId, text: input.text, displayText: input.displayText,
+          sourceTurnId: input.sourceTurnId, text: payload.text, displayText: payload.displayText,
           attachmentIds, createdAt, delivered: false }
         const turns = thread.turns.map((turn) => turn.id === target.id
           ? { ...turn, steeringDeliveries: [...receipts, receipt] }
@@ -82,9 +119,13 @@ export async function admitDurableSteering(service: TurnService, input: DurableS
             : turn)
         service['deps'].steering.markDurablePending(target.id)
         const committed = await service['commitThreadRecordCAS']({ ...thread, turns, activityAt: createdAt, updatedAt: createdAt }, thread.revision ?? 0)
-        if (!committed.applied) continue
+        if (!committed.applied) {
+          if (!receipts.some(entry => !entry.delivered)) service['deps'].steering.clearDurablePending(target.id)
+          continue
+        }
         return
       }
+      if (queued) throw new PolicyMutationRejected('REVISION_CONFLICT')
       throw new TurnConflictError('steering_concurrent_change')
     })
   } finally { release() }
@@ -114,12 +155,13 @@ export async function flushDurableSteering(service: TurnService, threadId: strin
     }
     if (turn.steeringDeliveries?.some((entry) => !entry.delivered)) {
       const deliveredIds = new Set(turn.steeringDeliveries.filter((entry) => !entry.delivered).map((entry) => entry.itemId))
+      const deliveredAt = service['deps'].nowIso()
       for (let attempt = 0; attempt < 3; attempt++) {
         const current = await service['deps'].threadStore.get(threadId)
         if (!current) break
         const next = { ...current, turns: current.turns.map((candidate) => candidate.id === turnId
           ? { ...candidate, steeringDeliveries: candidate.steeringDeliveries?.map((entry) => deliveredIds.has(entry.itemId)
-            ? { ...entry, text: '', displayText: undefined, delivered: true } : entry) }
+            ? { ...entry, text: '', displayText: undefined, delivered: true, deliveredAt } : entry) }
           : candidate) }
         if ((await service['commitThreadRecordCAS'](next, current.revision ?? 0)).applied) break
         if (attempt === 2) throw new TurnConflictError('steering_concurrent_change')

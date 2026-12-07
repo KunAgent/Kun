@@ -23,7 +23,8 @@ export function useSettingsArrivalFlash(pageRef: RefObject<HTMLElement | null>, 
         if (attempts++ < MAX_WAIT_FRAMES) frame = window.requestAnimationFrame(find)
         return
       }
-      target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      target.scrollIntoView?.({ block: 'nearest', behavior: reduced ? 'instant' : 'smooth' })
       target.setAttribute('data-settings-arrival', 'true')
       timer = window.setTimeout(() => target?.removeAttribute('data-settings-arrival'), ARRIVAL_MS)
     }

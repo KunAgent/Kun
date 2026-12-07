@@ -1,4 +1,6 @@
 {
+  "composerReasoningDefault": "Default",
+  "composerReasoningCodexDefaultHint": "Use Codex's default reasoning effort",
   "composerFastModeOn": "Fast mode on",
   "composerFastModeOff": "Fast mode off",
   "composerFastModeHint": "Faster Codex responses with increased subscription usage.",

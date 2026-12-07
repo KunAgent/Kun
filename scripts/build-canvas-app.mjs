@@ -10,6 +10,7 @@ const sourceDir = join(root, 'src', 'canvas-app')
 const output = join(root, 'out', 'canvas-app', 'index.html')
 const inputs = [
   join(root, 'vite.canvas-app.config.ts'),
+  join(root, 'src', 'shared', 'canvas-element-input.ts'),
   join(root, 'package-lock.json')
 ]
 

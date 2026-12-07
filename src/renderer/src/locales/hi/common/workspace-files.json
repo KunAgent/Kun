@@ -57,5 +57,6 @@
   "filePreviewLoadAll": "सब लोड करें",
   "filePreviewLoadMore": "पहले 16 MB लोड करें",
   "filePreviewEncodingReadOnly": "{{encoding}} के रूप में दिखाया गया है। जो फ़ाइलें UTF-8 नहीं हैं वे सिर्फ़ पढ़ने के लिए हैं, ताकि सेव करने से उनका एन्कोडिंग न बदले।",
-  "filePreviewEncodingMenu": "एन्कोडिंग {{encoding}}: दूसरी एन्कोडिंग में फिर खोलें"
+  "filePreviewEncodingMenu": "एन्कोडिंग {{encoding}}: दूसरी एन्कोडिंग में फिर खोलें",
+  "filePreviewAllowHtmlScripts": "HTML प्रीव्यू में स्क्रिप्ट चलाएँ"
 }

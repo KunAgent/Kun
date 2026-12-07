@@ -6,6 +6,8 @@ import type {
   SandboxMode
 } from '../../contracts/policy.js'
 import type { InstructionRuntime } from '../../instructions/instruction-runtime.js'
+import { FAST_CONTEXT_TOOL_NAME } from '../../adapters/tool/fast-context-tool-provider.js'
+import { buildDelegatedFastContextInstruction } from '../../prompt/kun-prompt-context.js'
 import { historyReferenceInstructions } from '../../prompt/history-reference-context.js'
 import {
   DESIGN_MODE_INSTRUCTION,
@@ -44,8 +46,14 @@ import {
 
 const CURSOR_KUN_TOOL_INSTRUCTION = [
   'Prefer Cursor built-in tools for reading, editing, searching, and running shell commands.',
-  'Kun-managed capabilities are available through Cursor custom tools (MCP, extensions, skills, memory, media, GUI input, and delegation).',
+  'Kun-managed capabilities are available through Cursor custom tools (built-in editable Kun canvas mcp_kun_canvas_*, UI design boards, widgets, MCP, extensions, skills, memory, media, GUI input, and delegation when advertised).',
   'Use those custom tools only for Kun-exclusive work; their execution remains governed by Kun approval and sandbox policy.'
+].join(' ')
+
+const CURSOR_KUN_TOOL_WITH_FAST_CONTEXT_INSTRUCTION = [
+  'Prefer Cursor built-in tools for targeted file reading, editing, and running shell commands; use the bridged `fast_context` custom tool first for broad repository exploration and multi-file search.',
+  'Other Kun-managed capabilities are available through Cursor custom tools (built-in editable Kun canvas mcp_kun_canvas_*, UI design boards, widgets, MCP, extensions, skills, memory, media, GUI input, and delegation when advertised).',
+  'Their execution remains governed by Kun approval and sandbox policy.'
 ].join(' ')
 
 export interface CursorSdkRuntimeFactoryDeps extends Omit<
@@ -191,9 +199,10 @@ export function createCursorSdkRuntime(
         graphPolicy?.phase === 'planning'
           ? await deps.graphHarnessSummary?.().catch(() => undefined)
           : undefined
+      const hasFastContext = tools.some((tool) => tool.name === FAST_CONTEXT_TOOL_NAME)
       const instructionBlocks = [
         ...historyReferenceInstructions(thread),
-        ...dispatchGuidanceForTools(tools),
+        ...dispatchGuidanceForTools(tools, thread.id),
         ...(graphPolicy ? [graphPolicy.instruction] : []),
         ...(graphHarnessInstruction ? [graphHarnessInstruction] : []),
         ...(plan.planMode ? [PLAN_MODE_INSTRUCTION] : []),
@@ -208,7 +217,10 @@ export function createCursorSdkRuntime(
         ...memoryBlocks,
         ...(skillResolution?.catalogInstruction ? [skillResolution.catalogInstruction] : []),
         ...(skillResolution?.instructions ?? []),
-        ...(tools.length ? [CURSOR_KUN_TOOL_INSTRUCTION] : [])
+        ...(tools.length
+          ? [hasFastContext ? CURSOR_KUN_TOOL_WITH_FAST_CONTEXT_INSTRUCTION : CURSOR_KUN_TOOL_INSTRUCTION]
+          : []),
+        ...(hasFastContext ? [buildDelegatedFastContextInstruction({ toolName: FAST_CONTEXT_TOOL_NAME })] : [])
       ]
       let graphPlanCommitted = false
       let graphPlanRetryAllowed = true

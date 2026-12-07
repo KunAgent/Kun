@@ -22,6 +22,8 @@ import {
   formatClawInstallError
 } from './SidebarClawDialogHelpers'
 import { ClawProviderLogo } from './SidebarClaw'
+import { ListExitRow } from '../sidebar/ListExitRow'
+import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import {
   CONNECT_PHONE_TARGETS,
   INITIAL_QR_STATE,
@@ -73,6 +75,8 @@ export function ConnectPhoneSidebarPanel({
     () => [...channels].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
     [channels]
   )
+  const channelExits = useListExitMotion<ClawImChannelV1>((channel) => channel.id)
+  const renderedChannels = channelExits.merge('connect-phone-channels', sortedChannels)
   const firstAvailableTarget = CONNECT_PHONE_TARGETS.find(
     (item) => !hasClawPhoneChannel(channels, connectPhoneProviderForTarget(item))
   ) ?? null
@@ -300,10 +304,13 @@ export function ConnectPhoneSidebarPanel({
 
     setDisconnectError('')
     setDisconnecting(true)
+    channelExits.hold(connectedChannel.id)
     try {
       await onDisconnect(connectedChannel.id)
+      channelExits.commit(connectedChannel.id)
       setBottomPanelOpen(false)
     } catch (error) {
+      channelExits.cancel(connectedChannel.id)
       setDisconnectError(error instanceof Error ? error.message : String(error))
     } finally {
       setDisconnecting(false)
@@ -346,7 +353,7 @@ export function ConnectPhoneSidebarPanel({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-0.5 pb-2">
-          {sortedChannels.length === 0 ? (
+          {renderedChannels.length === 0 ? (
             <div className="mx-1 rounded-[14px] border border-dashed border-ds-border-muted bg-ds-main/35 px-3 py-4">
               <p className="text-[13.5px] font-medium text-ds-muted">{t('clawNoImTitle')}</p>
               <p className="mt-1 text-[12px] leading-5 text-ds-faint">
@@ -354,12 +361,12 @@ export function ConnectPhoneSidebarPanel({
               </p>
             </div>
           ) : (
-            <div className="space-y-1">
-              {sortedChannels.map((channel) => {
+            <div className="flex flex-col gap-1">
+              {renderedChannels.map(({ item: channel, exiting }) => {
                 const providerTarget: ClawInstallTarget =
                   channel.provider === 'telegram' ? 'telegram'
                     : channel.provider === 'weixin' ? 'weixin' : 'feishu'
-                const active = channel.provider === targetProvider
+                const active = !exiting && channel.provider === targetProvider
                 const disabled = !channel.enabled
                 const sortedConversations = [...channel.conversations].sort(
                   (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
@@ -371,38 +378,40 @@ export function ConnectPhoneSidebarPanel({
                   || latestConversation?.chatId.trim()
                   || `${providerLabel} · ${channel.model}`
                 return (
-                  <button
-                    key={channel.id}
-                    type="button"
-                    onClick={() => {
-                      setBottomPanelOpen(true)
-                      setTarget(providerTarget)
-                    }}
-                    className={`group flex min-h-[64px] w-full items-center gap-2 rounded-[12px] border px-2.5 py-2 text-left transition ${
-                      active
-                        ? 'border-accent/20 bg-accent/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.62)]'
-                        : 'border-transparent hover:border-ds-border hover:bg-ds-hover/70'
-                    } ${disabled ? 'opacity-55' : ''}`}
-                    title={disabled ? t('clawImDisabledSidebar') : channel.label}
-                  >
-                    <MessageSquare className="h-4 w-4 shrink-0 text-ds-faint" strokeWidth={1.75} />
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-ds-card/75">
-                      <ClawProviderLogo provider={channel.provider} className="h-5 w-5" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13.5px] font-medium text-ds-ink">
-                        {channel.label}
+                  <ListExitRow key={channel.id} exiting={exiting} gap={4}>
+                    <button
+                      type="button"
+                      disabled={exiting}
+                      onClick={() => {
+                        setBottomPanelOpen(true)
+                        setTarget(providerTarget)
+                      }}
+                      className={`group flex min-h-[64px] w-full items-center gap-2 rounded-[12px] border px-2.5 py-2 text-left transition ${
+                        active
+                          ? 'border-accent/20 bg-accent/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.62)]'
+                          : 'border-transparent hover:border-ds-border hover:bg-ds-hover/70'
+                      } ${disabled ? 'opacity-55' : ''}`}
+                      title={disabled ? t('clawImDisabledSidebar') : channel.label}
+                    >
+                      <MessageSquare className="h-4 w-4 shrink-0 text-ds-faint" strokeWidth={1.75} />
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-ds-card/75">
+                        <ClawProviderLogo provider={channel.provider} className="h-5 w-5" />
                       </span>
-                      <span className="mt-0.5 block truncate text-[12px] text-ds-faint">
-                        {secondaryLabel}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13.5px] font-medium text-ds-ink">
+                          {channel.label}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[12px] text-ds-faint">
+                          {secondaryLabel}
+                        </span>
                       </span>
-                    </span>
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${
-                        disabled ? 'bg-ds-faint' : 'bg-emerald-400'
-                      }`}
-                    />
-                  </button>
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          disabled ? 'bg-ds-faint' : 'bg-emerald-400'
+                        }`}
+                      />
+                    </button>
+                  </ListExitRow>
                 )
               })}
             </div>
@@ -534,8 +543,8 @@ export function ConnectPhoneSidebarPanel({
                 ) : null}
 
                 {installQr.status === 'loading' ? (
-                  <div className="grid justify-items-center gap-2 text-ds-faint">
-                    <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} />
+                  <div role="status" className="grid justify-items-center gap-2 text-ds-muted">
+                    <Loader2 className="h-5 w-5 motion-safe:animate-spin" strokeWidth={2} />
                     <span className="text-[12px]">{t('connectPhoneQrLoading')}</span>
                   </div>
                 ) : null}
@@ -554,13 +563,13 @@ export function ConnectPhoneSidebarPanel({
               </div>
 
               {installQr.status === 'showing' ? (
-                <div className="mt-3 text-center text-[12px] text-[#8d95a1]">
+                <div className="mt-3 text-center text-[12px] tabular-nums text-ds-muted">
                   {t('clawAddImOfficialQrTimeLeft', { seconds: installQr.timeLeft })}
                 </div>
               ) : null}
 
               {installQr.status === 'success' ? (
-                <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-600 dark:text-emerald-300">
+                <div role="status" className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-600 dark:text-emerald-300">
                   <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.9} />
                   {saving ? t('connectPhoneBinding') : t('clawAddImOfficialQrSuccess')}
                 </div>
@@ -568,7 +577,7 @@ export function ConnectPhoneSidebarPanel({
 
               {installQr.status === 'error' ? (
                 <div className="mt-3 grid justify-items-center gap-2">
-                  <div className="max-w-[220px] text-center text-[12px] leading-5 text-red-600 dark:text-red-300">
+                  <div role="alert" className="max-w-[220px] text-center text-[13px] leading-5 [overflow-wrap:anywhere] text-red-600 dark:text-red-300">
                     {installQr.error || t('clawAddImOfficialQrFailed')}
                   </div>
                   {!hasExistingChannel ? (

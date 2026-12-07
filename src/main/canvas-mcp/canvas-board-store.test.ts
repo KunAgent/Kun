@@ -59,6 +59,42 @@ describe('CanvasBoardStore', () => {
       .rejects.toThrow(/unknown element/)
   })
 
+  it('rejects duplicate ids and malformed points or label text before writing a revision', async () => {
+    const box = { id: 'box', type: 'rectangle', x: 0, y: 0 }
+    const arrow = { id: 'arrow', type: 'arrow', x: 0, y: 0 }
+    await expect(store.create('Duplicate', [box, box])).rejects.toThrow(/already exists/)
+    await expect(store.create('Bad points', [{ ...arrow, points: null }])).rejects.toThrow(/points/)
+    await expect(store.create('Bad label', [{ ...box, label: { text: 42 } }])).rejects.toThrow(/label/)
+    const board = await store.create('Draft', [box, arrow])
+    await expect(store.apply({
+      boardId: board.boardId,
+      expectedRevision: 1,
+      operations: [
+        { op: 'delete', id: 'box' },
+        { op: 'update', id: 'arrow', props: { points: [[0, 0], [10, '10']] } }
+      ]
+    })).rejects.toThrow(/points/)
+    expect(await store.read(board.boardId)).toEqual(board)
+  })
+
+  it('writes frame names and keeps new labels pending on saved shapes', async () => {
+    const board = await store.create('Flow', [
+      { id: 'lane', type: 'frame', x: 0, y: 0, label: { text: 'Lane' } }
+    ])
+    expect(board.elements[0]).toMatchObject({ name: 'Lane', children: [] })
+    expect(summarizeElements(board.elements)).toEqual([expect.objectContaining({ id: 'lane', text: 'Lane' })])
+    const saved = await store.commit({
+      boardId: board.boardId, expectedRevision: 1,
+      elements: [{ id: 'box', type: 'rectangle', x: 1, y: 2, version: 4 }]
+    })
+    const { board: updated } = await store.apply({
+      boardId: board.boardId, expectedRevision: saved.revision,
+      operations: [{ op: 'update', id: 'box', props: { label: { text: 'New label' } } }]
+    })
+    expect(updated).toMatchObject({ pending: true, elements: [{ id: 'box', version: 4, kunDirty: true, label: { text: 'New label' } }] })
+    expect(summarizeElements(updated.elements)).toEqual([expect.objectContaining({ id: 'box', text: 'New label' })])
+  })
+
   it('accepts full drafts from the page and clears pending normalization', async () => {
     const board = await store.create('Draft', [{ id: 'a', type: 'rectangle', x: 0, y: 0 }])
     const saved = await store.commit({

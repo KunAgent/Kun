@@ -329,4 +329,116 @@ describe('background thread checkpoints', () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(read).toHaveBeenCalledTimes(1)
   })
+
+  it('preserves a freshly parked running snapshot when switching away instead of immediately overwriting it', async () => {
+    const read = vi.fn<(id: string) => Promise<ThreadDetail>>(async (id: string): Promise<ThreadDetail> => ({
+      ...detail(id),
+      blocks: [{ kind: 'user', id: `${id}-truncated-user`, text: 'server page' }]
+    }))
+    const h = setup([thread('active', true), thread('other', false)], read)
+    await flush()
+    expect(read).not.toHaveBeenCalled()
+
+    // Simulate selectThread('other') parking the rich in-memory projection for 'active'.
+    cacheThreadSnapshot({
+      ...buildPrefetchedThreadSnapshot(h.state.threads[0], {
+        ...detail('active', true),
+        blocks: [
+          { kind: 'user', id: 'turn-1-user', text: 'earlier turn' },
+          { kind: 'assistant', id: 'turn-1-assistant', text: 'earlier reply' },
+          { kind: 'user', id: 'turn-2-user', text: 'active turn' }
+        ],
+        latestSeq: 10
+      }, { allowRunning: true })!,
+      busyUnconfirmed: false,
+      backgroundSyncedAt: undefined
+    })
+
+    h.state.activeThreadId = 'other'
+    h.changed()
+    await flush()
+    // Background sync must not immediately clobber the freshly parked snapshot.
+    expect(read).not.toHaveBeenCalled()
+    expect(getThreadSnapshot('active')?.blocks).toHaveLength(3)
+    expect(getThreadSnapshot('active')?.busyUnconfirmed).toBe(false)
+
+    // Once the running turn finishes in the background, sync refreshes immediately.
+    read.mockImplementationOnce(async (id: string) => detail(id, false))
+    h.state.threads[0] = { ...thread('active', false), latestSeq: 20 }
+    h.changed()
+    await flush()
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(getThreadSnapshot('active')?.busy).toBe(false)
+  })
+
+  it('does not redundantly refetch an idle thread whose freshly parked snapshot matches its fingerprint', async () => {
+    const read = vi.fn(async (id: string) => detail(id, false))
+    const h = setup([thread('active', false), thread('other', false)], read)
+    await flush()
+
+    cacheThreadSnapshot(buildPrefetchedThreadSnapshot(h.state.threads[0], detail('active', false))!)
+    h.state.activeThreadId = 'other'
+    h.changed()
+    await flush()
+    expect(read).not.toHaveBeenCalled()
+
+    // Only once metadata actually changes does background sync refresh it.
+    h.state.threads[0] = { ...h.state.threads[0], latestSeq: 25 }
+    h.changed()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains contiguous earlier turns from a parked snapshot when background sync finishes with a truncated page', async () => {
+    const read = vi.fn(async (id: string): Promise<ThreadDetail> => ({
+      ...detail(id, false),
+      latestSeq: 25,
+      hasMoreHistory: true,
+      historyCursor: 'turn-2-tool-2',
+      blocks: [
+        { kind: 'user', id: 'turn-2-user', turnId: `${id}-turn`, text: 'active turn' },
+        { kind: 'tool', id: 'turn-2-tool-2', turnId: `${id}-turn`, summary: 'edit 2', status: 'success' },
+        { kind: 'assistant', id: 'turn-2-answer', turnId: `${id}-turn`, text: 'done' }
+      ]
+    }))
+    const h = setup([thread('active', true), thread('other', false)], read)
+    await flush()
+
+    cacheThreadSnapshot({
+      ...buildPrefetchedThreadSnapshot(h.state.threads[0], {
+        ...detail('active', true),
+        blocks: [
+          { kind: 'user', id: 'turn-1-user', turnId: 'turn-1', text: 'earlier turn' },
+          { kind: 'assistant', id: 'turn-1-answer', turnId: 'turn-1', text: 'earlier reply' },
+          { kind: 'user', id: 'turn-2-user', turnId: 'active-turn', text: 'active turn' },
+          { kind: 'tool', id: 'turn-2-tool-1', turnId: 'active-turn', summary: 'edit 1', status: 'success' },
+          { kind: 'tool', id: 'turn-2-tool-2', turnId: 'active-turn', summary: 'edit 2', status: 'success' }
+        ],
+        latestSeq: 10
+      }, { allowRunning: true })!,
+      busyUnconfirmed: false,
+      backgroundSyncedAt: undefined
+    })
+
+    h.state.activeThreadId = 'other'
+    h.changed()
+    await flush()
+    expect(read).not.toHaveBeenCalled()
+
+    h.state.threads[0] = { ...thread('active', false), latestSeq: 25 }
+    h.changed()
+    await flush()
+    expect(read).toHaveBeenCalledTimes(1)
+    const refreshed = getThreadSnapshot('active')
+    expect(refreshed?.busy).toBe(false)
+    expect(refreshed?.blocks.map((block) => block.id)).toEqual([
+      'turn-1-user',
+      'turn-1-answer',
+      'turn-2-user',
+      'turn-2-tool-1',
+      'turn-2-tool-2',
+      'turn-2-answer'
+    ])
+    expect(refreshed?.threadHasMoreHistory).toBe(false)
+  })
 })

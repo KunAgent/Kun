@@ -42,6 +42,20 @@ describe('git file status', () => {
     ])
   })
 
+  it.skipIf(!gitAvailable())('shares one in-flight status pass per workspace', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'kun-git-status-shared-'))
+    temporaryDirectories.push(repo)
+    execFileSync('git', ['init', '-q'], { cwd: repo, stdio: 'ignore' })
+
+    const first = getGitFileStatus(repo)
+    const second = getGitFileStatus(repo)
+    expect(second).toBe(first)
+
+    const result = await first
+    expect(result.ok).toBe(true)
+    expect(await second).toEqual(result)
+  })
+
   it.skipIf(!gitAvailable())('reads a real repository relative to a sub-folder workspace', async () => {
     const repo = await mkdtemp(join(tmpdir(), 'kun-git-status-'))
     temporaryDirectories.push(repo)

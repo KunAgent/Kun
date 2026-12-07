@@ -305,6 +305,9 @@ export function mergeKunRuntimeSettings(
           ...(patch.runtimeTuning.maxConcurrentTurns !== undefined
             ? { maxConcurrentTurns: patch.runtimeTuning.maxConcurrentTurns }
             : {}),
+          ...(patch.runtimeTuning.codexTransport !== undefined
+            ? { codexTransport: patch.runtimeTuning.codexTransport }
+            : {}),
           ...(patch.runtimeTuning.streamIdleTimeoutMs !== undefined
             ? { streamIdleTimeoutMs: patch.runtimeTuning.streamIdleTimeoutMs }
             : {}),

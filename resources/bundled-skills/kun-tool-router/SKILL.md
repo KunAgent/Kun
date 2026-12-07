@@ -1,8 +1,3 @@
----
-name: kun-tool-router
-description: "Route requests to the narrowest real Kun tool family and define the required verification boundary."
----
-
 # Kun Tool Router
 Copyright (c) 2026 KunAgent. Licensed under the MIT License.
 

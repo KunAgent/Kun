@@ -3,7 +3,7 @@ import { Check, ExternalLink } from 'lucide-react'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import type { KunHarnessDefaultsEntryV1, KunHarnessEnabledProfileV1, KunHarnessSettingsV1 } from '@shared/app-settings'
 import { agentCommandPath } from '@shared/harness-provider-settings'
-import { usesProviderOnlySdk } from '../../lib/harness-connection-presentation'
+import { usesCursorSdk } from '../../lib/harness-connection-presentation'
 import { settingsButtonClass } from '../settings-button'
 import { AgentCommandPathField } from './AgentCommandPathField'
 import { AgentConnectionFields } from './AgentConnectionFields'
@@ -71,7 +71,7 @@ export function AgentSetupSteps({ row, presentation, settings, entry, profile, m
   const versionLow = presentation.state === 'versionLow'
   const locked = !installed && !versionLow
   const name = definition.displayName
-  const bundled = usesProviderOnlySdk(row)
+  const bundled = usesCursorSdk(row)
   const pathField = <div className="mt-3 max-w-xl">
     <AgentCommandPathField value={agentCommandPath(settings.providers, definition.id) ?? ''} placeholder={status.resolvedCommand ?? definition.id}
       autoFocus onCommit={onSetBinaryPath} t={t} label={tSettings('adeSettings.harnessCommandPath')} />
@@ -113,7 +113,7 @@ export function AgentSetupSteps({ row, presentation, settings, entry, profile, m
         description={t('agentCenter.setup.connectionDesc', { name })}>
         <div className="ds-agent-group mt-3 divide-y divide-ds-border-muted overflow-hidden rounded-xl border border-ds-border-muted bg-ds-card px-1" data-agent-enablement-fields={definition.id}>
           <AgentConnectionFields row={row} value={entry} profile={profile} modelsEnabled={modelsEnabled} onChange={onConnectionChange} />
-          {profile.credentialMode === 'native-login' && installed
+          {profile.credentialMode === 'native-login' && (!profile.providerId || profile.providerId === 'default') && installed
             ? <AgentLoginRow row={row} platform={platform} onSetupCommand={onSetupCommand} t={t} /> : null}
         </div>
       </Step>

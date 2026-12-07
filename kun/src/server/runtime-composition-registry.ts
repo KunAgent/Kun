@@ -19,6 +19,7 @@ import {
   DEFAULT_APPROVAL_REVIEWER,
   mergeBuiltinSubagentProfiles,
   buildFastContextToolProvider,
+  createFastContextModelRouteSupport,
   DelegationRuntime,
   FileDelegationStore,
   createChildAgentExecutor,
@@ -100,6 +101,7 @@ export function createRuntimeRegistry(
     nowIso
   })
   const createChildDelegatedRuntime: ChildDelegatedRuntimeFactory = (child) => {
+    const legacyAccount = core.activeOptions.harnessAccounts?.[core.activeOptions.legacyHarnessAccountId ?? '']
     const childRuntimes = buildHarnessRuntimes({
     usage: usageService,
     // Always present: pinned harness routes (ADE workers, graph attempts)
@@ -118,7 +120,9 @@ export function createRuntimeRegistry(
           ids: child.ids,
           prefix: child.prefix,
           readiness: services.harnesses.readiness,
-          providerConfigs: core.activeOptions.providers ?? {},
+          providerConfigs: { ...core.activeOptions.providers, ...core.activeOptions.harnessAccounts },
+          resolveCredentialSource: model.resolveHarnessCredential,
+          defaultCredentialSourceId: legacyAccount?.kind === 'agent-sdk' ? legacyAccount.credentialSourceId : undefined,
           pathToClaudeCodeExecutable: claudeCodeSdkExecutable(harnessCommandOverride(core.activeOptions.harnesses, 'claude-code')),
           agentSdkProviderIds,
           defaultApprovalPolicy: core.activeOptions.approvalPolicy,
@@ -126,7 +130,7 @@ export function createRuntimeRegistry(
           defaultApprovalReviewer: core.activeOptions.approvalReviewer ?? DEFAULT_APPROVAL_REVIEWER,
           defaultModel: core.activeOptions.model,
           defaultIsAgentSdk,
-          defaultToken: core.activeOptions.apiKey,
+          defaultToken: legacyAccount?.kind === 'agent-sdk' ? legacyAccount.apiKey : undefined,
           turnLimits: core.activeOptions.runtime?.turnLimits,
           approvalGate,
           approvalReview: approvalReviewService,
@@ -209,10 +213,12 @@ export function createRuntimeRegistry(
           registry: services.childRegistry,
           toolHost: childToolHost,
           readiness: services.harnesses.readiness,
-          providerConfigs: core.activeOptions.providers ?? {},
+          providerConfigs: core.activeOptions.harnessAccounts ?? {},
           providerIds: cursorSdkProviderIds,
+          resolveCredentialSource: model.resolveHarnessCredential,
+          defaultCredentialSourceId: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.credentialSourceId : undefined,
           defaultIsCursor: defaultIsCursorSdk,
-          defaultApiKey: core.activeOptions.apiKey,
+          defaultApiKey: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.apiKey : undefined,
           defaultModel: core.activeOptions.model,
           defaultApprovalPolicy: core.activeOptions.approvalPolicy,
           defaultSandboxMode: core.activeOptions.sandboxMode,
@@ -462,6 +468,12 @@ export function createRuntimeRegistry(
       reason: services.browserUseProviders.reason
     }
   })
+  const fastContextRouteSupport = createFastContextModelRouteSupport({
+    options: () => core.activeOptions,
+    defaultIsDelegated: () =>
+      services.defaultIsAgentSdk || services.defaultIsCursorSdk || services.defaultIsAntigravity,
+    registeredDirectProviderIds: () => model.directModelClient.registeredProviderIds()
+  })
   let registry = new CapabilityRegistry([
     buildHistoryReferenceToolProvider(core.historyReferences),
     roomResultProvider(threadStore),
@@ -481,7 +493,8 @@ export function createRuntimeRegistry(
     ...buildDelegationToolProviders(delegationRuntime, subagentRouter),
     ...buildFastContextToolProvider(
       delegationRuntime,
-      () => core.activeOptions.fastContext
+      () => core.activeOptions.fastContext,
+      fastContextRouteSupport
     ),
     ...buildComponentDesignToolProviders(delegationRuntime),
     ...buildDiagramVisualizationToolProvider(
@@ -506,6 +519,7 @@ export function createRuntimeRegistry(
     services,
     createChildDelegatedRuntime,
     delegationRuntime,
+    fastContextRouteSupport,
     get capabilities() { return capabilities },
     set capabilities(value: typeof capabilities) { capabilities = value },
     get registry() { return registry },

@@ -5,7 +5,7 @@ const linkPath = (roomId: string, linkId: string): string =>
   `${roomPath(roomId)}/workbench-links/${encodeURIComponent(linkId)}`
 
 /** Statuses that still occupy the Agent: shown in the conversation header and never treated as final. */
-export const WORKBENCH_LIVE_STATUSES: readonly WorkbenchLinkStatus[] = ['queued', 'running', 'needs_attention', 'recovery_required', 'scheduled', 'missed', 'plan_ready', 'active', 'paused']
+export const WORKBENCH_LIVE_STATUSES: readonly WorkbenchLinkStatus[] = ['queued', 'running', 'waiting', 'needs_attention', 'recovery_required', 'scheduled', 'missed', 'plan_ready', 'active', 'paused']
 export const WORKBENCH_FINAL_STATUSES: readonly WorkbenchLinkStatus[] = ['completed', 'failed', 'cancelled', 'dismissed', 'ended']
 
 const decision = async (link: Pick<WorkbenchLinkEntry, 'roomId' | 'id' | 'revision'>, action: string,
@@ -28,6 +28,10 @@ export const workbenchClient = {
   resume: (link: Pick<WorkbenchLinkEntry, 'roomId' | 'id' | 'revision'>) => decision(link, 'resume'),
   build: (link: Pick<WorkbenchLinkEntry, 'roomId' | 'id' | 'revision'>) => decision(link, 'build'),
   skip: (link: Pick<WorkbenchLinkEntry, 'roomId' | 'id' | 'revision'>) => decision(link, 'skip'),
+  snooze: async (link: Pick<WorkbenchLinkEntry, 'roomId' | 'id' | 'revision'>, until: string | null,
+    clientRequestId = roomRequestId()): Promise<WorkbenchLinkEntry> =>
+    (await roomsRequest<{ link: WorkbenchLinkEntry }>(`${linkPath(link.roomId, link.id)}/snooze`, 'POST',
+      { clientRequestId, expectedRevision: link.revision, until })).link,
   dismiss: async (link: Pick<WorkbenchLinkEntry, 'roomId' | 'id' | 'revision'>, clientRequestId = roomRequestId()): Promise<WorkbenchLinkEntry> =>
     (await roomsRequest<{ link: WorkbenchLinkEntry }>(`${linkPath(link.roomId, link.id)}/dismiss`, 'POST',
       { clientRequestId, expectedRevision: link.revision })).link,
