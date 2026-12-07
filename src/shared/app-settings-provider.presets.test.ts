@@ -521,6 +521,7 @@ describe('provider presets', () => {
     ['xiaomi', 'mimo-v2.5-pro', 'mimo-chat-completions'],
     ['minimax', 'MiniMax-M3', 'anthropic-thinking'],
     ['minimax', 'MiniMax-M3.1-Flash', 'anthropic-thinking'],
+    ['minimax', 'MiniMax-M4', 'anthropic-thinking'],
     ['aliyun', 'qwq-plus', 'qwen-chat-completions'],
     ['tencentcloud', 'hunyuan-t1-latest', 'thinking-toggle-chat-completions'],
     ['codex', 'gpt-5.6-luna', 'openai-responses'],
@@ -536,24 +537,28 @@ describe('provider presets', () => {
       .toBe(requestProtocol)
   })
 
-  it('adds MiniMax-M3.1-Flash to both official MiniMax catalogs with a 1M vision profile', () => {
+  it('adds MiniMax-M4 and MiniMax-M3.1-Flash to both official MiniMax catalogs with 1M vision profiles', () => {
     const preset = getModelProviderPreset('minimax')
     expect(preset).not.toBeNull()
     const profile = modelProviderPresetProfile(preset!)
 
+    expect(preset!.models[0]).toBe('MiniMax-M4')
     expect(preset!.models).toContain('MiniMax-M3.1-Flash')
+    expect(preset!.tokenPlan?.models[0]).toBe('MiniMax-M4')
     expect(preset!.tokenPlan?.models).toContain('MiniMax-M3.1-Flash')
-    expect(profile.modelProfiles['MiniMax-M3.1-Flash']).toMatchObject({
-      contextWindowTokens: 1_000_000,
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      supportsToolCalling: true,
-      reasoning: {
-        supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-        defaultEffort: 'max',
-        requestProtocol: 'anthropic-thinking'
-      }
-    })
+    for (const modelId of ['MiniMax-M4', 'MiniMax-M3.1-Flash'] as const) {
+      expect(profile.modelProfiles[modelId]).toMatchObject({
+        contextWindowTokens: 1_000_000,
+        inputModalities: ['text', 'image'],
+        outputModalities: ['text'],
+        supportsToolCalling: true,
+        reasoning: {
+          supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+          defaultEffort: 'max',
+          requestProtocol: 'anthropic-thinking'
+        }
+      })
+    }
     expect(profile.modelProfiles['MiniMax-M3']?.reasoning?.supportedEfforts).toEqual(['auto', 'off'])
   })
 
