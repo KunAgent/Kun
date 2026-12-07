@@ -14,20 +14,14 @@ const expected = [
   'agent-assistant',
   'direct-dom',
   'hello-sidebar',
-  'presentation-studio',
   'social-media-sidebar',
   'streaming-model-provider',
   'tool-provider',
   'workspace-dashboard'
 ]
-const sourceOnlyExamples = ['kun-video-editor']
-const excluded = new Set(sourceOnlyExamples)
-const validatedExamples = examples.filter((name) => !excluded.has(name))
+const validatedExamples = examples
 if (JSON.stringify(validatedExamples) !== JSON.stringify(expected)) {
   throw new Error(`Extension examples changed without updating validation: ${validatedExamples.join(', ')}`)
-}
-if (JSON.stringify(examples) !== JSON.stringify([...expected, ...sourceOnlyExamples].sort())) {
-  throw new Error(`Extension example inventory changed: ${examples.join(', ')}`)
 }
 
 run('npm', ['run', 'build:extensions'])
@@ -38,13 +32,6 @@ for (const packageName of ['@kun/extension-api', '@kun/extension-react', '@kun/e
   await import(packageName)
 }
 await import(pathToFileURL(join(root, 'packages', 'create-kun-extension', 'src', 'scaffold.mjs')).href)
-
-for (const name of sourceOnlyExamples) {
-  const directory = join(examplesRoot, name)
-  const packageJson = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
-  run('npm', ['--prefix', directory, 'run', 'typecheck'])
-  if (packageJson.scripts?.test) run('npm', ['--prefix', directory, 'run', 'test'])
-}
 
 const temporary = await mkdtemp(join(tmpdir(), 'kun-extension-examples-'))
 try {
@@ -76,7 +63,7 @@ try {
 }
 
 process.stdout.write(
-  `Extension examples OK: ${validatedExamples.length} packaged examples passed their full lifecycle; ${sourceOnlyExamples.length} source-only example was typechecked and tested without build or pack. Kun Video Editor remains excluded from default build/packaging.\n`
+  `Extension examples OK: ${validatedExamples.length} packaged examples passed their full lifecycle.\n`
 )
 
 async function assertBrowserBuild(directory, browserEntry) {

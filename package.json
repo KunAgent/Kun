@@ -66,7 +66,6 @@
     "prepare:macos-native:arm64": "node ./scripts/ensure-macos-native-dependencies.cjs --arch arm64",
     "verify:packaged-macos-native": "node ./scripts/verify-packaged-macos-native-architecture.cjs",
     "smoke:extension-native-media": "node ./scripts/run-extension-native-media-smoke.cjs",
-    "smoke:development-video-editor-layout": "node ./scripts/smoke-development-video-editor-layout.cjs",
     "smoke:development-ui-plugin-layout": "node ./scripts/smoke-development-ui-plugin-layout.cjs",
     "smoke:development-graph-plan-progress": "node ./scripts/smoke-development-graph-plan-progress.cjs",
     "smoke:development-graph-workbench": "node ./scripts/smoke-development-graph-workbench.cjs",

@@ -125,8 +125,7 @@ describe('WorkspaceModeTabs', () => {
     const { readFile } = await import(/* @vite-ignore */ nodeFs)
     const sidebarSources = await Promise.all([
       new URL('../Sidebar.tsx', import.meta.url),
-      new URL('../../write/WriteSidebar.tsx', import.meta.url),
-      new URL('../../design/DesignSidebar.tsx', import.meta.url)
+      new URL('../../write/WriteSidebar.tsx', import.meta.url)
     ].map((url) => readFile(url, 'utf8')))
     const surfaces = await readStylesheetBundle(
       new URL('../../../styles/surfaces-write.css', import.meta.url)
