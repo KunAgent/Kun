@@ -1,5 +1,11 @@
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, ReactElement } from 'react'
-import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, Plus } from 'lucide-react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
+import {
+  KubaiFolder as Folder,
+  KubaiFolderOpen as FolderOpen,
+  KubaiFolderPlus as FolderPlus,
+  KubaiPlus as Plus
+} from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { workspaceRootIdentityKey } from '../../lib/workspace-path'
 import { SidebarIconButton, SidebarTreeRow } from '../sidebar/SidebarPrimitives'

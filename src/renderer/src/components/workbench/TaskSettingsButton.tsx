@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, type ReactElement } from 'react'
-import { Settings2 } from 'lucide-react'
+import { KubaiSliders as Settings2 } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { NormalizedThread } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'

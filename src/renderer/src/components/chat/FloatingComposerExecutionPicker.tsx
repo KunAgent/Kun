@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  Bot,
   Check,
-  ChevronDown,
-  Hand,
-  LockKeyholeOpen
+  ChevronDown
 } from 'lucide-react'
+import {
+  KubaiBot as Bot,
+  KubaiHand as Hand,
+  KubaiLockKeyholeOpen as LockKeyholeOpen
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type {
   ApprovalPolicy,

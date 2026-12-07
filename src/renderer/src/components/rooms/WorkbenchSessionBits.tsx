@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { Bot, Eye } from 'lucide-react'
+import { KubaiBot as Bot, KubaiEye as Eye } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { HEADER_ICON_BUTTON_CLASS, HEADER_ICON_CLASS, HEADER_ICON_STROKE, headerTextButtonClass } from '../workbench/header-action-button'
 import type { ThreadWorkbenchOrigin } from '@shared/rooms-api'

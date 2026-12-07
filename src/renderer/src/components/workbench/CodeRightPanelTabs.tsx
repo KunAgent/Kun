@@ -8,30 +8,32 @@ import {
   type ReactElement
 } from 'react'
 import {
-  Blocks,
-  Bot,
-  ClipboardList,
-  Columns3,
-  FileEdit,
-  Files,
-  Gauge,
-  Globe2,
-  GitBranch,
-  GitCompare,
-  IdCard,
-  MessageCircleMore,
-  PanelRightClose,
   Pin,
   Plus,
-  Puzzle,
-  Radio,
   ScanSearch,
-  Shapes,
-  Shirt,
   X,
-  type LucideIcon,
-  AppWindow
+  type LucideIcon
 } from 'lucide-react'
+import {
+  KubaiAppWindow as AppWindow,
+  KubaiBlocks as Blocks,
+  KubaiBot as Bot,
+  KubaiClipboardList as ClipboardList,
+  KubaiColumns as Columns3,
+  KubaiFileDiff as FileEdit,
+  KubaiFiles as Files,
+  KubaiGauge as Gauge,
+  KubaiGitBranch as GitBranch,
+  KubaiGitCompare as GitCompare,
+  KubaiGlobe as Globe2,
+  KubaiIdBadge as IdCard,
+  KubaiMessageCircle as MessageCircleMore,
+  KubaiPanelRightClose as PanelRightClose,
+  KubaiPuzzle as Puzzle,
+  KubaiRadio as Radio,
+  KubaiShapes as Shapes,
+  KubaiShirt as Shirt
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   extensionHostIconUrl,

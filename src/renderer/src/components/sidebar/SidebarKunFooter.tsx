@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
-import { ChevronRight, Focus } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
+import { KubaiFocus as Focus } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { kunWardrobeRules } from '@shared/rooms-api'
 import { useChatStore } from '../../store/chat-store'

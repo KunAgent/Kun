@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { Focus } from 'lucide-react'
+import { KubaiFocus as Focus } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { SidebarMascot } from '../chat/AnimatedWorkLogo'
 

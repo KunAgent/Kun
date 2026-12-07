@@ -5,7 +5,12 @@ import type {
   ReactElement,
   ReactNode
 } from 'react'
-import { ChevronRight, Command, ListTodo, PanelLeft, Search, X } from 'lucide-react'
+import { ChevronRight, Command, X } from 'lucide-react'
+import {
+  KubaiListTodo as ListTodo,
+  KubaiPanelLeft as PanelLeft,
+  KubaiSearch as Search
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { triggerDailyNotesEntry, useDailyNotesDockState } from '../../daily-notes/dock-state'
 import { useToastStore } from '../../toast/toast-store'

@@ -6,30 +6,32 @@ import {
   type ReactElement
 } from 'react'
 import {
-  BarChart3,
-  Bot,
-  FileText,
-  Folder,
   ImagePlus,
-  ListTodo,
   Loader2,
-  Mic,
   Monitor,
   Paperclip,
   PauseCircle,
   Pencil,
-  Plus,
-  Puzzle,
   PlayCircle,
-  Send,
   Share2,
-  Sparkles,
   Square,
   Target,
   Trash2,
   Type as TypeIcon,
   X
 } from 'lucide-react'
+import {
+  KubaiBarChart as BarChart3,
+  KubaiBot as Bot,
+  KubaiFileText as FileText,
+  KubaiFolder as Folder,
+  KubaiListTodo as ListTodo,
+  KubaiMic as Mic,
+  KubaiPlus as Plus,
+  KubaiPuzzle as Puzzle,
+  KubaiSend as Send,
+  KubaiSparkles as Sparkles
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { AttachmentReference, ChatBlock, ReviewTarget } from '../../agent/types'
 import { useActiveThreadMayHaveUsage, useChatStore } from '../../store/chat-store'

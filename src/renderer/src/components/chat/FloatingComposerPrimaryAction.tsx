@@ -1,5 +1,9 @@
 import type { ReactElement } from 'react'
-import { ArrowUp, Loader2, Send, Square } from 'lucide-react'
+import { Loader2, Square } from 'lucide-react'
+import {
+  KubaiArrowUp as ArrowUp,
+  KubaiSend as Send
+} from '../icons/kubai-main-icons'
 import type { ComposerPrimaryActionKind } from './floating-composer-policy'
 
 type Translate = (key: string, options?: Record<string, unknown>) => string

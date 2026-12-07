@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleHelp } from 'lucide-react'
+import { KubaiCircleHelp as CircleHelp } from '../icons/kubai-main-icons'
 import { SidebarIconButton } from '../sidebar/SidebarPrimitives'
 import { useGuidedTourStore } from './guided-tour-store'
 

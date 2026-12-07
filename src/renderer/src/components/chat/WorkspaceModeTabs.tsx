@@ -3,7 +3,11 @@ import {
   type KeyboardEvent,
   type ReactElement
 } from 'react'
-import { Briefcase, Code2, MessagesSquare } from 'lucide-react'
+import {
+  KubaiBriefcase as Briefcase,
+  KubaiCode as Code2,
+  KubaiMessagesSquare as MessagesSquare
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { useRoomAttentionCount } from '../rooms/useRoomEvents'
 import { useWorkspaceModeThumb } from './use-workspace-mode-thumb'

@@ -5,33 +5,35 @@ import type { EditorInfo } from '@shared/editor'
 import { RailCollapseButton, RailReopenButton, useRailCollapseStore } from '../workbench/rail-collapse'
 import { WorkbenchSideRailDivider, WorkbenchSideRailSurface, sideRailButtonClass } from '../workbench/WorkbenchSideRail'
 import {
-  Blocks,
-  Bot,
   Check,
-  Code2,
-  ClipboardList,
-  Columns3,
   Ellipsis,
-  FileEdit,
-  Folders,
-  FolderOpen,
-  Globe2,
-  Gauge,
-  GitBranch,
-  LockKeyhole,
   Loader2,
-  MessageCircleMore,
-  PanelRight,
-  Puzzle,
-  Radio,
-  RefreshCw,
-  Search,
-  Shapes,
-  Shirt,
-  Smartphone,
-  Terminal,
   type LucideIcon
 } from 'lucide-react'
+import {
+  KubaiBlocks as Blocks,
+  KubaiBot as Bot,
+  KubaiClipboardList as ClipboardList,
+  KubaiCode as Code2,
+  KubaiColumns as Columns3,
+  KubaiFileDiff as FileEdit,
+  KubaiFolderOpen as FolderOpen,
+  KubaiFolders as Folders,
+  KubaiGauge as Gauge,
+  KubaiGitBranch as GitBranch,
+  KubaiGlobe as Globe2,
+  KubaiLockKeyhole as LockKeyhole,
+  KubaiMessageCircle as MessageCircleMore,
+  KubaiPanelRight as PanelRight,
+  KubaiPuzzle as Puzzle,
+  KubaiRadio as Radio,
+  KubaiRefresh as RefreshCw,
+  KubaiSearch as Search,
+  KubaiShapes as Shapes,
+  KubaiShirt as Shirt,
+  KubaiSmartphone as Smartphone,
+  KubaiTerminal as Terminal
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { readPreferredEditorId, writePreferredEditorId } from '../../lib/editor-preferences'
 import {

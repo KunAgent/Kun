@@ -151,3 +151,31 @@ repository. Kun does not vendor `sanotts-web` sources.
 GNU General Public License v3.0: https://www.gnu.org/licenses/gpl-3.0.html
 sanoTTS: https://github.com/Ampixa/sanoTTS
 espeak-ng: https://github.com/espeak-ng/espeak-ng/blob/master/COPYING
+
+## Kubai Icons (`kubai-line` subset)
+
+Kun includes a selected subset of the `icons-line` icon data and line motion
+runtime adapted from `kubai087/kubai-icons` under the MIT License
+(`LICENSE-ICONS`). Source: https://github.com/kubai087/kubai-icons
+
+MIT License
+
+Copyright (c) 2026 Kubai087 and the Kubai Icons contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

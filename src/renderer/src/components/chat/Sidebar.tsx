@@ -2,15 +2,15 @@ import type { ReactElement } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Clock3,
-  Cloud,
-  Columns3,
-  LayoutGrid,
-  Layers,
-  Puzzle,
-  Workflow,
-  Zap
-} from 'lucide-react'
+  KubaiClock as Clock3,
+  KubaiCloud as Cloud,
+  KubaiColumns as Columns3,
+  KubaiLayoutGrid as LayoutGrid,
+  KubaiLayers as Layers,
+  KubaiPuzzle as Puzzle,
+  KubaiWorkflow as Workflow,
+  KubaiZap as Zap
+} from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { useChatStore, type SettingsRouteSection } from '../../store/chat-store'
 import { markAttentionRead } from '../../store/attention-read-actions'

@@ -1,6 +1,10 @@
 import type { ReactElement } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Download, FileText, ListChecks, Loader2 } from 'lucide-react'
+import { Check, ListChecks, Loader2 } from 'lucide-react'
+import {
+  KubaiDownload as Download,
+  KubaiFileText as FileText
+} from './icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   CONVERSATION_EXPORT_MAX_MARKDOWN_CHARS,

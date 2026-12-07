@@ -1,5 +1,10 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { Moon, Settings, Smartphone, Sun } from 'lucide-react'
+import {
+  KubaiMoon as Moon,
+  KubaiSettings as Settings,
+  KubaiSmartphone as Smartphone,
+  KubaiSun as Sun
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { SidebarCommandRow, SidebarIconButton } from './SidebarPrimitives'
 import { SidebarFocusModeControl } from './SidebarFocusModeControl'

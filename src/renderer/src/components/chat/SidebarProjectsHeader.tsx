@@ -1,5 +1,9 @@
 import type { ReactElement } from 'react'
-import { ChevronDown, ChevronRight, FolderPlus, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
+import {
+  KubaiFolderPlus as FolderPlus,
+  KubaiSearch as Search
+} from '../icons/kubai-main-icons'
 import { SidebarIconButton } from '../sidebar/SidebarPrimitives'
 
 type Props = {

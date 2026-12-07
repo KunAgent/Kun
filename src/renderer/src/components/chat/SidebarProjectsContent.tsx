@@ -1,6 +1,11 @@
 import type { Dispatch, DragEvent as ReactDragEvent, FormEvent,
   MouseEvent as ReactMouseEvent, ReactElement, SetStateAction } from 'react'
-import { Folder, FolderPlus, FolderOpen, Plus } from 'lucide-react'
+import {
+  KubaiFolder as Folder,
+  KubaiFolderOpen as FolderOpen,
+  KubaiFolderPlus as FolderPlus,
+  KubaiPlus as Plus
+} from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { codeWorkspaceProjectDisplayName, codeWorkspaceProjectFolderCount } from '../../lib/code-workspace-folder-sets'
 import { useChatStore } from '../../store/chat-store'
