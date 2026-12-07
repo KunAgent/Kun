@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { disposeIdlePdfWorker } from '../../lib/pdf-worker-pool'
 import { WritePdfViewer } from './WritePdfViewer'
 import type { WriteEditorSelectionState } from './WriteMarkdownEditor'
 
@@ -12,6 +13,12 @@ const createdTasks: Array<{
 
 vi.mock('pdfjs-dist/build/pdf.mjs', () => ({
   GlobalWorkerOptions: { workerSrc: '' },
+  PDFWorker: class {
+    destroyed = false
+    destroy(): void {
+      this.destroyed = true
+    }
+  },
   getDocument: (...args: unknown[]) => getDocument(...args)
 }))
 vi.mock('pdfjs-dist/build/pdf.worker.mjs?url', () => ({ default: 'pdf-worker-url' }))
@@ -69,9 +76,10 @@ describe('WritePdfViewer document loading', () => {
     getDocument.mockReset()
     createdTasks.length = 0
     getDocument.mockImplementation(() => {
+      const destroy = vi.fn(async () => undefined)
       const task = {
-        promise: Promise.resolve({ numPages: 2, destroy: vi.fn() }),
-        destroy: vi.fn()
+        promise: Promise.resolve({ numPages: 2, destroy }),
+        destroy
       }
       createdTasks.push(task)
       return task
@@ -90,6 +98,7 @@ describe('WritePdfViewer document loading', () => {
 
   afterEach(async () => {
     await act(async () => { renderer?.unmount() })
+    disposeIdlePdfWorker()
     vi.unstubAllGlobals()
   })
 

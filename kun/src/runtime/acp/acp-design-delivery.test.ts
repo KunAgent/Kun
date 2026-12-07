@@ -513,7 +513,7 @@ describe('scope', () => {
       ...externalTools,
       {
         name: DESIGN_OPEN_TOOL_NAME,
-        description: 'd'.repeat(3_000),
+        description: 'd'.repeat(50_000),
         providerKind: 'built-in',
         inputSchema: { type: 'object', properties: {} }
       }
@@ -525,13 +525,14 @@ describe('scope', () => {
     const instruction = await d.instructions(NOTEBOOK_PROMPT)
     expect(instruction).toContain('design_open')
 
-    // If design_open itself exceeds Antigravity's eager budget and is omitted from the wire list,
-    // preflight rejects immediately instead of assuming raw catalog availability.
+    // Descriptions can be compacted, but an oversized required property name
+    // must remain intact. The tool is omitted if its schema still cannot fit.
+    const requiredKey = 'property'.repeat(6_000)
     const oversizedList = vi.fn(async () => [{
       name: DESIGN_OPEN_TOOL_NAME,
-      description: 'd'.repeat(50_000),
+      description: 'Publish a design board on the Kun Design canvas',
       providerKind: 'built-in',
-      inputSchema: { type: 'object', properties: {} }
+      inputSchema: { type: 'object', properties: { [requiredKey]: { type: 'string' } }, required: [requiredKey] }
     }])
     const h2 = makeHost()
     h2.host.bridge.listTools = oversizedList as unknown as AcpDesignDeliveryHost['bridge']['listTools']

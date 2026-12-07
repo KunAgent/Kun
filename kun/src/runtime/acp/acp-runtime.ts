@@ -465,6 +465,8 @@ export class AcpRuntime implements DelegatedTurnRuntime {
     this.host.registerContext(context)
 
     let delivery: ReturnType<typeof acpDesignDelivery>
+    const designBridge = this.deps.designDelivery?.bridge
+    const toolBridge = this.deps.kunToolBridge ?? designBridge
     let trace: AcpTrace | undefined
     let promptSettled = false
     let companions: AcpTurnCompanions | undefined
@@ -488,7 +490,6 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       delivery = acpDesignDelivery(this.deps.designDelivery, thread, turn, kunToolsServers.length > 0, items, definition.id)
       const designInstruction = await delivery?.instructions(userItem.text)
       const clientSurface = resolveTurnClientSurface(turn)
-      const toolBridge = this.deps.kunToolBridge ?? this.deps.designDelivery?.bridge
       const kunToolsInstruction = kunToolsServers.length > 0
         ? buildKunToolsMcpInstruction(kunToolsServers[0]!.name, clientSurface, {
             fastContext: await isFastContextAdvertisedForTurn(toolBridge, {
@@ -681,7 +682,7 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       // Release the turn-scoped bridge listener/authorization even when a
       // preflight capability error fired before the prompt exchange existed.
       delivery?.close()
-      ;(this.deps.kunToolBridge ?? this.deps.designDelivery?.bridge)?.releaseTurn(threadId, turnId)
+      if (!delivery || toolBridge !== designBridge) toolBridge?.releaseTurn(threadId, turnId)
       void childSessions?.stop().catch(() => undefined)
       companions?.stop()
       if (cancelTimer) clearTimeout(cancelTimer)
