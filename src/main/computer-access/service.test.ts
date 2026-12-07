@@ -1,17 +1,68 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ComputerAccessService } from './service'
+import { DesktopUnlockCoordinator } from '../remote-desktop/desktop-unlock'
 import { DesktopActivityGate } from '../remote-desktop/activity-gate'
 import { DESKTOP_DEVICE_CAPABILITY, DESKTOP_SCOPED_CAPABILITY, type Socket, type Frame } from '@kun/remote-protocol'
 
 const host = '11111111-1111-4111-8111-111111111111', controller = '22222222-2222-4222-8222-222222222222'
 const target = '33333333-3333-4333-8333-333333333333', owner = '44444444-4444-4444-8444-444444444444', grant = '55555555-5555-4555-8555-555555555555'
 const alive: ComputerAccessService[] = []
+it('unlocks through an existing computer grant after the video has ended, with no password in relay calls', async () => {
+  const f = fixture()
+  await f.service.open(target)
+  const pinned = f.service.returnPermission(target)
+  await expect(f.service.macRecovery(target, pinned)).rejects.toThrow('DESKTOP_BUSY')
+  await expect(f.service.invoke('desktop.unlock.prepare', {})).rejects.toThrow('DESKTOP_UNSUPPORTED')
+  f.respond(async () => ({ state: 'ended', startId: 'locked', reason: 'host_inactive', confirmed: true }))
+  await f.service.invoke('desktop.session.start', { startId: 'locked', origin: { kind: 'device', id: target },
+    displayToken: 'display', displayRevision: 'revision', quality: 'balanced' })
+  expect(f.service.status().active).toBeUndefined()
+  let locked = true
+  const password = '  synthetic password 测试  '
+  const authority = { accountId: owner, hostId: target, deviceId: controller, purpose: 'desktop' as const,
+    authorizationId: grant, scopes: ['desktop.view','desktop.control','desktop.unlock'], current: pinned, emit() {} }
+  const state = () => ({ lockState: locked ? 'locked' as const : 'unlocked' as const, inputReady: true })
+  const host = new DesktopUnlockCoordinator({
+    supported: () => true, readLockState: async () => state(),
+    runUnlock: async value => { expect(value).toBe(password); locked = false }
+  })
+  f.respond(async (method, params) => {
+    if (method === 'desktop.unlock.status') return { ...state(), unlockAllowed: locked }
+    if (method === 'desktop.access.get') return { supported: true, enabled: true, busy: false,
+      viewAllowed: true, controlAllowed: true, capabilities: [DESKTOP_DEVICE_CAPABILITY, DESKTOP_SCOPED_CAPABILITY, 'desktop.unlock.v1'] }
+    if (method === 'desktop.unlock.prepare') return host.prepare(authority)
+    if (method === 'desktop.unlock.submit') return host.submit(authority, params)
+    throw Error('Unexpected request')
+  })
+  const recovery = await f.service.macRecovery(target, pinned)
+  expect(await recovery.status()).toBe('ready')
+  await recovery.submit(password)
+  expect(locked).toBe(false)
+  expect(JSON.stringify(f.invokes)).not.toContain(password)
+  expect(f.invokes.filter(call => call.method === 'desktop.unlock.submit')).toHaveLength(1)
+  expect(f.invokes.some(call => call.method === 'desktop.control.acquire')).toBe(false)
+  f.revoke()
+  await expect(f.service.macRecovery(target, pinned)).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+})
+
+it('never starts password recovery for Windows, lost focus or a replaced account', async () => {
+  const f = fixture('max', true, 'windows')
+  await f.service.open(target)
+  const pinned = f.service.returnPermission(target)
+  await f.service.close()
+  await expect(f.service.macRecovery(target, pinned)).rejects.toThrow('DESKTOP_UNLOCK_UNAVAILABLE')
+  await expect(f.service.macRecovery(target, () => false)).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+  await f.service.reset()
+  await expect(f.service.macRecovery(target, pinned)).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+  expect(f.invokes.some(call => call.method.startsWith('desktop.unlock.'))).toBe(false)
+})
 afterEach(async () => { for (const service of alive.splice(0)) await service.dispose() })
 function fixture(tier = 'max', initiallyPaired = true, remotePlatform = 'macos') {
   const calls: Array<{path:string; device:string; body:any}> = [], invokes: any[] = []
   const gate = new DesktopActivityGate()
   let online: Socket | undefined, denyStop = false, currentSession: any
   let paired = initiallyPaired, approvePair = true, preflightDenials = 0, preflightCode = 'REMOTE_SCOPE_REQUIRED'
+  let respond: ((method: string, params: any) => Promise<unknown>) | undefined
   let pairingDelay: Promise<void> | undefined
   let requireGrantForTicket = false, helloDelayMs = 0, presence: boolean | null = true
   const frame = (value: Frame) => online?.onmessage?.({data:JSON.stringify({v:1,...value})})
@@ -43,6 +94,10 @@ function fixture(tier = 'max', initiallyPaired = true, remotePlatform = 'macos')
         if(value.kind!=='invoke') return
         invokes.push(value.payload)
         const {method,params}=value.payload
+        if (respond) {
+          void respond(method, params).then(payload => frame({kind:'result',src:target,id:value.id,payload}))
+          return
+        }
         let payload:any
         if(method==='desktop.access.get' && preflightDenials-- > 0) payload={error:{code:preflightCode}}
         else if(method==='desktop.access.get') payload={capabilities:[DESKTOP_DEVICE_CAPABILITY,DESKTOP_SCOPED_CAPABILITY],supported:true,enabled:true,viewAllowed:true,controlAllowed:true,busy:false}
@@ -62,7 +117,7 @@ function fixture(tier = 'max', initiallyPaired = true, remotePlatform = 'macos')
     }
   })
   alive.push(service)
-  return {service,gate,calls,invokes,frame,openSystemLogin,denyStop:(value:boolean)=>{denyStop=value},setTier:(value:string)=>{tier=value},
+  return {service,gate,calls,invokes,frame,openSystemLogin,respond:(fn:typeof respond)=>{respond=fn},denyStop:(value:boolean)=>{denyStop=value},setTier:(value:string)=>{tier=value},
     revoke:()=>{paired=false},delayPair:(value:Promise<void>)=>{pairingDelay=value},approvePair:(value:boolean)=>{approvePair=value},
     requireGrantForTicket:(value:boolean)=>{requireGrantForTicket=value},delayHello:(ms:number)=>{helloDelayMs=ms},
     denyPreflight:(count:number,code:string)=>{preflightDenials=count;preflightCode=code},presence:(value:boolean|null)=>{presence=value}}

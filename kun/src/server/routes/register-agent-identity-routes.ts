@@ -2,6 +2,7 @@ import { canonicalMemoryHash } from '../../memory/memory-record-normalizer.js'
 import { agentOnboardingState, updateAgentOnboarding } from '../../agents/agent-onboarding.js'
 import { listAgentMemoryCandidates, decideAgentMemoryCandidate } from '../../agents/agent-memory-candidates.js'
 import { runAgentMemoryTidyUp } from '../../agents/agent-memory-tidy-up.js'
+import { exportAgentMarkdownBundle, importAgentMarkdownBundle } from '../../agents/agent-markdown-bundle.js'
 import { agentDirectoryPage } from '../../agents/agent-directory-query.js'
 import { AgentMemoryPage } from '../../agents/agent-memory-service.js'
 import { MemoryNotFoundError } from '../../memory/memory-not-found-error.js'
@@ -198,6 +199,12 @@ export function registerAgentIdentityRoutes(add: Add): void {
   add('PATCH', '/v1/agents/:agentId/memories/:memoryId', async (rooms, request, { params }) => {
     const id = ParticipantAgentId.parse(params.agentId), memoryId = ParticipantAgentId.parse(params.memoryId), input = await body(request)
     return rooms.exclusive(() => rooms.agentMemory.edit(id, memoryId, input))
+  })
+  add('GET', '/v1/agents/:agentId/markdown', (rooms, _request, { params }) =>
+    exportAgentMarkdownBundle(rooms, ParticipantAgentId.parse(params.agentId)))
+  add('POST', '/v1/agents/:agentId/markdown/import', async (rooms, request, { params }) => {
+    const id = ParticipantAgentId.parse(params.agentId), input = await body(request)
+    return rooms.exclusive(() => importAgentMarkdownBundle(rooms, id, input))
   })
   add('POST', '/v1/agents/:agentId/conversation', async (rooms, _request, { params }) => {
     const id = ParticipantAgentId.parse(params.agentId)

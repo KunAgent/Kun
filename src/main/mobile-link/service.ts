@@ -37,7 +37,7 @@ export class MobileLinkService {
   private phones = new PhonePairingApproval()
   private computerPairings = new Set<string>()
   private computerAccessOperation = 0
-  private authorities = new MobileLinkAuthorities()
+  private authorities = new MobileLinkAuthorities(() => ({ owner: this.owner, store: this.deps.computerPreferences }))
   private workboard: MobileWorkboard
   private notifications: MobileNotifications
   private shared: MobileShareHosts
@@ -370,8 +370,10 @@ export class MobileLinkService {
     for (const peer of previous) if (!this.peers.has(peer)) this.subscriptions.clear(peer)
     this.grantPeers = new Map(grants.map((grant) => [grant.id, grant.controllerId]))
     const eligibleGrants = grants.filter(grant => !this.deniedPeers.has(grant.controllerId) && !this.deniedGrants.has(grant.id))
+    const computerScopes = [...COMPUTER_DESKTOP_SCOPES] as import('../../shared/mobile-link-scopes').MobileLinkScope[]
+    if (this.deps.platform === 'macos') computerScopes.push('desktop.unlock')
     for (const peer of this.authorities.sync(eligibleGrants, this.phoneAccess ? (this.desktopAccess ? MOBILE_REMOTE_SCOPES : MOBILE_DEFAULT_SCOPES) : undefined,
-      this.computers.current() ? [...COMPUTER_DESKTOP_SCOPES] : undefined)) this.permissionsChanged(peer)
+      this.computers.current() ? computerScopes : undefined)) this.permissionsChanged(peer)
     const api = this.api, generation = this.generation
     const eligible = () => this.phoneAccess && this.enabled && !this.sessionEnding && this.api === api && generation === this.generation &&
       [...this.grantPeers].some(([id, peer]) => !this.deniedGrants.has(id) && !this.deniedPeers.has(peer))

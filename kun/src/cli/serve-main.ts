@@ -394,6 +394,14 @@ export async function main(argv: readonly string[]): Promise<number> {
   if (argv[0] === 'gateway' || argv[0] === 'agents' || argv[0] === 'quota' || argv[0] === 'provider') {
     return (await import('./gateway-cli.js')).runGatewayCliCommand(argv[0], argv.slice(1), { stdout: process.stdout, stderr: process.stderr, env: process.env })
   }
+  if (argv[0] === 'room' || argv[0] === 'rooms') {
+    return (await import('./room-cli.js')).runRoomCliCommand(argv.slice(1), {
+      stdout: process.stdout,
+      stderr: process.stderr,
+      env: process.env,
+      cwd: () => process.cwd()
+    })
+  }
   if (argv[0] === 'worker') {
     return (await import('./worker-callback-cli.js')).runWorkerCallbackCommand(argv.slice(1), {
       stdin: process.stdin,

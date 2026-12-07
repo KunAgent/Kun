@@ -135,6 +135,7 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
     let delegatedSdkRuntime: DelegatedTurnRuntime | undefined
     let delegatedProviderId: string | undefined
     let turnHarnessId: HarnessId | undefined
+    let turnHarnessDerivedFrom: string | undefined
     let turnCapabilitiesV2: HarnessCapabilities | undefined
     const turnRecord = owningThread?.turns.find((candidate) => candidate.id === turnId)
     if (this.opts.harnessRouter && owningThread && turnRecord) {
@@ -154,6 +155,7 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
       delegatedSdkRuntime = resolved.runtime
       delegatedProviderId = resolved.resolved.route.providerId
       turnHarnessId = resolved.resolved.route.harnessId
+      turnHarnessDerivedFrom = resolved.resolved.definition.derivedFrom
       turnCapabilitiesV2 = resolved.resolved.effective
     } else if (sdkRuntime) {
       const providerId = turnRecord?.providerId?.trim() || owningThread?.providerId?.trim()
@@ -254,7 +256,7 @@ export abstract class AgentLoopTurnLifecycle extends AgentLoopBase {
       // Conversation members retain their engine-native gate; constrained Code
       // handoffs still require the host to enforce their inherited ceiling.
       const conversationalEngine = Boolean(owningThread?.roomContext && turnHarnessId &&
-        isConversationalRoomEngine(owningThread.roomContext.kind, turnHarnessId))
+        isConversationalRoomEngine(owningThread.roomContext.kind, turnHarnessId, turnHarnessDerivedFrom))
       if (delegatedSdkRuntime && ((owningThread?.roomContext && !conversationalEngine) ||
         hasWorkbenchCapabilityConstraints(owningThread?.workbenchOrigin?.capabilityCeiling)) &&
         delegatedSdkRuntime.capabilities(delegatedProviderId)?.roomToolPolicy !== true) {

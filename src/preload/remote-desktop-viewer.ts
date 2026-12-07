@@ -1,9 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ComputerViewerBridge, ComputerViewerEvent } from '../shared/computer-access'
 import { COMPUTER_VIEWER_CHANNELS as channels } from '../shared/computer-viewer-channels'
+import { mountMacRecovery } from './remote-desktop-recovery'
 
 const bridge: ComputerViewerBridge = {
-  configuration: () => ipcRenderer.invoke(channels.configuration),
+  configuration: async () => {
+    const config = await ipcRenderer.invoke(channels.configuration)
+    if (config.systemLogin === 'vnc') mountMacRecovery(
+      () => ipcRenderer.invoke(channels.lockStatus), () => ipcRenderer.invoke(channels.unlock)
+    )
+    return config
+  },
   ready: api => ipcRenderer.send(channels.ready, api),
   invoke: (method, params) => ipcRenderer.invoke(channels.invoke, method, params),
   ice: () => ipcRenderer.invoke(channels.ice),

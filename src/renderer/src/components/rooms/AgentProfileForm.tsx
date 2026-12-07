@@ -1,8 +1,9 @@
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { AgentIdentity, RoomAvatarReference } from '@shared/rooms-api'
+import type { AgentIdentity, RoomAvatarReference, WorkbenchDefaultCodeRoute, WorkbenchExecution } from '@shared/rooms-api'
 import { RoomAvatarPicker } from './RoomAvatarPicker'
 import { AgentPicker } from './AgentPicker'
+import { WorkbenchTaskAgentPicker } from './WorkbenchTaskAgent'
 import { agentMember, agentPath, useAgentResource } from './agent-client'
 import { roomRequestId, roomsRequest, type RoomPresetCatalog } from './rooms-client'
 import './agents.css'
@@ -12,6 +13,16 @@ const CODE_LEVELS = ['off', 'confirm', 'auto'] as const
 const EXTERNAL_WORK_LEVELS = ['off', 'read'] as const
 const WORK_LEVELS = ['off', 'read', 'confirm', 'auto'] as const
 const lines = (text: string) => [...new Set(text.split(/[,\n]/).map((item) => item.trim()).filter(Boolean))]
+const pickDefaultCodeRoute = (model?: WorkbenchExecution['model']): WorkbenchDefaultCodeRoute | undefined => {
+  if (!model?.model?.trim()) return undefined
+  return {
+    harnessId: model.harnessId ?? 'kun',
+    model: model.model.trim(),
+    ...(model.credentialMode ? { credentialMode: model.credentialMode } : {}),
+    ...(model.providerId ? { providerId: model.providerId } : {}),
+    ...(model.accountId ? { accountId: model.accountId } : {})
+  }
+}
 export function AgentProfileForm({ agent: initialAgent, draft, active = true, onSaved }: { agent: AgentIdentity | null; draft?: { name?: string; title?: string; instructions?: string }; active?: boolean; onSaved: (agent: AgentIdentity) => void }) {
   const { t } = useTranslation('common')
   const uid = useId()
@@ -37,6 +48,7 @@ export function AgentProfileForm({ agent: initialAgent, draft, active = true, on
   const [workbench, setWorkbench] = useState<NonNullable<AgentIdentity['workbench']>>(() => ({
     ...DEFAULT_WORKBENCH, ...agent?.workbench, ...(agent?.executor ? { work: agent.workbench?.work === 'read' ? 'read' : 'off' } : {})
   }))
+  const [customDefaultRoute, setCustomDefaultRoute] = useState(() => Boolean(agent?.workbench?.defaultCodeRoute))
   const [advancedDirty, setAdvancedDirty] = useState(false)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const pending = useRef<{ hash: string; id: string } | null>(null)
@@ -54,8 +66,14 @@ export function AgentProfileForm({ agent: initialAgent, draft, active = true, on
   }
   const save = async () => {
     if (busy) return
+    const savedWorkbench = {
+      code: workbench.code,
+      work: workbench.work,
+      maxActiveTasks: workbench.maxActiveTasks,
+      ...(!agent?.executor && customDefaultRoute && workbench.defaultCodeRoute ? { defaultCodeRoute: workbench.defaultCodeRoute } : {})
+    }
     const advanced = { ...templateRef, defaultRole: role, presetId,
-      allowedRepositoryRoots: lines(roots).length ? lines(roots) : null, reviewerAgentId: reviewerId ?? null, memory, workbench,
+      allowedRepositoryRoots: lines(roots).length ? lines(roots) : null, reviewerAgentId: reviewerId ?? null, memory, workbench: savedWorkbench,
       capabilityOverrides: { blockedTools: lines(tools), allowedTools: lines(allowedTools).length ? lines(allowedTools) : agent?.capabilityOverrides?.allowedTools?.length === 0 ? [] : undefined,
         blockedMcpServers: lines(mcp), blockedSkills: lines(skills), skillsEnabled } }
     const fields = { name, title, instructions, avatar: avatar ?? null, ...(!agent || advancedDirty ? advanced : {}) }
@@ -120,6 +138,23 @@ export function AgentProfileForm({ agent: initialAgent, draft, active = true, on
             {agent?.executor ? <span id={uid + '-external-work'} className="agent-profile-hint">{t('roomsWorkbenchExternalWorkHint')}</span> : null}
             <label className="agent-profile-field">{t('roomsWorkbenchPolicyMax')}<input type="number" min={1} max={5} value={workbench.maxActiveTasks}
               onChange={(e) => setWorkbench({ ...workbench, maxActiveTasks: Math.min(5, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} /></label>
+            {!agent?.executor && workbench.code !== 'off' ? <div className="agent-profile-field">
+              <div className="flex items-center justify-between gap-2">
+                <span>{t('roomsWorkbenchDefaultCodeRoute')}</span>
+                <button type="button" className="rooms-run-secondary text-xs" onClick={() => {
+                  setAdvancedDirty(true)
+                  if (customDefaultRoute) {
+                    setCustomDefaultRoute(false)
+                    setWorkbench({ ...workbench, defaultCodeRoute: undefined })
+                  } else {
+                    setCustomDefaultRoute(true)
+                  }
+                }}>{t(customDefaultRoute ? 'roomsWorkbenchDefaultCodeRouteClear' : 'roomsWorkbenchDefaultCodeRouteChoose')}</button>
+              </div>
+              {customDefaultRoute ? <WorkbenchTaskAgentPicker code execution={{ mode: 'direct', ...(workbench.defaultCodeRoute ? { model: workbench.defaultCodeRoute } : {}) }}
+                onChange={(next) => { setAdvancedDirty(true); setWorkbench({ ...workbench, defaultCodeRoute: pickDefaultCodeRoute(next.model) }) }} />
+                : <span className="agent-profile-hint">{t('roomsWorkbenchDefaultCodeRouteAuto')}</span>}
+            </div> : null}
             <span className="agent-profile-hint">{t('roomsWorkbenchPolicyHint')}</span>
             <span className="agent-profile-hint">{t('roomsWorkbenchDispatchPolicyHint')}</span>
           </div>

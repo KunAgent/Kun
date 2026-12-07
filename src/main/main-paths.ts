@@ -23,6 +23,7 @@ export type NamedPreloadName =
   | 'app-sandbox-shell'
   | 'remote-desktop-capture'
   | 'remote-desktop-viewer'
+  | 'remote-desktop-unlock'
   | 'control-viewer-probe'
   | 'remote-desktop-indicator'
 

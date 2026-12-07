@@ -8,7 +8,7 @@ const pairingId = '33333333-3333-4333-8333-333333333333'
 const grantId = '44444444-4444-4444-8444-444444444444'
 const services: MobileLinkService[] = []
 afterEach(() => { for (const service of services.splice(0)) service.dispose(); vi.useRealTimers() })
-function fixture() {
+function fixture(platform = 'macos') {
   let pending = false, paired = false, tier = 'max', entitlementsDown = false
   let entitlementWait: Promise<void> | undefined
   let transport: any
@@ -19,7 +19,7 @@ function fixture() {
   const authorityChanged = vi.fn()
   const desktopInvoke = vi.fn(async () => ({ enabled: true, viewAllowed: true, controlAllowed: true, busy: false, supported: true, capabilities: [] }))
   const deps: LinkDependencies = {
-    computerAccess: true, requireMembership: async () => {}, origin: 'https://relay.test', name: 'Host', platform: 'macos',
+    computerAccess: true, requireMembership: async () => {}, origin: 'https://relay.test', name: 'Host', platform,
     account: { getState: async () => ({ status: 'authenticated', user: { id: owner } }), accessToken: async () => 'token', onState: () => () => {} } as any,
     identity: async () => ({ id: owner, credential: 'a'.repeat(64) }),
     lease: async () => { throw Error('Desktop grants must not reach Kun') },
@@ -100,13 +100,23 @@ describe('computer host consent lifecycle', () => {
     expect(status.computerAccess).toBe(false)
     expect(f.calls.some(call => call.path === '/desktop/host' && call.body?.enabled === true)).toBe(false)
   })
-  it('automatically pairs in the background and preserves restricted and revoked grants', async () => {
+  it('keeps password unlock out of Windows host defaults', async () => {
+    vi.useFakeTimers()
+    const f = fixture('windows')
+    await f.service.enableComputerAccess(true)
+    f.request()
+    await vi.advanceTimersByTimeAsync(COMPUTER_PAIRING_INTERVAL_MS)
+    expect((await f.service.status()).grants[0].scopes).toEqual(['desktop.view', 'desktop.control'])
+  })
+  it('allows manual Mac unlock by default and preserves restricted and revoked grants', async () => {
     vi.useFakeTimers()
     const f = fixture()
     await f.service.enableComputerAccess(true)
     f.request()
     await vi.advanceTimersByTimeAsync(COMPUTER_PAIRING_INTERVAL_MS)
     expect(f.confirms()).toHaveLength(1)
+    expect((await f.service.status()).grants[0].scopes).toEqual(['desktop.view', 'desktop.control', 'desktop.unlock'])
+    await f.service.setScopes(grantId, ['desktop.view', 'desktop.control'])
     expect((await f.service.status()).grants[0].scopes).toEqual(['desktop.view', 'desktop.control'])
     await f.service.setScopes(grantId, ['desktop.view'])
     expect((await f.service.status()).grants[0].scopes).toEqual(['desktop.view'])
@@ -182,7 +192,7 @@ describe('computer host consent lifecycle', () => {
     const status = await f.service.status()
     expect(status.pairings).toEqual([])
     await vi.waitFor(() => expect(f.confirms()).toHaveLength(1))
-    expect((await f.service.status()).grants.find(g => g.id === grantId)?.scopes).toEqual(['desktop.view', 'desktop.control'])
+    expect((await f.service.status()).grants.find(g => g.id === grantId)?.scopes).toEqual(['desktop.view', 'desktop.control', 'desktop.unlock'])
     await f.service.revoke(grantId)
     f.request()
     const afterRevoke = await f.service.status()
@@ -208,7 +218,7 @@ describe('computer host consent lifecycle', () => {
     expect(f.desktopInvoke).toHaveBeenCalledTimes(1)
     f.failEntitlements(false)
     await vi.advanceTimersByTimeAsync(COMPUTER_PAIRING_INTERVAL_MS)
-    expect((await f.service.status()).grants[0].scopes).toEqual(['desktop.view', 'desktop.control'])
+    expect((await f.service.status()).grants[0].scopes).toEqual(['desktop.view', 'desktop.control', 'desktop.unlock'])
     f.frame({ kind: 'invoke', id: 'req-3', src: peer, payload: { method: 'desktop.access.get', params: {}, requestId: 'req-3', expiresAt: Date.now() + 10000 } })
     await vi.advanceTimersByTimeAsync(0)
     expect(f.desktopInvoke).toHaveBeenCalledTimes(2)

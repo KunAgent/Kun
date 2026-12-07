@@ -8,7 +8,7 @@ import {
   type AgentRosterLane,
   type AgentRosterLaneStatus
 } from '../contracts/agent-roster.js'
-import { CONVERSATION_HARNESS_IDS } from '../contracts/agent-executor.js'
+import { isConversationHarnessDefinition } from '../contracts/agent-executor.js'
 import type { SubagentProfileConfig } from '../contracts/capabilities.js'
 import type { HarnessGatewayBinding } from '../contracts/harness-gateway-binding.js'
 import type {
@@ -126,7 +126,7 @@ export async function evaluateRosterProfile(input: {
     if (lane !== 'conversation' && modeBlock) return modeBlock
     if (lane === 'delegate' && !input.honorEngineBinding) return ok()
     if (unavailable) return unavailable
-    if (lane === 'conversation' && !(CONVERSATION_HARNESS_IDS as readonly string[]).includes(engineId)) {
+    if (lane === 'conversation' && !isConversationHarnessDefinition(definition ?? { id: engineId })) {
       return blocked('capability_missing', `${engine.displayName} cannot take part in conversations`)
     }
     if (!caps || !definition) return blocked('engine_unavailable', `${engine.displayName} is unavailable`)

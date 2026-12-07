@@ -27,6 +27,7 @@ import { MobileLinkRecovery } from './recovery'
 import { createRuntimeOriginWorkspace } from './terminal-origin'
 import { createSimulatorEngine } from '../remote-simulator/engine'
 import { RelayPreference } from './relay-preference'
+import { ComputerGrantPreferences } from './computer-grant-preferences'
 import { MobileRelayResume } from './relay-resume'
 import { logInfo, logWarn } from '../logger'
 import { MobileLinkSockets } from './socket'
@@ -67,6 +68,7 @@ export function registerMobileLink(
   registerControlPackage(options, account)
   const sockets = new MobileLinkSockets(undefined, diagnostic)
   const links = join(app.getPath('userData'), 'mobile-link')
+  const computerPreferences = new ComputerGrantPreferences(links)
   const desktopSchedules = new MobileDesktopSchedules(options)
   const desktopIce = new DesktopIceClient({ account, origin: 'https://api-kun-server.com',
     identity: owner => loadIdentity(join(links, owner, 'identity.enc')),
@@ -80,7 +82,7 @@ export function registerMobileLink(
       deviceId: authority.deviceId, authorizationId: authority.authorizationId, scopes: authority.scopes,
       call: { method: `${resource.kind}.history`, params: resource.kind === 'code' ? { threadId: resource.id } : { agentId: resource.id }, requestId: crypto.randomUUID(), expiresAt: Date.now() + 15000 } }))
     if (!response.ok || !authority.current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
-  })
+  }, computerPreferences.unlockPreference)
   const terminal = createTerminalEngine({
     invoke: async (call, authority) => {
       const lease = await options.acquireRuntimeRequestLease()
@@ -107,6 +109,7 @@ export function registerMobileLink(
     name: hostname(),
     appVersion: app.getVersion(),
     computerAccess: desktopHelperAvailable(),
+    computerPreferences,
     platform: desktopPlatform(),
     identity: (owner) => loadIdentity(join(links, owner, 'identity.enc')),
     fetch: (input, init) =>

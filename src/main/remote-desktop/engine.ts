@@ -1,6 +1,6 @@
 import { powerMonitor, screen } from 'electron'
 import { randomUUID } from 'node:crypto'
-import type { DesktopAuthority } from './session-service'
+import type { DesktopAuthority, DesktopEngineDependencies } from './session-service'
 import { controlRuntimeHost, stopControlRuntimeHost } from '../control-host/runtime-host'
 import type { ControlDesktop } from '../control-host/desktop'
 import { ElectronDesktopCapture, displayFingerprint } from './capture-host'
@@ -21,7 +21,8 @@ export async function stopBuiltinDesktopEngines() {
   finally { await stopControlRuntimeHost() }
 }
 
-export function createDesktopEngine(ice: (authority: DesktopAuthority) => Promise<unknown[]>, authorizeConversation: (authority: DesktopAuthority, origin: { kind: 'code' | 'agent'; id: string }) => Promise<void>) {
+export function createDesktopEngine(ice: (authority: DesktopAuthority) => Promise<unknown[]>, authorizeConversation: (authority: DesktopAuthority, origin: { kind: 'code' | 'agent'; id: string }) => Promise<void>,
+  unlockPreference?: DesktopEngineDependencies['unlockPreference']) {
   const portal = isWayland() ? new WaylandSession(() => { void service.stopAll('host_inactive').catch(() => {}) }) : undefined
   const unlock = new DesktopUnlockCoordinator({ diagnostic: value => logInfo('remote-desktop', 'Desktop unlock state.', value) })
   const service: ControlDesktop = controlRuntimeHost().desktop({
@@ -31,6 +32,7 @@ export function createDesktopEngine(ice: (authority: DesktopAuthority) => Promis
     prepareHost: portal ? async enabled => { if (enabled) await portal.prepare(); else portal.close() } : undefined,
     privacySupported: privacyScreenSupported,
     unlockSupported: desktopUnlockSupported,
+    unlockPreference,
     // Windows checks the interactive desktop in its native guard. Only the Mac helper implements --lock-state.
     lockState: process.platform === 'darwin' ? readDesktopLockState : undefined,
     unlock,

@@ -63,7 +63,9 @@ export function ComputerAccessPanel({ link, desktop, onBack }: { link: MobileLin
     } catch (failure) { if (current === generation.current) setError(computerError(failure, zh)) }
     finally { inFlight.current = false; if (current === generation.current) setBusy(false) }
   }
-  const scopes = (control: boolean): MobileLinkScope[] => control ? ['desktop.view', 'desktop.control'] : ['desktop.view']
+  const canUnlock = desktop.value?.unlockSupported === true
+  const scopes = (control: boolean, unlock = canUnlock): MobileLinkScope[] =>
+    !control ? ['desktop.view'] : unlock ? ['desktop.view', 'desktop.control', 'desktop.unlock'] : ['desktop.view', 'desktop.control']
   const requests = link.state?.pairings.filter(item => item.purpose === 'desktop') ?? []
   const grants = link.state?.grants.filter(item => item.purpose === 'desktop') ?? []
   const hosting = link.state?.computerAccess === true
@@ -124,6 +126,20 @@ export function ComputerAccessPanel({ link, desktop, onBack }: { link: MobileLin
             void run(() => link.api!.desktopConfigure!({enabled:true,displayTokens:tokens}))
           }} />{item.label || (zh ? '显示器' : 'Display')} · {item.pixelWidth} × {item.pixelHeight}{item.rotation !== 0 ? zh ? '（不支持旋转显示器）' : ' (rotated displays are not supported)' : ''}</label>)}
       </fieldset></RemoteGroup> : null}
+      {hosting && canUnlock && desktop.value?.enabled ? <RemoteGroup><div className="space-y-1 p-3 text-[12px]">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={desktop.value.unlockEnabled === true} disabled={busy || !link.computerAllowed}
+            onChange={event => runTrustedUserActivation(event, () => {
+              const displayTokens = desktop.value!.displays.filter(item => item.allowed).map(item => item.token)
+              const allowUnlock = event.target.checked
+              void run(() => link.api!.desktopConfigure!({ enabled: true, displayTokens, allowUnlock }))
+            })} />
+          {zh ? '允许输入 Mac 登录密码解锁' : 'Allow unlocking with the Mac login password'}
+        </label>
+        <p className="text-ds-muted">{zh
+          ? '新配对的同账号电脑默认可以手动解锁。每次都要输入密码，Kun 不保存密码。解锁后本机也会显示桌面。可在下方限制单台电脑。此开关也影响已授权的手机。'
+          : 'New computers on your account can unlock by default. Kun asks for the password each time and does not save it. Unlocking also shows the desktop here. Limit individual computers below. This switch also affects authorized phones.'}</p>
+      </div></RemoteGroup> : null}
       {hosting && desktop.value?.enabled && desktop.value.gameSupported ? <RemoteGroup><fieldset disabled={busy || !link.computerAllowed} className="space-y-2 p-3 text-[12px]">
         <legend>{zh ? '游戏串流（预览）' : 'Game streaming (preview)'}</legend>
         {(['allowGame', 'allowSystemAudio'] as const).map(key => <label key={key} className="flex items-center gap-2">
@@ -148,9 +164,16 @@ export function ComputerAccessPanel({ link, desktop, onBack }: { link: MobileLin
       </div></RemoteGroup>)}
       {grants.map(grant => <RemoteGroup key={grant.id}><div className="space-y-2 p-3 text-[12px]"><p>{grant.name ?? grant.controllerId}</p>
         <select aria-label={zh ? `${grant.name ?? '电脑'}的桌面权限` : 'Desktop permission'} className="max-w-full rounded-md border border-ds-border-muted bg-ds-elevated px-2 py-1.5 text-ds-ink" disabled={busy || !link.computerAllowed}
-          value={grant.scopes?.includes('desktop.control') ? 'control' : grant.scopes?.includes('desktop.view') ? 'view' : 'none'}
-          onChange={event => { const value = event.target.value; void run(() => link.api!.setScopes(grant.id, value === 'none' ? [] : scopes(value === 'control'))) }}>
+          value={canUnlock && grant.scopes?.includes('desktop.unlock') ? 'unlock' : grant.scopes?.includes('desktop.control') ? 'control' : grant.scopes?.includes('desktop.view') ? 'view' : 'none'}
+          onChange={event => runTrustedUserActivation(event, () => {
+            const value = event.target.value
+            void run(async () => {
+              if (!await link.setComputerScopes(grant.id, value === 'none' ? [] : scopes(value !== 'view', value === 'unlock')))
+                throw Error('DESKTOP_AUTHORITY_CHANGED')
+            })
+          })}>
           <option value="none">{zh ? '尚未允许' : 'Not allowed'}</option><option value="view">{zh ? '仅查看' : 'View only'}</option><option value="control">{zh ? '查看与控制' : 'View and control'}</option>
+          {canUnlock && <option value="unlock">{zh ? '查看、控制和密码解锁' : 'View, control and unlock with password'}</option>}
         </select>
         <button type="button" className={`${REMOTE_BUTTON_CLASS} ml-2`} disabled={busy} onClick={() => void run(() => link.api!.revoke(grant.id))}>{zh ? '解除授权' : 'Revoke'}</button>
       </div></RemoteGroup>)}

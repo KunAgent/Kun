@@ -100,12 +100,29 @@ export type DesktopUnlockCoordinatorDeps = {
 /** Issues single-use ephemeral X25519 challenges; passwords never enter storage, argv, or logs. */
 export class DesktopUnlockCoordinator {
   private readonly challenges = new Map<string, StoredChallenge>()
+  private readonly checks = new Set<{ deviceId: string }>()
   private readonly failures: number[] = []
   private inFlight = false
   constructor(private readonly deps: DesktopUnlockCoordinatorDeps = {}) {}
   private now() { return this.deps.now?.() ?? Date.now() }
   private supported() { return (this.deps.supported ?? desktopUnlockSupported)() }
   private lockState() { return (this.deps.readLockState ?? readDesktopLockState)() }
+  // A grant can be revoked while the native lock probe is pending, even after
+  // submit has consumed its challenge. Never start a helper from a retired probe.
+  private async withVerifiedLock<T>(authority: DesktopAuthority, proceed: () => T) {
+    const check = { deviceId: authority.deviceId }
+    this.checks.add(check)
+    try {
+      const state = await this.lockState()
+      if (!this.checks.has(check) || !authority.current()) throw new Error('DESKTOP_AUTHORITY_CHANGED')
+      if (state.lockState === 'unlocked') throw new Error('DESKTOP_ALREADY_UNLOCKED')
+      if (state.lockState !== 'locked') throw new Error('DESKTOP_HOST_INACTIVE')
+      if (!state.inputReady) throw new Error('INPUT_PERMISSION_REQUIRED')
+      if (this.inFlight) throw new Error('DESKTOP_BUSY')
+      if (this.rateLimited()) throw new Error('DESKTOP_UNLOCK_RATE_LIMITED')
+      return proceed()
+    } finally { this.checks.delete(check) }
+  }
   private unlock(password: string) { return (this.deps.runUnlock ?? runDesktopUnlockHelper)(password) }
   private record(event: 'unlock_prepared' | 'unlocked' | 'unlock_failed', code?: string) {
     try { this.deps.diagnostic?.({ event, ...(code ? { code } : {}) }) } catch { /* Diagnostics never block unlock cleanup. */ }
@@ -122,10 +139,12 @@ export class DesktopUnlockCoordinator {
     return this.failures.length >= MAX_FAILURES_PER_WINDOW
   }
   clear() {
+    this.checks.clear()
     for (const entry of this.challenges.values()) entry.secretKey.fill(0)
     this.challenges.clear()
   }
   revokePeer(deviceId: string) {
+    for (const check of this.checks) if (check.deviceId === deviceId) this.checks.delete(check)
     for (const [key, entry] of this.challenges) {
       if (entry.deviceId === deviceId) { entry.secretKey.fill(0); this.challenges.delete(key) }
     }
@@ -136,11 +155,10 @@ export class DesktopUnlockCoordinator {
     if (!this.supported()) throw new Error('DESKTOP_UNSUPPORTED')
     if (this.inFlight) throw new Error('DESKTOP_BUSY')
     if (this.rateLimited()) throw new Error('DESKTOP_UNLOCK_RATE_LIMITED')
-    const state = await this.lockState()
-    if (!authority.current()) throw new Error('DESKTOP_AUTHORITY_CHANGED')
-    if (state.lockState === 'unlocked') throw new Error('DESKTOP_ALREADY_UNLOCKED')
-    if (state.lockState !== 'locked') throw new Error('DESKTOP_HOST_INACTIVE')
-    if (!state.inputReady) throw new Error('INPUT_PERMISSION_REQUIRED')
+    const hostId = authority.hostId
+    return this.withVerifiedLock(authority, () => this.issueChallenge(authority, hostId))
+  }
+  private issueChallenge(authority: DesktopAuthority, hostId: string): DesktopUnlockChallenge {
     for (const [key, entry] of this.challenges) {
       if (entry.deviceId === authority.deviceId) { entry.secretKey.fill(0); this.challenges.delete(key) }
     }
@@ -151,7 +169,7 @@ export class DesktopUnlockCoordinator {
     this.challenges.set(challengeId, {
       accountId: authority.accountId,
       deviceId: authority.deviceId,
-      hostId: authority.hostId,
+      hostId,
       authorizationId: authority.authorizationId,
       secretKey,
       expiresAt: this.now() + CHALLENGE_TTL_MS
@@ -174,32 +192,36 @@ export class DesktopUnlockCoordinator {
         throw new Error('DESKTOP_AUTHORITY_CHANGED')
       }
       if (this.inFlight) throw new Error('DESKTOP_BUSY')
-      let password: string
-      try {
-        password = openDesktopUnlockPassword({
-          challengeId: box.challengeId,
-          hostId: challenge.hostId,
-          hostSecretKey: challenge.secretKey,
-          box
-        })
-      } catch {
-        throw new Error('INVALID_REQUEST')
-      }
-      this.inFlight = true
-      try {
-        await this.unlock(password)
-        this.record('unlocked')
-        return { unlocked: true }
-      } catch (error) {
-        const code = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : 'DESKTOP_UNLOCK_FAILED'
-        if (code === 'DESKTOP_UNLOCK_DENIED') this.failures.push(this.now())
-        this.record('unlock_failed', code)
-        throw new Error(code)
-      } finally {
-        this.inFlight = false
-      }
+      return await this.withVerifiedLock(authority, () => this.unlockOnce(challenge, box))
     } finally {
       challenge.secretKey.fill(0)
+    }
+  }
+  private async unlockOnce(challenge: StoredChallenge, box: DesktopUnlockBox): Promise<{ unlocked: true }> {
+    if (this.now() >= challenge.expiresAt) throw new Error('DESKTOP_SESSION_EXPIRED')
+    let password: string
+    try {
+      password = openDesktopUnlockPassword({
+        challengeId: box.challengeId,
+        hostId: challenge.hostId,
+        hostSecretKey: challenge.secretKey,
+        box
+      })
+    } catch {
+      throw new Error('INVALID_REQUEST')
+    }
+    this.inFlight = true
+    try {
+      await this.unlock(password)
+      this.record('unlocked')
+      return { unlocked: true }
+    } catch (error) {
+      const code = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : 'DESKTOP_UNLOCK_FAILED'
+      if (code === 'DESKTOP_UNLOCK_DENIED') this.failures.push(this.now())
+      this.record('unlock_failed', code)
+      throw new Error(code)
+    } finally {
+      this.inFlight = false
     }
   }
 }

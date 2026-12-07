@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { AgentExecutorSchema, CONVERSATION_HARNESS_IDS, ConversationHarnessIdSchema, agentExecutorRouteKey,
-  type AgentExecutor } from '../contracts/agent-executor.js'
-import { HarnessCredentialModeSchema } from '../contracts/harness.js'
+import { AgentExecutorSchema, CONVERSATION_HARNESS_IDS, agentExecutorRouteKey,
+  isBuiltinConversationHarnessId, type AgentExecutor } from '../contracts/agent-executor.js'
+import { HarnessCredentialModeSchema, HarnessIdSchema } from '../contracts/harness.js'
 import type { AgentIdentity } from '../contracts/agent-identities.js'
 import type { WorkbenchHarnessService } from '../workbench-bridge/harnesses.js'
 import type { AgentIdentityService } from './agent-identity-service.js'
@@ -10,7 +10,7 @@ import { agentStableId } from './agent-identity-service.js'
 const Id = z.string().min(1).max(128)
 export const EnsureCodingAgentRequest = z.object({
   clientRequestId: Id,
-  harnessId: ConversationHarnessIdSchema,
+  harnessId: HarnessIdSchema,
   model: z.string().min(1).max(256),
   providerId: z.string().min(1).max(256).optional(),
   accountId: z.string().min(1).max(256).optional(),
@@ -32,9 +32,6 @@ export type CodingAgentCatalog = {
   /** At least one engine is still being checked; clients should ask again shortly. */
   discovering?: true
 }
-
-const conversational = (id: string): id is AgentExecutor['harnessId'] =>
-  (CONVERSATION_HARNESS_IDS as readonly string[]).includes(id)
 
 type CatalogCache = {
   value?: CodingAgentCatalog
@@ -91,10 +88,11 @@ export async function codingAgentCatalog(harnesses: WorkbenchHarnessService | un
 }
 
 async function discoverCodingAgents(harnesses: WorkbenchHarnessService): Promise<CodingAgentCatalog> {
-  // Only engines that may join conversations are detected and probed; listing the others would start their CLIs for nothing.
+  // Only engines that may join conversations (and user ACP profiles derived from them) are detected and probed.
+  const harnessIds = harnesses.conversationalHarnessIds?.() ?? CONVERSATION_HARNESS_IDS
   const listed = await harnesses.list(undefined, undefined, { modelLimit: CODING_AGENT_CATALOG_MODEL_LIMIT,
-    harnessIds: CONVERSATION_HARNESS_IDS })
-  const agents: CodingAgentCatalogEntry[] = listed.agents.flatMap((agent) => conversational(agent.harnessId) ? [{
+    harnessIds })
+  const agents: CodingAgentCatalogEntry[] = listed.agents.flatMap((agent) => harnessIds.includes(agent.harnessId) ? [{
     harnessId: agent.harnessId, displayName: agent.displayName, available: agent.available,
     ...(agent.reason ? { reason: agent.reason } : {}),
     ...(agent.detecting ? { detecting: true as const } : {}),
@@ -110,6 +108,10 @@ async function discoverCodingAgents(harnesses: WorkbenchHarnessService): Promise
 export async function resolveCodingAgentExecutor(harnesses: WorkbenchHarnessService | undefined,
   executor: AgentExecutor): Promise<AgentExecutor> {
   if (!harnesses) throw new Error('Coding Agents are unavailable until Code finishes starting')
+  const allowed = harnesses.isConversationalHarness
+    ? harnesses.isConversationalHarness(executor.harnessId)
+    : isBuiltinConversationHarnessId(executor.harnessId)
+  if (!allowed) throw new Error('This coding Agent cannot take part in conversations')
   const route = await harnesses.resolve({ title: 'Coding Agent', goal: '', mode: 'agent', isolation: 'inherit', report: 'final',
     execution: { mode: 'direct', model: { harnessId: executor.harnessId, model: executor.model,
       credentialMode: executor.credentialMode,

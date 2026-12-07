@@ -13,6 +13,7 @@ import { registerMobileHost } from '../mobile-link/device-registration'
 import { ComputerMembershipLease } from './membership'
 import { readAccountEntitlements } from '../account-entitlements'
 import { systemLoginProtocol, type SystemLoginProtocol } from '../../shared/computer-access'
+import { macUnlock, type UnlockOperation } from './mac-unlock'
 
 type Dependencies = {
   account: ArtAccountAccess; origin: string; name: string; supported: boolean; fetch: typeof fetch
@@ -251,6 +252,7 @@ export class ComputerAccessService {
     } catch (error) { if (!active.startId) this.finished(active); throw error }
   }
   async invoke<M extends DesktopMethod>(method: M, params: DesktopParams[M], timeoutMs?: number): Promise<DesktopResults[M]> {
+    if (method.startsWith('desktop.unlock.')) throw Error('DESKTOP_UNSUPPORTED')
     if (!(DESKTOP_METHODS as readonly string[]).includes(method)) throw Error('DESKTOP_UNSUPPORTED')
     validateDesktopParams(method, params)
     const active = this.active, client = this.client
@@ -288,6 +290,37 @@ export class ComputerAccessService {
       if ('state' in result && result.state === 'ended' && result.startId === active.startId) this.finished(active)
       return result
     } finally { this.pending-- }
+  }
+  // Lock recovery runs only after the previous desktop has stopped. It cannot pair
+  // a new computer or revive a viewer whose original account or grant changed.
+  async macRecovery(hostId: string, current: () => boolean) {
+    const generation = this.generation
+    const check = () => {
+      this.current(generation)
+      if (!current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
+      if (this.active || this.gate.busy()) throw Error('DESKTOP_BUSY')
+      const device = this.device(hostId)
+      if (!device.grantId || device.platform !== 'macos') throw Error('DESKTOP_UNLOCK_UNAVAILABLE')
+      return device
+    }
+    check()
+    await this.refresh()
+    await this.requireMax(true)
+    const device = check(), client = this.client
+    if (!client?.online) throw Error('DEVICE_OFFLINE')
+    const verify = () => {
+      const target = check()
+      if (target.grantId !== device.grantId || target.installationId !== device.installationId ||
+          client !== this.client || !client.online || !this.membership?.current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
+    }
+    return macUnlock(device.name, hostId, async <M extends UnlockOperation>(method: M, params: DesktopParams[M]) => {
+      verify()
+      validateDesktopParams(method, params)
+      const timeout = method === 'desktop.unlock.submit' ? 16000 : 5000
+      const result = await client.invoke(hostId, { method, params, requestId: randomUUID(), expiresAt: Date.now() + timeout }, timeout)
+      verify()
+      return validateDesktopResult(method, result)
+    })
   }
   async ice(): Promise<DesktopIceConfiguration> {
     await this.requireMax(true)

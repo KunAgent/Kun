@@ -33,6 +33,29 @@ function makeAuthority(overrides: Partial<DesktopAuthority> = {}): DesktopAuthor
 }
 
 describe('DesktopUnlockCoordinator', () => {
+  it('cancels a consumed password submission if the computer is revoked during the native lock check', async () => {
+    let pause = false, resume!: () => void
+    const runUnlock = vi.fn(async () => {})
+    const coordinator = new DesktopUnlockCoordinator({
+      supported: () => true, runUnlock,
+      readLockState: async () => {
+        if (pause) await new Promise<void>(resolve => { resume = resolve })
+        return { lockState: 'locked', inputReady: true }
+      }
+    })
+    const authority = makeAuthority({ purpose: 'desktop' })
+    const challenge = await coordinator.prepare(authority)
+    const box = sealDesktopUnlockPassword({ challengeId: challenge.challengeId, hostId: authority.hostId!,
+      hostPublicKey: challenge.publicKey, password: 'fixture', secretKey: randomBytes(32), nonce: randomBytes(24) })
+    pause = true
+    const pending = coordinator.submit(authority, box)
+    coordinator.revokePeer(authority.deviceId)
+    resume()
+    await expect(pending).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+    expect(runUnlock).not.toHaveBeenCalled()
+    await expect(coordinator.submit(authority, box)).rejects.toThrow('DESKTOP_SESSION_EXPIRED')
+  })
+
   it('opens a single-use encrypted challenge, rejects replay, and never leaks password in diagnostics or errors', async () => {
     const diagnostics: unknown[] = []
     const unlockedPasswords: string[] = []
@@ -175,7 +198,35 @@ describe('ControlDesktop manual lock-screen unlock', () => {
     return { host, rpc }
   }
 
-  it('ends start cleanly when locked, reports lock status by scope, and unlocks only for authorized phones', async () => {
+  it('admits the computer only while its exact unlock grant and the locked session are current', async () => {
+    let locked = true, current = true
+    const run = vi.fn(async () => {})
+    const { host } = await createConfiguredHost(() => ({ lockState: locked ? 'locked' : 'inactive', inputReady: true }), run)
+    const computer = makeAuthority({ purpose: 'desktop', deviceId: 'windows', current: () => current })
+    expect((await host.invoke('desktop.access.get', {}, computer)).capabilities).toContain(DESKTOP_UNLOCK_CAPABILITY)
+    const prepare = async () => {
+      const challenge = await host.invoke('desktop.unlock.prepare', {}, computer)
+      return sealDesktopUnlockPassword({ challengeId: challenge.challengeId, hostId: computer.hostId!,
+        hostPublicKey: challenge.publicKey, password: 'fixture', secretKey: randomBytes(32), nonce: randomBytes(24) })
+    }
+    const stale = await prepare()
+    locked = false
+    await expect(host.invoke('desktop.unlock.submit', stale, computer)).rejects.toThrow('DESKTOP_HOST_INACTIVE')
+    locked = true
+    const revoked = await prepare()
+    host.authorityChanged(computer.deviceId)
+    await expect(host.invoke('desktop.unlock.submit', revoked, computer)).rejects.toThrow('DESKTOP_SESSION_EXPIRED')
+    const box = await prepare()
+    current = false
+    await expect(host.invoke('desktop.unlock.submit', box, computer)).rejects.toThrow('DESKTOP_AUTHORITY_CHANGED')
+    expect(run).not.toHaveBeenCalled()
+    current = true
+    await expect(host.invoke('desktop.unlock.submit', await prepare(), computer)).resolves.toEqual({ unlocked: true })
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(desktopActivityGate.busy()).toBe(false)
+  })
+
+  it('ends start cleanly when locked and keeps unlock separate from keyboard control', async () => {
     let state: DesktopHostLockState = { lockState: 'locked', inputReady: true }
     const unlocked: string[] = []
     const { host, rpc } = await createConfiguredHost(() => state, async (password) => {
@@ -216,6 +267,7 @@ describe('ControlDesktop manual lock-screen unlock', () => {
       inputReady: true
     })
     await expect(host.invoke('desktop.unlock.prepare', {}, controlOnlyPhone)).rejects.toThrow('DESKTOP_CONTROL_REQUIRED')
+    await expect(host.invoke('desktop.unlock.prepare', {}, computerPeer)).rejects.toThrow('DESKTOP_CONTROL_REQUIRED')
 
     const challenge = await host.invoke('desktop.unlock.prepare', {}, fullPhone)
     const box = sealDesktopUnlockPassword({

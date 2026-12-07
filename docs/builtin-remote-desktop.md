@@ -4,6 +4,20 @@ Kun's built-in desktop viewer is an optional alternative to UU Remote. Computer-
 
 ## Computer hosts
 
+### Unlock a paired Mac
+
+This feature is implemented in the desktop source and has not been released. Both the controller and the Mac host need the updated desktop application. The published control package 0.3.7 remains unchanged.
+
+Update Kun on both computers. When an awake Mac reports that the current user is locked, choose **输入密码解锁 Mac** in the recovery card. Enter the Mac login password in Kun’s separate local dialog. Unlocking also makes the desktop visible at the Mac. Kun reconnects in view-only mode after confirmation. Select control again when ready.
+
+Under **电脑远程桌面 → 允许访问本机**, eligible same-account computers on a Mac receive **查看、控制和密码解锁** by default. Select **查看与控制** or **仅查看** to remove unlock access for one computer. Kun remembers restrictions for the exact local account, computer and grant. Turning off **允许输入 Mac 登录密码解锁** also disables this feature for phones using the same relay host.
+
+The desktop application supplies the dialog and permission checks. The viewer gets only status codes. The local desktop process seals each submission for a fresh host challenge, as on mobile. Kun does not save or automatically resubmit the password. The Mac checks the active session, accessibility permission and system authentication. Sleep, another active user, startup disk authentication and Windows hosts remain outside this flow.
+
+Run `node scripts/smoke-computer-desktop.cjs --viewer-mac-unlock --with-test-turn` after building the desktop preloads. It uses a simulated Mac lock and synthetic input in isolated Electron windows. It checks cancellation, rejection, successful viewing and locking again during control. It does not submit a password to the operating system.
+
+### View and control
+
 In **Computer remote desktop**, open a computer to view its approved display. The viewer toolbar shows the host, display, connection time and measured route. Click the image or the mouse icon to request input. The first click stays local. **控制中心** groups display switching, quality, scaling, local playback volume, access, scroll settings, text input, connection statistics and reconnection. Only approved displays appear. Sound requires a received audio track. F11 toggles full screen. Escape goes back one menu level. The integrated title bar requires both the updated Electron host and a compatible viewer package. Older packages retain their native title bar.
 
 For a locked computer, the viewer keeps **在 Kun 中重新连接** available once the original desktop is unlocked. For an external client, expand **使用外部客户端登录** in the viewer or choose **系统登录** in the computer list. Confirm a hostname or IP address reachable from your LAN or VPN. A Mac host needs Screen Sharing enabled for your OS account and a VNC-capable client on the controller. A Windows host needs Remote Desktop enabled and a client that opens RDP files. The system client handles authentication and displays the login session. **控制中心 → 安全** also offers external sign-in. With the return option checked, switching back within two minutes requests one new view-only connection to the same approved display and rechecks the original grant. Opening the OS client does not prove a successful login. If it connects to a different desktop, keep using that client until the original desktop is available. The Kun relay carries only the built-in viewer session. [Apple Screen Sharing](https://support.apple.com/guide/mac-help/mchlp1177/mac) · [Microsoft remote PC connections](https://learn.microsoft.com/en-us/windows-app/get-started-connect-devices-desktops-apps)

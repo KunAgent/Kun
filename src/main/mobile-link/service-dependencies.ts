@@ -14,6 +14,7 @@ export type LinkDependencies = {
   platform: string
   appVersion?: string
   computerAccess?: boolean
+  computerPreferences?: import('./computer-grant-preferences').ComputerGrantPreferences
   fetch: typeof fetch
   socket(url: string, headers: Record<string, string>): Socket
   lease(): Promise<ProtectedRuntimeRequestLease>

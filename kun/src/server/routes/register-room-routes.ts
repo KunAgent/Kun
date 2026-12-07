@@ -40,6 +40,7 @@ import { registerRoomInteractionRoutes } from './register-room-interaction-route
 import { registerRoomProposalRoutes } from './register-room-proposal-routes.js'
 import { registerRoomMessageContextRoutes } from './register-room-message-context-routes.js'
 import { registerRoomReminderRoutes } from './register-room-reminder-routes.js'
+import { registerRoomTriggerRoutes } from './register-room-trigger-routes.js'
 import { registerRoomImConnectionRoutes } from './register-room-im-connection-routes.js'
 import { registerRoomAppConnectionRoutes } from './register-room-app-connection-routes.js'
 import { registerWorkbenchLinkRoutes } from './register-workbench-link-routes.js'
@@ -116,6 +117,7 @@ export function registerRoomRoutes(router: Router, runtime: ServerRuntime): void
   registerRoomInteractionRoutes(add)
   registerRoomProposalRoutes(add)
   registerRoomReminderRoutes(add)
+  registerRoomTriggerRoutes(add)
   registerRoomMessageContextRoutes(add)
   registerRoomAppConnectionRoutes(add, runtime)
   registerRoomImConnectionRoutes(add)

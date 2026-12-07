@@ -5,9 +5,10 @@ export type MobileLinkScope = typeof MOBILE_LINK_SCOPES[number]
 /** Desktop-only pairing never supplies the implicit legacy personal scope. */
 export function computerDesktopScopes(raw: unknown): MobileLinkScope[] {
   if (raw === undefined) return ['desktop.view']
-  if (!Array.isArray(raw) || raw.length > 2 || new Set(raw).size !== raw.length ||
-    raw.some(value => !['desktop.view', 'desktop.control'].includes(value)) ||
-    raw.includes('desktop.control') && !raw.includes('desktop.view')) throw Error('INVALID_SCOPES')
+  if (!Array.isArray(raw) || raw.length > 3 || new Set(raw).size !== raw.length ||
+    raw.some(value => !['desktop.view', 'desktop.control', 'desktop.unlock'].includes(value)) ||
+    raw.includes('desktop.control') && !raw.includes('desktop.view') ||
+    raw.includes('desktop.unlock') && !raw.includes('desktop.control')) throw Error('INVALID_SCOPES')
   return MOBILE_LINK_SCOPES.filter(scope => raw.includes(scope))
 }
 /** Default phone access includes all non-desktop mobile capabilities; users may narrow per device. */

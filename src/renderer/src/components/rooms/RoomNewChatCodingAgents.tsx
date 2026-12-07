@@ -1,5 +1,7 @@
 import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Settings2 } from 'lucide-react'
+import { useChatStore } from '../../store/chat-store'
 import { useClaudeAccounts } from '../../hooks/use-claude-accounts'
 import { namedClaudeAccountId } from '../../../../../kun/src/contracts/harness-accounts'
 import type { AgentIdentity } from '@shared/rooms-api'
@@ -24,7 +26,14 @@ export function RoomNewChatCodingAgents({ busy, group, selected, onChoose }: {
     namedClaudeAccountId(agent.harnessId, route.credentialMode, route.providerId))))
   return <section className="direct-coding-agents" aria-labelledby="direct-coding-agents-title">
     <header>
-      <h3 id="direct-coding-agents-title">{t('directCodingAgents')}</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 id="direct-coding-agents-title">{t('directCodingAgents')}</h3>
+        <button type="button" className="inline-flex items-center gap-1 text-[11px] text-ds-muted hover:text-ds-ink"
+          onClick={() => useChatStore.getState().openSettings('agentsHarnesses')}>
+          <Settings2 size={12} aria-hidden="true" />
+          <span>{t('directCodingAgentsManage')}</span>
+        </button>
+      </div>
       <p>{t(group ? 'directCodingAgentsGroupHint' : 'directCodingAgentsHint')}</p>
     </header>
     {!catalog.data && !catalog.error ? <p className="direct-new-chat-empty" role="status">{t('directCodingAgentsLoading')}</p> : null}

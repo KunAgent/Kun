@@ -31,7 +31,7 @@ export type {
   WorkbenchLink, WorkbenchLinkEntry, WorkbenchLinkKind, WorkbenchLinkStatus, WorkbenchWaitReason, WorkbenchRequest, WorkbenchResult,
   WorkbenchDirectory, ConfirmWorkbenchLink, SnoozeWorkbenchLink, WorkbenchExecution, WorkbenchSchedule
 } from '../../kun/src/contracts/workbench-links'
-export type { AgentWorkbenchPolicy } from '../../kun/src/contracts/workbench-policy'
+export type { AgentWorkbenchPolicy, WorkbenchDefaultCodeRoute } from '../../kun/src/contracts/workbench-policy'
 export type { ThreadWorkbenchOrigin } from '../../kun/src/contracts/thread-workbench-origin'
 export type { RoomLatestMessage, RoomListEntry } from '../../kun/src/contracts/room-list'
 export type {

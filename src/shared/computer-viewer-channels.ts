@@ -3,5 +3,7 @@ export const COMPUTER_VIEWER_CHANNELS = {
   configuration: 'computer-viewer:configuration', invoke: 'computer-viewer:invoke', ice: 'computer-viewer:ice',
   event: 'computer-viewer:event', heartbeat: 'computer-viewer:heartbeat', close: 'computer-viewer:close',
   fullscreen: 'computer-viewer:fullscreen', restart: 'computer-viewer:restart', ready: 'computer-viewer:ready',
-  systemLogin: 'computer-viewer:system-login'
+  systemLogin: 'computer-viewer:system-login',
+  lockStatus: 'computer-viewer:lock-status',
+  unlock: 'computer-viewer:unlock'
 } as const

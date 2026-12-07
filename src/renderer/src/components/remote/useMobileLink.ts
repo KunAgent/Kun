@@ -110,6 +110,8 @@ export function useMobileLink() {
     computerAllowed,
     computerMembershipState,
     refreshMembership: membership.refresh,
+    setComputerScopes: (id: string, scopes: MobileLinkScope[]) => api && signedIn && computerAllowed
+      ? action(() => api.setScopes(id, scopes)) : Promise.resolve(false),
     setComputerHost: async (enabled: boolean) => {
       if (!api?.computers || !accountId || (enabled && !computerAllowed)) return
       const serial = ++operation.current

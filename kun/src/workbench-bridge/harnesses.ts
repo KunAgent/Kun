@@ -1,6 +1,7 @@
 import { listHarnessesForManager, type HarnessListDeps } from '../ade/tools/harness-list.js'
 import { resolveWorkerRoute } from '../ade/worker-route.js'
 import type { HarnessDefinition, HarnessStatus } from '../contracts/harness.js'
+import { CONVERSATION_HARNESS_IDS, isConversationHarnessDefinition, isDerivedConversationHarness } from '../contracts/agent-executor.js'
 import { isModelConnectionProfileUsable, type ModelConnectionProfile, type ModelConnectionSnapshot } from '../contracts/model-connections.js'
 import type { WorkbenchExecution, WorkbenchRequest } from '../contracts/workbench-links.js'
 import { createThreadRecord } from '../domain/thread.js'
@@ -166,9 +167,21 @@ export class WorkbenchHarnessService {
    */
   discoveryKey(): string {
     return JSON.stringify([this.deps.router.enabled(), this.deps.catalog.list().map((definition) => [
-      definition.id, definition.availability ?? '', this.deps.catalog.isDisabled(definition.id),
+      definition.id, definition.derivedFrom ?? '', definition.availability ?? '', this.deps.catalog.isDisabled(definition.id),
       this.deps.catalog.enabledProfiles?.(definition.id) ?? []
     ])])
+  }
+
+  /** Builtin conversation engines plus user-derived ACP profiles that inherit their permission gate. */
+  conversationalHarnessIds(): readonly string[] {
+    const derived = this.deps.catalog.list()
+      .filter((definition) => isDerivedConversationHarness(definition))
+      .map((definition) => definition.id)
+    return derived.length ? [...CONVERSATION_HARNESS_IDS, ...derived] : CONVERSATION_HARNESS_IDS
+  }
+
+  isConversationalHarness(id: string): boolean {
+    return isConversationHarnessDefinition(this.deps.catalog.get(id) ?? { id })
   }
 
   /**

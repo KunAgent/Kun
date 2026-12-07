@@ -97,13 +97,16 @@ export class ControlDesktop {
     const game = value.enabled && (allowGame ?? this.gameEnabled)
     if (game && !this.gameCapable) throw Error('DESKTOP_GAME_UNAVAILABLE')
     const audio = game && (allowSystemAudio ?? this.systemAudio)
-    const unlock = value.enabled && unlockSupported && (allowUnlock ?? this.unlockConfigured ?? true)
+    const unlock = value.enabled && unlockSupported && (allowUnlock ?? this.unlockConfigured ?? this.deps.unlockPreference?.allowed() ?? true)
     this.enabled = false
     this.ports.beginStop()
     this.deps.unlock?.clear()
     const status = await this.command<DesktopAccessStatus>('configure', settings)
     if (revision !== this.revision || !current()) { await this.stopAll('authorization_changed'); throw Error('DESKTOP_AUTHORITY_CHANGED') }
-    if (allowUnlock !== undefined) this.unlockConfigured = allowUnlock
+    if (allowUnlock !== undefined) {
+      this.deps.unlockPreference?.set(allowUnlock)
+      this.unlockConfigured = allowUnlock
+    }
     this.gameEnabled = game; this.systemAudio = audio; this.unlockEnabled = status.enabled && unlock
     this.selected = this.selectedIds(status)
     this.virtualEnabled = status.virtualEnabled === true
@@ -139,7 +142,8 @@ export class ControlDesktop {
     this.systemAudio = this.gameEnabled
     this.selected = this.selectedIds(status)
     this.virtualEnabled = status.virtualEnabled === true
-    this.unlockEnabled = status.enabled && this.deps.unlockSupported?.() === true && (this.unlockConfigured ?? true)
+    this.unlockEnabled = status.enabled && this.deps.unlockSupported?.() === true &&
+      (this.unlockConfigured ?? this.deps.unlockPreference?.allowed() ?? true)
     this.enabled = status.enabled; this.cached = status; this.ports.reopen(); return this.localStatus(status)
   }
   capabilities() {
@@ -170,7 +174,7 @@ export class ControlDesktop {
   }
   private unlockAllowed(authority: DesktopAuthority) {
     return this.deps.unlockSupported?.() === true && this.enabled && this.unlockEnabled &&
-      Boolean(this.rpc && !this.rpc.closed) && authority.purpose !== 'desktop' && Boolean(authority.hostId) &&
+      Boolean(this.rpc && !this.rpc.closed) && Boolean(authority.hostId) &&
       authority.scopes.includes('desktop.view') && authority.scopes.includes('desktop.control') && authority.scopes.includes('desktop.unlock')
   }
   async invoke(method: string, params: unknown, authority: DesktopAuthority) {
@@ -202,9 +206,15 @@ export class ControlDesktop {
       if (!authority.scopes.includes('desktop.control') || !authority.scopes.includes('desktop.unlock')) throw Error('DESKTOP_CONTROL_REQUIRED')
       if (!this.unlockAllowed(authority) || !this.deps.unlock) throw Error('DESKTOP_UNLOCK_UNAVAILABLE')
       if (desktopActivityGate.busy()) throw Error('DESKTOP_BUSY')
-      return method === 'desktop.unlock.prepare'
-        ? this.deps.unlock.prepare(authority)
-        : this.deps.unlock.submit(authority, params as DesktopParams['desktop.unlock.submit'])
+      const revision = this.revision
+      const current = () => revision === this.revision && !this.stopping && !this.cleanupBlocked &&
+        this.unlockAllowed(authority) && authority.current()
+      const guarded = { ...authority, current }
+      if (method === 'desktop.unlock.prepare') return this.deps.unlock.prepare(guarded)
+      const key = randomUUID()
+      desktopActivityGate.claim(key, 'incoming')
+      try { return await this.deps.unlock.submit(guarded, params as DesktopParams['desktop.unlock.submit']) }
+      finally { desktopActivityGate.release(key) }
     }
     if (method === 'desktop.control.acquire' && !authority.scopes.includes('desktop.control')) throw Error('DESKTOP_CONTROL_REQUIRED')
     const starting = method === 'desktop.session.start' || method === 'desktop.virtual.start'
