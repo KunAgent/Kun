@@ -22,8 +22,7 @@ import { effectiveReadinessProvider, harnessProfile, harnessProfileKey, nativeHa
 import { readinessProbeEnvironment } from './harness-readiness-env.js'
 import { probeCursorSdkReadiness } from './cursor-sdk-readiness.js'
 import { cursorAccountListedModel } from './cursor-subscription-catalog.js'
-import { spawnCaptured } from './harness-detector.js'
-import { AGY_MODELS_TIMEOUT_MS, agyModelsHandshake } from './antigravity-readiness-probe.js'
+import { AGY_MODELS_TIMEOUT_MS, agyModelsHandshake, runAgyModelsProbe } from './antigravity-readiness-probe.js'
 import { harnessTurnPermissionMode } from './harness-turn-permissions.js'
 import { HarnessReadinessProofFile, type PersistedReadinessProof } from './harness-readiness-store.js'
 
@@ -655,8 +654,11 @@ export class HarnessReadinessService {
       case 'cursor-sdk': return probeCursorSdkReadiness(signal)
       case 'antigravity-cli': {
         const modelsTimeoutMs = Math.min(timeoutMs, AGY_MODELS_TIMEOUT_MS)
-        const result = await spawnCaptured(command, ['models'], { timeoutMs: modelsTimeoutMs, signal,
-          env: { ...nativeAgentNetworkEnv(definition, process.env, env), ...env } })
+        const result = await runAgyModelsProbe(command, {
+          timeoutMs: modelsTimeoutMs,
+          signal,
+          env: { ...nativeAgentNetworkEnv(definition, process.env, env), ...env }
+        })
         return agyModelsHandshake(result, modelsTimeoutMs)
       }
       default: return { ok: false, supported: false, detail: 'No supported non-inference readiness check for this transport' }

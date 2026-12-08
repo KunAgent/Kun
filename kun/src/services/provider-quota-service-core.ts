@@ -1,5 +1,5 @@
 import { scopedQuotaFetch, providerQuotaIdentity } from './provider-quota-security.js'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   ProviderQuotaListResponseSchema,
   type ProviderLocalCostSummary,
@@ -18,7 +18,7 @@ import { exactHostname, quotaErrorMessage } from './provider-quota-service-metri
 import { queryComposerSubscriptionQuota, type NativeSubscriptionProfileResolver } from './composer-subscription-quota.js'
 import type { ComposerSubscriptionQuotaQuery, ComposerSubscriptionQuotaResponse } from '../contracts/composer-subscription-quota.js'
 import type { SpawnCaptured } from '../harness/harness-detector.js'
-import { readAntigravityCliQuota } from './antigravity-cli-quota.js'
+import { readAntigravityCliQuota, type AntigravityQuotaLaunch } from './antigravity-cli-quota.js'
 import { ANTIGRAVITY_QUOTA_GUIDANCE, isAntigravitySubscriptionProfile } from './antigravity-native-quota-profile.js'
 
 export const QUOTA_TIMEOUT_MS = 12_000
@@ -101,6 +101,7 @@ export class ProviderQuotaService {
   private readonly subscriptionRuntime: Partial<SubscriptionQuotaRuntime>
   private readonly cache = new Map<string, { entry: ProviderQuotaEntry; fetchedAt: number }>()
   private readonly inflight = new Map<string, Promise<ProviderQuotaEntry>>()
+  private readonly antigravityInflight = new Map<string, Promise<Awaited<ReturnType<typeof readAntigravityCliQuota>>>>()
   private readonly subscriptionScopes = new Map<string, string>()
 
   constructor(private readonly options: {
@@ -220,7 +221,7 @@ export class ProviderQuotaService {
       const entry = { ...baseEntry, presetId: baseEntry.presetId ?? 'gemini-subscription',
         ...ANTIGRAVITY_QUOTA_GUIDANCE, metrics: [] }
       if (!provider.antigravityCli || provider.configured === false || !isAntigravitySubscriptionProfile(provider)) return entry
-      const result = await readAntigravityCliQuota(provider.antigravityCli, this.options.antigravitySpawn)
+      const result = await this.readAntigravityCliQuotaShared(provider.antigravityCli)
       return { ...entry, ...result, message: result.message, source: 'Antigravity CLI usage', updatedAt: this.nowIso() }
     }
     if (provider.configured === false) return { ...baseEntry, status: 'missing_credentials', metrics: [],
@@ -285,6 +286,23 @@ export class ProviderQuotaService {
         updatedAt: this.nowIso()
       }
     }
+  }
+
+  /** Share one live `agy` spawn when Usage panel and Composer probe the same login concurrently. */
+  private readAntigravityCliQuotaShared(launch: AntigravityQuotaLaunch) {
+    const key = createHash('sha256').update(JSON.stringify({
+      command: launch.command,
+      executableIdentity: launch.executableIdentity,
+      env: Object.entries(launch.env).sort(([a], [b]) => a.localeCompare(b))
+    })).digest('hex')
+    const pending = this.antigravityInflight.get(key)
+    if (pending) return pending
+    const request = readAntigravityCliQuota(launch, this.options.antigravitySpawn)
+      .finally(() => {
+        if (this.antigravityInflight.get(key) === request) this.antigravityInflight.delete(key)
+      })
+    this.antigravityInflight.set(key, request)
+    return request
   }
 }
 

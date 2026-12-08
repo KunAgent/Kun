@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { StringDecoder } from 'node:string_decoder'
 import type { ChildProcess } from 'node:child_process'
 import type { HarnessDefinition, HarnessId, HarnessStatus } from '../contracts/harness.js'
 import { harnessStatusReasonCode } from '../contracts/harness.js'
@@ -28,6 +29,40 @@ const DEFAULT_TTL_MS = 60_000
 const DETECTION_TIMEOUT_MS = 45_000
 const DEFAULT_VERSION_PATTERN = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/
 const MAX_CAPTURE_BYTES = 64 * 1024
+const STDIO_DRAIN_MS = 250
+
+function trimUtf8Tail(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text
+  let cut = Math.max(0, text.length - maxBytes)
+  while (cut < text.length && Buffer.byteLength(text.slice(cut), 'utf8') > maxBytes) cut += 1
+  return text.slice(cut)
+}
+
+async function drainStdio(child: ChildProcess, signal: AbortSignal): Promise<void> {
+  const streams = [child.stdout, child.stderr].filter(
+    (stream): stream is NonNullable<typeof stream> => Boolean(stream && !stream.readableEnded && !stream.destroyed)
+  )
+  if (!streams.length) return
+  const done = Promise.all(streams.map((stream) => new Promise<void>((resolve) => {
+    if (stream.readableEnded || stream.destroyed) return resolve()
+    const finish = () => {
+      stream.removeListener('end', finish)
+      stream.removeListener('close', finish)
+      stream.removeListener('error', finish)
+      resolve()
+    }
+    stream.once('end', finish)
+    stream.once('close', finish)
+    stream.once('error', finish)
+  })))
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const cap = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, STDIO_DRAIN_MS)
+    timer.unref?.()
+  })
+  try { await raceProbeAbort(Promise.race([done, cap]), signal) }
+  finally { if (timer) clearTimeout(timer) }
+}
 
 export type ProbeOptions = { signal?: AbortSignal; timeoutMs?: number }
 export type SpawnCapturedOptions = {
@@ -35,6 +70,8 @@ export type SpawnCapturedOptions = {
   signal?: AbortSignal
   env?: Record<string, string | undefined>
   cwd?: string
+  /** Bounded stdout collected so far, for probes that can settle on complete output. */
+  onStdout?: (stdout: string) => void
   /** Bounded stderr collected so far, for probes that can abort on a diagnostic. */
   onStderr?: (stderr: string) => void
 }
@@ -53,7 +90,8 @@ export const spawnCaptured: SpawnCaptured = async (command, args, options) => {
   let stdout = ''
   let stderr = ''
   let stdoutBytes = 0
-  let stderrBytes = 0
+  const stdoutDecoder = new StringDecoder('utf8')
+  const stderrDecoder = new StringDecoder('utf8')
   try {
     signal.throwIfAborted()
     pending = spawnOwnedProcess(command, args, {
@@ -63,16 +101,21 @@ export const spawnCaptured: SpawnCaptured = async (command, args, options) => {
     })
     child = await raceProbeAbort(pending, signal)
     signal.throwIfAborted()
-    child.stdout?.on('data', (chunk: Buffer) => {
-      const retained = chunk.subarray(0, Math.max(0, MAX_CAPTURE_BYTES - stdoutBytes))
-      stdout += retained.toString('utf8')
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      const retained = buf.subarray(0, Math.max(0, MAX_CAPTURE_BYTES - stdoutBytes))
       stdoutBytes += retained.length
+      if (retained.length > 0) {
+        stdout += stdoutDecoder.write(retained)
+        options.onStdout?.(stdout)
+      }
     })
-    child.stderr?.on('data', (chunk: Buffer) => {
-      const retained = chunk.subarray(0, Math.max(0, MAX_CAPTURE_BYTES - stderrBytes))
-      stderr += retained.toString('utf8')
-      stderrBytes += retained.length
-      if (retained.length > 0) options.onStderr?.(stderr)
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      if (buf.length === 0) return
+      // Retain the stderr tail so late auth/network errors survive noisy startup logs.
+      stderr = trimUtf8Tail(`${stderr}${stderrDecoder.write(buf)}`, MAX_CAPTURE_BYTES)
+      options.onStderr?.(stderr)
     })
     const process = child
     const exit = new Promise<number | null>((resolveExit) => {
@@ -82,9 +125,23 @@ export const spawnCaptured: SpawnCaptured = async (command, args, options) => {
     })
     const exitCode = await raceProbeAbort(exit, signal)
     signal.throwIfAborted()
+    await drainStdio(process, signal)
+    signal.throwIfAborted()
+    const stdoutTail = stdoutDecoder.end()
+    if (stdoutTail) {
+      stdout += stdoutTail
+      options.onStdout?.(stdout)
+    }
+    const stderrTail = stderrDecoder.end()
+    if (stderrTail) {
+      stderr = trimUtf8Tail(`${stderr}${stderrTail}`, MAX_CAPTURE_BYTES)
+      options.onStderr?.(stderr)
+    }
     return { stdout, stderr, timedOut: false, exitCode }
   } catch (error) {
     options.signal?.throwIfAborted()
+    stdout += stdoutDecoder.end()
+    stderr = trimUtf8Tail(`${stderr}${stderrDecoder.end()}`, MAX_CAPTURE_BYTES)
     return { stdout, stderr: stderr || redactApprovalSensitiveText(String(error)), timedOut: timeout.aborted, exitCode: null }
   } finally {
     if (child) await stopOwnedProcess(child, { graceMs: 0 }).catch(() => undefined)

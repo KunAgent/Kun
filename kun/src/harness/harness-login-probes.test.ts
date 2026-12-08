@@ -1,5 +1,5 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { probeHarnessLogin, type HarnessLoginProbeDeps } from './harness-login-probes.js'
@@ -47,6 +47,21 @@ describe('local login evidence', () => {
     expect(await probeHarnessLogin(def('antigravity'), { ...deps(), env: { GOOGLE_API_KEY: 'fixture' } })).toBe('unknown')
     await file('.config/gcloud/application_default_credentials.json', { type: 'authorized_user', refresh_token: 'fixture' })
     expect(await probeHarnessLogin(def('antigravity'), deps())).toBe('unknown')
+  })
+  it('checks Windows APPDATA gcloud ADC and avoids false signed-out for active Windows keyring profiles', async () => {
+    const winAppData = join(home, 'CustomRoaming')
+    expect(await probeHarnessLogin(def('antigravity'), { ...deps(), platform: 'win32', env: { AppData: winAppData } })).toBe('signed-out')
+    await mkdir(join(winAppData, 'gcloud'), { recursive: true })
+    await writeFile(join(winAppData, 'gcloud', 'application_default_credentials.json'), JSON.stringify({
+      type: 'authorized_user', refresh_token: 'fixture'
+    }))
+    expect(await probeHarnessLogin(def('antigravity'), { ...deps(), platform: 'win32', env: { AppData: winAppData } })).toBe('unknown')
+    expect(await probeHarnessLogin(def('antigravity'), {
+      providers: () => ({}), homeDir: homedir(), platform: 'win32', env: {}
+    })).toBe('unknown')
+    expect(await probeHarnessLogin(def('antigravity'), {
+      ...deps(), platform: 'win32', env: { agy_cli_force_file_token_storage: 'true' }
+    })).toBe('signed-out')
   })
   it('treats supported Devin/Windsurf key bindings as unverified', async () => {
     expect(await probeHarnessLogin(def('devin'), deps())).toBe('signed-out')

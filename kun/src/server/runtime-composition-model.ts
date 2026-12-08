@@ -1,3 +1,7 @@
+import { bindNativeAgentNetwork, nativeAgentNetworkEnv } from '../harness/native-agent-network.js'
+import { ANTIGRAVITY_DEFINITION } from '../harness/providers/antigravity.js'
+import { harnessProviderOverrides } from '../config/kun-config-harness-providers.js'
+import { applyLaunchOverride } from '../harness/providers/derive.js'
 import { refreshPublicCatalogs } from '../services/provider-catalog-operations.js'
 import { FigmaCredentialStore } from '../figma/figma-credential-store.js'
 import { FigmaReadService } from '../figma/figma-service.js'
@@ -606,12 +610,23 @@ export async function createRuntimeModelComposition(
     registry: modelConnections,
     claude: claudeConnections
   })
+  const antigravityNativeNetworkEnv = (): Record<string, string> => {
+    const override = harnessProviderOverrides(core.activeOptions.harnesses).antigravity
+    const definition = bindNativeAgentNetwork(
+      applyLaunchOverride(ANTIGRAVITY_DEFINITION, override),
+      core.activeOptions.nativeAgentNetwork
+    )
+    return { ...nativeAgentNetworkEnv(definition), ...definition.launch?.env }
+  }
   const officialProviderCli = new OfficialProviderCliService({
-    dataDir: core.activeOptions.dataDir
+    dataDir: core.activeOptions.dataDir,
+    installerNetwork: () => core.activeOptions.nativeAgentNetwork?.installer,
+    nativeNetworkEnv: antigravityNativeNetworkEnv
   })
   const officialProviderAuth = new OfficialProviderAuthService({
     dataDir: core.activeOptions.dataDir,
-    registry: modelConnections
+    registry: modelConnections,
+    nativeNetworkEnv: antigravityNativeNetworkEnv
   })
   const stopExtensionModelChanges = extensionModelProviders.onDidChange(() => { void replaceRoutedModelClients().catch(() => undefined) })
   const stopExtensionModelListener = () => { quotaRouting.stop(); stopExtensionModelChanges() }

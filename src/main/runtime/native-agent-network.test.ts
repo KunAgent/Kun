@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { NATIVE_CLI_DESTINATIONS } from '../../../kun/src/contracts/native-agent-destinations.js'
 const cliPolicy = (policy: Record<string, string>) => Object.fromEntries(Object.keys(NATIVE_CLI_DESTINATIONS).map((id) => [id, policy]))
-import { resolveNativeAgentNetworkSnapshot, refreshNativeAgentNetworkBeforeProbe } from './native-agent-network'
+import {
+  resolveNativeAgentNetworkSnapshot,
+  refreshNativeAgentNetworkBeforeProbe,
+  resetQuotaNetworkRefreshThrottle
+} from './native-agent-network'
 import { NATIVE_AGENT_NETWORK_ENV, consumeNativeAgentNetworkEnvironment } from '../../../kun/src/contracts/native-agent-network.js'
 
 vi.mock('electron', () => ({ session: { defaultSession: { resolveProxy: vi.fn(async () => 'DIRECT') } } }))
@@ -26,13 +30,18 @@ describe('desktop native Agent network policy', () => {
     )).toEqual({ installer: { source: 'direct' }, codex: { source: 'explicit-required' }, antigravity: { source: 'direct' }, 'claude-code': { source: 'direct' }, harnesses: cliPolicy({ source: 'direct' }) })
   })
 
-  it.each(['SOCKS5 127.0.0.1:1080', 'PROXY user:secret@proxy.invalid:8080', 'INVALID'])(
+  it.each(['SOCKS5 127.0.0.1:1080', 'SOCKS5 127.0.0.1:1080; DIRECT', 'PROXY user:secret@proxy.invalid:8080', 'INVALID'])(
   'does not guess unsupported or authenticated system policy: %s', async (rule) => {
     const snapshot = await resolveNativeAgentNetworkSnapshot(async () => rule)
     expect(snapshot).toEqual({ installer: { source: 'explicit-required' }, codex: { source: 'explicit-required' },
       antigravity: { source: 'explicit-required' },
       'claude-code': { source: 'explicit-required' }, harnesses: cliPolicy({ source: 'explicit-required' }) })
     expect(JSON.stringify(snapshot)).not.toContain('secret')
+  })
+
+  it('uses an explicit HTTP fallback after a valid SOCKS entry in multi-entry PAC rules', async () => {
+    const snapshot = await resolveNativeAgentNetworkSnapshot(async () => 'SOCKS5 127.0.0.1:1080; PROXY 127.0.0.1:7890; DIRECT')
+    expect(snapshot.antigravity).toEqual({ source: 'system', proxyUrl: 'http://127.0.0.1:7890/' })
   })
 
   it('removes private startup data before other children can inherit it', () => {
@@ -44,22 +53,38 @@ describe('desktop native Agent network policy', () => {
     expect(malformed).toEqual({})
   })
 
-  it('refreshes only explicit native connection actions through the owned runtime', async () => {
+  it('refreshes explicit native connection actions and throttles passive quota network refreshes', async () => {
+    resetQuotaNetworkRefreshThrottle()
+    let clock = 1_000
+    const opts = { nowMs: () => clock, passiveTtlMs: 30_000 }
     const send = vi.fn(async (_body: string) => ({ ok: true, status: 200 }))
-    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses', 'GET', send)
-    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/opencode/models', 'GET', send)
+    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses', 'GET', send, opts)
+    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/opencode/models', 'GET', send, opts)
     expect(send).not.toHaveBeenCalled()
-    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/codex/probe', 'POST', send)
+    // First passive quota read refreshes stale startup policy, then stays throttled inside TTL.
+    await refreshNativeAgentNetworkBeforeProbe('/v1/provider-quotas', 'GET', send, opts)
+    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/antigravity/subscription-quota?credential_mode=native-login', 'GET', send, opts)
+    expect(send).toHaveBeenCalledTimes(1)
+    clock += 31_000
+    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/antigravity/subscription-quota?credential_mode=native-login', 'GET', send, opts)
+    expect(send).toHaveBeenCalledTimes(2)
+    // Explicit actions always refresh regardless of TTL.
+    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/codex/probe', 'POST', send, opts)
     expect(JSON.parse(send.mock.calls[0]![0])).toEqual({ nativeAgentNetwork: {
       installer: { source: 'direct' }, codex: { source: 'direct' }, antigravity: { source: 'direct' }, 'claude-code': { source: 'direct' }, harnesses: cliPolicy({ source: 'direct' })
     } })
-    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/antigravity/test', 'POST', send)
-    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/claude-code/updates/start', 'POST', send)
-    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/kimi/test', 'POST', send)
-    expect(send).toHaveBeenCalledTimes(4)
+    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/antigravity/test', 'POST', send, opts)
+    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/claude-code/updates/start', 'POST', send, opts)
+    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/kimi/test', 'POST', send, opts)
+    await refreshNativeAgentNetworkBeforeProbe('/v1/provider-quotas?refresh=1', 'GET', send, opts)
+    await refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/antigravity/subscription-quota?credential_mode=native-login&refresh=1', 'GET', send, opts)
+    expect(send).toHaveBeenCalledTimes(8)
   })
 
-  it('fails a rejected refresh explicitly and tolerates an old runtime without the endpoint', async () => {
+  it('fails a rejected refresh explicitly and keeps passive quota reads best-effort', async () => {
+    resetQuotaNetworkRefreshThrottle()
+    await expect(refreshNativeAgentNetworkBeforeProbe('/v1/provider-quotas', 'GET',
+      async () => ({ ok: false, status: 500 }))).resolves.toBeUndefined()
     await expect(refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/claude-code/test', 'POST',
       async () => ({ ok: false, status: 500 }))).rejects.toThrow('could not be refreshed')
     await expect(refreshNativeAgentNetworkBeforeProbe('/v1/harnesses/claude-code/test', 'POST',

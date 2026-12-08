@@ -3,10 +3,19 @@ import { writeFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
+import { mergeProcessEnvironments } from './process-environment.js'
 import { windowsOwnedLauncherPath } from './windows-startup-native.js'
 
+// Covers cold .NET CLR startup, Defender scans on large agent binaries (e.g. agy.exe),
+// and exceeds the launcher's own 10s resume-gate wait.
+export const WINDOWS_LAUNCHER_READY_TIMEOUT_MS = 15_000
+
 type StopOptions = { graceMs?: number; timeoutMs?: number }
-type LaunchOptions = SpawnOptions & { ownerLossGraceMs?: number; beforeLaunch?: () => Promise<unknown> }
+type LaunchOptions = SpawnOptions & {
+  ownerLossGraceMs?: number
+  readyTimeoutMs?: number
+  beforeLaunch?: () => Promise<unknown>
+}
 type Launch = {
   directory: string; stopPath: string; launcherPid: number; exited: boolean
   stop?: Promise<void>; release?: Promise<void>
@@ -29,7 +38,17 @@ function windowsBatchSource(values: readonly string[]): string {
   if (values.some((value) => /[%!&|<>^"\r\n]/u.test(value))) {
     throw new Error('Use a single explicit shell command for arguments containing shell metacharacters')
   }
-  return values.map((value) => value && !/[\s()]/u.test(value) ? value : `"${value}"`).join(' ')
+  // Quote cmd.exe argument delimiters (whitespace, parentheses, comma, semicolon, equals).
+  return values.map((value) => value && !/[\s(),;=]/u.test(value) ? value : `"${value}"`).join(' ')
+}
+
+function windowsEnvValue(env: NodeJS.ProcessEnv | undefined, name: string): string | undefined {
+  if (!env) return undefined
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === lower && value !== undefined) return value
+  }
+  return undefined
 }
 
 export function windowsCommandLine(executable: string, args: readonly string[]): string {
@@ -54,7 +73,11 @@ export async function resolveWindowsExecutablePath(command: string, options: Spa
   const cwd = String(options.cwd ?? process.cwd())
   const paths = /[\\/]/u.test(command) || isAbsolute(command)
     ? [resolve(cwd, command)]
-    : String(environment[pathKey ?? 'PATH'] ?? '').split(';').map((part) => resolve(cwd, part, command))
+    : String(environment[pathKey ?? 'PATH'] ?? '')
+      .split(';')
+      .map((part) => part.trim().replace(/^"(.*)"$/u, '$1').trim())
+      .filter(Boolean)
+      .map((part) => resolve(cwd, part, command))
   const pathExtKey = Object.keys(environment).find((key) => key.toLowerCase() === 'pathext')
   const supported = ['.com', '.exe', '.bat', '.cmd']
   const extensions = String(environment[pathExtKey ?? 'PATHEXT'] ?? supported.join(';')).split(';')
@@ -74,13 +97,22 @@ async function prepareWindowsLaunch(command: string, args: readonly string[], op
   let executable = await resolveWindowsExecutablePath(command, options)
   let commandLine = windowsCommandLine(executable, args)
   if (/\.(?:cmd|bat)$/iu.test(executable)) {
-    // Batch commands require cmd.exe; reject metacharacters instead of silently
-    // treating a configured stdio argument as executable shell source.
-    if ([executable, ...args].some((value) => /[%!&|<>^\r\n]/u.test(value))) {
+    // Batch commands require cmd.exe; reject metacharacters in arguments instead of
+    // silently treating a configured stdio argument as executable shell source.
+    // Executable paths may contain `&` (e.g. `C:\Users\R&D\...`), which is literal
+    // inside quotes in `cmd /d /s /c`, while `%`, `!`, quotes, and newlines stay rejected.
+    if (args.some((value) => /[%!&|<>^"\r\n]/u.test(value)) || /[%!"\r\n]/u.test(executable)) {
       throw new Error('Use an executable or explicit shell for batch arguments containing shell metacharacters')
     }
-    commandLine = `${quoteWindowsArgument(process.env.ComSpec ?? 'cmd.exe')} /d /s /c "${windowsBatchSource([executable, ...args])}"`
-    executable = await resolveWindowsExecutablePath(process.env.ComSpec ?? 'cmd.exe', options)
+    const comspec = windowsEnvValue(options.env, 'ComSpec') ?? windowsEnvValue(process.env, 'ComSpec') ?? 'cmd.exe'
+    const quotedExe = /[\s(),;=&|<>^]/u.test(executable) ? `"${executable}"` : executable
+    const tail = args.length ? ` ${windowsBatchSource(args)}` : ''
+    commandLine = `${quoteWindowsArgument(comspec)} /d /s /c "${quotedExe}${tail}"`
+    executable = await resolveWindowsExecutablePath(comspec, options).catch(async (error) => {
+      if (isAbsolute(comspec)) throw error
+      const sysRoot = windowsEnvValue(options.env, 'SystemRoot') ?? windowsEnvValue(process.env, 'SystemRoot') ?? 'C:\\Windows'
+      return resolveWindowsExecutablePath(join(sysRoot, 'System32', 'cmd.exe'), options)
+    })
   }
   const launcher = windowsOwnedLauncherPath()
   if (stopping) throw new Error('Owned process admission is closed')
@@ -89,9 +121,13 @@ async function prepareWindowsLaunch(command: string, args: readonly string[], op
   const stopPath = join(directory, 'stop')
   const startPath = join(directory, 'resume')
   const configPath = join(directory, 'launch')
-  const environment = { ...(options.env ?? process.env) }
-  const ownerPid = Number(environment.KUN_PROCESS_STACK_OWNER_PID) || process.pid
-  const ownerBirth = environment.KUN_PROCESS_STACK_OWNER_BIRTH ?? '0'
+  // Deduplicate case-insensitive Windows keys so CreateProcessW never sees stale aliases.
+  const environment = mergeProcessEnvironments('win32', options.env ?? process.env)
+  // Scrubbed child environments (e.g. spawnCaptured) omit stack owner variables; inherit from host.
+  const ownerPidRaw = windowsEnvValue(environment, 'KUN_PROCESS_STACK_OWNER_PID') ?? process.env.KUN_PROCESS_STACK_OWNER_PID
+  const ownerPid = Number(ownerPidRaw) || process.pid
+  const ownerBirth =
+    windowsEnvValue(environment, 'KUN_PROCESS_STACK_OWNER_BIRTH') ?? process.env.KUN_PROCESS_STACK_OWNER_BIRTH ?? '0'
   try {
     await writeFile(configPath, [executable, commandLine, String(options.cwd ?? process.cwd()), statusPath, stopPath]
       .map((value) => Buffer.from(value).toString('base64')).concat([
@@ -99,10 +135,10 @@ async function prepareWindowsLaunch(command: string, args: readonly string[], op
         Buffer.from(startPath).toString('base64')
       ]).join('\n'), { mode: 0o600 })
   } catch (error) {
-    await rm(directory, { recursive: true, force: true })
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     throw error
   }
-  const { ownerLossGraceMs: _ownerLossGraceMs, beforeLaunch, ...spawnOptions } = options
+  const { ownerLossGraceMs: _ownerLossGraceMs, readyTimeoutMs, beforeLaunch, ...spawnOptions } = options
   const launcherOptions: SpawnOptions = {
     // The supervisor must outlive an abrupt owner exit long enough to enforce
     // its drain grace. Node's non-detached Windows Job would kill it immediately.
@@ -111,7 +147,7 @@ async function prepareWindowsLaunch(command: string, args: readonly string[], op
     ...spawnOptions, shell: false, windowsVerbatimArguments: false, detached: true, windowsHide: true,
     env: { ...environment, KUN_OWNED_LAUNCH_CONFIG: configPath }
   }
-  return { launcher, launcherOptions, directory, statusPath, stopPath, startPath, beforeLaunch }
+  return { launcher, launcherOptions, directory, statusPath, stopPath, startPath, readyTimeoutMs, beforeLaunch }
 }
 
 function launcherExited(child: ChildProcess, launch: Launch): boolean {
@@ -120,7 +156,7 @@ function launcherExited(child: ChildProcess, launch: Launch): boolean {
 
 function releaseWindowsLaunch(child: ChildProcess, launch: Launch): Promise<void> {
   if (launch.release) return launch.release
-  launch.release = rm(launch.directory, { recursive: true, force: true }).then(() => {
+  launch.release = rm(launch.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).then(() => {
     launches.delete(child)
     retired.add(child)
   }).catch((error) => { launch.release = undefined; throw error })
@@ -146,7 +182,7 @@ async function bindWindowsLaunch(child: ChildProcess, prepared: Awaited<ReturnTy
   })
   launches.set(child, launch)
   try {
-    const deadline = Date.now() + 5_000
+    const deadline = Date.now() + (prepared.readyTimeoutMs ?? WINDOWS_LAUNCHER_READY_TIMEOUT_MS)
     while (Date.now() < deadline) {
       if (stopping) throw new Error('Owned process admission closed during launch')
       const status = await readFile(statusPath, 'utf8').catch(() => '')

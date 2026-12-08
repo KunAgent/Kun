@@ -6,7 +6,7 @@ import { bindNativeAgentNetwork, nativeAgentNetworkEnv } from '../harness/native
 import { ANTIGRAVITY_DEFINITION } from '../harness/providers/antigravity.js'
 import { applyLaunchOverride } from '../harness/providers/derive.js'
 import { resolveExecutable } from '../process/owned-process.js'
-import { sdkProcessBaseEnv } from '../runtime/agent-sdk/sdk-process-environment.js'
+import { sdkProcessBaseEnv, withLoopbackProxyBypass } from '../runtime/agent-sdk/sdk-process-environment.js'
 import type { KunServeRuntimeOptions } from '../server/runtime-factory-types.js'
 import type { AntigravityQuotaLaunch } from './antigravity-cli-quota.js'
 import { appendNativeDevinQuotaProfile } from './devin-subscription-quota.js'
@@ -55,25 +55,77 @@ export async function resolveAntigravityQuotaProfiles(
 
 const alternateAuthEnv = new Set(['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'AGY_ADC_AUTH'])
 const fileLoginEnv = 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE'
+const activeProxyEnvKeys = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'GRPC_PROXY_EXP', 'GRPC_PROXY'])
+// Non-secret gRPC proxy and CA bundle settings inherited by normal `agy acp` turns.
+const extraNetworkEnvKeys = new Set([
+  'GRPC_PROXY_EXP', 'GRPC_PROXY', 'GRPC_DEFAULT_SSL_ROOTS_FILE_PATH',
+  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE'
+])
+const caseUnifiedEnvKeys = new Set([
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', fileLoginEnv, ...extraNetworkEnvKeys
+])
+const EXPLICIT_PROXY_REQUIRED_MESSAGE =
+  'System proxy rules for Antigravity use SOCKS or differ by destination. Configure explicit HTTP_PROXY/HTTPS_PROXY environment variables, then refresh quota.'
+
+function envValueCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const upper = name.toUpperCase()
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper && value !== undefined) return value
+  }
+  return undefined
+}
+
+function mergeProxyLaunchEnv(base: NodeJS.ProcessEnv, explicit: Record<string, string>): NodeJS.ProcessEnv {
+  const merged: NodeJS.ProcessEnv = { ...base, ...explicit }
+  for (const [key, value] of Object.entries(explicit)) {
+    const upper = key.toUpperCase()
+    if (!caseUnifiedEnvKeys.has(upper)) continue
+    // Overwrite differently-cased host keys (e.g. `https_proxy` when override sets `HTTPS_PROXY`)
+    // so spawnCaptured's base merge cannot retain a stale value under another casing.
+    for (const baseKey of Object.keys(base)) {
+      if (baseKey.toUpperCase() === upper && baseKey !== key) merged[baseKey] = value
+    }
+  }
+  return merged
+}
 
 async function resolveQuotaLaunch(options: AntigravityQuotaSettings, base: NodeJS.ProcessEnv): Promise<AntigravityQuotaLaunch | undefined> {
   const override = harnessProviderOverrides(options.harnesses).antigravity
   const definition = bindNativeAgentNetwork(applyLaunchOverride(ANTIGRAVITY_DEFINITION, override), options.nativeAgentNetwork)
   const explicit = definition.launch?.env ?? {}
-  const effective = { ...base, ...explicit }
+  const effective = mergeProxyLaunchEnv(base, explicit)
   // A protected or alternate auth route cannot borrow quota from an ambient Google login.
   if (Object.entries(effective).some(([key, value]) => alternateAuthEnv.has(key.toUpperCase()) && value?.trim()) ||
-    definition.launch?.secretEnv?.some(({ name }) => alternateAuthEnv.has(name) || name === fileLoginEnv ||
-      /^(HOME|USERPROFILE|PATH|XDG_.*|.*_PROXY)$/.test(name)) ||
+    definition.launch?.secretEnv?.some(({ name }) => alternateAuthEnv.has(name.toUpperCase()) || name.toUpperCase() === fileLoginEnv ||
+      /^(HOME|USERPROFILE|PATH|XDG_.*|.*_PROXY|GRPC_PROXY_EXP)$/i.test(name)) ||
     definition.launch?.args.some((arg) => /^--settings(?:=|$)/.test(arg))) return undefined
 
   let network: Record<string, string>
-  try { network = nativeAgentNetworkEnv(definition, base) } catch { return undefined }
-  const env = { ...harnessExecutableEnv(sdkProcessBaseEnv(effective)), ...network,
-    ...(effective[fileLoginEnv] ? { [fileLoginEnv]: effective[fileLoginEnv] } : {}) }
-  const candidate = acpHarnessBinaryOverride(options.harnesses, options.dataDir, 'antigravity') ?? 'agy'
-  const command = await resolveExecutable(candidate, { env })
-  return { command, executableIdentity: harnessExecutableIdentity(command), env }
+  try {
+    network = nativeAgentNetworkEnv(definition, base)
+  } catch {
+    return { executableIdentity: 'explicit-proxy-required', env: {}, networkError: EXPLICIT_PROXY_REQUIRED_MESSAGE }
+  }
+  const extraNetwork: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(effective)) {
+    if (value !== undefined && extraNetworkEnvKeys.has(key.toUpperCase())) extraNetwork[key] = value
+  }
+  const fileLoginValue = envValueCaseInsensitive(effective, fileLoginEnv)
+  const assembled: NodeJS.ProcessEnv = {
+    ...harnessExecutableEnv(sdkProcessBaseEnv(effective)),
+    ...extraNetwork,
+    ...network,
+    ...(fileLoginValue ? { [fileLoginEnv]: fileLoginValue } : {})
+  }
+  const hasProxy = Object.entries(assembled).some(([key, value]) =>
+    activeProxyEnvKeys.has(key.toUpperCase()) && Boolean(value?.trim())
+  )
+  const env: NodeJS.ProcessEnv = hasProxy ? withLoopbackProxyBypass(assembled) : assembled
+  const explicitCandidate = acpHarnessBinaryOverride(options.harnesses, options.dataDir, 'antigravity')
+  const command = explicitCandidate
+    ? await resolveExecutable(explicitCandidate, { env })
+    : (await resolveExecutable('agy', { env })) ?? (await resolveExecutable('antigravity', { env }))
+  return { command, executableIdentity: harnessExecutableIdentity(command, { env }), env }
 }
 
 export async function loadNativeAgentQuotaProfiles(

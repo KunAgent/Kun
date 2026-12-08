@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,8 +11,10 @@ import {
   OfficialProviderAuthService,
   OfficialProviderCliService,
   antigravityCliBinaryPath,
+  antigravityExecutableCandidates,
   installAntigravityCli,
-  resolveGeminiCliCommand
+  resolveGeminiCliCommand,
+  verifyOfficialProviderLogin
 } from './official-provider-cli.js'
 
 const roots: string[] = []
@@ -168,5 +171,60 @@ describe('official provider CLI authentication', () => {
     expect(spawnFn).toHaveBeenCalledWith('gemini', [], expect.objectContaining({
       stdio: 'inherit'
     }))
+  })
+
+  it('includes Windows default installer dirs, reads mixed-case Path, and unquotes PATH entries', () => {
+    const candidates = antigravityExecutableCandidates('agy.exe', {
+      Path: ';"C:\\Custom Tools\\agy";;',
+      UserProfile: 'C:\\Users\\Alice',
+      AppData: 'D:\\Roaming',
+      LocalAppData: 'D:\\Local'
+    }, 'win32')
+    expect(candidates).toEqual([
+      'C:\\Custom Tools\\agy\\agy.exe',
+      'C:\\Users\\Alice\\.local\\bin\\agy.exe',
+      'D:\\Local\\agy\\bin\\agy.exe',
+      'D:\\Roaming\\npm\\agy.exe',
+      'C:\\Users\\Alice\\.bun\\bin\\agy.exe'
+    ])
+  })
+
+  it('scrubs host secrets, injects native proxy env, and sets tmpdir when verifying Antigravity login', async () => {
+    vi.stubEnv('KUN_RUNTIME_TOKEN', 'runtime-secret')
+    try {
+      const dataDir = await mkdtemp(join(tmpdir(), 'kun-agy-verify-'))
+      roots.push(dataDir)
+      const binPath = antigravityCliBinaryPath(dataDir)
+      await mkdir(join(dataDir, 'provider-cli', 'antigravity'), { recursive: true })
+      await writeFile(binPath, 'fake-agy')
+      let seenOptions: Record<string, unknown> | undefined
+      const spawnFn = vi.fn((_cmd: string, _args: readonly string[], options: Record<string, unknown>) => {
+        seenOptions = options
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn()
+        })
+        queueMicrotask(() => {
+          child.stdout.write('gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n')
+          child.stdout.end()
+          child.stderr.end()
+          child.emit('exit', 0, null)
+        })
+        return child
+      })
+      const models = await verifyOfficialProviderLogin({
+        provider: 'antigravity',
+        dataDir,
+        nativeNetworkEnv: () => ({ HTTPS_PROXY: 'http://127.0.0.1:7890/' }),
+        spawnFn: spawnFn as never
+      })
+      expect(models).toEqual(['gemini-3.8-flash'])
+      expect(seenOptions?.cwd).toBe(tmpdir())
+      const childEnv = seenOptions?.env as Record<string, string | undefined>
+      expect(childEnv.HTTPS_PROXY).toBe('http://127.0.0.1:7890/')
+      expect(childEnv.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
+      expect(childEnv.KUN_RUNTIME_TOKEN).toBeUndefined()
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

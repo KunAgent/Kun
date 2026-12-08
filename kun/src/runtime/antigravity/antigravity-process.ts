@@ -2,11 +2,13 @@ import type { spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { sdkProcessBaseEnv } from '../agent-sdk/sdk-process-environment.js'
 import { spawnOwnedProcess, stopOwnedProcess, type SpawnOwnedProcessOptions } from '../../process/owned-process.js'
+import { mergeProcessEnvironments } from '../../process/process-environment.js'
 import { harnessExecutableEnv } from '../../harness/harness-executable-env.js'
 import { adaptAntigravityModelSelectionArgs } from './antigravity-model-selection.js'
 
 const MAX_STDOUT_BYTES = 8 * 1024 * 1024
 const MAX_STDERR_BYTES = 256 * 1024
+const STDIO_DRAIN_MS = 250
 
 type AntigravityProcessInput = {
   binaryPath: string
@@ -47,7 +49,7 @@ async function runAntigravityProcessOnce(input: AntigravityProcessInput): Promis
     cwd: input.cwd,
     // agy reaches Google services itself; an inherited proxy is part of its
     // network, unlike the shell tool's credential-free allow-list.
-    env: { ...harnessExecutableEnv(sdkProcessBaseEnv()), ...input.env },
+    env: mergeProcessEnvironments(process.platform, harnessExecutableEnv(sdkProcessBaseEnv()), input.env ?? {}),
     stdio: ['ignore', 'pipe', 'pipe'],
     shell: false
   }
@@ -116,19 +118,59 @@ async function runAntigravityProcessOnce(input: AntigravityProcessInput): Promis
     child.on('error', (error) => done(error))
     child.on('exit', (code) => {
       if (!input.spawnFn) void stopOwnedProcess(child, { graceMs: 0 }).catch(() => undefined)
-      if (settled) return
-      const tail = stdoutDecoder.end()
-      stdout += tail
-      emitLines(tail, true)
-      stderr = `${stderr}${stderrDecoder.end()}`.slice(-MAX_STDERR_BYTES)
-      if (input.signal.aborted) {
-        done(new Error('Antigravity CLI turn was aborted'))
-      } else if (timedOut) {
-        done(new Error(`Antigravity CLI turn exceeded ${input.timeoutMs}ms wall time`))
-      } else if (code !== 0) {
-        done(new Error(stderr.trim() || `Antigravity CLI exited with code ${code}`))
-      } else {
-        done()
+      const finalize = (): void => {
+        if (settled) return
+        const tail = stdoutDecoder.end()
+        stdout += tail
+        emitLines(tail, true)
+        stderr = `${stderr}${stderrDecoder.end()}`.slice(-MAX_STDERR_BYTES)
+        if (input.signal.aborted) {
+          done(new Error('Antigravity CLI turn was aborted'))
+        } else if (timedOut) {
+          done(new Error(`Antigravity CLI turn exceeded ${input.timeoutMs}ms wall time`))
+        } else if (code !== 0) {
+          done(new Error(stderr.trim() || `Antigravity CLI exited with code ${code}`))
+        } else {
+          done()
+        }
+      }
+      const openStreams = timedOut || input.signal.aborted ? [] : [child.stdout, child.stderr].filter(
+        (stream): stream is NonNullable<typeof stream> => Boolean(stream && !stream.readableEnded && !stream.destroyed)
+      )
+      if (!openStreams.length) {
+        finalize()
+        return
+      }
+      let remaining = openStreams.length
+      let finished = false
+      const drainTimer = setTimeout(() => {
+        if (finished) return
+        finished = true
+        finalize()
+      }, STDIO_DRAIN_MS)
+      drainTimer.unref?.()
+      const onStreamDone = (): void => {
+        if (finished) return
+        remaining -= 1
+        if (remaining <= 0) {
+          finished = true
+          clearTimeout(drainTimer)
+          finalize()
+        }
+      }
+      for (const stream of openStreams) {
+        let streamDone = false
+        const settleStream = (): void => {
+          if (streamDone) return
+          streamDone = true
+          stream.removeListener('end', settleStream)
+          stream.removeListener('close', settleStream)
+          stream.removeListener('error', settleStream)
+          onStreamDone()
+        }
+        stream.once('end', settleStream)
+        stream.once('close', settleStream)
+        stream.once('error', settleStream)
       }
     })
   })

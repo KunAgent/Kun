@@ -8,9 +8,9 @@ import type { HarnessModelCatalog } from '../contracts/harness-models.js'
 import { resolveExecutable } from '../process/owned-process.js'
 import { harnessExecutableEnv } from './harness-executable-env.js'
 import { harnessExecutableIdentity } from './harness-executable-identity.js'
-import { spawnCaptured, type SpawnCaptured } from './harness-detector.js'
+import { type SpawnCaptured } from './harness-detector.js'
 import { nativeAgentNetworkEnv } from './native-agent-network.js'
-import { AGY_MODELS_TIMEOUT_MS, agyModelCatalog } from './antigravity-readiness-probe.js'
+import { AGY_MODELS_TIMEOUT_MS, agyModelCatalog, runAgyModelsProbe } from './antigravity-readiness-probe.js'
 
 const CACHE_MS = 10 * 60_000
 const FAILURE_CACHE_MS = 30_000
@@ -70,8 +70,11 @@ export class AntigravityModelProbe {
     if (!candidate) return EMPTY
     const command = await (this.deps.resolve ?? ((name: string) => resolveExecutable(name, { env: harnessExecutableEnv() })))(candidate)
     if (!command) return EMPTY
-    const result = await (this.deps.spawn ?? spawnCaptured)(command, ['models'], { timeoutMs: AGY_MODELS_TIMEOUT_MS,
-      env: { ...nativeAgentNetworkEnv(definition), ...definition.launch?.env } })
+    const result = await runAgyModelsProbe(command, {
+      timeoutMs: AGY_MODELS_TIMEOUT_MS,
+      spawn: this.deps.spawn,
+      env: { ...nativeAgentNetworkEnv(definition), ...definition.launch?.env }
+    })
     return agyModelCatalog(result.stdout)
   }
 

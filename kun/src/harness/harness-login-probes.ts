@@ -15,6 +15,7 @@ export type HarnessLoginProbeDeps = {
   /** Retained for compatibility; Gemini OAuth is not an agy credential. */
   geminiCredentialsPath?: string
   homeDir?: string
+  platform?: NodeJS.Platform
   env?: Record<string, string | undefined>
   signal?: AbortSignal
   spawnCaptured?: SpawnCaptured

@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { windowsStartupDirectory } from './windows-startup-native.js'
 import { inspectRuntimeProcess } from '../server/runtime-process-identity.js'
-import { resolveWindowsExecutablePath, windowsCommandLine } from './owned-process-windows.js'
+import { resolveWindowsExecutablePath, WINDOWS_LAUNCHER_READY_TIMEOUT_MS, windowsCommandLine } from './owned-process-windows.js'
 import { quoteWindowsArgument, spawnWindowsOwnedProcess, stopWindowsOwnedProcess, shutdownWindowsOwnedProcesses, resumeWindowsOwnedProcessAdmission } from './owned-process-windows.js'
 
 function alive(pid: number): boolean {
@@ -88,6 +88,25 @@ describe('Windows executable argument encoding', () => {
     expect(quoteWindowsArgument('a b')).toBe('"a b"')
     expect(quoteWindowsArgument('a"b')).toBe('"a\\"b"')
     expect(quoteWindowsArgument('C:\\some path\\')).toBe('"C:\\some path\\\\"')
+  })
+
+  it('skips empty Windows PATH segments, unquotes directory entries, and quotes cmd delimiter args', async () => {
+    expect(WINDOWS_LAUNCHER_READY_TIMEOUT_MS).toBeGreaterThanOrEqual(15_000)
+    expect(windowsCommandLine('cmd.exe', ['/d', '/s', '/c', 'tool.cmd', '--model=gemini', 'a,b', 'c;d']))
+      .toBe('cmd.exe /d /s /c "tool.cmd "--model=gemini" "a,b" "c;d""')
+    const cwdDir = await mkdtemp(join(tmpdir(), 'kun-win-cwd-'))
+    const binDir = await mkdtemp(join(tmpdir(), 'kun-win bin-'))
+    try {
+      await writeFile(join(cwdDir, 'agy.exe'), 'cwd-hijack')
+      await expect(resolveWindowsExecutablePath('agy', { cwd: cwdDir, env: { PATH: ';; ;' } }))
+        .rejects.toMatchObject({ code: 'ENOENT' })
+      await writeFile(join(binDir, 'agy.exe'), 'real-binary')
+      expect(await resolveWindowsExecutablePath('agy', { cwd: cwdDir, env: { Path: `;"${binDir}";` } }))
+        .toBe(join(binDir, 'agy.exe'))
+    } finally {
+      await rm(cwdDir, { recursive: true, force: true })
+      await rm(binDir, { recursive: true, force: true })
+    }
   })
 })
 

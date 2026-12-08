@@ -1,7 +1,7 @@
 import { isAntigravityOrchestrator } from '@kun/provider-catalog'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { HarnessDefinition } from '../../contracts/harness.js'
 import { resolveExecutable } from '../../process/owned-process.js'
 import { harnessExecutableEnv } from '../harness-executable-env.js'
@@ -56,19 +56,49 @@ export const ANTIGRAVITY_DEFINITION: HarnessDefinition = {
   builtin: true
 }
 
+function providerEnvValue(env: ProviderEnv | undefined, name: string): string | undefined {
+  if (!env) return undefined
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === lower && value !== undefined) return value
+  }
+  return undefined
+}
+
+function antigravityAdcPaths(env: ProviderEnv, home: string, platform: NodeJS.Platform = process.platform): string[] {
+  const explicit = providerEnvValue(env, 'GOOGLE_APPLICATION_CREDENTIALS')
+  if (explicit) return [explicit]
+  const cloudSdk = providerEnvValue(env, 'CLOUDSDK_CONFIG')
+  if (cloudSdk) return [join(cloudSdk, 'application_default_credentials.json')]
+  const posixDefault = join(home, '.config', 'gcloud', 'application_default_credentials.json')
+  if (platform !== 'win32') return [posixDefault]
+  const appData = providerEnvValue(env, 'APPDATA') || join(home, 'AppData', 'Roaming')
+  return [join(appData, 'gcloud', 'application_default_credentials.json'), posixDefault]
+}
+
 async function probeAntigravityLogin(deps: HarnessLoginProbeDeps, env: ProviderEnv): Promise<HarnessLoginState> {
   if (probeProviderCredential(deps.providers(), 'antigravity-cli') === 'unknown' ||
-      nonempty(env.GOOGLE_API_KEY) || nonempty(env.GEMINI_API_KEY)) return 'unknown'
-  const home = deps.homeDir ?? env.HOME ?? env.USERPROFILE ?? homeOf({})
+      nonempty(providerEnvValue(env, 'GOOGLE_API_KEY')) ||
+      nonempty(providerEnvValue(env, 'GEMINI_API_KEY'))) return 'unknown'
+  const platform = deps.platform ?? process.platform
+  const home = deps.homeDir ?? providerEnvValue(env, 'HOME') ?? providerEnvValue(env, 'USERPROFILE') ?? homeOf({})
   if ((await antigravityCredentialEvidence({ ...env, HOME: home }, {
-    spawn: deps.spawnCaptured, signal: deps.signal
+    platform, spawn: deps.spawnCaptured, signal: deps.signal
   })).configured) return 'unknown'
-  const adcPath = env.GOOGLE_APPLICATION_CREDENTIALS ?? join(
-    env.CLOUDSDK_CONFIG ?? join(home, '.config', 'gcloud'), 'application_default_credentials.json'
-  )
-  const adc = await readJsonFile(adcPath)
-  return adc && (adc.type === 'authorized_user' || adc.type === 'service_account' || adc.type === 'external_account')
-    ? 'unknown' : 'signed-out'
+  const adcSource = { ...deps.env, ...env }
+  for (const adcPath of antigravityAdcPaths(adcSource, home, platform)) {
+    const adc = await readJsonFile(adcPath)
+    if (adc && (adc.type === 'authorized_user' || adc.type === 'service_account' || adc.type === 'external_account')) {
+      return 'unknown'
+    }
+  }
+  // On Windows, agy can store OAuth credentials in Windows Credential Manager (no token file).
+  // Avoid falsely marking the active OS user as signed-out unless file storage is explicitly forced.
+  const forceFile = providerEnvValue(adcSource, 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE')?.trim() ?? ''
+  if (platform === 'win32' && !/^(?:1|true|yes)$/iu.test(forceFile) && resolve(home) === resolve(homedir())) {
+    return 'unknown'
+  }
+  return 'signed-out'
 }
 
 /** Google application default credentials with the fields a client actually needs. */
@@ -131,8 +161,7 @@ export const ANTIGRAVITY_MODULE: AgentProviderModule = {
     envKeys: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS'],
     evidenceEnvKeys: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
     pointerEnvKeys: ['CLOUDSDK_CONFIG', 'GOOGLE_APPLICATION_CREDENTIALS'],
-    files: (env, home) => [env.GOOGLE_APPLICATION_CREDENTIALS ||
-      join(env.CLOUDSDK_CONFIG || join(home, '.config/gcloud'), 'application_default_credentials.json')],
+    files: (env, home) => antigravityAdcPaths(env, home),
     // agy rewrites settings.json when switching session models/efforts; credentials live in files + snapshotEvidence.
     configured: (context) => (context.selected.GOOGLE_APPLICATION_CREDENTIALS
       ? [context.selected.GOOGLE_APPLICATION_CREDENTIALS] : context.files()).some(adcConfigured),

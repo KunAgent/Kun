@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { agyModelCatalog, agyModelIds, agyModelsHandshake } from './antigravity-readiness-probe.js'
+import { tmpdir } from 'node:os'
+import { describe, expect, it, vi } from 'vitest'
+import type { SpawnCaptured } from './harness-detector.js'
+import { AGY_MODELS_IDLE_GRACE_MS, agyModelCatalog, agyModelIds, agyModelsHandshake, runAgyModelsProbe } from './antigravity-readiness-probe.js'
 
 const LIST = 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)\nclaude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n'
 
@@ -39,5 +41,22 @@ describe('agy model catalog', () => {
     const result = agyModelsHandshake({ stdout: LIST, stderr: '', exitCode: 0, timedOut: false })
     expect(result.catalog?.models).toEqual(['gemini-3.8-flash', 'claude-sonnet-4-6', 'gpt-oss-120b'])
     expect(result.models).toEqual(expect.arrayContaining(['gemini-3.8-flash', 'gemini-3.8-flash-high', 'gpt-oss-120b-medium']))
+  })
+  it('runs agy models from tmpdir without auto-update and settles once stdout goes quiet', async () => {
+    vi.useFakeTimers()
+    try {
+      const spawn = vi.fn<SpawnCaptured>((_command, _args, options) => new Promise((_resolve, reject) => {
+        expect(options.cwd).toBe(tmpdir())
+        expect(options.env?.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
+        options.onStdout?.(LIST)
+        options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      }))
+      const pending = runAgyModelsProbe('/bin/agy', { spawn })
+      await vi.advanceTimersByTimeAsync(AGY_MODELS_IDLE_GRACE_MS)
+      const outcome = await pending
+      expect(outcome).toMatchObject({ exitCode: 0, timedOut: false, stdout: LIST })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

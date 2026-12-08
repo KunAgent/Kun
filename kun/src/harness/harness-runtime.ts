@@ -183,7 +183,7 @@ export function createHarnessComposition(
     resolveSecretEnv: deps.resolveSecretEnv, onCatalog
   })
   const piModels = new PiModelProbe({ binaryPath: (id) => harnessCommandOverride(options().harnesses, id), resolveSecretEnv: deps.resolveSecretEnv, onCatalog })
-  const antigravityModels = new AntigravityModelProbe({ binaryPath: (id) => harnessCommandOverride(options().harnesses, id) ?? binaryEnvOverride(id), onCatalog })
+  const antigravityModels = new AntigravityModelProbe({ binaryPath: (id) => acpHarnessBinaryOverride(options().harnesses, options().dataDir, id), onCatalog })
   const liveProbedModels = (definition: HarnessDefinition): string[] | undefined =>
     definition.transport === 'acp'
       ? acpModels.peek(definition)

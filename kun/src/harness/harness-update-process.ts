@@ -17,7 +17,7 @@ export async function runHarnessUpdater(input: {
   }
   Object.assign(env, { CI: '1', NONINTERACTIVE: '1', FORCE_COLOR: '0' })
   let command = input.command, args = input.args
-  if (process.platform === 'win32' && /(?:\.cmd|\.bat)$/.test(command)) {
+  if (process.platform === 'win32' && /(?:\.cmd|\.bat)$/i.test(command)) {
     const quote = (value: string) => `'${value.replaceAll("'", "''")}'`
     args = ['-NoProfile', '-NonInteractive', '-Command', `& ${[command, ...args].map(quote).join(' ')}; exit $LASTEXITCODE`]
     command = 'powershell.exe'

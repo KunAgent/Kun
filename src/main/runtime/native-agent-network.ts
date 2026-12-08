@@ -24,13 +24,28 @@ export async function resolveNativeAgentNetworkSnapshot(
     let policy: NativeAgentNetworkPolicy
     try {
       const choices = await Promise.all(urls.map(async (url) => {
-        const first = (await resolveRules(url)).split(';')[0]?.trim() ?? ''
-        if (first.toUpperCase() === 'DIRECT') return ''
-        const [kind = '', target = ''] = first.split(/\s+/, 2)
-        const proxyUrl = electronProxyRuleUrl(kind, target)
-        const parsed = NativeAgentNetworkSnapshot.safeParse({ codex: { source: 'system', proxyUrl } })
-        if (!parsed.success) throw new Error('Unsupported native Agent proxy policy')
-        return proxyUrl
+        const entries = (await resolveRules(url)).split(';').map((entry) => entry.trim()).filter(Boolean)
+        if (!entries.length) throw new Error('Unsupported native Agent proxy policy')
+        let sawUnsupportedSocks = false
+        for (const entry of entries) {
+          if (entry.toUpperCase() === 'DIRECT') {
+            // Never downgrade a SOCKS-first rule to DIRECT.
+            if (sawUnsupportedSocks) throw new Error('Unsupported native Agent proxy policy')
+            return ''
+          }
+          const [kind = '', target = ''] = entry.split(/\s+/, 2)
+          const proxyUrl = electronProxyRuleUrl(kind, target)
+          if (!proxyUrl) throw new Error('Unsupported native Agent proxy policy')
+          const upperKind = kind.toUpperCase()
+          if (upperKind === 'SOCKS' || upperKind === 'SOCKS4' || upperKind === 'SOCKS5') {
+            sawUnsupportedSocks = true
+            continue
+          }
+          const parsed = NativeAgentNetworkSnapshot.safeParse({ codex: { source: 'system', proxyUrl } })
+          if (!parsed.success) throw new Error('Unsupported native Agent proxy policy')
+          return proxyUrl
+        }
+        throw new Error('Unsupported native Agent proxy policy')
       }))
       policy = choices.some((choice) => choice !== choices[0])
         ? { source: 'explicit-required' }
@@ -52,16 +67,46 @@ export async function nativeAgentNetworkLaunchEnvironment(): Promise<NodeJS.Proc
   return { [NATIVE_AGENT_NETWORK_ENV]: JSON.stringify(await resolveNativeAgentNetworkSnapshot()) }
 }
 
+export const QUOTA_PASSIVE_NETWORK_REFRESH_TTL_MS = 30_000
+let lastQuotaNetworkSyncAt = 0
+
+export function resetQuotaNetworkRefreshThrottle(): void {
+  lastQuotaNetworkSyncAt = 0
+}
+
+function classifyQuotaRoute(path: string, method: string): 'none' | 'passive' | 'explicit' {
+  if (method !== 'GET') return 'none'
+  const queryIndex = path.indexOf('?')
+  const pathname = queryIndex >= 0 ? path.slice(0, queryIndex) : path
+  if (pathname !== '/v1/provider-quotas' && !/^\/v1\/harnesses\/[^/]+\/subscription-quota$/u.test(pathname)) return 'none'
+  if (queryIndex >= 0 && new URLSearchParams(path.slice(queryIndex + 1)).get('refresh') === '1') return 'explicit'
+  return 'passive'
+}
+
 /** Explicit refresh shares the owned runtime endpoint; no proxy values reach its caller. */
 export async function refreshNativeAgentNetworkBeforeProbe(
   path: string,
   method: string,
-  send: (body: string) => Promise<{ ok: boolean; status: number }>
+  send: (body: string) => Promise<{ ok: boolean; status: number }>,
+  options?: { nowMs?: () => number; passiveTtlMs?: number }
 ): Promise<void> {
-  if (method !== 'POST' || !/^\/v1\/harnesses\/[^/]+\/(?:probe|test|install|updates\/(?:check|start|activate|rollback))(?:\?|$)/u.test(path)) return
+  const isHarnessAction = method === 'POST' &&
+    /^\/v1\/harnesses\/[^/]+\/(?:probe|test|install|updates\/(?:check|start|activate|rollback))(?:\?|$)/u.test(path)
+  const quotaRoute = isHarnessAction ? 'none' : classifyQuotaRoute(path, method)
+  if (!isHarnessAction && quotaRoute === 'none') return
+  const now = (options?.nowMs ?? Date.now)()
+  const ttl = options?.passiveTtlMs ?? QUOTA_PASSIVE_NETWORK_REFRESH_TTL_MS
+  if (quotaRoute === 'passive' && lastQuotaNetworkSyncAt > 0 && now - lastQuotaNetworkSyncAt < ttl) return
   // Test/old hosts without an Electron session have no desktop policy to refresh.
   const snapshot = await resolveNativeAgentNetworkSnapshot()
   const result = await send(JSON.stringify({ nativeAgentNetwork: snapshot }))
-  if (result.status === 404 || result.status === 405) return
-  if (!result.ok) throw new Error('Native Agent network policy could not be refreshed. Retry the connection check.')
+  if (result.status === 404 || result.status === 405) {
+    lastQuotaNetworkSyncAt = now
+    return
+  }
+  if (!result.ok) {
+    if (quotaRoute === 'passive') return
+    throw new Error('Native Agent network policy could not be refreshed. Retry the connection check.')
+  }
+  lastQuotaNetworkSyncAt = now
 }

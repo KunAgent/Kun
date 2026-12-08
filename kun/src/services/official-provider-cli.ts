@@ -1,6 +1,6 @@
 import type { spawn, SpawnOptions } from 'node:child_process'
 import { spawnOwnedProcess, stopOwnedProcess } from '../process/owned-process.js'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants, createWriteStream, existsSync } from 'node:fs'
 import {
   chmod,
@@ -8,11 +8,13 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  rename,
   rm,
   stat
 } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, delimiter, dirname, join } from 'node:path'
+import { basename, dirname, join, posix, win32 } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import * as yauzl from 'yauzl'
@@ -26,8 +28,16 @@ import {
   type ModelConnectionCliAuthRequest,
   type ModelConnectionSnapshot
 } from '../contracts/model-connections.js'
+import type { NativeAgentNetworkPolicy } from '../contracts/native-agent-network.js'
+import { createProxyFetch } from '../adapters/model/proxy-fetch.js'
 import { GeminiCliOAuthSource } from '../adapters/model/gemini-cli-oauth.js'
+import { buildHarnessEnv } from '../harness/harness-env.js'
+import { harnessExecutableEnv } from '../harness/harness-executable-env.js'
+import { sdkProcessBaseEnv } from '../runtime/agent-sdk/sdk-process-environment.js'
 import type { ModelConnectionRegistry } from './model-connection-registry.js'
+
+const MAX_ANTIGRAVITY_BINARY_BYTES = 512 * 1024 * 1024
+const CAPTURE_DRAIN_MS = 250
 
 export type OfficialProviderCliId = ModelConnectionCliAuthRequest['provider']
 
@@ -107,15 +117,16 @@ export function antigravityCliBinaryPath(dataDir: string): string {
 
 export function resolveAntigravityCliCommand(
   dataDir: string,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
 ): OfficialProviderCliCommand | undefined {
-  const executable = antigravityCliBinaryName()
-  const pathCandidates = executableCandidates(executable, env)
+  const executable = antigravityCliBinaryName(platform)
+  const pathCandidates = executableCandidates(executable, env, platform)
   const command = [
-    antigravityCliBinaryPath(dataDir),
+    join(dataDir, 'provider-cli', 'antigravity', executable),
     ...pathCandidates,
     // Older GUI-managed installs used the full upstream binary name.
-    ...executableCandidates(process.platform === 'win32' ? 'antigravity.exe' : 'antigravity', env)
+    ...executableCandidates(platform === 'win32' ? 'antigravity.exe' : 'antigravity', env, platform)
   ].find((candidate) => existsSync(candidate))
   return command
     ? { provider: 'antigravity', command, args: [], displayName: 'Antigravity CLI' }
@@ -123,10 +134,11 @@ export function resolveAntigravityCliCommand(
 }
 
 export function resolveGeminiCliCommand(
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
 ): OfficialProviderCliCommand | undefined {
-  const executable = process.platform === 'win32' ? 'gemini.cmd' : 'gemini'
-  const command = executableCandidates(executable, env).find((candidate) => existsSync(candidate))
+  const executable = platform === 'win32' ? 'gemini.cmd' : 'gemini'
+  const command = executableCandidates(executable, env, platform).find((candidate) => existsSync(candidate))
   if (command) {
     return {
       provider: 'gemini-cli',
@@ -138,14 +150,28 @@ export function resolveGeminiCliCommand(
   return undefined
 }
 
+function resolveInstallerFetch(
+  fetchImpl: typeof fetch | undefined,
+  policy: NativeAgentNetworkPolicy | undefined
+): typeof fetch {
+  if (fetchImpl) return fetchImpl
+  const explicitProxy = envValue(process.env, 'HTTPS_PROXY') ?? envValue(process.env, 'HTTP_PROXY') ?? envValue(process.env, 'ALL_PROXY')
+  if (explicitProxy?.trim()) return createProxyFetch(explicitProxy.trim()) ?? fetch
+  if (policy?.source === 'explicit-required') {
+    throw new Error('Installer system proxy rules require explicit HTTP_PROXY/HTTPS_PROXY environment variables.')
+  }
+  return policy?.source === 'system' ? (createProxyFetch(policy.proxyUrl) ?? fetch) : fetch
+}
+
 export async function installAntigravityCli(options: {
   dataDir: string
   fetchImpl?: typeof fetch
+  network?: NativeAgentNetworkPolicy
   onProgress?: (receivedBytes: number, totalBytes: number) => void
 }): Promise<OfficialProviderCliCommand> {
   const asset = antigravityCliAsset()
   if (!asset) throw new Error(`Antigravity CLI does not support ${process.platform}/${process.arch}`)
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = resolveInstallerFetch(options.fetchImpl, options.network)
   const temporaryRoot = await mkdtemp(join(tmpdir(), 'kun-antigravity-install-'))
   const archivePath = join(temporaryRoot, asset.name)
   const extractDir = join(temporaryRoot, 'extract')
@@ -188,8 +214,19 @@ export async function installAntigravityCli(options: {
       throw new Error(`${asset.binaryName} was not found in ${basename(asset.name)}`)
     }
     await mkdir(dirname(destination), { recursive: true, mode: 0o700 })
-    await copyFile(extracted, destination)
-    if (process.platform !== 'win32') await chmod(destination, 0o755)
+    const staged = `${destination}.${randomUUID()}.tmp`
+    await copyFile(extracted, staged)
+    if (process.platform !== 'win32') await chmod(staged, 0o755)
+    try {
+      await rename(staged, destination)
+    } catch (error) {
+      await rm(staged, { force: true }).catch(() => undefined)
+      const code = (error as NodeJS.ErrnoException | undefined)?.code
+      if (process.platform === 'win32' && (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES')) {
+        throw new Error('Antigravity CLI executable is currently in use. Stop active Antigravity sessions and retry installation.')
+      }
+      throw error
+    }
     return {
       provider: 'antigravity',
       command: destination,
@@ -205,6 +242,7 @@ export async function verifyOfficialProviderLogin(options: {
   provider: OfficialProviderCliId
   dataDir: string
   geminiOAuthSource?: GeminiCliOAuthSource
+  nativeNetworkEnv?: () => Record<string, string>
   spawnFn?: typeof spawn
 }): Promise<string[]> {
   if (options.provider === 'gemini-cli') {
@@ -217,11 +255,13 @@ export async function verifyOfficialProviderLogin(options: {
     command.command,
     [...command.args, 'models'],
     60_000,
-    options.spawnFn
+    options.spawnFn,
+    options.nativeNetworkEnv?.()
   )
   const catalog = parseAntigravityModelCatalog(output.stdout)
   const models: string[] = catalog.models.map((model) => model.id)
   if (models.length === 0) {
+    if (output.timedOut) throw new Error(`${command.command} login verification timed out`)
     throw new Error(output.stderr.trim() || 'Antigravity CLI login could not be verified')
   }
   return models
@@ -249,6 +289,8 @@ export class OfficialProviderCliService {
   constructor(private readonly options: {
     dataDir: string
     fetchImpl?: typeof fetch
+    installerNetwork?: () => NativeAgentNetworkPolicy | undefined
+    nativeNetworkEnv?: () => Record<string, string>
     legacyBinaryPaths?: readonly string[]
   }) {}
 
@@ -270,6 +312,7 @@ export class OfficialProviderCliService {
     this.installPromise = installAntigravityCli({
       dataDir: this.options.dataDir,
       ...(this.options.fetchImpl ? { fetchImpl: this.options.fetchImpl } : {}),
+      ...(this.options.installerNetwork ? { network: this.options.installerNetwork() } : {}),
       onProgress: (receivedBytes, totalBytes) => {
         this.download = { status: 'downloading', receivedBytes, totalBytes }
       }
@@ -298,9 +341,16 @@ export class OfficialProviderCliService {
     await this.importLegacyInstall()
     const command = resolveAntigravityCliCommand(this.options.dataDir)
     if (!command) throw new Error('Antigravity CLI is not installed')
-    const output = await captureProcess(command.command, [...command.args, 'models'], 60_000, spawnFn)
+    const output = await captureProcess(
+      command.command,
+      [...command.args, 'models'],
+      60_000,
+      spawnFn,
+      this.options.nativeNetworkEnv?.()
+    )
     const catalog = parseAntigravityModelCatalog(output.stdout)
     if (catalog.models.length === 0) {
+      if (output.timedOut) throw new Error(`${command.command} login verification timed out`)
       throw new Error(output.stderr.trim() || 'Antigravity CLI returned no subscription models')
     }
     return catalog
@@ -346,7 +396,7 @@ async function trustedLegacyBinary(path: string): Promise<boolean> {
       && !file.isSymbolicLink()
       && file.nlink === 1
       && file.size > 0
-      && file.size <= 100 * 1024 * 1024
+      && file.size <= MAX_ANTIGRAVITY_BINARY_BYTES
   } catch {
     return false
   }
@@ -357,6 +407,7 @@ export class OfficialProviderAuthService {
     dataDir: string
     registry: ModelConnectionRegistry
     geminiOAuthSource?: GeminiCliOAuthSource
+    nativeNetworkEnv?: () => Record<string, string>
     spawnFn?: typeof spawn
   }) {}
 
@@ -368,6 +419,9 @@ export class OfficialProviderAuthService {
       dataDir: this.options.dataDir,
       ...(this.options.geminiOAuthSource
         ? { geminiOAuthSource: this.options.geminiOAuthSource }
+        : {}),
+      ...(this.options.nativeNetworkEnv
+        ? { nativeNetworkEnv: this.options.nativeNetworkEnv }
         : {}),
       ...(this.options.spawnFn ? { spawnFn: this.options.spawnFn } : {})
     })
@@ -403,22 +457,50 @@ function requirePreset(id: string) {
   return preset
 }
 
+function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === lower && value !== undefined) return value
+  }
+  return undefined
+}
+
+export function antigravityExecutableCandidates(
+  executable: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  return executableCandidates(executable, env, platform)
+}
+
 function executableCandidates(
   executable: string,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
 ): string[] {
-  const fromPath = (env.PATH ?? '')
-    .split(delimiter)
+  const isWin = platform === 'win32'
+  const pathApi = isWin ? win32 : posix
+  const rawPath = envValue(env, 'PATH') ?? ''
+  const fromPath = rawPath
+    .split(pathApi.delimiter)
+    .map((directory) => isWin ? directory.trim().replace(/^"(.*)"$/u, '$1').trim() : directory)
     .filter(Boolean)
-    .map((directory) => join(directory, executable))
+    .map((directory) => pathApi.join(directory, executable))
+  const home = envValue(env, 'HOME') || envValue(env, 'USERPROFILE') || homedir()
+  const appData = envValue(env, 'APPDATA')
+  const localAppData = envValue(env, 'LOCALAPPDATA')
   return [
     ...fromPath,
-    join(homedir(), '.local', 'bin', executable),
-    ...(process.platform === 'darwin'
-      ? [join('/opt/homebrew/bin', executable), join('/usr/local/bin', executable)]
-      : process.platform === 'win32'
-        ? []
-        : [join('/usr/local/bin', executable), join('/usr/bin', executable)])
+    pathApi.join(home, '.local', 'bin', executable),
+    ...(platform === 'darwin'
+      ? [pathApi.join('/opt/homebrew/bin', executable), pathApi.join('/usr/local/bin', executable)]
+      : isWin
+        ? [
+            pathApi.join(localAppData || pathApi.join(home, 'AppData', 'Local'), 'agy', 'bin', executable),
+            ...(appData ? [pathApi.join(appData, 'npm', executable)] : []),
+            pathApi.join(home, '.bun', 'bin', executable)
+          ]
+        : [pathApi.join('/usr/local/bin', executable), pathApi.join('/usr/bin', executable)])
   ]
 }
 
@@ -447,7 +529,7 @@ async function extractZipBinary(
     for await (const entry of archive.eachEntry()) {
       const normalized = entry.fileName.replaceAll('\\', '/')
       if (normalized.endsWith('/') || basename(normalized) !== binaryName) continue
-      if (entry.uncompressedSize > 256 * 1024 * 1024) {
+      if (entry.uncompressedSize > MAX_ANTIGRAVITY_BINARY_BYTES) {
         throw new Error('Antigravity CLI archive entry exceeds the size limit')
       }
       const target = join(destination, binaryName)
@@ -488,37 +570,88 @@ async function captureProcess(
   command: string,
   args: string[],
   timeoutMs: number,
-  spawnFn?: typeof spawn
-): Promise<{ stdout: string; stderr: string }> {
+  spawnFn?: typeof spawn,
+  networkEnv?: Record<string, string>
+): Promise<{ stdout: string; stderr: string; timedOut: boolean }> {
   const options: SpawnOptions = {
-    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false, env: process.env
+    cwd: tmpdir(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    shell: false,
+    env: buildHarnessEnv({
+      base: harnessExecutableEnv(sdkProcessBaseEnv()),
+      add: { ...networkEnv, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
+    })
   }
   const child = spawnFn ? spawnFn(command, args, options) : await spawnOwnedProcess(command, args, options)
   return new Promise((resolve, reject) => {
+    const stdoutDecoder = new StringDecoder('utf8')
+    const stderrDecoder = new StringDecoder('utf8')
     let stdout = ''
     let stderr = ''
     let settled = false
+    let timedOut = false
     const finish = (error?: Error): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      stdout = `${stdout}${stdoutDecoder.end()}`.slice(-256 * 1024)
+      stderr = `${stderr}${stderrDecoder.end()}`.slice(-64 * 1024)
       if (error) reject(error)
-      else resolve({ stdout, stderr })
+      else resolve({ stdout, stderr, timedOut })
     }
     const timer = setTimeout(() => {
+      timedOut = true
       if (spawnFn) child.kill()
-      else void stopOwnedProcess(child).catch(reject)
-      finish(new Error(`${command} login verification timed out`))
+      else void stopOwnedProcess(child, { graceMs: 0 }).catch(() => undefined)
+      // Preserve stdout collected before timeout so complete `agy models` output still counts.
+      finish()
     }, timeoutMs)
+    timer.unref?.()
     child.stdout?.on('data', (chunk: Buffer | string) => {
-      stdout = `${stdout}${String(chunk)}`.slice(-256 * 1024)
+      const text = Buffer.isBuffer(chunk) ? stdoutDecoder.write(chunk) : chunk
+      stdout = `${stdout}${text}`.slice(-256 * 1024)
     })
     child.stderr?.on('data', (chunk: Buffer | string) => {
-      stderr = `${stderr}${String(chunk)}`.slice(-64 * 1024)
+      const text = Buffer.isBuffer(chunk) ? stderrDecoder.write(chunk) : chunk
+      stderr = `${stderr}${text}`.slice(-64 * 1024)
     })
     child.once('error', finish)
-    child.once('exit', (code) => finish(
-      code === 0 ? undefined : new Error(stderr.trim() || `${command} exited with code ${code ?? 'unknown'}`)
-    ))
+    child.once('exit', (code) => {
+      const finalize = () => finish(
+        code === 0 ? undefined : new Error(stderr.trim() || `${command} exited with code ${code ?? 'unknown'}`)
+      )
+      const openStreams = timedOut ? [] : [child.stdout, child.stderr].filter(
+        (stream): stream is NonNullable<typeof stream> => Boolean(stream && !stream.readableEnded && !stream.destroyed)
+      )
+      if (!openStreams.length) { finalize(); return }
+      let remaining = openStreams.length
+      let done = false
+      const drainTimer = setTimeout(() => {
+        if (done) return
+        done = true
+        finalize()
+      }, CAPTURE_DRAIN_MS)
+      drainTimer.unref?.()
+      for (const stream of openStreams) {
+        let streamDone = false
+        const settleStream = () => {
+          if (streamDone || done) return
+          streamDone = true
+          stream.removeListener('end', settleStream)
+          stream.removeListener('close', settleStream)
+          stream.removeListener('error', settleStream)
+          remaining -= 1
+          if (remaining <= 0) {
+            done = true
+            clearTimeout(drainTimer)
+            finalize()
+          }
+        }
+        stream.once('end', settleStream)
+        stream.once('close', settleStream)
+        stream.once('error', settleStream)
+      }
+    })
   })
 }

@@ -5,13 +5,17 @@
  * healthy run takes 7-13 s and more on a busy machine. The list comes from
  * stdout lines `<id>\t<display name>`.
  */
+import { tmpdir } from 'node:os'
 import { ANTIGRAVITY_CLI_EFFORTS } from '@kun/provider-catalog'
 import type { HarnessTestHandshake } from '../contracts/harness-test.js'
 import type { HarnessModelCatalog, HarnessModelInfo } from '../contracts/harness-models.js'
 import { redactApprovalSensitiveText } from '../domain/approval.js'
-import type { SpawnCaptured } from './harness-detector.js'
+import { spawnCaptured, type SpawnCaptured } from './harness-detector.js'
 
 export const AGY_MODELS_TIMEOUT_MS = 30_000
+// Once model rows have arrived and stdout goes quiet, stop waiting on lingering
+// language-server shutdown or Windows Job descendants.
+export const AGY_MODELS_IDLE_GRACE_MS = 1_500
 const MODEL_ID = /^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)+$/i
 
 /** Model ids from `agy models`; the first column when the output is tabular. */
@@ -50,6 +54,60 @@ export function agyModelCatalog(stdout: string): HarnessModelCatalog {
 }
 
 type Result = Awaited<ReturnType<SpawnCaptured>>
+
+/** Run `agy models` from a writable temp cwd without auto-update and settle after stdout goes quiet. */
+export async function runAgyModelsProbe(
+  command: string,
+  options: {
+    timeoutMs?: number
+    signal?: AbortSignal
+    env?: Record<string, string | undefined>
+    spawn?: SpawnCaptured
+    idleGraceMs?: number
+  } = {}
+): Promise<Result> {
+  const stop = new AbortController()
+  const signal = options.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal
+  const idleGraceMs = options.idleGraceMs ?? AGY_MODELS_IDLE_GRACE_MS
+  let settledEarly = false
+  let lastStdout = ''
+  let lastStderr = ''
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  const clearIdle = (): void => {
+    if (!idleTimer) return
+    clearTimeout(idleTimer)
+    idleTimer = undefined
+  }
+  try {
+    const result = await (options.spawn ?? spawnCaptured)(command, ['models'], {
+      cwd: tmpdir(),
+      timeoutMs: options.timeoutMs ?? AGY_MODELS_TIMEOUT_MS,
+      signal,
+      env: { ...options.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+      onStdout: (stdout) => {
+        lastStdout = stdout
+        if (options.signal?.aborted || stop.signal.aborted) return
+        if (agyModelIds(stdout).length === 0) return
+        clearIdle()
+        idleTimer = setTimeout(() => {
+          if (options.signal?.aborted || stop.signal.aborted) return
+          settledEarly = true
+          stop.abort()
+        }, idleGraceMs)
+        idleTimer.unref?.()
+      },
+      onStderr: (stderr) => { lastStderr = stderr }
+    })
+    return settledEarly ? { stdout: lastStdout || result.stdout, stderr: lastStderr || result.stderr, exitCode: 0, timedOut: false } : result
+  } catch (error) {
+    if (settledEarly && !options.signal?.aborted) {
+      return { stdout: lastStdout, stderr: lastStderr, exitCode: 0, timedOut: false }
+    }
+    throw error
+  } finally {
+    clearIdle()
+  }
+}
 
 export function agyModelsHandshake(result: Result, timeoutMs = AGY_MODELS_TIMEOUT_MS):
   Omit<HarnessTestHandshake, 'durationMs'> & { catalog?: HarnessModelCatalog } {

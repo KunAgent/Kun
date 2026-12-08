@@ -408,10 +408,13 @@ export async function runtimeRequestViaHost(
   const method = (init.method ?? 'GET').toUpperCase()
   const lease = snapshotRuntimeRequestLease(requestSettings)
   const pathNorm = pathAndQuery.startsWith('/') ? pathAndQuery : `/${pathAndQuery}`
-  await refreshNativeAgentNetworkBeforeProbe(pathNorm, method, (body) =>
-    fetchRuntimeRequest(lease, '/v1/runtime/config/apply', 'POST', { body, signal: init.signal }))
+  const runOnLease = async (target: RuntimeRequestLease) => {
+    await refreshNativeAgentNetworkBeforeProbe(pathNorm, method, (body) =>
+      fetchRuntimeRequest(target, '/v1/runtime/config/apply', 'POST', { body, signal: init.signal }))
+    return fetchRuntimeRequest(target, pathNorm, method, init)
+  }
   try {
-    return await fetchRuntimeRequest(lease, pathNorm, method, init)
+    return await runOnLease(lease)
   } catch (error) {
     if (init.signal?.aborted) throw error
     // A request timeout is local to that operation. Let the watchdog decide
@@ -427,7 +430,7 @@ export async function runtimeRequestViaHost(
     const safeToRetry = method === 'GET' || method === 'HEAD' ||
       nextLease.baseUrl !== lease.baseUrl
     if (!safeToRetry) throw error
-    return fetchRuntimeRequest(nextLease, pathNorm, method, init)
+    return runOnLease(nextLease)
   }
 }
 
