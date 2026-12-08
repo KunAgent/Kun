@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { managedAccountForRoute } from '../../../../../kun/src/contracts/harness-accounts'
 import type {
-  KunRuntimeSettingsV1,
   KunSubagentProfileV1,
   KunSubagentSurfaceV1,
   KunSubagentsSettingsV1,

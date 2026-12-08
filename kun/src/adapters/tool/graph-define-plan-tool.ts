@@ -57,7 +57,6 @@ export const GRAPH_DEFINE_PLAN_INPUT_JSON_SCHEMA = (() => {
   return schema
 })()
 
-
 export function buildGraphDefinePlanTool(options: GraphDefinePlanToolOptions): LocalTool {
   return LocalToolHost.defineTool({
     name: GRAPH_DEFINE_PLAN_TOOL_NAME,

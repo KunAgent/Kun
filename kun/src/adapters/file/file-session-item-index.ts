@@ -22,6 +22,7 @@ import {
   type ItemIndexSourceIdentity,
   type ItemIndexViewStats
 } from './file-session-item-index-view.js'
+import { errorMessage } from '../../shared/value-utils.js'
 
 const INDEX_VERSION = 3
 const DEFAULT_INDEX_MAX_BYTES = 32 * 1024 * 1024
@@ -614,10 +615,6 @@ function withSourceRead<T>(
   operation: () => Promise<T>
 ): Promise<T> {
   return input.withSourceRead ? input.withSourceRead(operation) : operation()
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function isBaselineItem(item: TurnItem): boolean {

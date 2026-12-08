@@ -11,7 +11,6 @@ import {
 import { GraphRelativePathSchema } from './graph-path.js'
 import {
   GraphBudgetLedgerV1Schema,
-  GraphBudgetV1InputSchema,
   GraphBudgetV1Schema
 } from './graph-budget.js'
 import {

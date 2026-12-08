@@ -31,7 +31,6 @@ import {
   localeSchema,
   modelIdSchema,
   modelProviderPatchSchema,
-  optionalModelIdSchema,
   scheduleReasoningEffortSchema,
   themeSchema,
   uiFontScaleSchema,

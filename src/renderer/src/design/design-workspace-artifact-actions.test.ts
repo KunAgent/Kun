@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defaultDesignSettings, type AppSettingsV1 } from '@shared/app-settings'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { useDesignWorkspaceStore } from './design-workspace-store'
 import { buildHtmlSiblingManifest } from './design-pages'
@@ -25,22 +24,6 @@ function artifact(id: string, kind: DesignArtifact['kind']): DesignArtifact {
     updatedAt: createdAt,
     versions: [{ id: `${id}-v1`, relativePath, createdAt, summary: '' }]
   }
-}
-
-function settingsWithDesign(
-  design: Partial<ReturnType<typeof defaultDesignSettings>> = {}
-): AppSettingsV1 {
-  return {
-    design: { ...defaultDesignSettings(), ...design }
-  } as AppSettingsV1
-}
-
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((res) => {
-    resolve = res
-  })
-  return { promise, resolve }
 }
 
 function stubLocalStorage() {

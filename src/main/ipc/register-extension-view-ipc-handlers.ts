@@ -10,7 +10,6 @@ import {
 import {
   ipcMain,
   shell,
-  webContents,
   type BrowserWindow
 } from 'electron'
 import {
@@ -18,7 +17,6 @@ import {
   randomUUID
 } from 'node:crypto'
 import {
-  join,
   resolve
 } from 'node:path'
 import type {

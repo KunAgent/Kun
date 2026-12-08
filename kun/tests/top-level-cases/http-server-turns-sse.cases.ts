@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { dispatchRequest } from '../../src/server/http-server.js'
 import { makeAssistantTextItem, makeToolCallItem, makeToolResultItem } from '../../src/domain/item.js'
 import { buildHarness, readJson, readSseEvents, usageSnapshot } from '../http-server-test-harness.js'
@@ -16,14 +16,6 @@ describe('HTTP server', () => {
   afterEach(async () => {
     await rm(dataDir, { recursive: true, force: true })
   })
-
-  const approvalConsent = (approvalId: string, decision: 'allow' | 'deny') =>
-    createApprovalConsentToken({
-      runtimeToken: 'tok-1',
-      approvalId,
-      decision,
-      expiresAt: Date.now() + 30_000
-    })
 
   it('starts a turn and serves the SSE backlog', async () => {
     const h = buildHarness()

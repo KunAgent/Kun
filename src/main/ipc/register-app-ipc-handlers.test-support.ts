@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest'
+import { expect, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import {
   existsSync,
@@ -349,7 +349,6 @@ export function registerOptions(overrides: Partial<Parameters<typeof import('./r
     ...overrides
   }
 }
-
 
 export function resetAppIpcHandlerTestState(): void {
     handlers.clear()

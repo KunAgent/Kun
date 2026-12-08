@@ -36,9 +36,7 @@ import { PowerSaveController } from './power-save-controller'
 export { computeScheduleNextRunAt } from './schedule-runtime-helpers'
 
 import {
-  ScheduleExecutionQueue,
-  hasTaskDependencyCycle,
-  scheduledThreadTitle
+  ScheduleExecutionQueue
 } from './schedule-runtime-queue'
 import { boundThreadTasksForStatus } from './schedule-runtime-status'
 import { describeLocalListenError } from './local-listen-error'
@@ -172,7 +170,6 @@ export class ScheduleRuntime {
       powerSaveBlockerActive: this.isPowerSaveBlockerActive()
     }
   }
-
 
   async runTask(taskId: string): Promise<ScheduleRunResult> {
     return this.queue.runTask(taskId)
@@ -426,7 +423,6 @@ export class ScheduleRuntime {
     }
   }
 
-
   private syncInternalServer(settings: AppSettingsV1): void {
     const internal = settings.schedule.internal
     const key = `${internal.port}`
@@ -587,7 +583,6 @@ export class ScheduleRuntime {
     return this.powerSaveController?.isActive() ?? false
   }
 }
-
 
 export function createScheduleRuntime(deps: ScheduleRuntimeDeps): ScheduleRuntime {
   return new ScheduleRuntime(deps)

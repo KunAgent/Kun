@@ -73,40 +73,6 @@ function failedAttempt(id: string, attemptNumber: number, failure: string): Grap
   }
 }
 
-function runningRun(startedAt: string): GraphRunV1 {
-  const original = baseRun()
-  const attempt: GraphNodeAttemptV1 = {
-    version: 1,
-    id: 'attempt_running',
-    runId: original.id,
-    nodeId: 'research',
-    revision: 1,
-    attemptNumber: 1,
-    iteration: 0,
-    commandId: 'command_running',
-    idempotencyKey: 'attempt_running',
-    status: 'running',
-    assignment: testAssignmentSnapshot(),
-    childThreadId: 'child_running',
-    queuedAt: startedAt,
-    startedAt,
-    tokenUsage: 0,
-    elapsedMs: 0
-  }
-  return {
-    ...original,
-    status: 'running',
-    nodes: {
-      ...original.nodes,
-      research: {
-        ...original.nodes.research,
-        status: 'running',
-        attempts: [attempt]
-      }
-    }
-  }
-}
-
 describe('GraphSupervisor', () => {
   it('keeps source-Lead lifecycle delivery active when optional auto-start is disabled', async () => {
     let config = testGraphConfig({

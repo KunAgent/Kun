@@ -1,3 +1,4 @@
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 export interface AvatarAssetEntry {
   png?: string
   webp: Record<string, string>
@@ -9,9 +10,6 @@ export interface AvatarManifest {
   anchors: { faceBox: number[]; compactFaceBox?: number[] }
   assets: Record<string, AvatarAssetEntry>
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
 /** Resolve only the declared, bundled families; incomplete builds must fail visibly. */
 export function loadAvatarManifest(index: unknown, groups: Record<string, unknown>): AvatarManifest {

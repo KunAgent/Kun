@@ -15,6 +15,7 @@ import {
 } from './claw-runtime-helpers'
 import { findClawConversation } from './claw-conversation-registry'
 import type { TelegramInboundPayload, TelegramRuntime } from './telegram-runtime'
+import { errorMessage } from '../../kun/src/shared/value-utils'
 
 const TELEGRAM_INBOUND_IMAGE_HEADING = '[Telegram inbound message]'
 
@@ -227,6 +228,3 @@ export async function handleTelegramInbound(
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

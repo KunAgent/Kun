@@ -4,8 +4,7 @@ import type { ToolHostContext } from '../../src/ports/tool-host.js'
 import { CREATE_PLAN_TOOL_NAME } from '../../src/adapters/tool/create-plan-tool.js'
 import { GRAPH_DEFINE_PLAN_TOOL_NAME } from '../../src/adapters/tool/graph-define-plan-tool.js'
 import {
-  GRAPH_CREATE_RUN_TOOL_NAME,
-  RoundOutcomeCoordinator
+  GRAPH_CREATE_RUN_TOOL_NAME
 } from '../../src/loop/round-outcome-coordinator.js'
 import { svgArtifactCompletionState } from '../../src/loop/svg-artifact-completion.js'
 import {

@@ -17,7 +17,7 @@ import {
 } from './extension-media-process-service.js'
 import { validateAndSubstituteFfmpegArguments, validateRequestShape, validateTextOutputs } from './extension-media-ffmpeg-service-argument-validation.js'
 import { assertNoAliases, cleanupBackups, cleanupStaging, commitRecoveredOutput, outputTransaction, promoteAll, PromotionRollbackError, recoveryOutputHandleIds, rollbackInterruptedOutput, rollbackPromotion, safeStagingExtension, sameIdentity, stagingDirectoryBytes, transactionPaths } from './extension-media-ffmpeg-service-output-transaction.js'
-import { assertNotCancelled, boundedInteger, FfmpegProgressParser, invalidArgument, requirePermissions, speed } from './extension-media-ffmpeg-service-progress.js'
+import { assertNotCancelled, boundedInteger, FfmpegProgressParser, invalidArgument, requirePermissions } from './extension-media-ffmpeg-service-progress.js'
 
 export const BINDING_NAME = /^[a-z][a-z0-9_-]{0,63}$/u
 

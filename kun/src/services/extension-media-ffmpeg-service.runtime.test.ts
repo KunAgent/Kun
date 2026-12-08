@@ -12,8 +12,6 @@ import { ExtensionMediaFfmpegService } from './extension-media-ffmpeg-service.js
 
 const roots: string[] = []
 
-const MEDIA_PROCESS_TEST_TIMEOUT_MS = 15_000
-
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })

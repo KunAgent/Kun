@@ -5,7 +5,6 @@ import Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
 import {
   buildOpenCodeGoLocalQuota,
-  OpenCodeGoLocalQuotaError,
   readOpenCodeGoLocalQuota,
   resolveOpenCodeGoDatabasePath
 } from './opencode-go-local-quota.js'

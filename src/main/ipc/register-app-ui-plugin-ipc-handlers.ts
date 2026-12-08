@@ -6,8 +6,7 @@ import {
   homedir
 } from 'node:os'
 import {
-  join,
-  resolve
+  join
 } from 'node:path'
 import {
   uiPluginIdPayloadSchema

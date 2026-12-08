@@ -14,6 +14,7 @@ const {
 } = require('./smoke-packaged-extension-desktop-constants.cjs')
 const processSupport = require('./smoke-packaged-extension-desktop-process.cjs')
 const { sameIsolatedDataDirectory, isVerifiedIsolatedKunCommand } = require('./smoke-isolated-paths.cjs')
+const { releaseChildProcessHandles, withTimeout } = require('./lib/smoke-process-utils.cjs')
 const {
   startNetworkCanary,
   evaluationValue,
@@ -167,29 +168,6 @@ async function waitForPidExit(pid, timeoutMs) {
     await delay(100)
   }
   return !await processIsAlive(pid)
-}
-
-function releaseChildProcessHandles(child) {
-  child?.stdout?.destroy()
-  child?.stderr?.destroy()
-  child?.unref?.()
-}
-
-async function withTimeout(operation, timeoutMs, description) {
-  let timeout
-  try {
-    return await Promise.race([
-      operation,
-      new Promise((_, reject) => {
-        timeout = setTimeout(
-          () => reject(new Error(`Timed out while ${description}`)),
-          timeoutMs
-        )
-      })
-    ])
-  } finally {
-    if (timeout) clearTimeout(timeout)
-  }
 }
 
 function desktopSmokeWorkspaceParent(sourceRoot = resolve(__dirname, '..')) {

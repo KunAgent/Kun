@@ -497,7 +497,6 @@ async function restartRuntimeAfterStopping(
     )
   }
 
-  const adapter = kunRuntimeAdapter
   await stop()
   desktopProcessStack.assertCanStart()
   const launchSettings = await resolveManagedKunLaunchSettings(settings, 'runtime-restart')

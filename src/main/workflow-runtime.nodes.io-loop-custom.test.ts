@@ -26,7 +26,8 @@ import {
   defaultModelProviderSettings,
   defaultScheduleSettings,
   defaultWriteSettings,
-  defaultTerminalSettings, defaultRemoteAccessSettings,
+  defaultTerminalSettings,
+  defaultRemoteAccessSettings,
   mergeWorkflowSettings,
   normalizeWorkflow,
   normalizeWorkflowSettings,
@@ -35,10 +36,9 @@ import {
   type WorkflowCustomModuleV1,
   type WorkflowNodeKind,
   type WorkflowNodeRunResultV1,
-  type WorkflowRunV1,
   type WorkflowV1
 } from '../shared/app-settings'
-import { createWorkflowRuntime, type WorkflowRuntime } from './workflow-runtime'
+import { createWorkflowRuntime } from './workflow-runtime'
 
 const imageGenerateMock = vi.hoisted(() => vi.fn(async () => ({
   data: Buffer.from('PNG-BYTES'),
@@ -166,24 +166,6 @@ const okEmpty = { ok: false, status: 404, body: '{}' } as const
 const defaultRuntimeRequest = (): ReturnType<typeof vi.fn> => vi.fn(async () => okEmpty)
 
 /** Build a runtimeRequest mock that drives the thread→turn→poll path and returns `replyText`. */
-function aiRuntimeRequest(replyText: string): ReturnType<typeof vi.fn> {
-  return vi.fn(async (_settings: AppSettingsV1, pathAndQuery: string, _init?: { body?: string }) => {
-    if (pathAndQuery === '/v1/threads') return { ok: true, status: 200, body: JSON.stringify({ id: 'thread-1' }) }
-    if (pathAndQuery.includes('/turns')) return { ok: true, status: 200, body: JSON.stringify({ turn: { id: 'turn-1' } }) }
-    if (pathAndQuery.startsWith('/v1/threads/')) {
-      return {
-        ok: true,
-        status: 200,
-        body: JSON.stringify({
-          turns: [
-            { id: 'turn-1', status: 'completed', items: [{ kind: 'assistant_text', text: replyText, turnId: 'turn-1' }] }
-          ]
-        })
-      }
-    }
-    return okEmpty
-  })
-}
 
 type TestNodeOpts = {
   extraWorkflows?: WorkflowV1[]
@@ -211,53 +193,17 @@ async function testNode(node: NodeSpec, mockJson = '{}', opts: TestNodeOpts = {}
   }
 }
 
-async function waitFor(predicate: () => Promise<boolean>, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (await predicate()) return
-    await new Promise((resolve) => setTimeout(resolve, 30))
-  }
-  throw new Error('Timed out waiting for workflow run to finish')
-}
-
 /** Run a full workflow to completion and return the persisted run record. */
-async function runToEnd(
-  runtime: WorkflowRuntime,
-  store: ReturnType<typeof createStore>,
-  workflowId: string,
-  input?: unknown
-): Promise<WorkflowRunV1> {
-  const started = await runtime.runWorkflow(workflowId, input)
-  if (!started.ok || !started.runId) throw new Error(`runWorkflow failed: ${started.message}`)
-  const runId = started.runId
-  await waitFor(async () => {
-    const run = (await store.load()).workflow.workflows.find((w) => w.id === workflowId)?.runs.find((e) => e.id === runId)
-    return Boolean(run && run.status !== 'running')
-  }, 10_000)
-  return store.read().workflow.workflows.find((w) => w.id === workflowId)!.runs.find((e) => e.id === runId)!
-}
 
 function parseOut(result: WorkflowNodeRunResultV1): unknown {
   return JSON.parse(result.outputJson)
 }
 
 /** Parse the JSON body of a recorded runtimeRequest call (call[2] = the request init). */
-function callBody(call: unknown): Record<string, unknown> {
-  const init = (call as unknown[])[2] as { body?: string } | undefined
-  return init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : {}
-}
 
 /** The prompt the AI node actually sent to the kun runtime (from the /turns request). */
-function turnPrompt(rr: ReturnType<typeof vi.fn>): string {
-  const call = rr.mock.calls.find((c) => String((c as unknown[])[1]).includes('/turns'))
-  return call ? String(callBody(call).prompt ?? '') : ''
-}
 
 /** The workspace the AI node opened its thread in (from the POST /v1/threads request). */
-function threadWorkspace(rr: ReturnType<typeof vi.fn>): string {
-  const call = rr.mock.calls.find((c) => (c as unknown[])[1] === '/v1/threads')
-  return call ? String(callBody(call).workspace ?? '') : ''
-}
 
 // Tracks which kinds this file actually tests; the completeness guard cross-checks
 // it against WORKFLOW_NODE_KINDS so no node type can ship without coverage.
@@ -266,17 +212,6 @@ function cover(kind: WorkflowNodeKind): WorkflowNodeKind {
   COVERED.add(kind)
   return kind
 }
-
-const FIELD = (over: Record<string, unknown>): Record<string, unknown> => ({
-  key: 'k',
-  label: 'K',
-  type: 'text',
-  required: false,
-  options: [],
-  defaultValue: '',
-  description: '',
-  ...over
-})
 
 beforeEach(() => {
   workflowWorkspaceRoot = mkdtempSync(join(tmpdir(), 'kun-workflow-nodes-'))

@@ -1,11 +1,6 @@
 import type { ModelMetadataState, ModelMetadataResolution, ModelCapabilityMetadata as RuntimeModelCapability } from '../../kun/src/contracts/capabilities-core.js'
 import type { ModelMetadataEvidence } from '../../kun/src/contracts/model-metadata-evidence.js'
 import type { GuiUpdateChannel } from './gui-update'
-import type {
-  ApprovalPolicy,
-  ApprovalReviewer,
-  SandboxMode
-} from '../../kun/src/contracts/policy.js'
 import type { ModelEndpointFormat } from '../../kun/src/contracts/model-endpoint-format.js'
 import type { ToolOutputLimitsConfig } from '../../kun/src/contracts/tool-output-limits.js'
 

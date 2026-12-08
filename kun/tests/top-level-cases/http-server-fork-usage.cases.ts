@@ -16,14 +16,6 @@ describe('HTTP server', () => {
     await rm(dataDir, { recursive: true, force: true })
   })
 
-  const approvalConsent = (approvalId: string, decision: 'allow' | 'deny') =>
-    createApprovalConsentToken({
-      runtimeToken: 'tok-1',
-      approvalId,
-      decision,
-      expiresAt: Date.now() + 30_000
-    })
-
   it('forks a thread with copied history and lineage metadata', async () => {
     const h = buildHarness()
     await h.threadService.create(

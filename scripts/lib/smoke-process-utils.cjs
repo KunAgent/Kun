@@ -58,16 +58,47 @@ function isPortOpen(port, timeoutMs = 250) {
   })
 }
 
-async function waitForPortOpen(port, timeoutMs, child, label = 'Renderer') {
+function hasProcessExited(child) {
+  if (!child) return false
+  if (typeof child === 'function') return Boolean(child()?.exited)
+  const hasExitCode = child.exitCode !== null && child.exitCode !== undefined
+  const hasSignalCode = child.signalCode !== null && child.signalCode !== undefined
+  return hasExitCode || hasSignalCode
+}
+
+async function waitForPortOpen(port, timeoutMs, child, label = 'Renderer', probe = isPortOpen) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+    if (hasProcessExited(child)) {
       throw new Error(`${label} exited before port ${port} opened`)
     }
-    if (await isPortOpen(port)) return
+    if (await probe(port)) return
     await delay(100)
   }
   throw new Error(`Timed out waiting for ${label.toLowerCase()} port ${port}`)
+}
+
+async function poll(check, timeoutMs, description, options = {}) {
+  const { intervalMs = 200, checkTerminalFailure } =
+    typeof options === 'function' ? { checkTerminalFailure: options } : options
+  const deadline = Date.now() + timeoutMs
+  let lastError
+  while (Date.now() < deadline) {
+    if (checkTerminalFailure) checkTerminalFailure()
+    try {
+      const value = await check()
+      if (checkTerminalFailure) checkTerminalFailure()
+      if (value) return value
+      lastError = undefined
+    } catch (error) {
+      if (checkTerminalFailure) checkTerminalFailure()
+      lastError = error
+    }
+    await delay(intervalMs)
+  }
+  if (checkTerminalFailure) checkTerminalFailure()
+  const suffix = lastError ? `: ${lastError instanceof Error ? lastError.message : String(lastError)}` : ''
+  throw new Error(`Timed out waiting for ${description}${suffix}`)
 }
 
 function argumentValue(name, argv = process.argv) {
@@ -93,6 +124,7 @@ module.exports = {
   availablePort,
   delay,
   isPortOpen,
+  poll,
   positiveIntegerArgument,
   releaseChildProcessHandles,
   waitForPortOpen,

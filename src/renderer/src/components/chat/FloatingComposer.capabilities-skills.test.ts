@@ -20,28 +20,6 @@ const DEEPSEEK_PROVIDER_GROUP = {
   }]))
 }
 
-const CODEX_PROVIDER_GROUP: ModelProviderModelGroup = {
-  providerId: 'codex-2',
-  presetSource: 'codex',
-  label: 'ChatGPT subscription 2',
-  modelIds: ['gpt-5.4', 'gpt-5.4-mini'],
-  modelProfiles: {
-    'gpt-5.4': {
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      supportsToolCalling: true,
-      messageParts: ['text', 'image_url'],
-      serviceTiers: ['priority']
-    },
-    'gpt-5.4-mini': {
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      supportsToolCalling: true,
-      messageParts: ['text', 'image_url']
-    }
-  }
-}
-
 describe('FloatingComposer capability controls', () => {
   it('shows discovered project Skills in the slash command menu', () => {
     useChatStore.setState({

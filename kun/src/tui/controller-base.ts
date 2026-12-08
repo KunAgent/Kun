@@ -7,12 +7,11 @@ import type {
 import { type ModelConnectionSnapshot } from '../contracts/model-connections.js'
 import type { ModelReasoningEffort, ModelReasoningCapabilityMetadata } from '../contracts/capabilities.js'
 import {
-  open,
   readFile,
   realpath,
   stat
 } from 'node:fs/promises'
-import { basename, resolve } from 'node:path'
+import { basename } from 'node:path'
 import { execFile as execFileCallback } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'

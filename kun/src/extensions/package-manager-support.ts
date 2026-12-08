@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { chmod, lstat, mkdir, readdir, rename } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { type ExtractedKunx } from './archive.js'
 import { extensionError } from './errors.js'
 import { manifestId } from './manifest.js'

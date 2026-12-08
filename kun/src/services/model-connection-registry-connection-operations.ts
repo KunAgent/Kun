@@ -6,7 +6,7 @@ import {
 } from '../contracts/model-connections.js'
 import { harnessOwnsAccountKind } from '../contracts/harness-accounts.js'
 import { migrateHarnessAccountCredentials } from './harness-account-storage.js'
-import { type ModelConnectionRegistry, StoredProfileSchema, type RegistryDocument, type StoredProfile, type ModelConnectionSeed, type AuthenticatedModelConnectionInput, ModelConnectionConflictError, credentialHealth, readLatestIfChanged, previousCredentialState, appendCredentialRefs, emptyDocument, reconcileSeedProfile, sameStoredProfile, project, isAnonymousHttpProfile, isRetiredOpenCodeFreeConnection, assertRevision, requireProfile, capabilitiesForModels, allocateId, normalizeProviderId, uniqueModels } from './model-connection-registry-core.js'
+import { type ModelConnectionRegistry, StoredProfileSchema, type RegistryDocument, type StoredProfile, type ModelConnectionSeed, type AuthenticatedModelConnectionInput, ModelConnectionConflictError, readLatestIfChanged, previousCredentialState, appendCredentialRefs, emptyDocument, reconcileSeedProfile, sameStoredProfile, isAnonymousHttpProfile, isRetiredOpenCodeFreeConnection, assertRevision, requireProfile, capabilitiesForModels, allocateId, normalizeProviderId, uniqueModels } from './model-connection-registry-core.js'
 import { repairRegistryModelCapabilityLimits } from './model-capability-limits.js'
 import { migrateProviderHeaders, prepareProviderHeaders, providerHeadersPatch, readProviderHeaders, settleProviderHeaders } from './provider-protected-headers.js'
 

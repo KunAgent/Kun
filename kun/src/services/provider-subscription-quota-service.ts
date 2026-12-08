@@ -6,10 +6,10 @@ import { type StoredCodexOAuthCredentials } from './codex-oauth-credential-refre
 import { type StoredGrokOAuthCredentials } from './grok-oauth-credential-refresher.js'
 import { type OpenCodeGoLocalQuotaResult } from './opencode-go-local-quota.js'
 import { OpenCodeGoWebQuotaError, type OpenCodeGoWebQuotaResult } from './opencode-go-web-quota.js'
-import { defaultRuntime, probeGoogleCodeAssistQuota, probeGrokSubscriptionQuota, resolveClaudeToken, resolveCursorSession } from './provider-subscription-quota-credentials.js'
+import { defaultRuntime, probeGoogleCodeAssistQuota, probeGrokSubscriptionQuota } from './provider-subscription-quota-credentials.js'
 import { grpcWebDataFrames, looksLikeProtobufPayload, mergeProtobufScan, type ProtobufScan, requestCodexSubscriptionQuota, requestJson, sameNumberPath, scanProtobuf, startsWithNumberPath } from './provider-subscription-quota-transport.js'
 import { codexAdditionalLimitLabel, codexWindowMetric, googleQuotaMetric, percentageWindowMetric } from './provider-subscription-quota-metrics.js'
-import { clearOpenCodeGoCookieCache, getOpenCodeGoCookieFailureReason, OPENCODE_GO_KEYCHAIN_MESSAGE, OPENCODE_GO_SIGN_IN_MESSAGE, resolveOpenCodeGoCookie } from './provider-subscription-quota-opencode-cookie.js'
+import { clearOpenCodeGoCookieCache, getOpenCodeGoCookieFailureReason, OPENCODE_GO_KEYCHAIN_MESSAGE, OPENCODE_GO_SIGN_IN_MESSAGE } from './provider-subscription-quota-opencode-cookie.js'
 import {
   CursorQuotaMissingCredentialError,
   parseCursorSubscriptionQuota as parseCursorSubscriptionQuotaImpl,

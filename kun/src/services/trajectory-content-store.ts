@@ -12,6 +12,7 @@ import {
 import { applyPosixMode } from '../security/posix-permissions.js'
 import { redactBrowserUseDebugContent } from './llm-debug-recorder-support.js'
 import { redactModelTraceValues } from './model-request-trace-safety.js'
+import { isRecord } from '../shared/value-utils.js'
 
 const compress = promisify(brotliCompress)
 const decompress = promisify(brotliDecompress)
@@ -458,10 +459,6 @@ function looksLikeLargeBase64(value: string): boolean {
 
 function sensitiveKey(value: string): boolean {
   return /authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|password|cookie|secret|private[_-]?key|credential/i.test(value)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function isMissing(error: unknown): boolean {

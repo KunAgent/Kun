@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { CompatModelClient, type ModelStreamLimits } from '../../src/adapters/model/compat-model-client.js'
-
+import { CompatModelClient } from '../../src/adapters/model/compat-model-client.js'
 
 import type { ModelCapabilityMetadata } from '../../src/contracts/capabilities.js'
 
@@ -73,78 +72,6 @@ async function drain(iterable: AsyncIterable<ModelStreamChunk>): Promise<ModelSt
   const chunks: ModelStreamChunk[] = []
   for await (const chunk of iterable) chunks.push(chunk)
   return chunks
-}
-
-function toolCallCompletes(
-  chunks: ModelStreamChunk[]
-): Extract<ModelStreamChunk, { kind: 'tool_call_complete' }>[] {
-  return chunks.filter(
-    (c): c is Extract<ModelStreamChunk, { kind: 'tool_call_complete' }> =>
-      c.kind === 'tool_call_complete'
-  )
-}
-
-function completed(chunks: ModelStreamChunk[]): Extract<ModelStreamChunk, { kind: 'completed' }> {
-  const last = chunks.at(-1)
-  if (!last || last.kind !== 'completed') throw new Error('stream did not end with completed')
-  return last
-}
-
-function expectResourceLimit(chunk: ModelStreamChunk | undefined, messagePrefix: string): void {
-  expect(chunk).toMatchObject({ kind: 'error', code: 'stream_resource_limit' })
-  if (!chunk || chunk.kind !== 'error') throw new Error('expected stream resource error')
-  expect(chunk.message).toMatch(new RegExp(`^${messagePrefix}`))
-  expect(chunk.message).toContain('responseBytes=')
-  expect(chunk.message).toContain('frames=')
-  expect(chunk.message).toContain('pendingToolCalls=')
-  expect(chunk.message).toContain('pendingArgumentBytes=')
-  expect(chunk.message).toContain('pendingArgumentFragments=')
-}
-
-function chatToolDelta(d: { index: number; id?: string; name?: string; args?: string }): string {
-  const fn: Record<string, unknown> = {}
-  if (d.name !== undefined) fn.name = d.name
-  if (d.args !== undefined) fn.arguments = d.args
-  const call: Record<string, unknown> = { index: d.index, function: fn }
-  if (d.id !== undefined) call.id = d.id
-  return frame({ choices: [{ index: 0, delta: { tool_calls: [call] } }] })
-}
-
-function chatFinish(reason: string): string {
-  return frame({ choices: [{ index: 0, delta: {}, finish_reason: reason }] })
-}
-
-function chatToolCallDeltas(): string[] {
-  return [
-    chatToolDelta({ index: 0, id: 'call_1', name: 'edit', args: '{"path":' }),
-    chatToolDelta({ index: 0, args: '"a.txt"}' })
-  ]
-}
-
-function makeClient(
-  fetchImpl: typeof fetch,
-  modelCapabilities?: (model: string) => ModelCapabilityMetadata,
-  streamLimits?: Partial<ModelStreamLimits>
-) {
-  return new CompatModelClient({
-    baseUrl: 'https://provider.example/v1/chat/completions',
-    apiKey: 'sk-test',
-    model: 'test-model',
-    endpointFormat: 'chat_completions',
-    fetchImpl,
-    ...(modelCapabilities ? { modelCapabilities } : {}),
-    ...(streamLimits ? { streamLimits } : {})
-  })
-}
-
-function makeResponsesClient(frames: string[]): CompatModelClient {
-  return new CompatModelClient({
-    baseUrl: 'https://provider.example/v1/responses',
-    apiKey: 'sk-test',
-    model: 'test-model',
-    endpointFormat: 'responses',
-    fetchImpl: streamingFetch(frames)
-  })
 }
 
 describe('CompatModelClient output-token cap', () => {

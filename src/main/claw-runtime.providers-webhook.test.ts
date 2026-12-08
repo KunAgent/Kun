@@ -1,173 +1,13 @@
-import { describe, expect, it, vi } from 'vitest'
-import {
-  defaultClawSettings,
-  defaultDesignSettings,
-  defaultKeyboardShortcuts,
-  defaultKunRuntimeSettings,
-  defaultModelProviderSettings,
-  defaultScheduleSettings,
-  defaultWorkflowSettings,
-  defaultWriteSettings,
-  defaultTerminalSettings, defaultRemoteAccessSettings,
-  type AppSettingsV1,
-  type ClawImChannelV1,
-  type ClawImConversationV1,
-  type ModelProviderProfileV1
-} from '../shared/app-settings'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { normalizeAppSettings, type AppSettingsV1 } from '../shared/app-settings'
 import { createClawRuntime } from './claw-runtime'
-
-function buildSettings(): AppSettingsV1 {
-  return {
-    version: 1,
-    locale: 'en',
-    theme: 'system',
-    uiFontScale: 0.82,
-    chatContentMaxWidthPx: 896,
-    composerSendKey: 'enter',
-    provider: defaultModelProviderSettings(),
-    agents: {
-      kun: defaultKunRuntimeSettings()
-    },
-    workspaceRoot: '/tmp/workspace',
-    conversationWorkspaceRoot: '~/Documents/Kun',
-    log: { enabled: true, retentionDays: 7 },
-    checkpointCleanup: { createEnabled: false, enabled: false, intervalDays: 3 },
-    notifications: { turnComplete: true },
-    appBehavior: { openAtLogin: false, startMinimized: false, closeToTray: false },
-    keyboardShortcuts: defaultKeyboardShortcuts(),
-    write: defaultWriteSettings(),
-    schedule: defaultScheduleSettings(),
-    workflow: defaultWorkflowSettings(),
-    design: defaultDesignSettings(),
-    claw: {
-      ...defaultClawSettings(),
-      enabled: true,
-      tasks: [
-        {
-          id: 'task_1',
-          title: 'Task 1',
-          enabled: true,
-          prompt: 'Summarize changes',
-          workspaceRoot: '/tmp/workspace',
-          clawChannelId: '',
-          model: 'auto',
-          reasoningEffort: 'medium',
-          mode: 'agent',
-          schedule: { kind: 'manual', everyMinutes: 60, timeOfDay: '09:00', atTime: '' },
-          createdAt: '2026-06-02T00:00:00.000Z',
-          updatedAt: '2026-06-02T00:00:00.000Z',
-          lastRunAt: '',
-          nextRunAt: '',
-          lastStatus: 'idle',
-          lastMessage: '',
-          lastThreadId: ''
-        }
-      ]
-    },
-    terminal: defaultTerminalSettings(),
-    remote: defaultRemoteAccessSettings(),
-    guiUpdate: { channel: 'stable' },
-    codePromptPrefix: '',
-    chatWelcomeMessage: '',
-    codeAgentPresets: [],
-    disabledSkillIds: []
-  }
-}
-
-function expectImRuntimePrompt(prompt: string | undefined, userText: string): void {
-  expect(prompt).toContain('<kun_im_context>')
-  expect(prompt).toContain('<interactive_gui_input_available>false</interactive_gui_input_available>')
-  expect(prompt).toContain('<user_message><![CDATA[')
-  expect(prompt).toContain(userText)
-  expect(prompt).toContain(']]></user_message>')
-}
-
-function buildConversation(overrides: Partial<ClawImConversationV1> = {}): ClawImConversationV1 {
-  return {
-    id: 'conv_1',
-    chatId: 'oc_chat_a',
-    remoteThreadId: '',
-    latestMessageId: 'om_previous',
-    senderId: 'ou_1',
-    senderName: 'Alice',
-    localThreadId: 'thr_old',
-    workspaceRoot: '/tmp/workspace/conversations/oc_chat_a',
-    createdAt: '2026-06-02T00:00:00.000Z',
-    updatedAt: '2026-06-02T00:00:00.000Z',
-    ...overrides
-  }
-}
-
-function buildChannel(overrides: Partial<ClawImChannelV1> = {}): ClawImChannelV1 {
-  return {
-    id: 'channel_1',
-    provider: 'feishu' as const,
-    label: 'Phone',
-    enabled: true,
-    model: 'auto',
-    threadId: 'thr_old',
-    workspaceRoot: '/tmp/workspace',
-    agentProfile: {
-      name: 'kun',
-      description: '',
-      identity: '',
-      personality: '',
-      userContext: '',
-      replyRules: ''
-    },
-    conversations: [],
-    // Most tests model an already-greeted channel; welcome tests reset
-    // this to '' to exercise the first-contact intro.
-    welcomeSentAt: '2026-06-02T00:00:00.000Z',
-    createdAt: '2026-06-02T00:00:00.000Z',
-    updatedAt: '2026-06-02T00:00:00.000Z',
-    ...overrides
-  }
-}
-
-function buildModelProvider(overrides: Partial<ModelProviderProfileV1> = {}): ModelProviderProfileV1 {
-  return {
-    id: 'minimax',
-    name: 'MiniMax',
-    apiKey: 'sk-minimax',
-    baseUrl: 'https://api.minimaxi.com/anthropic',
-    endpointFormat: 'messages',
-    useProxy: false,
-    models: ['MiniMax-M3', 'MiniMax-M2.7'],
-    modelProfiles: {},
-    ...overrides
-  }
-}
-
-function mutableSettingsStore(initialSettings: AppSettingsV1): {
-  current: () => AppSettingsV1
-  store: {
-    load: ReturnType<typeof vi.fn>
-    patch: ReturnType<typeof vi.fn>
-  }
-} {
-  let currentSettings = initialSettings
-  const store = {
-    load: vi.fn(async () => currentSettings),
-    patch: vi.fn(async (partial: Partial<AppSettingsV1>) => {
-      currentSettings = {
-        ...currentSettings,
-        ...partial,
-        claw: partial.claw
-          ? {
-              ...currentSettings.claw,
-              ...partial.claw,
-              im: partial.claw.im
-                ? { ...currentSettings.claw.im, ...partial.claw.im }
-                : currentSettings.claw.im
-            }
-          : currentSettings.claw
-      }
-      return currentSettings
-    })
-  }
-  return { current: () => currentSettings, store }
-}
+import {
+  buildChannel,
+  buildConversation,
+  buildModelProvider,
+  buildSettings,
+  mutableSettingsStore
+} from './claw-runtime.test-support'
 
 describe('ClawRuntime', () => {
   it('uses the current IM conversation provider when starting an agent turn', async () => {
@@ -680,4 +520,43 @@ describe('ClawRuntime', () => {
     })
   })
 
+})
+
+type Internals = { server: { listening: boolean } | null; closeWebhook: () => Promise<void> }
+
+function settingsWith(claw: { enabled: boolean; imEnabled: boolean }): AppSettingsV1 {
+  const settings = normalizeAppSettings({} as unknown as AppSettingsV1)
+  settings.claw.enabled = claw.enabled
+  settings.claw.im.enabled = claw.imEnabled
+  // Any free port; the default 18787 may be taken on the machine running the tests.
+  settings.claw.im.port = 0
+  return settings
+}
+
+describe('Claw IM webhook port', () => {
+  const runtimes: Array<{ stop: () => Promise<void> }> = []
+  afterEach(async () => { for (const runtime of runtimes.splice(0)) await runtime.stop() })
+
+  function start(settings: AppSettingsV1) {
+    const runtime = createClawRuntime({
+      store: { load: async () => settings } as never,
+      runtimeRequest: vi.fn() as never,
+      logError: () => undefined
+    })
+    runtimes.push(runtime as unknown as { stop: () => Promise<void> })
+    ;(runtime as unknown as { syncWebhook: (value: AppSettingsV1) => void }).syncWebhook(settings)
+    return runtime as unknown as Internals & { syncWebhook: (value: AppSettingsV1) => void }
+  }
+
+  it('does not take the port while the IM webhook is off, which is the default', () => {
+    expect(start(settingsWith({ enabled: true, imEnabled: false })).server).toBeNull()
+    expect(start(settingsWith({ enabled: false, imEnabled: true })).server).toBeNull()
+  })
+
+  it('takes the port once the webhook is on, and gives it back when it is turned off again', async () => {
+    const runtime = start(settingsWith({ enabled: true, imEnabled: true }))
+    expect(runtime.server).not.toBeNull()
+    runtime.syncWebhook(settingsWith({ enabled: true, imEnabled: false }))
+    expect(runtime.server).toBeNull()
+  })
 })

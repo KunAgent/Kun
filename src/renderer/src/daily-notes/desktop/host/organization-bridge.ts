@@ -18,6 +18,7 @@
 import type { DailyNotesOrganizationMutation } from '@shared/daily-notes-organization'
 import type { DailyNotesOrganizationAdoptTaskRequest } from '@shared/daily-notes-organization-ipc'
 import type { DesktopOrganizationChange, DesktopOrganizationSnapshot } from '../model'
+import { isRecord } from '../../../../../../kun/src/shared/value-utils'
 
 /** Desktop snapshot plus the store revision used for compare-and-swap. */
 export type OrganizationDocument = DesktopOrganizationSnapshot & { revision: number }
@@ -78,10 +79,6 @@ type MutationOutcome =
   | { kind: 'conflict'; document: OrganizationDocument }
   | { kind: 'rejected'; code?: string; message?: string }
   | { kind: 'unknown'; message?: string }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function isDocument(value: unknown): value is OrganizationDocument {
   if (!isRecord(value)) return false

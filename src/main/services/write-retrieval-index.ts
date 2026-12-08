@@ -1,9 +1,6 @@
 import { open as openFile, readdir, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import type {
-  WriteRetrievalContext,
-  WriteRetrievalRequest,
-  WriteRetrievalSnippet,
   WriteRetrievalSnippetLocation
 } from '../../shared/write-retrieval'
 import { isWritePdfFileExtension, isWriteTextFileExtension } from '../../shared/write-text-file'

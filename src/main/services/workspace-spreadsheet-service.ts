@@ -26,6 +26,7 @@ import {
   runOfficeCli,
   type OfficeCliResult
 } from './office-document-service'
+import { errorMessage } from '../../../kun/src/shared/value-utils'
 
 type FileIdentity = {
   dev: bigint
@@ -359,10 +360,6 @@ function defaultDimensionSize(kind: 'row' | 'column'): number {
 
 function isSourceChangeError(error: unknown): boolean {
   return /identity changed|source.*changed|changed during/i.test(errorMessage(error))
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function failure(

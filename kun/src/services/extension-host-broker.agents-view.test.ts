@@ -133,15 +133,6 @@ function createBroker(overrides: Record<string, unknown> = {}): ExtensionHostBro
   } as never)
 }
 
-function cancellationContext() {
-  return {
-    cancellation: {
-      isCancellationRequested: false,
-      onCancellationRequested: () => ({ dispose() {} })
-    }
-  }
-}
-
 describe('ExtensionHostBroker', () => {
   it('routes live Agent events to the sender-bound View while keeping Node subscriptions on Node IPC', async () => {
       const listeners: Array<(event: {

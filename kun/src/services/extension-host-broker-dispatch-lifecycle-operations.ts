@@ -1,6 +1,5 @@
-import { readFile, stat, writeFile } from 'node:fs/promises'
 import { dispatchExtensionRead } from './extension-host-broker-read-operations.js'
-import { type Account, type AccountSession } from '@kun/extension-api'
+import { type AccountSession } from '@kun/extension-api'
 import type { ExtensionPrincipal as HostExtensionPrincipal } from '../extensions/host-process.js'
 import type { JsonValue } from '../extensions/types.js'
 import type { ExtensionPrincipal } from './extension-agent-service.js'

@@ -11,10 +11,6 @@ import {
   stat
 } from 'node:fs/promises'
 import {
-  join,
-  resolve
-} from 'node:path'
-import {
   localPdfTextTargetPayloadSchema,
   localOfficeDocumentTargetPayloadSchema,
   streamIdSchema,

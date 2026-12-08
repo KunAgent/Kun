@@ -468,7 +468,6 @@ describe('GraphControlService', () => {
     ])
   })
 
-
 })
 
 async function submitAttempt(
@@ -602,17 +601,3 @@ async function submitAttempt(
   return run
 }
 
-function reviewFor(attemptId: string) {
-  return {
-    version: GRAPH_CONTRACT_VERSION,
-    reviewId: 'human_review_1',
-    nodeId: 'research',
-    attemptId,
-    reviewerKind: 'human' as const,
-    outcome: 'pass' as const,
-    summary: 'Approved.',
-    evidence: [],
-    artifactRefs: [],
-    createdAt: TEST_GRAPH_NOW
-  }
-}

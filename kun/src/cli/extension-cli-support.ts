@@ -1,25 +1,12 @@
-import {
-  CURRENT_MANIFEST_VERSION,
-  SUPPORTED_EXTENSION_API_VERSIONS
-} from '@kun/extension-api'
-import { open, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, extname, join, resolve } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { redactSecrets, redactSecretText } from '../config/secret-redaction.js'
 import {
   ExtensionError,
-  ExtensionIndexClient,
-  ExtensionManager,
   ExtensionPackageManager,
-  ExtensionPaths,
   ExtensionRegistry,
-  ExtensionStateMigrationCoordinator,
-  ExtensionStateStore,
-  inspectDevelopmentDirectory,
   inspectKunxArchive,
-  packKunx,
-  verifyExtractedExtension,
-  type ExtensionCompatibility,
   type ExtensionRegistryEntry
 } from '../extensions/index.js'
 import { ServeExitCode } from './serve.js'

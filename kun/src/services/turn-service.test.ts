@@ -5,7 +5,7 @@ import { InMemorySessionStore } from '../adapters/in-memory-session-store.js'
 import { InMemoryThreadStore } from '../adapters/in-memory-thread-store.js'
 import { makeAssistantTextItem, makeUserItem } from '../domain/item.js'
 import { createThreadRecord } from '../domain/thread.js'
-import { appendTurnItem, createTurnRecord, finishTurn } from '../domain/turn.js'
+import { appendTurnItem, createTurnRecord } from '../domain/turn.js'
 import { ContextCompactor } from '../loop/context-compactor.js'
 import { InflightTracker } from '../loop/inflight-tracker.js'
 import { SteeringQueue } from '../loop/steering-queue.js'
@@ -17,17 +17,6 @@ import type { RuntimeEvent } from '../contracts/events.js'
 import type { StartTurnRequest } from '../contracts/turns.js'
 import { RuntimeEventRecorder } from './runtime-event-recorder.js'
 import { DEFAULT_MAX_CONCURRENT_TURNS, TurnService } from './turn-service.js'
-
-function testPng(): Buffer {
-  const buffer = Buffer.alloc(24)
-  buffer[0] = 0x89
-  buffer[1] = 0x50
-  buffer[2] = 0x4e
-  buffer[3] = 0x47
-  buffer.writeUInt32BE(1, 16)
-  buffer.writeUInt32BE(1, 20)
-  return buffer
-}
 
 class SummaryModel implements ModelClient {
   readonly provider = 'test'

@@ -24,6 +24,7 @@ import {
   resolveHarnessSecretEnv,
   type HarnessSecretRefResolver
 } from './harness-secret-env.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 // 10s misjudged cold ACP starts (Gemini needed ~8.6s alone, worse
 // under parallel probes). OpenCode bootstraps its config directory on the
@@ -87,6 +88,3 @@ export async function probeAcpReadiness(
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

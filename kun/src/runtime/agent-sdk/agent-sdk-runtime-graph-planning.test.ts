@@ -97,64 +97,6 @@ function fakeGraphPlanSdkAttempts(
   }
 }
 
-function stalledSdk(onStarted: () => void, onInterrupt: () => void): SdkApi {
-  return {
-    query: (): SdkQueryResult => {
-      onStarted()
-      const stream = {
-        next: () => new Promise<IteratorResult<SdkMessage>>(() => {}),
-        [Symbol.asyncIterator]: () => stream,
-        interrupt: async () => { onInterrupt() }
-      } as SdkQueryResult
-      return stream
-    },
-    createSdkMcpServer: (config) => ({ type: 'sdk', name: config.name, instance: {} }),
-    tool: () => ({})
-  }
-}
-
-type SvgSdkToolResult = {
-  name: 'design_svg_edit' | 'design_svg_animate' | 'design_svg_validate'
-  id: string
-  output: unknown
-  isError?: boolean
-}
-
-function svgSdkAttempt(results: readonly SvgSdkToolResult[], finalText = 'done'): SdkMessage[] {
-  return [
-    {
-      type: 'assistant',
-      parent_tool_use_id: null,
-      message: {
-        role: 'assistant',
-        content: results.map((entry) => ({
-          type: 'tool_use' as const,
-          id: entry.id,
-          name: `mcp__kun__${entry.name}`,
-          input: {}
-        }))
-      }
-    } as SdkMessage,
-    {
-      type: 'user',
-      parent_tool_use_id: null,
-      message: {
-        role: 'user',
-        content: results.map((entry) => ({
-          type: 'tool_result' as const,
-          tool_use_id: entry.id,
-          content: JSON.stringify(entry.output),
-          ...(entry.isError ? { is_error: true } : {})
-        }))
-      }
-    } as SdkMessage,
-    {
-      type: 'result', subtype: 'success', is_error: false, result: finalText,
-      num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 }
-    } as SdkMessage
-  ]
-}
-
 function svgSdkTextAttempt(text = 'done'): SdkMessage[] {
   return [
     {
@@ -166,22 +108,6 @@ function svgSdkTextAttempt(text = 'done'): SdkMessage[] {
       num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 }
     } as SdkMessage
   ]
-}
-
-function svgSdkContext(): SdkTurnContext {
-  return {
-    workspace: '/ws',
-    userText: 'make the reserved svg',
-    approvalPolicy: 'auto',
-    sandboxMode: 'workspace-write',
-    allowSdkBuiltins: false,
-    requireSvgCompletion: true,
-    bridgeableTools: [
-      { name: 'design_svg_edit', description: 'edit', inputSchema: {} },
-      { name: 'design_svg_animate', description: 'animate', inputSchema: {} },
-      { name: 'design_svg_validate', description: 'validate', inputSchema: {} }
-    ]
-  }
 }
 
 function makeDeps(overrides: Partial<SdkRuntimeDeps> = {}): {
@@ -584,6 +510,5 @@ describe('AgentSdkRuntime.runTurn', () => {
     }))
     expect(finishTurn).toHaveBeenCalledTimes(1)
   })
-
 
 })

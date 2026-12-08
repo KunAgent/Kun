@@ -7,7 +7,7 @@ import type { ServeProviderConfig } from '../config/kun-config.js'
 import { type ModelConnectionConnectRequest } from '../contracts/model-connections.js'
 import { materializeLegacyProviderCredential } from './legacy-provider-credential-migration.js'
 import type { ExtensionCredentialStore } from './extension-credential-store.js'
-import { type ModelConnectionRegistry, type RegistryDocument, modelConnectionCredentialSourceId, type MaterializedModelConnections, credentialHealth, emptyDocument, isProfileUsable, probeModels } from './model-connection-registry-core.js'
+import { type ModelConnectionRegistry, type RegistryDocument, modelConnectionCredentialSourceId, type MaterializedModelConnections, emptyDocument, isProfileUsable, probeModels } from './model-connection-registry-core.js'
 import { resolveRegistryProfileProxyUrl } from './model-connection-registry-proxy.js'
 
 export const modelConnectionRegistryMaterializationOperations = {

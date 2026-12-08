@@ -1,44 +1,19 @@
 import { randomBytes } from 'node:crypto'
-import { closeSync, openSync } from 'node:fs'
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
-import { RuntimeInfoResponse, type RuntimeInfoResponse as RuntimeInfo } from '../contracts/runtime-info.js'
+import { type RuntimeInfoResponse as RuntimeInfo } from '../contracts/runtime-info.js'
 import { isLoopbackHost } from '../server/loopback-host.js'
 import {
   createRuntimeDiscoveryRecord,
-  type RuntimeDiscoveryRecord,
-  readRuntimeDiscovery,
-  removeRuntimeDiscovery,
-  withRuntimeStartLock
+  type RuntimeDiscoveryRecord
 } from '../server/runtime-discovery.js'
-import {
-  hasUnpublishedGuiRuntime,
-  readGuiSharedSettings,
-  syncGuiProviderCatalogToConfig
-} from './gui-settings-bridge.js'
 import { readRuntimeBuildIdForEntry } from '../server/runtime-build-identity.js'
 import { DEFAULT_FRESH_SERVE_PERMISSIONS } from './cli-options.js'
 import type { RuntimeFlavor, RuntimeRegistration } from '../contracts/runtime-flavor.js'
 import { defaultKunControlDir } from '../manager/manager-discovery.js'
-import {
-  readManagerRuntime,
-  resolveServiceManager,
-  unregisterRuntimeWithManager,
-  type ServiceManagerConnection
-} from '../manager/manager-client.js'
 import { maintainLiveProcessLog } from './live-process-log.js'
 
 import { sameCanonicalPath } from '../manager/canonical-path.js'
-import {
-  resolveCliRuntimeFlavor,
-  runtimeBuildIdForFlavor,
-  runtimeDisplayName
-} from './runtime-flavor.js'
-import {
-  withRuntimeDataDirAncillaryWriter,
-  withRuntimeDataDirConfigWriter
-} from '../server/runtime-data-dir-lease.js'
 import { defaultKunDataDir } from './kun-data-dir.js'
 
 export function discoveryFromManagerRegistration(

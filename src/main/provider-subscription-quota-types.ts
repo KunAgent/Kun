@@ -3,12 +3,6 @@ import { type OpenCodeGoLocalQuotaResult } from '../../kun/src/services/opencode
 import { type OpenCodeGoWebQuotaResult } from '../../kun/src/services/opencode-go-web-quota.js'
 
 import type { DevinQuotaCredential } from '../../kun/src/services/devin-subscription-quota.js'
-import {
-  resolveClaudeToken,
-  resolveCodexCredential,
-  resolveCursorSession,
-  resolveGrokCredential
-} from './provider-subscription-quota-credentials'
 
 export type SubscriptionQuotaProbeKind =
   | 'claude-subscription'

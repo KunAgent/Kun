@@ -102,6 +102,14 @@ export class CodexEventMapper {
         return [this.planUpdated(p)]
       case CODEX_NOTIFICATIONS.threadTokenUsageUpdated:
         return this.tokenUsage(p)
+      case CODEX_NOTIFICATIONS.threadCompacted:
+        return [{
+          kind: 'compaction_completed',
+          threadId: this.ctx.threadId,
+          turnId: this.ctx.turnId,
+          auto: true,
+          ...(typeof p.summary === 'string' && p.summary.trim() ? { summary: p.summary.trim() } : {})
+        }]
       case CODEX_NOTIFICATIONS.turnDiffUpdated:
         if (typeof p.diff === 'string') this.latestTurnDiff = p.diff
         return []
@@ -235,7 +243,6 @@ export class CodexEventMapper {
     kunId: string,
     status: 'pending' | 'running' | 'completed' | 'failed'
   ): TurnItem {
-    const record = item as ItemRecord
     const { toolName, toolKind, args } = this.toolDescriptor(item)
     return makeToolCallItem({
       id: kunId,
@@ -254,7 +261,6 @@ export class CodexEventMapper {
     kunId: string,
     status: 'completed' | 'failed'
   ): TurnItem {
-    const record = item as ItemRecord
     const { toolName, toolKind } = this.toolDescriptor(item)
     return makeToolResultItem({
       id: `${kunId}_result`,

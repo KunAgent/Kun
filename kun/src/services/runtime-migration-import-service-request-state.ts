@@ -6,14 +6,13 @@ import { TurnItem } from '../contracts/items.js'
 import {
   RuntimeMigrationImportControl,
   RuntimeMigrationImportPreflight,
-  RuntimeMigrationImportResult,
   RuntimeMigrationSnapshotRecord,
   type RuntimeMigrationImportControl as RuntimeMigrationImportControlType,
   type RuntimeMigrationSnapshotRecord as RuntimeMigrationSnapshotRecordType
 } from '../contracts/migrations.js'
 import { ThreadSchema } from '../contracts/threads.js'
 import { MemoryRecord } from '../contracts/memory.js'
-import { AttachmentMetadata as AttachmentMetadataSchema, type AttachmentMetadata } from '../contracts/attachments.js'
+import { AttachmentMetadata as AttachmentMetadataSchema } from '../contracts/attachments.js'
 import type { AgentSession } from '../domain/session.js'
 import { type ImportState, MAX_IMPORT_RECORD_BYTES } from './runtime-migration-import-service-core.js'
 import { isRecord, isWorkspacePathKey, rewriteWorkspace } from './runtime-migration-import-service-content-support.js'

@@ -1,6 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 
-
 import { tmpdir } from 'node:os'
 
 import { join } from 'node:path'
@@ -32,22 +31,9 @@ import { codexModelCatalogResponse, isCodexModelCatalogRequest } from './image-g
 
 import { KunCapabilitiesConfig } from '../../src/contracts/capabilities.js'
 
-
 import type { ToolHostContext } from '../../src/ports/tool-host.js'
 
 let workspace: string
-
-function buildContext(): ToolHostContext {
-  return {
-    threadId: 'thr_1',
-    turnId: 'turn_1',
-    workspace,
-    threadMode: 'agent',
-    approvalPolicy: 'auto',
-    abortSignal: new AbortController().signal,
-    awaitApproval: async () => 'allow'
-  }
-}
 
 function imageGenConfig(overrides: Record<string, unknown> = {}) {
   return KunCapabilitiesConfig.parse({
@@ -75,26 +61,6 @@ function fakeClient(image = png(1024, 576)): ImageGenClient & { generateCalls: u
       return { data: image, mimeType: 'image/png' }
     }
   }
-}
-
-function attachmentStore(rootDir: string, overrides: Record<string, unknown> = {}) {
-  return new FileAttachmentStore({
-    rootDir,
-    config: KunCapabilitiesConfig.parse({ attachments: { enabled: true, ...overrides } }).attachments,
-    nowIso: () => '2026-06-10T00:00:00.000Z'
-  })
-}
-
-function hostFor(client: ImageGenClient, store?: FileAttachmentStore) {
-  return new LocalToolHost({
-    registry: new CapabilityRegistry(
-      buildImageGenToolProviders(imageGenConfig(), {
-        client,
-        attachmentStore: store,
-        nowIso: () => '2026-06-10T00:00:00.000Z'
-      }).providers
-    )
-  })
 }
 
 function png(width: number, height: number): Buffer {

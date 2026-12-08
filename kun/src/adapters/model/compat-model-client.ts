@@ -16,7 +16,7 @@ import {
   rateLimitRecoverySuffix,
   retryDelayForBudget
 } from './failure-reason.js'
-import type { ChatCompletionResponse, CompatModelClientConfig } from './compat-model-types.js'
+import type { ChatCompletionResponse } from './compat-model-types.js'
 import {
   buildModelEndpointUrl,
   ignoreModelTraceFailure,

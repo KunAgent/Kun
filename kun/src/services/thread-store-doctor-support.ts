@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { lstat, open, opendir } from 'node:fs/promises'
+import { lstat, opendir } from 'node:fs/promises'
 import type { BigIntStats } from 'node:fs'
 import { TextDecoder } from 'node:util'
 import { AttachmentMetadata } from '../contracts/attachments.js'

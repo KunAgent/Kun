@@ -20,7 +20,6 @@ import {
   run,
   transaction,
   windowsOnly,
-  type Action,
   type Fixture
 } from './windows-installer-migration.transaction.fixture'
 

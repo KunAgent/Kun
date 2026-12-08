@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { rm, stat } from 'node:fs/promises'
-import { basename, resolve } from 'node:path'
+import { rm } from 'node:fs/promises'
+import { basename } from 'node:path'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
 import { type ExtensionMediaHandleService, type StoredMediaHandle, type MediaHandleMode, type MediaHandleProjection, type ResolvedMediaHandle, ExtensionMediaHandleError, type RegisterMediaHandleInput, type RegisterCacheMediaTargetInput, emptyDocument, resolveCandidate, authorizeWorkspace, assertExtensionCacheTarget, ensureCacheParent, requirePermission, requireRecordAccess, refreshIdentity, assertOwnedRecord, project, boundedDisplayName, inferMediaMime } from './extension-media-handle-service-core.js'
 

@@ -1,4 +1,5 @@
 import { executeOps, type ExecuteOpsOptions, type OpError } from './shape-ops'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export const DESIGN_CANVAS_TOOL_NAMES = new Set([
   'design_canvas',
@@ -201,10 +202,6 @@ export function extractSvgArtifactCreateSpecsFromValue(value: unknown): SvgArtif
       ...(number(entry.height) !== undefined ? { height: number(entry.height) } : {})
     }]
   })
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function copyOptionalFields(

@@ -133,15 +133,6 @@ function createBroker(overrides: Record<string, unknown> = {}): ExtensionHostBro
   } as never)
 }
 
-function cancellationContext() {
-  return {
-    cancellation: {
-      isCancellationRequested: false,
-      onCancellationRequested: () => ({ dispose() {} })
-    }
-  }
-}
-
 describe('ExtensionHostBroker', () => {
   it('completes PKCE only through the protected callback path and redacts session internals', async () => {
       const now = '2026-07-11T10:00:00.000Z'

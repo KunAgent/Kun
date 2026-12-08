@@ -6,7 +6,7 @@ import {
   stat,
   unlink
 } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type {
   WorkspaceEntryDeletePayload,
   WorkspaceEntryDeleteResult,

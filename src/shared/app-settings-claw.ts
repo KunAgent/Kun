@@ -28,13 +28,10 @@ import {
   normalizePositiveInteger,
   normalizeRunMode
 } from './app-settings-normalizers'
+import { isRecord } from '../../kun/src/shared/value-utils'
 
 type LegacyClawImSettingsPatch = Partial<ClawImSettingsV1> & {
   openClawGatewayUrl?: unknown
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function normalizeClawImPort(value: unknown, fallback: number): number {

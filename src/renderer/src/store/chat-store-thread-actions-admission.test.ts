@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatBlock, ThreadEventSink } from '../agent/types'
+import type { ChatBlock } from '../agent/types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { graphRuntimeClient } from '../graph/graph-runtime-client'
 import { useGraphStore } from '../graph/graph-store'
@@ -30,8 +30,6 @@ vi.mock('../agent/registry', () => ({
 
 import { createAdmissionHarness as buildHarness, admissionTestThread as thread } from './chat-store-admission-test-support'
 
-const THREAD_COMPOSER_SELECTION_STORAGE_KEY = 'kun.threadComposerSelection.v1'
-
 class MemoryStorage implements BrowserStorageLike {
   private readonly values = new Map<string, string>()
 
@@ -50,11 +48,6 @@ function deferredValue<T>(): { promise: Promise<T>; resolve: (value: T) => void 
     resolve = done
   })
   return { promise, resolve }
-}
-
-function expectSink(sink: ThreadEventSink | null): ThreadEventSink {
-  expect(sink).not.toBeNull()
-  return sink as ThreadEventSink
 }
 
 describe('chat-store-thread-actions queued messages', () => {

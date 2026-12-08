@@ -16,7 +16,12 @@
 const { spawn } = require('node:child_process')
 const { existsSync } = require('node:fs')
 const { mkdir, mkdtemp, writeFile } = require('node:fs/promises')
-const { createConnection, createServer } = require('node:net')
+const {
+  argumentValue,
+  availablePort,
+  positiveIntegerArgument,
+  waitForPortOpen
+} = require('./lib/smoke-process-utils.cjs')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
 const { _electron } = require('playwright-core')
@@ -481,54 +486,6 @@ async function readSpeakLag(page) {
 async function captureFailure(evidenceRoot, error, page) {
   await writeFile(join(evidenceRoot, 'failure.txt'), `${error?.stack ?? error}\n`)
   await page?.screenshot({ path: join(evidenceRoot, 'failure.png') }).catch(() => undefined)
-}
-
-function argumentValue(flag) {
-  const index = process.argv.indexOf(flag)
-  return index >= 0 ? process.argv[index + 1] : undefined
-}
-
-function positiveIntegerArgument(flag, fallback) {
-  const raw = argumentValue(flag)
-  if (!raw) return fallback
-  const value = Number.parseInt(raw, 10)
-  if (!Number.isFinite(value) || value <= 0) throw new Error(`${flag} must be a positive integer`)
-  return value
-}
-
-function availablePort() {
-  return new Promise((resolvePort, reject) => {
-    const server = createServer()
-    server.unref()
-    server.on('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address()
-      server.close(() => resolvePort(port))
-    })
-  })
-}
-
-async function waitForPortOpen(port, timeoutMs, child) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (child?.exitCode !== null && child?.exitCode !== undefined) {
-      throw new Error(`Renderer exited early with code ${child.exitCode}`)
-    }
-    const open = await new Promise((resolveOpen) => {
-      const socket = createConnection({ port, host: '127.0.0.1' })
-      socket.once('connect', () => {
-        socket.destroy()
-        resolveOpen(true)
-      })
-      socket.once('error', () => {
-        socket.destroy()
-        resolveOpen(false)
-      })
-    })
-    if (open) return
-    await new Promise((wait) => setTimeout(wait, 250))
-  }
-  throw new Error(`Renderer port ${port} never opened`)
 }
 
 main().catch((error) => {

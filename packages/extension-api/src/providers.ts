@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { ProviderBindingSchema } from './accounts.js'
-import { JsonObjectSchema, JsonValueSchema, type JsonValue } from './common.js'
+import { JsonObjectSchema } from './common.js'
 import type { CancellationToken } from './tools.js'
 
 export const ModelModalitySchema = z.enum(['text', 'image', 'audio', 'video', 'file'])

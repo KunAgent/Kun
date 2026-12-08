@@ -19,6 +19,7 @@ import {
   SIZE_TIERS,
   parseSizeLongEdge
 } from './image-gen-client-codecs.js'
+import { errorMessage } from '../../shared/value-utils.js'
 
 export {
   CodexResponsesImageClient,
@@ -559,7 +560,6 @@ function validateReferenceImage(
   return { mimeType: detected.mimeType }
 }
 
-
 function telemetry(startedAt: number, provider: string): Record<string, unknown> {
   return { provider, durationMs: Date.now() - startedAt }
 }
@@ -578,6 +578,3 @@ function pickString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

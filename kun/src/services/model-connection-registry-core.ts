@@ -33,8 +33,7 @@ import type { ModelConnectionRegistryOperations } from './model-connection-regis
 import { RegistrySnapshotCache } from './model-connection-registry-snapshot-cache.js'
 import {
   isAnonymousHttpProfile,
-  isProfileUsable,
-  isRetiredOpenCodeFreeConnection
+  isProfileUsable
 } from './model-connection-registry-usability.js'
 export {
   configuredFallback,
@@ -303,7 +302,6 @@ installServiceOperations(
   providerConfigurationSecretOperations
 )
 
-
 export type ProjectedCredentialHealth = {
   credentialStatus: ModelConnectionCredentialStatus
   credentialErrorCode?: ModelConnectionCredentialErrorCode
@@ -429,7 +427,6 @@ export function emptyDocument(): RegistryDocument {
     localModelGateway: { enabled: false, exposeProviderModels: false }
   }
 }
-
 
 export function reconcileSeedProfile(
   existing: StoredProfile,

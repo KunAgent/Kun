@@ -15,14 +15,6 @@ describe('HTTP server', () => {
     await rm(dataDir, { recursive: true, force: true })
   })
 
-  const approvalConsent = (approvalId: string, decision: 'allow' | 'deny') =>
-    createApprovalConsentToken({
-      runtimeToken: 'tok-1',
-      approvalId,
-      decision,
-      expiresAt: Date.now() + 30_000
-    })
-
   it('returns the real user message item id when starting a turn', async () => {
     const h = buildHarness()
     await h.threadService.create({

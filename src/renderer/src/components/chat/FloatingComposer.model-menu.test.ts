@@ -13,7 +13,6 @@ import {
   filterComposerModelIds
 } from './FloatingComposerModelPicker'
 import {
-  FloatingComposerExecutionPicker,
   calculateExecutionMenuPlacement
 } from './FloatingComposerExecutionPicker'
 import { FloatingComposerQueuedMessages } from './FloatingComposerQueuedMessages'

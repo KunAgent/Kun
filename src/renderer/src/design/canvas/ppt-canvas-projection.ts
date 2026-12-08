@@ -14,6 +14,7 @@ import { useChatStore } from '../../store/chat-store'
 import { requestCodeCanvasPanelOpen } from '../../lib/code-canvas-panel-event'
 import type { CanvasShape } from './canvas-types'
 import type { ExecuteOpsOptions, OpError } from './shape-ops'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export type PptCanvasProjectionOpenRequest = {
   blockId: string
@@ -195,6 +196,3 @@ function shouldRejectPptProjection(
   return (bundle as PptReviewBundle).slides.some((slide) => slide.revision < (boardRevisions.get(slide.slideId) ?? -1))
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

@@ -8,6 +8,7 @@ import {
   readSync
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { isRecord } from '../../kun/src/shared/value-utils'
 
 export const AGENT_SDK_MANIFEST_SCHEMA = 1
 export const MAX_AGENT_SDK_BINARY_BYTES = 300 * 1024 * 1024
@@ -39,10 +40,6 @@ export type ValidAgentSdkInstall = {
   manifest: AgentSdkInstallManifest
   binaryPath: string
   manifestPath: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function hasExactKeys(value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []): boolean {

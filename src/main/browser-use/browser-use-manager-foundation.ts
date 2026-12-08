@@ -25,9 +25,14 @@ import {
 import { resolveBrowserUseUpstreamProxy } from './browser-use-upstream-proxy'
 import { attachBrowserUseView, detachBrowserUseView } from './browser-use-mounted-view'
 import {
-  ACTION_DECISION_TIMEOUT_MS, BrowserUseOperationAbortedError, MAX_AUDIT_ENTRIES,
-  MOUNT_TIMEOUT_MS, NAVIGATION_TIMEOUT_MS, ORIGIN_DECISION_TIMEOUT_MS,
-  PROXY_CONFIGURATION_TIMEOUT_MS, STRUCTURED_OBSERVATION_TIMEOUT_MS,
+  ACTION_DECISION_TIMEOUT_MS,
+  BrowserUseOperationAbortedError,
+  MAX_AUDIT_ENTRIES,
+  MOUNT_TIMEOUT_MS,
+  NAVIGATION_TIMEOUT_MS,
+  ORIGIN_DECISION_TIMEOUT_MS,
+  PROXY_CONFIGURATION_TIMEOUT_MS,
+  STRUCTURED_OBSERVATION_TIMEOUT_MS,
   attributesRecord,
   assertBrowserUseOperationActive,
   auditDecision,
@@ -57,7 +62,6 @@ import {
   type BrowserTarget,
   type DomDescription,
   type PendingDecision,
-  type PreparedAction,
   type BrowserUseManagerOptions
 } from './browser-use-manager-support'
 

@@ -10,15 +10,8 @@ import { LocalToolHost, defaultLocalTools } from '../../src/adapters/tool/local-
 
 import {
   buildCodingBuiltinLocalTools,
-  createBashTool,
-  createEditTool,
-  createFindTool,
-  createGrepTool,
   createBashLocalTool,
-  createReadLocalTool,
-  createReadTool,
-  createWriteTool,
-  createLsTool
+  createReadLocalTool
 } from '../../src/adapters/tool/builtin-tools.js'
 
 import { createBackgroundShellTool } from '../../src/adapters/tool/background-shell-tool.js'
@@ -28,22 +21,13 @@ import {
   stopBashSessionById
 } from '../../src/adapters/tool/builtin-bash-tool.js'
 
-
-
-
-
-
-
-
 import { computeEditDiff } from '../../src/adapters/tool/edit-diff.js'
 
 import { withFileMutationQueue } from '../../src/adapters/tool/file-mutation-queue.js'
 
 import { DEFAULT_MAX_BYTES } from '../../src/adapters/tool/truncate.js'
 
-
 import type { TurnItem } from '../../src/contracts/items.js'
-
 
 import type { ToolHostContext } from '../../src/ports/tool-host.js'
 

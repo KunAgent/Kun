@@ -37,8 +37,7 @@ import {
   hasEnabledScheduledWorkflow,
   missingRequiredInput,
   summarizeRun,
-  workflowHasScheduleTrigger,
-  cronNextRun
+  workflowHasScheduleTrigger
 } from './workflow-runtime-helpers'
 import { WorkflowNodeExecutionService } from './workflow-node-execution-service'
 import { WorkflowWebhookServer } from './workflow-webhook-server'
@@ -118,7 +117,6 @@ export class WorkflowRuntime {
     })()
     return this.stopPromise
   }
-
 
   async runWorkflowForTool(
     idOrName: string,

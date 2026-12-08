@@ -44,8 +44,7 @@ import {
   RuntimeMetaBadges,
   describeProcessBlock,
   getProcessDetail,
-  splitVerb,
-  summarizeToolBlock
+  splitVerb
 } from './message-timeline-process-detail'
 import {
   ProcessGlyph,

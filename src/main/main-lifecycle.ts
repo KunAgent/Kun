@@ -5,9 +5,7 @@ import { DesktopShutdownSteps } from './runtime/desktop-shutdown-steps'
 import { beginOwnedProcessShutdown, shutdownOwnedProcesses } from '../../kun/src/process/owned-process.js'
 import { closeManagerClientAdmission } from '../../kun/src/manager/manager-client-lifetime.js'
 import {
-  app,
-  protocol,
-  session
+  app
 } from 'electron'
 import {
   resolveNamedPreloadPath
@@ -314,7 +312,6 @@ export async function readGuiUpdateState(): Promise<GuiUpdateState> {
     }
   }
 }
-
 
 export function installDevPreviewWebviewGuards(options: {
   viewProtocols: ExtensionViewProtocolRegistry

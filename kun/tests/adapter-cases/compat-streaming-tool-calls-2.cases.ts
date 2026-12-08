@@ -50,17 +50,6 @@ function streamingFetch(
   }) as unknown as typeof fetch
 }
 
-function capability(overrides: Partial<ModelCapabilityMetadata> = {}): (model: string) => ModelCapabilityMetadata {
-  return (model) => ({
-    id: model,
-    inputModalities: ['text'],
-    outputModalities: ['text'],
-    supportsToolCalling: true,
-    messageParts: ['text'],
-    ...overrides
-  })
-}
-
 function request(overrides: Partial<ModelRequest> = {}): ModelRequest {
   return {
     threadId: 't1',
@@ -120,13 +109,6 @@ function chatFinish(reason: string): string {
   return frame({ choices: [{ index: 0, delta: {}, finish_reason: reason }] })
 }
 
-function chatToolCallDeltas(): string[] {
-  return [
-    chatToolDelta({ index: 0, id: 'call_1', name: 'edit', args: '{"path":' }),
-    chatToolDelta({ index: 0, args: '"a.txt"}' })
-  ]
-}
-
 function makeClient(
   fetchImpl: typeof fetch,
   modelCapabilities?: (model: string) => ModelCapabilityMetadata,
@@ -140,16 +122,6 @@ function makeClient(
     fetchImpl,
     ...(modelCapabilities ? { modelCapabilities } : {}),
     ...(streamLimits ? { streamLimits } : {})
-  })
-}
-
-function makeResponsesClient(frames: string[]): CompatModelClient {
-  return new CompatModelClient({
-    baseUrl: 'https://provider.example/v1/responses',
-    apiKey: 'sk-test',
-    model: 'test-model',
-    endpointFormat: 'responses',
-    fetchImpl: streamingFetch(frames)
   })
 }
 

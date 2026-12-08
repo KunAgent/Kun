@@ -1,6 +1,5 @@
 import type { ReactElement } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { QRCodeSVG } from 'qrcode.react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   CheckCircle2,
   Loader2,
@@ -8,35 +7,28 @@ import {
   MessageSquare,
   Plus,
   QrCode,
-  RefreshCw,
   Settings
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ClawImChannelV1 } from '@shared/app-settings'
-import type { ClawImInstallPollResult, ClawImInstallQrResult } from '@shared/kun-gui-api'
 import { confirmDialog } from '../../lib/confirm-dialog'
 import {
-  type ClawInstallQrState,
   type ClawInstallTarget,
-  clawInstallTargetLabel,
-  formatClawInstallError
+  clawInstallTargetLabel
 } from './SidebarClawDialogHelpers'
 import { ClawProviderLogo } from './SidebarClaw'
 import { ListExitRow } from '../sidebar/ListExitRow'
 import { useListExitMotion } from '../sidebar/use-list-exit-motion'
 import {
   CONNECT_PHONE_TARGETS,
-  INITIAL_QR_STATE,
-  connectPhoneInstallRequestOptions,
+  ConnectPhoneQrGraphic,
+  ConnectPhoneQrStatusFeedback,
   connectPhoneProviderForTarget,
   connectPhoneTargetIcon,
   connectPhoneTopTargetLabel,
-  createConnectPhoneAgentProfile,
-  createConnectPhoneChannelOptions,
-  createConnectPhoneCredential,
-  formatConnectPhoneUserCode,
   hasClawPhoneChannel,
   surfaceButtonClass,
+  useConnectPhoneQrInstall,
   type AddClawPhoneChannel
 } from './connect-phone-support'
 
@@ -54,23 +46,29 @@ export function ConnectPhoneSidebarPanel({
   onOpenSettings: () => void
 }): ReactElement {
   const { t } = useTranslation('common')
-  const [target, setTarget] = useState<ClawInstallTarget>(initialTarget)
-  const [installQr, setInstallQr] = useState<ClawInstallQrState>(INITIAL_QR_STATE)
-  const [saving, setSaving] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
   const [disconnectError, setDisconnectError] = useState('')
   const [bottomPanelOpen, setBottomPanelOpen] = useState(false)
-  const installPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const installCountdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const installRequestInFlightRef = useRef(false)
-  const installAttemptRef = useRef(0)
-  const targetProvider = connectPhoneProviderForTarget(target)
+  const clearDisconnectError = useCallback(() => setDisconnectError(''), [])
+  const {
+    target,
+    setTarget,
+    installQr,
+    saving,
+    targetProvider,
+    hasExistingChannel,
+    displayUserCode,
+    installQrIsImage,
+    startOfficialInstallQr
+  } = useConnectPhoneQrInstall({
+    channels,
+    initialTarget,
+    preserveRoute: true,
+    t,
+    onAddProvider,
+    onTargetChange: clearDisconnectError
+  })
   const connectedChannel = channels.find((channel) => channel.provider === targetProvider) ?? null
-  const hasExistingChannel = Boolean(connectedChannel)
-  const displayUserCode = targetProvider === 'weixin'
-    ? ''
-    : formatConnectPhoneUserCode(installQr.userCode, installQr.deviceCode)
-  const installQrIsImage = installQr.url.startsWith('data:image/')
   const sortedChannels = useMemo(
     () => [...channels].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
     [channels]
@@ -81,219 +79,9 @@ export function ConnectPhoneSidebarPanel({
     (item) => !hasClawPhoneChannel(channels, connectPhoneProviderForTarget(item))
   ) ?? null
 
-  const clearInstallTimers = useCallback((): void => {
-    if (installPollTimerRef.current) {
-      clearInterval(installPollTimerRef.current)
-      installPollTimerRef.current = null
-    }
-    if (installCountdownTimerRef.current) {
-      clearInterval(installCountdownTimerRef.current)
-      installCountdownTimerRef.current = null
-    }
-  }, [])
-
-  const cancelInstallAttempt = useCallback((): void => {
-    installAttemptRef.current += 1
-    installRequestInFlightRef.current = false
-    clearInstallTimers()
-  }, [clearInstallTimers])
-
   useEffect(() => {
     setTarget(initialTarget)
-  }, [initialTarget])
-
-  useEffect(() => {
-    return cancelInstallAttempt
-  }, [cancelInstallAttempt])
-
-  useEffect(() => {
-    cancelInstallAttempt()
-    setSaving(false)
-    setInstallQr(INITIAL_QR_STATE)
-    setDisconnectError('')
-  }, [cancelInstallAttempt, target])
-
-  useEffect(() => {
-    if (!hasExistingChannel) return
-    cancelInstallAttempt()
-    setSaving(false)
-    setInstallQr(INITIAL_QR_STATE)
-  }, [cancelInstallAttempt, hasExistingChannel])
-
-  const addConnectedChannel = async (
-    poll: Extract<ClawImInstallPollResult, { done: true }>
-  ): Promise<void> => {
-    const provider = poll.kind
-    if (hasClawPhoneChannel(channels, provider)) {
-      setInstallQr({
-        ...INITIAL_QR_STATE,
-        status: 'error',
-        error: t('connectPhoneProviderAlreadyConnected', {
-          provider: provider === 'weixin' ? clawInstallTargetLabel(t, 'weixin') : 'Feishu / Lark'
-        })
-      })
-      return
-    }
-    setSaving(true)
-    try {
-      await onAddProvider(
-        provider,
-        createConnectPhoneAgentProfile(),
-        createConnectPhoneCredential(poll),
-        {
-          ...createConnectPhoneChannelOptions(provider),
-          preserveRoute: true
-        }
-      )
-    } catch (error) {
-      setInstallQr((current) => ({
-        ...current,
-        status: 'error',
-        error: formatClawInstallError(error instanceof Error ? error.message : String(error), t)
-      }))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const startOfficialInstallQr = async (): Promise<void> => {
-    if (target === 'telegram') return
-    if (hasExistingChannel) {
-      setInstallQr({
-        ...INITIAL_QR_STATE,
-        status: 'error',
-        error: t('connectPhoneProviderAlreadyConnected', {
-          provider: targetProvider === 'weixin' ? clawInstallTargetLabel(t, 'weixin') : 'Feishu / Lark'
-        })
-      })
-      return
-    }
-    if (
-      saving ||
-      installRequestInFlightRef.current ||
-      installQr.status === 'loading' ||
-      installQr.status === 'showing'
-    ) {
-      return
-    }
-    if (
-      typeof window === 'undefined' ||
-      typeof window.kunGui?.startClawImInstallQr !== 'function'
-    ) {
-      setInstallQr({
-        ...INITIAL_QR_STATE,
-        status: 'error',
-        error: t('clawAddImOfficialQrUnavailable')
-      })
-      return
-    }
-
-    clearInstallTimers()
-    const installAttempt = installAttemptRef.current + 1
-    installAttemptRef.current = installAttempt
-    installRequestInFlightRef.current = true
-    setSaving(false)
-    setInstallQr({ ...INITIAL_QR_STATE, status: 'loading' })
-    const request = connectPhoneInstallRequestOptions(target)
-    let result: ClawImInstallQrResult
-    try {
-      result = await window.kunGui.startClawImInstallQr(request.provider, request.options)
-    } catch (error) {
-      if (installAttempt !== installAttemptRef.current) return
-      setInstallQr({
-        ...INITIAL_QR_STATE,
-        status: 'error',
-        error: formatClawInstallError(error instanceof Error ? error.message : String(error), t)
-      })
-      return
-    } finally {
-      if (installAttempt === installAttemptRef.current) {
-        installRequestInFlightRef.current = false
-      }
-    }
-    if (installAttempt !== installAttemptRef.current) return
-    if (!result.ok) {
-      setInstallQr({
-        ...INITIAL_QR_STATE,
-        status: 'error',
-        error: formatClawInstallError(result.message, t)
-      })
-      return
-    }
-
-    setInstallQr({
-      status: 'showing',
-      url: result.url,
-      deviceCode: result.deviceCode,
-      userCode: result.userCode,
-      timeLeft: result.expireIn,
-      error: ''
-    })
-    installCountdownTimerRef.current = setInterval(() => {
-      setInstallQr((current) => {
-        if (current.status !== 'showing') return current
-        if (current.timeLeft <= 1) {
-          installAttemptRef.current += 1
-          clearInstallTimers()
-          return {
-            ...current,
-            status: 'error',
-            timeLeft: 0,
-            error: t('clawAddImOfficialQrExpired')
-          }
-        }
-        return { ...current, timeLeft: current.timeLeft - 1 }
-      })
-    }, 1000)
-    const waitForInstall = async (): Promise<void> => {
-      try {
-        if (
-          typeof window === 'undefined' ||
-          typeof window.kunGui?.pollClawImInstall !== 'function'
-        ) {
-          throw new Error(t('clawAddImOfficialQrUnavailable'))
-        }
-        const poll = await window.kunGui.pollClawImInstall(request.provider, result.deviceCode)
-        if (installAttempt !== installAttemptRef.current) return
-        if (poll.done) {
-          clearInstallTimers()
-          setInstallQr((current) => ({
-            ...current,
-            status: 'success',
-            error: '',
-            timeLeft: 0
-          }))
-          await addConnectedChannel(poll)
-          return
-        }
-        if (poll.error) {
-          installAttemptRef.current += 1
-          clearInstallTimers()
-          setInstallQr((current) => ({
-            ...current,
-            status: 'error',
-            error: formatClawInstallError(poll.error ?? t('clawAddImOfficialQrFailed'), t)
-          }))
-        }
-      } catch (error) {
-        if (installAttempt !== installAttemptRef.current) return
-        installAttemptRef.current += 1
-        clearInstallTimers()
-        setInstallQr((current) => ({
-          ...current,
-          status: 'error',
-          error: formatClawInstallError(error instanceof Error ? error.message : String(error), t)
-        }))
-      }
-    }
-    if (request.provider === 'weixin') {
-      void waitForInstall()
-    } else {
-      installPollTimerRef.current = setInterval(() => {
-        void waitForInstall()
-      }, Math.max(result.interval, 3) * 1000)
-    }
-  }
+  }, [initialTarget, setTarget])
 
   const disconnectChannel = async (): Promise<void> => {
     if (!connectedChannel || disconnecting) return
@@ -542,56 +330,22 @@ export function ConnectPhoneSidebarPanel({
                   </div>
                 ) : null}
 
-                {installQr.status === 'loading' ? (
-                  <div role="status" className="grid justify-items-center gap-2 text-ds-muted">
-                    <Loader2 className="h-5 w-5 motion-safe:animate-spin" strokeWidth={2} />
-                    <span className="text-[12px]">{t('connectPhoneQrLoading')}</span>
-                  </div>
-                ) : null}
-
-                {installQr.url && installQr.status !== 'loading' ? (
-                  installQrIsImage ? (
-                    <img
-                      src={installQr.url}
-                      alt={t('connectPhoneGenerateQr')}
-                      className="h-[136px] w-[136px] object-contain"
-                    />
-                  ) : (
-                    <QRCodeSVG value={installQr.url} size={136} marginSize={1} />
-                  )
-                ) : null}
+                <ConnectPhoneQrGraphic
+                  installQr={installQr}
+                  installQrIsImage={installQrIsImage}
+                  qrSize={136}
+                  spinnerClassName="h-5 w-5 motion-safe:animate-spin"
+                  t={t}
+                />
               </div>
 
-              {installQr.status === 'showing' ? (
-                <div className="mt-3 text-center text-[12px] tabular-nums text-ds-muted">
-                  {t('clawAddImOfficialQrTimeLeft', { seconds: installQr.timeLeft })}
-                </div>
-              ) : null}
-
-              {installQr.status === 'success' ? (
-                <div role="status" className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-600 dark:text-emerald-300">
-                  <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.9} />
-                  {saving ? t('connectPhoneBinding') : t('clawAddImOfficialQrSuccess')}
-                </div>
-              ) : null}
-
-              {installQr.status === 'error' ? (
-                <div className="mt-3 grid justify-items-center gap-2">
-                  <div role="alert" className="max-w-[220px] text-center text-[13px] leading-5 [overflow-wrap:anywhere] text-red-600 dark:text-red-300">
-                    {installQr.error || t('clawAddImOfficialQrFailed')}
-                  </div>
-                  {!hasExistingChannel ? (
-                    <button
-                      type="button"
-                      onClick={() => void startOfficialInstallQr()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.8} />
-                      {t('clawAddImOfficialQrRetry')}
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
+              <ConnectPhoneQrStatusFeedback
+                installQr={installQr}
+                saving={saving}
+                hasExistingChannel={hasExistingChannel}
+                onRetry={() => void startOfficialInstallQr()}
+                t={t}
+              />
 
               <div className="mt-4 text-center text-[12px] leading-5 text-[#8d95a1]">
                 <div className="inline-flex items-center justify-center gap-1.5 font-medium text-[#68707c] dark:text-white/55">

@@ -9,15 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocalToolHost, defaultLocalTools } from '../../src/adapters/tool/local-tool-host.js'
 
 import {
-  createBashTool,
-  createEditTool,
-  createFindTool,
-  createGrepTool,
   createBashLocalTool,
-  createFindLocalTool,
-  createReadTool,
-  createWriteTool,
-  createLsTool
+  createFindLocalTool
 } from '../../src/adapters/tool/builtin-tools.js'
 
 import { createBackgroundShellTool } from '../../src/adapters/tool/background-shell-tool.js'
@@ -27,18 +20,7 @@ import {
   stopBashSessionById
 } from '../../src/adapters/tool/builtin-bash-tool.js'
 
-
-
-
-
-
-
-
-
-
-
 import { BackgroundShellOutputWriter } from '../../src/services/background-shell-output.js'
-
 
 import {
   DEFAULT_BACKGROUND_BASH_TIMEOUT_SECONDS,

@@ -3,41 +3,9 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ChatBlock, NormalizedThread, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
-import { ConversationTurn, MessageTimeline } from './MessageTimeline'
+import { ConversationTurn } from './MessageTimeline'
 import { MessageBubble } from './message-timeline-bubbles'
 import { ProcessSectionRow } from './message-timeline-process'
-
-const labels: Record<string, string> = {
-  toolActionCommand: 'Ran command',
-  toolBuiltinRead: 'Read',
-  toolBuiltinWrite: 'Write',
-  toolBuiltinEdit: 'Edit',
-  toolBuiltinGrep: 'Search',
-  toolBuiltinFind: 'Find',
-  toolBuiltinLs: 'List',
-  toolBuiltinBash: 'Bash',
-  toolBuiltinBackgroundShell: 'Background shell',
-  toolActionBackgroundShellRead: 'Read background shell',
-  toolActionBackgroundShellList: 'List background shells',
-  workingToolAction: 'Working {{action}}',
-  thinkingNow: 'Thinking…',
-  turnMetricsTtft: 'Avg TTFT {{value}}',
-  turnMetricsTps: 'Avg {{value}} tok/s',
-  groupReadFiles: 'Read {{count}} files',
-  groupReadFile: 'Read 1 file',
-  groupSearched: 'Searched {{count}} times',
-  groupSearchedOnce: 'Searched once',
-  groupEditedFiles: 'Edited {{count}} files',
-  groupEditedFile: 'Edited 1 file',
-  groupRanCommands: 'Ran {{count}} commands',
-  groupRanCommand: 'Ran 1 command'
-}
-
-const t = (key: string, opts?: Record<string, unknown>) =>
-  (labels[key] ?? (key === 'toolActionCommand' ? 'Ran command' : key)).replace(
-    /\{\{(\w+)\}\}/g,
-    (_match, name: string) => String(opts?.[name] ?? '')
-  )
 
 const activeThread: NormalizedThread = {
   id: 'thr_1',

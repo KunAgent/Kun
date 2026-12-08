@@ -2,7 +2,7 @@ import {
   type ModelConnectionProfile,
   type ModelConnectionSnapshot
 } from '../contracts/model-connections.js'
-import type { RegistryDocument, ModelConnectionSeed, AuthenticatedModelConnectionInput, MaterializedModelConnections, assertRevision } from './model-connection-registry-core.js'
+import type { RegistryDocument, ModelConnectionSeed, AuthenticatedModelConnectionInput, MaterializedModelConnections } from './model-connection-registry-core.js'
 
 export interface ModelConnectionRegistryOperations {
   gatewayClientPolicy(clientId: string): Promise<{ revision: number; policy?: import('../contracts/gateway-client-policy.js').GatewayClientPolicy }>;

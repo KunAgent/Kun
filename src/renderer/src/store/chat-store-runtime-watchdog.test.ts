@@ -45,22 +45,6 @@ function makeSinkHarness(overrides: Partial<ChatState> = {}): {
   }
 }
 
-function makeThread(overrides: Partial<NormalizedThread> & Pick<NormalizedThread, 'id'>): NormalizedThread {
-  return {
-    id: overrides.id,
-    title: overrides.title ?? overrides.id,
-    updatedAt: overrides.updatedAt ?? '2026-06-01T00:00:00.000Z',
-    model: overrides.model ?? 'deepseek-v4-pro',
-    mode: overrides.mode ?? 'agent',
-    workspace: overrides.workspace ?? '/workspace/deepseek-gui',
-    ...(overrides.agentSurface ? { agentSurface: overrides.agentSurface } : {}),
-    ...(overrides.archived !== undefined ? { archived: overrides.archived } : {}),
-    ...(overrides.status ? { status: overrides.status } : {}),
-    ...(overrides.relation ? { relation: overrides.relation } : {}),
-    ...(overrides.parentThreadId ? { parentThreadId: overrides.parentThreadId } : {})
-  }
-}
-
 describe('busy watchdog re-arming on live ticks (#goal-recovering-banner)', () => {
   const BUSY_WATCHDOG_MS = 180_000
 

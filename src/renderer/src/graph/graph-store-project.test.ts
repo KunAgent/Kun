@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { GraphPlanNode, GraphPlanningDraftView, GraphRun } from './graph-types'
+import type { GraphRun } from './graph-types'
 
 const client = vi.hoisted(() => ({
   delegationDiagnostics: vi.fn(),
@@ -61,68 +61,6 @@ function run(id: string, seq: number): GraphRun {
     lastEventSeq: seq,
     createdAt: '2026-07-26T00:00:00.000Z',
     updatedAt: '2026-07-26T00:00:00.000Z'
-  }
-}
-
-function runWithNode(id: string, seq: number, nodeId: string): GraphRun {
-  const node: GraphPlanNode = {
-    id: nodeId,
-    phaseId: 'phase_1',
-    kind: 'work',
-    title: 'Selected node',
-    objective: 'Keep the selected inspector visible.',
-    priority: 1,
-    required: true,
-    riskClass: 'low',
-    readScopes: [],
-    writeScopes: []
-  }
-  return {
-    ...run(id, seq),
-    plans: [{
-      version: 1,
-      revision: 1,
-      title: 'Selection test',
-      goal: 'Preserve durable selection',
-      workspaceRoot: '/repo',
-      phases: [{ id: 'phase_1', title: 'Phase', order: 1 }],
-      nodes: [node],
-      edges: [],
-      completionNodeIds: [nodeId],
-      createdAt: '2026-07-26T00:00:00.000Z'
-    }],
-    nodes: {
-      [nodeId]: {
-        node,
-        status: 'running',
-        attempts: [],
-        loopIteration: 0
-      }
-    }
-  }
-}
-
-function planningDraft(
-  status: GraphPlanningDraftView['draft']['status'] = 'needs_correction',
-  revision = 1
-): GraphPlanningDraftView {
-  return {
-    draft: {
-      version: 1,
-      id: 'draft_1',
-      reservedRunId: 'run_reserved_1',
-      threadId: 'thread_1',
-      sourceTurnId: 'turn_1',
-      projectId: 'project_1',
-      goal: 'Implement the requested change.',
-      revision,
-      status,
-      issues: [],
-      repairCount: status === 'planning' ? 0 : 1,
-      createdAt: '2026-07-29T00:00:00.000Z',
-      updatedAt: '2026-07-29T00:00:01.000Z'
-    },
-    tasks: []
   }
 }
 

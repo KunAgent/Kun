@@ -1,3 +1,4 @@
+import { asRecord } from '../../../../kun/src/shared/value-utils'
 /**
  * Renderer view of `meta.externalSubagent` (kun/src/contracts/external-subagent.ts):
  * a subagent spawned by an external Agent. It is mapped onto the same
@@ -98,10 +99,6 @@ export function externalSubagentChildMeta(
       ? { activity: { phase: 'tool', label: view.activity, startedAt: now, updatedAt: now } }
       : {})
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
 const knownChildSources = new Map<string, ExternalSubagentSource>()

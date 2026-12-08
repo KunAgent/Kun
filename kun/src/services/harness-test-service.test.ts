@@ -15,13 +15,6 @@ const SCENARIOS = fileURLToPath(
   new URL('../runtime/acp/__fixtures__/scenarios/', import.meta.url)
 )
 
-const spawnAgent: AcpSpawnFn = async (command, args, options) =>
-  spawn(command, [...args], {
-    env: options.env as NodeJS.ProcessEnv,
-    stdio: options.stdio as ['pipe', 'pipe', 'pipe'],
-    cwd: options.cwd
-  })
-
 function acpDefinition(scenario: string): HarnessDefinition {
   return {
     id: 'fake-acp' as HarnessId,

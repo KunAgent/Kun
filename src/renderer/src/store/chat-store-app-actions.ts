@@ -26,12 +26,10 @@ import {
   isNativeAgentRoute,
   rememberThreadComposerReasoning,
   persistComposerIsolation,
-  persistComposerMode,
   persistComposerPersonaId,
   persistComposerProviderId,
   providerIdForComposerModel,
   rememberThreadComposerHarness,
-  rememberThreadComposerMode,
   rememberThreadComposerSelection,
   readStoredComposerProviderId
 } from './chat-store-helpers'

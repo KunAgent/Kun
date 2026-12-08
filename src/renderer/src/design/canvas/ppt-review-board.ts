@@ -1,5 +1,6 @@
 import type { CanvasShape } from './canvas-types'
 import { isPptReviewSlotShape, pptReviewSlotNames, pptReviewSlotOps, type PptReviewSlotAsset } from './ppt-review-slots'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export type PptReviewSlideBundle = {
   slideId: string
@@ -392,10 +393,6 @@ function clamp(value: number, minimum: number, maximum: number): number {
 
 function reviewKey(workflowId: string, slideId: string): string {
   return `ppt-review:${workflowId}:${slideId}`
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function nonEmptyString(value: unknown): value is string {

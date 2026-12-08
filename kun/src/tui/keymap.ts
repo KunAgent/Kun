@@ -2,6 +2,7 @@ import { keyEventType, matchesKey, type TuiKeyEvent, type TuiKeyEventType } from
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { isRecord } from '../shared/value-utils.js'
 
 export type TuiKeyAction =
   | 'leader'
@@ -383,10 +384,6 @@ function formatKey(key: KeyId): string {
     if (part === 'pageDown') return 'PgDn'
     return part.length === 1 ? part.toUpperCase() : `${part[0]?.toUpperCase()}${part.slice(1)}`
   }).join('+')
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function safeConfigError(error: unknown): string {

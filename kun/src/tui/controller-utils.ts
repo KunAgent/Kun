@@ -1,8 +1,6 @@
 import type {
   AttachmentMetadata,
-  GraphRunV1,
-  ThreadTodoItem,
-  ThreadTodoStatus
+  GraphRunV1
 } from '../contracts/index.js'
 import { type ModelConnectionProfile } from '../contracts/model-connections.js'
 import { redactSecretText } from '../config/secret-redaction.js'

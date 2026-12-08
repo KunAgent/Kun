@@ -25,6 +25,7 @@ import type {
   DataMigrationWorkspaceConflictStrategy
 } from '@shared/data-migration'
 import { SettingsSubTabs, SettingsTabPanel } from './settings-controls'
+import { errorMessage } from '../../../../kun/src/shared/value-utils'
 
 type Flow = 'landing' | 'export' | 'import' | 'report'
 type DataMigrationTab = 'export' | 'import' | 'reports'
@@ -566,5 +567,4 @@ function canResumeMigrationPhase(phase: DataMigrationProgress['phase']): boolean
 export function skippedWorkspaceIdsForStrategies(strategies: Readonly<Record<string, DataMigrationWorkspaceConflictStrategy>>): string[] { return Object.entries(strategies).flatMap(([workspaceId, strategy]) => strategy === 'skip' ? [workspaceId] : []) }
 function toggle<T>(values: T[], value: T): T[] { return values.includes(value) ? values.filter((item) => item !== value) : [...values, value] }
 function operationId(kind: string): string { return `${kind}_${globalThis.crypto?.randomUUID?.().replaceAll('-', '') ?? `${Date.now()}_${Math.random().toString(16).slice(2)}`}` }
-function errorMessage(reason: unknown): string { return reason instanceof Error ? reason.message : String(reason) }
 function capitalize(value: string): string { return `${value.charAt(0).toUpperCase()}${value.slice(1)}` }

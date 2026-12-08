@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { NormalizedThread } from '../agent/types'
 import {
   clearPendingClawFeishuMirrors,
@@ -6,63 +6,6 @@ import {
   rememberPendingClawFeishuMirror,
   takePendingClawFeishuMirror
 } from './chat-store-runtime'
-import type { ChatState, ChatStoreSet } from './chat-store-types'
-
-function makeSinkHarness(overrides: Partial<ChatState> = {}): {
-  getState: () => ChatState
-  set: ChatStoreSet
-  get: () => ChatState
-} {
-  let state = {
-    activeThreadId: 'thread-current',
-    blocks: [],
-    liveReasoning: '',
-    liveAssistant: '',
-    lastSeq: 0,
-    usageRefreshKey: 0,
-    busy: true,
-    error: null,
-    currentTurnId: 'turn-current',
-    currentTurnUserId: 'user-current',
-    turnStartedAtByUserId: { 'user-current': 1000 },
-    turnDurationByUserId: {},
-    turnReasoningFirstAtByUserId: {},
-    turnReasoningLastAtByUserId: {},
-    watchTurnCompletion: {},
-    unreadThreadIds: {},
-    queuedMessages: [],
-    threads: [],
-    refreshThreads: vi.fn(async () => undefined),
-    drainQueuedMessages: vi.fn(async () => undefined)
-  } as unknown as ChatState
-  state = { ...state, ...overrides }
-  const get = (): ChatState => state
-  const set: ChatStoreSet = (partial) => {
-    const patch = typeof partial === 'function' ? partial(state) : partial
-    state = { ...state, ...patch }
-  }
-  return {
-    getState: () => state,
-    set,
-    get
-  }
-}
-
-function makeThread(overrides: Partial<NormalizedThread> & Pick<NormalizedThread, 'id'>): NormalizedThread {
-  return {
-    id: overrides.id,
-    title: overrides.title ?? overrides.id,
-    updatedAt: overrides.updatedAt ?? '2026-06-01T00:00:00.000Z',
-    model: overrides.model ?? 'deepseek-v4-pro',
-    mode: overrides.mode ?? 'agent',
-    workspace: overrides.workspace ?? '/workspace/deepseek-gui',
-    ...(overrides.agentSurface ? { agentSurface: overrides.agentSurface } : {}),
-    ...(overrides.archived !== undefined ? { archived: overrides.archived } : {}),
-    ...(overrides.status ? { status: overrides.status } : {}),
-    ...(overrides.relation ? { relation: overrides.relation } : {}),
-    ...(overrides.parentThreadId ? { parentThreadId: overrides.parentThreadId } : {})
-  }
-}
 
 describe('pending Claw Feishu mirrors', () => {
   afterEach(() => {

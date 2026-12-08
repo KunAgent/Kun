@@ -1,5 +1,5 @@
 import { lstat, realpath } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import {
   STORAGE_RELOCATION_SCHEMA_VERSION,
   StorageRelocationOperationJournalSchema,

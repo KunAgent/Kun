@@ -19,7 +19,7 @@ import {
   MemoryCapabilityConfig
 } from '../contracts/capabilities.js'
 import { DEFAULT_GRAPH_RUNTIME_CONFIG, type GraphRuntimeConfig } from '../config/kun-config.js'
-import { RuntimeEvent, type RuntimeEvent as RuntimeEventValue } from '../contracts/events.js'
+import { type RuntimeEvent as RuntimeEventValue } from '../contracts/events.js'
 import { threadStatusForRecord } from '../domain/queue-execution-state.js'
 import type { ThreadExecutionLease } from '../contracts/runtime-flavor.js'
 import { makeErrorItem } from '../domain/item.js'

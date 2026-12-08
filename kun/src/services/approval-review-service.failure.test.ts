@@ -55,24 +55,6 @@ function approval() {
   })
 }
 
-function reviewDataPayload(request: ModelRequest): {
-  text: string
-  payload: Record<string, unknown>
-} {
-  const item = request.history[0]
-  if (!item || item.kind !== 'user_message') {
-    throw new Error('expected reviewer user message')
-  }
-  const match = item.text.match(
-    /^<REVIEW_DATA untrusted="true">\n([\s\S]+)\n<\/REVIEW_DATA>$/
-  )
-  if (!match?.[1]) throw new Error('expected delimited review data')
-  return {
-    text: match[1],
-    payload: JSON.parse(match[1]) as Record<string, unknown>
-  }
-}
-
 function service(input: {
   stream: (request: ModelRequest) => AsyncIterable<ModelStreamChunk>
   events: RuntimeEventDraft[]

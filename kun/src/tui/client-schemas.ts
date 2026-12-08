@@ -1,14 +1,13 @@
 import { z } from 'zod'
 import {
-  CreateThreadRequest,
   GraphRunStatusSchema,
   GraphRunV1Schema,
   MemoryRecord,
-  StartTurnRequest,
   ThreadSchema,
   UserInputAnswerSchema
 } from '../contracts/index.js'
 import { ContextSnapshotEvent } from '../contracts/context-snapshot.js'
+import { HarnessSessionStateEvent } from '../contracts/harness-session-state.js'
 
 export const ThreadDetailResponse = ThreadSchema.extend({
   latestSeq: z.number().int().nonnegative().default(0),
@@ -18,7 +17,8 @@ export const ThreadDetailResponse = ThreadSchema.extend({
   pendingApprovalIds: z.array(z.string()).optional(),
   // The latest request's context split; omitted by older servers and when
   // the session store cannot read it.
-  contextSnapshot: ContextSnapshotEvent.nullable().optional()
+  contextSnapshot: ContextSnapshotEvent.nullable().optional(),
+  harnessSessionState: HarnessSessionStateEvent.nullable().optional()
 })
 
 export const UserInputResolutionResponse = z.object({

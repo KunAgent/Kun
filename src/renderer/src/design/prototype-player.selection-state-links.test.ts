@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   hasPrototypePlayback,
   prototypeMissingScreenPromptValues,
@@ -28,79 +28,6 @@ function artifact(id: string, title: string, extra: Partial<DesignArtifact> = {}
     updatedAt: now,
     versions: [{ id: `${id}-v1`, relativePath, createdAt: now, summary: '' }],
     ...extra
-  }
-}
-
-type PrototypeCaptureEvent = {
-  target: unknown
-  key?: string
-  submitter?: unknown
-  preventDefault: () => void
-  stopPropagation: () => void
-}
-
-type PrototypeCaptureListener = (event: PrototypeCaptureEvent) => void
-
-type PrototypeCaptureListeners = Partial<Record<'click' | 'keydown' | 'submit', PrototypeCaptureListener>>
-
-type PrototypeHistoryMethod = (state: unknown, title: string, url?: string | URL | null) => unknown
-
-function withInjectedPrototypeCapture<T>(
-  script: string,
-  baseURI: string,
-  run: (ctx: {
-    fakeWindow: {
-      location: { hash: string }
-      open: ReturnType<typeof vi.fn>
-      history: {
-        pushState: PrototypeHistoryMethod
-        replaceState: PrototypeHistoryMethod
-        back: () => unknown
-        go: (delta?: number) => unknown
-      }
-    }
-    listeners: PrototypeCaptureListeners
-  }) => T,
-  options: { anchorIds?: readonly string[]; anchorNames?: readonly string[] } = {}
-): T {
-  const originalWindow = (globalThis as { window?: unknown }).window
-  const originalDocument = (globalThis as { document?: unknown }).document
-  const originalNode = (globalThis as { Node?: unknown }).Node
-  const listeners: PrototypeCaptureListeners = {}
-  const fakeWindow = {
-    location: { hash: '' },
-    open: vi.fn(),
-    history: {
-      pushState: vi.fn(),
-      replaceState: vi.fn(),
-      back: vi.fn(),
-      go: vi.fn()
-    }
-  }
-  const fakeDocument = {
-    baseURI,
-    addEventListener(type: string, listener: unknown) {
-      if (type === 'click' || type === 'keydown' || type === 'submit') {
-        listeners[type] = listener as PrototypeCaptureListener
-      }
-    },
-    getElementById(id: string) {
-      return options.anchorIds?.includes(id) ? { id } : null
-    },
-    getElementsByName(name: string) {
-      return options.anchorNames?.includes(name) ? [{ name }] : []
-    }
-  }
-  ;(globalThis as { window?: unknown }).window = fakeWindow
-  ;(globalThis as { document?: unknown }).document = fakeDocument
-  ;(globalThis as { Node?: unknown }).Node = { ELEMENT_NODE: 1 }
-  try {
-    Function(script)()
-    return run({ fakeWindow, listeners })
-  } finally {
-    ;(globalThis as { window?: unknown }).window = originalWindow
-    ;(globalThis as { document?: unknown }).document = originalDocument
-    ;(globalThis as { Node?: unknown }).Node = originalNode
   }
 }
 

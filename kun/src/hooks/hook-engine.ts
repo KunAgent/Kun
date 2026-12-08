@@ -3,6 +3,7 @@ import type { ToolCallLike, ToolHostContext } from '../ports/tool-host.js'
 import { shellSpawnEnv } from '../adapters/tool/builtin-tool-utils.js'
 import type { TurnClientSurface } from '../contracts/turns.js'
 import { normalizeRawToolArgumentsEnvelope } from '../domain/tool-argument-envelope.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 /**
  * Hook phases. Tool phases run inside the tool host around every tool
@@ -438,10 +439,6 @@ function workspaceOf(invocation: HookInvocation): string | undefined {
     return invocation.context.workspace
   }
   return invocation.workspace
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {

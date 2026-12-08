@@ -154,14 +154,6 @@ function makeAclUntrusted(path: string): void {
   }
 }
 
-function unavailableDriveTarget(): string {
-  for (let code = 'Z'.charCodeAt(0); code >= 'P'.charCodeAt(0); code -= 1) {
-    const root = `${String.fromCharCode(code)}:\\`
-    if (!existsSync(root)) return `${root}Kun`
-  }
-  throw new Error('No unavailable drive letter was available for the installer helper test.')
-}
-
 function readJournal(path: string): { SchemaVersion: number; Records: Array<{ Stash: string }> } {
   return JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')) as {
     SchemaVersion: number

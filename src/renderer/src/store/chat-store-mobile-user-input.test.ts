@@ -3,7 +3,7 @@ import type { ChatState, ChatStoreSet } from './chat-store-types'
 import type { ChatBlock } from '../agent/types'
 const provider = vi.hoisted(() => ({ submitUserInputResponse: vi.fn(), cancelUserInput: vi.fn() }))
 vi.mock('../agent/registry', () => ({getProvider: () => provider}))
-import { createMaintenanceInteractionActions } from './chat-store-maintenance-interaction-actions'
+import { createMaintenanceInteractionActions } from './chat-store-maintenance-actions'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 it('rejects failed live answers to the mobile controller and preserves the request for retry', async () => {

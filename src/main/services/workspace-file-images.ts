@@ -2,7 +2,6 @@ import { BrowserWindow, dialog, nativeImage } from 'electron'
 import { readClipboardNativeImage, writeClipboardNativeImage } from '../electron-clipboard'
 import {
   mkdir,
-  open as openFile,
   readFile,
   rename,
   stat,

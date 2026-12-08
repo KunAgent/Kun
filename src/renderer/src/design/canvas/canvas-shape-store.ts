@@ -24,8 +24,7 @@ import {
   collectDescendants,
   hasValidReparentAncestry,
   owningFrameIdForParent,
-  reorderCanvasChildren,
-  withDescendants
+  reorderCanvasChildren
 } from './canvas-shape-tree'
 
 export { collectDescendants, withDescendants } from './canvas-shape-tree'

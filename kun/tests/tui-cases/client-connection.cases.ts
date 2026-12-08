@@ -43,24 +43,6 @@ function runtimeInfo(overrides: Record<string, unknown> = {}): RuntimeInfoRespon
   })
 }
 
-function thread(overrides: Record<string, unknown> = {}) {
-  return ThreadSchema.parse({
-    id: 'thr_1',
-    title: 'Terminal thread',
-    workspace: '/tmp/project',
-    model: 'model-a',
-    mode: 'agent',
-    status: 'idle',
-    approvalPolicy: 'on-request',
-    sandboxMode: 'workspace-write',
-    relation: 'primary',
-    createdAt: '2026-07-22T00:00:00.000Z',
-    updatedAt: '2026-07-22T00:00:00.000Z',
-    turns: [],
-    ...overrides
-  })
-}
-
 function options(overrides: Partial<TuiOptions> = {}): TuiOptions {
   return {
     runtimeToken: 'runtime-secret',
@@ -70,26 +52,6 @@ function options(overrides: Partial<TuiOptions> = {}): TuiOptions {
     noStart: false,
     help: false,
     ...overrides
-  }
-}
-
-function modelSnapshot(revision = 1) {
-  return {
-    schemaVersion: 1 as const,
-    revision,
-    providers: [{
-      id: 'provider-a', accountId: 'account:provider-a', name: 'Provider A',
-      kind: 'http' as const, authType: 'api-key' as const,
-      baseUrl: 'https://example.com/v1', endpointFormat: 'chat_completions' as const,
-      useProxy: false, configured: true, models: ['model-a'], selectedModel: 'model-a'
-    }],
-    defaultProviderId: 'provider-a',
-    defaultAccountId: 'account:provider-a',
-    defaultModel: 'model-a',
-    proxy: { enabled: false, url: '' },
-    routePools: [],
-    failover: [],
-    localModelGateway: { enabled: false, exposeProviderModels: false }
   }
 }
 

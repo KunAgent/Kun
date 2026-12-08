@@ -129,16 +129,6 @@ async function collect(source: AsyncIterable<ModelStreamChunk>): Promise<ModelSt
   return chunks
 }
 
-function throwingStream(message: string): AsyncIterable<never> {
-  return {
-    [Symbol.asyncIterator]() {
-      return {
-        next: () => Promise.reject(new Error(message))
-      }
-    }
-  }
-}
-
 describe('ExtensionModelProviderRegistry', () => {
 
 it('rejects excessive pending tool calls before waiting for a terminal event', async () => {

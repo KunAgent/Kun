@@ -3,6 +3,7 @@ import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { InstructionsCapabilityConfig } from '../contracts/capabilities.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 export const KUN_AGENTS_FILENAME = 'AGENTS.md'
 export const DEFAULT_INSTRUCTION_MAX_FILE_BYTES = 64 * 1024
@@ -336,6 +337,3 @@ function isMissingFileError(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT'
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

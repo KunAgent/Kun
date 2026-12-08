@@ -20,6 +20,7 @@ import {
   parseBrowserUseUpstreamProxy,
   type BrowserUseUpstreamProxy
 } from './network-policy-upstream'
+import { errorMessage } from '../../../kun/src/shared/value-utils'
 
 export {
   BROWSER_USE_DNS_TIMEOUT_MS,
@@ -510,10 +511,6 @@ function policyErrorCode(error: unknown): string {
   return error instanceof BrowserUseNetworkPolicyError
     ? error.code
     : 'proxy_failed_closed'
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** Names the failing hop and the socket error code without echoing addresses. */

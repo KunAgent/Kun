@@ -56,10 +56,7 @@ import {
   pathsEqual,
   readStoredAssistantModel,
   readStoredAssistantProviderId,
-  readStoredPreviewMode,
-  writeBasenameFromPath,
-  writeJoinPath,
-  writeRelativeToWorkspace
+  readStoredPreviewMode
 } from './write-workspace-store-helpers'
 export type {
   WorkWhiteboard,
@@ -93,7 +90,6 @@ function cancelExternalSyncAnimation(): void {
     externalSyncTimer = null
   }
 }
-
 
 export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => {
   const editorGroupActions = createWriteEditorGroupActions(set, get)

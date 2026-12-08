@@ -6,14 +6,12 @@ import {
   BackgroundShellListResponse,
   BackgroundShellRecord,
   BackgroundShellStopResponse,
-  CreateThreadRequest,
   McpServerConfig,
   MemoryCreateRequest,
   MemoryUpdateRequest,
   RuntimeInfoResponse,
   RuntimeConfigApplyRequest,
-  RuntimeConfigApplyResponse,
-  StartTurnRequest
+  RuntimeConfigApplyResponse
 } from '../contracts/index.js'
 import { RuntimeToolsResponse, SkillsResponse, DelegationDiagnosticsResponse, MemoryListResponse, MemoryResponse, DelegationAbortResponse, DelegationDetachResponse, McpOAuthDiagnosticsResponse, McpOAuthAuthorizeResponse, McpOAuthClearResponse, McpConfigResponse, ExtensionListResponse, ExtensionChangedResponse, ExtensionVersionMutationResponse, ExtensionInspectionResponse, ExtensionDiagnosticResponse, ExtensionJobsResponse, ExtensionJobCancelResponse } from './client-schemas.js'
 import { KunTuiClientCore } from './client-core.js'

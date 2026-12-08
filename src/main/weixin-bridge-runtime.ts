@@ -23,7 +23,6 @@ import {
 } from './weixin-bridge-state'
 import {
   buildBaseInfo,
-  configureWeixinBridgeRuntimeContextProvider,
   listIndexedWeixinAccountIds,
   normalizeAccountId,
   prepareBridgeState,

@@ -16,12 +16,6 @@ import { getProvider, resetProviderCacheForTests } from './registry'
 import { rendererRuntimeClient } from './runtime-client'
 import type { ThreadEventSink } from './types'
 
-const DEFAULT_EXECUTION_SETTINGS = {
-  approvalPolicy: 'auto',
-  sandboxMode: 'danger-full-access',
-  approvalReviewer: 'user'
-} as const
-
 function settings(): AppSettingsV1 {
   return {
     version: 1,

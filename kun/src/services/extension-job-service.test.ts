@@ -57,26 +57,6 @@ function caller() {
   return { extensionId: 'video.editor', workspaceIds: [WORKSPACE_ID] }
 }
 
-async function persistRunning(
-  store: ExtensionJobStore,
-  jobId: string,
-  cancelRequested = false
-): Promise<void> {
-  const timestamp = new Date().toISOString()
-  await store.mutate(jobId, (record) => ({
-    snapshot: {
-      ...record.snapshot,
-      state: 'running',
-      executionAttempt: 1,
-      startedAt: timestamp,
-      updatedAt: timestamp,
-      ...(cancelRequested ? { cancelRequestedAt: timestamp } : {})
-    },
-    ...(cancelRequested ? { cancellationReason: 'shutdown_request' } : {}),
-    event: { type: cancelRequested ? 'cancellation-requested' : 'state' }
-  }))
-}
-
 function controllableExecutor(kind: string): {
   executor: ExtensionJobCoreExecutor
   context(): Promise<ExtensionJobExecutionContext>

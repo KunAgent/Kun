@@ -23,6 +23,7 @@ import {
 } from './claw-runtime-helpers'
 import { findClawConversation } from './claw-conversation-registry'
 import type { ImIncomingRemoteSession } from './telegram-inbound-coordinator'
+import { errorMessage } from '../../kun/src/shared/value-utils'
 
 export type FeishuInboundCoordinatorDeps = {
   getBridge: (channelId: string) => LarkChannel | undefined
@@ -588,6 +589,3 @@ function buildFeishuRemoteSession(message: NormalizedMessage): ClawImRemoteSessi
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

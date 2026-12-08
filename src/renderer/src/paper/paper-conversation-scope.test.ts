@@ -4,10 +4,6 @@ import { paperConversationResourcePath } from './paper-conversation-scope'
 
 const ROOT = '/lib'
 
-function dir(path: string, names: string[]): WorkspaceEntry[] {
-  return names.map((name) => ({ name, path: `${path}/${name}`, type: 'file' }) as WorkspaceEntry)
-}
-
 describe('paperConversationResourcePath', () => {
   const unitDirs = ['/lib/papers/attention']
   const entriesByDir = { '/lib/papers': [ { name: 'attention', path: '/lib/papers/attention', type: 'directory' } as WorkspaceEntry ] }

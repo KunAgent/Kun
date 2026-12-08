@@ -2,9 +2,9 @@ import {
   CURRENT_MANIFEST_VERSION,
   SUPPORTED_EXTENSION_API_VERSIONS
 } from '@kun/extension-api'
-import { open, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, extname, join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { redactSecrets, redactSecretText } from '../config/secret-redaction.js'
 import {
   ExtensionError,

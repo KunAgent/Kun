@@ -29,7 +29,6 @@ import {
   releaseUrlForVersion,
   resolveUpdateFeedUrl,
   sanitizeUpdaterError,
-  setWindowsInstallerUpdateSource,
   unsupportedMessage,
   updateFeedManifestUrl,
   updateFeedUrl,

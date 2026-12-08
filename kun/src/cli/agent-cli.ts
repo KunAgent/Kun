@@ -35,6 +35,7 @@ export type CliIo = {
 
 export { KUN_CLI_USAGE, splitKunCliCommand, type KunCliCommand } from './kun-cli-command.js'
 import type { KunCliCommand } from './kun-cli-command.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 export async function runAgentCommand(
   command: Exclude<KunCliCommand, 'serve' | 'runtime' | 'update' | 'mcp-bridge' | 'version' | 'help'>,
@@ -415,10 +416,6 @@ function parseJsonObject(text: string): { ok: true; value: Record<string, unknow
 
 function formatToolOutput(output: unknown): string {
   return typeof output === 'string' ? output : JSON.stringify(output, null, 2)
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function isTtyInput(input: NodeJS.ReadableStream): boolean {

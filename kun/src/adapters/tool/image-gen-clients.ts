@@ -642,15 +642,6 @@ function trimTrailingSlashes(value: string): string {
   return end === value.length ? value : value.slice(0, end)
 }
 
-function isVersionSegment(value: string): boolean {
-  if (value.length < 2 || value[0] !== 'v') return false
-  for (let index = 1; index < value.length; index += 1) {
-    const code = value.charCodeAt(index)
-    if (code < 48 || code > 57) return false
-  }
-  return true
-}
-
 // aspect_ratio values both MiniMax image models accept (21:9 is image-01
 // only, and image-01 receives explicit width/height instead).
 const MINIMAX_ASPECT_RATIOS: Array<{ label: string; value: number }> = [

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { dispatchRequest } from '../../src/server/http-server.js'
 import { createApprovalRequest } from '../../src/domain/approval.js'
 import { buildHarness, readJson } from '../http-server-test-harness.js'

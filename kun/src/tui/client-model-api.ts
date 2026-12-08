@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import {
   ClaudeSdkInstallStatusSchema,
-  CreateThreadRequest,
   ModelConnectionConnectRequestSchema,
   ModelConnectionCliAuthRequestSchema,
   ModelConnectionCredentialRequestSchema,
@@ -10,8 +9,7 @@ import {
   ModelConnectionOAuthSubmitRequestSchema,
   ModelConnectionPatchRequestSchema,
   ModelConnectionSelectRequestSchema,
-  ModelConnectionSnapshotSchema,
-  StartTurnRequest
+  ModelConnectionSnapshotSchema
 } from '../contracts/index.js'
 import { IncrementalSseParser } from './sse.js'
 import { KunTuiClientRuntimeApi } from './client-runtime-api.js'

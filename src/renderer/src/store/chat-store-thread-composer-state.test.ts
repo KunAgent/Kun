@@ -127,12 +127,6 @@ function detail(blocks: ThreadDetail['blocks'] = [], model = ''): ThreadDetail {
   }
 }
 
-async function flushAsyncWork(): Promise<void> {
-  await Promise.resolve()
-  await Promise.resolve()
-  await Promise.resolve()
-}
-
 function expectComposerState(
   state: ChatState,
   expected: {

@@ -24,8 +24,6 @@ import {
   coerceRendererSettings
 } from './settings-utils'
 
-type InlineNotice = { tone: 'success' | 'error' | 'info'; message: string }
-
 export const DEFAULT_PROJECT_CONFIG_TEXT = `${JSON.stringify({
   version: 1,
   mcp: { servers: {} },

@@ -61,22 +61,6 @@ const sceneMotion = {
   phase: 'b'
 } as const
 
-const dedicatedCharacterChromeRecipes = [
-  'botanical',
-  'fortune-ledger',
-  'dream-gate',
-  'washi',
-  'scrapbook',
-  'aurora',
-  'synth',
-  'midnight-pass',
-  'nautical',
-  'grand-line',
-  'arc-reactor',
-  'dimension-lab',
-  'starlight'
-] as const
-
 const validSceneManifest = {
   ...validPresentationManifest,
   scene: {

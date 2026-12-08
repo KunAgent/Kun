@@ -1,5 +1,4 @@
 import type {
-  KunBrowserUseSettingsV1,
   ModelProviderProfileV1
 } from '@shared/app-settings'
 import {
@@ -310,12 +309,6 @@ export function AgentsSettingsSection({
   }
   const provider = form.provider ?? defaultModelProviderSettings()
   const modelProviders = provider.providers as ModelProviderProfileV1[]
-  const computerUse = kun.computerUse ?? {
-    enabled: false,
-    mode: 'auto' as const,
-    maxImageDimension: 1280,
-    maxActionsPerTurn: 40
-  }
   const browserUse = kun.browserUse ?? defaultKunBrowserUseSettings()
   const instructions = kun.instructions ?? {
     enabled: true
@@ -324,22 +317,6 @@ export function AgentsSettingsSection({
     updateKun({
       instructions: {
         ...instructions,
-        ...patch
-      }
-    })
-  }
-  const updateComputerUse = (patch: Record<string, unknown>): void => {
-    updateKun({
-      computerUse: {
-        ...computerUse,
-        ...patch
-      }
-    })
-  }
-  const updateBrowserUse = (patch: Partial<KunBrowserUseSettingsV1>): void => {
-    updateKun({
-      browserUse: {
-        ...browserUse,
         ...patch
       }
     })

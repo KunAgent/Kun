@@ -21,7 +21,6 @@ import {
   buildThreadEventSink,
   looksLikeActiveTurnError,
   rememberPendingClawFeishuMirror,
-  runtimeErrorDetail,
   runtimeStreamRecoveringMessage,
   shouldOpenSettingsForError
 } from './chat-store-runtime'

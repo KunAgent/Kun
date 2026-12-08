@@ -3,6 +3,7 @@ import type {
   FileGraphWriteCoordinator,
   GraphPathLease
 } from './graph-write-coordinator.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 export class GraphAttemptLeaseManager {
   private readonly leases = new Map<string, GraphPathLease>()
@@ -124,6 +125,3 @@ export class GraphAttemptLeaseManager {
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

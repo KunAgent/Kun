@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NormalizedThread } from '../agent/types'
+import type { ThreadRuntimeStateBatchResult } from '../agent/provider-types'
+import { sidebarThreadActivity } from '../components/chat/sidebar-project-selectors'
+import { stopTurnCompletionPoll } from './chat-store-schedulers'
+import { emptyRemovedCodeWorkspacesRegistry } from '../lib/removed-code-workspaces'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import type { BrowserStorageLike } from '../lib/browser-storage'
@@ -81,6 +85,7 @@ function buildHarness(overrides?: {
   applyI18nFromSettings?: ReturnType<typeof vi.fn>
   probeRuntime?: ReturnType<typeof vi.fn>
   loadComposerModels?: ReturnType<typeof vi.fn>
+  wireRealRefreshThreads?: boolean
 }): {
   actions: ReturnType<typeof createNavigationActions>
   state: ChatState
@@ -118,6 +123,7 @@ function buildHarness(overrides?: {
     selectThread,
     subscribeThreadEventsLive,
     recoverActiveTurn,
+    ...(overrides?.wireRealRefreshThreads ? { removedCodeWorkspaces: emptyRemovedCodeWorkspacesRegistry() } : {}),
     threads: [
       thread({
         id: 'thr_default',
@@ -136,12 +142,14 @@ function buildHarness(overrides?: {
     state = { ...state, ...update }
   }
   const get: ChatStoreGet = () => state
+  const actions = createNavigationActions({
+    set,
+    get,
+    sseAbortRef: { current: null }
+  })
+  if (overrides?.wireRealRefreshThreads) state.refreshThreads = actions.refreshThreads
   return {
-    actions: createNavigationActions({
-      set,
-      get,
-      sseAbortRef: { current: null }
-    }),
+    actions,
     get state() {
       return state
     },
@@ -680,3 +688,188 @@ describe('onClawChannelActivity routes through subscribeThreadEventsLive (not se
     expect(selectThread).not.toHaveBeenCalled()
   })
 })
+
+describe('refreshThreads runtime state reconciliation transport', () => {
+  beforeEach(() => {
+    rendererRuntimeClient.invalidateSettings()
+    registryMock.getProvider.mockReset()
+  })
+
+  afterEach(() => {
+    stopTurnCompletionPoll()
+    rendererRuntimeClient.invalidateSettings()
+    vi.unstubAllGlobals()
+  })
+
+  it('reconciles running candidates through the batch endpoint without per-thread reads', async () => {
+    const listed = [
+      thread({ id: 'thr_done', workspace: '/project', status: 'running' }),
+      thread({ id: 'thr_live', workspace: '/project', status: 'running' })
+    ]
+    const provider = {
+      listThreads: vi.fn(async () => listed),
+      getThreadDetail: vi.fn(async () => ({ blocks: [{ kind: 'user' as const, id: 'u', text: 'work' }] })),
+      getThreadStates: vi.fn(async (ids: string[]) => [
+        {
+          id: ids[0],
+          ok: true as const,
+          state: {
+            status: 'running',
+            updatedAt: '2026-06-12T00:00:01.000Z',
+            latestSeq: 2,
+            pendingUserInputIds: [],
+            latestTurnId: 'turn_done',
+            latestTurnStatus: 'completed'
+          }
+        },
+        {
+          id: ids[1],
+          ok: true as const,
+          state: {
+            status: 'idle',
+            updatedAt: '2026-06-12T00:00:02.000Z',
+            latestSeq: 3,
+            pendingUserInputIds: [],
+            latestTurnId: 'turn_live',
+            latestTurnStatus: 'running'
+          }
+        }
+      ]),
+      getThreadState: vi.fn(async () => {
+        throw new Error('per-thread reads must not run when the batch route is available')
+      })
+    }
+    registryMock.getProvider.mockReturnValue(provider)
+    vi.stubGlobal('window', {
+      localStorage: new MemoryStorage(),
+      kunGui: {
+        getSettings: vi.fn(async () => ({
+          write: { defaultWorkspaceRoot: '', activeWorkspaceRoot: '', workspaces: [] }
+        }))
+      }
+    })
+    const harness = buildHarness({ wireRealRefreshThreads: true })
+    harness.state.threads = listed
+    harness.state.watchTurnCompletion = { thr_done: true, thr_live: true }
+
+    await harness.actions.refreshThreads()
+
+    // First call is the refresh reconciliation itself; the completion-watch
+    // poller may add more batch calls, but nothing may fan out per-thread.
+    expect(provider.getThreadStates.mock.calls[0]).toEqual([['thr_done', 'thr_live']])
+    expect(provider.getThreadState).not.toHaveBeenCalled()
+    expect(harness.state.threads.find((item) => item.id === 'thr_done')).toMatchObject({
+      status: 'idle',
+      latestTurnId: 'turn_done',
+      latestTurnStatus: 'completed'
+    })
+    expect(harness.state.threads.find((item) => item.id === 'thr_live')).toMatchObject({
+      status: 'running',
+      latestTurnId: 'turn_live',
+      latestTurnStatus: 'running'
+    })
+    expect(harness.state.watchTurnCompletion).toEqual({ thr_live: true })
+  })
+
+  function refreshFixture(local: NormalizedThread, listed: NormalizedThread, readStates: () => Promise<ThreadRuntimeStateBatchResult[]>) {
+    const getThreadStates = vi.fn(readStates)
+    registryMock.getProvider.mockReturnValue({
+      listThreadsPage: vi.fn(async () => ({ threads: [listed], workbenchScopeApplied: true, hasMore: false })),
+      getThreadStates
+    })
+    vi.stubGlobal('window', {
+      localStorage: new MemoryStorage(),
+      kunGui: { getSettings: vi.fn(async () => ({ write: { defaultWorkspaceRoot: '', activeWorkspaceRoot: '', workspaces: [] } })) }
+    })
+    const harness = buildHarness({ wireRealRefreshThreads: true })
+    harness.state.threads = [local]
+    return { harness, getThreadStates }
+  }
+
+  const leanRow = {
+    ...thread({ id: 'thr_background', title: 'Background conversation', workspace: '/project' }),
+    status: 'running', latestSeq: 120, turnCount: 2
+  }
+  const completedA = { ...leanRow, status: 'idle', latestSeq: 100, turnCount: 1, latestTurnId: 'turn_A', latestTurnStatus: 'completed' }
+  const runningB = { ...leanRow, latestTurnId: 'turn_B', latestTurnStatus: 'running' }
+
+  it.each(['running', 'completed'] as const)('rechecks a new lean-list turn against its actual %s state', async (status) => {
+    const { harness, getThreadStates } = refreshFixture(completedA, leanRow, async () => [{
+      id: leanRow.id, ok: true, state: { ...runningB, latestSeq: 125, latestTurnStatus: status }
+    }])
+    await harness.actions.refreshThreads()
+
+    expect(getThreadStates.mock.calls[0]).toEqual([[leanRow.id]])
+    const row = harness.state.threads[0]!
+    expect(row).toMatchObject({ latestTurnId: 'turn_B', latestTurnStatus: status, latestSeq: 125 })
+    expect(sidebarThreadActivity(row, harness.state)).toBe(status === 'running' ? 'running' : 'read')
+    expect(Boolean(harness.state.watchTurnCompletion[row.id])).toBe(status === 'running')
+  })
+
+  it('keeps a turn that starts locally while the previous turn’s terminal batch response is in flight', async () => {
+    const oldResponse = deferred<ThreadRuntimeStateBatchResult[]>()
+    const activeA = { ...completedA, status: 'running', latestTurnStatus: 'running' }
+    const { harness, getThreadStates } = refreshFixture(activeA, { ...leanRow, latestSeq: 100, turnCount: 1 }, () => oldResponse.promise)
+    harness.state.watchTurnCompletion = { [leanRow.id]: true }
+    const refresh = harness.actions.refreshThreads()
+    await vi.waitFor(() => expect(getThreadStates).toHaveBeenCalled())
+    harness.state.threads = [runningB]
+    oldResponse.resolve([{ id: leanRow.id, ok: true, state: completedA }])
+    await refresh
+    // The immediate completion poll reads the same stale response after the list commits.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(getThreadStates.mock.calls.length).toBeGreaterThan(1)
+
+    expect(harness.state.threads[0]).toMatchObject(runningB)
+    expect(harness.state.watchTurnCompletion[leanRow.id]).toBe(true)
+    expect(harness.state.unreadThreadIds).toEqual({})
+  })
+
+  it('uses the latest tombstone when a project is removed during refresh', async () => {
+    const pendingList = deferred<NormalizedThread[]>()
+    const provider = {
+      listThreads: vi.fn(() => pendingList.promise),
+      getThreadDetail: vi.fn(async () => ({ blocks: [] }))
+    }
+    registryMock.getProvider.mockReturnValue(provider)
+    vi.stubGlobal('window', {
+      localStorage: new MemoryStorage(),
+      kunGui: { getSettings: vi.fn(async () => ({ write: { defaultWorkspaceRoot: '', activeWorkspaceRoot: '', workspaces: [] } })) }
+    })
+    const harness = buildHarness({ wireRealRefreshThreads: true })
+    harness.state.codeWorkspaceRoots = ['/project']
+
+    const refreshing = harness.actions.refreshThreads()
+    await vi.waitFor(() => expect(provider.listThreads).toHaveBeenCalledOnce())
+    await harness.actions.removeWorkspace('/project')
+    pendingList.resolve([thread({ id: 'thr_project', workspace: '/project' })])
+    await refreshing
+
+    expect(harness.state.codeWorkspaceRoots).not.toContain('/project')
+  })
+
+  it('coalesces refresh calls made in flight into one trailing refresh', async () => {
+    const first = deferred<NormalizedThread[]>()
+    const provider = {
+      listThreads: vi.fn()
+        .mockImplementationOnce(() => first.promise)
+        .mockResolvedValue([]),
+      getThreadDetail: vi.fn(async () => ({ blocks: [] }))
+    }
+    registryMock.getProvider.mockReturnValue(provider)
+    vi.stubGlobal('window', {
+      localStorage: new MemoryStorage(),
+      kunGui: { getSettings: vi.fn(async () => ({ write: { defaultWorkspaceRoot: '', activeWorkspaceRoot: '', workspaces: [] } })) }
+    })
+    const harness = buildHarness({ wireRealRefreshThreads: true })
+
+    const refreshing = harness.actions.refreshThreads()
+    await vi.waitFor(() => expect(provider.listThreads).toHaveBeenCalledOnce())
+    await harness.actions.refreshThreads()
+    await harness.actions.refreshThreads()
+    first.resolve([])
+    await refreshing
+    await vi.waitFor(() => expect(provider.listThreads).toHaveBeenCalledTimes(2))
+  })
+})
+

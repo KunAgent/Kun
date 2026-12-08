@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -6,90 +6,17 @@ import type { ExtensionPrincipal } from './extension-agent-service.js'
 import { ExtensionMediaHandleService } from './extension-media-handle-service.js'
 import {
   EXTENSION_MEDIA_INPUT_FORMAT_WHITELIST,
-  EXTENSION_MEDIA_INPUT_PROTOCOL_WHITELIST,
-  ExtensionMediaProcessService,
-  runBoundedProcess
+  EXTENSION_MEDIA_INPUT_PROTOCOL_WHITELIST
 } from './extension-media-process-service.js'
 import {
-  ExtensionMediaFfmpegService,
   validateAndSubstituteFfmpegArguments
 } from './extension-media-ffmpeg-service.js'
 
 const roots: string[] = []
 
-const MEDIA_PROCESS_TEST_TIMEOUT_MS = 15_000
-
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
-
-async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'kun-media-ffmpeg-'))
-  roots.push(root)
-  const workspace = join(root, 'workspace')
-  const dataDir = join(root, 'data')
-  const bin = join(root, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
-  await mkdir(join(workspace, 'exports'), { recursive: true })
-  await writeFile(join(workspace, 'clip.mp4'), Buffer.from('source-video'))
-  await writeFile(bin, `#!/usr/bin/env node
-const fs = require('node:fs')
-if (process.argv.includes('-version')) {
-  process.stdout.write('ffmpeg version 7.1-test\\n')
-  process.exit(0)
-}
-const target = process.argv.at(-1)
-fs.writeFileSync(target, Buffer.from('rendered-video'))
-process.stdout.write('frame=12\\nout_time_us=1250000\\ntotal_size=14\\nspeed=2.5x\\nprogress=end\\n')
-`)
-  if (process.platform !== 'win32') await chmod(bin, 0o755)
-  const principal: ExtensionPrincipal = {
-    extensionId: 'acme.video',
-    extensionVersion: '1.0.0',
-    permissions: [
-      'media.read',
-      'media.process',
-      'media.export',
-      'workspace.read',
-      'workspace.write'
-    ],
-    workspaceRoots: [workspace],
-    workspaceTrusted: true
-  }
-  const handles = new ExtensionMediaHandleService({ dataDir })
-  const input = await handles.register(principal, {
-    workspaceRoot: workspace,
-    path: 'clip.mp4',
-    mode: 'read',
-    source: 'workspace'
-  })
-  const output = await handles.register(principal, {
-    workspaceRoot: workspace,
-    path: 'exports/final.mp4',
-    mode: 'write',
-    source: 'workspace'
-  })
-  const processes = new ExtensionMediaProcessService({
-    handleService: handles,
-    ffmpegPath: bin,
-    pathEnv: process.env.PATH,
-    processRunner: (_executable, args, options) =>
-      runBoundedProcess(process.execPath, [bin, ...args], options)
-  })
-  const ffmpeg = new ExtensionMediaFfmpegService({ handleService: handles, processService: processes })
-  return {
-    root,
-    workspace,
-    dataDir,
-    bin,
-    principal,
-    handles,
-    input,
-    output,
-    ffmpeg,
-    processRunner: (_executable: string, args: string[], options: Parameters<typeof runBoundedProcess>[2]) =>
-      runBoundedProcess(process.execPath, [bin, ...args], options)
-  }
-}
 
 describe('validateAndSubstituteFfmpegArguments', () => {
   it('substitutes only exact declared resource placeholders', () => {

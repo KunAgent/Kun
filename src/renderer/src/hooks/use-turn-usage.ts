@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { requestUsage } from './usage-request-cache'
 import { parseUsageResponse } from './usage-response'
+import { isRecord } from '../../../../kun/src/shared/value-utils'
 
 const TURN_USAGE_RETRY_DELAYS_MS = [250, 750] as const
 const TURN_USAGE_REFRESH_DEBOUNCE_MS = 150
@@ -300,6 +301,3 @@ function stringArray(value: unknown): string[] {
     : []
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}

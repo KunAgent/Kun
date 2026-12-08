@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  signBrowserUseKunApprovalGrant,
-  type BrowserUseToolResult,
-  BrowserUseActionInput,
-  type BrowserUseKunApprovalGrant
+  type BrowserUseToolResult
 } from '../../../kun/src/contracts/browser-use'
 import { ToolOperationJournal } from '../../../kun/src/reliability/operation-journal'
 import type { KunBrowserUseSettingsV1 } from '../../shared/app-settings'
@@ -28,28 +25,7 @@ const settings: KunBrowserUseSettingsV1 = {
   idleTimeoutMs: 300_000
 }
 
-let nextGrantId = 0
 const APPROVAL_SIGNING_KEY = 's'.repeat(43)
-function kunApprovalGrant(
-  action: BrowserUseActionInput,
-  source: BrowserUseKunApprovalGrant['source'] = 'agent',
-  threadId = 'thread-1',
-  turnId = 'turn-1'
-): BrowserUseKunApprovalGrant {
-  nextGrantId += 1
-  const issuedAt = new Date()
-  return signBrowserUseKunApprovalGrant({
-    id: `${source === 'full-access' ? 'grant' : 'appr'}_${nextGrantId.toString(16).padStart(32, '0')}`,
-    source,
-    toolName: 'browser_use',
-    threadId,
-    turnId,
-    callId: `call-browser-${nextGrantId}`,
-    argumentsHash: ToolOperationJournal.argsHash(action),
-    issuedAt: issuedAt.toISOString(),
-    expiresAt: new Date(issuedAt.getTime() + 2 * 60 * 1_000).toISOString()
-  }, APPROVAL_SIGNING_KEY)
-}
 
 function expectedTarget(result: BrowserUseToolResult) {
   const snapshot = result.snapshot

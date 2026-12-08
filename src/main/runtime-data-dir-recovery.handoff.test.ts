@@ -23,7 +23,6 @@ import {
 } from './runtime-data-dir-recovery.test-support'
 
 const NOW = new Date('2026-08-05T01:02:03.000Z')
-const STAMP = '20260805T010203000Z'
 afterEach(() => {
   cleanupRuntimeDataRecoveryFixtures()
 })

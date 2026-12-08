@@ -134,15 +134,6 @@ function createBroker(overrides: Record<string, unknown> = {}): ExtensionHostBro
   } as never)
 }
 
-function cancellationContext() {
-  return {
-    cancellation: {
-      isCancellationRequested: false,
-      onCancellationRequested: () => ({ dispose() {} })
-    }
-  }
-}
-
 describe('ExtensionHostBroker', () => {
   it('exposes safe run options and forwards host model selection without a provider binding', async () => {
       const agent = {

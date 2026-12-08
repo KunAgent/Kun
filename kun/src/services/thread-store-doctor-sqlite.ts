@@ -10,7 +10,7 @@ import {
 import { isSafeThreadId } from '../contracts/thread-id.js'
 import { readBoundedFile, ScanBudget } from './thread-store-doctor-stability.js'
 import { type ReadonlyIndexRow, type ReadonlyIndexState, REQUIRED_SQLITE_COLUMNS, REQUIRED_SQLITE_INDEXES, type SqliteColumnExpectation } from './thread-store-doctor-attachments.js'
-import { inspectWal, isMissing, issue, listThreadIds, readonlySqliteBuffer, sameSnapshot, sameWalState } from './thread-store-doctor-support.js'
+import { inspectWal, isMissing, issue, readonlySqliteBuffer, sameSnapshot, sameWalState } from './thread-store-doctor-support.js'
 
 export async function openReadonlyIndex(
   path: string,

@@ -49,20 +49,6 @@ function draft(overrides: Partial<SddDraftHistoryItem> & Pick<SddDraftHistoryIte
   }
 }
 
-function createSidebarTestStorage(initial: Record<string, string> = {}): Storage {
-  const items = new Map(Object.entries(initial))
-  return {
-    get length() {
-      return items.size
-    },
-    clear: () => items.clear(),
-    getItem: (key) => items.get(key) ?? null,
-    key: (index) => [...items.keys()][index] ?? null,
-    removeItem: (key) => items.delete(key),
-    setItem: (key, value) => items.set(key, value)
-  }
-}
-
 function sidebarProjectProps(overrides: Record<string, unknown> = {}) {
   return {
     threads: [],
@@ -98,7 +84,6 @@ function sidebarProjectProps(overrides: Record<string, unknown> = {}) {
     ...overrides
   }
 }
-
 
 describe('SidebarProjectsSection drag ordering', () => {
   it('renders requirement drafts as ordinary sessions without a draft folder', () => {

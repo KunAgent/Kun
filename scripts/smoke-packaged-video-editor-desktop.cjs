@@ -14,9 +14,12 @@ const {
   stat,
   writeFile
 } = require('node:fs/promises')
-const { createServer: createHttpServer } = require('node:http')
-const { createServer: createNetServer } = require('node:net')
 const { tmpdir } = require('node:os')
+const {
+  argumentValue,
+  delay,
+  positiveIntegerArgument
+} = require('./lib/smoke-process-utils.cjs')
 const { basename, join, resolve } = require('node:path')
 const {
   makeTreeWritable,
@@ -470,26 +473,6 @@ async function assertNonEmptyFile(path, label) {
   const details = await stat(path)
   if (!details.isFile() || details.size <= 0) throw new Error(`${label} is missing or empty: ${path}`)
   return { bytes: details.size, sha256: sha256FileBytes(await readFile(path)) }
-}
-
-function argumentValue(name) {
-  const index = process.argv.indexOf(name)
-  if (index < 0) return undefined
-  const value = process.argv[index + 1]
-  if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`)
-  return value
-}
-
-function positiveIntegerArgument(name, fallback) {
-  const raw = argumentValue(name)
-  if (raw === undefined) return fallback
-  const value = Number(raw)
-  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`)
-  return value
-}
-
-function delay(milliseconds) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds))
 }
 
 module.exports = {

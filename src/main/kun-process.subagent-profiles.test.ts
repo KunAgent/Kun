@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,18 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import './kun-process'
 import { configureLogger } from './logger'
 import {
-  defaultClawSettings,
-  DEFAULT_LOG_RETENTION_DAYS,
-  defaultDesignSettings,
-  defaultKeyboardShortcuts,
-  defaultKunRuntimeSettings,
-  defaultModelProviderSettings,
-  defaultScheduleSettings,
-  defaultWorkflowSettings,
-  defaultWriteSettings,
-  defaultTerminalSettings,
-  defaultRemoteAccessSettings,
-  type AppSettingsV1
+  DEFAULT_LOG_RETENTION_DAYS
 } from '../shared/app-settings'
 import { configureManagerAtomicJsonClient } from '../../kun/src/extensions/atomic-json.js'
 
@@ -31,79 +20,6 @@ vi.mock('electron', () => ({
 
 let tempRoot: string | null = null
 let testKunPort = 18899
-
-function createSettings(binaryPath: string): AppSettingsV1 {
-  return {
-    version: 1,
-    locale: 'en',
-    theme: 'system',
-    uiFontScale: 0.82,
-    chatContentMaxWidthPx: 896,
-    composerSendKey: 'enter',
-    provider: defaultModelProviderSettings(),
-    agents: {
-      kun: {
-        ...defaultKunRuntimeSettings(testKunPort),
-        binaryPath,
-        autoStart: true
-      }
-    },
-    workspaceRoot: '/tmp/workspace',
-    conversationWorkspaceRoot: '~/Documents/Kun',
-    log: { enabled: false, retentionDays: 7 },
-    checkpointCleanup: { createEnabled: false, enabled: false, intervalDays: 3 },
-    notifications: { turnComplete: true },
-    appBehavior: { openAtLogin: false, startMinimized: false, closeToTray: false },
-    keyboardShortcuts: defaultKeyboardShortcuts(),
-    write: defaultWriteSettings(),
-    claw: defaultClawSettings(),
-    schedule: defaultScheduleSettings(),
-    workflow: defaultWorkflowSettings(),
-    design: defaultDesignSettings(),
-    terminal: defaultTerminalSettings(),
-    remote: defaultRemoteAccessSettings(),
-    guiUpdate: { channel: 'stable' },
-    codePromptPrefix: '',
-    chatWelcomeMessage: '',
-    codeAgentPresets: [],
-    disabledSkillIds: []
-  }
-}
-
-function writeScript(name: string, content: string): string {
-  if (!tempRoot) throw new Error('temp root not initialized')
-  const path = join(tempRoot, name)
-  writeFileSync(path, content, 'utf8')
-  return path
-}
-
-async function readKunLog(): Promise<string> {
-  if (!tempRoot) throw new Error('temp root not initialized')
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    const logFile = readdirSync(tempRoot).find((entry) => entry.startsWith('kun-') && entry.endsWith('.log'))
-    if (logFile) return readFileSync(join(tempRoot, logFile), 'utf8')
-    await new Promise((resolve) => setTimeout(resolve, 25))
-  }
-  throw new Error('Expected a kun log file to be created')
-}
-
-function canBindTestPort(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const server = createServer()
-    let settled = false
-    const settle = (available: boolean): void => {
-      if (settled) return
-      settled = true
-      server.removeAllListeners('error')
-      resolve(available)
-    }
-    server.unref()
-    server.once('error', () => settle(false))
-    server.listen(port, '127.0.0.1', () => {
-      server.close(() => settle(true))
-    })
-  })
-}
 
 function allocateTestPort(): Promise<number> {
   return new Promise((resolve, reject) => {

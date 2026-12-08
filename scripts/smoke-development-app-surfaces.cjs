@@ -22,6 +22,7 @@ const {
 const { availablePort, argumentValue, positiveIntegerArgument, terminateProcessTree } = require('./smoke-packaged-extension-desktop-process.cjs')
 const { findWorkbenchWindow } = require('./smoke-packaged-video-editor-desktop.cjs')
 const { startAppSurfacesModelFixture } = require('./smoke-development-app-surfaces-model.cjs')
+const { poll } = require('./lib/smoke-process-utils.cjs')
 
 const MODEL = 'deepseek-chat'
 const LEGACY_BOARD_ID = 'cb_000000000001'
@@ -58,20 +59,6 @@ function runtimeRequest(page, path, method = 'GET', body) {
     if (!response.ok) throw new Error(`${method} ${path} (${response.status}): ${response.body}`)
     return JSON.parse(response.body)
   }, { path, method, body })
-}
-
-async function poll(check, timeoutMs, description) {
-  const deadline = Date.now() + timeoutMs
-  let last
-  while (Date.now() < deadline) {
-    try {
-      if (await check()) return
-    } catch (error) {
-      last = error
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  throw new Error(`Timed out waiting for ${description}${last ? `: ${last.message}` : ''}`)
 }
 
 /** Run script inside the framed page of the sandbox webview with this instance id. */

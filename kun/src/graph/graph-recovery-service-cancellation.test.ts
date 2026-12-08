@@ -151,6 +151,3 @@ describe('GraphRecoveryService', () => {
   })
 })
 
-async function git(cwd: string, args: string[]): Promise<void> {
-  await execFileAsync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
-}

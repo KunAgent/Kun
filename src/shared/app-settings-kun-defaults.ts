@@ -55,8 +55,7 @@ import {
   type SandboxMode
 } from './app-settings-types'
 import {
-  defaultKunGraphSettings,
-  normalizeKunGraphSettings
+  defaultKunGraphSettings
 } from './app-settings-graph'
 import { LOCAL_WHISPER_DEFAULT_DOWNLOAD_SOURCE_ID } from './local-whisper'
 import { LOCAL_SANOTTS_DEFAULT_DOWNLOAD_SOURCE_ID } from './local-sanotts'

@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 import { z } from 'zod'
 import {
   AgentCreateRunRequestSchema,
   ExtensionToolDeclarationSchema,
   JsonValueSchema,
   ModelProviderDeclarationSchema,
-  type Account,
   type AuthenticationProviderDeclaration,
   type ExtensionManifest,
   type JsonValue as PublicJsonValue

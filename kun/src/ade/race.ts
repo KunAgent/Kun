@@ -23,6 +23,7 @@ import type { ToolHostContext } from '../ports/tool-host.js'
 import type { TaskWorkspaceService } from '../workspace-tasks/task-workspace-service.js'
 import { resolveStartFrom } from '../workspace-tasks/start-from-resolver.js'
 import { reportLanguage, type ReportLanguage } from './user-report.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 const DEFAULT_RACE_TIMEOUT_MS = 60 * 60_000
 const TERMINAL = new Set(['completed', 'failed', 'cancelled'])
@@ -404,6 +405,3 @@ function raceReport(language: ReportLanguage, tone: 'ok' | 'fail', detail: strin
     : tone === 'ok' ? `Race dispatched: ${detail}` : `Race not started: ${detail}`
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

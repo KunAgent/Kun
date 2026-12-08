@@ -14,18 +14,8 @@ import { ContextWindowService } from './context-window-service.js'
 import { ContextWindowTurnModes } from './context-window-turn-modes.js'
 import { ContextWindowTransitionCoordinator } from './context-window-transition-coordinator.js'
 import { ContextWindowStateRestore } from './context-window-state.js'
-import {
-  CONTEXT_WINDOWS_NOTE_FILE_MAX_BYTES,
-  CONTEXT_WINDOWS_NOTE_MAX_FILES_PER_THREAD,
-  CONTEXT_WINDOWS_NOTE_TOTAL_MAX_BYTES
-} from '../contracts/context-windows.js'
 
 const NOW = () => '2026-09-15T00:00:00.000Z'
-const LIMITS = {
-  maxFileBytes: CONTEXT_WINDOWS_NOTE_FILE_MAX_BYTES,
-  maxFilesPerThread: CONTEXT_WINDOWS_NOTE_MAX_FILES_PER_THREAD,
-  maxTotalBytes: CONTEXT_WINDOWS_NOTE_TOTAL_MAX_BYTES
-}
 
 describe('FileContextWindowStateStore', () => {
   let dataDir: string

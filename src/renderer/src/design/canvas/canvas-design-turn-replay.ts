@@ -12,6 +12,7 @@ import { useCanvasSelectionStore } from './canvas-selection-store'
 import { useCanvasShapeStore } from './canvas-shape-store'
 import { createDefaultShape, isImplicitImageSlot, shapeGeometry } from './canvas-types'
 import { useCanvasViewportStore } from './canvas-viewport-store'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export type CanvasDesignDocumentTarget = {
   documentId: string
@@ -47,10 +48,6 @@ export type CanvasGeneratedImagePlacementTarget = {
   id: string
   expectedImageUrl?: string
   expectedHolderKind?: 'explicit' | 'implicit-image' | 'implicit-frame' | 'implicit-rect'
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function designTargetFromUserBlock(block: ChatBlock | undefined): CanvasDesignDocumentTarget | null {

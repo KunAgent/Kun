@@ -20,21 +20,7 @@ import {
   type AcpValidationIssue
 } from './acp-validation.js'
 import type {
-  AgentCapabilities,
-  AvailableCommand,
-  ContentBlock,
-  InitializeResponse,
-  LoadSessionResponse,
-  NewSessionResponse,
-  PermissionOption,
-  PromptResponse,
-  RequestPermissionRequest,
-  SessionConfigOption,
-  SessionNotification,
-  SessionUpdate,
-  ToolCall,
-  ToolCallContent,
-  ToolCallUpdate
+  SessionUpdate
 } from '@agentclientprotocol/sdk'
 
 export const ACP_PROTOCOL_VERSION = 1

@@ -7,23 +7,6 @@ import {
   presentationStudioModelAlias
 } from '@shared/presentation-artifact'
 
-function makeSink(): ThreadEventSink {
-  return {
-    onSeq: () => undefined,
-    onDeltas: () => undefined,
-    onUserMessage: () => undefined,
-    onTool: () => undefined,
-    onCompaction: () => undefined,
-    onApproval: () => undefined,
-    onUserInput: () => undefined,
-    onUserInputStatus: () => undefined,
-    onGoal: () => undefined,
-    onTodos: () => undefined,
-    onTurnComplete: () => undefined,
-    onError: () => undefined
-  }
-}
-
 describe('tool presentation inference', () => {
   it('prefers explicit toolKind from Kun over local heuristics', () => {
     const block = chatBlockFromItem({

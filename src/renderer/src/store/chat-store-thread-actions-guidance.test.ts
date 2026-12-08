@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { NormalizedThread, ThreadEventSink } from '../agent/types'
+import type { NormalizedThread } from '../agent/types'
 import type { ChatState, ChatStoreGet, ChatStoreSet, GuiPlanMessageContext } from './chat-store-types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { graphRuntimeClient } from '../graph/graph-runtime-client'
@@ -43,14 +43,6 @@ class MemoryStorage implements BrowserStorageLike {
   setItem(key: string, value: string): void {
     this.values.set(key, value)
   }
-}
-
-function deferredValue<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
 }
 
 function thread(id: string): NormalizedThread {
@@ -111,11 +103,6 @@ function buildHarness(): {
   })
   state.sendMessage = actions.sendMessage
   return { actions, state }
-}
-
-function expectSink(sink: ThreadEventSink | null): ThreadEventSink {
-  expect(sink).not.toBeNull()
-  return sink as ThreadEventSink
 }
 
 describe('chat-store-thread-actions queued messages', () => {

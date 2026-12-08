@@ -13,6 +13,7 @@ import type {
   RestoredRendererState
 } from '../../shared/data-migration'
 import { rebindDataMigrationReferences } from './import-planner'
+import { isRecord } from '../../../kun/src/shared/value-utils'
 
 export type { ImportedWorkspaceTrustReset, RestoredRendererState } from '../../shared/data-migration'
 
@@ -272,10 +273,6 @@ function pickDefined(source: Record<string, unknown>, keys: readonly string[]): 
 
 function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {}
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function arrayValue(value: unknown): unknown[] {

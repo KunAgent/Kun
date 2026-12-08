@@ -17,7 +17,7 @@ import type {
 import { assertHistoryReferenceWorkspace } from './history-reference-workspace.js'
 import { ThreadExecutionBusyError } from '../ports/thread-execution-lease.js'
 import { makeUserItem } from '../domain/item.js'
-import { appendTurnItem, createTurnRecord, finishTurn, startTurn as startTurnRecord } from '../domain/turn.js'
+import { appendTurnItem, createTurnRecord, startTurn as startTurnRecord } from '../domain/turn.js'
 import {
   defaultCredentialMode
 } from '../harness/resolve-turn-harness.js'

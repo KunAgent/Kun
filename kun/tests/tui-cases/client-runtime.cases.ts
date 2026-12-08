@@ -12,33 +12,6 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-function runtimeInfo(overrides: Record<string, unknown> = {}) {
-  return {
-    host: '127.0.0.1',
-    port: 18899,
-    dataDir: '/tmp/kun-data',
-    model: 'model-a',
-    approvalPolicy: 'on-request',
-    sandboxMode: 'workspace-write',
-    insecure: false,
-    instanceId: 'gui-runtime',
-    serviceVersion: '0.1.0',
-    launchMode: 'gui',
-    startedAt: '2026-07-22T00:00:00.000Z',
-    pid: process.pid,
-    capabilities: buildRuntimeCapabilityManifest({
-      model: {
-        id: 'model-a',
-        inputModalities: ['text'],
-        outputModalities: ['text'],
-        supportsToolCalling: true,
-        messageParts: ['text']
-      }
-    }),
-    ...overrides
-  }
-}
-
 function thread(overrides: Record<string, unknown> = {}) {
   return ThreadSchema.parse({
     id: 'thr_1',
@@ -55,38 +28,6 @@ function thread(overrides: Record<string, unknown> = {}) {
     turns: [],
     ...overrides
   })
-}
-
-function options(overrides: Partial<TuiOptions> = {}): TuiOptions {
-  return {
-    runtimeToken: 'runtime-secret',
-    dataDir: '/tmp/kun-data',
-    workspace: '/tmp/project',
-    continueLatest: false,
-    noStart: false,
-    help: false,
-    ...overrides
-  }
-}
-
-function modelSnapshot(revision = 1) {
-  return {
-    schemaVersion: 1 as const,
-    revision,
-    providers: [{
-      id: 'provider-a', accountId: 'account:provider-a', name: 'Provider A',
-      kind: 'http' as const, authType: 'api-key' as const,
-      baseUrl: 'https://example.com/v1', endpointFormat: 'chat_completions' as const,
-      useProxy: false, configured: true, models: ['model-a'], selectedModel: 'model-a'
-    }],
-    defaultProviderId: 'provider-a',
-    defaultAccountId: 'account:provider-a',
-    defaultModel: 'model-a',
-    proxy: { enabled: false, url: '' },
-    routePools: [],
-    failover: [],
-    localModelGateway: { enabled: false, exposeProviderModels: false }
-  }
 }
 
 describe('KunTuiClient runtime and graph APIs', () => {

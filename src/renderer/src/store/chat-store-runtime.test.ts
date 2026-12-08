@@ -1,11 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { NormalizedThread } from '../agent/types'
 import {
   isCodeSidebarThread,
   isCodeThread,
   turnCompleteNotificationSource
 } from './chat-store-runtime'
-import type { ChatState, ChatStoreSet } from './chat-store-types'
+import type { ChatState } from './chat-store-types'
 import { emptyDesignThreadRegistry, markDesignThread } from '../design/design-thread-registry'
 import {
   WRITE_ASSISTANT_THREAD_TITLE,
@@ -16,46 +16,6 @@ import {
   markSddAssistantThread,
   normalizeSddThreadRegistry
 } from '../sdd/sdd-thread-registry'
-
-function makeSinkHarness(overrides: Partial<ChatState> = {}): {
-  getState: () => ChatState
-  set: ChatStoreSet
-  get: () => ChatState
-} {
-  let state = {
-    activeThreadId: 'thread-current',
-    blocks: [],
-    liveReasoning: '',
-    liveAssistant: '',
-    lastSeq: 0,
-    usageRefreshKey: 0,
-    busy: true,
-    error: null,
-    currentTurnId: 'turn-current',
-    currentTurnUserId: 'user-current',
-    turnStartedAtByUserId: { 'user-current': 1000 },
-    turnDurationByUserId: {},
-    turnReasoningFirstAtByUserId: {},
-    turnReasoningLastAtByUserId: {},
-    watchTurnCompletion: {},
-    unreadThreadIds: {},
-    queuedMessages: [],
-    threads: [],
-    refreshThreads: vi.fn(async () => undefined),
-    drainQueuedMessages: vi.fn(async () => undefined)
-  } as unknown as ChatState
-  state = { ...state, ...overrides }
-  const get = (): ChatState => state
-  const set: ChatStoreSet = (partial) => {
-    const patch = typeof partial === 'function' ? partial(state) : partial
-    state = { ...state, ...patch }
-  }
-  return {
-    getState: () => state,
-    set,
-    get
-  }
-}
 
 function makeThread(overrides: Partial<NormalizedThread> & Pick<NormalizedThread, 'id'>): NormalizedThread {
   return {

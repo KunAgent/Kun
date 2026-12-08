@@ -93,23 +93,6 @@ async function sharedManagerRegistryPair(input: {
   return { dataDir, manager, credentialsA, credentialsB, a, b }
 }
 
-function deepseekConnection(expectedRevision = 0) {
-  return {
-    expectedRevision,
-    id: 'deepseek',
-    name: 'DeepSeek',
-    kind: 'http' as const,
-    authType: 'api-key' as const,
-    baseUrl: 'https://api.deepseek.com',
-    endpointFormat: 'chat_completions' as const,
-    credential: 'original-secret',
-    models: ['deepseek-chat'],
-    selectedModel: 'deepseek-chat',
-    probe: false,
-    select: true
-  }
-}
-
 async function registry(
   modelCapabilities?: ConstructorParameters<typeof ModelConnectionRegistry>[0]['modelCapabilities'],
   retireLegacyCredentialSource?: (sourceId: string) => Promise<void>,

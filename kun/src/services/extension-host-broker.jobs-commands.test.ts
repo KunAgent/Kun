@@ -134,15 +134,6 @@ function createBroker(overrides: Record<string, unknown> = {}): ExtensionHostBro
   } as never)
 }
 
-function cancellationContext() {
-  return {
-    cancellation: {
-      isCancellationRequested: false,
-      onCancellationRequested: () => ({ dispose() {} })
-    }
-  }
-}
-
 describe('ExtensionHostBroker', () => {
   it('routes owned job observation, replay subscriptions, and cancellation', async () => {
       const snapshot = {

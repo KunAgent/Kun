@@ -15,14 +15,6 @@ describe('HTTP server', () => {
     await rm(dataDir, { recursive: true, force: true })
   })
 
-  const approvalConsent = (approvalId: string, decision: 'allow' | 'deny') =>
-    createApprovalConsentToken({
-      runtimeToken: 'tok-1',
-      approvalId,
-      decision,
-      expiresAt: Date.now() + 30_000
-    })
-
   it('returns 200 on /health without auth', async () => {
     const h = buildHarness()
     const response = await dispatchRequest(h.router, new Request('http://localhost/health'))

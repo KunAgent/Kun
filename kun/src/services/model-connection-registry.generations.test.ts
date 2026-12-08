@@ -109,41 +109,6 @@ function deepseekConnection(expectedRevision = 0) {
   }
 }
 
-async function registry(
-  modelCapabilities?: ConstructorParameters<typeof ModelConnectionRegistry>[0]['modelCapabilities'],
-  retireLegacyCredentialSource?: (sourceId: string) => Promise<void>,
-  resolveCredentialSource?: ConstructorParameters<typeof ModelConnectionRegistry>[0]['resolveCredentialSource'],
-  inspectCredentialSource?: ConstructorParameters<typeof ModelConnectionRegistry>[0]['inspectCredentialSource'],
-  credentialFenceTtlMs?: number,
-  beforeCredentialFenceInstall?: ConstructorParameters<
-    typeof ModelConnectionRegistry
-  >[0]['beforeCredentialFenceInstall'],
-  afterCredentialCommitWrite?: ConstructorParameters<
-    typeof ModelConnectionRegistry
-  >[0]['afterCredentialCommitWrite']
-) {
-  const dataDir = await mkdtemp(join(tmpdir(), 'kun-model-connections-'))
-  roots.push(dataDir)
-  const credentials = new ExtensionCredentialStore({ dataDir, profileId: 'test' })
-  const applied: string[] = []
-  const value = new ModelConnectionRegistry({
-    dataDir,
-    credentials,
-    ...(modelCapabilities ? { modelCapabilities } : {}),
-    ...(retireLegacyCredentialSource ? { retireLegacyCredentialSource } : {}),
-    ...(resolveCredentialSource ? { resolveCredentialSource } : {}),
-    inspectCredentialSource: inspectCredentialSource ?? (async () => 'ready'),
-    ...(credentialFenceTtlMs ? { credentialFenceTtlMs } : {}),
-    ...(beforeCredentialFenceInstall ? { beforeCredentialFenceInstall } : {}),
-    ...(afterCredentialCommitWrite ? { afterCredentialCommitWrite } : {}),
-    onChanged: (connections) => {
-      if (connections.selected) applied.push(`${connections.selected.profile.id}/${connections.selected.model}`)
-    }
-  })
-  await value.initialize()
-  return { dataDir, value, applied, credentials }
-}
-
 describe('ModelConnectionRegistry', () => {
   it('moves an existing Registry AtomicJson client from Manager M1 to M2', async () => {
       const dataDir = await mkdtemp(join(tmpdir(), 'kun-registry-manager-rebind-'))

@@ -10,61 +10,14 @@ import { tmpdir } from 'node:os'
 
 import { join } from 'node:path'
 
-
-
 import {
   FileMcpOAuthProvider,
-  buildMcpToolProviders,
-  type McpClientLike
+  buildMcpToolProviders
 } from '../../src/adapters/tool/mcp-tool-provider.js'
-
 
 import { KunCapabilitiesConfig, type McpServerConfig } from '../../src/contracts/capabilities.js'
 
 import type { ToolHostContext } from '../../src/ports/tool-host.js'
-
-function buildContext(workspace: string): ToolHostContext {
-  return {
-    threadId: 'thr_1',
-    turnId: 'turn_1',
-    workspace,
-    threadMode: 'agent',
-    approvalPolicy: 'auto',
-    sandboxMode: 'danger-full-access',
-    abortSignal: new AbortController().signal,
-    awaitApproval: async () => 'allow'
-  }
-}
-
-function fakeClient(): McpClientLike {
-  return {
-    async listTools() {
-      return {
-        tools: [
-          {
-            name: 'Search Issues',
-            description: 'Search issue tracker',
-            inputSchema: {
-              type: 'object',
-              properties: { query: { type: 'string' } },
-              required: ['query']
-            },
-            annotations: { readOnlyHint: true }
-          }
-        ]
-      }
-    },
-    async callTool(input) {
-      return {
-        content: [{ type: 'text', text: `called ${input.name}` }],
-        structuredContent: input.arguments
-      }
-    },
-    async close() {
-      // no-op
-    }
-  }
-}
 
 async function getFreePort(): Promise<number> {
   const server = createServer()

@@ -37,7 +37,6 @@ import { workspaceRootScopeKey } from '../lib/workspace-path'
 export type { DevBrowserPanelProps, DevPreviewContextDraft } from './dev-browser-types'
 import type {
   DevBrowserPanelProps,
-  DevPreviewContextDraft,
   DevWebviewTag,
   LoadOptions,
   WebviewConsoleEvent,

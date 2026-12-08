@@ -2,12 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  FloatingComposer,
   calculateContextCapacityPopoverPlacement,
   shouldCaptureFileMentionCommitKey
 } from './FloatingComposer'
 import {
-  FloatingComposerModelPicker,
   calculateFloatingReasoningPopoverPlacement,
   calculateFloatingMenuPlacement,
   composerReasoningEffortForRailKey,
@@ -41,34 +39,6 @@ import { FloatingComposerFileMentionMenu } from './FloatingComposerFileMentionMe
 import { filterKnowledgeBaseMentionSuggestions } from './use-composer-file-mentions'
 import { filesUnderDirectory } from '../../lib/workspace-file-index'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
-
-const DEEPSEEK_PROVIDER_GROUP = {
-  providerId: 'deepseek',
-  label: 'DeepSeek',
-  modelIds: ['deepseek-v4-pro', 'deepseek-v4-flash']
-}
-
-const CODEX_PROVIDER_GROUP: ModelProviderModelGroup = {
-  providerId: 'codex-2',
-  presetSource: 'codex',
-  label: 'ChatGPT subscription 2',
-  modelIds: ['gpt-5.4', 'gpt-5.4-mini'],
-  modelProfiles: {
-    'gpt-5.4': {
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      supportsToolCalling: true,
-      messageParts: ['text', 'image_url'],
-      serviceTiers: ['priority']
-    },
-    'gpt-5.4-mini': {
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      supportsToolCalling: true,
-      messageParts: ['text', 'image_url']
-    }
-  }
-}
 
 describe('FloatingComposer file references', () => {
   it('formats and inserts knowledge-base mentions without creating file paths', () => {

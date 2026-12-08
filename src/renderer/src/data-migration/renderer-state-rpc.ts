@@ -27,6 +27,7 @@ import {
   saveThreadForkRegistry
 } from '../lib/thread-fork-registry'
 import { readCodeWorkspaceRoots, saveCodeWorkspaceRoots } from '../store/chat-store-helpers'
+import { isRecord } from '../../../../kun/src/shared/value-utils'
 
 const PLAN_REGISTRY_STORAGE_KEY = 'kun.plan.registry.v1'
 const THREAD_COMPOSER_MODE_STORAGE_KEY = 'kun.threadComposerMode.v1'
@@ -239,10 +240,6 @@ function readJsonRecord(key: string): Record<string, unknown> {
 
 function writeJson(key: string, value: unknown): void {
   localStorage.setItem(key, JSON.stringify(value))
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function isString(value: unknown): value is string {

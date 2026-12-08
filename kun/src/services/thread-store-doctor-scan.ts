@@ -14,7 +14,7 @@ import {
 import { ThreadSchema, type ThreadRecord } from '../contracts/threads.js'
 import { readBoundedFile, ScanBudget } from './thread-store-doctor-stability.js'
 import { AttachmentInspector, type ReadonlyIndexState } from './thread-store-doctor-attachments.js'
-import { globalSqliteIssue, inspectSqliteIndex, openReadonlyIndex, sqliteIndex } from './thread-store-doctor-sqlite.js'
+import { globalSqliteIssue, inspectSqliteIndex, openReadonlyIndex } from './thread-store-doctor-sqlite.js'
 import { collectThreadAttachmentIds, decodeUtf8, hasIncompleteStatus, isJsonWhitespaceOnly, isRecord, isRecoverable, issue, listThreadIds, normalizeLimits, worseStatus } from './thread-store-doctor-support.js'
 
 export const ATTACHMENT_ID_PATTERN = /^att_[0-9a-f]{24}$/

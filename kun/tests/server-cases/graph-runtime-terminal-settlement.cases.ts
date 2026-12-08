@@ -289,17 +289,6 @@ function spyResumeRun(runtime: GraphRuntimeComposition) {
     original(runId))
 }
 
-async function expectNoCancelledTransition(
-  runtime: GraphRuntimeComposition,
-  runId: string
-): Promise<void> {
-  expect(
-    (await runtime.store.events(runId, 0)).some((envelope) =>
-      envelope.event.type === 'run_status_changed' &&
-      envelope.event.payload.to === 'cancelled')
-  ).toBe(false)
-}
-
 describe('GraphRuntimeComposition source-turn terminal semantics (#1071)', () => {
   it('keeps awaiting_human with needs_attention after incidental settlement', async () => {
     const { runtime, threadId, sourceTurnId, workspace, threadStore } =

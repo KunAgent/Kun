@@ -21,14 +21,11 @@ import {
 } from './design-shape-op-tool-contract.js'
 import { LocalToolHost, type LocalTool } from './local-tool-host.js'
 import {
-  createDesignCreateDiagramTool,
-  DESIGN_CREATE_DIAGRAM_TOOL_NAME
+  createDesignCreateDiagramTool
 } from './design-diagram-tool.js'
 import {
   createDesignApplyExcalidrawTool,
-  createDesignOpenExcalidrawTool,
-  DESIGN_APPLY_EXCALIDRAW_TOOL_NAME,
-  DESIGN_OPEN_EXCALIDRAW_TOOL_NAME
+  createDesignOpenExcalidrawTool
 } from './design-excalidraw-tool.js'
 import { createDesignOpenTool } from './design-open-tool.js'
 import { createReportOpenTool } from './report-open-tool.js'

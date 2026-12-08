@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { basename, resolve } from 'node:path'
+import { basename } from 'node:path'
 import { MediaMetadataSchema } from '@kun/extension-api'
 import { type MediaHandleProjection } from '../../services/extension-media-handle-service.js'
 import {

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { NormalizedThread, ToolBlock } from '../../agent/types'
-import { MessageTimeline, summarizeToolBlock } from './MessageTimeline'
+import type { ToolBlock } from '../../agent/types'
+import { summarizeToolBlock } from './MessageTimeline'
 import {
   describeProcessSection,
   groupProcessSections,
@@ -47,15 +47,6 @@ const t = (key: string, opts?: Record<string, unknown>) =>
     /\{\{(\w+)\}\}/g,
     (_match, name: string) => String(opts?.[name] ?? '')
   )
-
-const activeThread: NormalizedThread = {
-  id: 'thr_1',
-  title: 'Thread',
-  updatedAt: '2026-06-07T00:00:00.000Z',
-  model: 'deepseek-chat',
-  mode: 'code',
-  workspace: '/tmp/project'
-}
 
 function toolBlock(overrides: Partial<ToolBlock>): ToolBlock {
   return {

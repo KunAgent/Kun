@@ -2,7 +2,6 @@ import { z } from 'zod'
 import type { ClientOwnedRuntimeHandle } from '../cli/client-owned-runtime.js'
 import {
   ClaudeSdkInstallStatusSchema,
-  CreateThreadRequest,
   ModelConnectionConnectRequestSchema,
   ModelConnectionCliAuthRequestSchema,
   ModelConnectionCredentialRequestSchema,
@@ -11,8 +10,7 @@ import {
   ModelConnectionPatchRequestSchema,
   ModelConnectionSelectRequestSchema,
   ModelConnectionSnapshotSchema,
-  RuntimeInfoResponse,
-  StartTurnRequest
+  RuntimeInfoResponse
 } from '../contracts/index.js'
 export type TuiConnection = {
   baseUrl: string

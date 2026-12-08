@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react'
 import {
-  type AppSettingsPatch,
   type AppSettingsV1
 } from '@shared/app-settings'
 import { rendererRuntimeClient } from '../agent/runtime-client'
@@ -15,8 +14,6 @@ import {
   hasValidPort
 } from './settings-utils'
 import { parseSettingsSaveIssue } from './settings-save-error'
-
-type SettingsPatch = AppSettingsPatch
 
 export function useSettingsPersistence(scope: Record<string, any>): Record<string, any> {
   const { closeSettings, openInitialSetup, applyI18n, reloadUiSettings, probeRuntime, form, setForm, setSaveStatus, setSaveError, setSaveIssue, saveTimer, statusTimer, draftVersion, pendingSnapshotRef, persistedSettingsRef, flushOnUnmountRef, settingsPlatform, settingsHomeDir } = scope

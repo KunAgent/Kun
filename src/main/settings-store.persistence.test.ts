@@ -4,22 +4,6 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { JsonSettingsStore } from './settings-store'
 
-type SettingsStoreModule = typeof import('./settings-store')
-
-async function withMockedHome<T>(
-  homeDir: string,
-  run: (settingsStore: SettingsStoreModule) => Promise<T>
-): Promise<T> {
-  vi.resetModules()
-  vi.doMock('node:os', () => ({ homedir: () => homeDir }))
-  try {
-    return await run(await import('./settings-store'))
-  } finally {
-    vi.doUnmock('node:os')
-    vi.resetModules()
-  }
-}
-
 describe('JsonSettingsStore', () => {
   afterEach(() => {
     vi.restoreAllMocks()

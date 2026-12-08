@@ -29,11 +29,6 @@ export type SideContext = {
   shouldOpenSettingsForError: (error: unknown) => boolean
 }
 
-type ActiveSideAbort = {
-  sideId: string
-  abort: AbortController
-}
-
 const sideAbortControllers = new Map<string, AbortController>()
 
 function compactTitlePrefix(value: string): string {

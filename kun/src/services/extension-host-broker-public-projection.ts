@@ -1,4 +1,3 @@
-import { stat, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import {
   AgentRunEventSchema,

@@ -37,7 +37,6 @@ import {
 import {
   findLatestUserBlockId,
   settlePendingRuntimeWorkAfterInterrupt,
-  threadHasPendingRuntimeWork,
   threadSnapshotLooksRunning
 } from './chat-store-runtime-helpers'
 import {

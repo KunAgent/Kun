@@ -14,12 +14,6 @@ import {
 import { KunRuntimeProvider } from './kun-runtime'
 import { rendererRuntimeClient } from './runtime-client'
 
-const DEFAULT_EXECUTION_SETTINGS = {
-  approvalPolicy: 'auto',
-  sandboxMode: 'danger-full-access',
-  approvalReviewer: 'user'
-} as const
-
 function settings(): AppSettingsV1 {
   return {
     version: 1,

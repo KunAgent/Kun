@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InMemoryEventBus } from '../../src/adapters/in-memory-event-bus.js'
 import { InMemorySessionStore } from '../../src/adapters/in-memory-session-store.js'

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 const { execFileSync, spawnSync } = require('node:child_process')
-const { createServer } = require('node:net')
+const { argumentValue, availablePort } = require('./lib/smoke-process-utils.cjs')
 const { existsSync, realpathSync } = require('node:fs')
 const { mkdtemp, mkdir, rm, writeFile } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
@@ -602,27 +602,6 @@ function runKun(entry, args) {
 
 function importFresh(path) {
   return import(`${pathToFileURL(path).href}?smoke=${Date.now()}-${Math.random()}`)
-}
-
-async function availablePort() {
-  const server = createServer()
-  await new Promise((resolvePromise, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolvePromise)
-  })
-  const address = server.address()
-  const port = typeof address === 'object' && address ? address.port : 0
-  await new Promise((resolvePromise, reject) => server.close((error) => error ? reject(error) : resolvePromise()))
-  if (!port) throw new Error('Could not allocate a packaged smoke port')
-  return port
-}
-
-function argumentValue(name) {
-  const index = process.argv.indexOf(name)
-  if (index < 0) return undefined
-  const value = process.argv[index + 1]
-  if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`)
-  return value
 }
 
 function assertExists(path, label) {

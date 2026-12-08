@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { ChatBlock, NormalizedThread } from '../agent/types'
+import type { ChatBlock } from '../agent/types'
 import { buildThreadEventSink } from './chat-store-runtime'
 import type { ChatState, ChatStoreSet } from './chat-store-types'
 
@@ -40,22 +40,6 @@ function makeSinkHarness(overrides: Partial<ChatState> = {}): {
     getState: () => state,
     set,
     get
-  }
-}
-
-function makeThread(overrides: Partial<NormalizedThread> & Pick<NormalizedThread, 'id'>): NormalizedThread {
-  return {
-    id: overrides.id,
-    title: overrides.title ?? overrides.id,
-    updatedAt: overrides.updatedAt ?? '2026-06-01T00:00:00.000Z',
-    model: overrides.model ?? 'deepseek-v4-pro',
-    mode: overrides.mode ?? 'agent',
-    workspace: overrides.workspace ?? '/workspace/deepseek-gui',
-    ...(overrides.agentSurface ? { agentSurface: overrides.agentSurface } : {}),
-    ...(overrides.archived !== undefined ? { archived: overrides.archived } : {}),
-    ...(overrides.status ? { status: overrides.status } : {}),
-    ...(overrides.relation ? { relation: overrides.relation } : {}),
-    ...(overrides.parentThreadId ? { parentThreadId: overrides.parentThreadId } : {})
   }
 }
 

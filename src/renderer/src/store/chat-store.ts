@@ -14,7 +14,7 @@ import {
 import { formatRuntimeError } from '../lib/format-runtime-error'
 import { workspaceLabelFromPath } from '../lib/workspace-label'
 import { normalizeWorkspaceRoot } from '../lib/workspace-path'
-import type { AppRoute, ChatState, SettingsRouteSection } from './chat-store-types'
+import type { ChatState } from './chat-store-types'
 import { createAppActions } from './chat-store-app-actions'
 import { createClawActions } from './chat-store-claw-actions'
 import { createSideActions } from './chat-store-side-actions'

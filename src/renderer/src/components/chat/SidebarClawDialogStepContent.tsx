@@ -6,7 +6,6 @@ import {
   CLAW_AGENT_TABS,
   clawConnectionHintKey,
   clawConnectionModeLabelKey,
-  clawConnectionStatusKey,
   clawCredentialLabelKey,
   clawInstallTargetLabel,
   clawPayloadQrTitleKey

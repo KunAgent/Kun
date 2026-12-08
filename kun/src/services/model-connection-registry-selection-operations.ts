@@ -5,7 +5,7 @@ import {
   type ModelConnectionSnapshot
 } from '../contracts/model-connections.js'
 import type { ExtensionCredentialStore } from './extension-credential-store.js'
-import { type ModelConnectionRegistry, type RegistryDocument, providerIdFromCredentialSource, ModelConnectionConflictError, credentialHealth, previousCredentialState, appendCredentialRefs, emptyDocument, project, isProfileUsable, assertRevision, requireProfile } from './model-connection-registry-core.js'
+import { type ModelConnectionRegistry, type RegistryDocument, providerIdFromCredentialSource, ModelConnectionConflictError, previousCredentialState, appendCredentialRefs, emptyDocument, isProfileUsable, assertRevision, requireProfile } from './model-connection-registry-core.js'
 import { probeConnectionCatalog, connectionCatalog } from './provider-catalog-operations.js'
 import { effectiveProviderConfiguration } from './provider-effective-configuration.js'
 

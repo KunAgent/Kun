@@ -28,6 +28,7 @@ import {
   isEncryptedEnvelope,
   type SecretEncryptor
 } from './secret-encryptor.js'
+import { isRecord } from '../shared/value-utils.js'
 
 export { createAesEncryptor, isEncryptedEnvelope } from './secret-encryptor.js'
 export type { SecretEncryptor } from './secret-encryptor.js'
@@ -81,10 +82,6 @@ function containsEncryptedEnvelope(value: unknown): boolean {
   if (typeof value === 'string') return isEncryptedEnvelope(value)
   if (Array.isArray(value)) return value.some(containsEncryptedEnvelope)
   return isRecord(value) && Object.values(value).some(containsEncryptedEnvelope)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isMissingFileError(error: unknown): boolean {

@@ -19,13 +19,6 @@ function stream(chunks: readonly ModelStreamChunk[]): AsyncIterable<ModelStreamC
   })()
 }
 
-function hangingStream(): AsyncIterable<ModelStreamChunk> {
-  return (async function* () {
-    yield* [] as ModelStreamChunk[]
-    await new Promise<void>(() => undefined)
-  })()
-}
-
 function approval() {
   const action = createApprovalActionEnvelope({
     toolName: 'bash',

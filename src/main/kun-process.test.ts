@@ -90,24 +90,6 @@ async function readKunLog(): Promise<string> {
   throw new Error('Expected a kun log file to be created')
 }
 
-function canBindTestPort(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const server = createServer()
-    let settled = false
-    const settle = (available: boolean): void => {
-      if (settled) return
-      settled = true
-      server.removeAllListeners('error')
-      resolve(available)
-    }
-    server.unref()
-    server.once('error', () => settle(false))
-    server.listen(port, '127.0.0.1', () => {
-      server.close(() => settle(true))
-    })
-  })
-}
-
 function allocateTestPort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer()

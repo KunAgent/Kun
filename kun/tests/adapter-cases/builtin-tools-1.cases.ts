@@ -49,7 +49,6 @@ import {
   createLsToolDefinition
 } from '../../src/adapters/tool/builtin-tools.js'
 
-
 import {
   listBashSessionRecords,
   stopBashSessionById
@@ -69,11 +68,7 @@ import { createLsTool as createLsToolFromModule } from '../../src/adapters/tool/
 
 import { createWriteTool as createWriteToolFromModule } from '../../src/adapters/tool/write.js'
 
-
-
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from '../../src/adapters/tool/truncate.js'
-
-
 
 import { type FsStats } from '../../src/adapters/tool/builtin-tool-types.js'
 
@@ -122,15 +117,6 @@ let workspace: string
 let backgroundShellDataDir: string
 
 let host: LocalToolHost
-
-function createBackgroundBashLocalTool(
-    options: Parameters<typeof createBashLocalTool>[0] = {}
-  ): ReturnType<typeof createBashLocalTool> {
-    return createBashLocalTool({
-      ...options,
-      backgroundShellDataDir
-    })
-  }
 
 beforeEach(async () => {
     workspace = await mkdtemp(join(tmpdir(), 'kun-tools-'))

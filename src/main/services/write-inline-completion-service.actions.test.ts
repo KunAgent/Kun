@@ -1,117 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
-import {
-  defaultClawSettings,
-  defaultDesignSettings,
-  defaultKeyboardShortcuts,
-  defaultKunRuntimeSettings,
-  defaultModelProviderSettings,
-  defaultScheduleSettings,
-  defaultWorkflowSettings,
-  defaultWriteSettings,
-  defaultTerminalSettings, defaultRemoteAccessSettings,
-  type AppSettingsV1
-} from '../../shared/app-settings'
 import type { WriteInlineCompletionRequest } from '../../shared/write-inline-completion'
 import {
   clearWriteInlineCompletionDebugEntries,
   parseWriteInlineAction
 } from './write-inline-completion-service'
 import { clearWriteRetrievalCache } from './write-retrieval-service'
-
-function createSettings(patch: Partial<AppSettingsV1['write']['inlineCompletion']> = {}): AppSettingsV1 {
-  const write = defaultWriteSettings()
-  return {
-    version: 1,
-    locale: 'en',
-    theme: 'system',
-    uiFontScale: 0.82,
-    chatContentMaxWidthPx: 896,
-    composerSendKey: 'enter',
-    provider: defaultModelProviderSettings(),
-    agents: {
-      kun: {
-        ...defaultKunRuntimeSettings(),
-        apiKey: 'sk-test'
-      }
-    },
-    workspaceRoot: '/tmp/workspace',
-    conversationWorkspaceRoot: '~/Documents/Kun',
-    log: {
-      enabled: true,
-      retentionDays: 2
-    },
-    checkpointCleanup: { createEnabled: false, enabled: false, intervalDays: 3 },
-    notifications: {
-      turnComplete: true
-    },
-    appBehavior: { openAtLogin: false, startMinimized: false, closeToTray: false },
-    keyboardShortcuts: defaultKeyboardShortcuts(),
-    write: {
-      ...write,
-      inlineCompletion: {
-        ...write.inlineCompletion,
-        ...patch
-      }
-    },
-    schedule: defaultScheduleSettings(),
-    workflow: defaultWorkflowSettings(),
-    design: defaultDesignSettings(),
-    terminal: defaultTerminalSettings(),
-    remote: defaultRemoteAccessSettings(),
-    guiUpdate: {
-      channel: 'stable'
-    },
-    codePromptPrefix: '',
-    chatWelcomeMessage: '',
-    codeAgentPresets: [],
-    disabledSkillIds: [],
-    claw: defaultClawSettings()
-  }
-}
-
-function createRequest(): WriteInlineCompletionRequest {
-  return {
-    prefix: '# Draft\n\nThis is',
-    suffix: ' a test.',
-    currentFilePath: '/tmp/workspace/draft.md',
-    cursor: {
-      line: 3,
-      column: 7
-    },
-    context: {
-      language: 'markdown',
-      currentLinePrefix: 'This is',
-      currentLineSuffix: ' a test.',
-      previousLine: '',
-      previousNonEmptyLine: '# Draft',
-      nextLine: '',
-      indentation: '',
-      signals: {
-        list: false,
-        quote: false,
-        heading: false,
-        table: false,
-        atLineEnd: false,
-        endsWithSentencePunctuation: false,
-        previousLineEndsWithSentencePunctuation: false,
-        prefersNewLineCompletion: false,
-        paragraphBreakOpportunity: false
-      }
-    },
-    policy: {
-      name: 'precision-inline-v2',
-      instruction: 'Return only inserted text.',
-      acceptanceCriteria: ['Keep it short.'],
-      rejectionCriteria: ['Do not ramble.']
-    },
-    preview: {
-      local: 'This is',
-      documentTail: '# Draft This is'
-    },
-    model: 'deepseek-v4-flash'
-  }
-}
 
 afterEach(() => {
   vi.unstubAllGlobals()

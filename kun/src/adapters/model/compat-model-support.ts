@@ -2,7 +2,7 @@ import type { ModelStreamChunk } from '../../ports/model-client.js'
 import type { UsageSnapshot } from '../../contracts/usage.js'
 import { resolveModelEndpointUrl, type ModelEndpointFormat } from '../../contracts/model-endpoint-format.js'
 import { DEFAULT_MODEL_STREAM_LIMITS, ModelStreamResourceBudget, ModelStreamResourceLimitError, type ModelStreamLimits } from './model-stream-resource-budget.js'
-import type { ChatCompletionResponse, ChatMessage, StreamReadResult } from './compat-model-types.js'
+import type { StreamReadResult } from './compat-model-types.js'
 import { modelFailureMetadata } from './failure-reason.js'
 
 export function mergeStreamFinishReason(current: string | null, next: string): string {

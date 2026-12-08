@@ -237,9 +237,6 @@ export function isKunChildRunning(): boolean {
 export function currentKunChild(): { readonly pid?: number } | null {
   return processController.isRunning() ? processController.child : null
 }
-function isCurrentKunChildPid(pid: number): boolean {
-  return processController.isCurrentPid(pid)
-}
 
 /**
  * Resolve once any in-flight kun launch has settled — whether it became

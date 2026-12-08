@@ -22,6 +22,7 @@ import {
 } from './host-protocol.js'
 import { RpcHostTransport } from './host-transport.js'
 import { EXTENSION_RPC_VERSION, type JsonValue } from './types.js'
+import { isRecord } from '../shared/value-utils.js'
 
 const InitializationSchema = z.object({
   identity: z.object({
@@ -371,10 +372,6 @@ function toJsonValue(value: unknown): JsonValue {
   } catch (error) {
     throw extensionError('EXTENSION_RESULT_NOT_SERIALIZABLE', 'Extension result is not JSON serializable', {}, error)
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isWorkspaceContext(value: unknown): value is WorkspaceContext {

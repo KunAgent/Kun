@@ -43,6 +43,7 @@ import {
 } from './self-update-layout.js'
 import { scheduleWindowsGarbageCollection } from './self-update-windows.js'
 import { isNpmDistribution, readNpmDistribution, npmUpdateGuidance } from './npm-distribution.js'
+import { isRecord } from '../shared/value-utils.js'
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1_000
 const FETCH_TIMEOUT_MS = 15_000
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1_000
@@ -663,6 +664,3 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}

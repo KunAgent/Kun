@@ -10,16 +10,9 @@ import type { ModelRequest, ModelStreamChunk } from '../../src/ports/model-clien
 
 import { makeAssistantTextItem, makeGoalContextItem, makeUserItem } from '../../src/domain/item.js'
 
-
 import { createCompatRequestCodecs } from '../../src/adapters/model/compat-request-builder.js'
 
 type CapturedCall = { url: string; body: Record<string, unknown> }
-
-const DEEPSEEK_REASONING: NonNullable<ModelCapabilityMetadata['reasoning']> = {
-  supportedEfforts: ['off', 'high', 'max'],
-  defaultEffort: 'max',
-  requestProtocol: 'deepseek-chat-completions'
-}
 
 function modelCapabilities(
   overrides: Record<string, ModelEndpointFormat>

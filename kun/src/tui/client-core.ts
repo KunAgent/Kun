@@ -1,7 +1,5 @@
 import { type ZodType } from 'zod'
 import {
-  CreateThreadRequest,
-  StartTurnRequest,
   type RuntimeEvent as RuntimeEventValue
 } from '../contracts/index.js'
 import {

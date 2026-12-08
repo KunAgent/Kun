@@ -25,7 +25,6 @@ import {
   normalizeLower,
   resolveComparablePath,
   resolveWorkspaceRoot,
-  termFrequency,
   tokenizeWriteRetrievalText
 } from './write-retrieval-index'
 

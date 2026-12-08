@@ -97,22 +97,6 @@ function fakeGraphPlanSdkAttempts(
   }
 }
 
-function stalledSdk(onStarted: () => void, onInterrupt: () => void): SdkApi {
-  return {
-    query: (): SdkQueryResult => {
-      onStarted()
-      const stream = {
-        next: () => new Promise<IteratorResult<SdkMessage>>(() => {}),
-        [Symbol.asyncIterator]: () => stream,
-        interrupt: async () => { onInterrupt() }
-      } as SdkQueryResult
-      return stream
-    },
-    createSdkMcpServer: (config) => ({ type: 'sdk', name: config.name, instance: {} }),
-    tool: () => ({})
-  }
-}
-
 type SvgSdkToolResult = {
   name: 'design_svg_edit' | 'design_svg_animate' | 'design_svg_validate'
   id: string
@@ -252,41 +236,6 @@ function makeDeps(overrides: Partial<SdkRuntimeDeps> = {}): {
   }
   return { deps, events, items, finished, sessions }
 }
-
-const STREAM: SdkMessage[] = [
-  { type: 'system', subtype: 'init', session_id: 'sess_42' } as SdkMessage,
-  {
-    type: 'stream_event',
-    event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hi' } }
-  } as SdkMessage,
-  {
-    type: 'assistant',
-    parent_tool_use_id: null,
-    message: {
-      role: 'assistant',
-      content: [
-        { type: 'text', text: 'Hi there' },
-        { type: 'tool_use', id: 'toolu_1', name: 'mcp__kun__generate_image', input: { prompt: 'cat' } }
-      ]
-    }
-  } as SdkMessage,
-  {
-    type: 'user',
-    parent_tool_use_id: null,
-    message: {
-      role: 'user',
-      content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'done' }]
-    }
-  } as SdkMessage,
-  {
-    type: 'result',
-    subtype: 'success',
-    is_error: false,
-    result: 'all done',
-    num_turns: 1,
-    usage: { input_tokens: 10, output_tokens: 5 }
-  } as SdkMessage
-]
 
 describe('AgentSdkRuntime.runTurn', () => {
   const cleanup: string[] = []
@@ -641,6 +590,5 @@ describe('AgentSdkRuntime.runTurn', () => {
     expect(status).toBe('failed')
     expect(finished[0].status).toBe('failed')
   })
-
 
 })

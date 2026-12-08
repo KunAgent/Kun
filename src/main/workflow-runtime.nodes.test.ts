@@ -17,7 +17,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  WORKFLOW_NODE_KINDS,
   defaultClawSettings,
   defaultDesignSettings,
   defaultKeyboardShortcuts,
@@ -25,7 +24,8 @@ import {
   defaultModelProviderSettings,
   defaultScheduleSettings,
   defaultWriteSettings,
-  defaultTerminalSettings, defaultRemoteAccessSettings,
+  defaultTerminalSettings,
+  defaultRemoteAccessSettings,
   mergeWorkflowSettings,
   normalizeWorkflow,
   normalizeWorkflowSettings,

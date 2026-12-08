@@ -21,17 +21,6 @@ import { RuntimeEventRecorder } from './runtime-event-recorder.js'
 import { TurnService } from './turn-service.js'
 import { UsageService } from './usage-service.js'
 
-function testPng(): Buffer {
-  const buffer = Buffer.alloc(24)
-  buffer[0] = 0x89
-  buffer[1] = 0x50
-  buffer[2] = 0x4e
-  buffer[3] = 0x47
-  buffer.writeUInt32BE(1, 16)
-  buffer.writeUInt32BE(1, 20)
-  return buffer
-}
-
 class SummaryModel implements ModelClient {
   readonly provider = 'test'
   readonly model = 'summary-model'

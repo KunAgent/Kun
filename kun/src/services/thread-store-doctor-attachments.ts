@@ -9,7 +9,7 @@ import {
 import { ATTACHMENT_ID_PATTERN, type AttachmentBaseInspection, MAX_REPORT_ISSUES } from './thread-store-doctor-scan.js'
 import { readBoundedFile, ScanBudget } from './thread-store-doctor-stability.js'
 import { sqliteColumn, sqliteIndex } from './thread-store-doctor-sqlite.js'
-import { attachmentIssueCode, attachmentIssueMessage, decodeUtf8, isRecord, issue, listThreadIds, sha256, worseStatus } from './thread-store-doctor-support.js'
+import { attachmentIssueCode, attachmentIssueMessage, decodeUtf8, isRecord, issue, sha256, worseStatus } from './thread-store-doctor-support.js'
 
 export class AttachmentInspector {
   private readonly cache = new Map<string, AttachmentBaseInspection>()

@@ -11,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { RuntimeDataDirRecovery, runtimeDataRecoveryInternals } from './runtime-data-dir-recovery'
+import { runtimeDataRecoveryInternals } from './runtime-data-dir-recovery'
 import {
   canonicalCurrentKunDataDir,
   canonicalLegacyKunDataDir

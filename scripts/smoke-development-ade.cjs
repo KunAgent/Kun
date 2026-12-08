@@ -29,6 +29,7 @@ const {
   availablePort, argumentValue, positiveIntegerArgument, terminateProcessTree
 } = require('./smoke-packaged-extension-desktop-process.cjs')
 const { developmentRendererEnvironment } = require('./development-renderer-environment.cjs')
+const { poll } = require('./lib/smoke-process-utils.cjs')
 const { findWorkbenchWindow } = require('./smoke-packaged-video-editor-desktop.cjs')
 const { runAgentModeFlow, writeDevinAcpStub } = require('./smoke-development-agent-mode.cjs')
 const { runNativeModelFlow, writeCodexModelStub } = require('./smoke-development-native-models.cjs')
@@ -470,15 +471,6 @@ async function resize(application, page, width, height) {
   } finally {
     await window.dispose()
   }
-}
-
-async function poll(check, timeoutMs, description) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (await check()) return
-    await new Promise((resolve) => setTimeout(resolve, 200))
-  }
-  throw new Error(`Timed out waiting for ${description}`)
 }
 
 // Mirrors agent-center-actions.ts: 'install' prefers an exact platform match

@@ -11,6 +11,7 @@ import {
 import { loadConversationBlocks } from '../../lib/conversation-export-loader'
 import { buildMergedConversationMarkdown } from '../../lib/conversation-export-merge'
 import { localDateToken, type ExportLayout } from './conversation-export-model'
+import { errorMessage } from '../../../../../kun/src/shared/value-utils'
 
 export type ExportFailureReason = 'empty' | 'tooLarge' | 'error'
 
@@ -39,10 +40,6 @@ export type ExportOutcome =
   | { kind: 'failed'; message: string; failures: ExportFailure[] }
 
 type BuiltDocument = { id: string; title: string; markdown: string; defaultFileName: string; messageCount: number }
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 async function buildDocuments(options: {
   threads: NormalizedThread[]

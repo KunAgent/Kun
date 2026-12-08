@@ -22,6 +22,7 @@ import {
   searchOutput,
   validateUrlPolicy
 } from './web-request-support.js'
+import { errorMessage } from '../../shared/value-utils.js'
 
 const WEB_REQUEST_TIMEOUT_MS = 60 * 60_000
 const DEFAULT_WEB_MAX_BYTES = 1_000_000
@@ -381,7 +382,6 @@ export class FetchWebProvider implements WebProvider {
   }
 }
 
-
 function extractReadableText(raw: string, contentType: string | undefined): { title?: string; text: string } {
   if (!contentType?.toLowerCase().includes('html')) {
     return { text: normalizeWhitespace(raw) }
@@ -651,6 +651,3 @@ function boundedInt(value: unknown, fallback: number, min: number, max: number):
   return Math.min(Math.max(Math.floor(value), min), max)
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

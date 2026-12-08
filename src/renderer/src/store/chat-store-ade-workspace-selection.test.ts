@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TaskWorkspaceRecord } from '@shared/task-workspace'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
-import { createNavigationWorkspaceActions } from './chat-store-navigation-workspace-actions'
+import { createNavigationWorkspaceActions } from './chat-store-navigation-actions'
 import { useReviewStore } from './review-store'
 import {
   clearThreadWorkspacePrep,

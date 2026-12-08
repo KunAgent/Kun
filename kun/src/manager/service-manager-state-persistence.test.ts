@@ -261,7 +261,6 @@ describe('Service Manager renewal flush coalescing', () => {
         await writePersistedManagerState(path, snapshot)
       }
     })
-    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
     try {
       const headers = {
         'content-type': 'application/json',

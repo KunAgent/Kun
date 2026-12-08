@@ -31,7 +31,7 @@ import type { HistoryReferenceStore } from '../history/history-reference-store.j
 import { addHistoryMigrationReference, preflightHistoryReferences, parseHistoryMigrationState, importHistoryReferences, verifyHistoryReferences, rollbackHistoryReferences } from './runtime-migration-history-references.js'
 import { canonicalMemoryHash } from '../memory/memory-record-normalizer.js'
 
-import { MAX_IMPORT_RECORD_BYTES, MAX_IMPORT_RECORDS, MAX_IMPORT_CONTENT_BYTES, type ImportState, type PendingChunkedContent } from './runtime-migration-import-types.js'
+import { MAX_IMPORT_RECORD_BYTES, MAX_IMPORT_RECORDS, type ImportState, type PendingChunkedContent } from './runtime-migration-import-types.js'
 export { MAX_IMPORT_RECORD_BYTES, MAX_IMPORT_RECORDS, MAX_IMPORT_CONTENT_BYTES, type ImportState, type PendingChunkedContent, type ChunkedContentDescriptor } from './runtime-migration-import-types.js'
 
 export class RuntimeMigrationImportService {

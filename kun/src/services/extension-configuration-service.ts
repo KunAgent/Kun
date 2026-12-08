@@ -7,6 +7,7 @@ import type {
 import { JsonValueSchema } from '@kun/extension-api'
 import type { ExtensionStateStore } from '../extensions/state-store.js'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
+import { isRecord } from '../shared/value-utils.js'
 
 const CONFIGURATION_STATE_KEY = '__kun_configuration_document_v1'
 const MAX_SETTING_VALUE_BYTES = 16 * 1024
@@ -324,6 +325,3 @@ function rejectSecretLikeKey(key: string): void {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

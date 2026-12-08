@@ -14,6 +14,12 @@ const {
 const { createServer } = require('node:http')
 const { dirname, join, resolve } = require('node:path')
 const { availablePort } = require('./smoke-packaged-extension-desktop-process.cjs')
+const {
+  argumentValue,
+  delay,
+  poll: pollWithDelay,
+  positiveIntegerArgument
+} = require('./lib/smoke-process-utils.cjs')
 
 const PROCESS_OUTPUT_LIMIT = 128 * 1024
 const MODEL_NAME = 'packaged-handoff-smoke-model'
@@ -388,22 +394,10 @@ async function waitForJson(path, predicate, timeoutMs, state = () => '') {
 }
 
 async function poll(operation, timeoutMs, description, checkTerminalFailure = () => {}) {
-  const deadline = Date.now() + timeoutMs
-  let lastError
-  while (Date.now() < deadline) {
-    checkTerminalFailure()
-    try {
-      const value = await operation()
-      checkTerminalFailure()
-      if (value !== undefined && value !== false) return value
-    } catch (error) {
-      checkTerminalFailure()
-      lastError = error
-    }
-    await delay(100)
-  }
-  checkTerminalFailure()
-  throw new Error(`Timed out waiting for ${description}${lastError ? `: ${lastError.message}` : ''}`)
+  return pollWithDelay(operation, timeoutMs, description, {
+    intervalMs: 100,
+    checkTerminalFailure
+  })
 }
 
 function childState(child, output = '') {
@@ -454,18 +448,6 @@ function parseSmokeMarker(output, prefix) {
   return JSON.parse(line.slice(prefix.length))
 }
 
-function delay(ms) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
-}
-
-function argumentValue(name) {
-  const index = process.argv.indexOf(name)
-  if (index < 0) return undefined
-  const value = process.argv[index + 1]
-  if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`)
-  return value
-}
-
 function requiredPath(name) {
   const value = argumentValue(name)
   if (!value) throw new Error(`${name} is required`)
@@ -475,14 +457,6 @@ function requiredPath(name) {
 function optionalPath(name) {
   const value = argumentValue(name)
   return value ? resolve(value) : undefined
-}
-
-function positiveIntegerArgument(name, fallback) {
-  const value = argumentValue(name)
-  if (value === undefined) return fallback
-  const number = Number(value)
-  if (!Number.isSafeInteger(number) || number <= 0) throw new Error(`${name} must be a positive integer`)
-  return number
 }
 
 module.exports = {

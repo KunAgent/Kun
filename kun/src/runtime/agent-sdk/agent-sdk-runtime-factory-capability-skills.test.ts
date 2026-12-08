@@ -2,28 +2,8 @@ import { describe, expect, test, vi } from 'vitest'
 import { join } from 'node:path'
 import { createAgentSdkRuntime } from './agent-sdk-runtime-factory.js'
 import type { ThreadRecord } from '../../contracts/threads.js'
-import type { UserInputGate, UserInputRequest, UserInputResolution } from '../../ports/user-input-gate.js'
 import { CapabilityRegistry } from '../../adapters/tool/capability-registry.js'
 import { LocalToolHost } from '../../adapters/tool/local-tool-host.js'
-
-function fakeGate(pending: Promise<UserInputResolution>): {
-  gate: UserInputGate
-  resolvedWith: UserInputResolution[]
-} {
-  const resolvedWith: UserInputResolution[] = []
-  const gate = {
-    request: () => pending,
-    resolve: (_id: string, resolution: UserInputResolution) => {
-      resolvedWith.push(resolution)
-      return true
-    },
-    get: () => undefined,
-    pending: () => []
-  } as unknown as UserInputGate
-  return { gate, resolvedWith }
-}
-
-const req: UserInputRequest = { id: 'in1', threadId: 'th', turnId: 'tn', itemId: 'it1', prompt: 'pick', questions: [] }
 
 function threadWith(partial: Partial<ThreadRecord>): ThreadRecord {
   const thread = {
@@ -60,127 +40,10 @@ function threadWith(partial: Partial<ThreadRecord>): ThreadRecord {
   } as ThreadRecord
 }
 
-const planTurn = (id: string, workspaceRoot: string): ThreadRecord['turns'][number] =>
-  ({
-    id,
-    prompt: 'plan it',
-    guiPlan: { operation: 'draft', workspaceRoot, relativePath: '.kun/plan.md', planId: 'p1' }
-  }) as ThreadRecord['turns'][number]
-
 // handlesProvider only reads providerConfigs / agentSdkProviderIds / defaultIsAgentSdk,
 // so the heavy service deps can be stubbed for this routing test.
-function make(opts: { agentSdk: string[]; http: string[]; defaultIsAgentSdk: boolean }): {
-  handlesProvider(id: string | undefined): boolean
-} {
-  const providerConfigs: Record<string, { baseUrl?: string; apiKey: string; kind?: 'http' | 'agent-sdk' }> = {}
-  for (const id of opts.agentSdk) {
-    providerConfigs[id] = { kind: 'agent-sdk', apiKey: 'sk-ant-oat01-tok' }
-  }
-  for (const id of opts.http) providerConfigs[id] = { baseUrl: 'https://x', apiKey: 'key' }
-  return createAgentSdkRuntime({
-    registry: {} as never,
-    turns: {} as never,
-    sessionStore: {} as never,
-    threadStore: {} as never,
-    events: {} as never,
-    ids: { next: (p: string) => p },
-    prefix: { systemPrompt: '' },
-    providerConfigs: providerConfigs as never,
-    agentSdkProviderIds: new Set(opts.agentSdk),
-    defaultApprovalPolicy: 'auto',
-    defaultIsAgentSdk: opts.defaultIsAgentSdk,
-    defaultToken: 'sk-ant-oat01-tok'
-  })
-}
 
 describe('createAgentSdkRuntime turn context', () => {
-  type CredentialContextOptions = {
-    providerId?: string
-    providerToken?: string
-    defaultToken?: string
-    credentialSourceId?: string
-    resolveCredentialSource?: (sourceId: string) => Promise<{ apiKey: string } | null>
-  }
-  type CredentialContext = {
-    oauthToken?: string
-    actingModelRoute?: {
-      model: string
-      providerId?: string
-      accountId?: string
-    }
-  } | null
-  const credentialContextLoader = (options: CredentialContextOptions): (() => Promise<CredentialContext>) => {
-    const runtime = createAgentSdkRuntime({
-      registry: CapabilityRegistry.fromLocalTools([]),
-      turns: { updateTurnMetadata: async () => undefined } as never,
-      sessionStore: {
-        loadItems: async () => [{
-          id: 'item_user',
-          turnId: 'tn',
-          threadId: 'th',
-          kind: 'user_message',
-          role: 'user',
-          status: 'completed',
-          text: 'check credentials',
-          createdAt: '2026-07-25T00:00:00.000Z'
-        }]
-      } as never,
-      threadStore: {
-        get: async () => threadWith({
-          ...(options.providerId ? { providerId: options.providerId } : {}),
-          turns: [{
-            id: 'tn',
-            prompt: 'check credentials',
-            // Exercise first-resolution behavior rather than the test helper's
-            // synthesized legacy route snapshot.
-            actingModelRoute: undefined
-          } as ThreadRecord['turns'][number]]
-        })
-      } as never,
-      events: {} as never,
-      ids: { next: (prefix) => prefix },
-      prefix: { systemPrompt: 'Kun system prompt' },
-      providerConfigs: options.providerId
-        ? {
-            [options.providerId]: {
-              kind: 'agent-sdk',
-              apiKey: options.providerToken ?? '',
-              ...(options.credentialSourceId
-                ? { credentialSourceId: options.credentialSourceId }
-                : {})
-            }
-          } as never
-        : {},
-      agentSdkProviderIds: new Set(options.providerId ? [options.providerId] : []),
-      defaultApprovalPolicy: 'auto',
-      defaultIsAgentSdk: !options.providerId,
-      defaultToken: options.defaultToken,
-      ...(options.credentialSourceId && !options.providerId
-        ? { defaultCredentialSourceId: options.credentialSourceId }
-        : {}),
-      ...(options.resolveCredentialSource
-        ? { resolveCredentialSource: options.resolveCredentialSource }
-        : {})
-    })
-    const deps = (runtime as unknown as {
-      deps: {
-        loadTurnContext(
-          threadId: string,
-          turnId: string
-        ): Promise<{
-          oauthToken?: string
-          actingModelRoute?: {
-            model: string
-            providerId?: string
-            accountId?: string
-          }
-        } | null>
-      }
-    }).deps
-    return () => deps.loadTurnContext('th', 'tn')
-  }
-  const credentialContext = (options: CredentialContextOptions): Promise<CredentialContext> =>
-    credentialContextLoader(options)()
 
   test('applies a child capability boundary to SDK discovery and execution', async () => {
     const executionContexts: Array<{
@@ -478,6 +341,5 @@ describe('createAgentSdkRuntime turn context', () => {
     })
     expect(clearTurnActivation).toHaveBeenCalledWith('thread_1', 'turn_1')
   })
-
 
 })

@@ -121,28 +121,6 @@ async function writeLegacyExtensionRegistry(dataDir: string): Promise<string> {
   return raw
 }
 
-function completedV2Journal(sourcePath: string, targetPath: string, threadIds: string[]) {
-  return {
-    schemaVersion: 2,
-    phase: 'completed',
-    sourcePath,
-    targetPath,
-    cutoverConflictBackupPaths: [],
-    settingsBackupPaths: [],
-    settingsBackedUp: true,
-    extensionRegistryBackupPaths: [],
-    sourceThreadIds: threadIds,
-    sourceInventory: { files: 1, directories: 2, symlinks: 0, bytes: 1 },
-    targetInventory: { files: 1, directories: 2, symlinks: 0, bytes: 1 },
-    sqliteQuickCheck: 'missing',
-    salvaged: 0,
-    conflicts: [],
-    startedAt: TEST_TIMESTAMP,
-    updatedAt: TEST_TIMESTAMP,
-    completedAt: TEST_TIMESTAMP
-  }
-}
-
 afterEach(async () => {
   while (tempRoots.length > 0) {
     const root = tempRoots.pop()

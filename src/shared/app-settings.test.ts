@@ -28,9 +28,7 @@ import {
   normalizeGitBranchPrefix,
   applyGitBranchPrefix,
   inferModelEndpointFormatFromUrl,
-  type AppSettingsV1,
-  type ClawImChannelV1,
-  type ClawImProvider
+  type AppSettingsV1
 } from './app-settings'
 
 function settings(): AppSettingsV1 {
@@ -318,30 +316,6 @@ describe('model endpoint format inference', () => {
     )
   })
 })
-
-function clawChannel(provider: ClawImProvider, label: string, name = label): ClawImChannelV1 {
-  const now = '2026-06-01T00:00:00.000Z'
-  return {
-    id: `${provider}-${label}`,
-    provider,
-    label,
-    enabled: true,
-    model: 'auto',
-    threadId: '',
-    workspaceRoot: '',
-    agentProfile: {
-      name,
-      description: '',
-      identity: '',
-      personality: '',
-      userContext: '',
-      replyRules: ''
-    },
-    conversations: [],
-    createdAt: now,
-    updatedAt: now
-  }
-}
 
 describe('PPT skill settings', () => {
   it('preserves explicit image-asset disablement across partial patches', () => {

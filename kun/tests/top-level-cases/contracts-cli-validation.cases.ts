@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import {
   ApprovalPolicySchema,
   DEFAULT_APPROVAL_POLICY,
-  RuntimeEvent,
   KunCapabilitiesConfig,
   RuntimeCapabilityManifest,
   buildRuntimeCapabilityManifest

@@ -8,8 +8,7 @@ import {
   homedir
 } from 'node:os'
 import {
-  dirname,
-  join
+  dirname
 } from 'node:path'
 import {
   mkdir,
@@ -300,14 +299,6 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
   // Map the user's checkpoint settings (issue #651) to the service storage
   // options: an optional directory override (e.g. another drive) and the
   // per-thread retention cap. Home-relative paths are expanded.
-  const resolveCheckpointStorageOptions = (
-    cfg: { directory?: string; maxPerThread?: number; maxTotalBytes?: number; minFreeDiskBytes?: number }
-  ): GitCheckpointStorageOptions => ({
-    ...(cfg.directory?.trim() ? { checkpointsRoot: expandHomePath(cfg.directory.trim()) } : {}),
-    ...(cfg.maxPerThread !== undefined ? { maxPerThread: cfg.maxPerThread } : {}),
-    ...(cfg.maxTotalBytes !== undefined ? { maxTotalBytes: cfg.maxTotalBytes } : {}),
-    ...(cfg.minFreeDiskBytes !== undefined ? { minFreeDiskBytes: cfg.minFreeDiskBytes } : {})
-  })
 
   ipcMain.handle('kun:sessions:detect-legacy', async () =>
     detectLegacySessions({ homeDir: homedir(), destDataDir: await resolveKunThreadsDataDir() })

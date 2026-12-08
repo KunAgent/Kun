@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, basename, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { runGit, resolveGitCwd } from './git-service'
 import {

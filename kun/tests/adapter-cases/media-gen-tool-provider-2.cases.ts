@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 
 import { tmpdir } from 'node:os'
 
@@ -8,70 +8,15 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-
-
 import {
   createVideoGenClient,
   GrokImagineVideoClient,
   VolcengineArkVideoClient
 } from '../../src/adapters/tool/media-gen-tool-provider.js'
 
-
-import type { ToolExecutionUpdate, ToolHostContext } from '../../src/ports/tool-host.js'
+import type { ToolExecutionUpdate } from '../../src/ports/tool-host.js'
 
 let workspace: string
-
-function buildContext(): ToolHostContext {
-  return {
-    threadId: 'thr_1',
-    turnId: 'turn_1',
-    workspace,
-    threadMode: 'agent',
-    approvalPolicy: 'auto',
-    abortSignal: new AbortController().signal,
-    awaitApproval: async () => 'allow'
-  }
-}
-
-function fixedNow() {
-  return '2026-06-10T00:00:00.000Z'
-}
-
-function outputFor(item: unknown): {
-  files: Array<{ relativePath: string; absolutePath: string; mimeType: string; byteSize: number }>
-  model: string
-  voice?: string
-  format?: string
-  duration?: number
-  resolution?: string
-} {
-  expect(item).toMatchObject({ kind: 'tool_result', isError: false })
-  const output = (item as { output: unknown }).output
-  expect(output).toMatchObject({ files: expect.any(Array) })
-  return output as {
-    files: Array<{ relativePath: string; absolutePath: string; mimeType: string; byteSize: number }>
-    model: string
-    voice?: string
-    format?: string
-    duration?: number
-    resolution?: string
-  }
-}
-
-async function expectFile(
-  output: { files: Array<{ relativePath: string; absolutePath: string; mimeType: string; byteSize: number }> },
-  prefix: string,
-  mimeType: string,
-  contents: string
-) {
-  expect(output.files).toHaveLength(1)
-  const file = output.files[0]
-  expect(file.relativePath.startsWith(prefix)).toBe(true)
-  expect(file.mimeType).toBe(mimeType)
-  expect(file.byteSize).toBe(Buffer.byteLength(contents))
-  expect(existsSync(file.absolutePath)).toBe(true)
-  await expect(readFile(file.absolutePath, 'utf8')).resolves.toBe(contents)
-}
 
 describe('Media gen tool provider', () => {
 

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { ChatBlock, NormalizedThread, ToolBlock } from '../../agent/types'
+import type { ChatBlock, NormalizedThread } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import {
   MessageTimeline,
@@ -55,16 +55,6 @@ const activeThread: NormalizedThread = {
   model: 'deepseek-chat',
   mode: 'code',
   workspace: '/tmp/project'
-}
-
-function toolBlock(overrides: Partial<ToolBlock>): ToolBlock {
-  return {
-    kind: 'tool',
-    id: 'tool_1',
-    summary: 'tool',
-    status: 'success',
-    ...overrides
-  }
 }
 
 describe('MessageTimeline Kun runtime metadata smoke', () => {

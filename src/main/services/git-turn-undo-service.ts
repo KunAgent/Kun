@@ -32,6 +32,7 @@ import {
   type TurnUndoRecord,
   type TurnUndoRecordFile
 } from './git-turn-undo-ledger'
+import { errorMessage } from '../../../kun/src/shared/value-utils'
 
 export type TurnUndoRuntimeRequest = (
   path: string,
@@ -52,10 +53,6 @@ async function withRepositoryLock<T>(key: string, task: () => Promise<T>): Promi
   const run = previous.catch(() => undefined).then(task)
   repositoryLocks.set(key, run)
   try { return await run } finally { if (repositoryLocks.get(key) === run) repositoryLocks.delete(key) }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function isWithin(parent: string, child: string): boolean {

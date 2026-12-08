@@ -10,6 +10,7 @@ import type {
   ExtensionSettingsService,
   ExtensionSettingsSnapshot
 } from './extension-settings-service'
+import { isRecord } from '../../../../kun/src/shared/value-utils'
 
 type ExtensionSettingsTransport = {
   load: (request: ExtensionLoadConfigurationRequest) => Promise<ExtensionRuntimeRequestResult>
@@ -180,6 +181,3 @@ function extensionIdFromContribution(value: string): string {
   return match[1]!
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

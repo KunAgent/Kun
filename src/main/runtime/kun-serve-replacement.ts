@@ -288,26 +288,6 @@ function runtimeFlavorFor(
   return scope.runtimeFlavor ?? target.discovery.flavor ?? 'production'
 }
 
-function commandLooksLikeExpectedServe(
-  command: string,
-  dataDir: string,
-  flavor: RuntimeFlavor
-): boolean {
-  const normalized = command.trim()
-  const expectedTitle = flavor === 'development' ? 'kun-dv-runtime' : 'kun-runtime'
-  if (normalized === expectedTitle || normalized.startsWith(`${expectedTitle} `)) return true
-  const normalizedCommand = normalizeCommandPath(normalized)
-  const normalizedDataDir = normalizeCommandPath(resolve(dataDir))
-  return normalizedCommand.includes('serve-entry') &&
-    normalizedCommand.includes('--data-dir') &&
-    normalizedCommand.includes(normalizedDataDir)
-}
-
-function normalizeCommandPath(value: string): string {
-  const normalized = value.replace(/\\/gu, '/')
-  return process.platform === 'win32' ? normalized.toLowerCase() : normalized
-}
-
 async function removeExactOwnership(
   dataDir: string,
   target: SharedRuntimeReplacementInspection,

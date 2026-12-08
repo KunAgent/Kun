@@ -14,11 +14,7 @@ import {
 import { createAppActions } from './chat-store-app-actions'
 
 const COMPOSER_MODEL_STORAGE_KEY = 'kun.composerModel'
-const COMPOSER_PROVIDER_STORAGE_KEY = 'kun.composerProviderId'
 const THREAD_COMPOSER_SELECTION_STORAGE_KEY = 'kun.threadComposerSelection.v1'
-const THREAD_COMPOSER_MODE_STORAGE_KEY = 'kun.threadComposerMode.v1'
-const COMPOSER_MODE_STORAGE_KEY = 'kun.composerMode'
-const LEGACY_GRAPH_ORCHESTRATION_STORAGE_KEY = 'kun.graphOrchestration.v1'
 
 function createMemoryStorage(): Storage {
   const items = new Map<string, string>()

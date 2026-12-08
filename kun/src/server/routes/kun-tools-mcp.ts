@@ -6,6 +6,7 @@ import type { ThreadRecord } from '../../contracts/threads.js'
 import { readJsonBody } from '../read-json-body.js'
 import { jsonResponse, type JsonResponse } from '../response.js'
 import type { ServerRuntime } from './server-runtime.js'
+import { isRecord } from '../../shared/value-utils.js'
 
 /**
  * Minimal streamable-HTTP MCP server exposing Kun's bridged tools to spawned
@@ -69,10 +70,6 @@ function rpcError(id: JsonRpcId | null, code: number, message: string): JsonResp
 function bearer(request: Request): string | null {
   const match = /^Bearer ([^\s]+)$/.exec(request.headers.get('authorization') ?? '')
   return match?.[1] ?? null
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** The turn MCP calls attach to: the thread's running, admitted turn. */

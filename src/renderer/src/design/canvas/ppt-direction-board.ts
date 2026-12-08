@@ -1,4 +1,5 @@
 import type { CanvasShape } from './canvas-types'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export type PptDirectionPreview = {
   role: 'cover' | 'representative' | 'complex'
@@ -249,10 +250,6 @@ function isDirection(value: unknown): value is PptDirectionCandidateBundle {
 
 function directionKey(workflowId: string, directionId: string): string {
   return `ppt-direction:${workflowId}:${directionId}`
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function nonEmptyString(value: unknown): value is string {

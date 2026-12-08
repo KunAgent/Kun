@@ -2,29 +2,9 @@ import { describe, expect, test, vi } from 'vitest'
 import { join } from 'node:path'
 import { createAgentSdkRuntime } from './agent-sdk-runtime-factory.js'
 import type { ThreadRecord } from '../../contracts/threads.js'
-import type { UserInputGate, UserInputRequest, UserInputResolution } from '../../ports/user-input-gate.js'
 import { CapabilityRegistry } from '../../adapters/tool/capability-registry.js'
 import { LocalToolHost } from '../../adapters/tool/local-tool-host.js'
 import { goalContextKey } from '../../loop/continuation-instructions.js'
-
-function fakeGate(pending: Promise<UserInputResolution>): {
-  gate: UserInputGate
-  resolvedWith: UserInputResolution[]
-} {
-  const resolvedWith: UserInputResolution[] = []
-  const gate = {
-    request: () => pending,
-    resolve: (_id: string, resolution: UserInputResolution) => {
-      resolvedWith.push(resolution)
-      return true
-    },
-    get: () => undefined,
-    pending: () => []
-  } as unknown as UserInputGate
-  return { gate, resolvedWith }
-}
-
-const req: UserInputRequest = { id: 'in1', threadId: 'th', turnId: 'tn', itemId: 'it1', prompt: 'pick', questions: [] }
 
 function threadWith(partial: Partial<ThreadRecord>): ThreadRecord {
   const thread = {
@@ -61,38 +41,8 @@ function threadWith(partial: Partial<ThreadRecord>): ThreadRecord {
   } as ThreadRecord
 }
 
-const planTurn = (id: string, workspaceRoot: string): ThreadRecord['turns'][number] =>
-  ({
-    id,
-    prompt: 'plan it',
-    guiPlan: { operation: 'draft', workspaceRoot, relativePath: '.kun/plan.md', planId: 'p1' }
-  }) as ThreadRecord['turns'][number]
-
 // handlesProvider only reads providerConfigs / agentSdkProviderIds / defaultIsAgentSdk,
 // so the heavy service deps can be stubbed for this routing test.
-function make(opts: { agentSdk: string[]; http: string[]; defaultIsAgentSdk: boolean }): {
-  handlesProvider(id: string | undefined): boolean
-} {
-  const providerConfigs: Record<string, { baseUrl?: string; apiKey: string; kind?: 'http' | 'agent-sdk' }> = {}
-  for (const id of opts.agentSdk) {
-    providerConfigs[id] = { kind: 'agent-sdk', apiKey: 'sk-ant-oat01-tok' }
-  }
-  for (const id of opts.http) providerConfigs[id] = { baseUrl: 'https://x', apiKey: 'key' }
-  return createAgentSdkRuntime({
-    registry: {} as never,
-    turns: {} as never,
-    sessionStore: {} as never,
-    threadStore: {} as never,
-    events: {} as never,
-    ids: { next: (p: string) => p },
-    prefix: { systemPrompt: '' },
-    providerConfigs: providerConfigs as never,
-    agentSdkProviderIds: new Set(opts.agentSdk),
-    defaultApprovalPolicy: 'auto',
-    defaultIsAgentSdk: opts.defaultIsAgentSdk,
-    defaultToken: 'sk-ant-oat01-tok'
-  })
-}
 
 describe('createAgentSdkRuntime turn context', () => {
   type CredentialContextOptions = {
@@ -632,6 +582,5 @@ describe('createAgentSdkRuntime turn context', () => {
       'read'
     ])
   })
-
 
 })

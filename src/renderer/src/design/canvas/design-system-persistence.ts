@@ -10,6 +10,7 @@ import {
   normalizeDesignPersistenceWorkspaceRoot,
   writeDesignWorkspaceFile
 } from '../design-persistence-coordinator'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 const DESIGN_DIR = '.kun-design'
 const CANVAS_SHAPE_TYPES = new Set<ShapeType>([
@@ -31,10 +32,6 @@ export function designSystemPath(baseDir: string = DESIGN_DIR): string {
 
 export function serializeDesignSystem(system: DesignSystem): string {
   return JSON.stringify(system, null, 2)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function isStringOrNull(value: unknown): boolean {

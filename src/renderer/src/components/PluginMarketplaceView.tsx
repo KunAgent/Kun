@@ -64,6 +64,7 @@ import { usePluginMcp } from './plugins/use-plugin-mcp'
 import { usePluginSkills } from './plugins/use-plugin-skills'
 import { KUN_PICKS, usePluginDiscover } from './plugins/use-plugin-discover'
 import { usePluginMcpActions } from './plugins/use-plugin-mcp-actions'
+import { errorMessage } from '../../../../kun/src/shared/value-utils'
 
 type PluginView = 'installed' | 'discover'
 const VIEW_STORAGE_KEY = 'kun.plugins.view'
@@ -79,10 +80,6 @@ function loadViews(): Record<PluginKind, PluginView> {
 
 function comparablePath(path: string): string {
   return path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 export function PluginMarketplaceView({ leftSidebarCollapsed, onToggleLeftSidebar }: Props): ReactElement {

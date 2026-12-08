@@ -509,7 +509,6 @@ export function FloatingComposerTaskProfile({
   onConfigureImageGeneration
 }: Props): ReactElement {
   const { t } = useTranslation('common')
-  const profileControlsDisabled = disabled || profileLocked
   const profileImmutable = locked || profileLocked
   const imageGenerationStateKnown = imageGenerationEnabled !== undefined
   const imageGenerationFeatureEnabled = imageGenerationEnabled ?? imageGenerationAvailable

@@ -18,10 +18,6 @@ export type BlockTarget = {
 const DRAGGABLE_LIST_ITEMS = new Set(['listItem', 'taskItem'])
 const NON_BLOCK_NAMES = new Set(['doc', 'text'])
 
-function isEmptyParagraph(node: PmNode): boolean {
-  return node.type.name === 'paragraph' && node.content.size === 0
-}
-
 /**
  * Resolve the block a top-level position belongs to. List items win over
  * their list parent so the handle can grab individual items; everything

@@ -5,10 +5,7 @@ import { redactSecretText } from '../../config/secret-redaction.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
 import {
   catalogFingerprint,
-  canUseMcpServer,
-  isMcpServerTrusted,
-  isMcpServerVisible,
-  normalizeMcpToolName
+  canUseMcpServer
 } from './mcp-naming.js'
 import {
   clearMcpOAuthCredentials,
@@ -19,7 +16,7 @@ import {
   createSdkMcpClient,
   isMcpAuthorizationRequiredError
 } from './mcp-transport.js'
-import { errorMessage, formatMcpConnectionError } from './mcp-stdio-environment.js'
+import { errorMessage } from './mcp-stdio-environment.js'
 import { createMcpFacadeProvider } from './mcp-facade-provider.js'
 import type {
   McpClientLike,
@@ -177,9 +174,6 @@ export type McpBackgroundReconnectOptions = {
 }
 
 const DEFAULT_MCP_STARTUP_CONNECT_TIMEOUT_MS = 10_000
-const DEFAULT_MCP_RECONNECT_MAX_ATTEMPTS = 5
-const DEFAULT_MCP_RECONNECT_BASE_DELAY_MS = 4_000
-const DEFAULT_MCP_RECONNECT_MAX_DELAY_MS = 30_000
 
 export type McpConnectionState = {
   serverId: string

@@ -1,4 +1,4 @@
-import { positiveInteger, nonnegativeInteger } from './kun-mapper-numbers'
+import { positiveInteger } from './kun-mapper-numbers'
 import { interruptedStreamPartialOutput } from './stream-interruption'
 export { positiveInteger, nonnegativeInteger } from './kun-mapper-numbers'
 export { contextSnapshotFromCore } from './kun-context-snapshot'
@@ -36,7 +36,6 @@ import type {
 } from './kun-contract'
 
 import { applyRuntimeDisclosureMeta, itemCreatedAt } from './kun-mapper-core'
-
 
 export function userInputQuestionsFromItem(item: CoreTurnItemJson): UserInputQuestion[] {
   return questionsFromCore(item.questions, item.prompt, item.inputId ?? item.id)
@@ -93,7 +92,6 @@ export function normalizeUserInputQuestion(question: unknown): UserInputQuestion
     ...(positiveInteger(raw.maxSelections) ? { maxSelections: positiveInteger(raw.maxSelections) } : {})
   }
 }
-
 
 export function normalizeUserInputOption(option: unknown): UserInputQuestion['options'][number] | null {
   if (!option || typeof option !== 'object') return null
@@ -180,7 +178,6 @@ export function usageFromCore(usage: CoreUsageSnapshotJson, turnId?: string): Th
 export function nullableFinite(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
-
 
 export function delegatedRuntimeFromCore(event: CoreRuntimeEventJson): DelegatedRuntimeState | null {
   const threadId = event.threadId?.trim()

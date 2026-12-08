@@ -8,7 +8,6 @@ import {
   MoveThreadDialog,
   resolveThreadPreviewPosition,
   sidebarOverlayPortalHost,
-  SidebarProjectsSection,
   SidebarActionDialog,
   ThreadRow,
   ThreadRenameDialog
@@ -38,71 +37,6 @@ function thread(overrides: Partial<NormalizedThread> & Pick<NormalizedThread, 'i
     ...(overrides.archived !== undefined ? { archived: overrides.archived } : {})
   }
 }
-
-function draft(overrides: Partial<SddDraftHistoryItem> & Pick<SddDraftHistoryItem, 'id' | 'title'>): SddDraftHistoryItem {
-  const folder = overrides.id.replace(/[^a-z0-9-]/gi, '').slice(0, 36).padEnd(36, '0')
-  return {
-    id: overrides.id,
-    workspaceRoot: overrides.workspaceRoot ?? '/tmp/app',
-    relativePath: overrides.relativePath ?? `.kunsdd/draft/${folder}/requirement.md`,
-    createdAt: overrides.createdAt ?? '2026-01-01T00:00:00.000Z',
-    updatedAt: overrides.updatedAt ?? '2026-01-02T00:00:00.000Z',
-    title: overrides.title,
-    source: overrides.source ?? 'remembered',
-    ...(overrides.chatThreadIds ? { chatThreadIds: overrides.chatThreadIds } : {}),
-    ...(overrides.searchText ? { searchText: overrides.searchText } : {})
-  }
-}
-
-function createSidebarTestStorage(initial: Record<string, string> = {}): Storage {
-  const items = new Map(Object.entries(initial))
-  return {
-    get length() {
-      return items.size
-    },
-    clear: () => items.clear(),
-    getItem: (key) => items.get(key) ?? null,
-    key: (index) => [...items.keys()][index] ?? null,
-    removeItem: (key) => items.delete(key),
-    setItem: (key, value) => items.set(key, value)
-  }
-}
-
-function sidebarProjectProps(overrides: Record<string, unknown> = {}) {
-  return {
-    threads: [],
-    activeView: 'chat' as const,
-    activeThreadId: null,
-    runtimeReady: true,
-    threadListStatus: 'ready' as const,
-    threadListError: null,
-    onRetryThreads: vi.fn(),
-    onLoadMoreThreads: vi.fn(),
-    threadListCursorByWorkspace: {},
-    searchQuery: '',
-    showArchived: false,
-    workspaceRoot: '/Users/zxy/project-a',
-    workspaceRoots: ['/Users/zxy/project-a'],
-    conversationRoot: '/Users/zxy/Documents/Kun',
-    busy: false,
-    watchTurnCompletion: {},
-    unreadThreadIds: {},
-    locale: 'en-US',
-    onPickWorkspace: vi.fn(),
-    onRemoveWorkspace: vi.fn(async () => undefined),
-    onCreateThreadInWorkspace: vi.fn(),
-    onSelectThread: vi.fn(),
-    onRenameThread: vi.fn(async () => undefined),
-    onPinThread: vi.fn(async () => undefined),
-    onArchiveThread: vi.fn(async () => undefined),
-    onDeleteThread: vi.fn(async () => undefined),
-    onRestoreThread: vi.fn(async () => undefined),
-    onSearchQueryChange: vi.fn(),
-    t: (key: string) => key,
-    ...overrides
-  }
-}
-
 
 describe('ThreadRenameDialog', () => {
   it('renders an in-app rename form with the current thread title prefilled', () => {

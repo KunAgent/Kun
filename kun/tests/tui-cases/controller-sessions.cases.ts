@@ -54,36 +54,6 @@ const runtime = {
   }
 } as unknown as TuiConnection
 
-function credentialSnapshot(
-  credentialStatus: 'ready' | 'missing' | 'unreadable' | undefined
-): ModelConnectionSnapshot {
-  return {
-    schemaVersion: 1,
-    proxyRoutingVersion: 1,
-    revision: 9,
-    providers: [{
-      id: 'legacy-provider',
-      accountId: 'account:legacy-provider',
-      name: 'Legacy Provider',
-      kind: 'http',
-      authType: 'api-key',
-      endpointFormat: 'chat_completions',
-      useProxy: false,
-      configured: true,
-      ...(credentialStatus ? { credentialStatus } : {}),
-      models: ['model-a'],
-      selectedModel: 'model-a'
-    }],
-    defaultProviderId: 'legacy-provider',
-    defaultAccountId: 'account:legacy-provider',
-    defaultModel: 'model-a',
-    proxy: { enabled: false, url: '' },
-    routePools: [],
-    failover: [],
-    localModelGateway: { enabled: false, exposeProviderModels: false }
-  }
-}
-
 describe("TuiController reasoning and session lifecycle", () => {
   it('cycles supported reasoning efforts and sends the selected effort with the turn', async () => {
     const dataDir = await mkdtemp(join(tmpdir(), 'kun-tui-effort-'))

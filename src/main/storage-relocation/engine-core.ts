@@ -36,8 +36,7 @@ import {
   targetRootPath,
   uniqueSourceBytes,
   validateDestinationPath,
-  type StorageRelocationVolumeInfo,
-  type StorageTreeInventory
+  type StorageRelocationVolumeInfo
 } from './paths'
 import {
   StorageRelocationStore,
@@ -73,8 +72,6 @@ export type StorageRelocationEngineOptions = {
   healthCheck?: (journal: StorageRelocationOperationJournal) => Promise<void>
   onProgress?: (progress: StorageRelocationProgress) => void
 }
-
-type FingerprintResult = StorageTreeInventory & { fingerprint: string }
 
 export class StorageRelocationEngineCore {
   readonly store: StorageRelocationStore

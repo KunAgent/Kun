@@ -9,7 +9,7 @@ import {
   ModelConnectionPatchRequestSchema,
   type ModelConnectionSnapshot
 } from '../contracts/model-connections.js'
-import { type ModelConnectionRegistry, StoredProfileSchema, type RegistryDocument, ModelConnectionConflictError, credentialHealth, parseCredentialOperationToken, previousCredentialState, boundedCredentialHighWater, appendCredentialRefs, requireCredentialTransaction, emptyDocument, configuredFallback, project, assertRevision, requireProfile, capabilitiesForModels, uniqueModels } from './model-connection-registry-core.js'
+import { type ModelConnectionRegistry, StoredProfileSchema, type RegistryDocument, ModelConnectionConflictError, parseCredentialOperationToken, previousCredentialState, boundedCredentialHighWater, appendCredentialRefs, requireCredentialTransaction, emptyDocument, configuredFallback, assertRevision, requireProfile, capabilitiesForModels, uniqueModels } from './model-connection-registry-core.js'
 
 export const modelConnectionRegistryCredentialMutationOperations = {
 async patch(this: ModelConnectionRegistry, providerId: string, raw: unknown): Promise<ModelConnectionSnapshot> {

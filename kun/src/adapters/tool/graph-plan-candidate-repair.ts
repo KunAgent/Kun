@@ -1,3 +1,4 @@
+import { isRecord } from '../../shared/value-utils.js'
 /**
  * Some delegated tool transports have returned a corrected Graph plan with
  * task titles missing even though the model-side tool call contained them.
@@ -27,6 +28,3 @@ export function restoreMissingTaskTitles(candidate: unknown, previous: unknown):
   return changed ? { ...candidate, tasks } : candidate
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
-}

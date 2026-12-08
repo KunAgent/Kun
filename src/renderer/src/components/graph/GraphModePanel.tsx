@@ -16,10 +16,7 @@ import { GraphLearningView } from './GraphLearningView'
 import { GraphPlanningCard } from './GraphPlanningCard'
 import { GraphRunView } from './GraphRunView'
 import {
-  criticalPathNodeIds,
-  filterGraphElementsByPhases,
   graphElements,
-  plannedAssignmentLabel,
   runProgress
 } from './graph-elements'
 import { usePrefersReducedMotion } from './graph-panel-shared'

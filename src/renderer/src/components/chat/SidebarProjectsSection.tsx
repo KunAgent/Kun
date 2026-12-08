@@ -12,9 +12,6 @@ import { readThreadWorktreeRegistry } from '../../lib/thread-worktree-registry'
 import { ThreadRow } from './SidebarProjectRows'
 export { SddDraftHistoryRows, ThreadRow, ThreadRunningIndicator } from './SidebarProjectRows'
 import {
-  MoveThreadDialog,
-  SidebarActionDialog,
-  ThreadRenameDialog,
   type FolderContextMenuState,
   type MoveThreadDialogState,
   type RenameThreadDialogState,
@@ -31,14 +28,8 @@ export {
 } from './SidebarProjectOverlays'
 export type { RenameThreadDialogState } from './SidebarProjectOverlays'
 import {
-  buildSidebarDraftWorkspacePaths,
-  buildSidebarThreadMoveTargets,
   buildSidebarWorkspaceGroups,
-  filterEmptySddAssistantThreadsFromSidebar,
-  filterSddDraftHistoryItems,
   isSidebarProjectWorkspacePath,
-  mergeSidebarWorkspaceGroupsWithDraftHistory,
-  prioritizeSidebarThreadActivity,
   sidebarThreadActivity,
   sidebarWorkspaceResolutionCandidates,
   sortSidebarThreads,

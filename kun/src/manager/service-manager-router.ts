@@ -53,7 +53,6 @@ import { guardManagerDataTurnFence } from './service-manager-router-turn-fencing
 import {
   authorized,
   authorizedAsync,
-  tokenMatches,
   validation
 } from './service-manager-router-auth.js'
 import { addHostPowerRoute } from './service-manager-router-host-power.js'

@@ -6,6 +6,7 @@ import {
 } from '@shared/kun-endpoints'
 import { parseRuntimeErrorBody, runtimeErrorToError } from '@shared/runtime-error'
 import { rendererRuntimeClient } from './runtime-client'
+import { isRecord } from '../../../../kun/src/shared/value-utils'
 
 export const TRAJECTORY_SCHEMA_VERSION = 2 as const
 
@@ -269,6 +270,3 @@ function normalizeLegacyRecord(record: Record<string, unknown>): TrajectoryRecor
   })
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}

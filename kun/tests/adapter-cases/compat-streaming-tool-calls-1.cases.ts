@@ -6,7 +6,6 @@ import {
   type ModelStreamLimits
 } from '../../src/adapters/model/compat-model-client.js'
 
-
 import type { ModelCapabilityMetadata } from '../../src/contracts/capabilities.js'
 
 import type { ModelRequest, ModelStreamChunk } from '../../src/ports/model-client.js'
@@ -48,17 +47,6 @@ function streamingFetch(
   }) as unknown as typeof fetch
 }
 
-function capability(overrides: Partial<ModelCapabilityMetadata> = {}): (model: string) => ModelCapabilityMetadata {
-  return (model) => ({
-    id: model,
-    inputModalities: ['text'],
-    outputModalities: ['text'],
-    supportsToolCalling: true,
-    messageParts: ['text'],
-    ...overrides
-  })
-}
-
 function request(overrides: Partial<ModelRequest> = {}): ModelRequest {
   return {
     threadId: 't1',
@@ -92,17 +80,6 @@ function completed(chunks: ModelStreamChunk[]): Extract<ModelStreamChunk, { kind
   const last = chunks.at(-1)
   if (!last || last.kind !== 'completed') throw new Error('stream did not end with completed')
   return last
-}
-
-function expectResourceLimit(chunk: ModelStreamChunk | undefined, messagePrefix: string): void {
-  expect(chunk).toMatchObject({ kind: 'error', code: 'stream_resource_limit' })
-  if (!chunk || chunk.kind !== 'error') throw new Error('expected stream resource error')
-  expect(chunk.message).toMatch(new RegExp(`^${messagePrefix}`))
-  expect(chunk.message).toContain('responseBytes=')
-  expect(chunk.message).toContain('frames=')
-  expect(chunk.message).toContain('pendingToolCalls=')
-  expect(chunk.message).toContain('pendingArgumentBytes=')
-  expect(chunk.message).toContain('pendingArgumentFragments=')
 }
 
 function chatToolDelta(d: { index: number; id?: unknown; name?: string; args?: string }): string {

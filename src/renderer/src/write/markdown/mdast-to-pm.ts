@@ -18,8 +18,6 @@ type InlineCtx = { body: string }
 
 type BlockCtx = InlineCtx & { sourceMap: WorkSourceMap }
 
-const TASK_CHECK_RE = /^\[([ xX])\]\s+/
-
 /** mdast `align` column value → PM cell `align` attr (null stays null). */
 function cellAlign(align: Table['align'], index: number): string | null {
   const value = align?.[index]

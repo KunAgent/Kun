@@ -27,7 +27,6 @@ import {
 import type { GeneratedImageFallbackTarget } from './canvas-generated-image-replay'
 import { imageGenerationPlaceholderShapeId } from './canvas-image-generation-progress'
 import type {
-  PptCanvasProjectionOpenRequest,
   PptCanvasProjectionOptions
 } from './ppt-canvas-projection'
 import {
@@ -43,12 +42,10 @@ import {
 import { applyDurableCanvasOpsSince, replayIdleCanvasToolBlocks, replayIdleCodeCanvas,
   replayIdleDesignCanvas } from './canvas-design-idle-replay'
 import {
-  commitReadyCanvasReplayBarriers,
   activeCanvasUserId,
   captureCanvasGeneratedImageFallback,
   enqueueCanvasTurnScreens,
   ensureCanvasReplayBarrier,
-  hasDispatchedScreenFollowup,
   placeLiveCanvasTurnImages,
   recordReadyCanvasReplayWatermarks,
   markFailedSvgForRetry,

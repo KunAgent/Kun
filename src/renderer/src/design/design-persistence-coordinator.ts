@@ -4,6 +4,7 @@ import type {
   WorkspaceFileWritePayload,
   WorkspaceFileWriteResult
 } from '@shared/workspace-file'
+import { errorMessage } from '../../../../kun/src/shared/value-utils'
 
 export type DesignPersistenceFailure = {
   operation: 'write' | 'delete'
@@ -36,10 +37,6 @@ function operationKey(workspaceRoot: string, path: string): string {
 
 function defaultApi(): DesignPersistenceApi | undefined {
   return typeof window === 'undefined' ? undefined : window.kunGui
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function publishFailure(failure: DesignPersistenceFailure): void {

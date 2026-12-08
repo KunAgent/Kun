@@ -168,7 +168,6 @@ function WorkflowCanvasNode({ id, data, selected }: NodeProps): ReactElement {
   const status = runStatus[id]
   const isTrigger =
     node.type === 'manual-trigger' || node.type === 'schedule-trigger' || node.type === 'webhook-trigger'
-  const isCondition = node.type === 'condition'
   const summary = nodeSummary(node)
 
   const ring = selected ? 'border-accent ring-2 ring-accent/30' : 'border-ds-border'

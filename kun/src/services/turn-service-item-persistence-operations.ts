@@ -8,7 +8,7 @@ import { finalizeTurnItems } from '../domain/turn-item-finalization.js'
 import { rewriteItemHistoryWithRetry } from './history-commit-coordinator.js'
 import { withThreadStoreMutation } from './thread-mutation-coordinator.js'
 import { noteAppliedTurnError } from './turn-error-item-dedupe.js'
-import { type TurnService, terminalStatus, threadStatusAfterTurnTransition } from './turn-service-core.js'
+import { type TurnService, threadStatusAfterTurnTransition } from './turn-service-core.js'
 
 export const turnServiceItemPersistenceOperations = {
 /**

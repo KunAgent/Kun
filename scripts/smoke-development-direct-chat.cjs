@@ -44,6 +44,7 @@ const {
 } = require('./smoke-packaged-extension-desktop-process.cjs')
 const { developmentRendererEnvironment } = require('./development-renderer-environment.cjs')
 const { findWorkbenchWindow } = require('./smoke-packaged-video-editor-desktop.cjs')
+const { poll } = require('./lib/smoke-process-utils.cjs')
 
 const exec = promisify(execFile)
 const ROOM_NAME = 'Rooms desktop smoke'
@@ -325,15 +326,5 @@ function resize(application, width, height) {
     window?.setBounds({ x: 20, y: 20, ...bounds })
   }, { width, height })
 }
-
-async function poll(check, timeoutMs, description) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (await check()) return
-    await new Promise((resolve) => setTimeout(resolve, 200))
-  }
-  throw new Error(`Timed out waiting for ${description}`)
-}
-
 
 main().catch((error) => { process.stderr.write(String(error.stack ?? error) + "\n"); process.exitCode = 1 })

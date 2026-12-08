@@ -16,34 +16,6 @@ import { useGraphStore } from '../../graph/graph-store'
 import i18n from '../../i18n'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 
-const DEEPSEEK_PROVIDER_GROUP = {
-  providerId: 'deepseek',
-  label: 'DeepSeek',
-  modelIds: ['deepseek-v4-pro', 'deepseek-v4-flash']
-}
-
-const CODEX_PROVIDER_GROUP: ModelProviderModelGroup = {
-  providerId: 'codex-2',
-  presetSource: 'codex',
-  label: 'ChatGPT subscription 2',
-  modelIds: ['gpt-5.4', 'gpt-5.4-mini'],
-  modelProfiles: {
-    'gpt-5.4': {
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      supportsToolCalling: true,
-      messageParts: ['text', 'image_url'],
-      serviceTiers: ['priority']
-    },
-    'gpt-5.4-mini': {
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      supportsToolCalling: true,
-      messageParts: ['text', 'image_url']
-    }
-  }
-}
-
 describe('FloatingComposer usage history visibility', () => {
   it('keeps the history entry discoverable before the first message', () => {
     expect(shouldShowUsageHistory({

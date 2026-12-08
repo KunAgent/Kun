@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AppSettingsV1, ModelProviderProfileV1 } from '../shared/app-settings'
+import type { ModelProviderProfileV1 } from '../shared/app-settings'
 import {
   parseDeepSeekQuota,
   parseKimiCodeQuota,
@@ -16,60 +16,6 @@ import {
   parseGrokSubscriptionQuota,
   parseGoogleCodeAssistQuota
 } from './provider-subscription-quota'
-
-function provider(
-  id: string,
-  name: string,
-  baseUrl: string,
-  apiKey = 'secret-key',
-  presetId?: string
-): ModelProviderProfileV1 {
-  return {
-    id,
-    name,
-    ...(presetId ? { presetSource: { presetId, mode: 'api' as const } } : {}),
-    apiKey,
-    baseUrl,
-    endpointFormat: 'chat_completions',
-    useProxy: false,
-    models: ['test-model'],
-    modelProfiles: {
-      'test-model': {
-        inputModalities: ['text'],
-        outputModalities: ['text'],
-        supportsToolCalling: true,
-        messageParts: ['text']
-      }
-    }
-  }
-}
-
-function settings(providers: ModelProviderProfileV1[], proxyUrl = ''): AppSettingsV1 {
-  const defaultProvider = providers.find((item) => item.id === 'deepseek')
-  return {
-    provider: {
-      apiKey: defaultProvider?.apiKey ?? '',
-      baseUrl: defaultProvider?.baseUrl ?? 'https://api.deepseek.com',
-      providers,
-      proxy: { enabled: Boolean(proxyUrl), url: proxyUrl }
-    }
-  } as unknown as AppSettingsV1
-}
-
-function subscriptionProvider(
-  id: string,
-  kind: 'agent-sdk' | 'cursor-sdk' | 'antigravity-cli' | 'gemini-cli-api' | 'http'
-): ModelProviderProfileV1 {
-  return {
-    ...provider(id, id, id === 'codex'
-      ? 'https://chatgpt.com/backend-api/codex/responses'
-      : id === 'claude-subscription'
-        ? 'https://api.anthropic.com'
-        : '', '', id),
-    kind,
-    endpointFormat: 'custom_endpoint'
-  }
-}
 
 function grokBillingFrame(
   usedPercent: number,

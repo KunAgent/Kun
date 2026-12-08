@@ -26,12 +26,6 @@ const helperModulePaths = [
 const windowsOnly = process.platform === 'win32' ? describe : describe.skip
 const tempRoots: string[] = []
 
-function readHelperSources(): string {
-  return [helperPath, ...helperModulePaths]
-    .map((path) => readFileSync(path, 'utf8'))
-    .join('\n')
-}
-
 function makeTempRoot(): string {
   const root = mkdtempSync(join(tmpdir(), 'kun-installer-migration-'))
   tempRoots.push(root)
@@ -123,28 +117,6 @@ function unavailableDriveTarget(): string {
     if (!existsSync(root)) return `${root}Kun`
   }
   throw new Error('No unavailable drive letter was available for the installer helper test.')
-}
-
-function readJournal(path: string): { Records: Array<{ Stash: string }> } {
-  return JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')) as {
-    Records: Array<{ Stash: string }>
-  }
-}
-
-function writePackagedInstallPayload(root: string, executable = 'Kun.exe') {
-  writeFileSync(join(root, executable), 'application executable')
-  const resources = join(root, 'resources')
-  mkdirSync(join(resources, 'app.asar.unpacked', 'kun', 'dist', 'cli'), { recursive: true })
-  writeFileSync(join(resources, 'app.asar'), 'packaged application')
-  writeFileSync(
-    join(resources, 'app.asar.unpacked', 'kun', 'dist', 'cli', 'serve-entry.js'),
-    'runtime entry'
-  )
-  mkdirSync(join(resources, 'app.asar.unpacked', 'kun', 'dist', 'manager'), { recursive: true })
-  writeFileSync(
-    join(resources, 'app.asar.unpacked', 'kun', 'dist', 'manager', 'manager-entry.js'),
-    'service manager entry'
-  )
 }
 
 afterEach(() => {

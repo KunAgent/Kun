@@ -16,8 +16,8 @@ import { resolveWriteQuickActions, type ResolvedWriteQuickAction } from '../../w
 import {
   quotedSelectionFromEditor
 } from '../../write/quoted-selection'
-import { WriteMarkdownEditor, type WriteMarkdownEditorHandle } from '../write/WriteMarkdownEditor'
-import { WriteRichEditor, type WriteRichEditorHandle } from '../../write/tiptap/WriteRichEditor'
+import { type WriteMarkdownEditorHandle } from '../write/WriteMarkdownEditor'
+import { type WriteRichEditorHandle } from '../../write/tiptap/WriteRichEditor'
 import { WriteInlineAgent } from '../write/WriteInlineAgent'
 import {
   inlineAgentPosition,

@@ -9,29 +9,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { LocalToolHost, defaultLocalTools } from '../../src/adapters/tool/local-tool-host.js'
 
 import {
-  createBashTool,
-  createEditTool,
-  createFindTool,
-  createGrepTool,
-  createBashLocalTool,
-  createReadTool,
-  createWriteTool,
-  createLsTool
+  createBashLocalTool
 } from '../../src/adapters/tool/builtin-tools.js'
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 import type { ToolHostContext } from '../../src/ports/tool-host.js'
 
@@ -78,15 +57,6 @@ let workspace: string
 let backgroundShellDataDir: string
 
 let host: LocalToolHost
-
-function createBackgroundBashLocalTool(
-    options: Parameters<typeof createBashLocalTool>[0] = {}
-  ): ReturnType<typeof createBashLocalTool> {
-    return createBashLocalTool({
-      ...options,
-      backgroundShellDataDir
-    })
-  }
 
 beforeEach(async () => {
     workspace = await mkdtemp(join(tmpdir(), 'kun-tools-'))

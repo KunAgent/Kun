@@ -99,8 +99,6 @@ const VIEW = 'desktop.view'
 const FLUSH_DELAY = 0
 const CAP = TERMINAL_LIMITS.sequence
 
-function isLow(code: number) { return code >= 0xdc00 && code <= 0xdfff }
-
 /** Split on code points and on the UTF-8 budget so one frame is always valid. */
 export function splitOutput(value: string, limit = TERMINAL_LIMITS.outputChunkBytes): string[] {
   const parts: string[] = []

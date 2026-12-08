@@ -51,20 +51,6 @@ import type {
   DesignTaskProfileInput
 } from './design-task-profile'
 
-function normalizeApprovalPolicy(value: string | undefined): NormalizedThread['approvalPolicy'] {
-  switch (value) {
-    case 'always':
-    case 'auto':
-    case 'on-request':
-    case 'untrusted':
-    case 'suggest':
-    case 'never':
-      return value
-    default:
-      return undefined
-  }
-}
-
 /**
  * GUI-side adapter for the Kun HTTP/SSE contract.
  *

@@ -40,7 +40,6 @@ export function responsesReasoningForEffort(
   }
 }
 
-
 export function applyReasoningEffort(
   body: Record<string, unknown>,
   effort: string | undefined,
@@ -305,18 +304,6 @@ function normalizeReasoningEffortValue(effort: string | undefined): NormalizedRe
       return 'max'
     default:
       return undefined
-  }
-}
-
-
-
-function isAzureOpenAiEndpoint(baseUrl: string): boolean {
-  try {
-    const url = new URL(baseUrl)
-    const host = url.hostname.toLowerCase()
-    return host.endsWith('.openai.azure.com') || host.endsWith('.cognitiveservices.azure.com')
-  } catch {
-    return /\.openai\.azure\.com\b|\.cognitiveservices\.azure\.com\b/i.test(baseUrl)
   }
 }
 

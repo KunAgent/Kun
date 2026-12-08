@@ -254,5 +254,3 @@ function errorText(error: unknown): string {
   return (typeof message === 'string' ? message : String(error)).slice(0, 300)
 }
 
-const HOSTS = new WeakMap<object, GatewayMiddlewareHost>()
-

@@ -78,22 +78,6 @@ function readImageToolRequest(model: string): ModelRequest {
   return request
 }
 
-function collectKinds(chunks: ModelStreamChunk[]): string[] {
-  return chunks.map((chunk) => chunk.kind)
-}
-
-function sseStream(payloads: Array<Record<string, unknown> | '[DONE]'>): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder()
-  return new ReadableStream({
-    start(controller) {
-      for (const payload of payloads) {
-        controller.enqueue(encoder.encode(`data: ${payload === '[DONE]' ? payload : JSON.stringify(payload)}\n\n`))
-      }
-      controller.close()
-    }
-  })
-}
-
 describe('CompatModelClient', () => {
 
 it('uses the current 7.5 minute stream idle timeout by default', () => {

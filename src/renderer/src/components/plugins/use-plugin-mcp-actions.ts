@@ -28,6 +28,7 @@ import { requiredKeysOf } from './plugin-discover'
 import type { InstalledMcpRow } from './plugin-installed'
 import type { PluginMcpState } from './use-plugin-mcp'
 import { KUN_PICKS } from './use-plugin-discover'
+import { errorMessage } from '../../../../../kun/src/shared/value-utils'
 
 type Translate = (key: string, values?: Record<string, unknown>) => string
 
@@ -62,10 +63,6 @@ export function pinnedSpec(form: Pick<McpServerForm, 'transport' | 'command' | '
 function launchChanged(a: McpServerForm | undefined, b: McpServerForm): boolean {
   if (!a) return true
   return a.command !== b.command || a.args.join('\n') !== b.args.join('\n') || a.url !== b.url
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 export function usePluginMcpActions(input: {

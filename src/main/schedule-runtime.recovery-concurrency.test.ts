@@ -11,11 +11,11 @@ import {
   defaultScheduleSettings,
   defaultWorkflowSettings,
   defaultWriteSettings,
-  defaultTerminalSettings, defaultRemoteAccessSettings,
+  defaultTerminalSettings,
+  defaultRemoteAccessSettings,
   mergeScheduleSettings,
   type AppSettingsPatch,
   type AppSettingsV1,
-  type ClawImChannelV1,
   type ScheduledTaskV1
 } from '../shared/app-settings'
 import { ScheduleExecutionQueue } from './schedule-runtime-queue'
@@ -52,30 +52,6 @@ function makeTask(patch: Partial<ScheduledTaskV1> = {}): ScheduledTaskV1 {
     lastThreadId: '',
     ...patch,
     schedule
-  }
-}
-
-function makeClawChannel(patch: Partial<ClawImChannelV1> = {}): ClawImChannelV1 {
-  return {
-    id: 'channel-1',
-    provider: 'feishu',
-    label: 'Feishu Agent',
-    enabled: true,
-    model: 'deepseek-v4-flash',
-    threadId: '',
-    workspaceRoot: clawWorkspaceRoot,
-    agentProfile: {
-      name: 'Ops Claw',
-      description: '',
-      identity: 'You are the operations assistant.',
-      personality: '',
-      userContext: '',
-      replyRules: ''
-    },
-    conversations: [],
-    createdAt: '2026-06-02T00:00:00.000Z',
-    updatedAt: '2026-06-02T00:00:00.000Z',
-    ...patch
   }
 }
 
