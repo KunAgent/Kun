@@ -27,7 +27,7 @@ async function processFixture(handlers: Record<string, (value: any) => any>, eve
 }
 it('runs mobile transport out of process without exposing the ticket and reconnects without replay', async () => {
   let relay!: ControlRelay, socket: any, socketId = '', instance: Awaited<ReturnType<typeof processFixture>>
-  const states: boolean[] = [], sends: string[] = [], diagnostics: string[] = []
+  const states: boolean[] = [], sends: string[] = [], diagnostics: string[] = [], headerList: Record<string, string>[] = []
   instance = await processFixture({
     'relay.ticket': () => relay.ticket(), 'relay.renew': () => relay.renew(),
     'relay.socket.open': value => { socketId = value.id; return relay.open(value.key, value.id) },
@@ -44,6 +44,8 @@ it('runs mobile transport out of process without exposing the ticket and reconne
     diagnostic: code => diagnostics.push(code),
     socket: (url, headers) => {
       expect(url).toBe('wss://authorized.test/ws'); expect(headers.Authorization).toBe('Ticket private-one-use-ticket')
+      expect(headers['X-Kun-Relay-Features']?.split(',')).toEqual(expect.arrayContaining(['presence', 'authorization', 'lossy', 'pairing', 'flow', 'handoff']))
+      headerList.push(headers)
       socket = { bufferedAmount: 0, send: (data: string) => sends.push(data), close() {} }
       setTimeout(() => { socket.onopen?.(); socket.onmessage?.({ data: JSON.stringify({ v: 1, kind: 'hello', payload: { leaseExpiresAt: Date.now() + 60000 } }) }) }, 10)
       return socket
@@ -58,6 +60,14 @@ it('runs mobile transport out of process without exposing the ticket and reconne
     const count = sends.filter(value => value.includes('notice')).length
     relay.reconnect(); await vi.waitFor(() => expect(sends.filter(value => value.includes('host_reconnected'))).toHaveLength(2))
     expect(states.filter(Boolean)).toHaveLength(2)
+    expect(headerList[0]['X-Kun-Client-Instance']).toBe(headerList[1]['X-Kun-Client-Instance'])
+    expect(headerList[0]['X-Kun-Client-Seq']).toBe('1')
+    expect(headerList[1]['X-Kun-Client-Seq']).toBe('2')
+    // Control frames keep their 256 KiB headroom above the 8 MiB data buffer threshold.
+    socket.bufferedAmount = 8388608 + 1024
+    expect(() => relay.socketSend(socketId, JSON.stringify({ v: 1, kind: 'event', id: 'full', dst: 'phone', payload: {} }))).toThrow('BACKPRESSURE')
+    expect(relay.socketSend(socketId, JSON.stringify({ v: 1, kind: 'ping' }))).toBe(8388608 + 1024)
+    socket.bufferedAmount = 0
     expect(relay.online).toBe(true)
     expect(diagnostics).not.toContain('SOCKET_ERROR')
     const rejected = JSON.stringify({ v: 1, kind: 'invoke', id: 'forbidden', dst: 'phone', payload: {} })

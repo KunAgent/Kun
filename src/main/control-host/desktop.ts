@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { DESKTOP_PRIVACY_CAPABILITY, DESKTOP_UNLOCK_CAPABILITY, DESKTOP_CAPABILITY, DESKTOP_GAME_CAPABILITY, DESKTOP_DEVICE_CAPABILITY, DESKTOP_MOBILE_ORIGIN_CAPABILITY, DESKTOP_SCOPED_CAPABILITY, DESKTOP_VIRTUAL_CAPABILITY, DESKTOP_METHODS, validateDesktopParams, type DesktopParams } from '@kun/remote-protocol'
+import { DESKTOP_PRIVACY_CAPABILITY, DESKTOP_UNLOCK_CAPABILITY, DESKTOP_CAPABILITY, DESKTOP_GAME_CAPABILITY, DESKTOP_DEVICE_CAPABILITY, DESKTOP_MOBILE_ORIGIN_CAPABILITY, DESKTOP_SCOPED_CAPABILITY, DESKTOP_VIRTUAL_CAPABILITY, DESKTOP_METHODS, validateDesktopParams, type DesktopParams, type DesktopUiContext } from '@kun/remote-protocol'
 import type { RpcPeer } from '@kun/control-host'
 import type { DesktopAuthority, DesktopEngineDependencies } from '../remote-desktop/session-service'
 import type { DesktopAccessStatus, DesktopConfiguration } from '../../shared/remote-desktop'
@@ -284,6 +284,9 @@ export class ControlDesktop {
       if (stopFailure) throw stopFailure.error
     })().finally(() => { this.stopping = undefined })
     return this.stopping
+  }
+  pushUiContext(value: DesktopUiContext) {
+    if (this.rpc && !this.rpc.closed) void this.rpc.call('desktop.command', { id: this.id, method: 'pushUiContext', value }).catch(() => {})
   }
   authorityChanged(peer: string) {
     this.deps.unlock?.revokePeer(peer)

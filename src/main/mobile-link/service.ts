@@ -334,16 +334,18 @@ export class MobileLinkService {
     }
   }
   private createApi(identity: DeviceIdentity, generation: number, signal: AbortSignal) {
+    const readToken = async (force = false) => {
+      const token = await sessionOperation(() => this.deps.account.accessToken(force), signal)
+      if (generation !== this.generation) throw new Error('ACCOUNT_CHANGED')
+      // RemoteApi maps a missing token to typed LOGIN_REQUIRED so the transport stops retrying.
+      if (!token) return null
+      this.lastToken = token
+      return token
+    }
     return new RemoteApi({
       origin: this.deps.origin,
-      token: async () => {
-        const token = await sessionOperation(() => this.deps.account.accessToken(), signal)
-        if (generation !== this.generation) throw new Error('ACCOUNT_CHANGED')
-        // RemoteApi maps a missing token to typed LOGIN_REQUIRED so the transport stops retrying.
-        if (!token) return null
-        this.lastToken = token
-        return token
-      },
+      token: () => readToken(false),
+      refreshToken: () => readToken(true),
       identity: async () => identity,
       fetch: (input, init) => {
         const combined = init?.signal ? AbortSignal.any([signal, init.signal]) : signal

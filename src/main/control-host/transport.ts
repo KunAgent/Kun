@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import type { ClientDependencies, Frame, RemoteClient, Socket } from '@kun/remote-protocol'
 import type { RpcPeer } from '@kun/control-host'
-import { parseFrame, Reassembler, encodeFrames, VERSION } from '@kun/remote-protocol'
+import {
+  CLIENT_INSTANCE_HEADER, CLIENT_SEQ_HEADER, RELAY_FEATURES, RELAY_FEATURES_HEADER,
+  parseFrame, Reassembler, encodeFrames, VERSION
+} from '@kun/remote-protocol'
 import { RelayAuthority } from './relay-authority'
 import { logWarn } from '../logger'
 export type RelayClient = Pick<RemoteClient, 'start' | 'stop' | 'reconnect' | 'resume' | 'send' | 'online'>
@@ -10,6 +13,7 @@ export class ControlRelay implements RelayClient {
   online = false
   private desired = false
   private serial = 0
+  private connSeq = 0
   private rpc?: RpcPeer
   private tickets = new Map<string, { url: string; ticket: string }>()
   private sockets = new Map<string, Socket>()
@@ -86,12 +90,23 @@ export class ControlRelay implements RelayClient {
     const key = randomUUID(); this.tickets.set(key, ticket)
     return { url: 'control://ticket/' + key, ticket: key }
   }
-  async renew() { const value = await this.deps.renew(this.abort.signal); this.authority.renew((value as any)?.expiresAt); return value }
+  async renew() {
+    const started = Date.now()
+    const value = await this.deps.renew(this.abort.signal)
+    this.authority.renew((value as any)?.expiresAt, started, Date.now())
+    return value
+  }
   open(key: string, id: string) {
     const ticket = this.tickets.get(key)
     this.tickets.delete(key)
     if (!ticket || id !== this.id + ':' + key || !this.desired || !this.rpc || this.sockets.size >= 2) throw Error('CONTROL_RPC_REJECTED')
-    const socket = this.deps.socket(ticket.url, { Authorization: 'Ticket ' + ticket.ticket, 'X-Kun-Relay-Features': 'presence,authorization,lossy' })
+    const socketStartedAt = Date.now()
+    const socket = this.deps.socket(ticket.url, {
+      Authorization: 'Ticket ' + ticket.ticket,
+      [RELAY_FEATURES_HEADER]: RELAY_FEATURES.join(','),
+      [CLIENT_INSTANCE_HEADER]: this.id,
+      [CLIENT_SEQ_HEADER]: String(++this.connSeq)
+    })
     this.sockets.set(id, socket)
     this.currentSocket = id; this.authority.clear()
     const rpc = this.rpc
@@ -99,7 +114,7 @@ export class ControlRelay implements RelayClient {
     socket.onopen = () => emit('open')
     socket.onmessage = event => {
       if (this.currentSocket !== id) return
-      try { this.authority.observe(String(event.data)); emit('message', { data: String(event.data) }) }
+      try { this.authority.observe(String(event.data), socketStartedAt); emit('message', { data: String(event.data) }) }
       catch { socket.close(); this.authority.clear(); this.online = false; this.deps.state?.(false, 'PROTOCOL_ERROR') }
     }
     socket.onerror = () => emit('error')
@@ -107,8 +122,11 @@ export class ControlRelay implements RelayClient {
   }
   socketSend(id: string, data: string) {
     const socket = this.sockets.get(id)
-    if (!socket || typeof data !== 'string' || Buffer.byteLength(data) > 262144 || (socket.bufferedAmount ?? 0) > 8388608) throw Error('BACKPRESSURE')
-    const frame = this.outgoing.accept(parseFrame(data))
+    if (!socket || typeof data !== 'string' || Buffer.byteLength(data) > 262144) throw Error('BACKPRESSURE')
+    const parsed = parseFrame(data)
+    const isControl = ['ping', 'pong', 'ack', 'resync_required'].includes(parsed.kind)
+    if ((socket.bufferedAmount ?? 0) > (isControl ? 8388608 + 262144 : 8388608)) throw Error('BACKPRESSURE')
+    const frame = this.outgoing.accept(parsed)
     // Reconnects, permission changes and subscription overflow notify existing peers.
     if (frame && !['ping', 'pong', 'ack', 'event', 'result', 'error', 'resync_required'].includes(frame.kind)) throw Error('CONTROL_RPC_REJECTED')
     socket.send(data); return socket.bufferedAmount ?? 0
