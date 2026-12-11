@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -29,6 +30,12 @@ function restartedEnvironment(input: Fixture): NodeJS.ProcessEnv {
     KUN_PENDING_UPDATE_RESULT: input.health.slice(0, -'.health.json'.length)
   }
 }
+function canonicalInstallerPath(path: string): string {
+  const result = powershell(`[IO.Path]::GetFullPath(${JSON.stringify(path)})`)
+  const full = String(result.stdout ?? '').trim()
+  return full || path
+}
+
 function readTransaction(input: Fixture): Record<string, unknown> {
   return JSON.parse(readFileSync(input.transaction, 'utf8').replace(/^\uFEFF/, ''))
 }
@@ -535,24 +542,35 @@ windowsOnly('native helper staging from a fixed short extraction directory', () 
 
   it('retires a leftover rolled_back transaction from an earlier installer PID during direct Prepare', () => {
     const input = installerFixture()
-    assertSucceeded(run(input, 'Prepare'), 'initial Prepare')
-    assertSucceeded(run(input, 'RollbackUpdateTransaction'), 'rollback to rolled_back terminal state')
+    // A direct NSIS retry has no pending-result variable. The first installer
+    // records health beside the old PID in TEMP, which is the path a later
+    // Prepare is allowed to authorize.
+    input.health = join(tmpdir(), `Kun-update-health-${originalPid}.json`)
     const nextPid = process.pid + 20000
-    const next = {
-      ...input,
-      stage: `${input.target}.kun-stage-${nextPid}`,
-      backup: join(dirname(input.journal), `update-backup-${nextPid}`)
+    const nextHealth = join(tmpdir(), `Kun-update-health-${nextPid}.json`)
+    try {
+      assertSucceeded(run(input, 'Prepare'), 'initial Prepare')
+      assertSucceeded(run(input, 'RollbackUpdateTransaction'), 'rollback to rolled_back terminal state')
+      const next = {
+        ...input,
+        stage: `${input.target}.kun-stage-${nextPid}`,
+        backup: join(dirname(input.journal), `update-backup-${nextPid}`),
+        health: nextHealth
+      }
+      assertSucceeded(
+        run(next, 'Prepare', '', { KUN_INSTALLER_SELF_PID: String(nextPid) }),
+        'Prepare after rolled_back transaction from earlier PID'
+      )
+      const active = JSON.parse(readFileSync(input.transaction, 'utf8').replace(/^\uFEFF/, '')) as {
+        Phase: string
+        StageRoot: string
+      }
+      expect(active.Phase).toBe('prepared')
+      expect(canonicalInstallerPath(active.StageRoot)).toBe(canonicalInstallerPath(next.stage))
+      expect(existsSync(input.backup)).toBe(false)
+    } finally {
+      rmSync(input.health, { force: true })
+      rmSync(nextHealth, { force: true })
     }
-    assertSucceeded(
-      run(next, 'Prepare', '', { KUN_INSTALLER_SELF_PID: String(nextPid) }),
-      'Prepare after rolled_back transaction from earlier PID'
-    )
-    const active = JSON.parse(readFileSync(input.transaction, 'utf8').replace(/^\uFEFF/, '')) as {
-      Phase: string
-      StageRoot: string
-    }
-    expect(active.Phase).toBe('prepared')
-    expect(active.StageRoot).toBe(next.stage)
-    expect(existsSync(input.backup)).toBe(false)
   }, 120_000)
 })

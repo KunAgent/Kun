@@ -239,7 +239,7 @@ describe('SideConversationPanel', () => {
       act(() => {
         trigger.props.onClick()
       })
-      const fastButton = renderer!.root.findByProps({ 'aria-label': 'Fast mode off' })
+      const fastButton = renderer!.root.findByProps({ 'data-composer-speed': 'priority' })
 
       act(() => {
         fastButton.props.onClick()

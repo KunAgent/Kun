@@ -620,7 +620,8 @@ test('late workspace recovery switches mutually exclusive Code and Chats sidebar
     previous = index
   }
   const sidebar = readFileSync(join(__dirname, '../src/renderer/src/components/chat/Sidebar.tsx'), 'utf8')
-  assert.match(sidebar, /const chatsScope = useChatStore\(\(state\) => state.route === 'agent-chat'\)/)
+  assert.match(sidebar, /const agentChatRoute = useChatStore\(\(state\) => state.route === 'agent-chat'\)/)
+  assert.match(sidebar, /const chatsScope = agentChatRoute && !kunCodeEntry/)
   assert.match(sidebar, /\{chatsScope \? \(\s*<SidebarAgentChatsSection/)
   assert.match(sidebar, /\{!chatsScope \? \(\s*<SidebarProjectsSection/)
 })

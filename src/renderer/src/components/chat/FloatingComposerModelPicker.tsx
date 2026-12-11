@@ -547,7 +547,7 @@ export function FloatingComposerModelPicker({
         {activeSpeed === 'ultrafast' ? (
           <span className="ds-composer-model-trigger-effort" data-composer-speed-active="ultrafast">{t('composerSpeedUltrafast')}</span>
         ) : null}
-        {!splitEffort && fastModeEnabled ? (
+        {fastModeEnabled && (!splitEffort || Boolean(activeSpeedOptions?.length)) ? (
           <Zap className="ds-composer-model-trigger-fast h-3.5 w-3.5 shrink-0 fill-current" strokeWidth={2} aria-hidden="true" />
         ) : null}
         <ChevronDown className="ds-composer-model-trigger-chevron h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />

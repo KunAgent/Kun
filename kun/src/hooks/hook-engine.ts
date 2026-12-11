@@ -417,7 +417,9 @@ async function runCommandHook(
         reject(error)
       }
       child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
-        if (error.code === 'EPIPE') return
+        // A hook that exits before reading stdin closes the pipe. POSIX reports
+        // EPIPE; Windows cmd reports EOF. Both are expected and non-fatal.
+        if (error.code === 'EPIPE' || error.code === 'EOF') return
         settleReject(error)
       })
       child.stdout?.on('data', (chunk: Buffer | string) => {
@@ -457,9 +459,16 @@ async function runCommandHook(
   })
   const stdout = Buffer.concat(stdoutChunks).toString('utf8')
   const stderr = Buffer.concat(stderrChunks).toString('utf8')
-  if (signal !== null || code === null) {
+  // Shells report a killed command as 128+signal with signal unset on the
+  // parent. That must fail closed; a normal non-zero exit stays a warning.
+  const killedByStatus = code !== null && code > 128
+  if (signal !== null || code === null || killedByStatus) {
     const detail = stderr.trim()
-    const suffix = signal ? `terminated by signal ${signal}` : 'exited without a status code'
+    const suffix = signal
+      ? `terminated by signal ${signal}`
+      : killedByStatus
+        ? `terminated by signal status code ${code}`
+        : 'exited without a status code'
     throw new Error(detail ? `${hook.phase} command hook ${suffix}: ${detail}` : `${hook.phase} command hook ${suffix}`)
   }
   const exitCode = code

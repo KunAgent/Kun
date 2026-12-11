@@ -217,7 +217,11 @@ describe('Fast Context ranked grep', () => {
         }
       }
     )).output as Output
-    const shortlist = output.evidence_shortlist ?? []
+    const shortlist = (output.evidence_shortlist as Array<{
+      relative_path: string
+      line: number
+      source?: string
+    }> | undefined) ?? []
     expect(shortlist[0]).toMatchObject({ relative_path: 'feature/z-impl.ts', line: 3, source: 'grep' })
     expect(shortlist.map((entry) => entry.relative_path)).not.toContain('feature/read-already.ts')
     expect(shortlist.find((entry) => entry.relative_path === 'feature/prior.ts')).toMatchObject({

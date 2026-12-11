@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { platform } from 'node:os'
 import {
   MAX_COMMAND_HOOK_OUTPUT_BYTES,
   runPreToolUseHooks,
@@ -17,7 +18,11 @@ describe('hook-engine hardening', () => {
   it('fails closed when a command hook is terminated by a signal', async () => {
     const hooks: ResolvedHook[] = [{
       phase: 'PreToolUse',
-      command: `node -e "process.kill(process.pid, 'SIGKILL')"`
+      // cmd.exe reports a killed child as exit 1, so Windows uses the shell's
+      // 128+signal status. POSIX still kills the hook process itself.
+      command: platform() === 'win32'
+        ? 'node -e "process.exit(137)"'
+        : `node -e "process.kill(process.pid, 'SIGKILL')"`
     }]
     await expect(
       runPreToolUseHooks(hooks, {

@@ -123,7 +123,8 @@ describe('harness routes', () => {
     expect(response.status).toBe(200)
     const body = JSON.parse(response.body)
     const ids = body.harnesses.map((row: { definition: { id: string } }) => row.definition.id)
-    expect(ids).toEqual(expect.arrayContaining(['kun', 'claude-code', 'cursor', 'antigravity']))
+    expect(ids).toEqual(expect.arrayContaining(['kun', 'claude-code', 'cursor-cli', 'antigravity']))
+    expect(ids).not.toContain('cursor')
     const kun = body.harnesses.find(
       (row: { definition: { id: string } }) => row.definition.id === 'kun'
     )
@@ -161,13 +162,11 @@ describe('harness routes', () => {
     expect(antigravity.status.resolvedCommand).toBe('/fake/bin/agy')
   })
 
-  it('bundled SDK transports probe as installed without a binary', async () => {
+  it('keeps the retired cursor SDK harness off the public routes', async () => {
     const spawn = vi.fn(() => ({ stdout: '', exitCode: 1 }))
     const router = fakeRouter(spawn)
-    const response = await dispatch(router, 'POST', '/v1/harnesses/cursor/probe', authed)
-    const body = JSON.parse(response.body)
-    expect(body.status.installed).toBe('yes')
-    // No CLI exists for the bundled sdk transport; nothing is spawned.
+    expect((await dispatch(router, 'POST', '/v1/harnesses/cursor/probe', authed)).status).toBe(404)
+    expect((await dispatch(router, 'GET', '/v1/harnesses/cursor/models', authed)).status).toBe(404)
     expect(spawn).not.toHaveBeenCalled()
   })
 
@@ -207,34 +206,6 @@ describe('harness routes', () => {
 
     const kunModels = await dispatch(router, 'GET', '/v1/harnesses/kun/models', authed)
     expect(JSON.parse(kunModels.body).models).toEqual([])
-  })
-
-  it('lists Cursor models from configured Agent accounts', async () => {
-    const catalog = new HarnessCatalog()
-    const detector = new HarnessDetector({
-      definitions: () => catalog.list(),
-      overrides: () => ({}),
-      spawnCaptured: async () => ({ stdout: '', stderr: '', timedOut: false, exitCode: null }),
-      probeLogin: async () => 'unknown',
-      nowMs: () => 1_000,
-      nowIso: () => '2026-01-01T00:00:00.000Z'
-    })
-    const router = buildRouter({
-      runtimeToken: TOKEN,
-      insecure: false,
-      nowIso: () => '2026-01-01T00:00:00.000Z',
-      harnesses: { catalog, detector },
-      harnessAccounts: { snapshot: async () => ({ providers: [
-        { kind: 'cursor-sdk', configured: true, models: ['composer-2'], selectedModel: 'auto' },
-        { kind: 'cursor-sdk', configured: true, enabled: false, models: ['disabled-model'] }
-      ] }) },
-      providerConfigs: () => ({
-        deepseek: { kind: 'http', models: ['deepseek-chat'] }
-      })
-    } as unknown as ServerRuntime)
-    const response = await dispatch(router, 'GET', '/v1/harnesses/cursor/models', authed)
-    const models = JSON.parse(response.body).models as string[]
-    expect(models.sort()).toEqual(['auto', 'composer-2'])
   })
 
   it('groups gateway-exposable providers for credential_mode=kun-gateway', async () => {
@@ -286,29 +257,6 @@ describe('harness routes', () => {
         models: ['deepseek-chat', 'deepseek-reasoner']
       }
     ])
-  })
-
-  it('binds Cursor provider mode to Cursor SDK accounts instead of HTTP gateway profiles', async () => {
-    const catalog = new HarnessCatalog()
-    const router = buildRouter({ runtimeToken: TOKEN, insecure: false,
-      nowIso: () => '2026-01-01T00:00:00.000Z', harnesses: { catalog },
-      harnessAccounts: { snapshot: async () => ({ providers: [
-        { id: 'cursor-account', name: 'Cursor account', kind: 'cursor-sdk', authType: 'subscription',
-          configured: true, credentialStatus: 'ready', models: ['composer-2'] },
-        { id: 'missing-cursor', name: 'Missing', kind: 'cursor-sdk', authType: 'subscription',
-          configured: true, credentialStatus: 'missing', models: ['auto'] }
-      ] }) },
-      modelConnections: { snapshot: async () => ({ providers: [
-        { id: 'http', name: 'HTTP', kind: 'http', authType: 'api-key',
-          configured: true, credentialStatus: 'ready', models: ['deepseek-chat'] }
-      ] }) }
-    } as unknown as ServerRuntime)
-    const response = await dispatch(router, 'GET', '/v1/harnesses/cursor/models?credential_mode=provider', authed)
-    expect(response.status).toBe(200)
-    expect(JSON.parse(response.body).groups).toEqual([
-      { providerId: 'cursor-account', label: 'Cursor account', models: ['composer-2'] }
-    ])
-    expect((await dispatch(router, 'GET', '/v1/harnesses/cursor/models?credential_mode=kun-gateway', authed)).status).toBe(400)
   })
 
   it('serves probed agent-sdk models and falls back when the probe fails', async () => {

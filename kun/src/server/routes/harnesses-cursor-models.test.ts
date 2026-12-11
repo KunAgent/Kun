@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildRouter } from './index.js'
 import type { ServerRuntime } from './server-runtime.js'
 import { HarnessCatalog } from '../../harness/harness-catalog.js'
+import { CURSOR_DEFINITION } from '../../harness/providers/cursor.js'
 import type { CursorCatalogEntry } from '../../harness/cursor-subscription-catalog.js'
 
 const TOKEN = 'harness-token'
@@ -19,11 +20,16 @@ async function dispatch(path: string, runtime: ServerRuntime): Promise<{ status:
 }
 
 function runtime(cursorModels?: { list: () => Promise<CursorCatalogEntry[] | undefined> }): ServerRuntime {
+  const catalog = new HarnessCatalog()
+  // Cursor execution ships as cursor-cli. This route still serves a cursor-sdk
+  // definition when one is present, so the test supplies that definition.
+  const get = catalog.get.bind(catalog)
+  catalog.get = (id: string) => id === 'cursor' ? CURSOR_DEFINITION : get(id)
   return {
     runtimeToken: TOKEN,
     insecure: false,
     nowIso: () => '2026-01-01T00:00:00.000Z',
-    harnesses: { catalog: new HarnessCatalog(), ...(cursorModels ? { cursorModels } : {}) },
+    harnesses: { catalog, ...(cursorModels ? { cursorModels } : {}) },
     harnessAccounts: { snapshot: async () => ({ providers: [
       { id: 'cursor-account', name: 'Cursor account', kind: 'cursor-sdk', authType: 'subscription',
         configured: true, credentialStatus: 'ready', models: ['grok-4.6'],
@@ -42,6 +48,7 @@ describe('Cursor provider model catalog', () => {
       models: ['grok-4.6'],
       modelInfo: [{ id: 'grok-4.6', inputModalities: ['text', 'image'] }]
     }])
+    expect((await dispatch('/v1/harnesses/cursor/models?credential_mode=kun-gateway', runtime())).status).toBe(400)
   })
 
   it('replaces the saved id with the account catalog, names, efforts, and the saved vision mark', async () => {

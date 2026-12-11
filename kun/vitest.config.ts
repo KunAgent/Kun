@@ -45,6 +45,7 @@ const baseResolve = {
 
 const sharedProjectTest = {
   environment: 'node' as const,
+  setupFiles: [resolve(configDir, 'src/process/owned-process-test-reset.ts')],
   env: {
     KUN_DISABLE_OS_CREDENTIAL_STORE: '1'
   },

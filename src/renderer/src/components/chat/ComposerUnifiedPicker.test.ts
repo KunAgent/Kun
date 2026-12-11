@@ -159,18 +159,19 @@ describe('unified composer capsule: reasoning hot zone', () => {
       onComposerFastModeChange: onFast
     }
     await renderPicker(props)
-    await act(async () => effortTrigger().click())
-    const fast = () => popover()!.querySelector<HTMLButtonElement>('[data-effort-fast]')!
-    expect(popover()?.querySelector('.ds-composer-effort-model')?.textContent).toBe('GPT Test Model')
-    expect(fast().getAttribute('aria-pressed')).toBe('false')
+    await act(async () => modelTrigger().click())
+    const fast = () => document.querySelector<HTMLButtonElement>('[data-composer-speed="priority"]')!
+    expect(fast().getAttribute('aria-checked')).toBe('false')
     await act(async () => fast().click())
     expect(onFast).toHaveBeenCalledExactlyOnceWith(true)
     await renderPicker({ ...props, canChangeModel: false, composerFastMode: true })
+    await act(async () => effortTrigger().click())
+    expect(popover()?.querySelector('.ds-composer-effort-model')?.textContent).toBe('GPT Test Model')
+    expect(modelTrigger().disabled).toBe(true)
     expect(effortSlider().disabled).toBe(true)
     expect(effortReset()?.disabled).toBe(true)
-    expect(fast().getAttribute('aria-pressed')).toBe('true')
-    expect(fast().getAttribute('aria-disabled')).toBe('true')
-    await act(async () => { setSliderValue(0); effortReset()!.click(); fast().click() })
+    expect(popover()?.querySelector('[data-effort-fast]')).toBeNull()
+    await act(async () => { setSliderValue(0); effortReset()!.click(); modelTrigger().click() })
     expect(onReasoning).not.toHaveBeenCalled()
     expect(onFast).toHaveBeenCalledTimes(1)
   })

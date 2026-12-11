@@ -419,10 +419,13 @@ describe('ToolCallDispatcher', () => {
     const order: string[] = []
     const persistedOutputs: unknown[] = []
     const observedOutputs: unknown[] = []
-    const finalizeToolBatch = vi.fn(async (entries: ReadonlyArray<{ readonly call: ToolCallLike; readonly result: ToolHostResult }>) => {
+    const finalizeToolBatch = vi.fn(async (
+      entries: ReadonlyArray<{ readonly call: ToolCallLike; readonly result: ToolHostResult }>,
+      _context: ToolHostContext
+    ): Promise<ReadonlyArray<ToolHostResult | undefined>> => {
       order.push(`finalize:${entries.map((entry) => entry.call.callId).join(',')}`)
       const first = entries[0]!.result
-      return [{ ...first, item: { ...first.item, output: { ok: true, finalized: true } } }, undefined] as const
+      return [{ ...first, item: { ...first.item, output: { ok: true, finalized: true } } }, undefined]
     })
     const dispatcher = new ToolCallDispatcher({
       executeSafely: vi.fn(async (input: { call: ToolCallLike }) => {
