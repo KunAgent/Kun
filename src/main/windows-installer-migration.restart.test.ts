@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   assertExpectedFailure, assertSucceeded, captureDiagnostics, cleanupTransactionFixtures, fixture,
+  installerTempDir,
   payload, powershell, primeCutoverMetadata, run, windowsOnly, type Fixture
 } from './windows-installer-migration.transaction.fixture'
 
@@ -266,7 +266,7 @@ windowsOnly('Installer restart recovery bootstrap', () => {
       assertSucceeded(result, 'read isolated fixture registration')
       return String(result.stdout).trim()
     }
-    expect(registeredLocation()).toBe(input.stage)
+    expect(canonicalInstallerPath(registeredLocation())).toBe(canonicalInstallerPath(input.stage))
     const environment = {
       ...restartedEnvironment(input),
       KUN_INSTALLER_CURRENT_USER_SOURCE: registeredLocation(),
@@ -297,7 +297,7 @@ windowsOnly('Installer restart recovery bootstrap', () => {
     expect(readFileSync(input.transaction)).toEqual(before)
     assertSucceeded(run(input, 'RecoverInstallerUpdateTransaction', '', environment), 'recovery after staged scope selection')
     expect(existsSync(input.transaction)).toBe(false)
-    expect(registeredLocation()).toBe(input.target)
+    expect(canonicalInstallerPath(registeredLocation())).toBe(canonicalInstallerPath(input.target))
     expect(readFileSync(join(input.source, 'notes.txt'), 'utf8')).toBe('preserved user file')
   }, 120_000)
 
@@ -545,9 +545,9 @@ windowsOnly('native helper staging from a fixed short extraction directory', () 
     // A direct NSIS retry has no pending-result variable. The first installer
     // records health beside the old PID in TEMP, which is the path a later
     // Prepare is allowed to authorize.
-    input.health = join(tmpdir(), `Kun-update-health-${originalPid}.json`)
+    input.health = join(installerTempDir(), `Kun-update-health-${originalPid}.json`)
     const nextPid = process.pid + 20000
-    const nextHealth = join(tmpdir(), `Kun-update-health-${nextPid}.json`)
+    const nextHealth = join(installerTempDir(), `Kun-update-health-${nextPid}.json`)
     try {
       assertSucceeded(run(input, 'Prepare'), 'initial Prepare')
       assertSucceeded(run(input, 'RollbackUpdateTransaction'), 'rollback to rolled_back terminal state')

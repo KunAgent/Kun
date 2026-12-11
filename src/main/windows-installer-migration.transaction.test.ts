@@ -1,6 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { scheduleBoundedUpdateRollback } from './update-transaction-helper'
@@ -13,6 +12,7 @@ import {
   captureDiagnostics,
   cleanupTransactionFixtures,
   fixture,
+  installerTempDir,
   helper,
   payload,
   powershell,
@@ -34,7 +34,7 @@ afterEach(cleanupTransactionFixtures)
 describe('Windows transaction test diagnostics', () => {
   it('executes beneath OS temp and exports only whitelisted evidence', () => {
     const input = fixture()
-    expect(relative(tmpdir(), input.root)).not.toMatch(/^\.\./)
+    expect(relative(installerTempDir(), input.root)).not.toMatch(/^\.\./)
     const recovery = join(input.root, 'recovery')
     writeFileSync(join(recovery, 'abc-update.json'), '{"Phase":"rolled_back"}')
     writeFileSync(join(recovery, 'diagnostic.log'), 'recovered')

@@ -13,6 +13,23 @@ export const helper = join(process.cwd(), 'build/windows-installer-migration.ps1
 const roots: Array<{ root: string, artifactDirectory?: string }> = []
 const artifactRoot = process.env.KUN_INSTALLER_TEST_ARTIFACT_ROOT
 let fixtureIndex = 0
+let expandedTempDir: string | undefined
+
+function windowsFullPath(path: string): string {
+  const executable = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const result = spawnSync(executable, [
+    '-NoProfile', '-Command', `[Console]::Out.Write([IO.Path]::GetFullPath(${JSON.stringify(path)}))`
+  ], { encoding: 'utf8' })
+  const full = String(result.stdout ?? '').trim()
+  return full || path
+}
+
+/** Installer tests must start from the long temp path. os.tmpdir() is often 8.3. */
+export function installerTempDir(): string {
+  if (process.platform !== 'win32') return tmpdir()
+  expandedTempDir ??= windowsFullPath(tmpdir())
+  return expandedTempDir
+}
 
 export type Fixture = ReturnType<typeof fixture>
 export type Action = 'ResolveUpdateScope' | 'ValidateUpdateRollback' | 'Prepare' | 'StageExtractedUpdatePayload' | 'SwitchUpdatePayload' | 'ValidateCutover' | 'RollbackUpdateTransaction' | 'Restore' | 'UpdatePath' | 'ValidateHealthResult' | 'CommitUpdateTransaction' | 'FinalizeUpdateTransaction' | 'RecoverUpdateTransaction' | 'RecoverInstallerUpdateTransaction'
@@ -30,7 +47,7 @@ export function fixture(inPlace = false, unicodePath = false) {
   const fixtureName = `fixture-${String(++fixtureIndex).padStart(2, '0')}-${inPlace ? 'in-place' : 'rename'}`
   // Production failpoints deliberately require a real temporary test root.
   // The CI artifact directory is only an output destination, never execution state.
-  const root = join(tmpdir(), `kun-installer-migration-smoke-${process.pid}-${fixtureName}${unicodePath ? '-\u4f60\u597d' : ''}`)
+  const root = join(installerTempDir(), `kun-installer-migration-smoke-${process.pid}-${fixtureName}${unicodePath ? '-\u4f60\u597d' : ''}`)
   roots.push({ root, artifactDirectory: artifactRoot ? join(artifactRoot, fixtureName) : undefined })
   rmSync(root, { recursive: true, force: true })
   mkdirSync(root, { recursive: true })

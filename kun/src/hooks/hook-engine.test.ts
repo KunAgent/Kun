@@ -18,10 +18,11 @@ describe('hook-engine hardening', () => {
   it('fails closed when a command hook is terminated by a signal', async () => {
     const hooks: ResolvedHook[] = [{
       phase: 'PreToolUse',
-      // cmd.exe reports a killed child as exit 1, so Windows uses the shell's
-      // 128+signal status. POSIX still kills the hook process itself.
+      // Windows TerminateProcess reports SIGKILL as exit code 1, the same code
+      // as a normal `exit 1` warning. process.abort is the termination Windows
+      // reports with a status above 128, which must fail closed.
       command: platform() === 'win32'
-        ? 'node -e "process.exit(137)"'
+        ? 'node -e "process.abort()"'
         : `node -e "process.kill(process.pid, 'SIGKILL')"`
     }]
     await expect(
