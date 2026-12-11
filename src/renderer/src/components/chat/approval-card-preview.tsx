@@ -1,5 +1,11 @@
 import { Fragment, useId, type ReactElement, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, FileText, Globe, Mail, PenLine, SquareTerminal, Wrench } from 'lucide-react'
+import { ChevronDown, ChevronUp, SquareTerminal, Wrench } from 'lucide-react'
+import {
+  KubaiFileText as FileText,
+  KubaiGlobe as Globe,
+  KubaiMail as Mail,
+  KubaiSquarePen as PenLine
+} from '../icons/kubai-main-icons'
 import type { CoreApprovalActionJson } from '../../agent/kun-contract-approval'
 import { ApprovalDetails } from './ApprovalDetails'
 import { ApprovalEmailPreview } from './ApprovalEmailPreview'

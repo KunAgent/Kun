@@ -438,7 +438,7 @@ function sharedServiceTiers(
 ): NonNullable<ModelProviderModelProfileV1['serviceTiers']> {
   return [...new Set(stringValues(value).filter(
     (tier): tier is NonNullable<ModelProviderModelProfileV1['serviceTiers']>[number] =>
-      tier === 'priority' || tier === 'flex'
+      tier === 'priority' || tier === 'flex' || tier === 'ultrafast'
   ))]
 }
 

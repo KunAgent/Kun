@@ -74,7 +74,7 @@ function isSyntheticOptimisticBlock(block: ChatBlock): boolean {
 
 /**
  * Match a server `/timeline` pagination cursor (`TurnItem.id`) against a mapped
- * `ChatBlock`, including coalesced tool blocks whose `block.id` is `tool_${callId}`.
+ * `ChatBlock`, including tool calls and results coalesced under a single display ID.
  */
 export function blockMatchesHistoryCursor(block: ChatBlock, cursor: string): boolean {
   if (!cursor) return false

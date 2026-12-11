@@ -48,36 +48,67 @@ function normalizeState(raw: unknown): PaperLocalLibraryState {
   return { version: 1, units }
 }
 
-const pendingWrites = new Map<string, { state: PaperLocalLibraryState; timer: NodeJS.Timeout }>()
+const pendingWrites = new Map<string, { units: PaperLocalLibraryState['units']; timer: NodeJS.Timeout }>()
+const flushingUnits = new Map<string, PaperLocalLibraryState['units']>()
+const flushChains = new Map<string, Promise<void>>()
+
+function mergeUnitMaps(
+  base: PaperLocalLibraryState['units'],
+  overlay: PaperLocalLibraryState['units'] | undefined
+): PaperLocalLibraryState['units'] {
+  if (!overlay) return { ...base }
+  const merged = { ...base }
+  for (const [unitDir, patch] of Object.entries(overlay)) {
+    merged[unitDir] = { ...(merged[unitDir] ?? {}), ...patch }
+  }
+  return merged
+}
+
+async function readOnDiskState(filePath: string): Promise<PaperLocalLibraryState> {
+  try {
+    const raw = await readFile(filePath, 'utf8')
+    return normalizeState(JSON.parse(raw))
+  } catch {
+    return emptyState()
+  }
+}
 
 export async function readPaperLocalLibraryState(
   userDataDir: string,
   libraryRoot: string
 ): Promise<PaperLocalLibraryState> {
   const filePath = stateFilePath(userDataDir, libraryRoot)
-  const pending = pendingWrites.get(filePath)
-  try {
-    const raw = await readFile(filePath, 'utf8')
-    const parsed = normalizeState(JSON.parse(raw))
-    if (pending) {
-      // Unflushed writes win over the on-disk copy.
-      parsed.units = { ...parsed.units, ...pending.state.units }
-    }
-    return parsed
-  } catch {
-    return pending ? { version: 1, units: { ...pending.state.units } } : emptyState()
-  }
+  const inFlight = flushChains.get(filePath)
+  if (inFlight) await inFlight.catch(() => undefined)
+  const onDisk = await readOnDiskState(filePath)
+  const withFlushing = mergeUnitMaps(onDisk.units, flushingUnits.get(filePath))
+  const withPending = mergeUnitMaps(withFlushing, pendingWrites.get(filePath)?.units)
+  return { version: 1, units: withPending }
 }
 
-async function flushNow(userDataDir: string, libraryRoot: string): Promise<void> {
+function flushNow(userDataDir: string, libraryRoot: string): Promise<void> {
   const filePath = stateFilePath(userDataDir, libraryRoot)
-  const pending = pendingWrites.get(filePath)
-  if (!pending) return
-  clearTimeout(pending.timer)
-  pendingWrites.delete(filePath)
-  const onDisk = await readPaperLocalLibraryState(userDataDir, libraryRoot)
-  onDisk.units = { ...onDisk.units, ...pending.state.units }
-  await atomicWriteFile(filePath, `${JSON.stringify(onDisk, null, 2)}\n`)
+  const previous = flushChains.get(filePath) ?? Promise.resolve()
+  const next = previous.catch(() => undefined).then(async () => {
+    const pending = pendingWrites.get(filePath)
+    if (!pending) return
+    clearTimeout(pending.timer)
+    pendingWrites.delete(filePath)
+    const snapshot = mergeUnitMaps(flushingUnits.get(filePath) ?? {}, pending.units)
+    flushingUnits.set(filePath, snapshot)
+    try {
+      const onDisk = await readOnDiskState(filePath)
+      const merged: PaperLocalLibraryState = { version: 1, units: mergeUnitMaps(onDisk.units, snapshot) }
+      await atomicWriteFile(filePath, `${JSON.stringify(merged, null, 2)}\n`)
+    } finally {
+      if (flushingUnits.get(filePath) === snapshot) flushingUnits.delete(filePath)
+    }
+  })
+  flushChains.set(filePath, next)
+  void next.finally(() => {
+    if (flushChains.get(filePath) === next) flushChains.delete(filePath)
+  })
+  return next
 }
 
 /** Merge a unit patch and schedule a throttled atomic write. */
@@ -88,10 +119,9 @@ export async function writePaperLocalUnitState(
   patch: PaperUnitLocalStatePatch
 ): Promise<PaperLocalLibraryState> {
   const filePath = stateFilePath(userDataDir, libraryRoot)
-  const current = await readPaperLocalLibraryState(userDataDir, libraryRoot)
-  const prev = current.units[unitDir] ?? {}
-  const next = {
-    ...prev,
+  // Record only the normalized delta synchronously before awaiting disk reads so
+  // concurrent writes and timer flushes cannot overwrite each other with stale fields.
+  const delta: PaperLocalLibraryState['units'][string] = {
     ...(patch.lastOpenedAt !== undefined ? { lastOpenedAt: patch.lastOpenedAt } : {}),
     ...(patch.lastPage !== undefined && patch.lastPage !== null
       ? { lastPage: Math.max(1, Math.floor(patch.lastPage)) }
@@ -101,14 +131,13 @@ export async function writePaperLocalUnitState(
       : {})
   }
   const pending = pendingWrites.get(filePath)
-  const mergedUnits = { ...(pending?.state.units ?? current.units), [unitDir]: next }
-  const merged: PaperLocalLibraryState = { version: 1, units: mergedUnits }
+  const units = mergeUnitMaps(pending?.units ?? {}, { [unitDir]: delta })
   if (pending) clearTimeout(pending.timer)
   const timer = setTimeout(() => {
     void flushNow(userDataDir, libraryRoot)
   }, WRITE_THROTTLE_MS)
   if (typeof timer.unref === 'function') timer.unref()
-  pendingWrites.set(filePath, { state: merged, timer })
-  return merged
+  pendingWrites.set(filePath, { units, timer })
+  return readPaperLocalLibraryState(userDataDir, libraryRoot)
 }
 

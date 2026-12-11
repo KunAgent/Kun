@@ -37,10 +37,10 @@ export function normalizeDoi(raw: string | undefined | null): string | undefined
 /** arXiv id without version from an id, abs/pdf URL or `arXiv:` string. */
 export function normalizeArxivId(raw: string | undefined | null): string | undefined {
   if (!raw) return undefined
-  const modern = raw.match(/(\d{4}\.\d{4,5})(v\d+)?/)
+  const modern = raw.match(/(\d{4}\.\d{4,5})(v\d+)?/i)
   if (modern) return modern[1]
   const legacy = raw.match(/([a-z-]+(?:\.[A-Z]{2})?\/\d{7})(v\d+)?/i)
-  return legacy ? legacy[1] : undefined
+  return legacy ? legacy[1].toLowerCase() : undefined
 }
 
 /** Title comparison key: letters and digits only, lowercased. */

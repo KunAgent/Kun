@@ -33,10 +33,13 @@ export async function getProjectBoardSnapshot(
   const url = new URL(request.url)
   const workspace = url.searchParams.get('workspace')?.trim() ?? ''
   if (!workspace) return ERRORS.validation('project board workspace is required')
+  const threadId = url.searchParams.get('threadId')?.trim()
+  if (threadId !== undefined && (!threadId || threadId.length > 256)) return ERRORS.validation('invalid board conversation')
   const includeArchived = url.searchParams.get('includeArchived') === 'true'
   try {
     const snapshot = await service.snapshot({
       workspace,
+      ...(threadId ? { threadId, readOnly: true } : {}),
       includeArchived,
       ...(url.searchParams.get('cursor') ? { cursor: url.searchParams.get('cursor') ?? undefined } : {})
     })
@@ -78,7 +81,7 @@ export async function createProjectBoardCard(
   try {
     return jsonResponse(await service.createManualCard(parsed.data), 201)
   } catch (error) {
-    return boardMutationError(service, parsed.data.workspace, error)
+    return boardMutationError(service, parsed.data.workspace, error, parsed.data.threadId)
   }
 }
 
@@ -96,7 +99,7 @@ export async function patchProjectBoardCard(
         dispatchParsed.data
       ))
     } catch (error) {
-      return boardMutationError(service, dispatchParsed.data.workspace, error)
+      return boardMutationError(service, dispatchParsed.data.workspace, error, dispatchParsed.data.threadId)
     }
   }
   const parsed = await parseBody(request, PatchManualProjectBoardCardRequestSchema)
@@ -104,7 +107,7 @@ export async function patchProjectBoardCard(
   try {
     return jsonResponse(await service.patchManualCard(cardId, parsed.data))
   } catch (error) {
-    return boardMutationError(service, parsed.data.workspace, error)
+    return boardMutationError(service, parsed.data.workspace, error, parsed.data.threadId)
   }
 }
 
@@ -160,7 +163,7 @@ export async function patchProjectBoardTodoOverlay(
   try {
     return jsonResponse(await service.patchTodoOverlay(threadId, todoId, parsed.data))
   } catch (error) {
-    return boardMutationError(service, parsed.data.workspace, error)
+    return boardMutationError(service, parsed.data.workspace, error, parsed.data.threadId)
   }
 }
 
@@ -202,10 +205,11 @@ async function parseBody<T>(
 async function boardMutationError(
   service: ProjectBoardService,
   workspace: string,
-  error: unknown
+  error: unknown,
+  threadId?: string
 ): Promise<JsonResponse> {
   if (error instanceof ProjectBoardRevisionConflictError) {
-    const snapshot = await service.snapshot({ workspace, includeArchived: true }).catch(() => undefined)
+    const snapshot = await service.snapshot({ workspace, ...(threadId ? { threadId, readOnly: true } : { includeArchived: true }) }).catch(() => undefined)
     return jsonResponse({
       code: 'conflict',
       message: 'Project board was updated in another window.',

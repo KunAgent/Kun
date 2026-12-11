@@ -8,6 +8,8 @@ import { useChatStore } from '../../../store/chat-store'
 import { WorkspaceModeTabs } from '../WorkspaceModeTabs'
 
 const attention = vi.hoisted(() => ({ count: 0 }))
+const preload = vi.hoisted(() => vi.fn())
+vi.mock('../../workbench/workbench-mode-stages', () => ({ preloadWorkbenchMode: preload }))
 vi.mock('../../rooms/useRoomEvents', () => ({
   useRoomAttentionCount: () => attention.count
 }))
@@ -17,6 +19,7 @@ type View = 'chat' | 'workflow' | 'write' | 'design' | 'rooms' | 'ade'
 describe('WorkspaceModeTabs', () => {
   beforeEach(async () => {
     attention.count = 0
+    preload.mockClear()
     useChatStore.setState({ route: 'chat' })
     await i18n.changeLanguage('en')
   })
@@ -64,6 +67,21 @@ describe('WorkspaceModeTabs', () => {
 
     expect(componentProps.onWriteOpen).toHaveBeenCalledOnce()
     expect(componentProps.onCodeOpen).not.toHaveBeenCalled()
+    act(() => renderer.unmount())
+  })
+
+  it('preloads Work and Chats on hover or focus without changing the route', () => {
+    const { componentProps, renderer } = renderInteractive()
+
+    act(() => tab(renderer, 'write').props.onPointerEnter({ pointerType: 'touch' }))
+    act(() => tab(renderer, 'chat').props.onFocus())
+    expect(preload).not.toHaveBeenCalled()
+
+    act(() => tab(renderer, 'write').props.onPointerEnter({ pointerType: 'mouse' }))
+    act(() => tab(renderer, 'chats').props.onFocus())
+    expect(preload.mock.calls).toEqual([['write'], ['chats']])
+    expect(componentProps.onWriteOpen).not.toHaveBeenCalled()
+    expect(useChatStore.getState().route).toBe('chat')
     act(() => renderer.unmount())
   })
 

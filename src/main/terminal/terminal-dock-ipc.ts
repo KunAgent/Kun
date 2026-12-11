@@ -6,9 +6,10 @@
 import { spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
-import type { IpcMain } from 'electron'
+import type { BrowserWindow, IpcMain } from 'electron'
 import { z } from 'zod'
 import { TERMINAL_MAX_CWD_LENGTH, TERMINAL_MAX_SESSION_ID_LENGTH } from '../../shared/terminal'
+import { assertTrustedWorkbenchSender } from '../ipc/app-ipc-handler-utils'
 import { detectTerminalShells } from './terminal-shell-integration'
 import type { TerminalPtyController } from './terminal-pty-ipc'
 
@@ -22,8 +23,8 @@ export function systemTerminalCommands(cwd: string, platform: NodeJS.Platform = 
   if (platform === 'darwin') return [{ file: 'open', args: ['-a', 'Terminal', cwd] }]
   if (platform === 'win32') {
     return [
-      { file: 'wt.exe', args: ['-d', cwd] },
-      { file: 'cmd.exe', args: ['/c', 'start', '', 'cmd.exe', '/K', `cd /d "${cwd.replace(/"/g, '')}"`] }
+      { file: 'wt.exe', args: ['-d', '.'] },
+      { file: 'cmd.exe', args: ['/c', 'start', '', 'cmd.exe', '/K'] }
     ]
   }
   return [
@@ -66,7 +67,7 @@ function launchDetached(command: SystemTerminalCommand, cwd: string): Promise<bo
 }
 
 export async function openSystemTerminal(cwd: string, platform: NodeJS.Platform = process.platform): Promise<boolean> {
-  if (!isAbsolute(cwd)) return false
+  if (!cwd || /[\0\r\n]/.test(cwd) || !isAbsolute(cwd)) return false
   try {
     if (!statSync(cwd).isDirectory()) return false
   } catch {
@@ -78,9 +79,21 @@ export async function openSystemTerminal(cwd: string, platform: NodeJS.Platform 
   return false
 }
 
-export function registerTerminalDockIpc(ipcMain: IpcMain, controller: TerminalPtyController): void {
-  ipcMain.handle('terminal:shells', () => detectTerminalShells())
-  ipcMain.handle('terminal:process-info', (_event, sessionId: unknown) =>
-    controller.processInfo(sessionIdSchema.parse(sessionId)))
-  ipcMain.handle('terminal:open-system', (_event, cwd: unknown) => openSystemTerminal(cwdSchema.parse(cwd)))
+export function registerTerminalDockIpc(
+  ipcMain: IpcMain,
+  controller: TerminalPtyController,
+  getMainWindow: () => BrowserWindow | null
+): void {
+  ipcMain.handle('terminal:shells', async (event) => {
+    assertTrustedWorkbenchSender(event, getMainWindow)
+    return detectTerminalShells()
+  })
+  ipcMain.handle('terminal:process-info', async (event, sessionId: unknown) => {
+    assertTrustedWorkbenchSender(event, getMainWindow)
+    return controller.processInfo(sessionIdSchema.parse(sessionId))
+  })
+  ipcMain.handle('terminal:open-system', async (event, cwd: unknown) => {
+    assertTrustedWorkbenchSender(event, getMainWindow)
+    return openSystemTerminal(cwdSchema.parse(cwd))
+  })
 }

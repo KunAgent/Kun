@@ -43,10 +43,14 @@ describe('application confirmation IPC', () => {
     expect(electron.showMessageBox).not.toHaveBeenCalled()
   })
 
-  it('rejects untrusted frames before showing host-branded content', async () => {
+  it('rejects untrusted frames before validating payload or showing host-branded content', async () => {
     const { event } = setup()
-    await expect(handlers.get('dialog:confirm')!({ ...event,
-      senderFrame: { ...event.senderFrame, routingId: 21 } }, { message: 'Untrusted action' }))
+    const untrusted = { ...event, senderFrame: { ...event.senderFrame, routingId: 21 } }
+    await expect(handlers.get('dialog:confirm')!(untrusted, { message: 'Untrusted action' }))
+      .rejects.toThrow('trusted workbench frame')
+    await expect(handlers.get('dialog:confirm')!(untrusted, null))
+      .rejects.toThrow('trusted workbench frame')
+    await expect(handlers.get('dialog:alert')!(untrusted, null))
       .rejects.toThrow('trusted workbench frame')
     expect(electron.showProtectedDialog).not.toHaveBeenCalled()
   })

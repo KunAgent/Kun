@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { FileText, Search, X } from 'lucide-react'
+import { X } from 'lucide-react'
+import { KubaiFileText as FileText, KubaiSearch as Search } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { Room, RoomContentReference } from '@shared/rooms-api'
 import { useAgentResource } from './agent-client'

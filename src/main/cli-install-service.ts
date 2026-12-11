@@ -24,6 +24,7 @@ import type {
   CliInstallResult,
   CliInstallStatus
 } from '../shared/cli-install'
+import { assertTrustedWorkbenchSender } from './ipc/app-ipc-handler-utils'
 
 const execFileAsync = promisify(execFile)
 const LINUX_MARKER = '# Kun CLI launcher — managed by Kun'
@@ -44,11 +45,18 @@ export function terminalCommandPromptOptions(): MessageBoxOptions {
   }
 }
 
-export function registerCliInstallIpc(ipcMain: IpcMain): void {
-  ipcMain.handle('cli-install:status', () => cliInstallStatus())
-  ipcMain.handle('cli-install:action', (_event, action: CliInstallAction) =>
-    runCliInstallAction(action)
-  )
+export function registerCliInstallIpc(
+  ipcMain: IpcMain,
+  getMainWindow: () => BrowserWindow | null
+): void {
+  ipcMain.handle('cli-install:status', async (event) => {
+    assertTrustedWorkbenchSender(event, getMainWindow)
+    return cliInstallStatus()
+  })
+  ipcMain.handle('cli-install:action', async (event, action: CliInstallAction) => {
+    assertTrustedWorkbenchSender(event, getMainWindow)
+    return runCliInstallAction(action)
+  })
 }
 
 export async function maybePromptCliInstall(getWindow: () => BrowserWindow | null): Promise<void> {

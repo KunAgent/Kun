@@ -5,7 +5,7 @@ import { Check, ChevronsUpDown, FolderOpen, FolderPlus, FolderSearch, Graduation
 import { confirmDialog } from '../../lib/confirm-dialog'
 import { revealWorkspacePathInFileManager } from '../../lib/open-workspace-path'
 import { useWriteWorkspaceStore, writeBasenameFromPath } from '../../write/write-workspace-store'
-import { normalizePath } from '../../write/write-workspace-store-helpers'
+import { normalizePath, pathsEqual, writeWorkspaceRootKey } from '../../write/write-workspace-store-helpers'
 import { mountWorkSpace } from '../../write/work-session-actions'
 import { RoomPopover } from '../rooms/RoomPopover'
 
@@ -17,7 +17,7 @@ export function useWorkSpaceLabel(): (root: string) => string {
   const defaultWorkspaceRoot = useWriteWorkspaceStore((s) => s.defaultWorkspaceRoot)
   return (root: string): string => {
     const normalized = normalizePath(root)
-    if (normalized === normalizePath(defaultWorkspaceRoot)) return t('writeDefaultSpace')
+    if (pathsEqual(normalized, defaultWorkspaceRoot)) return t('writeDefaultSpace')
     if (normalized.endsWith(DEFAULT_PAPER_SPACE_SUFFIX)) return t('paperWorkspaceDefaultName')
     return writeBasenameFromPath(normalized) || normalized
   }
@@ -47,8 +47,8 @@ export function WorkSpaceSwitcher({ onAddSpace }: { onAddSpace: () => void }): R
   })))
   if (!workspaceRoot) return null
   const current = normalizePath(workspaceRoot)
-  const paperSpaces = new Set(libraries.map(normalizePath))
-  const removable = workspaceRoots.length > 1 && current !== normalizePath(defaultWorkspaceRoot)
+  const paperSpaces = new Set(libraries.map(writeWorkspaceRootKey))
+  const removable = workspaceRoots.length > 1 && !pathsEqual(current, defaultWorkspaceRoot)
   const revealLabel = window.kunGui?.platform === 'darwin' ? t('fileTreeRevealInFinder') : t('fileTreeRevealInFileManager')
 
   const remove = async (): Promise<void> => {
@@ -73,7 +73,7 @@ export function WorkSpaceSwitcher({ onAddSpace }: { onAddSpace: () => void }): R
         <div className="rooms-menu-list work-space-menu">
           <div className="work-space-menu-label">{t('workSpaces')}</div>
           {workspaceRoots.map((root) => {
-            const active = normalizePath(root) === current
+            const active = pathsEqual(root, current)
             return (
               <button key={root} type="button" aria-pressed={active} title={root} data-work-space={root}
                 onClick={() => { close(); if (!active) void mountWorkSpace(root) }}>
@@ -82,7 +82,7 @@ export function WorkSpaceSwitcher({ onAddSpace }: { onAddSpace: () => void }): R
                   <span className="work-space-menu-name">{label(root)}</span>
                   <span className="work-space-menu-path">{parentLabel(root)}</span>
                 </span>
-                {paperSpaces.has(normalizePath(root)) ? (
+                {paperSpaces.has(writeWorkspaceRootKey(root)) ? (
                   <GraduationCap size={14} className="work-space-menu-mark" aria-label={t('workSpaceHasPapers')} />
                 ) : null}
               </button>

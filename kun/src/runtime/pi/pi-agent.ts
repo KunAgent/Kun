@@ -4,8 +4,9 @@
  *
  * Layout decisions:
  * - pi binds `cwd` at spawn and hosts ONE session per process, so the catalog
- *   declares `poolScope: 'workspace'` — the shared runtime keys the pool by
- *   harness+credential+workspace.
+ *   declares `poolScope: 'thread'` — the shared runtime keys the pool by
+ *   harness+credential+thread+workspace so parallel threads never clobber
+ *   each other's active session or permission file.
  * - The `kun-pi-bridge` extension (tool-approval gate) is written under a Kun
  *   config dir and loaded explicitly via `--extension`; `--no-extensions`
  *   blocks whatever the user's own pi config would otherwise load.

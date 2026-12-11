@@ -8,7 +8,7 @@ import type {
 } from '@shared/ade-harnesses'
 import { harnessProfileReady, readyHarnessProfiles } from '@shared/harness-enablement'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
-import { MODEL_REASONING_EFFORTS, type ModelReasoningEffort, type ModelProviderModelProfileV1 } from '@shared/app-settings'
+import { MODEL_REASONING_EFFORTS, MODEL_SERVICE_TIERS, type ModelReasoningEffort, type ModelProviderModelProfileV1, type ModelServiceTier } from '@shared/app-settings'
 import type { HarnessModelInfo } from '../../../../kun/src/contracts/harness-models'
 import { namedClaudeAccountId, type HarnessAccount } from '../../../../kun/src/contracts/harness-accounts'
 import { agentHarnessIdForProviderKind } from './kun-model-provider-groups'
@@ -26,12 +26,24 @@ export function harnessProfileModelCount(profile: KunHarnessEnabledProfileV1,
   return groups?.groups.find((group) => group.providerId === providerId)?.models.length
 }
 
+function harnessProfileServiceTiers(model: HarnessModelInfo): ModelServiceTier[] | undefined {
+  if (!Array.isArray(model.serviceTiers)) return undefined
+  const ids = [...new Set(model.serviceTiers.flatMap((tier) => {
+    const raw = tier.id.trim()
+    const id = raw === 'fast' ? 'priority' : raw
+    return (MODEL_SERVICE_TIERS as readonly string[]).includes(id) ? [id as ModelServiceTier] : []
+  }))]
+  return ids
+}
+
 export function harnessModelProfiles(models: readonly HarnessModelInfo[] = [], nativeReasoning = false): Record<string, ModelProviderModelProfileV1> {
   return Object.fromEntries(models.flatMap((model) => {
     if (!model.inputModalities) return []
     const inputModalities = model.inputModalities.filter((value): value is 'text' | 'image' => value === 'text' || value === 'image')
+    const serviceTiers = harnessProfileServiceTiers(model)
     return [[model.id, { inputModalities, outputModalities: ['text'], supportsToolCalling: true,
       messageParts: inputModalities.includes('image') ? ['text', 'image_url', 'input_image'] : ['text'],
+      ...(serviceTiers ? { serviceTiers } : {}),
       ...(nativeReasoning ? { reasoning: {
         supportedEfforts: (model.reasoningEfforts ?? []).filter((effort): effort is ModelReasoningEffort => MODEL_REASONING_EFFORTS.includes(effort as ModelReasoningEffort)),
         defaultEffort: MODEL_REASONING_EFFORTS.includes(model.defaultReasoningEffort as ModelReasoningEffort) ? model.defaultReasoningEffort as ModelReasoningEffort : 'auto' as const,

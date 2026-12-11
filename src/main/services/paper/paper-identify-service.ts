@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { arxivIdFromDoi, stripArxivVersion } from '../../../shared/paper/paper-ids'
 import { loadPdfJs, readLocalPdfText } from '../write-pdf-text-service'
 
 /**
@@ -8,7 +9,9 @@ import { loadPdfJs, readLocalPdfText } from '../write-pdf-text-service'
  */
 
 const DOI_RE = /\b10\.\d{4,9}\/[A-Za-z0-9._;()/:+-]+\b/g
-const ARXIV_RE = /\barXiv[:\s]?(\d{4}\.\d{4,5})(v\d+)?\b|(?<![\w.])(\d{4}\.\d{4,5})(v\d+)?(?![\w.])/g
+const ARXIV_STAMP_RE = /\barXiv\s*:\s*(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?\s*\[[a-z-]+(?:\.[a-z-]+)?\]/i
+const ARXIV_EXPLICIT_RE = /\barXiv\s*:\s*(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?\b|\barxiv\.org\/(?:abs|pdf|html)\/(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?\b/i
+const REFERENCES_HEADING_RE = /(?:^|\n)\s*(?:references|bibliography|参考文献)\s*(?:\n|$)/i
 const DOI_TRAILING = /[.,;\])}>'"’”]+$/
 
 const IDENTIFY_PAGES = 2
@@ -27,18 +30,20 @@ function cleanDoi(raw: string): string {
   return doi
 }
 
+function stripReferencesTail(text: string): string {
+  const match = REFERENCES_HEADING_RE.exec(text)
+  return match ? text.slice(0, match.index) : text
+}
+
 export function extractIdsFromText(text: string): { doi?: string; arxivId?: string } {
-  const doiMatch = DOI_RE.exec(text)
+  const head = stripReferencesTail(text)
+  const doiMatch = DOI_RE.exec(head)
   DOI_RE.lastIndex = 0
   const doi = doiMatch ? cleanDoi(doiMatch[0]) : undefined
-  let arxivId: string | undefined
-  for (const match of text.matchAll(ARXIV_RE)) {
-    const id = match[1] ?? match[3]
-    if (id) {
-      arxivId = id
-      break
-    }
-  }
+  const stamp = ARXIV_STAMP_RE.exec(head)?.[1]
+  const explicitMatch = stamp ? null : ARXIV_EXPLICIT_RE.exec(head)
+  const rawArxiv = stamp ?? explicitMatch?.[1] ?? explicitMatch?.[2]
+  const arxivId = rawArxiv ? stripArxivVersion(rawArxiv) : (arxivIdFromDoi(doi) ?? undefined)
   return { doi, arxivId }
 }
 

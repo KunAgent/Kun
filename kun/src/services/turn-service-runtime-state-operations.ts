@@ -352,7 +352,10 @@ async ensureGoalContext(this: TurnService, threadId: string, turnId: string, sig
       // is cancelled. Check again inside the serialized section so an aborted
       // turn never gains model-only history after that wait.
       if (signal?.aborted) return
-      const current = await this['deps'].threadStore.get(threadId)
+      const threadStore = this['deps'].threadStore
+      const current = threadStore.getMetadata
+        ? await threadStore.getMetadata(threadId)
+        : await threadStore.get(threadId)
       const turn = current?.turns.find((candidate) => candidate.id === turnId)
       if (!current || !turn || (turn.status !== 'queued' && turn.status !== 'running')) return
       const text = goalContextInstruction(current.goal)

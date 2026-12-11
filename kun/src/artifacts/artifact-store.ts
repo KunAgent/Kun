@@ -9,10 +9,10 @@
  * file-backed store (persistent, survives restart for replay/audit).
  */
 
-import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, rm, writeFile, stat as fsStat, open as fsOpen } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, stat as fsStat, open as fsOpen } from 'node:fs/promises'
 import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { atomicWriteFile } from '../adapters/file/atomic-write.js'
 import { artifactId, summarizeForModel, type ArtifactSummary } from './artifact-summary.js'
 import { applyPosixMode } from '../security/posix-permissions.js'
 
@@ -62,6 +62,8 @@ export type ReadRangeOptions = {
   /** 1-indexed inclusive line range (takes precedence over byte offset). */
   startLine?: number
   endLine?: number
+  /** Optional raw byte ceiling for line-range reads. */
+  maxBytes?: number
 }
 
 export interface ArtifactStore {
@@ -111,6 +113,31 @@ export type BoundedArtifactRead = {
  * the decoded string) so the cursor is exact even when a byte slice lands on a
  * multibyte UTF-8 boundary.
  */
+type RawByteWindowResult = {
+  content: string
+  bytesConsumed: number
+}
+
+type RawLineWindowResult = {
+  content: string
+  endLine: number
+  byteTruncated: boolean
+  nextOffset?: number
+}
+
+const READ_BYTE_WINDOW = Symbol('readArtifactByteWindow')
+const READ_LINE_WINDOW = Symbol('readArtifactLineWindow')
+const NEWLINE_BYTE = 0x0a
+const NEWLINE_BUFFER = Buffer.from([NEWLINE_BYTE])
+
+function assertFiniteRangeOption(name: string, value: number | undefined): number | undefined {
+  if (value === undefined) return undefined
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`artifact read range "${name}" must be a finite number`)
+  }
+  return Math.floor(value)
+}
+
 export async function readArtifactBounded(
   store: ArtifactStore,
   id: string,
@@ -119,23 +146,101 @@ export async function readArtifactBounded(
 ): Promise<BoundedArtifactRead | null> {
   const lineMode = requested.startLine !== undefined || requested.endLine !== undefined
   if (lineMode) {
-    const startLine = Math.max(1, requested.startLine ?? 1)
-    const requestedEnd = requested.endLine ?? startLine + ARTIFACT_MAX_READ_LINES - 1
+    const startLine = Math.max(1, assertFiniteRangeOption('startLine', requested.startLine) ?? 1)
+    const requestedEnd =
+      assertFiniteRangeOption('endLine', requested.endLine) ??
+      startLine + ARTIFACT_MAX_READ_LINES - 1
+    if (requestedEnd < startLine) {
+      const exists = await store.readRange(id, { startLine, endLine: requestedEnd })
+      if (exists === null) return null
+      return { content: '', range: { startLine, endLine: requestedEnd }, truncated: false }
+    }
     const endLine = Math.min(requestedEnd, startLine + ARTIFACT_MAX_READ_LINES - 1)
-    const range: ReadRangeOptions = { startLine, endLine }
-    const content = await store.readRange(id, range)
-    if (content === null) return null
-    const truncated = endLine < meta.lineCount
-    return { content, range, truncated, ...(truncated ? { nextStartLine: endLine + 1 } : {}) }
+    const maxBytes = Math.min(
+      Math.max(0, assertFiniteRangeOption('maxBytes', requested.maxBytes) ?? ARTIFACT_MAX_READ_BYTES),
+      ARTIFACT_MAX_READ_BYTES
+    )
+    const lineWindowStore = store as ArtifactStore & {
+      [READ_LINE_WINDOW]?: (
+        id: string,
+        startLine: number,
+        endLine: number,
+        maxBytes: number
+      ) => Promise<RawLineWindowResult | null>
+    }
+    if (typeof lineWindowStore[READ_LINE_WINDOW] === 'function') {
+      const result = await lineWindowStore[READ_LINE_WINDOW](id, startLine, endLine, maxBytes)
+      if (result === null) return null
+      const range: ReadRangeOptions = { startLine, endLine: result.endLine }
+      const hasMoreLines = result.endLine < meta.lineCount
+      const truncated = result.byteTruncated || hasMoreLines
+      const partialLine = result.nextOffset !== undefined
+      return {
+        content: result.content,
+        range,
+        truncated,
+        ...(partialLine ? { nextOffset: result.nextOffset } : {}),
+        ...(!partialLine && hasMoreLines ? { nextStartLine: result.endLine + 1 } : {})
+      }
+    }
+    const rawContent = await store.readRange(id, { startLine, endLine, maxBytes })
+    if (rawContent === null) return null
+    const rawBuffer = Buffer.from(rawContent, 'utf8')
+    let content = rawContent
+    let actualEndLine = endLine
+    let byteTruncated = false
+    let partialLine = false
+    if (rawBuffer.length > maxBytes) {
+      byteTruncated = true
+      const sliced = sliceLineWindowFromBuffer(rawBuffer, 1, endLine - startLine + 1, maxBytes)
+      content = sliced.content
+      actualEndLine = startLine + sliced.endLine - 1
+      partialLine = sliced.nextOffset !== undefined
+    } else if (rawContent.length > 0 && startLine <= meta.lineCount) {
+      const expectedLines = Math.min(endLine, meta.lineCount) - startLine + 1
+      const returnedLines = rawContent.split('\n').length
+      if (returnedLines < expectedLines) {
+        byteTruncated = true
+        actualEndLine = startLine + returnedLines - 1
+      }
+    }
+    const range: ReadRangeOptions = { startLine, endLine: actualEndLine }
+    const hasMoreLines = actualEndLine < meta.lineCount
+    const truncated = byteTruncated || hasMoreLines
+    return {
+      content,
+      range,
+      truncated,
+      ...(!partialLine && hasMoreLines ? { nextStartLine: actualEndLine + 1 } : {})
+    }
   }
-  const offset = Math.max(0, requested.offset ?? 0)
-  const requestedLen = requested.length ?? ARTIFACT_MAX_READ_BYTES
+  const offset = Math.max(0, assertFiniteRangeOption('offset', requested.offset) ?? 0)
+  const requestedLen = assertFiniteRangeOption('length', requested.length) ?? ARTIFACT_MAX_READ_BYTES
   const length = Math.min(Math.max(0, requestedLen), ARTIFACT_MAX_READ_BYTES)
-  const content = await store.readRange(id, { offset, length })
-  if (content === null) return null
-  const bytesConsumed = Buffer.byteLength(content, 'utf8')
+  const byteWindowStore = store as ArtifactStore & {
+    [READ_BYTE_WINDOW]?: (
+      id: string,
+      offset: number,
+      length: number
+    ) => Promise<RawByteWindowResult | null>
+  }
+  let content: string
+  let bytesConsumed: number
+  if (typeof byteWindowStore[READ_BYTE_WINDOW] === 'function') {
+    const result = await byteWindowStore[READ_BYTE_WINDOW](id, offset, length)
+    if (result === null) return null
+    content = result.content
+    bytesConsumed = result.bytesConsumed
+  } else {
+    const raw = await store.readRange(id, { offset, length })
+    if (raw === null) return null
+    content = raw
+    bytesConsumed = Math.min(length, Math.max(0, meta.byteSize - offset))
+  }
   const range: ReadRangeOptions = { offset, length: bytesConsumed }
-  const truncated = offset + bytesConsumed < meta.byteSize
+  const truncated = bytesConsumed > 0
+    ? offset + bytesConsumed < meta.byteSize
+    : length === 0 && offset < meta.byteSize
   return { content, range, truncated, ...(truncated ? { nextOffset: offset + bytesConsumed } : {}) }
 }
 
@@ -194,17 +299,20 @@ function normalizeOwners(values: readonly string[] | undefined): string[] {
 
 function sliceContent(content: string, options: ReadRangeOptions): string {
   if (options.startLine !== undefined || options.endLine !== undefined) {
-    const lines = content.split('\n')
-    const start = Math.max(1, options.startLine ?? 1)
-    const end = Math.min(lines.length, options.endLine ?? lines.length)
-    if (start > end) return ''
-    return lines.slice(start - 1, end).join('\n')
+    const start = Math.max(1, assertFiniteRangeOption('startLine', options.startLine) ?? 1)
+    const end = assertFiniteRangeOption('endLine', options.endLine) ?? Number.MAX_SAFE_INTEGER
+    const maxBytes = options.maxBytes !== undefined
+      ? Math.max(0, assertFiniteRangeOption('maxBytes', options.maxBytes)!)
+      : undefined
+    return sliceLineWindowFromBuffer(Buffer.from(content, 'utf8'), start, end, maxBytes).content
   }
   if (options.offset !== undefined || options.length !== undefined) {
     const buffer = Buffer.from(content, 'utf8')
-    const offset = Math.max(0, options.offset ?? 0)
-    const length = options.length !== undefined ? Math.max(0, options.length) : buffer.length - offset
-    return decodeUtf8Window(buffer.subarray(offset, offset + length + 3), length)
+    const offset = Math.max(0, assertFiniteRangeOption('offset', options.offset) ?? 0)
+    const rawLength = assertFiniteRangeOption('length', options.length)
+    const length = rawLength !== undefined ? Math.max(0, rawLength) : Math.max(0, buffer.length - offset)
+    const slice = buffer.subarray(offset, offset + length + 3)
+    return decodeUtf8WindowWithBytes(slice, length, offset + slice.length >= buffer.length).content
   }
   return content
 }
@@ -278,6 +386,30 @@ export class InMemoryArtifactStore implements ArtifactStore {
     return sliceContent(content, options)
   }
 
+  async [READ_BYTE_WINDOW](
+    id: string,
+    offset: number,
+    length: number
+  ): Promise<RawByteWindowResult | null> {
+    const content = this.contents.get(id)
+    if (content === undefined) return null
+    const buffer = Buffer.from(content, 'utf8')
+    const start = Math.max(0, Math.min(offset, buffer.length))
+    const slice = buffer.subarray(start, start + length + 3)
+    return decodeUtf8WindowWithBytes(slice, length, start + slice.length >= buffer.length)
+  }
+
+  async [READ_LINE_WINDOW](
+    id: string,
+    startLine: number,
+    endLine: number,
+    maxBytes: number
+  ): Promise<RawLineWindowResult | null> {
+    const content = this.contents.get(id)
+    if (content === undefined) return null
+    return sliceLineWindowFromBuffer(Buffer.from(content, 'utf8'), startLine, endLine, maxBytes)
+  }
+
   async stat(id: string): Promise<StoredArtifactMeta | null> {
     return this.metas.get(id) ?? null
   }
@@ -331,30 +463,29 @@ export class FileArtifactStore implements ArtifactStore {
       if (!deduped) {
         meta = buildMeta(input, id, this.nowIso)
         await this.enforceQuota(meta.byteSize)
-        const suffix = `${process.pid}.${randomUUID()}.tmp`
-        const contentTemporaryPath = `${this.contentPath(id)}.${suffix}`
-        const metaTemporaryPath = `${this.metaPath(id)}.${suffix}`
-        try {
-          await writeFile(contentTemporaryPath, input.content, { encoding: 'utf8', mode: 0o600 })
-          await writeFile(metaTemporaryPath, JSON.stringify(meta), { encoding: 'utf8', mode: 0o600 })
-          await rename(contentTemporaryPath, this.contentPath(id))
-          await rename(metaTemporaryPath, this.metaPath(id))
-          this.indexArtifactMeta(meta)
-        } finally {
-          await Promise.all([
-            rm(contentTemporaryPath, { force: true }),
-            rm(metaTemporaryPath, { force: true })
-          ]).catch(() => undefined)
-        }
+        await atomicWriteFile(this.contentPath(id), input.content)
+        await atomicWriteFile(this.metaPath(id), JSON.stringify(meta))
+        this.indexArtifactMeta(meta)
       } else {
-        meta = (await this.stat(id)) ?? buildMeta(input, id, this.nowIso)
-        const next = mergeMeta(meta, input)
-        if (next !== meta) {
+        const existingMeta = await this.stat(id)
+        if (existingMeta) {
+          const next = mergeMeta(existingMeta, input)
           meta = next
-          await writeFile(this.metaPath(id), JSON.stringify(meta), {
-            encoding: 'utf8',
-            mode: 0o600
-          })
+          if (next !== existingMeta) {
+            await atomicWriteFile(this.metaPath(id), JSON.stringify(meta))
+            this.indexArtifactMeta(meta)
+          }
+        } else {
+          // Existing `.bin` had corrupt metadata: historical owners/origins are
+          // unknown, so do not opt into linked retention or claim full history.
+          const {
+            retention: _retention,
+            linkedOwners: _linkedOwners,
+            originHistoryComplete: _originHistoryComplete,
+            ...rebuilt
+          } = buildMeta(input, id, this.nowIso)
+          meta = rebuilt
+          await atomicWriteFile(this.metaPath(id), JSON.stringify(meta))
           this.indexArtifactMeta(meta)
         }
       }
@@ -423,10 +554,7 @@ export class FileArtifactStore implements ArtifactStore {
           continue
         }
         const updated: StoredArtifactMeta = { ...current, linkedOwners }
-        await writeFile(this.metaPath(current.id), JSON.stringify(updated), {
-          encoding: 'utf8',
-          mode: 0o600
-        })
+        await atomicWriteFile(this.metaPath(current.id), JSON.stringify(updated))
         this.indexArtifactMeta(updated)
       }
       return { released, deleted }
@@ -436,16 +564,48 @@ export class FileArtifactStore implements ArtifactStore {
   async readRange(id: string, options: ReadRangeOptions): Promise<string | null> {
     if (!isValidArtifactId(id)) return null
     if (options.startLine !== undefined || options.endLine !== undefined) {
-      return this.readLineRange(id, options.startLine, options.endLine)
+      const start = Math.max(1, assertFiniteRangeOption('startLine', options.startLine) ?? 1)
+      const end = assertFiniteRangeOption('endLine', options.endLine) ?? Number.MAX_SAFE_INTEGER
+      const maxBytes = options.maxBytes !== undefined
+        ? Math.max(0, assertFiniteRangeOption('maxBytes', options.maxBytes)!)
+        : undefined
+      const result = await this.readLineRange(id, start, end, maxBytes)
+      return result?.content ?? null
     }
     if (options.offset !== undefined || options.length !== undefined) {
-      return this.readByteRange(id, options.offset ?? 0, options.length)
+      const offset = Math.max(0, assertFiniteRangeOption('offset', options.offset) ?? 0)
+      const rawLength = assertFiniteRangeOption('length', options.length)
+      const result = await this.readByteRange(id, offset, rawLength)
+      return result?.content ?? null
     }
     return this.get(id)
   }
 
+  async [READ_BYTE_WINDOW](
+    id: string,
+    offset: number,
+    length: number
+  ): Promise<RawByteWindowResult | null> {
+    if (!isValidArtifactId(id)) return null
+    return this.readByteRange(id, offset, length)
+  }
+
+  async [READ_LINE_WINDOW](
+    id: string,
+    startLine: number,
+    endLine: number,
+    maxBytes: number
+  ): Promise<RawLineWindowResult | null> {
+    if (!isValidArtifactId(id)) return null
+    return this.readLineRange(id, startLine, endLine, maxBytes)
+  }
+
   /** True seek read of a byte window — never loads the whole artifact. */
-  private async readByteRange(id: string, offset: number, length?: number): Promise<string | null> {
+  private async readByteRange(
+    id: string,
+    offset: number,
+    length?: number
+  ): Promise<RawByteWindowResult | null> {
     let handle: import('node:fs/promises').FileHandle | undefined
     try {
       handle = await fsOpen(this.contentPath(id), 'r')
@@ -453,10 +613,12 @@ export class FileArtifactStore implements ArtifactStore {
       const start = Math.max(0, Math.min(offset, size))
       const want = length !== undefined ? Math.max(0, length) : size - start
       const count = Math.min(want + 3, size - start)
-      if (count <= 0) return ''
+      if (count <= 0) return { content: '', bytesConsumed: 0 }
       const buffer = Buffer.alloc(count)
-      await handle.read(buffer, 0, count, start)
-      return decodeUtf8Window(buffer, want)
+      const { bytesRead } = await handle.read(buffer, 0, count, start)
+      if (bytesRead <= 0) return { content: '', bytesConsumed: 0 }
+      const slice = buffer.subarray(0, bytesRead)
+      return decodeUtf8WindowWithBytes(slice, want, start + bytesRead >= size)
     } catch {
       return null
     } finally {
@@ -465,14 +627,18 @@ export class FileArtifactStore implements ArtifactStore {
   }
 
   /**
-   * Stream a 1-indexed inclusive line window, stopping once `endLine` is read —
-   * so a small slice of a multi-GB artifact stays cheap. Only the selected
-   * lines are buffered.
+   * Stream a 1-indexed inclusive line window, stopping once `endLine` or
+   * `maxBytes` is reached — skipping earlier lines in O(1) memory without
+   * decoding them so a huge single line can never OOM the process.
    */
-  private async readLineRange(id: string, startLine?: number, endLine?: number): Promise<string | null> {
+  private async readLineRange(
+    id: string,
+    startLine?: number,
+    endLine?: number,
+    maxBytes?: number
+  ): Promise<RawLineWindowResult | null> {
     const start = Math.max(1, startLine ?? 1)
     const end = endLine ?? Number.MAX_SAFE_INTEGER
-    if (start > end) return ''
     let handle: import('node:fs/promises').FileHandle | undefined
     try {
       handle = await fsOpen(this.contentPath(id), 'r')
@@ -480,33 +646,16 @@ export class FileArtifactStore implements ArtifactStore {
       return null
     }
     try {
-      const collected: string[] = []
-      let lineNo = 1
-      let pending = ''
-      // Decode incrementally so a multibyte UTF-8 sequence split across a 64KiB
-      // read boundary is buffered and stitched, not turned into replacement
-      // characters.
-      const decoder = new StringDecoder('utf8')
+      if (start > end) return { content: '', endLine: end, byteTruncated: false }
+      const collector = new LineWindowCollector(start, end, maxBytes)
       const chunk = Buffer.alloc(64 * 1_024)
       for (;;) {
         const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
         if (bytesRead === 0) break
-        pending += decoder.write(chunk.subarray(0, bytesRead))
-        let nl = pending.indexOf('\n')
-        while (nl !== -1) {
-          const line = pending.slice(0, nl)
-          if (lineNo >= start && lineNo <= end) collected.push(line)
-          lineNo += 1
-          if (lineNo > end) return collected.join('\n')
-          pending = pending.slice(nl + 1)
-          nl = pending.indexOf('\n')
-        }
+        const done = collector.push(chunk.subarray(0, bytesRead))
+        if (done) return done
       }
-      // Flush any bytes the decoder was holding for an incomplete sequence.
-      pending += decoder.end()
-      // Trailing line without a final newline.
-      if (lineNo >= start && lineNo <= end && pending.length > 0) collected.push(pending)
-      return collected.join('\n')
+      return collector.finish()
     } catch {
       return null
     } finally {
@@ -517,7 +666,8 @@ export class FileArtifactStore implements ArtifactStore {
   async stat(id: string): Promise<StoredArtifactMeta | null> {
     if (!isValidArtifactId(id)) return null
     try {
-      return JSON.parse(await readFile(this.metaPath(id), 'utf8')) as StoredArtifactMeta
+      const parsed: unknown = JSON.parse(await readFile(this.metaPath(id), 'utf8'))
+      return isValidStoredArtifactMeta(parsed, id) ? parsed : null
     } catch {
       return null
     }
@@ -536,8 +686,8 @@ export class FileArtifactStore implements ArtifactStore {
         const entry = entries[nextIndex]!
         nextIndex += 1
         try {
-          const meta = JSON.parse(await readFile(join(this.dir, entry), 'utf8')) as StoredArtifactMeta
-          if (meta && isValidArtifactId(meta.id)) metas.push(meta)
+          const meta: unknown = JSON.parse(await readFile(join(this.dir, entry), 'utf8'))
+          if (isValidStoredArtifactMeta(meta)) metas.push(meta)
         } catch {
           // Ignore corrupt or concurrently removed metadata files.
         }
@@ -609,16 +759,254 @@ export class FileArtifactStore implements ArtifactStore {
   }
 }
 
-function decodeUtf8Window(buffer: Buffer, requestedBytes: number): string {
-  const decode = (bytes: Buffer): string => {
-    const decoder = new StringDecoder('utf8')
-    return decoder.write(bytes)
+class LineWindowCollector {
+  private lineNo = 1
+  private fileOffset = 0
+  private windowStartOffset = 0
+  private windowStarted = false
+  private readonly completedChunks: Buffer[] = []
+  private completedBytes = 0
+  private completedLineCount = 0
+  private currentLineChunks: Buffer[] = []
+  private currentLineBytes = 0
+
+  constructor(
+    private readonly start: number,
+    private readonly end: number,
+    private readonly maxBytes?: number
+  ) {}
+
+  push(chunk: Buffer): RawLineWindowResult | null {
+    let pos = 0
+    while (pos < chunk.length) {
+      if (this.lineNo < this.start) {
+        const nl = chunk.indexOf(NEWLINE_BYTE, pos)
+        if (nl === -1) {
+          this.fileOffset += chunk.length - pos
+          return null
+        }
+        this.fileOffset += nl - pos + 1
+        this.lineNo += 1
+        pos = nl + 1
+        continue
+      }
+      if (!this.windowStarted) {
+        this.windowStarted = true
+        this.windowStartOffset = this.fileOffset
+      }
+      const nl = chunk.indexOf(NEWLINE_BYTE, pos)
+      const segEnd = nl === -1 ? chunk.length : nl
+      const seg = chunk.subarray(pos, segEnd)
+      const separatorBytes = this.completedLineCount > 0 ? 1 : 0
+      if (
+        this.maxBytes !== undefined &&
+        this.completedBytes + separatorBytes + this.currentLineBytes + seg.length > this.maxBytes
+      ) {
+        if (this.completedLineCount > 0) {
+          return {
+            content: Buffer.concat(this.completedChunks, this.completedBytes).toString('utf8'),
+            endLine: this.start + this.completedLineCount - 1,
+            byteTruncated: true
+          }
+        }
+        if (this.maxBytes === 0) {
+          return {
+            content: '',
+            endLine: this.start,
+            byteTruncated: true,
+            nextOffset: this.windowStartOffset
+          }
+        }
+        const firstByte = this.currentLineChunks[0]?.[0] ?? seg[0]
+        const firstCharLimit = firstByte !== undefined
+          ? Math.min(this.maxBytes + 3, Math.max(this.maxBytes, utf8CharByteLength(firstByte)))
+          : this.maxBytes
+        const take = Math.max(0, Math.min(seg.length, firstCharLimit - this.currentLineBytes))
+        if (take > 0) {
+          this.currentLineChunks.push(Buffer.from(seg.subarray(0, take)))
+          this.currentLineBytes += take
+        }
+        if (take === seg.length && nl === -1) {
+          this.fileOffset += chunk.length - pos
+          return null
+        }
+        const reachedLineEnd = nl !== -1 && take === seg.length
+        const raw = Buffer.concat(this.currentLineChunks, this.currentLineBytes)
+        const decoded = decodeUtf8WindowWithBytes(raw, this.maxBytes, reachedLineEnd)
+        if (reachedLineEnd && decoded.bytesConsumed === raw.length) {
+          this.currentLineChunks = [raw]
+          this.currentLineBytes = raw.length
+          this.commitCurrentLine()
+          this.fileOffset += nl - pos + 1
+          this.lineNo += 1
+          return {
+            content: decoded.content,
+            endLine: this.start,
+            byteTruncated: this.lineNo <= this.end
+          }
+        }
+        return {
+          content: decoded.content,
+          endLine: this.start,
+          byteTruncated: true,
+          nextOffset: this.windowStartOffset + decoded.bytesConsumed
+        }
+      }
+      if (seg.length > 0) {
+        this.currentLineChunks.push(Buffer.from(seg))
+        this.currentLineBytes += seg.length
+      }
+      if (nl === -1) {
+        this.fileOffset += chunk.length - pos
+        return null
+      }
+      this.commitCurrentLine()
+      this.fileOffset += nl - pos + 1
+      this.lineNo += 1
+      pos = nl + 1
+      if (this.lineNo > this.end) {
+        return {
+          content: Buffer.concat(this.completedChunks, this.completedBytes).toString('utf8'),
+          endLine: this.end,
+          byteTruncated: false
+        }
+      }
+    }
+    return null
   }
-  const bounded = buffer.subarray(0, Math.min(requestedBytes, buffer.length))
-  const text = decode(bounded)
-  if (text || bounded.length === 0 || buffer.length <= bounded.length) return text
+
+  finish(): RawLineWindowResult {
+    if (
+      this.maxBytes !== undefined &&
+      this.completedLineCount === 0 &&
+      this.lineNo === this.start &&
+      this.currentLineBytes > this.maxBytes
+    ) {
+      const raw = Buffer.concat(this.currentLineChunks, this.currentLineBytes)
+      const decoded = decodeUtf8WindowWithBytes(raw, this.maxBytes, true)
+      if (decoded.bytesConsumed < raw.length) {
+        return {
+          content: decoded.content,
+          endLine: this.start,
+          byteTruncated: true,
+          nextOffset: this.windowStartOffset + decoded.bytesConsumed
+        }
+      }
+      return {
+        content: decoded.content,
+        endLine: this.start,
+        byteTruncated: false
+      }
+    }
+    if (this.lineNo >= this.start && this.lineNo <= this.end && this.currentLineBytes > 0) {
+      this.commitCurrentLine()
+    }
+    return {
+      content: Buffer.concat(this.completedChunks, this.completedBytes).toString('utf8'),
+      endLine: this.end,
+      byteTruncated: false
+    }
+  }
+
+  private commitCurrentLine(): void {
+    if (this.completedLineCount > 0) {
+      this.completedChunks.push(NEWLINE_BUFFER)
+      this.completedBytes += 1
+    }
+    if (this.currentLineChunks.length > 0) {
+      this.completedChunks.push(...this.currentLineChunks)
+      this.completedBytes += this.currentLineBytes
+      this.currentLineChunks = []
+      this.currentLineBytes = 0
+    }
+    this.completedLineCount += 1
+  }
+}
+
+function sliceLineWindowFromBuffer(
+  buffer: Buffer,
+  start: number,
+  end: number,
+  maxBytes?: number
+): RawLineWindowResult {
+  if (start > end) return { content: '', endLine: end, byteTruncated: false }
+  const collector = new LineWindowCollector(start, end, maxBytes)
+  return collector.push(buffer) ?? collector.finish()
+}
+
+function isValidStoredArtifactMeta(
+  value: unknown,
+  expectedId?: string
+): value is StoredArtifactMeta {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const candidate = value as Partial<StoredArtifactMeta>
+  if (typeof candidate.id !== 'string' || !isValidArtifactId(candidate.id)) return false
+  if (expectedId !== undefined && candidate.id !== expectedId) return false
+  if (
+    typeof candidate.byteSize !== 'number' ||
+    !Number.isFinite(candidate.byteSize) ||
+    candidate.byteSize < 0
+  ) {
+    return false
+  }
+  if (
+    typeof candidate.lineCount !== 'number' ||
+    !Number.isFinite(candidate.lineCount) ||
+    candidate.lineCount < 0
+  ) {
+    return false
+  }
+  return true
+}
+
+function utf8CharByteLength(lead: number): number {
+  if (lead >= 0xc2 && lead <= 0xdf) return 2
+  if (lead >= 0xe0 && lead <= 0xef) return 3
+  if (lead >= 0xf0 && lead <= 0xf4) return 4
+  return 1
+}
+
+function pendingIncompleteUtf8TailBytes(bytes: Buffer): number {
+  const maxCheck = Math.min(3, bytes.length)
+  for (let tailLen = maxCheck; tailLen >= 1; tailLen -= 1) {
+    const tail = bytes.subarray(bytes.length - tailLen)
+    const lead = tail[0]!
+    if (lead < 0x80 || (lead & 0xc0) === 0x80) continue
+    const decoder = new StringDecoder('utf8')
+    if (decoder.write(tail) === '') return tailLen
+  }
+  return 0
+}
+
+function decodeUtf8WindowWithBytes(
+  buffer: Buffer,
+  requestedBytes: number,
+  atEof: boolean
+): RawByteWindowResult {
+  const boundedLen = Math.min(requestedBytes, buffer.length)
+  if (boundedLen === 0) return { content: '', bytesConsumed: 0 }
+  const bounded = buffer.subarray(0, boundedLen)
+  const boundedAtEof = atEof && boundedLen === buffer.length
+  const decoder = new StringDecoder('utf8')
+  const text = boundedAtEof
+    ? decoder.write(bounded) + decoder.end()
+    : decoder.write(bounded)
+  if (text.length > 0 || boundedAtEof) {
+    const pending = boundedAtEof ? 0 : pendingIncompleteUtf8TailBytes(bounded)
+    return { content: text, bytesConsumed: boundedLen - pending }
+  }
   // Very small ranges can end before the first multibyte code point completes.
   // Include that one complete character so the cursor advances without losing
   // bytes or looping forever; the overrun is at most three bytes.
-  return decode(buffer.subarray(0, Math.min(requestedBytes + 3, buffer.length)))
+  const extendedLen = Math.min(requestedBytes + 3, buffer.length)
+  const extended = buffer.subarray(0, extendedLen)
+  const extendedAtEof = atEof && extendedLen === buffer.length
+  const extendedDecoder = new StringDecoder('utf8')
+  const extendedText = extendedAtEof
+    ? extendedDecoder.write(extended) + extendedDecoder.end()
+    : extendedDecoder.write(extended)
+  const pending = extendedAtEof ? 0 : pendingIncompleteUtf8TailBytes(extended)
+  const consumed = extendedLen - pending
+  if (consumed > 0) return { content: extendedText, bytesConsumed: consumed }
+  return { content: extendedText + extendedDecoder.end(), bytesConsumed: extendedLen }
 }

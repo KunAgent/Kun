@@ -165,6 +165,7 @@ export function syncCheckpointCleanupTimer(settings: AppSettingsV1): void {
 }
 
 export const runtimeShutdown = new ManagedRuntimeShutdownCoordinator(async () => {
+  mainState.disposeRuntimeIdleController?.()
   const terminal = runtimeShutdown.isQuitRequested || runtimeShutdown.isStorageRelocationQuit
   desktopProcessStack.beginStop(terminal)
   beginOwnedProcessShutdown()

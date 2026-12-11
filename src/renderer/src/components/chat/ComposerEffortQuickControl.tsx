@@ -4,7 +4,8 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { TFunction } from 'i18next'
-import { ChevronRight, RotateCcw, Zap } from 'lucide-react'
+import { ChevronRight, RotateCcw } from 'lucide-react'
+import { KubaiZap as Zap } from '../icons/kubai-main-icons'
 import { ComposerPickerPortalContext } from './composer-picker-portal-context'
 import type { ComposerFastModeState } from './composer-fast-mode'
 import {

@@ -111,20 +111,25 @@ export const kunRuntimeAdapter = {
     return refreshResolvedKunRuntime(settings)
   },
 
-  async stopSharedAndWait(settings: AppSettingsV1, stillNeeded?: () => boolean): Promise<void> {
+  async stopSharedAndWait(settings: AppSettingsV1, stillNeeded?: () => boolean, preserveRoomReminders = false): Promise<void> {
     const child = currentKunChild()
     if (!child) return
     const discovery = getKunServiceManagerBinding()?.discovery
     if (!child.pid || !discovery) throw runtimeStopDeferred()
-    const expiresAt = await reserveIdleRuntimeStop({
-      manager: { discovery }, pid: child.pid,
+    const reservation = await reserveIdleRuntimeStop({
+      manager: { discovery }, pid: child.pid, preserveRoomReminders,
       baseUrl: getRuntimeBaseUrlForSettings(settings), headers: runtimeAuthHeaders(settings)
     })
     // Keep the full 15s stop budget inside the reservation. Do not yield
     // between checking the exact child and signalling it.
     if (currentKunChild() !== child || getKunServiceManagerBinding()?.discovery !== discovery ||
-        expiresAt - Date.now() < 15_000 || stillNeeded?.() === false) throw runtimeStopDeferred()
+        reservation.expiresAt - Date.now() < 15_000 || stillNeeded?.() === false) {
+      // Best-effort rollback of this reservation only; expiry remains the fallback.
+      await reservation.release().catch(() => undefined)
+      throw runtimeStopDeferred()
+    }
     await stopKunChildAndWait()
+    await reservation.release().catch(() => undefined)
   },
 
   /**

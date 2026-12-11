@@ -1,3 +1,4 @@
+import type { PatrolRead } from './patrol-reader.js'
 import type { SecretEncryptor } from '../security/secret-store.js'
 import { GitHubScopeSchema, GITHUB_ACCOUNT_CONTEXT, GITHUB_SHARING_POLICY, githubScopeContext,
   sameGitHubAuthorizationContext, type GitHubAuthorizationContext, type GitHubConnectionStatus,
@@ -33,6 +34,19 @@ export class GitHubAppService {
     if (options.config) this.client = new GitHubAppClient(options.config, options.fetchImpl, this.now)
   }
   async initialize(): Promise<void> { await this.store.read() }
+  readonly readPatrol: PatrolRead = async (roomId, config, expectedId, window) => {
+    const scopeId = `room:${roomId}`
+    if (!(await this.status(scopeId)).connected) throw new GitHubAppError('reconnect_required', 'Reconnect GitHub to continue')
+    return this.withAccess(scopeId, async (token, fence) => {
+      const status = await this.status(scopeId, true)
+      fence()
+      if (!status.connected) throw new GitHubAppError('reconnect_required', 'Reconnect GitHub to continue')
+      if (!status.allowModelSharing || !status.repositories.some(repo => repo.toLowerCase() === config.repository)) {
+        throw new GitHubAppError('repository_permission', 'Repository is outside the authorized GitHub inventory')
+      }
+      return this.client!.patrol(token, fence, config, expectedId, window)
+    })
+  }
   async status(scopeId?: string, refresh = false): Promise<GitHubConnectionStatus> {
     if (scopeId) GitHubScopeSchema.parse(scopeId)
     if (refresh && this.client && (await this.store.read()).tokens) {

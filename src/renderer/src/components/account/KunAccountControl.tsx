@@ -2,8 +2,6 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from 'react-dom'
 import { bodyZoom } from '../../lib/body-zoom'
 import { useChatStore } from '../../store/chat-store'
-import { openWardrobePage } from '../wardrobe/wardrobe-route'
-import type { WardrobeTabRequest } from '../wardrobe/wardrobe-tab-request'
 import { useKunAccount, type KunAccountAction } from './useKunAccount'
 import { KunAccountPanel, KunAccountPanelClose } from './KunAccountPanel'
 import { KunAccountGuestMenu, KunAccountMenu } from './KunAccountMenu'
@@ -20,8 +18,7 @@ export function kunAccountAvailable(): boolean {
 }
 
 /**
- * The sidebar's Kun account: the footer card is the account, and its menu holds the wardrobe,
- * the shop, invitations and the account itself. The same panel follows the browser sign-in live.
+ * The sidebar's Kun account menu also follows the browser sign-in live.
  * `compact` is the one-line form for theme packs with their own sidebar scene. In the footer dock the
  * card carries Settings (`accessory`) and the menu lists it too (`onOpenSettings`).
  */
@@ -149,10 +146,6 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
     setManageFailed(false)
     void api.openAccountCenter().then(() => close(false), () => setManageFailed(true))
   }
-  const navigate = (tab: WardrobeTabRequest) => {
-    close(false)
-    openWardrobePage(tab)
-  }
   // Up and down walk the menu's buttons, wrapping at either end.
   const walk = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -197,12 +190,12 @@ export function KunAccountControl({ variant = 'card', accessory, onOpenSettings 
         >
           {view === 'menu' ? (
             <KunAccountMenu state={state} busy={busy} titleId={titleId} platform={platform} refreshed={refreshed} manageFailed={manageFailed}
-              onAction={act} onNavigate={navigate} onManage={manage}
+              onAction={act} onManage={manage}
               onOpenSettings={onOpenSettings ? () => { close(false); onOpenSettings() } : undefined} />
           ) : view === 'guest' ? (
             <>
               <KunAccountPanelClose onClose={() => close()} />
-              <KunAccountGuestMenu state={state} busy={busy} titleId={titleId} platform={platform} onAction={act} onNavigate={navigate} />
+              <KunAccountGuestMenu state={state} busy={busy} titleId={titleId} platform={platform} onAction={act} />
             </>
           ) : (
             <>

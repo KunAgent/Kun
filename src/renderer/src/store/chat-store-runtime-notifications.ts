@@ -4,6 +4,7 @@ import i18n from '../i18n'
 import { describeRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import { normalizeWorkspaceRoot } from '../lib/workspace-path'
 import type { TurnCompleteNotificationSource } from '@shared/kun-gui-api'
+import type { AppSettingsV1 } from '@shared/app-settings'
 import type { ChatState, WriteAssistantMessageContext } from './chat-store-types'
 import { activityFeedCoversThread } from './activity-store'
 import { isAutoPlanIntermediatePlanCompletion } from '../plan/auto-plan-build-intents'
@@ -172,15 +173,32 @@ export function isInterruptSettledError(error: unknown, message: string): boolea
     lowered.includes('canceled')
 }
 
+function activeWriteWorkspace(write: AppSettingsV1['write'], fallbackWorkspaceRoot: string): string {
+  return normalizeWorkspaceRoot(
+    write.activeWorkspaceRoot || write.defaultWorkspaceRoot || write.workspaces[0] || fallbackWorkspaceRoot
+  )
+}
+
+function writeWorkspaceRoots(write: AppSettingsV1['write']): string[] {
+  return [...new Set([write.defaultWorkspaceRoot, write.activeWorkspaceRoot, ...write.workspaces]
+    .map(normalizeWorkspaceRoot).filter(Boolean))]
+}
+
+export async function readWriteWorkspaceSelection(fallbackWorkspaceRoot: string): Promise<{
+  selectedWorkspace: string
+  writeWorkspaceRoots: string[]
+}> {
+  try {
+    const { write } = await rendererRuntimeClient.getSettings()
+    return { selectedWorkspace: activeWriteWorkspace(write, fallbackWorkspaceRoot), writeWorkspaceRoots: writeWorkspaceRoots(write) }
+  } catch {
+    return { selectedWorkspace: normalizeWorkspaceRoot(fallbackWorkspaceRoot), writeWorkspaceRoots: [] }
+  }
+}
+
 export async function readActiveWriteWorkspace(fallbackWorkspaceRoot: string): Promise<string> {
   try {
-    const settings = await rendererRuntimeClient.getSettings()
-    return normalizeWorkspaceRoot(
-      settings.write.activeWorkspaceRoot ||
-      settings.write.defaultWorkspaceRoot ||
-      settings.write.workspaces[0] ||
-      fallbackWorkspaceRoot
-    )
+    return activeWriteWorkspace((await rendererRuntimeClient.getSettings()).write, fallbackWorkspaceRoot)
   } catch {
     return normalizeWorkspaceRoot(fallbackWorkspaceRoot)
   }
@@ -202,15 +220,7 @@ export async function resolveSendWorkspaceRoot(
 
 export async function readWriteWorkspaceRoots(): Promise<string[]> {
   try {
-    const settings = await rendererRuntimeClient.getSettings()
-    const roots = [
-      settings.write.defaultWorkspaceRoot,
-      settings.write.activeWorkspaceRoot,
-      ...settings.write.workspaces
-    ]
-      .map((workspaceRoot) => normalizeWorkspaceRoot(workspaceRoot))
-      .filter(Boolean)
-    return [...new Set(roots)]
+    return writeWorkspaceRoots((await rendererRuntimeClient.getSettings()).write)
   } catch {
     return []
   }

@@ -6,7 +6,10 @@ import type { ItemHistoryCommit, ItemHistorySnapshot, SessionStore } from '../po
 /** Preserve order and full fidelity without uploading unchanged history bodies. */
 export function referenceUnchangedItems(snapshot: ItemHistorySnapshot, items: TurnItem[]) {
   const originals = new Map(snapshot.items.map((item) => [item.id, item]))
-  return items.map((item) => isDeepStrictEqual(originals.get(item.id), item) ? item.id : item)
+  return items.map((item) => {
+    const original = originals.get(item.id)
+    return original === item || isDeepStrictEqual(original, item) ? item.id : item
+  })
 }
 
 export async function rewriteSessionHistory(

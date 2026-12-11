@@ -11,6 +11,7 @@ export const COMPAT_HISTORY_CONTEXT = Symbol('compat-history-context')
 export const COMPAT_ANTHROPIC_THINKING = Symbol('compat-anthropic-thinking')
 export const COMPAT_TOOL_RESULT_ERROR = Symbol('compat-tool-result-error')
 export const COMPAT_RESPONSES_REASONING = Symbol('compat-responses-reasoning')
+export const COMPAT_GEMINI_THOUGHT_SIGNATURE = Symbol('compat-gemini-thought-signature')
 
 export type CompatChatMessage = {
   role: 'system' | 'user' | 'assistant' | 'tool'
@@ -33,6 +34,9 @@ export type CompatChatMessage = {
      * chat-completions body.
      */
     [COMPAT_RESPONSES_REASONING]?: Array<Record<string, unknown>>
+    /** Opaque Gemini thought signature lifted into extra_content only on the official Gemini OpenAI host. */
+    [COMPAT_GEMINI_THOUGHT_SIGNATURE]?: string
+    extra_content?: { google: { thought_signature: string } }
   }>
 }
 
@@ -57,7 +61,7 @@ export type CompatRequestCodecInput = {
   maxTokens?: number
   isCodex: boolean
   isCodexLite: boolean
-  serviceTiers?: readonly ('priority' | 'flex')[]
+  serviceTiers?: readonly ('priority' | 'flex' | 'ultrafast')[]
   codexNativeImageGeneration: boolean
   /**
    * Drop function_call/tool-result rounds that carry no replayable reasoning
@@ -146,19 +150,20 @@ export class CompatRequestCodecs {
   }
 
   private chatCompletions(input: CompatRequestCodecInput): Record<string, unknown> {
+    const nativeDeepSeekHost = isDeepSeekHost(input.baseUrl)
+    const geminiOpenAiHost = isGeminiOpenAiHost(input.baseUrl)
+    const projectedMessages = this.deps.splitOpenAiMessages(input.messages)
     const body: Record<string, unknown> = {
       model: input.wireModel ?? input.model,
       stream: input.stream,
-      messages: this.deps.splitOpenAiMessages(input.messages),
+      messages: geminiOpenAiHost ? attachGeminiThoughtSignatures(projectedMessages) : projectedMessages,
       ...((input.request.gatewayRouting || input.request.paperReadOnly ||
-        (input.request.googleWorkspaceData && !isDeepSeekHost(input.baseUrl))) ? { store: false } : {})
+        (input.request.googleWorkspaceData && !nativeDeepSeekHost)) ? { store: false } : {})
     }
     if (input.maxTokens !== undefined) body.max_tokens = input.maxTokens
     applySamplingParams(body, input)
     if (input.request.responseFormat === 'json_object') body.response_format = { type: 'json_object' }
     if (input.stream && input.includeStreamUsage !== false) body.stream_options = { include_usage: true }
-    const nativeDeepSeekHost = isDeepSeekHost(input.baseUrl)
-    const geminiOpenAiHost = isGeminiOpenAiHost(input.baseUrl)
     const includeThinking = !isAzureOpenAiEndpoint(input.baseUrl) && !geminiOpenAiHost
     const requiredToolChoice = namedToolChoice(input)
     // DeepSeek V4 can call tools while thinking, but its Chat Completions API
@@ -266,12 +271,13 @@ export class CompatRequestCodecs {
         : {})
     }
     if (input.maxTokens !== undefined && !input.isCodex) body.max_output_tokens = input.maxTokens
+    const serviceTier = input.request.serviceTier
     if (
       input.isCodex &&
-      input.request.serviceTier === 'priority' &&
-      input.serviceTiers?.includes('priority')
+      (serviceTier === 'priority' || serviceTier === 'ultrafast') &&
+      input.serviceTiers?.includes(serviceTier)
     ) {
-      body.service_tier = 'priority'
+      body.service_tier = serviceTier
     }
     applySamplingParams(body, input)
     if (input.request.responseFormat === 'json_object') body.text = { format: { type: 'json_object' } }
@@ -401,6 +407,24 @@ function isAzureOpenAiEndpoint(baseUrl: string): boolean {
   } catch {
     return /\.openai\.azure\.com\b|\.cognitiveservices\.azure\.com\b/i.test(baseUrl)
   }
+}
+
+function attachGeminiThoughtSignatures(messages: CompatChatMessage[]): CompatChatMessage[] {
+  let changed = false
+  const mapped = messages.map((message) => {
+    if (!message.tool_calls?.some((call) => call[COMPAT_GEMINI_THOUGHT_SIGNATURE])) return message
+    changed = true
+    return {
+      ...message,
+      tool_calls: message.tool_calls.map((call) => {
+        const signature = call[COMPAT_GEMINI_THOUGHT_SIGNATURE]
+        return signature
+          ? { ...call, extra_content: { google: { thought_signature: signature } } }
+          : call
+      })
+    }
+  })
+  return changed ? mapped : messages
 }
 
 function isThinkingProducerModel(model: string): boolean {

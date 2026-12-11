@@ -1,6 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle2, ChevronDown, ChevronRight, CircleAlert, File, HelpCircle, Layers3, MessageSquareQuote, PencilLine, Sparkles, Users } from 'lucide-react'
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  File,
+  MessageSquareQuote,
+  Users
+} from 'lucide-react'
+import {
+  KubaiCircleHelp as HelpCircle,
+  KubaiLayers as Layers3,
+  KubaiSparkles as Sparkles,
+  KubaiSquarePen as PencilLine
+} from '../icons/kubai-main-icons'
 import type { ChatBlock, RuntimeDisclosureMetadata } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import { parseWritePromptForDisplay } from '../../write/quoted-selection'

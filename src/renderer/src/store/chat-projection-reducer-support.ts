@@ -368,11 +368,11 @@ export function mergeToolProjectionEvents(
 }
 
 function shouldPreserveTerminalResult(
-  base: ToolEventPayload,
-  update: ToolEventPayload,
-  newAttempt: boolean
+  base: ToolEventPayload, update: ToolEventPayload, newAttempt: boolean
 ): boolean {
   if (newAttempt || update.updateOnly !== true || !base.detail) return false
+  const rich = (r?: Record<string, unknown>) => Boolean(r && (r.evidencePack !== undefined || typeof r.summary === 'string' || Array.isArray(r.tasks)))
+  if (rich(detailRecord(base.detail)) && !rich(detailRecord(update.detail))) return true
   const current = childProjectionStatus(base)
   const incoming = childProjectionStatus(update)
   return Boolean(current && incoming && isTerminalChildStatus(current) && isTerminalChildStatus(incoming))

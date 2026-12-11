@@ -5,7 +5,8 @@ import { requestManagerJson, type ServiceManagerConnection } from './manager-cli
 import { isSessionMutation, isThreadMutation, managerHistoryReads } from './shared-data-store-contracts.js'
 import { mutationFenceForValue } from './turn-mutation-context.js'
 import { currentNativeFollowUpWriteScope } from './native-followup-write-scope.js'
-import { isServiceManagerTimeoutError } from './usage-errors.js'
+import { isManagerPersistenceRejection, isServiceManagerTimeoutError } from './usage-errors.js'
+import { resolveInProcessManager } from './in-process-manager-transport.js'
 
 type ManagerStore = 'thread' | 'session' | 'artifact' | 'memory' | 'graph' | 'attachment'
 
@@ -22,11 +23,41 @@ export async function callManagerStore(
   value?: unknown,
   signal?: AbortSignal
 ): Promise<unknown> {
+  return (await callManagerStoreWithTransport(manager, store, operation, value, signal)).result
+}
+
+export async function callManagerStoreWithTransport(
+  manager: ServiceManagerConnection,
+  store: ManagerStore,
+  operation: string,
+  value?: unknown,
+  signal?: AbortSignal
+): Promise<{ result: unknown; inProcess: boolean }> {
   const turnFence = shouldFenceManagerStoreMutation(store, operation)
     ? mutationFenceForValue(value)
     : undefined
   const followUp = store === 'thread' && ['upsert', 'upsertIfRevision'].includes(operation)
     ? currentNativeFollowUpWriteScope() : undefined
+  const inProcess = resolveInProcessManager(manager.discovery)
+  if (inProcess) {
+    try {
+      return {
+        result: await inProcess.dispatchStore({
+          store,
+          operation,
+          value: value ?? {},
+          ...(turnFence ? { turnFence } : {}),
+          ...(followUp ? { followUp } : {}),
+          ...(signal ? { signal } : {})
+        }),
+        inProcess: true
+      }
+    } catch (error) {
+      // Fall through to the HTTP retry/park path only while persistence is
+      // actively recovering so fenced writes keep their durable wait window.
+      if (!isManagerPersistenceRejection(error)) throw error
+    }
+  }
   const timeoutMs = resolveManagerDataRequestTimeoutMs(store, operation)
   const replay = shouldFenceManagerStoreMutation(store, operation) &&
     manager.discovery.capabilities?.includes(MANAGER_MUTATION_REPLAY_CAPABILITY)
@@ -53,7 +84,7 @@ export async function callManagerStore(
           : value ?? {},
         timeoutMs
       })
-      return ResultSchema.parse(response).result
+      return { result: ResultSchema.parse(response).result, inProcess: false }
     } catch (error) {
       if (budget >= budgets || signal?.aborted || !isServiceManagerTimeoutError(error)) throw error
     }

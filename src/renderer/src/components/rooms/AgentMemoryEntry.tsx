@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react'
+import { Ellipsis } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { KubaiGlobe, KubaiLockKeyhole, KubaiMessageCircle, KubaiSquarePen } from '../icons/kubai-main-icons'
 import type { CoreMemoryHistoryJson } from '../../agent/kun-contract'
-import type { MemoryRecord } from '../../../../../kun/src/contracts/memory'
+import type { MemoryRecord, MemoryType } from '../../../../../kun/src/contracts/memory'
 import { agentPath } from './agent-client'
 import { roomsRequest, roomRequestId } from './rooms-client'
 import { RoomMessageBody } from './RoomMessageBody'
@@ -9,6 +11,15 @@ import { AgentMemorySharing } from './AgentMemorySharing'
 import { MemoryEvidence } from '../memory/MemoryEvidence'
 import { MemoryHistory } from '../memory/MemoryHistory'
 import { MemoryDestructiveConfirmation } from '../memory/MemoryDestructiveConfirmation'
+
+const MEMORY_KIND_KEYS: Record<MemoryType, string> = {
+  preference: 'memoryKind_preference',
+  decision: 'memoryKind_decision',
+  fact: 'memoryKind_fact',
+  episode: 'memoryKind_episode',
+  relationship: 'memoryKind_relationship',
+  insight: 'memoryKind_insight'
+}
 
 export type AgentMemoryListEntry = { memory: MemoryRecord; fingerprint: string }
 export function AgentMemoryEntry({ agentId, entry, onUpdated, onSource, historyOnly = false }: {
@@ -19,7 +30,7 @@ export function AgentMemoryEntry({ agentId, entry, onUpdated, onSource, historyO
   const { memory, fingerprint } = entry, owner = memory.agentContext!
   const [editing, setEditing] = useState(false), [content, setContent] = useState(memory.content)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
-  const [sharing, setSharing] = useState(false)
+  const [sharing, setSharing] = useState(false), [moreOpen, setMoreOpen] = useState(false)
   const [confirmation, setConfirmation] = useState<'forget' | 'erase' | null>(null)
   const pending = useRef<{ hash: string; id: string } | null>(null)
   // Ref locks the same event-loop tick as well as clicks after a React render.
@@ -37,36 +48,61 @@ export function AgentMemoryEntry({ agentId, entry, onUpdated, onSource, historyO
     } catch (cause) { setError(String(cause)); return false }
     finally { inFlight.current = false; setBusy(false) }
   }
-  return <article className="agent-memory-entry" data-memory-id={memory.id}>
-    <div className="memory-record-heading"><span>{memory.type}</span><span>{t('memoryRevision', { revision: memory.revision ?? 1 })}</span>
-      {memory.disabledAt ? <span>{t('memoryDisabledState')}</span> : null}</div>
-    {editing ? <label>{t('agentsMemoryContent')}<textarea aria-label={t('agentsMemoryContent')} value={content} maxLength={4000} rows={5} onChange={(e) => setContent(e.target.value)} /></label>
-      : <RoomMessageBody body={memory.content} attachmentIds={[]} collapsible />}
-    <p className="rooms-run-note">{t(owner.shared ? 'agentsMemoryUniversal' : owner.sourceTaskId ? 'agentsMemoryTaskScoped' : 'agentsMemoryScoped')} · {t(owner.locked ? 'agentsMemoryLocked' : 'agentsMemoryAutomatic')}</p>
-    <details><summary>{t('memoryScopeDetails')}</summary>
-      <p>{t('memorySourceConversation')}: {owner.sourceConversationId}</p>
-      {owner.sharedConversationIds.map((id) => <p key={id}>{t('memorySharedConversation')}: {id}</p>)}
-      {owner.sharedProjectRoots.map((root) => <p key={root}>{t('memoryProject')}: {root}</p>)}
-      <p>{t('memoryReferenceBoundary')}</p>
-    </details>
-    <MemoryEvidence sources={memory.sources} consolidation={memory.consolidation} onSource={onSource} />
-    <MemoryHistory history={memory.history} content={memory.content} busy={busy}
-      loadHistory={async () => (await roomsRequest<{ history: CoreMemoryHistoryJson[] }>(agentPath(agentId) + '/memories/' + encodeURIComponent(memory.id) + '/history', 'GET')).history}
-      onRollback={!memory.deletedAt && !memory.supersededAt ? (revision) => mutate({ rollbackRevision: revision }) : undefined} />
-    {memory.supersededAt ? <p className="rooms-run-note">{t('agentsMemorySuperseded')}</p> : null}
-    {!historyOnly && !memory.deletedAt && !memory.supersededAt ? <div className="agent-memory-actions">
-      <button type="button" disabled={busy || (editing && !content.trim())} onClick={() => editing ? void mutate({ content: content.trim() }) : setEditing(true)}>{t(editing ? 'agentsSave' : 'agentsCorrect')}</button>
-      {editing ? <button type="button" disabled={busy} onClick={() => { setContent(memory.content); setEditing(false); setError(''); pending.current = null }}>{t('roomsCancel')}</button> : null}
-      <button type="button" disabled={busy} onClick={() => void mutate({ locked: !owner.locked })}>{t(owner.locked ? 'agentsUnlock' : 'agentsLock')}</button>
-      <button type="button" disabled={busy} title={t('memoryDisableHint')} onClick={() => void mutate({ disabled: !memory.disabledAt })}>{t(memory.disabledAt ? 'agentsRestore' : 'agentsDisable')}</button>
-      <button type="button" disabled={busy} aria-expanded={sharing} onClick={() => setSharing(!sharing)}>{t('agentsShareMemory')}</button>
-      <button type="button" disabled={busy} onClick={() => { setConfirmation('forget'); setError('') }}>{t('agentsForget')}</button>
-    </div> : memory.deletedAt ? <p className="rooms-run-note">{t('agentsForgotten')}</p> : null}
-    {sharing ? <AgentMemorySharing agentId={agentId} memory={memory} busy={busy} onSave={mutate} /> : null}
-    <details className="memory-danger"><summary>{t('memoryAdvancedActions')}</summary>
-      <p className="rooms-run-note">{t('memoryDisableHint')}</p>
-      <button type="button" disabled={busy} onClick={() => { setConfirmation('erase'); setError('') }}>{t('memoryErase')}</button>
-    </details>
+  const kindKey = MEMORY_KIND_KEYS[memory.type] ?? 'memoryKind_fact'
+  const ScopeIcon = owner.shared ? KubaiGlobe : KubaiMessageCircle
+  const showToolbar = !historyOnly && !memory.deletedAt && !memory.supersededAt
+  const evidence = <MemoryEvidence sources={memory.sources} consolidation={memory.consolidation} onSource={onSource} />
+  return <article className={`agent-memory-entry agent-memory-card${owner.locked ? ' is-pinned' : ''}${memory.disabledAt ? ' is-disabled' : ''}${memory.supersededAt || memory.deletedAt ? ' is-archived' : ''}`}
+    data-memory-id={memory.id} data-memory-kind={memory.type}>
+    <div className="memory-record-heading">
+      <span className="memory-kind-badge"><span className="memory-kind-dot" aria-hidden="true" />{t(kindKey)}</span>
+      <span className="memory-scope-badge"><ScopeIcon size={11} aria-hidden="true" />{t(owner.shared ? 'agentsMemoryUniversal' : owner.sourceTaskId ? 'agentsMemoryTaskScoped' : 'agentsMemoryScoped')}</span>
+      {owner.locked ? <span className="memory-pin-badge" title={t('agentsMemoryLocked')}><KubaiLockKeyhole size={11} aria-hidden="true" />{t('agentsMemoryLocked')}</span> : null}
+      {memory.disabledAt ? <span className="memory-disabled-badge">{t('memoryDisabledState')}</span> : null}
+    </div>
+    <div className="memory-card-body">
+      {editing ? <label>{t('agentsMemoryContent')}<textarea aria-label={t('agentsMemoryContent')} value={content} maxLength={4000} rows={5} onChange={(e) => setContent(e.target.value)} /></label>
+        : <RoomMessageBody body={memory.content} attachmentIds={[]} collapsible />}
+    </div>
+    {showToolbar ? null : evidence}
+    {memory.supersededAt ? <p className="memory-card-note">{t('agentsMemorySuperseded')}</p> : null}
+    {showToolbar ? <div className="agent-memory-card-toolbar">
+      {evidence}
+      <div className="agent-memory-actions">
+        <button type="button" className={editing ? 'is-primary' : 'is-ghost'} disabled={busy || (editing && !content.trim())} onClick={() => editing ? void mutate({ content: content.trim() }) : setEditing(true)}>
+          {editing ? null : <KubaiSquarePen size={13} aria-hidden="true" />}{t(editing ? 'agentsSave' : 'agentsCorrect')}</button>
+        {editing ? <button type="button" className="is-ghost" disabled={busy} onClick={() => { setContent(memory.content); setEditing(false); setError(''); pending.current = null }}>{t('roomsCancel')}</button> : null}
+        <button type="button" className={moreOpen ? 'is-active' : 'is-ghost'} aria-expanded={moreOpen}
+          onClick={() => setMoreOpen((value) => !value)}><Ellipsis size={13} aria-hidden="true" />{t('memoryCardMoreActions')}</button>
+      </div>
+    </div> : null}
+    {/* Kept mounted while collapsed so open sub-sections and drafts survive toggling. */}
+    {showToolbar ? <div className="agent-memory-more-body" hidden={!moreOpen}>
+          <div className="agent-memory-actions">
+            <button type="button" disabled={busy} onClick={() => void mutate({ locked: !owner.locked })}>{t(owner.locked ? 'agentsUnlock' : 'agentsLock')}</button>
+            <button type="button" disabled={busy} title={t('memoryDisableHint')} onClick={() => void mutate({ disabled: !memory.disabledAt })}>{t(memory.disabledAt ? 'agentsRestore' : 'agentsDisable')}</button>
+            <button type="button" disabled={busy} aria-expanded={sharing} onClick={() => setSharing(!sharing)}>{t('agentsShareMemory')}</button>
+            <button type="button" disabled={busy} onClick={() => { setConfirmation('forget'); setError('') }}>{t('agentsForget')}</button>
+          </div>
+          {sharing ? <AgentMemorySharing agentId={agentId} memory={memory} busy={busy} onSave={mutate} /> : null}
+          <details><summary>{t('memoryScopeDetails')} · {t('memoryRevision', { revision: memory.revision ?? 1 })}</summary>
+            <p>{t('memorySourceConversation')}: {owner.sourceConversationId}</p>
+            {owner.sharedConversationIds.map((id) => <p key={id}>{t('memorySharedConversation')}: {id}</p>)}
+            {owner.sharedProjectRoots.map((root) => <p key={root}>{t('memoryProject')}: {root}</p>)}
+            <p>{t('memoryReferenceBoundary')}</p>
+          </details>
+          <MemoryHistory history={memory.history} content={memory.content} busy={busy}
+            loadHistory={async () => (await roomsRequest<{ history: CoreMemoryHistoryJson[] }>(agentPath(agentId) + '/memories/' + encodeURIComponent(memory.id) + '/history', 'GET')).history}
+            onRollback={!memory.deletedAt && !memory.supersededAt ? (revision) => mutate({ rollbackRevision: revision }) : undefined} />
+          <details className="memory-danger"><summary>{t('memoryAdvancedActions')}</summary>
+            <p className="rooms-run-note">{t('memoryDisableHint')}</p>
+            <button type="button" disabled={busy} onClick={() => { setConfirmation('erase'); setError('') }}>{t('memoryErase')}</button>
+          </details>
+    </div> : memory.deletedAt ? <>
+      <p className="memory-card-note">{t('agentsForgotten')}</p>
+      <MemoryHistory history={memory.history} content={memory.content} busy={busy}
+        loadHistory={async () => (await roomsRequest<{ history: CoreMemoryHistoryJson[] }>(agentPath(agentId) + '/memories/' + encodeURIComponent(memory.id) + '/history', 'GET')).history} />
+    </> : null}
     {confirmation ? <MemoryDestructiveConfirmation key={confirmation} kind={confirmation} memoryId={memory.id} busy={busy}
       onCancel={() => { setConfirmation(null); pending.current = null }} onConfirm={() => void mutate(confirmation === 'forget' ? { forget: true }
         : { erase: true, eraseConfirmation: { memoryId: memory.id, irreversible: true } })} /> : null}

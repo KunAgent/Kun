@@ -1,6 +1,7 @@
 import { useCallback, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, GitBranch, Loader2, RefreshCw, Search } from 'lucide-react'
+import { Check, ChevronDown, Loader2 } from 'lucide-react'
+import { KubaiGitBranch as GitBranch, KubaiRefresh as RefreshCw, KubaiSearch as Search } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { TaskWorkspaceStartFrom } from '@shared/task-workspace'
 import type { useAdeWorktreeGit } from './use-ade-worktree-git'

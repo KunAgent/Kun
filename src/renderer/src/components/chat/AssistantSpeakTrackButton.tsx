@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Download, Loader2 } from 'lucide-react'
+import { Check, Loader2 } from 'lucide-react'
+import { KubaiDownload as Download } from '../icons/kubai-main-icons'
 import { localSanottsTrackFileName } from '@shared/local-sanotts-tracks'
 import {
   ensureSpeakTrackKeys,

@@ -77,17 +77,22 @@ export const bashSessions = new Map<string, BashSession>()
 export const backgroundSessionReservations = new Map<string, number>()
 
 export function runningBackgroundSessionCount(threadId?: string): number {
+  const scopedThreadId = threadId === undefined ? undefined : threadId.trim()
+  if (scopedThreadId === '') return 0
   let count = 0
   for (const session of bashSessions.values()) {
     if (session.status !== 'running') continue
-    if (threadId && session.threadId !== threadId) continue
+    if (scopedThreadId !== undefined && session.threadId !== scopedThreadId) continue
     count += 1
   }
   return count
 }
 
 export function pendingBackgroundSessionCount(threadId?: string): number {
-  if (threadId) return backgroundSessionReservations.get(threadId) ?? 0
+  if (threadId !== undefined) {
+    const scopedThreadId = threadId.trim()
+    return scopedThreadId ? (backgroundSessionReservations.get(scopedThreadId) ?? 0) : 0
+  }
   let count = 0
   for (const pending of backgroundSessionReservations.values()) count += pending
   return count
@@ -394,7 +399,10 @@ function sessionById(sessionId: unknown, threadId?: string): BashSession | null 
   const id = typeof sessionId === 'string' ? sessionId.trim() : ''
   const session = id ? bashSessions.get(id) ?? null : null
   if (!session) return null
-  if (threadId && session.threadId !== threadId) return null
+  if (threadId !== undefined) {
+    const scopedThreadId = threadId.trim()
+    if (!scopedThreadId || session.threadId !== scopedThreadId) return null
+  }
   return session
 }
 
@@ -415,9 +423,11 @@ export async function readBashSessionPayload(sessionId: string, threadId?: strin
 }
 
 export async function listBashSessionRecords(threadId?: string): Promise<BackgroundShellRecordInput[]> {
+  const scopedThreadId = threadId === undefined ? undefined : threadId.trim()
+  if (scopedThreadId === '') return []
   const records: BackgroundShellRecordInput[] = []
   for (const session of bashSessions.values()) {
-    if (threadId && session.threadId !== threadId) continue
+    if (scopedThreadId !== undefined && session.threadId !== scopedThreadId) continue
     records.push(await recordFromBackgroundSession(session, session.detached))
   }
   return records.sort((a, b) => b.startedAt.localeCompare(a.startedAt))

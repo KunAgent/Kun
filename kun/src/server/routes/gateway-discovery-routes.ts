@@ -1,4 +1,5 @@
 import { KUN_VERSION as KUN_SERVICE_VERSION } from '../../version.js'
+import { isLoopbackHost } from '../loopback-host.js'
 import type { JsonResponse } from '../response.js'
 import { GATEWAY_SESSION_HEADER, gatewaySessionId } from '../../services/gateway-usage-service.js'
 import { gatewayJsonResponse as jsonResponse } from './gateway-json-response.js'
@@ -7,13 +8,42 @@ import { authorizeGateway, openAiError } from './model-gateway-core.js'
 import type { ServerRuntime } from './server-runtime.js'
 import { GATEWAY_BUSY_RETRY_MS, gatewayRetryHeaders, rateLimitedMessage, withResponseHeaders } from './gateway-retry.js'
 
+const TRUSTED_LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+function safeGatewayOrigin(runtime: ServerRuntime, request: Request): string | null {
+  const configured = runtime.harnesses?.gatewayEndpoint?.baseUrl?.trim()
+  if (configured) {
+    try {
+      const parsedConfigured = new URL(configured)
+      if (parsedConfigured.protocol === 'http:' || parsedConfigured.protocol === 'https:') {
+        return parsedConfigured.origin
+      }
+    } catch {
+      // Fall through to strict loopback validation on the request URL.
+    }
+  }
+  try {
+    const parsedRequest = new URL(request.url)
+    const hostname = parsedRequest.hostname.toLowerCase()
+    if (
+      (parsedRequest.protocol === 'http:' || parsedRequest.protocol === 'https:')
+      && (TRUSTED_LOOPBACK_HOSTNAMES.has(hostname) || isLoopbackHost(hostname))
+    ) {
+      return parsedRequest.origin
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 /**
  * `GET /api/hello`: unauthenticated identity probe so an agent can tell a Kun
  * gateway from another process on the same port. It reveals no
  * configuration beyond whether the gateway is enabled.
  */
 export function gatewayHello(runtime: ServerRuntime, request: Request): JsonResponse {
-  const origin = new URL(request.url).origin
+  const origin = safeGatewayOrigin(runtime, request)
   return jsonResponse({
     name: 'kun',
     version: KUN_SERVICE_VERSION,
@@ -21,11 +51,11 @@ export function gatewayHello(runtime: ServerRuntime, request: Request): JsonResp
     ...(runtime.modelGateway?.discovery ? { instanceId: runtime.modelGateway.discovery.instanceId } : {}),
     gateway: {
       enabled: runtime.modelGateway?.enabled() ?? false,
-      v1: `${origin}/v1`,
-      anthropic: origin,
+      v1: origin ? `${origin}/v1` : '/v1',
+      anthropic: origin ?? '/',
       sessionHeader: GATEWAY_SESSION_HEADER,
-      routeTrace: `${origin}/v1/kun/route`,
-      limit: `${origin}/v1/kun/limit`
+      routeTrace: origin ? `${origin}/v1/kun/route` : '/v1/kun/route',
+      limit: origin ? `${origin}/v1/kun/limit` : '/v1/kun/limit'
     }
   })
 }

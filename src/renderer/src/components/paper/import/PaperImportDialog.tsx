@@ -14,7 +14,7 @@ import { pickPaperImportCandidate, type PaperImportItemStatus } from '../../../p
 import { usePaperImportDraft } from '../../../paper/paper-import-draft'
 import { usePaperBatchInterpret } from '../../../paper/paper-batch-interpret'
 import { openPaperSpace, openPaperSpaceItem, refreshPaperSpace } from '../../../paper/paper-space'
-import { usePaperSpaceStore } from '../../../paper/paper-space-store'
+import { findPaperSpaceItem, usePaperSpaceStore } from '../../../paper/paper-space-store'
 import { appendPaperImportFiles, cancelPaperImportSessionItem, editFailedPaperImportInput, startPaperImportSession, usePaperImportSession } from '../../../paper/paper-import-session'
 import { PaperSearchCandidates } from './PaperSearchCandidates'
 
@@ -82,7 +82,7 @@ export function PaperImportDialog({ onClose }: { onClose: () => void }): ReactEl
     if (!item?.unitDir || !item.workspaceRoot) return
     onClose()
     await refreshPaperSpace()
-    const found = usePaperSpaceStore.getState().items.find((paper) => paper.libraryRoot === item.workspaceRoot && paper.entry.unitDir === item.unitDir)
+    const found = findPaperSpaceItem(usePaperSpaceStore.getState(), item.workspaceRoot, item.unitDir)
     if (found) await openPaperSpaceItem(found)
   }
   const interpretAll = (): void => {

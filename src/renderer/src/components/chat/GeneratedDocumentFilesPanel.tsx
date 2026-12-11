@@ -3,13 +3,15 @@ import { useTranslation } from 'react-i18next'
 import {
   ChevronDown,
   ExternalLink,
-  FileText,
-  FolderOpen,
   Loader2,
   Presentation,
   Sheet,
   type LucideIcon
 } from 'lucide-react'
+import {
+  KubaiFileText as FileText,
+  KubaiFolderOpen as FolderOpen
+} from '../icons/kubai-main-icons'
 import {
   openWorkspaceFileWithSystemDefault,
   revealWorkspaceFileInFileManager

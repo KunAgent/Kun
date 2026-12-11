@@ -1,5 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import type { ExtensionAccountProjection } from '../contracts/extension-providers.js'
+import {
+  isReservedOAuthPkceAuthParam,
+  OAuthRedirectUriSchema,
+  type ExtensionAccountProjection
+} from '../contracts/extension-providers.js'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
 import { type ExtensionAccountBroker, timingSafeTextEqual, safeError, requestedScopes } from './extension-account-broker-core.js'
 
@@ -22,12 +26,28 @@ async beginPkceAuthorization(this: ExtensionAccountBroker, input: {
     const provider = await this['options'].store.requireOwnedProvider(input.principal, input.providerId)
     const config = provider.oauthPkce
     if (!config) throw new Error('provider does not support OAuth PKCE')
+    OAuthRedirectUriSchema.parse(config.redirectUri)
+    const extraParams = Object.entries(config.extraAuthorizationParams ?? {})
+    for (const [key] of extraParams) {
+      if (isReservedOAuthPkceAuthParam(key)) {
+        throw new Error(`OAuth extraAuthorizationParams cannot override reserved parameter: ${key}`)
+      }
+    }
     const scopes = requestedScopes(config.scopes, input.scopes)
     const id = `oauth_${randomUUID()}`
     const state = randomBytes(24).toString('base64url')
     const verifier = randomBytes(48).toString('base64url')
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     const expiresAt = this['now']().getTime() + 10 * 60_000
+    const url = new URL(config.authorizationUrl)
+    for (const [key, value] of extraParams) url.searchParams.set(key, value)
+    url.searchParams.set('response_type', 'code')
+    url.searchParams.set('client_id', config.clientId)
+    url.searchParams.set('redirect_uri', config.redirectUri)
+    url.searchParams.set('state', state)
+    url.searchParams.set('code_challenge', challenge)
+    url.searchParams.set('code_challenge_method', 'S256')
+    if (scopes.length) url.searchParams.set('scope', scopes.join(' '))
     this['pkce'].set(id, {
       id,
       extensionId: input.principal.extensionId,
@@ -39,15 +59,6 @@ async beginPkceAuthorization(this: ExtensionAccountBroker, input: {
       consumed: false,
       cancelled: false
     })
-    const url = new URL(config.authorizationUrl)
-    url.searchParams.set('response_type', 'code')
-    url.searchParams.set('client_id', config.clientId)
-    url.searchParams.set('redirect_uri', config.redirectUri)
-    url.searchParams.set('state', state)
-    url.searchParams.set('code_challenge', challenge)
-    url.searchParams.set('code_challenge_method', 'S256')
-    if (scopes.length) url.searchParams.set('scope', scopes.join(' '))
-    for (const [key, value] of Object.entries(config.extraAuthorizationParams ?? {})) url.searchParams.set(key, value)
     await this['audit'](input.principal, 'account.oauth.pkce.begin', 'allowed', {
       providerId: provider.id,
       details: { scopes }

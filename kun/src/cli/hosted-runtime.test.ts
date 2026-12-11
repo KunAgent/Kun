@@ -8,6 +8,7 @@ describe('applyHostedEnv', () => {
       KUN_PROCESS_STACK_OWNER_BIRTH: '133800000000000000',
       KUN_OWNED_PROCESS_GUARD_BIN: '/app/resources/native/owned-process-guard',
       KUN_APP_SESSION_OWNER: '{"ownerPid":1001}',
+      KUN_APP_SESSION_RESERVATION: '/data/.app-session',
       KUN_BROWSER_USE_BRIDGE_URL: 'http://127.0.0.1:9999',
       KUN_BROWSER_USE_BRIDGE_TOKEN: 'stale-token',
       KUN_MANAGER_TOKEN: 'manager-secret'
@@ -18,6 +19,7 @@ describe('applyHostedEnv', () => {
       KUN_PROCESS_STACK_OWNER_BIRTH: 'stale-birth',
       KUN_OWNED_PROCESS_GUARD_BIN: '/wrong/guard',
       KUN_APP_SESSION_OWNER: '{"ownerPid":9999}',
+      KUN_APP_SESSION_RESERVATION: '/wrong/.app-session',
       KUN_RUNTIME_TOKEN: 'runtime-secret',
       KUN_MANAGER_BASE_URL: 'http://127.0.0.1:43000'
     }, env, 'linux')
@@ -26,6 +28,7 @@ describe('applyHostedEnv', () => {
     expect(env.KUN_PROCESS_STACK_OWNER_BIRTH).toBe('133800000000000000')
     expect(env.KUN_OWNED_PROCESS_GUARD_BIN).toBe('/app/resources/native/owned-process-guard')
     expect(env.KUN_APP_SESSION_OWNER).toBe('{"ownerPid":1001}')
+    expect(env.KUN_APP_SESSION_RESERVATION).toBe('/data/.app-session')
     expect(env.KUN_BROWSER_USE_BRIDGE_URL).toBeUndefined()
     expect(env.KUN_BROWSER_USE_BRIDGE_TOKEN).toBeUndefined()
     expect(env.KUN_RUNTIME_TOKEN).toBe('runtime-secret')

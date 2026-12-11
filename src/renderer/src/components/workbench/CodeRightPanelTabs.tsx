@@ -8,8 +8,10 @@ import {
   type ReactElement
 } from 'react'
 import {
+  Brain,
   Pin,
   Plus,
+  Radar,
   X,
   type LucideIcon
 } from 'lucide-react'
@@ -45,6 +47,7 @@ import {
 } from '../../extensions/contribution-ids'
 import { boundedPlainText } from '../../extensions/safe-text'
 import { useWorkerViewStore } from '../workers/worker-view-store'
+import { WorkerAvatar } from '../workers/WorkerParts'
 import { WorkerSessionTabDot } from '../workers/WorkerSessionTabDot'
 import type { CodeRightTabsState } from './code-right-tabs-state'
 import { useRightTabHighlight } from './use-right-tab-highlight'
@@ -109,6 +112,7 @@ export function CodeRightPanelTabs({
   const tabListRef = useRef<HTMLDivElement>(null)
   const { ref: highlightRef, reveal: revealTab } = useRightTabHighlight()
   const workerLabels = useWorkerViewStore((s) => s.labels)
+  const workerSeats = useWorkerViewStore((s) => s.seats)
   const tabOrder = `${state.tabs.join('\n')}\n${fileTabs?.tabs.map((tab) => tab.key).join('\n') ?? ''}`
   const activeTitle = state.activeId ? titles[state.activeId] : undefined
   const activeRevealKey = state.activeId === BUILTIN_RIGHT_PANEL_IDS.file && fileTabs?.tabs.length
@@ -170,6 +174,8 @@ export function CodeRightPanelTabs({
       icon: Columns3
     },
     { id: BUILTIN_RIGHT_PANEL_IDS.conversationInfo, label: t('conversationInfoTab'), icon: IdCard },
+    { id: BUILTIN_RIGHT_PANEL_IDS.agentMemory, label: t('rightPanelAgentMemory'), icon: Brain },
+    { id: BUILTIN_RIGHT_PANEL_IDS.roomAutomations, label: t('rightPanelRoomAutomations'), icon: Radar },
     { id: BUILTIN_RIGHT_PANEL_IDS.wardrobe, label: t('rightPanelWardrobe'), icon: Shirt },
   ], [t])
 
@@ -312,7 +318,7 @@ export function CodeRightPanelTabs({
                     <FileTypeIcon path={item.file.target.path} size={14} />
                   </>
                 ) : 'workerId' in meta && meta.workerId ? (
-                  <WorkerSessionTabDot workerId={meta.workerId} active={active} />
+                  <WorkerAvatar seat={workerSeats[meta.workerId] ?? 0} size={24} />
                 ) : 'iconUrl' in meta && meta.iconUrl ? (
                   <img src={meta.iconUrl} alt="" aria-hidden className="ds-right-tab__icon object-contain" />
                 ) : Icon ? (
@@ -322,6 +328,7 @@ export function CodeRightPanelTabs({
                   <span aria-label={t('filePreviewUnsavedChanges', { defaultValue: 'Unsaved changes' })} className="ds-right-tab__dirty" />
                 ) : null}
                 <span className="ds-right-tab__label">{meta.label}</span>
+                {'workerId' in meta && meta.workerId ? <WorkerSessionTabDot workerId={meta.workerId} active={active} /> : null}
                 {item.id === BUILTIN_RIGHT_PANEL_IDS.sideConversations && !active && sideConversationCount > 0 ? (
                   <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] text-white">
                     {Math.min(sideConversationCount, 99)}

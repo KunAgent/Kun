@@ -1,5 +1,21 @@
 import { useState } from 'react'
-import { ChevronDown, IdCard, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Search, Settings, Archive, PlugZap, Trash2, Users } from 'lucide-react'
+import {
+  ChevronDown,
+  MoreHorizontal,
+  Pin,
+  Archive,
+  PlugZap,
+  Trash2,
+  Users
+} from 'lucide-react'
+import {
+  KubaiIdBadge as IdCard,
+  KubaiPanelLeft as PanelLeft,
+  KubaiPanelRight as PanelRight,
+  KubaiSearch as Search,
+  KubaiSettings as Settings,
+  KubaiSquarePen as Pencil
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { Room } from '@shared/rooms-api'
 import { RoomAvatarGroup } from './RoomAvatar'

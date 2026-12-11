@@ -68,3 +68,27 @@ describe('transient spawn retry', () => {
     expect(spawn).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('HarnessProcess bounded stderr tail', () => {
+  it('bounds multibyte UTF-8 stderr strictly by byte cap without splitting characters', async () => {
+    const child = fakeChild()
+    const proc = await startHarnessProcess({
+      command: 'agent',
+      spawn: async () => child,
+      stderrTailBytes: 10
+    })
+    const stderr = child.stderr as PassThrough
+    // Split a 3-byte char across chunk boundaries.
+    const charBytes = Buffer.from('中', 'utf8')
+    stderr.write(charBytes.subarray(0, 1))
+    stderr.write(charBytes.subarray(1))
+    expect(proc.stderrTail()).toBe('中')
+
+    // Overflow with 3-byte CJK characters (30 bytes > 10 byte cap).
+    stderr.write(Buffer.from('中文测试数据一二三四', 'utf8'))
+    const tail = proc.stderrTail()
+    expect(Buffer.byteLength(tail, 'utf8')).toBeLessThanOrEqual(10)
+    expect(tail).not.toContain('\uFFFD')
+    expect(tail).toBe('二三四')
+  })
+})

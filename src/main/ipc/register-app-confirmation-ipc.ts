@@ -15,7 +15,6 @@ export function registerAppConfirmationIpcHandlers(
     request: { message: string; detail?: string; confirmLabel?: string; cancelLabel?: string },
     notice: boolean
   ): Promise<boolean> => {
-    assertTrustedWorkbenchSender(event, options.getMainWindow)
     const parent = options.getMainWindow()
     if (!parent || parent.isDestroyed()) return false
     const settings = await options.store.load()
@@ -41,9 +40,12 @@ export function registerAppConfirmationIpcHandlers(
       return confirmed && await current()
     })
   }
-  ipcMain.handle('dialog:confirm', (event, raw: unknown) =>
-    show(event, parseIpcPayload('dialog:confirm', confirmDialogPayloadSchema, raw), false))
+  ipcMain.handle('dialog:confirm', async (event, raw: unknown) => {
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
+    return show(event, parseIpcPayload('dialog:confirm', confirmDialogPayloadSchema, raw), false)
+  })
   ipcMain.handle('dialog:alert', async (event, raw: unknown): Promise<void> => {
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
     const request = parseIpcPayload('dialog:alert', alertDialogPayloadSchema, raw)
     await show(event, { ...request, confirmLabel: request.buttonLabel }, true)
   })

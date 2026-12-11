@@ -362,6 +362,8 @@ export const mainState = {
   bindExtensionMainWindow: undefined as ((window: BrowserWindow) => void) | undefined,
   shutdownDesktopResourceLeases: null as (() => Promise<void>) | null,
   waitForRuntimeOperationsIdle: null as (() => Promise<void>) | null,
+  markRuntimeAwake: null as (() => void) | null,
+  disposeRuntimeIdleController: null as (() => void) | null,
   terminalPtyController: null as TerminalPtyController | null,
   remoteSshController: null as RemoteSshController | null,
   activeServiceManager: null as ServiceManagerConnection | null,

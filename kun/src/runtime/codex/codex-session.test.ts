@@ -254,8 +254,20 @@ describe('CodexSession', () => {
       type: 'workspaceWrite',
       writableRoots: ['/repo']
     })
+    expect(startReq.params.serviceTier).toBeUndefined()
     emit({ method: 'turn/completed', params: COMPLETED_TURN })
     expect(await run).toEqual({ status: 'completed' })
+  })
+
+  it('forwards Fast, Ultrafast, and explicit Standard on turn/start', async () => {
+    for (const serviceTier of ['priority', 'ultrafast', 'default']) {
+      const { writes, emit, session } = setup()
+      const run = session.runTurn(turnInput({ serviceTier }), makeSink().sink, new AbortController().signal)
+      respondToLast(writes, emit, { turn: { id: 'cx-turn-1', status: 'inProgress', items: [] } })
+      expect((writes.at(-1) as { params: { serviceTier?: string } }).params.serviceTier).toBe(serviceTier)
+      emit({ method: 'turn/completed', params: COMPLETED_TURN })
+      expect(await run).toEqual({ status: 'completed' })
+    }
   })
 
   it('grants every canonical root in workspace-write and none in read-only', async () => {

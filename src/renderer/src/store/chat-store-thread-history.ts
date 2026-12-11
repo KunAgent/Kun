@@ -6,7 +6,7 @@ import { prependOlderHistoryBlocks, threadActionSharedState } from './chat-store
 import { canParkExpandedHistoryBlocks, invalidateThreadSnapshot } from './thread-snapshot-cache'
 import type { ChatStoreGet, ChatStoreSet } from './chat-store-types'
 
-export async function loadEarlierThreadHistory(set: ChatStoreSet, get: ChatStoreGet): Promise<boolean> {
+export async function loadEarlierThreadHistory(set: ChatStoreSet, get: ChatStoreGet, prependToken?: symbol): Promise<boolean> {
   const state = get()
   const threadId = state.activeThreadId
   const cursor = state.threadHistoryCursor
@@ -32,6 +32,7 @@ export async function loadEarlierThreadHistory(set: ChatStoreSet, get: ChatStore
       if (current.activeThreadId !== threadId) return { threadHistoryLoading: false }
       return {
         blocks: prependOlderHistoryBlocks(current.blocks, olderBlocks),
+        threadHistoryPrependToken: prependToken,
         threadHistoryCursor: detail.historyCursor ?? null,
         threadHasMoreHistory: detail.hasMoreHistory === true,
         threadHistoryLoading: false,

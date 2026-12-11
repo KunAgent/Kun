@@ -100,10 +100,51 @@ export function buildWindowsCleanupScript(request: CleanupRequest): string {
     '  Start-Sleep -Milliseconds 500',
     '}',
     'if (Get-Process -Id $mainPid -ErrorAction SilentlyContinue) { exit 124 }',
-    'Start-Sleep -Seconds 1'
+    'Start-Sleep -Seconds 1',
+    'function Remove-KunPathSafe([string]$target) {',
+    '  $item = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue',
+    '  if ($null -eq $item) { return }',
+    '  if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {',
+    '    $item.Delete()',
+    '    return',
+    '  }',
+    '  if ($item -is [System.IO.DirectoryInfo]) {',
+    "    $stack = New-Object 'System.Collections.Generic.Stack[System.IO.DirectoryInfo]'",
+    "    $dirs = New-Object 'System.Collections.Generic.List[System.IO.DirectoryInfo]'",
+    '    $stack.Push($item)',
+    '    while ($stack.Count -gt 0) {',
+    '      $dir = $stack.Pop()',
+    '      $dirs.Add($dir)',
+    '      foreach ($child in $dir.GetFileSystemInfos()) {',
+    '        if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {',
+    '          $child.Delete()',
+    '        } elseif ($child -is [System.IO.DirectoryInfo]) {',
+    '          $stack.Push($child)',
+    '        } else {',
+    '          if ($child.Attributes -band [System.IO.FileAttributes]::ReadOnly) {',
+    '            $child.Attributes = $child.Attributes -bxor [System.IO.FileAttributes]::ReadOnly',
+    '          }',
+    '          $child.Delete()',
+    '        }',
+    '      }',
+    '    }',
+    '    for ($i = $dirs.Count - 1; $i -ge 0; $i--) {',
+    '      $dir = $dirs[$i]',
+    '      if ($dir.Attributes -band [System.IO.FileAttributes]::ReadOnly) {',
+    '        $dir.Attributes = $dir.Attributes -bxor [System.IO.FileAttributes]::ReadOnly',
+    '      }',
+    '      [System.IO.Directory]::Delete($dir.FullName, $false)',
+    '    }',
+    '    return',
+    '  }',
+    '  if ($item.Attributes -band [System.IO.FileAttributes]::ReadOnly) {',
+    '    $item.Attributes = $item.Attributes -bxor [System.IO.FileAttributes]::ReadOnly',
+    '  }',
+    '  $item.Delete()',
+    '}'
   ]
   for (const path of request.deleteDataPaths) {
-    lines.push(`Remove-Item -LiteralPath ${powershellSingleQuote(path)} -Recurse -Force`)
+    lines.push(`Remove-KunPathSafe ${powershellSingleQuote(path)}`)
   }
   if (request.appRemovalMode === 'uninstaller' && request.appRemovalTarget) {
     lines.push(`if (Test-Path -LiteralPath ${powershellSingleQuote(request.appRemovalTarget)}) {`)
@@ -113,7 +154,7 @@ export function buildWindowsCleanupScript(request: CleanupRequest): string {
     lines.push('  if ($uninstaller.ExitCode -ne 0) { exit $uninstaller.ExitCode }')
     lines.push('}')
   }
-  lines.push(`Remove-Item -LiteralPath ${powershellSingleQuote(request.markerDir)} -Recurse -Force`)
+  lines.push(`Remove-KunPathSafe ${powershellSingleQuote(request.markerDir)}`)
   return `${lines.join('\n')}\n`
 }
 

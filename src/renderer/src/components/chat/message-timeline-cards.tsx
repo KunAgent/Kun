@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle2, ChevronDown, ChevronRight, FileEdit, ListTodo, MessageSquareQuote, SearchCode, TriangleAlert } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronRight, MessageSquareQuote, SearchCode } from 'lucide-react'
+import { KubaiAlertTriangle as TriangleAlert, KubaiFileDiff as FileEdit, KubaiListTodo as ListTodo } from '../icons/kubai-main-icons'
 import type { ReviewBlock } from '../../agent/types'
 import type {
   WritePromptDisplay,

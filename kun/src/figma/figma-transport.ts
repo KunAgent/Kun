@@ -13,7 +13,7 @@ const IMAGES_PATH = /^\/v1\/images\/[A-Za-z0-9]{10,64}$/u
 const TOKEN_PATTERN = /^[\x21-\x7E]{1,512}$/u
 
 /**
- * Defense in depth: request builders only ever produce the three read paths on
+ * Defense in depth: request builders only ever produce the four read paths on
  * the fixed origin, and this fence rejects everything else before the wire.
  */
 export function assertFigmaDestination(input: string | URL): URL {
@@ -23,7 +23,11 @@ export function assertFigmaDestination(input: string | URL): URL {
   } catch {
     throw new FigmaError('invalid_input', 'Figma requests must target the fixed Figma API endpoint.')
   }
-  const allowed = FILE_PATH.test(url.pathname) || NODES_PATH.test(url.pathname) || IMAGES_PATH.test(url.pathname)
+  const allowed =
+    (url.pathname === '/v1/me' && !url.search) ||
+    FILE_PATH.test(url.pathname) ||
+    NODES_PATH.test(url.pathname) ||
+    IMAGES_PATH.test(url.pathname)
   if (url.protocol !== 'https:' || url.origin !== FIGMA_API_ORIGIN || !allowed || url.username || url.password || url.hash) {
     throw new FigmaError('invalid_input', 'Figma requests must target the fixed Figma API endpoint.')
   }

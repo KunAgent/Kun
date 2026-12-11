@@ -196,6 +196,30 @@ describe('model metadata migration and resolution', () => {
     expect(effective.inputModalities).toEqual([])
     expect(ModelCapabilityMetadata.safeParse(effective).success).toBe(true)
   })
+  it('lets an account service tier list replace a preset or legacy Fast list', () => {
+    const account = observation('connection-provider', 'provider', { serviceTiers: ['priority', 'ultrafast'] })
+    const preset = resolveModelMetadata(withModelObservation({
+      ...blank(), serviceTiers: ['priority'] as const,
+      evidence: metadataEvidence({ serviceTiers: ['priority'] }, 'adapter')
+    }, account))
+    const legacy = resolveModelMetadata(withModelObservation({ ...blank(), serviceTiers: ['priority'] as const }, account))
+    const cleared = resolveModelMetadata(withModelObservation({ ...blank(), serviceTiers: [] as const }, account))
+    expect(preset.serviceTiers).toEqual(['priority', 'ultrafast'])
+    expect(legacy.serviceTiers).toEqual(['priority', 'ultrafast'])
+    expect(cleared.serviceTiers).toEqual(['priority', 'ultrafast'])
+  })
+  it('lets a user service tier override narrow the account list without adding tiers', () => {
+    const narrowed = resolveModelMetadata(withModelObservation(
+      setModelMetadataOverride(blank(), 'serviceTiers', ['priority']),
+      observation('connection-provider', 'provider', { serviceTiers: ['priority', 'ultrafast'] })
+    ))
+    const unsupported = resolveModelMetadata(withModelObservation(
+      setModelMetadataOverride(blank(), 'serviceTiers', ['priority', 'ultrafast']),
+      observation('connection-provider', 'provider', { serviceTiers: ['priority'] })
+    ))
+    expect(narrowed.serviceTiers).toEqual(['priority'])
+    expect(unsupported.serviceTiers).toEqual(['priority'])
+  })
   it('preserves source account binding when migrating an old provider observation', () => {
     const profile = migrateModelMetadata({ maxInputTokens: 128_000, evidence: {
       maxInputTokens: { source: 'provider' as const, status: 'declared' as const,

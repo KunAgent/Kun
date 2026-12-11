@@ -1,16 +1,21 @@
 import {
   app,
+  BrowserWindow,
+  dialog,
   ipcMain,
   shell,
+  type IpcMainInvokeEvent,
   type WebContents
 } from 'electron'
 import {
   randomUUID
 } from 'node:crypto'
 import {
+  realpath,
   stat
 } from 'node:fs/promises'
 import {
+  localImagePreviewTargetPayloadSchema,
   localPdfTextTargetPayloadSchema,
   localOfficeDocumentTargetPayloadSchema,
   streamIdSchema,
@@ -52,6 +57,11 @@ import {
 } from '../services/workspace-service'
 import { listWorkspaceFiles } from '../services/workspace-file-listing'
 import {
+  expandLocalImagePreviewPath,
+  isLocalImagePreviewPath,
+  readResolvedImage
+} from '../services/workspace-file-core'
+import {
   readLocalPdfText
 } from '../services/write-pdf-text-service'
 import {
@@ -70,9 +80,12 @@ import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
 import {
   assertTrustedWorkbenchSender,
   parseIpcPayload,
-  saveWorkspaceFileAs
+  revealDialogParent,
+  saveWorkspaceFileAs,
+  trustedWorkbenchSenderIsCurrent
 } from './app-ipc-handler-utils'
 import type {
+  LocalImagePreviewResult,
   WorkspaceFileWatchMode,
   WorkspaceFileWatchPayload
 } from '../../shared/workspace-file'
@@ -80,6 +93,7 @@ import { registerWorkspaceSpreadsheetIpcHandlers } from './register-workspace-sp
 import { registerOfficeVersionIpcHandlers } from './register-office-version-ipc-handlers'
 import { registerExtensionArtifactIpcHandlers } from './register-extension-artifact-ipc-handlers'
 import { registerArtifactThumbnailIpcHandlers } from './register-artifact-thumbnail-ipc-handlers'
+import { isRemoteClientSender } from '../remote/remote-sender'
 
 type WorkspaceFileWatchRecord = {
   watcher: WorkspaceFileWatcherHandle
@@ -129,6 +143,15 @@ async function readWorkspaceFileSignal(
 }
 export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOptions): void {
   const { getMainWindow, runtimeRequest, logError } = options
+  const handleTrusted = <TArgs extends unknown[], TResult>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+  ): void => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedWorkbenchSender(event, getMainWindow)
+      return listener(event, ...(args as TArgs))
+    })
+  }
   registerWorkspaceSpreadsheetIpcHandlers({ getMainWindow, logError, logInfo: options.logInfo })
   registerOfficeVersionIpcHandlers({ getMainWindow })
   registerExtensionArtifactIpcHandlers(options)
@@ -274,13 +297,12 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
     }, 90)
   }
 
-  ipcMain.handle('file:resolve-workspace', async (_, payload: unknown) =>
+  handleTrusted('file:resolve-workspace', async (_, payload: unknown) =>
     resolveWorkspaceFile(
       parseIpcPayload('file:resolve-workspace', workspaceFileTargetPayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:open-workspace-system', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, options.getMainWindow)
+  handleTrusted('file:open-workspace-system', async (_, payload: unknown) => {
     const resolved = await resolveWorkspaceFile(
       parseIpcPayload('file:open-workspace-system', workspaceFileTargetPayloadSchema, payload)
     )
@@ -288,8 +310,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
     const message = await shell.openPath(resolved.path)
     return message ? { ok: false as const, message } : { ok: true as const }
   })
-  ipcMain.handle('file:reveal-workspace-file', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, options.getMainWindow)
+  handleTrusted('file:reveal-workspace-file', async (_, payload: unknown) => {
     const resolved = await resolveWorkspaceFile(
       parseIpcPayload('file:reveal-workspace-file', workspaceFileRevealTargetPayloadSchema, payload)
     )
@@ -297,35 +318,88 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
     shell.showItemInFolder(resolved.path)
     return { ok: true as const }
   })
-  ipcMain.handle('file:list-workspace-directory', async (_, payload: unknown) =>
+  handleTrusted('file:list-workspace-directory', async (_, payload: unknown) =>
     listWorkspaceDirectory(
       parseIpcPayload('file:list-workspace-directory', workspaceDirectoryTargetPayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:list-workspace-files', async (_, payload: unknown) =>
+  handleTrusted('file:list-workspace-files', async (_, payload: unknown) =>
     listWorkspaceFiles(parseIpcPayload(
       'file:list-workspace-files',
       workspaceDirectoryTargetPayloadSchema.pick({ workspaceRoot: true }).strict(),
       payload
     ))
   )
-  ipcMain.handle('file:read-workspace', async (_, payload: unknown) =>
+  handleTrusted('file:read-workspace', async (_, payload: unknown) =>
     readWorkspaceFile(
       parseIpcPayload('file:read-workspace', workspaceFileReadPayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:read-workspace-image', async (_, payload: unknown) =>
+  handleTrusted('file:read-workspace-image', async (_, payload: unknown) =>
     readWorkspaceImage(
       parseIpcPayload('file:read-workspace-image', workspaceFileTargetPayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:read-workspace-pdf', async (_, payload: unknown) =>
+  // Desktop only: the renderer cannot get external image bytes without Main-owned consent.
+  handleTrusted('file:confirm-local-image-preview', async (event, payload: unknown): Promise<LocalImagePreviewResult> => {
+    if (isRemoteClientSender(event.sender)) return { ok: false, canceled: true }
+    const { path } = parseIpcPayload('file:confirm-local-image-preview', localImagePreviewTargetPayloadSchema, payload)
+    const requestedPath = expandLocalImagePreviewPath(path)
+    if (!requestedPath) return { ok: false, message: 'An absolute local raster image path is required.' }
+    const mainWindow = getMainWindow()
+    const parent = mainWindow?.webContents.id === event.sender.id
+      ? mainWindow
+      : BrowserWindow.fromWebContents(event.sender)
+    const current = () => Boolean(parent && !parent.isDestroyed() &&
+      parent.webContents.id === event.sender.id && trustedWorkbenchSenderIsCurrent(event, getMainWindow()))
+    if (!parent || !current()) return { ok: false, canceled: true }
+    const confirm = async (): Promise<LocalImagePreviewResult> => {
+      if (!current()) return { ok: false, canceled: true }
+      try {
+        const resolvedPath = await realpath(requestedPath)
+        if (!isLocalImagePreviewPath(resolvedPath)) {
+          return { ok: false, message: 'The selected path must resolve to a local raster image.' }
+        }
+        const original = await stat(resolvedPath)
+        if (!original.isFile()) return { ok: false, message: 'Path must point to a regular image file.' }
+        if (!current()) return { ok: false, canceled: true }
+        const chinese = app.getLocale().startsWith('zh')
+        revealDialogParent(parent)
+        const { response } = await dialog.showMessageBox(parent, {
+          type: 'question',
+          title: chinese ? '预览本地图片' : 'Preview local image',
+          message: chinese ? '允许 Kun 读取这张工作区外的图片？' : 'Allow Kun to read this image outside the workspace?',
+          detail: resolvedPath,
+          buttons: chinese ? ['取消', '预览图片'] : ['Cancel', 'Preview image'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true
+        })
+        if (response !== 1 || !current()) return { ok: false, canceled: true }
+        const resolvedAgain = await realpath(requestedPath)
+        const latest = await stat(resolvedAgain)
+        if (resolvedAgain !== resolvedPath || original.dev !== latest.dev || original.ino !== latest.ino) {
+          return { ok: false, message: 'The image changed while waiting for confirmation. Try again.' }
+        }
+        const result = await readResolvedImage(resolvedPath)
+        return current() ? result : { ok: false, canceled: true }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        return {
+          ok: false,
+          ...(code === 'ENOENT' || code === 'ENOTDIR' ? { code: 'not_found' as const } : {}),
+          message: error instanceof Error ? error.message : String(error)
+        }
+      }
+    }
+    return options.nativeDialogs ? options.nativeDialogs.run(event.sender, confirm) : confirm()
+  })
+  handleTrusted('file:read-workspace-pdf', async (_, payload: unknown) =>
     readWorkspacePdf(
       parseIpcPayload('file:read-workspace-pdf', workspaceFileTargetPayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:open-workspace-preview', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, options.getMainWindow)
+  handleTrusted('file:open-workspace-preview', async (event, payload: unknown) => {
     return options.workspacePreviewProtocols.createLease(
       event.sender,
       parseIpcPayload(
@@ -335,8 +409,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       )
     )
   })
-  ipcMain.handle('file:release-workspace-preview', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, options.getMainWindow)
+  handleTrusted('file:release-workspace-preview', async (event, payload: unknown) => {
     const request = parseIpcPayload(
       'file:release-workspace-preview',
       workspacePreviewLeaseReleasePayloadSchema,
@@ -344,7 +417,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
     )
     return options.workspacePreviewProtocols.release(event.sender.id, request.leaseId)
   })
-  ipcMain.handle('file:read-local-pdf-text', async (_, payload: unknown) => {
+  handleTrusted('file:read-local-pdf-text', async (_, payload: unknown) => {
     const result = await readLocalPdfText(
       parseIpcPayload('file:read-local-pdf-text', localPdfTextTargetPayloadSchema, payload)
     )
@@ -362,8 +435,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       truncated: result.truncated
     }
   })
-  ipcMain.handle('file:read-local-office-document', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('file:read-local-office-document', async (event, payload: unknown) => {
     const target = parseIpcPayload(
       'file:read-local-office-document',
       localOfficeDocumentTargetPayloadSchema,
@@ -394,8 +466,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       event.sender.removeListener('destroyed', cancelWhenRendererCloses)
     }
   })
-  ipcMain.handle('file:read-workspace-office-preview', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('file:read-workspace-office-preview', async (event, payload: unknown) => {
     const target = parseIpcPayload(
       'file:read-workspace-office-preview',
       workspaceOfficePreviewTargetPayloadSchema,
@@ -417,8 +488,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       event.sender.removeListener('destroyed', cancelWhenRendererCloses)
     }
   })
-  ipcMain.handle('file:read-workspace-office-semantic', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('file:read-workspace-office-semantic', async (event, payload: unknown) => {
     const target = parseIpcPayload(
       'file:read-workspace-office-semantic',
       workspaceOfficeSemanticTargetPayloadSchema,
@@ -446,25 +516,25 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       event.sender.removeListener('destroyed', cancelWhenRendererCloses)
     }
   })
-  ipcMain.handle('file:save-as', async (_, payload: unknown) =>
+  handleTrusted('file:save-as', async (_, payload: unknown) =>
     saveWorkspaceFileAs(payload, getMainWindow)
   )
-  ipcMain.handle('file:write-workspace', async (_, payload: unknown) =>
+  handleTrusted('file:write-workspace', async (_, payload: unknown) =>
     writeWorkspaceFile(
       parseIpcPayload('file:write-workspace', workspaceFileWritePayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:create-workspace', async (_, payload: unknown) =>
+  handleTrusted('file:create-workspace', async (_, payload: unknown) =>
     createWorkspaceFile(
       parseIpcPayload('file:create-workspace', workspaceFileCreatePayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:create-workspace-directory', async (_, payload: unknown) =>
+  handleTrusted('file:create-workspace-directory', async (_, payload: unknown) =>
     createWorkspaceDirectory(
       parseIpcPayload('file:create-workspace-directory', workspaceDirectoryCreatePayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:save-workspace-clipboard-image', async (_, payload: unknown) =>
+  handleTrusted('file:save-workspace-clipboard-image', async (_, payload: unknown) =>
     saveWorkspaceClipboardImage(
       parseIpcPayload(
         'file:save-workspace-clipboard-image',
@@ -473,34 +543,34 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       )
     )
   )
-  ipcMain.handle('file:pick-workspace-image', async (_, payload: unknown) =>
+  handleTrusted('file:pick-workspace-image', async (_, payload: unknown) =>
     pickAndSaveWorkspaceImage(
       parseIpcPayload('file:pick-workspace-image', workspaceImagePickPayloadSchema, payload),
       { parentWindow: getMainWindow() }
     )
   )
-  ipcMain.handle('file:save-workspace-image-bytes', async (_, payload: unknown) =>
+  handleTrusted('file:save-workspace-image-bytes', async (_, payload: unknown) =>
     saveWorkspaceImageBytes(
       parseIpcPayload('file:save-workspace-image-bytes', workspaceImageBytesSavePayloadSchema, payload)
     )
   )
-  ipcMain.handle('clipboard:read-image', async () => readClipboardImage())
-  ipcMain.handle('clipboard:write-image', async (_, payload: unknown) =>
+  handleTrusted('clipboard:read-image', async () => readClipboardImage())
+  handleTrusted('clipboard:write-image', async (_, payload: unknown) =>
     writeClipboardImage(
       parseIpcPayload('clipboard:write-image', clipboardImageWritePayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:rename-workspace-entry', async (_, payload: unknown) =>
+  handleTrusted('file:rename-workspace-entry', async (_, payload: unknown) =>
     renameWorkspaceEntry(
       parseIpcPayload('file:rename-workspace-entry', workspaceEntryRenamePayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:delete-workspace-entry', async (_, payload: unknown) =>
+  handleTrusted('file:delete-workspace-entry', async (_, payload: unknown) =>
     deleteWorkspaceEntry(
       parseIpcPayload('file:delete-workspace-entry', workspaceEntryDeletePayloadSchema, payload)
     )
   )
-  ipcMain.handle('file:watch-workspace', async (event, payload: unknown) => {
+  handleTrusted('file:watch-workspace', async (event, payload: unknown) => {
     const request = parseIpcPayload('file:watch-workspace', workspaceFileWatchPayloadSchema, payload)
     const mode = request.mode ?? 'content'
     let watchedPath: string
@@ -653,7 +723,7 @@ export function registerAppFileIpcHandlers(options: RegisterAppIpcHandlersOption
       }
     }
   })
-  ipcMain.handle('file:unwatch-workspace', async (_, watchId: unknown) =>
+  handleTrusted('file:unwatch-workspace', async (_, watchId: unknown) =>
     disposeWorkspaceFileWatch(parseIpcPayload('file:unwatch-workspace', streamIdSchema, watchId))
   )
 }

@@ -5,16 +5,34 @@ import {
   type UsageQueryWorkerInput
 } from './usage-query-runner.js'
 
-type WorkerOutput =
+export type PooledUsageWorkerRequest = UsageQueryWorkerInput & { id: number }
+
+export type PooledUsageWorkerResponse =
+  | { id: number; ok: true; result: SessionUsageAggregateResponse }
+  | { id: number; ok: false; error: string }
+
+type OneShotWorkerOutput =
   | { ok: true; result: SessionUsageAggregateResponse }
   | { ok: false; error: string }
 
-try {
-  const result = runUsageAggregateQuery(workerData as UsageQueryWorkerInput)
-  parentPort?.postMessage({ ok: true, result } satisfies WorkerOutput)
-} catch (error) {
-  parentPort?.postMessage({
-    ok: false,
-    error: error instanceof Error ? error.message : String(error)
-  } satisfies WorkerOutput)
+function executeQuery(input: UsageQueryWorkerInput): OneShotWorkerOutput {
+  try {
+    return { ok: true, result: runUsageAggregateQuery(input) }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+if (workerData && typeof workerData === 'object' && 'sqlitePath' in workerData) {
+  parentPort?.postMessage(executeQuery(workerData as UsageQueryWorkerInput))
+} else {
+  parentPort?.on('message', (request: PooledUsageWorkerRequest) => {
+    parentPort?.postMessage({
+      id: request.id,
+      ...executeQuery(request)
+    } satisfies PooledUsageWorkerResponse)
+  })
 }

@@ -55,7 +55,7 @@ class FakeProvider implements AgentProvider {
       providerId?: string
       accountId?: string
       reasoningEffort?: string
-      serviceTier?: 'priority'
+      serviceTier?: 'priority' | 'ultrafast'
       attachmentIds?: string[]
       guiDesignCanvas?: boolean
       guiDesignMode?: boolean
@@ -1041,5 +1041,262 @@ describe('chat-store-side-actions', () => {
     expect(state.sideConversations[id].blocks).toContainEqual(
       expect.objectContaining({ kind: 'assistant', id: 'a_1', turnId: 'turn_1', text: 'Turn 1 answer' })
     )
+  })
+
+  it('does not resurrect a closed side SSE stream when replay_reset_required getThreadDetail resolves or rejects (H46e)', async () => {
+    const { actions, state, provider } = buildHarness()
+    const id = (await actions.spawnSideConversation())!
+    let resolveDetail!: (detail: ThreadDetail) => void
+    vi.spyOn(provider, 'getThreadDetail').mockImplementationOnce(
+      () => new Promise<ThreadDetail>((resolve) => { resolveDetail = resolve })
+    )
+    const sink = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+    const subscribeCountBefore = provider.subscribeMock.mock.calls.length
+
+    sink.onError(Object.assign(new Error('reset'), {
+      code: 'replay_reset_required',
+      threadId: id,
+      floorSeq: 50
+    }))
+    await actions.closeSideConversation(id)
+    resolveDetail({ blocks: [], latestSeq: 55, activeTurn: null })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(provider.subscribeMock).toHaveBeenCalledTimes(subscribeCountBefore)
+    expect(state.sideConversations[id]).toBeUndefined()
+  })
+
+  it('updates side busy and turnId from detail.activeTurn on replay_reset_required recovery (H46e)', async () => {
+    const { actions, state, provider } = buildHarness()
+    const id = (await actions.spawnSideConversation())!
+    state.sideConversations[id].busy = true
+    state.sideConversations[id].turnId = 'turn_old'
+    vi.spyOn(provider, 'getThreadDetail')
+      .mockResolvedValueOnce({ blocks: [], latestSeq: 40, activeTurn: null })
+      .mockResolvedValueOnce({
+        blocks: [],
+        latestSeq: 45,
+        activeTurn: { id: 'turn_live', status: 'running', orchestration: 'direct' }
+      })
+
+    const sink1 = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+    sink1.onError(Object.assign(new Error('reset'), {
+      code: 'replay_reset_required',
+      threadId: id,
+      floorSeq: 30
+    }))
+    await vi.waitFor(() => expect(state.sideConversations[id].lastSeq).toBe(40))
+    expect(state.sideConversations[id].busy).toBe(false)
+    expect(state.sideConversations[id].turnId).toBeNull()
+
+    const sink2 = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+    sink2.onError(Object.assign(new Error('stream error'), {
+      code: 'replay_stream_error',
+      threadId: id
+    }))
+    await vi.waitFor(() => expect(state.sideConversations[id].lastSeq).toBe(45))
+    expect(state.sideConversations[id].busy).toBe(true)
+    expect(state.sideConversations[id].turnId).toBe('turn_live')
+  })
+
+  it('applies bounded exponential backoff for remote transport reconnects and cancels timer on close (H46e)', async () => {
+    vi.useFakeTimers()
+    try {
+      const { actions, provider } = buildHarness()
+      const id = (await actions.spawnSideConversation())!
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(1)
+
+      const sink1 = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+      sink1.onError(Object.assign(new Error('expired'), { code: 'remote_client_expired' }))
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(249)
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(1)
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(2)
+
+      const sink2 = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+      sink2.onError(Object.assign(new Error('overflow'), { code: 'remote_buffer_overflow' }))
+      vi.advanceTimersByTime(499)
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(2)
+      vi.advanceTimersByTime(1)
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(3)
+
+      const sink3 = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+      sink3.onError(Object.assign(new Error('ack timeout'), { code: 'renderer_ack_timeout' }))
+      await actions.closeSideConversation(id)
+      vi.advanceTimersByTime(30_000)
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reconciles side conversation on graceful EOF when still busy (H46e)', async () => {
+    const { actions, state, provider } = buildHarness()
+    let resolveStream!: () => void
+    vi.spyOn(provider, 'subscribeThreadEvents').mockImplementationOnce(
+      async (threadId, sinceSeq, sink, signal) => {
+        provider.subscribeMock(threadId, sinceSeq, sink, signal)
+        await new Promise<void>((resolve) => { resolveStream = resolve })
+      }
+    )
+    const detailSpy = vi.spyOn(provider, 'getThreadDetail').mockResolvedValueOnce({
+      blocks: [{ kind: 'assistant', id: 'eof_a1', turnId: 'turn_eof', text: 'Done before EOF' }],
+      latestSeq: 77,
+      activeTurn: null
+    })
+
+    const id = (await actions.spawnSideConversation())!
+    state.sideConversations[id].busy = true
+    state.sideConversations[id].turnId = 'turn_eof'
+    resolveStream()
+
+    await vi.waitFor(() => expect(state.sideConversations[id].busy).toBe(false))
+    expect(detailSpy).toHaveBeenCalledWith(id)
+    expect(state.sideConversations[id].turnId).toBeNull()
+    expect(state.sideConversations[id].lastSeq).toBe(77)
+    expect(state.sideConversations[id].blocks).toContainEqual(
+      expect.objectContaining({ id: 'eof_a1', text: 'Done before EOF' })
+    )
+  })
+
+  it('handles sendSideMessage when closed mid-send, already completed via SSE, or seq advanced (H46e)', async () => {
+    // 1. Closed during sendUserMessage
+    const h1 = buildHarness()
+    const id1 = (await h1.actions.spawnSideConversation())!
+    let release1!: () => void
+    h1.provider.sendGate = new Promise<void>((resolve) => { release1 = resolve })
+    const subCount1 = h1.provider.subscribeMock.mock.calls.length
+    const p1 = h1.actions.sendSideMessage(id1, 'hello')
+    await h1.actions.closeSideConversation(id1)
+    release1()
+    await expect(p1).resolves.toBe(false)
+    expect(h1.provider.subscribeMock).toHaveBeenCalledTimes(subCount1)
+
+    // 2. Turn completes via SSE before sendUserMessage resolves
+    const h2 = buildHarness()
+    const id2 = (await h2.actions.spawnSideConversation())!
+    const sink2 = h2.provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+    let resolveSend2!: (value: { threadId: string; turnId: string }) => void
+    vi.spyOn(h2.provider, 'sendUserMessage').mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSend2 = resolve })
+    )
+    const subCount2 = h2.provider.subscribeMock.mock.calls.length
+    const p2 = h2.actions.sendSideMessage(id2, 'fast')
+    sink2.onSeq(12)
+    sink2.onTurnComplete({ status: 'completed', threadId: id2, turnId: 'turn_fast' })
+    resolveSend2({ threadId: id2, turnId: 'turn_fast' })
+    await expect(p2).resolves.toBe(true)
+    expect(h2.state.sideConversations[id2].busy).toBe(false)
+    expect(h2.state.sideConversations[id2].turnId).toBeNull()
+    expect(h2.provider.subscribeMock).toHaveBeenCalledTimes(subCount2)
+
+    // 3. Seq advances via SSE while turn is still running -> uses latest lastSeq
+    const h3 = buildHarness()
+    const id3 = (await h3.actions.spawnSideConversation())!
+    const sink3 = h3.provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+    let resolveSend3!: (value: { threadId: string; turnId: string }) => void
+    vi.spyOn(h3.provider, 'sendUserMessage').mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSend3 = resolve })
+    )
+    const p3 = h3.actions.sendSideMessage(id3, 'streaming')
+    sink3.onSeq(19)
+    resolveSend3({ threadId: id3, turnId: 'turn_running' })
+    await expect(p3).resolves.toBe(true)
+    expect(h3.provider.subscribeMock.mock.calls.at(-1)?.[1]).toBe(19)
+    expect(h3.state.sideConversations[id3].busy).toBe(true)
+  })
+
+  it('deduplicates replayed onApproval and onUserInput blocks without losing resolution status (H46e)', async () => {
+    const { actions, state, provider } = buildHarness()
+    const id = (await actions.spawnSideConversation())!
+    const sink = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+
+    sink.onApproval({ approvalId: 'appr_dup', summary: 'Run ls' })
+    sink.onApprovalStatus?.({ approvalId: 'appr_dup', status: 'allowed' })
+    sink.onApproval({ approvalId: 'appr_dup', summary: 'Run ls' })
+    const approvals = state.sideConversations[id].blocks.filter((b) => b.kind === 'approval')
+    expect(approvals).toHaveLength(1)
+    expect(approvals[0]).toMatchObject({ approvalId: 'appr_dup', status: 'allowed' })
+
+    const question = { id: 'q1', header: 'Choice', question: 'Pick one', options: [{ label: 'A', description: '' }] }
+    sink.onUserInput({ itemId: 'ui_1', requestId: 'req_dup', questions: [question] })
+    sink.onUserInputStatus({ itemId: 'ui_1', status: 'submitted', answers: [] })
+    sink.onUserInput({ itemId: 'ui_1', requestId: 'req_dup', questions: [question] })
+    const inputs = state.sideConversations[id].blocks.filter((b) => b.kind === 'user_input')
+    expect(inputs).toHaveLength(1)
+    expect(inputs[0]).toMatchObject({ requestId: 'req_dup', status: 'submitted', live: false })
+  })
+
+  it('does not reset reconnect backoff on onConnected alone and backs off repeated replay_reset errors', async () => {
+    vi.useFakeTimers()
+    try {
+      const { actions, provider } = buildHarness()
+      const id = (await actions.spawnSideConversation())!
+      vi.spyOn(provider, 'getThreadDetail').mockResolvedValue({ blocks: [], latestSeq: 10, activeTurn: null })
+
+      // First remote transport failure schedules 250ms retry.
+      const sink1 = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+      sink1.onError(Object.assign(new Error('expired'), { code: 'remote_client_expired' }))
+      vi.advanceTimersByTime(250)
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(2)
+
+      // Bare open without progress must not reset backoff back to 250ms.
+      const sink2 = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+      sink2.onConnected?.()
+      sink2.onError(Object.assign(new Error('expired again'), { code: 'remote_client_expired' }))
+      vi.advanceTimersByTime(499)
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(2)
+      vi.advanceTimersByTime(1)
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(3)
+
+      // Subsequent replay_reset also backs off (1000ms) instead of spinning immediately.
+      const sink3 = provider.subscribeMock.mock.calls.at(-1)?.[2] as ThreadEventSink
+      sink3.onError(Object.assign(new Error('reset'), { code: 'replay_reset_required', threadId: id, floorSeq: 5 }))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(3)
+      vi.advanceTimersByTime(999)
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(3)
+      vi.advanceTimersByTime(1)
+      expect(provider.subscribeMock).toHaveBeenCalledTimes(4)
+
+      await actions.closeSideConversation(id)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('records detail.latestTurnId when EOF fires while sendSideMessage is still submitting a fast turn', async () => {
+    const { actions, state, provider } = buildHarness()
+    let resolveStream!: () => void
+    vi.spyOn(provider, 'subscribeThreadEvents').mockImplementationOnce(
+      async (threadId, sinceSeq, sink, signal) => {
+        provider.subscribeMock(threadId, sinceSeq, sink, signal)
+        await new Promise<void>((resolve) => { resolveStream = resolve })
+      }
+    )
+    vi.spyOn(provider, 'getThreadDetail').mockResolvedValueOnce({
+      blocks: [{ kind: 'assistant', id: 'fast_a', turnId: 'turn_fast_eof', text: 'quick reply' }],
+      latestSeq: 22,
+      latestTurnId: 'turn_fast_eof',
+      latestTurnStatus: 'completed',
+      activeTurn: null
+    })
+    let resolveSend!: (value: { threadId: string; turnId: string }) => void
+    vi.spyOn(provider, 'sendUserMessage').mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSend = resolve })
+    )
+
+    const id = (await actions.spawnSideConversation())!
+    const sendPromise = actions.sendSideMessage(id, 'fast')
+    resolveStream()
+    await vi.waitFor(() => expect(state.sideConversations[id].lastSeq).toBe(22))
+
+    resolveSend({ threadId: id, turnId: 'turn_fast_eof' })
+    await expect(sendPromise).resolves.toBe(true)
+    expect(state.sideConversations[id].busy).toBe(false)
+    expect(state.sideConversations[id].turnId).toBeNull()
   })
 })

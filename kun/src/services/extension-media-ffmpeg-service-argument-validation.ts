@@ -138,13 +138,101 @@ export function validateFilterGraph(graph: string): void {
   const filters = splitFilterSyntax(graph, new Set([',', ';']))
   if (filters.length < 1) throw invalidArgument('FFmpeg filter graph is empty')
   for (const rawFilter of filters) {
-    const filter = rawFilter.replace(/^(?:\s*\[[^\]\r\n]{1,128}\])+\s*/u, '')
+    const filter = stripTrailingPadLabels(
+      rawFilter.replace(/^(?:\s*\[[^\]\r\n]{1,128}\])+\s*/u, '')
+    )
     const match = /^([a-z][a-z0-9_]*)(?:@[a-z0-9_-]+)?(?:=(.*))?$/isu.exec(filter)
     const name = match?.[1]?.toLowerCase()
     if (!name || !SAFE_FILTERS.has(name)) {
       throw invalidArgument('FFmpeg filter is not in the reviewed allowlist')
     }
-    if (name === 'drawtext') validateDrawtextOptions(match?.[2] ?? '')
+    const rawOptions = match?.[2]
+    if (name === 'drawtext') {
+      validateDrawtextOptions(rawOptions ?? '')
+    } else if (rawOptions !== undefined) {
+      validateSafeFilterOptions(rawOptions)
+    }
+  }
+}
+
+function stripTrailingPadLabels(value: string): string {
+  const trimmed = value.trimEnd()
+  let inSingleQuote = false
+  let escaped = false
+  let trailingStart: number | null = null
+  let index = 0
+  while (index < trimmed.length) {
+    const character = trimmed[index]!
+    if (inSingleQuote) {
+      if (character === "'") inSingleQuote = false
+      trailingStart = null
+      index += 1
+      continue
+    }
+    if (escaped) {
+      escaped = false
+      trailingStart = null
+      index += 1
+      continue
+    }
+    if (character === '\\') {
+      escaped = true
+      trailingStart = null
+      index += 1
+      continue
+    }
+    if (character === "'") {
+      inSingleQuote = true
+      trailingStart = null
+      index += 1
+      continue
+    }
+    if (character === '[') {
+      const start = index
+      let close = index + 1
+      while (
+        close < trimmed.length &&
+        trimmed[close] !== ']' &&
+        trimmed[close] !== '[' &&
+        trimmed[close] !== '\r' &&
+        trimmed[close] !== '\n' &&
+        trimmed[close] !== '\\' &&
+        trimmed[close] !== "'"
+      ) {
+        close += 1
+      }
+      const labelLength = close - start - 1
+      if (close < trimmed.length && trimmed[close] === ']' && labelLength >= 1 && labelLength <= 128) {
+        trailingStart ??= start
+        index = close + 1
+        continue
+      }
+      trailingStart = null
+      index += 1
+      continue
+    }
+    if (/\s/u.test(character)) {
+      index += 1
+      continue
+    }
+    trailingStart = null
+    index += 1
+  }
+  return trailingStart === null ? trimmed : trimmed.slice(0, trailingStart).trimEnd()
+}
+
+function validateSafeFilterOptions(raw: string): void {
+  // Reject FFmpeg 7+/8+ `/option=<filepath>` file-loading syntax on every
+  // allowlisted filter, accounting for both filtergraph and av_opt_set_from_string
+  // escaping layers.
+  const options = splitFilterSyntax(unescapeFilterGraphLayer(raw), new Set([':']))
+  for (const option of options) {
+    const separator = option.indexOf('=')
+    if (separator <= 0) continue
+    const rawName = option.slice(0, separator).trim()
+    if (rawName.startsWith('/') || unescapeFilterGraphLayer(rawName).trim().startsWith('/')) {
+      throw invalidArgument('FFmpeg filter file-loading options are not supported')
+    }
   }
 }
 
@@ -181,14 +269,30 @@ export function validateDrawtextFontFamily(value: string): void {
 
 export function unescapeFilterGraphLayer(value: string): string {
   let result = ''
+  let inSingleQuote = false
   for (let index = 0; index < value.length; index += 1) {
     const character = value[index]!
-    if (character === '\\' && index + 1 < value.length) {
+    if (inSingleQuote) {
+      if (character === "'") inSingleQuote = false
+      else result += character
+      continue
+    }
+    if (character === "'") {
+      inSingleQuote = true
+      continue
+    }
+    if (character === '\\') {
+      if (index + 1 >= value.length) {
+        throw invalidArgument('FFmpeg filter graph syntax is invalid')
+      }
       result += value[index + 1]!
       index += 1
-    } else {
-      result += character
+      continue
     }
+    result += character
+  }
+  if (inSingleQuote) {
+    throw invalidArgument('FFmpeg filter graph syntax is invalid')
   }
   return result
 }
@@ -196,10 +300,14 @@ export function unescapeFilterGraphLayer(value: string): string {
 export function splitFilterSyntax(value: string, separators: Set<string>): string[] {
   const result: string[] = []
   let start = 0
-  let quote: "'" | '"' | undefined
+  let inSingleQuote = false
   let escaped = false
   for (let index = 0; index < value.length; index += 1) {
     const character = value[index]!
+    if (inSingleQuote) {
+      if (character === "'") inSingleQuote = false
+      continue
+    }
     if (escaped) {
       escaped = false
       continue
@@ -208,12 +316,8 @@ export function splitFilterSyntax(value: string, separators: Set<string>): strin
       escaped = true
       continue
     }
-    if (quote !== undefined) {
-      if (character === quote) quote = undefined
-      continue
-    }
-    if (character === "'" || character === '"') {
-      quote = character
+    if (character === "'") {
+      inSingleQuote = true
       continue
     }
     if (separators.has(character)) {
@@ -223,7 +327,7 @@ export function splitFilterSyntax(value: string, separators: Set<string>): strin
       start = index + 1
     }
   }
-  if (escaped || quote !== undefined) {
+  if (escaped || inSingleQuote) {
     throw invalidArgument('FFmpeg filter graph syntax is invalid')
   }
   const tail = value.slice(start).trim()

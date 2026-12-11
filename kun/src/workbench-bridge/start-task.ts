@@ -1,6 +1,9 @@
 import { redactSecretText } from '../config/secret-redaction.js'
 import { agentStableId } from '../agents/agent-identity-service.js'
 import { kunToolPermissionModeSettings } from '../contracts/policy.js'
+import type { PatrolEvent } from '../contracts/github-patrol.js'
+import type { Room } from '../contracts/rooms.js'
+import { matchesPatrolWorkspace } from '../rooms/github-patrol-workspace.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { WorkbenchLink } from '../contracts/workbench-links.js'
 import { TurnConflictError, ThreadClosingError } from '../services/turn-service.js'
@@ -19,7 +22,8 @@ export const workbenchThreadId = (linkId: string, replacementCount = 0) => repla
 export const workbenchTurnKey = (linkId: string) => 'workbench-' + linkId
 
 const fail = async (bridge: WorkbenchBridge, link: WorkbenchLink, error: string) => {
-  const wakes = (link.origin.kind === 'tool' || link.origin.kind === 'series') &&
+  const wakes = (link.origin.kind === 'tool' || link.origin.kind === 'series' ||
+    (link.origin.kind === 'user' && link.origin.action === 'github_patrol')) &&
     (link.request.report === 'final' || link.request.report === 'failure')
   const sanitized = redactSecretText(error).slice(0, 2000)
   await updateWorkbenchLink(bridge.store, link.roomId, link.id, (current) => current.cancelRequested ? null :
@@ -73,6 +77,17 @@ export async function startTaskLink(bridge: WorkbenchBridge, row: RoomStoredDocu
     return void await fail(bridge, link, error instanceof Error ? error.message : String(error))
   }
   const code = link.surface === 'code'
+  if (link.origin.kind === 'user' && link.origin.action === 'github_patrol') {
+    const event = link.origin.eventId ? await bridge.store.get<PatrolEvent>('github_patrol_event', link.origin.eventId) : undefined
+    const room = await bridge.store.get<Room>('room', link.roomId)
+    if (!event || event.roomId !== link.roomId || event.value.linkId !== link.id || !room ||
+      room.value.conversationKind !== 'user_agent' || room.value.archivedAt || room.value.deletedAt ||
+      room.value.privateWorkspace !== root || !room.value.members.some(member => member.id === link.memberId &&
+        member.participantAgentId === link.participantAgentId && member.enabled && !member.removedAt) ||
+      !await matchesPatrolWorkspace(root, event.value.repository)) {
+      return void await fail(bridge, link, 'GitHub 巡检的本地项目已变更，无法继续排查。')
+    }
+  }
   if ((code ? scope.policy.code === 'off' : scope.policy.work === 'off' || scope.policy.work === 'read')) {
     return void await fail(bridge, link, 'This Agent is no longer allowed to start tasks here.')
   }
@@ -104,6 +119,8 @@ export async function startTaskLink(bridge: WorkbenchBridge, row: RoomStoredDocu
   try {
     const request = await validateExecution(bridge, link.roomId, link.request, code)
     if (code) bridge.harnesses?.assertCapabilityCeiling(request, link.dispatchCapabilities)
+    if (link.origin.kind === 'user' && link.origin.action === 'github_patrol' &&
+      (request.execution?.model?.harnessId ?? 'kun') !== 'kun') throw new Error('GitHub 巡检只支持 Kun 只读排查')
     if (JSON.stringify(request) !== JSON.stringify(link.request)) {
       await updateWorkbenchLink(bridge.store, link.roomId, link.id, () => ({ request }))
       link = { ...link, request }

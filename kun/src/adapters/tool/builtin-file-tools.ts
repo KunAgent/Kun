@@ -18,7 +18,7 @@ import type { EditLocalToolOptions, WriteLocalToolOptions } from './builtin-tool
 import type { ApprovedExternalWriteTarget, ToolHostContext } from '../../ports/tool-host.js'
 import { defaultEditLocalToolOperations, defaultWriteLocalToolOperations } from './builtin-tool-operations.js'
 import { parseEditInstructions, resolveWorkspacePath, withToolBoundary } from './builtin-tool-utils.js'
-import { assertCanWritePath, assertDelegatedWritePathPhysicalScope } from './sandbox-policy.js'
+import { assertCanWritePath, assertWritePathPhysicalBoundary } from './sandbox-policy.js'
 import { resolvePathThroughSymlinks, sameFilesystemPath } from './workspace-path.js'
 import { fileStateMeta, fileWriteChanged } from './file-write-evidence.js'
 
@@ -140,9 +140,9 @@ export function createWriteLocalTool(_options: WriteLocalToolOptions = {}): Loca
       if (!rawPath.trim() || content == null) {
         return { output: { error: 'path and content are required' }, isError: true }
       }
-      const { absolutePath, relativePath } = await resolveWorkspacePath(rawPath, context)
+      const { absolutePath, relativePath } = await resolveWorkspacePath(rawPath, context, { forWrite: true })
       assertCanWritePath(absolutePath, context)
-      await assertDelegatedWritePathPhysicalScope(absolutePath, context)
+      await assertWritePathPhysicalBoundary(absolutePath, context)
       return withFileMutationQueue(absolutePath, async () => {
         const externalTarget = approvedExternalTarget(absolutePath, context)
         const changed = externalTarget ? undefined : await fileWriteChanged(absolutePath, content, context)
@@ -154,9 +154,9 @@ export function createWriteLocalTool(_options: WriteLocalToolOptions = {}): Loca
             await handle.close()
           }
         } else {
-          await assertDelegatedWritePathPhysicalScope(absolutePath, context)
+          await assertWritePathPhysicalBoundary(absolutePath, context)
           await mkdirOp(dirname(absolutePath))
-          await assertDelegatedWritePathPhysicalScope(absolutePath, context)
+          await assertWritePathPhysicalBoundary(absolutePath, context)
           await writeFileOp(absolutePath, content)
         }
         return {
@@ -216,16 +216,16 @@ export function createEditLocalTool(_options: EditLocalToolOptions = {}): LocalT
       if (!rawPath.trim() || edits.length === 0) {
         return { output: { error: 'path and at least one edit are required' }, isError: true }
       }
-      const { absolutePath, relativePath } = await resolveWorkspacePath(rawPath, context)
+      const { absolutePath, relativePath } = await resolveWorkspacePath(rawPath, context, { forWrite: true })
       assertCanWritePath(absolutePath, context)
-      await assertDelegatedWritePathPhysicalScope(absolutePath, context)
+      await assertWritePathPhysicalBoundary(absolutePath, context)
       return withFileMutationQueue(absolutePath, async () => {
         const externalTarget = approvedExternalTarget(absolutePath, context)
         const handle = externalTarget
           ? await openVerifiedExternalTarget(externalTarget, 'edit', openExternalOp)
           : undefined
         try {
-          if (!externalTarget) await assertDelegatedWritePathPhysicalScope(absolutePath, context)
+          if (!externalTarget) await assertWritePathPhysicalBoundary(absolutePath, context)
           const rawSource = handle
             ? await handle.readFile({ encoding: 'utf8' })
             : await readFileOp(absolutePath)
@@ -238,7 +238,7 @@ export function createEditLocalTool(_options: EditLocalToolOptions = {}): LocalT
             if (!externalTarget) throw new Error('external edit handle is missing its approved target')
             await writeTextToHandle(handle, next, externalTarget)
           } else {
-            await assertDelegatedWritePathPhysicalScope(absolutePath, context)
+            await assertWritePathPhysicalBoundary(absolutePath, context)
             await writeFileOp(absolutePath, next)
           }
           const diff = generateDisplayDiff(baseContent, newContent)

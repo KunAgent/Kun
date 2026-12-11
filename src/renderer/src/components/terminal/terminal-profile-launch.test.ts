@@ -69,11 +69,16 @@ let ids: string[] = []
 function setup() {
   const handlers = new Map<string, (event: unknown, payload: unknown) => Promise<unknown>>()
   const listeners = new Set<(data: { sessionId: string; data: string }) => void>()
-  const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false,
+  const mainFrame = { processId: 10, routingId: 20, detached: false, url: 'http://127.0.0.1:5173/index.html' }
+  const sender = Object.assign(new EventEmitter(), {
+    id: 1,
+    mainFrame,
+    isDestroyed: () => false,
     send: (channel: string, payload: { sessionId: string; data: string }) => {
       if (channel === 'terminal:data') listeners.forEach((listener) => listener(payload))
     }
   })
+  const mainWindow = { isDestroyed: () => false, webContents: sender } as never
   const writes: string[] = []
   const spawn = vi.fn((_file: string, _args: string[], _options: { env: NodeJS.ProcessEnv }) => {
     const exits = new Set<(result: { exitCode: number }) => void>()
@@ -86,8 +91,8 @@ function setup() {
   })
   const runtimeFetch = vi.fn()
   controller = registerTerminalPtyIpc({ ipcMain: { handle: (channel: string, handler: (event: unknown, payload: unknown) => Promise<unknown>) => handlers.set(channel, handler) } as never,
-    getMainWindow: () => null, logError: vi.fn(), runtimeFetch, loadPty: async () => ({ spawn }) as never })
-  const call = (channel: string, payload: unknown) => handlers.get(channel)!({ sender }, payload)
+    getMainWindow: () => mainWindow, getTrustedRendererUrl: () => 'http://127.0.0.1:5173/index.html', logError: vi.fn(), runtimeFetch, loadPty: async () => ({ spawn }) as never })
+  const call = (channel: string, payload: unknown) => handlers.get(channel)!({ sender, senderFrame: mainFrame }, payload)
   const create = vi.fn((payload: TerminalCreatePayload) => call('terminal:create', payload) as Promise<TerminalCreateResult>)
   Object.assign(window, { kunGui: {
     platform: 'win32', createTerminal: create,

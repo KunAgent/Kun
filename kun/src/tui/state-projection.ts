@@ -28,6 +28,7 @@ export function projectThreadSnapshot(thread: ThreadDetail): ThreadProjection {
     childRuns: [],
     approvalReviews: [],
     ...(thread.contextSnapshot ? { contextSnapshot: thread.contextSnapshot } : {}),
+    ...(thread.harnessSessionState ? { harnessSessionState: thread.harnessSessionState } : {}),
     ...(Object.keys(turnTiming).length ? { turnTiming } : {}),
     ...(running ? { runningTurnId: running.id } : {}),
     ...(running ? { activity: activityFromTurn(running) } : {}),

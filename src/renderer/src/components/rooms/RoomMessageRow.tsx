@@ -2,7 +2,17 @@ import { trackProduct } from '../../product-analytics/client'
 import { noteAnalyticsRoomRendered } from '../../product-analytics/presentation'
 import { RoomPopover } from './RoomPopover'
 import { useLayoutEffect, useState } from 'react'
-import { ArrowUpRight, BellRing, Check, Copy, MoreHorizontal, Pin, Reply } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Check,
+  Copy,
+  MoreHorizontal,
+  Pin,
+  Radar,
+  Reply,
+  Webhook
+} from 'lucide-react'
+import { KubaiBellRing as BellRing, KubaiMoon as Moon, KubaiSun as Sun } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { Room, RoomContentReference, RoomMember, RoomMessage, RoomTask } from '@shared/rooms-api'
 import { RoomAvatar } from './RoomAvatar'
@@ -12,14 +22,37 @@ import { RoomMessageRunButton } from './RoomMessageRunButton'
 import { RoomMessageInteractions } from './RoomMessageInteractions'
 import { RoomProposalCard } from './RoomProposalCard'
 import { RoomAppConnectionCard } from './RoomAppConnectionCard'
+import { RoomPatrolProposal, RoomPatrolEvent } from './RoomGitHubPatrol'
 import { RoomWorkbenchTaskCard } from './RoomWorkbenchTaskCard'
 import { roomPath, roomRequestId, roomsRequest } from './rooms-client'
 import { useFocusModeStore } from '../../store/focus-mode-store'
 import { RoomTurnClock, RoomTurnResult, RoomTurnTrail } from './RoomTurnParts'
+import { RoomTurnMemoryPill } from './RoomTurnMemoryPill'
 import type { RoomTurnPosition } from './room-turn-steps'
 import './rooms-reminders.css'
 import './rooms-polish.css'
 import { noteRoomMessageRendered } from './room-im-response-metrics'
+
+function classifyReminderNote(body: string): {
+  kind: 'trigger' | 'patrol' | 'routine' | 'reminder'
+  tag?: string
+  text: string
+} {
+  const extMatch = /^\[外部事件触发\s*·\s*([^\]]+)\]\s*([\s\S]*)$/.exec(body)
+    ?? /^只读巡视（([^）]+)）：\s*([\s\S]*)$/.exec(body)
+  if (extMatch) {
+    return { kind: 'trigger', tag: extMatch[1].trim(), text: extMatch[2].trim() || body }
+  }
+  const patrolMatch = /^只读巡视：\s*([\s\S]*)$/.exec(body)
+  if (patrolMatch) {
+    return { kind: 'patrol', text: patrolMatch[1].trim() || body }
+  }
+  const routineMatch = /^\[(早间简报|阶段巡视|晚间复盘)\]\s*([\s\S]*)$/.exec(body)
+  if (routineMatch) {
+    return { kind: 'routine', tag: routineMatch[1].trim(), text: routineMatch[2].trim() || body }
+  }
+  return { kind: 'reminder', text: body }
+}
 
 const roles = {
   coordinator: 'roomsCoordinator',
@@ -45,6 +78,7 @@ export function RoomMessageRow({
   openRunId,
   onHandoff,
   onOpenContent,
+  onOpenMemory,
   continuation = false,
   turn
 }: {
@@ -64,6 +98,7 @@ export function RoomMessageRow({
   openRunId?: string
   onHandoff?: (id: string) => void
   onOpenContent?: (reference: RoomContentReference, messageId?: string) => void
+  onOpenMemory?: () => void
   continuation?: boolean
   /** Private chat only: this Agent message's place in its turn. */
   turn?: RoomTurnPosition
@@ -199,16 +234,33 @@ export function RoomMessageRow({
             collapsible={message.authorKind === 'member' && message.status !== 'streaming'}
             attachmentIds={message.attachmentIds}
           /> : null}
-          {message.presentationKind === 'reminder' ? <div className="rooms-reminder-fired" role="note"
-            aria-label={t('roomsReminderFired')}>
-            <BellRing size={15} aria-hidden="true" />
-            <div>
-              <strong>{t('roomsReminderFired')}</strong>
-              <p>{message.body}</p>
+          {message.presentationKind === 'reminder' ? (() => {
+            const badge = classifyReminderNote(message.body)
+            const Icon = badge.kind === 'trigger' ? Webhook
+              : badge.kind === 'patrol' ? Radar
+                : badge.tag === '早间简报' ? Sun
+                  : badge.tag === '晚间复盘' ? Moon
+                    : badge.kind === 'routine' ? Radar
+                      : BellRing
+            const title = badge.kind === 'trigger'
+              ? t('roomsInboundTriggerBadge', { source: badge.tag })
+              : badge.kind === 'patrol'
+                ? t('roomsPatrolMessageBadge')
+                : badge.kind === 'routine'
+                  ? badge.tag!
+                  : t('roomsReminderFired')
+            return <div className={`rooms-reminder-fired is-${badge.kind}`} role="note" aria-label={title}>
+              <Icon size={15} aria-hidden="true" />
+              <div>
+                <strong>{title}</strong>
+                <p>{badge.text}</p>
+              </div>
             </div>
-          </div> : null}
+          })() : null}
           {room && message.presentationKind === 'proposal' ? <RoomProposalCard room={room} message={message} /> : null}
           {room && message.presentationKind === 'app_connection' ? <RoomAppConnectionCard message={message} /> : null}
+          {room && message.presentationKind === 'github_patrol' ? <RoomPatrolProposal message={message} /> : null}
+          {room && message.presentationKind === 'github_patrol_event' ? <RoomPatrolEvent room={room} message={message} /> : null}
           {room && message.presentationKind === 'workbench_task' ? <RoomWorkbenchTaskCard room={room} message={message} /> : null}
           {room ? <RoomMessageInteractions room={room} message={message} onMember={onMember ? (id) => onMember(id, message.rootRequestId) : undefined} /> : null}
         </div>
@@ -259,6 +311,8 @@ export function RoomMessageRow({
         {turn?.last ? <>
           <RoomTurnTrail roomId={message.roomId} runId={turn.runId} since={message.createdAt} />
           <RoomTurnResult roomId={message.roomId} runId={turn.runId} openRunId={openRunId} onRun={onRun} />
+          <RoomTurnMemoryPill roomId={message.roomId} runId={turn.runId}
+            agentId={room?.members[0]?.participantAgentId} onOpenMemory={onOpenMemory} />
         </> : null}
         {pinned ? <p role="status" className="rooms-message-feedback">{t('roomsPinnedAsRule')}</p> : null}
         {copyError ? (

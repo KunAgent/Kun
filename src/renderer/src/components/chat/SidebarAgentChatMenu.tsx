@@ -1,6 +1,16 @@
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Archive, ArchiveRestore, IdCard, MoreHorizontal, Pin, PinOff, Trash2, UserX, type LucideIcon } from 'lucide-react'
+import {
+  Archive,
+  ArchiveRestore,
+  MoreHorizontal,
+  Pin,
+  PinOff,
+  Trash2,
+  UserX,
+  type LucideIcon
+} from 'lucide-react'
+import { KubaiIdBadge as IdCard } from '../icons/kubai-main-icons'
 import type { RoomSidebarEntry } from '@shared/rooms-api'
 import { RoomPopover } from '../rooms/RoomPopover'
 import { removalsFor, type ConversationRemoval } from '../rooms/agent-chat-removal'

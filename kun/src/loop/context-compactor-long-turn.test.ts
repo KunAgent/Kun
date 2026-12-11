@@ -312,4 +312,73 @@ describe('ContextCompactor long-turn reclaim', () => {
     expect(result.next.some((item) => item.id === 'item_oversized_user')).toBe(true)
     expect(repairModelHistoryItems([...result.next])).toEqual(result.next)
   })
+
+  it('reclaims earlier batches on the first turn when activeTurnPin is 0', () => {
+    const compactor = new ContextCompactor()
+    const history: TurnItem[] = [
+      makeUserItem({
+        id: 'item_first_turn_user',
+        threadId,
+        turnId: longTurnId,
+        text: originalUserText
+      }),
+      makeModelContextItem({
+        id: 'item_first_turn_context',
+        threadId,
+        turnId: longTurnId,
+        stepIndex: 0,
+        contentDigest: 'first-turn-digest',
+        blocks: [],
+        text: 'First turn capsule'
+      }),
+      ...flatten(Array.from({ length: 4 }, (_, index) => toolBatch(index, 2_000)))
+    ]
+
+    const result = compactor.compact({
+      threadId,
+      turnId: longTurnId,
+      history,
+      prefix: createImmutablePrefix(),
+      keepRecent: 1,
+      mode: 'force'
+    })
+
+    expect(result.replacedTokens).toBeGreaterThan(0)
+    const sourceIds = foldedIds(result.summaryItem)
+    expect(sourceIds).not.toContain('item_first_turn_user')
+    expect(sourceIds).toContain('item_call_0')
+    expect(sourceIds).toContain('item_result_0')
+    expect(sourceIds).not.toContain('item_call_3')
+    expect(result.next[0]?.kind).toBe('compaction')
+    expect(result.next[1]).toMatchObject({ kind: 'user_message', id: 'item_first_turn_user' })
+    expect(result.next.some((item) => item.id === 'item_call_3')).toBe(true)
+    expect(result.next.some((item) => item.id === 'item_result_3')).toBe(true)
+    expect(repairModelHistoryItems([...result.next])).toEqual(result.next)
+  })
+
+  it('returns noop instead of emitting an empty compaction when lifting the instruction empties head', () => {
+    const compactor = new ContextCompactor()
+    const history: TurnItem[] = [
+      makeUserItem({
+        id: 'item_only_active_user',
+        threadId,
+        turnId: longTurnId,
+        text: originalUserText
+      }),
+      ...toolBatch(0, 500)
+    ]
+
+    const result = compactor.compact({
+      threadId,
+      turnId: longTurnId,
+      history,
+      prefix: createImmutablePrefix(),
+      keepRecent: 2,
+      mode: 'force'
+    })
+
+    expect(result.replacedTokens).toBe(0)
+    expect(result.next).toEqual(history)
+    expect(result.next.some((item) => item.kind === 'compaction')).toBe(false)
+  })
 })

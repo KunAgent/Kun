@@ -166,6 +166,24 @@ export type DelegatedCredentialContextInput = {
   accountId?: string
 }
 
+export function resolveSessionPoolKey(input: {
+  harnessId: string
+  poolScope: HarnessDefinition['poolScope']
+  credentialIdentity: string
+  workspace: string
+  networkFingerprint: string
+  reuseIdentity?: string
+  threadId: string
+}): string {
+  if (input.poolScope === 'workspace') {
+    return `${input.harnessId}:${input.credentialIdentity}:${input.workspace}:${input.networkFingerprint}:${input.reuseIdentity ?? ''}`
+  }
+  const base = `${input.harnessId}:${input.credentialIdentity}:${input.networkFingerprint}:${input.reuseIdentity ?? ''}`
+  return input.poolScope === 'thread'
+    ? `${base}:thread:${JSON.stringify([input.threadId, input.workspace])}`
+    : base
+}
+
 export function modelForHarnessWire(
   requestedModel: string | undefined,
   credentialMode: HarnessCredentialMode
@@ -403,10 +421,15 @@ export async function resolveSessionTurnContext(
       ...(sessionCredentialIdentity ? { sessionCredentialIdentity } : {}),
       credentialEnv,
       secretEnv,
-      poolKey:
-        definition.poolScope === 'workspace'
-          ? `${definition.id}:${credentialIdentity}:${workspace}:${nativeAgentNetworkStatus(definition).networkFingerprint}:${reuseIdentity ?? ''}`
-          : `${definition.id}:${credentialIdentity}:${nativeAgentNetworkStatus(definition).networkFingerprint}:${reuseIdentity ?? ''}`,
+      poolKey: resolveSessionPoolKey({
+        harnessId: definition.id,
+        poolScope: definition.poolScope,
+        credentialIdentity,
+        workspace,
+        networkFingerprint: nativeAgentNetworkStatus(definition).networkFingerprint,
+        reuseIdentity,
+        threadId
+      }),
       limits: normalizeTurnLimits(deps.turnLimits),
       intent:
         turn.prompt || userMessageTextWithComposerContexts(userItem),

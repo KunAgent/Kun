@@ -82,6 +82,8 @@ export const DEVIN_MODULE: AgentProviderModule = {
   acp: {
     applyPermission: (conn, session, mode) => applyDevinSessionPermission(conn, session, mode),
     modelCategory: (value) => value.startsWith('fusion-') ? 'fusion' : 'model',
+    // Verified from Devin ACP `usage_update.size` for the SWE-2 family; live reports always override.
+    contextWindowTokens: (model) => model && /^swe-2(?:\.\d+|-\d+|-flash)?(?:-|$)/iu.test(model.trim()) ? 262_144 : undefined,
     // Devin's picker treats a known-empty list as "details loaded, no levels".
     emptyEffortsWithoutThoughtLevel: true
   },

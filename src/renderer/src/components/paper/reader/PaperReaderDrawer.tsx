@@ -361,6 +361,7 @@ function ReferencesPane({
 }): ReactElement {
   const { entries, openEntry, refresh } = usePaperReferenceLibrary(workspaceRoot)
   const [importing, setImporting] = useState<number | null>(null)
+  const importingRef = useRef(false)
   const [state, setState] = useState<
     | { phase: 'idle' }
     | { phase: 'loading' }
@@ -396,7 +397,8 @@ function ReferencesPane({
 
   const importRef = async (ref: PaperReferenceItem): Promise<void> => {
     const input = ref.arxivId ?? ref.doi
-    if (!input || typeof window.kunGui?.paperImport !== 'function') return
+    if (!input || importingRef.current || importing !== null || typeof window.kunGui?.paperImport !== 'function') return
+    importingRef.current = true
     setImporting(ref.n)
     try {
       const targetRoot = await ensurePaperSpace()
@@ -404,6 +406,14 @@ function ReferencesPane({
       const result = await window.kunGui.paperImport({
         workspaceRoot: targetRoot,
         input,
+        meta: {
+          title: ref.title,
+          authors: ref.authors,
+          year: ref.year,
+          venue: ref.venue,
+          doi: ref.doi,
+          arxivId: ref.arxivId
+        },
         parentDir: paperImportParentDir(targetPapersDir, ''),
         requestId: newPaperRequestId()
       })
@@ -414,6 +424,7 @@ function ReferencesPane({
     } catch (error) {
       usePaperStore.getState().setNotice({ tone: 'error', message: String(error) })
     } finally {
+      importingRef.current = false
       setImporting(null)
     }
   }

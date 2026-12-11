@@ -1,11 +1,11 @@
 import type { ReactElement } from 'react'
 import { useMemo } from 'react'
 import {
-  MessageSquare,
-  Plus,
-  RefreshCw,
-  Settings
-} from 'lucide-react'
+  KubaiMessageCircle as MessageSquare,
+  KubaiPlus as Plus,
+  KubaiRefresh as RefreshCw,
+  KubaiSettings as Settings
+} from '../icons/kubai-main-icons'
 import type { ClawImChannelV1 } from '@shared/app-settings'
 import {
   SidebarIconButton,

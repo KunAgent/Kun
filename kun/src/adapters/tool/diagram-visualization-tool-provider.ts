@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { DelegationRuntime } from '../../delegation/delegation-runtime.js'
-import { assertCanWritePath } from './sandbox-policy.js'
+import { assertCanWritePath, assertDelegatedWritePathPhysicalScope } from './sandbox-policy.js'
 import { resolveWorkspacePath, withToolBoundary } from './builtin-tool-utils.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
 import { emptyResourcePolicy, validateRemoteResources } from './component-design-resource-policy.js'
@@ -87,7 +87,11 @@ export function buildDiagramVisualizationToolProvider(
         const relativePath = suppliedPath ? normalizeDiagramPath(suppliedPath) : diagramRelativePath(title, artifactId)
         const target = await resolveWorkspacePath(relativePath, context, { enforceWorkspaceBoundary: true })
         assertCanWritePath(target.absolutePath, context)
-        if (!suppliedPath) await mkdir(dirname(target.absolutePath), { recursive: true, mode: 0o700 })
+        await assertDelegatedWritePathPhysicalScope(target.absolutePath, context)
+        if (!suppliedPath) {
+          await mkdir(dirname(target.absolutePath), { recursive: true, mode: 0o700 })
+          await assertDelegatedWritePathPhysicalScope(target.absolutePath, context)
+        }
         const base: Omit<DiagramPayload, 'status'> = {
           version: 1,
           artifactId,
@@ -104,6 +108,7 @@ export function buildDiagramVisualizationToolProvider(
           try {
             const source = suppliedPath ? await readFile(target.absolutePath, 'utf8') : html!
             const hardened = hardenDiagramHtml(source)
+            await assertDelegatedWritePathPhysicalScope(target.absolutePath, context)
             await writeFile(target.absolutePath, hardened, { encoding: 'utf8', mode: 0o600 })
             const info = await stat(target.absolutePath)
             return { output: output({
@@ -121,6 +126,7 @@ export function buildDiagramVisualizationToolProvider(
         const childWorkspace = dirname(target.absolutePath)
         try {
           await mkdir(childWorkspace, { recursive: true, mode: 0o700 })
+          await assertDelegatedWritePathPhysicalScope(target.absolutePath, context)
           await onUpdate?.({ output: output({ ...base, status: 'running' }) })
           const record = await runtime.runChild({
             parentThreadId: context.threadId,
@@ -146,8 +152,10 @@ export function buildDiagramVisualizationToolProvider(
           if (record.status !== 'completed') return failed(record.error?.trim() || `diagram designer ${record.status}`, { ...base, childId: record.id })
           const unexpected = (await readdir(childWorkspace)).filter((entry) => entry !== 'diagram.html')
           if (unexpected.length > 0) throw new Error(`diagram designer wrote unexpected files: ${unexpected.slice(0, 8).join(', ')}`)
+          await assertDelegatedWritePathPhysicalScope(target.absolutePath, context)
           const generated = await readFile(target.absolutePath, 'utf8')
           const hardened = hardenDiagramHtml(generated)
+          await assertDelegatedWritePathPhysicalScope(target.absolutePath, context)
           await writeFile(target.absolutePath, hardened, { encoding: 'utf8', mode: 0o600 })
           const info = await stat(target.absolutePath)
           return { output: output({ ...base, status: 'completed', childId: record.id, byteSize: info.size, contentHash: createHash('sha256').update(hardened).digest('hex'), summary: record.summary?.trim() || `Created a ${diagramType} diagram.` }) }

@@ -28,7 +28,7 @@ export function createAgentSdkLifecycleRuntimeDeps(
   SdkRuntimeDeps,
   'handlesProvider' | 'loadTurnContext' | 'executeKunTool' | 'decideToolApproval'
 > {
-  const { sessionIdsByTurn, sessionPreparationsByTurn, sessionGoalContextKeysByTurn, handoffBriefDigestsByTurn, skillTurnKey, nowIso, toolBridge, resolveImages } = context
+  const { sessionIdsByTurn, sessionPreparationsByTurn, sessionGoalContextKeysByTurn, handoffBriefDigestsByTurn, observedModelWindows, rememberThreadCommands, skillTurnKey, nowIso, toolBridge, resolveImages } = context
   // Claude Code subagents are mirrored into hidden side threads (sdk-subagent-router).
   const subagents = maybeExternalSubagentRouting(deps)
   const applyParentItem = (threadId: string, item: TurnItem) => deps.turns.applyItem(threadId, item)
@@ -36,6 +36,11 @@ export function createAgentSdkLifecycleRuntimeDeps(
   return {
     readiness: deps.readiness,
     async recordEvent(draft): Promise<void> {
+      if (draft.kind === 'context_snapshot' && !draft.child && draft.occupancySource === 'agent' && draft.contextWindowTokens > 0) {
+        observedModelWindows.observe('claude-code', draft.model, draft.contextWindowTokens)
+      } else if (draft.kind === 'harness_session_state' && draft.commands !== undefined) {
+        rememberThreadCommands(draft.threadId, draft.commands)
+      }
       if (subagents) await subagents.recordEvent(draft, async (parent) => { await deps.events.record(parent) })
       else await deps.events.record(draft)
     },

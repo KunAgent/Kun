@@ -102,8 +102,7 @@ export async function createRuntimeAgentComposition(
     backgroundShellRuntime,
     reviewService,
     defaultIsAgentSdk,
-    defaultIsAntigravity,
-    defaultIsCursorSdk
+    defaultIsAntigravity
   } = services
   const { delegationRuntime } = registryComposition
   let prepareExtensionContributions: ((context?: ToolHostContext) => Promise<void>) | undefined

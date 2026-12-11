@@ -41,7 +41,7 @@ export type RunDesignPagesDeps = {
   model?: string
   providerId?: string
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   expectedThreadId?: string
   designProfile?: DesignTaskProfileInput
   designDocumentTarget?: DesignDocumentTarget

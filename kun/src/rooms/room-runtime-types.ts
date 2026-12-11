@@ -37,7 +37,15 @@ export type RoomRequestState = {
   /** Provenance of the durable reminder that woke this private request. */
   privateReminder?: import('../contracts/room-reminders.js').RoomPrivateReminder
   /** Host-enforced read-only patrol metadata; blocks all write/dispatch tools. */
-  privateLookAround?: { focus?: string; triggeredBy: 'user' | 'reminder'; triggeredAt: string }
+  privateLookAround?: { focus?: string; triggeredBy: 'user' | 'reminder' | 'trigger'; triggeredAt: string }
+  /** Provenance of an authenticated local inbound event trigger; never treated as a human user turn. */
+  privateInboundTrigger?: {
+    triggerId: string
+    source: string
+    event: string
+    title: string
+    receivedAt: string
+  }
   privateWorkspace?: string
   /**
    * Durable steer intent for a plain user message admitted into a running
@@ -124,6 +132,7 @@ export type RoomTaskExecution = {
   contextSnapshot?: RoomContextSnapshot
 }
 export type RoomRuntimeDeps = {
+  githubPatrolRead?: import('../github-app/patrol-reader.js').PatrolRead
   followUpFeatures?: () => { enabled: boolean; auto: boolean; github: boolean }
   /**
    * Authoritative artifact head for version-bound acceptance. Absent by default:

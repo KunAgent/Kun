@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Folder, FolderPlus, Loader2, Search } from 'lucide-react'
+import { Check, ChevronDown, Loader2 } from 'lucide-react'
+import { KubaiFolder as Folder, KubaiFolderPlus as FolderPlus, KubaiSearch as Search } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
 import type { TaskWorkspacePrep } from '../../store/task-workspace-store'

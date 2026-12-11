@@ -2,7 +2,7 @@ import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/rea
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { toLayoutPx } from '../../lib/body-zoom'
 import { TimelineRowStateContext } from './timeline-row-state'
-import { REVEAL_VIRTUAL_TIMELINE_BLOCK } from './timeline-virtual-navigation'
+import { REVEAL_VIRTUAL_TIMELINE_BLOCK, virtualTimelineRowOffsets } from './timeline-virtual-navigation'
 
 export const TIMELINE_VIRTUAL_THRESHOLD = 40
 const OVERSCAN = 5
@@ -115,6 +115,17 @@ export function TimelineVirtualList<T>({
       window.removeEventListener('resize', measureOffset)
     }
   }, [enabled, viewport])
+
+  useLayoutEffect(() => {
+    const host = hostRef.current
+    if (!enabled || !host || !viewport) return
+    virtualTimelineRowOffsets.set(host, (key) => {
+      const index = keys.indexOf(key)
+      const item = index >= 0 ? virtualizer.measurementsCache[index] : undefined
+      return item !== undefined ? item.start - scrollMargin : undefined
+    })
+    return () => { virtualTimelineRowOffsets.delete(host) }
+  }, [enabled, keys, scrollMargin, viewport, virtualizer])
 
   useLayoutEffect(() => {
     if (!enabled || !containsBlock) return

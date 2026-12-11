@@ -63,14 +63,15 @@ export function contextCapacity(snapshot: ContextSnapshotEvent): ContextCapacity
       ratio: tokens[key] / window
     }))
   const free = Math.max(0, window - used)
-  const compactRatio = snapshot.softThresholdTokens / window
+  const unknownSdkThreshold = snapshot.contextManagement === 'sdk-managed' && snapshot.softThresholdTokens >= window
+  const compactRatio = unknownSdkThreshold ? undefined : snapshot.softThresholdTokens / window
   return {
     used,
     window,
     percent: Math.round((used / window) * 100),
     categories,
     free: { tokens: free, ratio: free / window },
-    ...(compactRatio > 0 && compactRatio <= 1 ? { compactRatio } : {}),
+    ...(compactRatio !== undefined && compactRatio > 0 && compactRatio <= 1 ? { compactRatio } : {}),
     activeSkills: snapshot.activeSkillIds.length,
     ...(snapshot.contextManagement === 'sdk-managed' && snapshot.nativeHistory !== 'known'
       ? { note: 'SDK-managed history · sent this turn' }

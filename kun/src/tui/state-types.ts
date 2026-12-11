@@ -1,4 +1,4 @@
-import type { ContextSnapshotEvent } from '../contracts/events.js'
+import type { ContextSnapshotEvent, HarnessSessionStateEvent } from '../contracts/events.js'
 import type { UsageSnapshot } from '../contracts/usage.js'
 import type { TurnItem, UserInputQuestionSchema } from '../contracts/items.js'
 import type { ThreadDetail } from './client.js'
@@ -93,6 +93,7 @@ export type ThreadProjection = {
   pendingUserInput?: PendingUserInput
   usage?: UsageSnapshot
   contextSnapshot?: ContextSnapshotEvent
+  harnessSessionState?: HarnessSessionStateEvent
   /** Average TTFT and tok/s per turn: settled turns' `modelTiming`, then live usage events. */
   turnTiming?: Record<string, TurnTiming>
   /** Thread usage totals read when the session opened; live `usage` supersedes them. */

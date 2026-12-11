@@ -4,21 +4,23 @@ import { useTranslation } from 'react-i18next'
 import type { LucideIcon } from 'lucide-react'
 import {
   ArrowRightLeft,
-  BellRing,
-  Bot,
   BookOpen,
   Brain,
-  FolderOpen,
-  ListTodo,
   MessageSquareQuote,
   Minimize2,
-  PencilLine,
-  Search,
-  Sparkles,
-  Terminal,
   Users,
   Wrench
 } from 'lucide-react'
+import {
+  KubaiBellRing as BellRing,
+  KubaiBot as Bot,
+  KubaiFolderOpen as FolderOpen,
+  KubaiListTodo as ListTodo,
+  KubaiSearch as Search,
+  KubaiSparkles as Sparkles,
+  KubaiSquarePen as PencilLine,
+  KubaiTerminal as Terminal
+} from '../icons/kubai-main-icons'
 import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { readToolPresentation } from '../../agent/tool-presentation'
 import { GmailGlyph } from '../rooms/gmail-brand'

@@ -1,4 +1,5 @@
 import { ContributionIdSchema } from '@kun/extension-api'
+import { isRemoteWeb } from '../lib/remote-mobile'
 
 export const BUILTIN_RIGHT_PANEL_IDS = {
   plan: 'builtin:right-panel-plan',
@@ -22,7 +23,9 @@ export const BUILTIN_RIGHT_PANEL_IDS = {
   conversationInfo: 'builtin:right-panel-conversation-info',
   wardrobe: 'builtin:right-panel-wardrobe',
   appSurface: 'builtin:right-panel-app-surface',
-  colab: 'builtin:right-panel-colab'
+  colab: 'builtin:right-panel-colab',
+  agentMemory: 'builtin:right-panel-agent-memory',
+  roomAutomations: 'builtin:right-panel-room-automations'
 } as const
 
 export type BuiltinRightPanelId = (typeof BUILTIN_RIGHT_PANEL_IDS)[keyof typeof BUILTIN_RIGHT_PANEL_IDS]
@@ -77,6 +80,7 @@ export function workerIdFromSessionTab(value: string): string | null {
 
 export function isRightPanelContributionId(value: unknown): value is RightPanelContributionId {
   return typeof value === 'string' &&
+    (value !== BUILTIN_RIGHT_PANEL_IDS.wardrobe || isRemoteWeb()) &&
     (BUILTIN_RIGHT_PANEL_ID_SET.has(value) || isExtensionContributionId(value) || isWorkerSessionTabId(value))
 }
 
@@ -88,7 +92,8 @@ export function isRightPanelContributionId(value: unknown): value is RightPanelC
 export function normalizeStoredRightPanelId(value: unknown): RightPanelMode {
   if (typeof value !== 'string') return null
   if (value === 'agent-perspective' || value === BUILTIN_RIGHT_PANEL_IDS.agentPerspective) return null
-  return LEGACY_RIGHT_PANEL_IDS[value] ?? (isRightPanelContributionId(value) ? value : null)
+  const id = LEGACY_RIGHT_PANEL_IDS[value] ?? value
+  return isRightPanelContributionId(id) ? id : null
 }
 
 export function legacyRightPanelId(value: RightPanelMode): string | null {

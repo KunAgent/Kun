@@ -1,10 +1,11 @@
+import { readlink } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import type { RuntimeFlavor } from '../../kun/src/contracts/runtime-flavor.js'
 import {
   readRuntimeHandoffDiscovery,
   type RuntimeHandoffDiscoveryRecord
 } from '../../kun/src/server/runtime-discovery.js'
-import { identityMatchesExpectedRuntime } from './kun-process-identity'
+import { identityMatchesExpectedRuntime, isNativeManagerCommand } from './kun-process-identity'
 import { appendManagedLogLine } from './logger'
 import {
   execFileAsync,
@@ -219,7 +220,7 @@ export async function processIdentity(pid: number): Promise<ProcessIdentity | nu
     if (process.platform === 'win32') return await windowsProcessIdentity(pid)
     const { stdout } = await execFileAsync(
       'ps',
-      ['-p', String(pid), '-o', 'lstart=', '-o', 'command='],
+      ['-ww', '-p', String(pid), '-o', 'lstart=', '-o', 'command='],
       { timeout: 5_000 }
     )
     const line = stdout.trim()
@@ -227,7 +228,18 @@ export async function processIdentity(pid: number): Promise<ProcessIdentity | nu
     const startedAtMs = Date.parse(line.slice(0, 24))
     const commandLine = line.slice(24).trim()
     if (!commandLine || !Number.isFinite(startedAtMs)) return null
-    return { pid, commandLine, executablePath: null, startedAtMs }
+    let executablePath: string | null = null
+    if (isNativeManagerCommand(commandLine)) {
+      if (process.platform === 'linux') {
+        executablePath = await readlink(`/proc/${pid}/exe`).catch(() => null)
+      } else if (process.platform === 'darwin') {
+        const executable = await execFileAsync('ps', ['-ww', '-p', String(pid), '-o', 'lstart=', '-o', 'comm='],
+          { timeout: 5_000 }).catch(() => null)
+        const value = executable?.stdout.trim()
+        if (value && Date.parse(value.slice(0, 24)) === startedAtMs) executablePath = value.slice(24).trim()
+      }
+    }
+    return { pid, commandLine, executablePath, startedAtMs }
   } catch {
     return null
   }

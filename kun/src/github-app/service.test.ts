@@ -1,5 +1,33 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fixture, json, SCOPE, tokenResponse } from './github-app.test-support.js'
+import { CONFIG, fixture, json, SCOPE, tokenResponse } from './github-app.test-support.js'
+
+it('binds patrol reads to the room grant and installed repository without issuing repository writes', async () => {
+  const scope = 'room:fixture-private'
+  const repository = 'fixture/repository'
+  const config = { repository, check: 'issues' as const, schedule: { every: 'day' as const, time: '09:00', timeZone: 'UTC' } }
+  const f = await fixture(async (input) => {
+    const url = new URL(String(input))
+    if (url.pathname === '/user/installations') return json({ installations: [{ id: 7, app_slug: CONFIG.slug, suspended_at: null }] })
+    if (url.pathname === '/user/installations/7/repositories') return json({ total_count: 1, repositories: [{ id: 1, full_name: repository }] })
+    if (url.pathname === `/repos/${repository}`) return json({ id: 1, full_name: repository })
+    if (url.pathname === `/repos/${repository}/issues`) return json([])
+    throw new Error('Unexpected GitHub read')
+  })
+  try {
+    await expect(f.service.readPatrol('fixture-private', config)).rejects.toMatchObject({ code: 'reconnect_required' })
+    await f.seed()
+    await expect(f.service.readPatrol('fixture-private', config)).rejects.toMatchObject({ code: 'sharing_required' })
+    expect(f.calls).toHaveLength(0)
+    await f.store.update(state => ({ ...state, grants: [...state.grants, { scopeId: scope, policy: 'configured-models-v1' }] }))
+    await expect(f.service.readPatrol('fixture-private', { ...config, repository: 'fixture/elsewhere' }))
+      .rejects.toMatchObject({ code: 'repository_permission' })
+    expect(f.calls.some(([url]) => String(url).includes('/repos/'))).toBe(false)
+    expect(await f.service.readPatrol('fixture-private', config)).toEqual({ repositoryId: 1, events: [] })
+    expect(f.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true)
+    await f.service.sharing(scope, false)
+    await expect(f.service.readPatrol('fixture-private', config)).rejects.toMatchObject({ code: 'sharing_required' })
+  } finally { await f.cleanup() }
+})
 
 describe('GitHub App credentials and conversation grants', () => {
   it('requires a distinct conversation grant and fences in-flight reads when that grant is revoked', async () => {

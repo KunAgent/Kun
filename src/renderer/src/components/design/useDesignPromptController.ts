@@ -169,12 +169,14 @@ export function useDesignPromptController({
     const model = composerModel?.trim() || ''
     const providerId = composerProviderId?.trim() ||
       providerIdForComposerModel(composerModelGroups, model)
-    return serviceTierForComposerSelection(
+    // Design still follows the Fast toggle. Ultrafast is a chat-composer choice.
+    const tier = serviceTierForComposerSelection(
       composerFastMode,
       composerModelGroups,
       model,
       providerId
     )
+    return tier === 'priority' ? tier : undefined
   }
 
   const designProfileForTarget = (

@@ -3,7 +3,11 @@ import { Readable } from 'node:stream'
 import type { Router } from './router.js'
 import { dispatchRequest } from './http-server.js'
 import type { KgwRequestGuard } from './kgw-token-guard.js'
+import { isLoopbackHost } from './loopback-host.js'
 import type { FaultInjectionController } from '../services/fault-injection-controller.js'
+
+const ALLOWED_LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]'])
+const MUTATING_HTTP_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 export type NodeHttpServerHandle = {
   server: Server
@@ -23,8 +27,16 @@ export async function startNodeHttpServer(input: {
   wrapRequest?: <T>(fn: () => T) => T
 }): Promise<NodeHttpServerHandle> {
   const activeRequests = new Set<Promise<void>>()
+  let boundPort = input.port
   const server = createServer((request, response) => {
-    const run = () => handleNodeRequest(input.router, request, response, input.faultInjection, input.requestGuard)
+    const run = () => handleNodeRequest(
+      input.router,
+      request,
+      response,
+      { host: input.host, port: boundPort },
+      input.faultInjection,
+      input.requestGuard
+    )
     const active = (input.wrapRequest ? input.wrapRequest(run) : run())
       .finally(() => activeRequests.delete(active))
     activeRequests.add(active)
@@ -38,6 +50,7 @@ export async function startNodeHttpServer(input: {
   })
   const address = server.address()
   const port = typeof address === 'object' && address ? address.port : input.port
+  boundPort = port
   return {
     server,
     host: input.host,
@@ -59,10 +72,16 @@ async function handleNodeRequest(
   router: Router,
   incoming: IncomingMessage,
   outgoing: ServerResponse,
+  bind: { host: string; port: number },
   faultInjection?: FaultInjectionController,
   requestGuard?: KgwRequestGuard
 ): Promise<void> {
   try {
+    const validated = validateIncomingHostAndOrigin(incoming, bind)
+    if (!validated.ok) {
+      sendJsonError(outgoing, validated.status, validated.code, validated.message)
+      return
+    }
     const timeout = await faultInjection?.activate('http-timeout')
     if (timeout) {
       sendInjectedResponse(outgoing, 504, { code: 'fault_injected', kind: timeout.kind })
@@ -80,7 +99,7 @@ async function handleNodeRequest(
       outgoing.end('{"fault_injected":')
       return
     }
-    const adapted = toFetchRequest(incoming, outgoing)
+    const adapted = toFetchRequest(incoming, outgoing, validated.url)
     try {
       const response = await dispatchRequest(router, adapted.request, requestGuard)
       await writeFetchResponse(outgoing, response, faultInjection)
@@ -136,13 +155,166 @@ function sendInjectedResponse(outgoing: ServerResponse, status: number, body: un
   outgoing.end(JSON.stringify(body))
 }
 
-function toFetchRequest(incoming: IncomingMessage, outgoing: ServerResponse): {
+function sendJsonError(
+  outgoing: ServerResponse,
+  status: number,
+  code: 'validation_error' | 'forbidden',
+  message: string
+): void {
+  outgoing.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  outgoing.end(JSON.stringify({ code, message }))
+}
+
+function containsAsciiControl(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+function isIpv4MappedLoopbackHostname(canonicalHostname: string): boolean {
+  return /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/u.test(canonicalHostname)
+}
+
+function isLoopbackBindHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase()
+  return (
+    normalized === 'localhost' ||
+    isLoopbackHost(normalized) ||
+    isIpv4MappedLoopbackHostname(normalizedUrlHostname(normalized))
+  )
+}
+
+function normalizedUrlHostname(host: string): string {
+  const trimmed = host.trim().toLowerCase()
+  const bracketed = trimmed.includes(':') && !trimmed.startsWith('[') ? `[${trimmed}]` : trimmed
+  try {
+    return new URL(`http://${bracketed}`).hostname.toLowerCase()
+  } catch {
+    return bracketed
+  }
+}
+
+function isAllowedLoopbackHostname(hostname: string, bindHost: string): boolean {
+  const normalized = normalizedUrlHostname(hostname)
+  if (ALLOWED_LOOPBACK_HOSTNAMES.has(normalized)) return true
+  const bindNormalized = normalizedUrlHostname(bindHost)
+  return isLoopbackBindHost(bindHost) && normalized === bindNormalized
+}
+
+function defaultBindHostHeader(bind: { host: string; port: number }): { host: string; hostname: string } {
+  const hostname = bind.host.trim() ? normalizedUrlHostname(bind.host) : '127.0.0.1'
+  const effectiveHostname = hostname === '0.0.0.0' || hostname === '[::]' ? '127.0.0.1' : hostname
+  return {
+    host: bind.port > 0 ? `${effectiveHostname}:${bind.port}` : effectiveHostname,
+    hostname: effectiveHostname
+  }
+}
+
+function parseHostHeader(
+  raw: string | string[] | undefined,
+  bind: { host: string; port: number }
+): { host: string; hostname: string } | null {
+  if (raw === undefined) return defaultBindHostHeader(bind)
+  if (Array.isArray(raw)) return null
+  const trimmed = raw.trim()
+  if (!trimmed || /[\s/@\\?#,]/u.test(trimmed) || containsAsciiControl(trimmed)) return null
+  let parsed: URL
+  try {
+    parsed = new URL(`http://${trimmed}`)
+  } catch {
+    return null
+  }
+  if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    return null
+  }
+  const canonicalHostname = parsed.hostname.toLowerCase()
+  if (trimmed.startsWith('[')) {
+    const closeBracket = trimmed.indexOf(']')
+    if (closeBracket <= 1) return null
+    const portSuffix = trimmed.slice(closeBracket + 1)
+    const expectedPortSuffix = parsed.port ? `:${parsed.port}` : (portSuffix === ':80' ? ':80' : '')
+    if (portSuffix !== expectedPortSuffix) return null
+    const canonicalHost = portSuffix === ':80' ? `${canonicalHostname}:80` : parsed.host.toLowerCase()
+    return { host: canonicalHost, hostname: canonicalHostname }
+  }
+  const expected = parsed.port
+    ? parsed.host
+    : trimmed.endsWith(':80')
+      ? `${parsed.hostname}:80`
+      : parsed.host
+  if (expected.toLowerCase() !== trimmed.toLowerCase()) return null
+  return { host: trimmed, hostname: canonicalHostname }
+}
+
+function isAllowedMutatingOrigin(
+  rawOrigin: string | string[],
+  parsedHost: { host: string; hostname: string },
+  bindHost: string,
+  loopbackBound: boolean
+): boolean {
+  if (Array.isArray(rawOrigin)) return false
+  const origin = rawOrigin.trim()
+  if (!origin || origin.toLowerCase() === 'null') return false
+  let parsed: URL
+  try {
+    parsed = new URL(origin)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  if (parsed.origin !== origin) return false
+  if (isAllowedLoopbackHostname(parsed.hostname, bindHost)) return true
+  if (loopbackBound) return false
+  return parsed.host.toLowerCase() === parsedHost.host.toLowerCase()
+}
+
+function validateIncomingHostAndOrigin(
+  incoming: IncomingMessage,
+  bind: { host: string; port: number }
+):
+  | { ok: true; url: string }
+  | { ok: false; status: 400 | 403; code: 'validation_error' | 'forbidden'; message: string } {
+  const parsedHost = parseHostHeader(incoming.headers.host, bind)
+  if (!parsedHost) {
+    return { ok: false, status: 400, code: 'validation_error', message: 'Invalid Host header.' }
+  }
+  const loopbackBound = isLoopbackBindHost(bind.host)
+  if (loopbackBound && !isAllowedLoopbackHostname(parsedHost.hostname, bind.host)) {
+    return { ok: false, status: 403, code: 'forbidden', message: 'Host header is not allowed.' }
+  }
+  const method = (incoming.method ?? 'GET').toUpperCase()
+  const rawOrigin = incoming.headers.origin
+  if (
+    MUTATING_HTTP_METHODS.has(method)
+    && rawOrigin !== undefined
+    && !isAllowedMutatingOrigin(rawOrigin, parsedHost, bind.host, loopbackBound)
+  ) {
+    return { ok: false, status: 403, code: 'forbidden', message: 'Origin is not allowed.' }
+  }
+  const rawTarget = incoming.url ?? '/'
+  if (!rawTarget.startsWith('/')) {
+    return { ok: false, status: 400, code: 'validation_error', message: 'Invalid request target.' }
+  }
+  const url = `http://${parsedHost.host}${rawTarget}`
+  try {
+    new URL(url)
+  } catch {
+    return { ok: false, status: 400, code: 'validation_error', message: 'Invalid request target.' }
+  }
+  return { ok: true, url }
+}
+
+function toFetchRequest(
+  incoming: IncomingMessage,
+  outgoing: ServerResponse,
+  url: string
+): {
   request: Request
   dispose(): void
 } {
   const method = incoming.method ?? 'GET'
-  const host = incoming.headers.host ?? '127.0.0.1'
-  const url = `http://${host}${incoming.url ?? '/'}`
   const headers = new Headers()
   for (const [key, raw] of Object.entries(incoming.headers)) {
     if (raw == null) continue

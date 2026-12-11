@@ -132,7 +132,10 @@ export function useWorkbenchShellRuntime(context: Context): {
     removeComposerFileReference, queuedMessages,
     removeQueuedMessage, guideQueuedMessage, interrupt, handleGuiPlanCommand, useWorktreePool, worktreeBranch, setWorktreeBranch,
     setUseWorktreePool, createThread, activeSkillWorkspace, reviewActiveThread, updateComposerExecutionSettings,
-    spawnSideConversation, openSideConversationDraft, startNewSddRequirement
+    spawnSideConversation,
+    openSideConversationDraft,
+    openSideConversationsTab: () => openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.sideConversations),
+    startNewSddRequirement
   })
   const rightPanelSharedProps = buildWorkbenchRightPanelSharedProps({
     setInput, mode: composerMode, setMode: setComposerMode, busy, runtimeConnection,

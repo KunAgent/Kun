@@ -6,6 +6,7 @@ import {
   closeCodeRightTab,
   collapseCodeRightTabs,
   expandCodeRightTabs,
+  openCodeRightTab,
   type CodeRightTabsState
 } from './code-right-tabs-state'
 
@@ -14,9 +15,27 @@ export function applyThreadRightPanelExpansion(
   threadId: string | null,
   registry: ThreadRightPanelExpansionRegistry
 ): CodeRightTabsState {
-  return threadRightPanelExpanded(threadId, registry)
+  return !state.retiredWardrobeOnly && threadRightPanelExpanded(threadId, registry)
     ? expandCodeRightTabs(state)
     : collapseCodeRightTabs(state)
+}
+
+export function restoreThreadRightPanelState(
+  state: CodeRightTabsState,
+  threadId: string | null,
+  registry: ThreadRightPanelExpansionRegistry
+): CodeRightTabsState {
+  const canvas = BUILTIN_RIGHT_PANEL_IDS.canvas
+  // A canvas from a workspace layout or the outgoing thread has no ownership
+  // here. Only the destination thread's own preference may restore it.
+  let next = closeCodeRightTab(state, canvas)
+  const whiteboardTab = threadId ? registry.whiteboardTabs?.[threadId] : null
+  if (whiteboardTab === 'active') {
+    next = openCodeRightTab(next, canvas)
+  } else if (whiteboardTab === 'open') {
+    next = { ...openCodeRightTab(next, canvas), activeId: next.activeId ?? canvas }
+  }
+  return applyThreadRightPanelExpansion(next, threadId, registry)
 }
 
 export function transitionCodeRightTabsForThread(
@@ -25,10 +44,9 @@ export function transitionCodeRightTabsForThread(
   registry: ThreadRightPanelExpansionRegistry
 ): CodeRightTabsState {
   let next = closeCodeRightTab(state, BUILTIN_RIGHT_PANEL_IDS.browser)
-  next = closeCodeRightTab(next, BUILTIN_RIGHT_PANEL_IDS.canvas)
   next = closeCodeRightTab(next, BUILTIN_RIGHT_PANEL_IDS.sideConversations)
   next = closeCodeRightTab(next, BUILTIN_RIGHT_PANEL_IDS.plan)
-  return applyThreadRightPanelExpansion(next, threadId, registry)
+  return restoreThreadRightPanelState(next, threadId, registry)
 }
 
 export type PreviewAutoOpenTracker = {

@@ -1,9 +1,10 @@
-import type { IpcMain, WebContents } from 'electron'
+import type { BrowserWindow, IpcMain, WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { URL } from 'node:url'
 import type { AppSettingsV1 } from '../shared/app-settings'
 import { kunThreadEventsPath } from '../shared/kun-endpoints'
 import { sseAckPayloadSchema, sseStartPayloadSchema, streamIdSchema } from './ipc/app-ipc-schemas'
+import { assertTrustedWorkbenchSender } from './ipc/app-ipc-handler-utils'
 import type { JsonSettingsStore } from './settings-store'
 import { getRuntimeBaseUrlForSettings, runtimeAuthHeaders } from './runtime/kun-adapter'
 import { SseAckWindow } from './runtime/sse-ack-window'
@@ -221,13 +222,15 @@ async function fetchSseWithStartTimeout(
 
 export function registerRuntimeSseIpc(options: {
   ipcMain: IpcMain
+  getMainWindow: () => BrowserWindow | null
   store: JsonSettingsStore
   ensureRuntime: (settings: AppSettingsV1) => Promise<AppSettingsV1 | void>
   assertRendererRuntimeReady: () => void
   logError: (category: string, message: string, detail?: unknown) => void
 }): void {
-  const { ipcMain, store, ensureRuntime, assertRendererRuntimeReady, logError } = options
+  const { ipcMain, getMainWindow, store, ensureRuntime, assertRendererRuntimeReady, logError } = options
   ipcMain.handle('runtime:sse:start', async (event, args: unknown) => {
+    assertTrustedWorkbenchSender(event, getMainWindow)
     assertRendererRuntimeReady()
     const wc = event.sender
     observeSseOwner(wc)
@@ -627,6 +630,7 @@ export function registerRuntimeSseIpc(options: {
   })
 
   ipcMain.handle('runtime:sse:ack', async (event, args: unknown) => {
+    assertTrustedWorkbenchSender(event, getMainWindow)
     const acknowledgement = sseAckPayloadSchema.parse(args)
     const state = sseControllers.get(acknowledgement.streamId)
     if (!state || state.owner !== event.sender) return false
@@ -634,6 +638,7 @@ export function registerRuntimeSseIpc(options: {
   })
 
   ipcMain.handle('runtime:sse:stop', async (event, streamId: unknown) => {
+    assertTrustedWorkbenchSender(event, getMainWindow)
     const normalizedStreamId = streamIdSchema.parse(streamId)
     const state = sseControllers.get(normalizedStreamId)
     if (state?.owner === event.sender) stopSseState(state)

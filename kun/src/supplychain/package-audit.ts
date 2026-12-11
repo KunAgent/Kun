@@ -187,8 +187,13 @@ export function auditPackage(input: {
     })
   }
 
-  const sensitivePermissions = (manifest.permissions ?? [])
-    .filter((permission) => SENSITIVE_PERMISSIONS.has(permission))
+  const sensitivePermissions = [
+    ...new Set(
+      (manifest.permissions ?? [])
+        .map(normalizePermission)
+        .filter((permission) => SENSITIVE_PERMISSIONS.has(permission))
+    )
+  ]
   if (sensitivePermissions.length > 0) {
     findings.push({
       severity: strict && !input.sensitivePermissionConsent ? 'block' : 'warn',
@@ -219,21 +224,93 @@ export function evaluateUpdate(input: {
   if (input.locked) {
     return { allowed: false, requiresConsent: true, reason: 'package version is locked' }
   }
-  const currentMajor = majorVersion(input.current.version)
-  const nextMajor = majorVersion(input.next.version)
-  if (currentMajor === null || nextMajor === null) {
+  if (input.current.name.trim() !== input.next.name.trim()) {
+    return {
+      allowed: false,
+      requiresConsent: true,
+      reason: `package name changed ${input.current.name} -> ${input.next.name}`
+    }
+  }
+  const currentPackageName = normalizedOptionalString(input.current.packageName)
+  const nextPackageName = normalizedOptionalString(input.next.packageName)
+  if (currentPackageName !== nextPackageName) {
+    return {
+      allowed: false,
+      requiresConsent: true,
+      reason: `packageName changed ${currentPackageName ?? '(none)'} -> ${nextPackageName ?? '(none)'}`
+    }
+  }
+  const currentPublisher = normalizedOptionalString(input.current.publisher)
+  const nextPublisher = normalizedOptionalString(input.next.publisher)
+  if (currentPublisher !== nextPublisher) {
+    return {
+      allowed: false,
+      requiresConsent: true,
+      reason: `publisher changed ${currentPublisher ?? '(none)'} -> ${nextPublisher ?? '(none)'}`
+    }
+  }
+  const currentSignature = normalizedOptionalString(input.current.signatureBase64)
+  const nextSignature = normalizedOptionalString(input.next.signatureBase64)
+  if (
+    (input.current.signed === true && input.next.signed === false) ||
+    (input.current.signed === true && input.next.signed !== true && !nextSignature)
+  ) {
+    return {
+      allowed: false,
+      requiresConsent: true,
+      reason: 'package signature status was downgraded'
+    }
+  }
+  if (currentSignature && !nextSignature) {
+    return {
+      allowed: false,
+      requiresConsent: true,
+      reason: 'package signature was stripped'
+    }
+  }
+  const currentHash = normalizedOptionalString(input.current.contentHash)
+  const nextHash = normalizedOptionalString(input.next.contentHash)
+  if (currentHash && !nextHash) {
+    return {
+      allowed: false,
+      requiresConsent: true,
+      reason: 'package contentHash was stripped'
+    }
+  }
+  const currentVersion = parseSemVer(input.current.version)
+  const nextVersion = parseSemVer(input.next.version)
+  if (currentVersion === null || nextVersion === null) {
     return { allowed: false, requiresConsent: true, reason: 'update version is not exactly pinned' }
   }
-  if (nextMajor > currentMajor) {
+  if (compareSemVer(nextVersion, currentVersion) < 0) {
+    return {
+      allowed: false,
+      requiresConsent: true,
+      reason: `version downgrade ${input.current.version} -> ${input.next.version} is not allowed`
+    }
+  }
+  if (nextVersion.major > currentVersion.major) {
     return {
       allowed: false,
       requiresConsent: true,
       reason: `major version change ${input.current.version} -> ${input.next.version}`
     }
   }
-  const previousPermissions = new Set(input.current.permissions ?? [])
-  const newSensitivePermissions = (input.next.permissions ?? [])
-    .filter((permission) => SENSITIVE_PERMISSIONS.has(permission) && !previousPermissions.has(permission))
+  if (currentVersion.major === 0n && nextVersion.minor > currentVersion.minor) {
+    return {
+      allowed: false,
+      requiresConsent: true,
+      reason: `0.x minor version change ${input.current.version} -> ${input.next.version}`
+    }
+  }
+  const previousPermissions = new Set((input.current.permissions ?? []).map(normalizePermission))
+  const newSensitivePermissions = [
+    ...new Set(
+      (input.next.permissions ?? [])
+        .map(normalizePermission)
+        .filter((permission) => SENSITIVE_PERMISSIONS.has(permission) && !previousPermissions.has(permission))
+    )
+  ]
   if (newSensitivePermissions.length > 0) {
     return {
       allowed: false,
@@ -247,11 +324,67 @@ export function evaluateUpdate(input: {
   return { allowed: true, requiresConsent: false, reason: 'minor/patch update within policy' }
 }
 
-function isExactVersion(version: string): boolean {
-  return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version.trim())
+type ParsedSemVer = {
+  major: bigint
+  minor: bigint
+  patch: bigint
+  prerelease: string[]
 }
 
-function majorVersion(version: string): number | null {
-  if (!isExactVersion(version)) return null
-  return Number.parseInt(version.split('.')[0] ?? '0', 10)
+function normalizePermission(value: string): string {
+  return value.trim().toLowerCase()
+}
+
+function normalizedOptionalString(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : undefined
+}
+
+function parseSemVer(version: string): ParsedSemVer | null {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/.exec(version.trim())
+  if (!match) return null
+  const prereleaseRaw = match[4]
+  const prerelease = prereleaseRaw ? prereleaseRaw.split('.') : []
+  if (prerelease.some((identifier) => identifier.length === 0)) return null
+  const buildRaw = match[5]
+  if (buildRaw && buildRaw.split('.').some((identifier) => identifier.length === 0)) return null
+  return {
+    major: BigInt(match[1]!),
+    minor: BigInt(match[2]!),
+    patch: BigInt(match[3]!),
+    prerelease
+  }
+}
+
+function compareSemVer(left: ParsedSemVer, right: ParsedSemVer): number {
+  if (left.major !== right.major) return left.major < right.major ? -1 : 1
+  if (left.minor !== right.minor) return left.minor < right.minor ? -1 : 1
+  if (left.patch !== right.patch) return left.patch < right.patch ? -1 : 1
+  const leftPre = left.prerelease
+  const rightPre = right.prerelease
+  if (leftPre.length === 0 && rightPre.length === 0) return 0
+  if (leftPre.length === 0) return 1
+  if (rightPre.length === 0) return -1
+  const len = Math.min(leftPre.length, rightPre.length)
+  for (let index = 0; index < len; index += 1) {
+    const a = leftPre[index]!
+    const b = rightPre[index]!
+    if (a === b) continue
+    const aNum = /^\d+$/.test(a)
+    const bNum = /^\d+$/.test(b)
+    if (aNum && bNum) {
+      const aBig = BigInt(a)
+      const bBig = BigInt(b)
+      if (aBig !== bBig) return aBig < bBig ? -1 : 1
+      continue
+    }
+    if (aNum !== bNum) return aNum ? -1 : 1
+    return a < b ? -1 : 1
+  }
+  if (leftPre.length === rightPre.length) return 0
+  return leftPre.length < rightPre.length ? -1 : 1
+}
+
+function isExactVersion(version: string): boolean {
+  return parseSemVer(version) !== null
 }

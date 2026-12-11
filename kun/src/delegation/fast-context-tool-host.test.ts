@@ -120,6 +120,26 @@ describe('createFastContextToolHost', () => {
     expect(contexts[1]?.fastContextRun).toBe(contexts[0]?.fastContextRun)
   })
 
+  it('does not reuse a shortlist across task or output budget boundaries', async () => {
+    const calls: Array<readonly string[] | undefined> = []
+    const inner = sourceHost()
+    const host = createFastContextToolHost({
+      ...inner,
+      execute: async (call, ctx) => {
+        calls.push(ctx.fastContextEvidenceTerms)
+        return inner.execute(call, ctx)
+      }
+    }, 2, { tasks: [{ title: 'Widget', query: 'parser' }, { title: 'Renderer', query: 'canvas' }] })
+    const grep = (task: number, budget: number) => host.execute({
+      toolName: 'grep', callId: `grep_${task}_${budget}`, arguments: { pattern: 'same', task_indexes: [task] }
+    }, { ...context, sourceResultBudgetTokens: budget })
+    await grep(1, 1000)
+    await grep(2, 1000)
+    await grep(1, 50)
+    await grep(1, 50)
+    expect(calls).toEqual([['widget', 'parser'], ['renderer', 'canvas'], ['widget', 'parser']])
+  })
+
   it('reuses an identical successful source call within one run under the new call id', async () => {
     const executed = vi.fn()
     const host = createFastContextToolHost(sourceHost(executed), 2)
@@ -161,5 +181,169 @@ describe('createFastContextToolHost', () => {
     expect(first.item).toMatchObject({ isError: true })
     expect(second.item).toMatchObject({ isError: false })
     expect(attempts).toBe(2)
+  })
+
+  it('passes only covering prior discoveries and completed reads, and preserves self-memoization', async () => {
+    const snapshots: Array<ToolHostContext['fastContextEvidenceContext']> = []
+    let grepRuns = 0
+    const inner: ToolHost = {
+      ...sourceHost(),
+      execute: async (call, ctx) => {
+        if (call.toolName === 'grep') {
+          grepRuns += 1
+          snapshots.push(ctx.fastContextEvidenceContext)
+          return {
+            item: makeToolResultItem({
+              id: `item_${call.callId}`, threadId: 'child', turnId: 'turn', callId: call.callId,
+              toolName: 'grep', output: { matches: [{ relative_path: 'src/shared.ts', line: 4, text: 'export function run() {}' }] }
+            }),
+            approved: true
+          }
+        }
+        if (call.toolName === 'glob') {
+          return {
+            item: makeToolResultItem({
+              id: `item_${call.callId}`, threadId: 'child', turnId: 'turn', callId: call.callId,
+              toolName: 'glob', output: { matches: [{ relative_path: `src/${String(call.arguments.pattern)}.ts` }] }
+            }),
+            approved: true
+          }
+        }
+        return {
+          item: makeToolResultItem({
+            id: `item_${call.callId}`, threadId: 'child', turnId: 'turn', callId: call.callId,
+            toolName: 'read', output: { relative_path: String(call.arguments.path), content: 'ok' }
+          }),
+          approved: true
+        }
+      }
+    }
+    const host = createFastContextToolHost(inner, 2, {
+      tasks: [
+        { title: 'Check router', query: 'Inspect src/router.ts and helper.ts' },
+        { title: 'Check parser', query: 'Inspect parser.ts' }
+      ]
+    })
+    await host.execute({ callId: 'g1', toolName: 'glob', arguments: { pattern: 'both', task_indexes: [1, 2] } }, context)
+    await host.execute({ callId: 'g2', toolName: 'glob', arguments: { pattern: 'only1', task_indexes: [1] } }, context)
+    await host.execute({ callId: 'g3', toolName: 'glob', arguments: { pattern: 'other-scope', task_indexes: [1, 2] } }, { ...context, allowedReadPaths: ['other'] })
+    await host.execute({ callId: 'q1', toolName: 'grep', arguments: { pattern: 'run', task_indexes: [1, 2] } }, context)
+    // Repeating the exact same grep without new discoveries reuses the memoized result without self-ingestion.
+    await host.execute({ callId: 'q1_dup', toolName: 'grep', arguments: { pattern: 'run', task_indexes: [1, 2] } }, context)
+    await host.execute({ callId: 'r1', toolName: 'read', arguments: { path: 'src/shared.ts', task_indexes: [2] } }, context)
+    await host.execute({ callId: 'q2', toolName: 'grep', arguments: { pattern: 'run', task_indexes: [1, 2] } }, context)
+    expect(grepRuns).toBe(2)
+    expect(snapshots[0]?.priorDiscoveries.map((entry) => entry.paths)).toEqual([['src/both.ts']])
+    expect(snapshots[0]?.explicitFiles).toEqual(['src/router.ts'])
+    expect(snapshots[0]?.bareFileNames).toEqual(expect.arrayContaining(['helper.ts', 'parser.ts']))
+    expect(snapshots[1]?.priorDiscoveries.map((entry) => entry.paths)).toEqual([['src/both.ts']])
+    expect([...(snapshots[1]?.seenReadPaths ?? [])]).toEqual(['src/shared.ts'])
+  })
+
+  it('finalizes parallel batch greps with same-batch covering state without retaining raw reads or mutating memoized output', async () => {
+    const finalizedSnapshots: Array<ToolHostContext['fastContextEvidenceContext']> = []
+    let releaseBatch!: () => void
+    const gate = new Promise<void>((resolve) => { releaseBatch = resolve })
+    const inner: ToolHost = {
+      ...sourceHost(),
+      execute: async (call, ctx) => {
+        if (call.arguments.pattern !== 'prior') await gate
+        if (call.toolName === 'grep') {
+          const pat = String(call.arguments.pattern)
+          ctx.onFastContextShortlistCapture?.(async (evidence) => {
+            finalizedSnapshots.push(evidence)
+            return [{ relative_path: 'src/finalized.ts', line: 7, text: `export const ${pat} = 1`, source: 'related_line' }]
+          })
+          return {
+            item: makeToolResultItem({
+              id: `item_${call.callId}`, threadId: 'child', turnId: 'turn', callId: call.callId,
+              toolName: 'grep',
+              output: {
+                fast_context: true,
+                matches: [{ relative_path: `src/${pat}.ts`, line: 1, text: `export const ${pat} = 1` }],
+                evidence_shortlist: [{ relative_path: `src/${pat}.ts`, line: 1, text: `export const ${pat} = 1`, source: 'grep' }]
+              }
+            }),
+            approved: true
+          }
+        }
+        if (call.toolName === 'glob') {
+          return {
+            item: makeToolResultItem({
+              id: `item_${call.callId}`, threadId: 'child', turnId: 'turn', callId: call.callId,
+              toolName: 'glob', output: { matches: [{ relative_path: `src/${String(call.arguments.pattern)}.ts` }] }
+            }),
+            approved: true
+          }
+        }
+        return {
+          item: makeToolResultItem({
+            id: `item_${call.callId}`, threadId: 'child', turnId: 'turn', callId: call.callId,
+            toolName: 'read',
+            output: {
+              relative_path: String(call.arguments.path),
+              content: "import { dep } from './dep.js'\n// SECRET_RAW_BODY_TOKEN\nsee helper.ts\n"
+            }
+          }),
+          approved: true
+        }
+      }
+    }
+    const host = createFastContextToolHost(inner, 2, {
+      tasks: [
+        { title: 'Task one', query: 'Trace AlphaHandler' },
+        { title: 'Task two', query: 'Trace BetaHandler' }
+      ]
+    })
+    await host.execute({ callId: 'g_prior', toolName: 'glob', arguments: { pattern: 'prior', task_indexes: [1, 2] } }, context)
+
+    const cMain: ToolCallLike = { callId: 'g_main', toolName: 'grep', arguments: { pattern: 'alpha', path: 'src', task_indexes: [1, 2] } }
+    const cDup: ToolCallLike = { callId: 'g_dup', toolName: 'grep', arguments: { pattern: 'alpha', path: 'src', task_indexes: [1, 2] } }
+    const cSib: ToolCallLike = { callId: 'g_sib', toolName: 'grep', arguments: { pattern: 'beta', path: 'src', task_indexes: [1, 2] } }
+    const cPart: ToolCallLike = { callId: 'g_part', toolName: 'glob', arguments: { pattern: 'only1', task_indexes: [1] } }
+    const cScope: ToolCallLike = { callId: 'g_scope', toolName: 'glob', arguments: { pattern: 'other', task_indexes: [1, 2] } }
+    const cRead: ToolCallLike = { callId: 'r_same', toolName: 'read', arguments: { path: 'src/already.ts', task_indexes: [1, 2] } }
+
+    const batchPromise = Promise.all([
+      host.execute(cMain, context),
+      host.execute(cDup, context),
+      host.execute(cSib, context),
+      host.execute(cPart, context),
+      host.execute(cScope, { ...context, allowedReadPaths: ['other'] }),
+      host.execute(cRead, context)
+    ])
+    releaseBatch()
+    const [rMain, rDup, rSib, rPart, rScope, rRead] = await batchPromise
+    const originalMainOutput = rMain.item.kind === 'tool_result' ? rMain.item.output : null
+
+    const finalized = await host.finalizeToolBatch!([
+      { call: cMain, result: rMain },
+      { call: cDup, result: rDup },
+      { call: cSib, result: rSib },
+      { call: cPart, result: rPart },
+      { call: cScope, result: rScope },
+      { call: cRead, result: rRead }
+    ], context)
+
+    // Both the original and parallel memo-reused call receive cloned finalized outputs.
+    expect(finalized[0]?.item).toMatchObject({ output: { evidence_shortlist: [expect.objectContaining({ relative_path: 'src/finalized.ts' })] } })
+    expect(finalized[1]?.item).toMatchObject({ output: { reused_result: true, evidence_shortlist: [expect.objectContaining({ relative_path: 'src/finalized.ts' })] } })
+    expect(originalMainOutput).toMatchObject({ evidence_shortlist: [expect.objectContaining({ relative_path: 'src/alpha.ts' })] })
+
+    const mainEvidence = finalizedSnapshots[0]!
+    const discPaths = mainEvidence.priorDiscoveries.map((entry) => entry.paths[0])
+    expect(discPaths).toEqual(['src/prior.ts', 'src/beta.ts'])
+    const priorEntry = mainEvidence.priorDiscoveries.find((entry) => entry.paths[0] === 'src/prior.ts')!
+    const siblingEntry = mainEvidence.priorDiscoveries.find((entry) => entry.paths[0] === 'src/beta.ts')!
+    expect(mainEvidence.currentDiscoveryIds?.has(priorEntry.id)).toBe(false)
+    expect(mainEvidence.currentDiscoveryIds?.has(siblingEntry.id)).toBe(true)
+    expect(mainEvidence.seenReadPaths.has('src/already.ts')).toBe(true)
+    expect(mainEvidence.priorReads).toEqual([{
+      taskIndexes: [1, 2],
+      path: 'src/already.ts',
+      importSpecs: ['./dep.js'],
+      bareFileNames: ['helper.ts']
+    }])
+    expect(JSON.stringify(mainEvidence.priorReads)).not.toContain('SECRET_RAW_BODY_TOKEN')
   })
 })

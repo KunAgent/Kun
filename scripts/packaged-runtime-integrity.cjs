@@ -20,8 +20,9 @@ const BUILTIN_MODULES = new Set(
 const ELECTRON_PROVIDED_PACKAGES = new Set(['electron'])
 // Import statements in compiled output are the source of truth for what the
 // runtime loads. Specifiers computed at runtime are deliberately out of scope.
+// Minified literal imports can follow a punctuator directly, e.g. `()=>import(...)`.
 const IMPORT_PATTERN =
-  /(?<=[;{}()=\s]|^)(?:(?:import|export)\s*(?:[^'"\n;]*?\s*from\s*)?|import\s*\(\s*|require(?:\.resolve)?\s*\(\s*)['"]([^'"]+)['"]/gu
+  /(?<=[;{}()=\s]|^)(?:(?:import|export)\s*(?:[^'"\n;]*?\s*from\s*)?|require(?:\.resolve)?\s*\(\s*)['"]([^'"]+)['"]|(?<=[;{}()[\]=,:?!&|<>*/%+~^\s-]|^)import\s*\(\s*['"]([^'"]+)['"]\s*(?=[,)])/gu
 const BOOTSTRAP_FILES = [
   'app.asar.unpacked/kun/dist/cli/serve-entry.js',
   'app.asar.unpacked/kun/dist/cli/serve.js',
@@ -90,6 +91,7 @@ function resolveDistModule(fromFile, specifier) {
 function runtimePackages(distDir, entryFiles) {
   const packages = new Set()
   const missingRelative = new Set()
+  const chunkFiles = []
   const visited = new Set()
   const pending = entryFiles
     .map((entry) => join(distDir, ...entry.split('/')))
@@ -98,12 +100,15 @@ function runtimePackages(distDir, entryFiles) {
     const file = pending.pop()
     if (!file || visited.has(file)) continue
     visited.add(file)
+    const distPath = toPosix(relative(distDir, file))
+    // esbuild splitting emits shared and lazy JS bundles in dist/chunks.
+    if (/^chunks\/[^/]+\.js$/u.test(distPath)) chunkFiles.push(file)
     for (const match of readFileSync(file, 'utf8').matchAll(IMPORT_PATTERN)) {
-      const specifier = match[1]
+      const specifier = match[1] ?? match[2]
       if (specifier.startsWith('.')) {
         const target = resolveDistModule(file, specifier)
         if (target) pending.push(target)
-        else missingRelative.add(`${toPosix(relative(distDir, file))} -> ${specifier}`)
+        else missingRelative.add(`${distPath} -> ${specifier}`)
         continue
       }
       const name = packageNameFromSpecifier(specifier)
@@ -113,7 +118,8 @@ function runtimePackages(distDir, entryFiles) {
   return {
     packages: [...packages].sort(),
     missingRelative: [...missingRelative].sort(),
-    reachableFiles: visited.size
+    reachableFiles: visited.size,
+    chunkFiles
   }
 }
 
@@ -252,6 +258,10 @@ function buildPackagedRuntimeIntegrity(options) {
       '[runtime-integrity] Compiled runtime imports files that are not packaged:\n' +
         scan.missingRelative.map((entry) => `- ${entry}`).join('\n')
     )
+  }
+  for (const absolute of scan.chunkFiles) {
+    const path = toPosix(relative(resourcesDir, absolute))
+    files.push({ path, size: statSync(absolute).size, sha256: sha256File(absolute) })
   }
   const unresolved = []
   const modules = []

@@ -24,7 +24,7 @@ import {
   workWhiteboardSnapshotMatches
 } from './workbench-write-whiteboard-context'
 import { composerReasoningEffortRequestValue, type ComposerReasoningEffort } from '../chat/FloatingComposerModelPicker'
-import { serviceTierForComposerSelection } from '../chat/composer-fast-mode'
+import { composerSpeedSelection, serviceTierForComposerSelection } from '../chat/composer-fast-mode'
 import type { ComposerAttachmentScope } from '../workbench-composer-attachments'
 import { composerReferencesToUserFileReferences, stripTransientAttachmentFields } from './workbench-composer-prompts'
 import { readWorkbenchComposerFileContextEntries } from './workbench-composer-file-context'
@@ -248,7 +248,7 @@ export function sendWorkbenchWritePrompt(deps: WorkbenchWriteSendDeps, value: st
     const externalAgent = workAssistantUsesExternalAgent(useChatStore.getState())
     const reasoningEffort = composerReasoningEffortRequestValue(composerReasoningEffort)
     const serviceTier = serviceTierForComposerSelection(
-      composerFastMode,
+      composerSpeedSelection(composerFastMode, useChatStore.getState().composerSpeedTier),
       composerModelGroups,
       composerModel,
       composerProviderId

@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto'
 import {
   createAesEncryptor,
   createSecretEncryptor,
+  defaultSecretCommandRunner,
   DISABLE_OS_CREDENTIAL_STORE_ENV,
   hasPersistedSecretKeyMaterial,
   isEncryptedEnvelope,
@@ -93,6 +94,19 @@ describe('createAesEncryptor', () => {
     const blob = enc.encrypt('secret', 'profile-a:credential-a')
     expect(enc.decrypt(blob, 'profile-a:credential-a')).toBe('secret')
     expect(() => enc.decrypt(blob, 'profile-b:credential-a')).toThrow()
+  })
+
+  it('rejects malformed envelopes, wrong IV lengths, and truncated GCM auth tags', () => {
+    const enc = createAesEncryptor(randomBytes(32))
+    const blob = enc.encrypt('secret')
+    const [, , ivB64, tagB64, dataB64] = blob.split(':')
+    expect(() => enc.decrypt(`enc:v1:${ivB64}:${tagB64}`)).toThrow(/invalid encrypted secret envelope/)
+    expect(() => enc.decrypt(`${blob}:extra`)).toThrow(/invalid encrypted secret envelope/)
+    const shortIv = randomBytes(8).toString('base64')
+    expect(() => enc.decrypt(`enc:v1:${shortIv}:${tagB64}:${dataB64}`)).toThrow(/parameters/)
+    const shortTag = randomBytes(4).toString('base64')
+    expect(() => enc.decrypt(`enc:v1:${ivB64}:${shortTag}:${dataB64}`)).toThrow(/parameters/)
+    expect(enc.decrypt(enc.encrypt(''))).toBe('')
   })
 })
 
@@ -630,5 +644,47 @@ describe('createSecretEncryptor', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  it('re-reads the OS keychain after a concurrent tryWriteOsKey race failure instead of creating a separate file key', async () => {
+    const winnerKey = randomBytes(32)
+    let lookups = 0
+    const run = vi.fn(async (_command: string, args: string[]) => {
+      if (args[0] === 'find-generic-password') {
+        lookups += 1
+        if (lookups === 1) return { code: 44, stdout: '', stderr: 'could not be found' }
+        return { code: 0, stdout: winnerKey.toString('base64'), stderr: '' }
+      }
+      if (args[0] === 'add-generic-password') {
+        return { code: 45, stdout: '', stderr: 'The specified item already exists in the keychain.' }
+      }
+      return { code: 1, stdout: '', stderr: '' }
+    })
+    const dir = await mkdtemp(join(tmpdir(), 'kun-secret-race-'))
+    const keyPath = join(dir, 'secret.key')
+    try {
+      const result = await createSecretEncryptor({
+        keyFilePath: keyPath,
+        platform: 'darwin',
+        run,
+        ...explicitOsCredentialStore
+      })
+      expect(result.osKeychain).toBe(true)
+      expect(result.reason).toContain('concurrent write')
+      const blob = createAesEncryptor(winnerKey).encrypt('shared-secret')
+      expect(result.encryptor.decrypt(blob)).toBe('shared-secret')
+      await expect(readFile(keyPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('handles stdin write errors cleanly in defaultSecretCommandRunner when the child exits before reading', async () => {
+    const res = await defaultSecretCommandRunner(
+      process.execPath,
+      ['-e', 'process.exit(1)'],
+      'x'.repeat(256 * 1024)
+    )
+    expect(res.code).toBe(1)
   })
 })

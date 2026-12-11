@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -10,6 +10,13 @@ import { resolveRipgrepExecutable, spawnCapture } from './builtin-tool-utils.js'
 import { clearFastContextFileIndexCache, getFastContextFileIndex } from './fast-context-file-index.js'
 import { fastContextDefinitionScopes } from './fast-context-grep.js'
 import { fastContextSearchBounds } from './fast-context-search-bounds.js'
+import { scoreLinearModel } from './fast-context-shortlist.js'
+import {
+  FAST_CONTEXT_RT_BODY_DIM,
+  FAST_CONTEXT_RT_LINE_DIM,
+  FAST_CONTEXT_RT_OBS_DIM,
+  FAST_CONTEXT_SHORTLIST_WEIGHTS
+} from './fast-context-shortlist-weights.js'
 import { clearFastContextSymbolIndexCache, warmFastContextSymbolIndex } from './fast-context-symbol-index.js'
 
 const rg = resolveRipgrepExecutable({ candidates: RG_EXECUTABLE_CANDIDATES, allowPathFallback: false })
@@ -67,6 +74,25 @@ describe('Fast Context ranked grep', () => {
     expect(files(output)[0]).toBe('src/services/runtime-event-recorder.ts')
     expect(files(output)).toContain('__tests__/a-recorder.test.ts')
   })
+
+  for (const backend of ['rg', 'scan'] as const) {
+    it.skipIf(backend === 'rg' && !rg)(`shares the front of a bounded ${backend} page without changing its members`, async () => {
+      await writeFixture(workspace, {
+        'display/a.ts': 'needle\n'.repeat(6), 'display/b.ts': 'needle\n'.repeat(6)
+      })
+      const tool = createGrepLocalTool(backend === 'scan' ? { rgExecutableCandidates: [] } : {})
+      const search = async (limit: number) => (await tool.execute({ pattern: 'needle', path: 'display', limit }, context(workspace))).output as Output
+      // The old eight-row page contains all six a hits and the first two b hits.
+      const output = await search(8)
+      expect(output).toMatchObject({ backend, has_more: true, next_cursor: null })
+      expect(output.matches?.map((m) => `${m.relative_path}:${m.line}`)).toEqual([
+        'display/a.ts:1', 'display/b.ts:1', 'display/a.ts:2', 'display/a.ts:3',
+        'display/a.ts:4', 'display/a.ts:5', 'display/a.ts:6', 'display/b.ts:2'
+      ])
+      // Rows beyond the requested page are not eligible for promotion.
+      expect((await search(3)).matches?.map((m) => m.relative_path)).toEqual(Array(3).fill('display/a.ts'))
+    })
+  }
 
   it.skipIf(!rg)('searches hint paths first when the path is omitted', async () => {
     const result = await createGrepLocalTool().execute(
@@ -130,6 +156,142 @@ describe('Fast Context ranked grep', () => {
     const output = result.output as Output
     expect(output).toMatchObject({ backend: 'scan', ranking: 'relevance' })
     expect(files(output)[0]).toBe('src/services/runtime-event-recorder.ts')
+  })
+
+  for (const backend of ['rg', 'scan'] as const) {
+    it.skipIf(backend === 'rg' && !rg)(`adds a diverse ${backend} shortlist without changing exact matches`, async () => {
+      await writeFixture(workspace, {
+        'feature/widget.ts': 'needle\nneedle\nexport function parseWidget(value: string) {}\n',
+        'feature/widget-parser.ts': 'export function parseWidget(raw: string) {}\n',
+        'feature/widget-parser.md': 'parseWidget outside the chosen glob\n',
+        'other/widget-parser.ts': 'export function parseWidget(outside: string) {}\n'
+      })
+      await getFastContextFileIndex(workspace, { rg: null, capture: spawnCapture, bounds })
+      const tool = createGrepLocalTool(backend === 'scan' ? { rgExecutableCandidates: [] } : {})
+      const args = { pattern: 'needle', path: 'feature', glob: '*.ts' }
+      const ctx = context(workspace, { queryTerms: ['parsewidget', 'parse', 'widget'] })
+      const actual = (await tool.execute(args, ctx)).output as Output
+      expect(actual).toMatchObject({ backend, matches: [
+        expect.objectContaining({ relative_path: 'feature/widget.ts', line: 1, text: 'needle' }),
+        expect.objectContaining({ relative_path: 'feature/widget.ts', line: 2, text: 'needle' })
+      ] })
+      expect(actual.evidence_shortlist).toEqual([
+        expect.objectContaining({ relative_path: 'feature/widget.ts', text: 'needle', source: 'grep' }),
+        expect.objectContaining({ relative_path: 'feature/widget-parser.ts', line: 1, source: 'related_file' })
+      ])
+      expect([1, 2]).toContain((actual.evidence_shortlist as Array<{ line: number }>)[0]?.line)
+      const tight = (await tool.execute(args, { ...ctx, sourceResultBudgetTokens: 100 })).output as Output
+      expect(tight).not.toHaveProperty('evidence_shortlist')
+      const ordinary = await tool.execute(args, { ...ctx, fastContext: false })
+      expect(ordinary.output).not.toHaveProperty('evidence_shortlist')
+    })
+  }
+
+  it('prefers exported pattern definitions and rare alternation branches over import hits in the shortlist', async () => {
+    await writeFixture(workspace, {
+      'feature/a-caller.ts': "import { dispatchWidget } from './z-impl'\n",
+      'feature/b-caller.ts': "export const label = 'commonBranch'\n",
+      'feature/z-impl.ts': "import type { Options } from './types'\n// commonBranch\nexport function dispatchWidget(opts: Options) { return 'commonBranch' }\n",
+      'feature/read-already.ts': 'export function dispatchWidget() {}\n'
+    })
+    const tool = createGrepLocalTool({ rgExecutableCandidates: [] })
+    const baseCtx = context(workspace, { queryTerms: ['dispatch', 'widget'] })
+    const output = (await tool.execute(
+      { pattern: 'dispatchWidget|commonBranch', path: 'feature' },
+      {
+        ...baseCtx,
+        fastContextEvidenceContext: {
+          priorDiscoveries: [{
+            id: 1,
+            kind: 'grep',
+            taskIndexes: [1],
+            pattern: 'priorHook',
+            literal: true,
+            paths: ['feature/prior.ts'],
+            matches: [{ relative_path: 'feature/prior.ts', line: 9, text: 'export function priorHook() {}' }]
+          }],
+          seenReadPaths: new Set(['feature/read-already.ts']),
+          explicitFiles: [],
+          bareFileNames: [],
+          testIntent: false
+        }
+      }
+    )).output as Output
+    const shortlist = output.evidence_shortlist ?? []
+    expect(shortlist[0]).toMatchObject({ relative_path: 'feature/z-impl.ts', line: 3, source: 'grep' })
+    expect(shortlist.map((entry) => entry.relative_path)).not.toContain('feature/read-already.ts')
+    expect(shortlist.find((entry) => entry.relative_path === 'feature/prior.ts')).toMatchObject({
+      line: 9,
+      source: 'related_line'
+    })
+  })
+
+  it.skipIf(process.platform === 'win32')('does not use stale index entries redirected by a symlink for extra evidence', async () => {
+    await writeFixture(workspace, {
+      'feature/widget.ts': 'needle\n',
+      'feature/widget-parser.ts': 'export function parseWidget() {}\n',
+      'private/parser.ts': 'export function parseWidgetPrivate() {}\n'
+    })
+    await getFastContextFileIndex(workspace, { rg: null, capture: spawnCapture, bounds })
+    const candidate = join(workspace, 'feature/widget-parser.ts')
+    await rm(candidate)
+    await symlink('../private/parser.ts', candidate)
+    const output = (await createGrepLocalTool({ rgExecutableCandidates: [] }).execute(
+      { pattern: 'needle', path: 'feature' },
+      { ...context(workspace, { queryTerms: ['parse', 'widget'] }), allowedReadPaths: ['feature'] }
+    )).output as Output
+    expect(output.evidence_shortlist).toEqual([
+      expect.objectContaining({ relative_path: 'feature/widget.ts', line: 1, source: 'grep' })
+    ])
+  })
+
+  it('matches exported runtime-aligned ListNet parityCheck scores and model dimensions', () => {
+    const synth = (dim: number) => Array.from({ length: dim }, (_, i) => Math.round((((i * 7 + 3) % 11) / 10) * 100) / 100)
+    const { obsModel, fileModel, lineModel, parityCheck } = FAST_CONTEXT_SHORTLIST_WEIGHTS
+    const specs = [
+      { model: obsModel, dim: FAST_CONTEXT_RT_OBS_DIM, expected: parityCheck.obsScore },
+      { model: fileModel, dim: FAST_CONTEXT_RT_OBS_DIM + FAST_CONTEXT_RT_BODY_DIM, expected: parityCheck.fileScore },
+      { model: lineModel, dim: FAST_CONTEXT_RT_LINE_DIM, expected: parityCheck.lineScore }
+    ]
+    for (const { model, dim, expected } of specs) {
+      expect(model.w).toHaveLength(dim)
+      expect(model.mu).toHaveLength(dim)
+      expect(model.sd).toHaveLength(dim)
+      expect(model.w.every(Number.isFinite)).toBe(true)
+      expect(model.mu.every(Number.isFinite)).toBe(true)
+      expect(model.sd.every((value) => Number.isFinite(value) && value > 0)).toBe(true)
+      expect(Math.abs(scoreLinearModel(model, synth(dim)) - expected)).toBeLessThan(1e-6)
+    }
+  })
+
+  it.skipIf(!rg)('expands low-fanout symbol definitions from the warmed symbol index without pulling high-fanout names', async () => {
+    await writeFixture(workspace, {
+      'feature/entry.ts': 'export const marker = "needle"\n',
+      'defs/token-bucket.ts': 'export class UniqueTokenBucketLimiter {\n  take() { return true }\n}\n',
+      'defs/f1.ts': 'export function CrowdedHelperName() { return 1 }\n',
+      'defs/f2.ts': 'export function CrowdedHelperName() { return 2 }\n',
+      'defs/f3.ts': 'export function CrowdedHelperName() { return 3 }\n',
+      'defs/f4.ts': 'export function CrowdedHelperName() { return 4 }\n',
+      'defs/f5.ts': 'export function CrowdedHelperName() { return 5 }\n'
+    })
+    await warmFastContextSymbolIndex(workspace, { rg, capture: spawnCapture, bounds })
+    const output = (await createGrepLocalTool().execute(
+      { pattern: 'needle', path: 'feature' },
+      {
+        ...context(workspace, { queryTerms: ['uniquetokenbucketlimiter', 'crowdedhelpername'] }),
+        fastContextEvidenceContext: {
+          priorDiscoveries: [],
+          seenReadPaths: new Set(),
+          explicitFiles: [],
+          bareFileNames: [],
+          testIntent: false,
+          taskText: 'Trace UniqueTokenBucketLimiter and CrowdedHelperName behavior'
+        }
+      }
+    )).output as Output
+    const paths = (output.evidence_shortlist as Array<{ relative_path: string; source: string }> | undefined) ?? []
+    expect(paths).toContainEqual(expect.objectContaining({ relative_path: 'defs/token-bucket.ts', line: 1, source: 'related_file' }))
+    expect(paths.some((entry) => entry.relative_path.startsWith('defs/f'))).toBe(false)
   })
 
   it.skipIf(!rg)('answers globs from the index in relevance order and sees files created after it was built', async () => {

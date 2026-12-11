@@ -547,6 +547,44 @@ describe('useWorkbenchComposerSubmitController', () => {
     ))
   })
 
+  it('sends ultrafast only when the selected Codex model catalog offers it', async () => {
+    const sendMessage = vi.fn(async () => true)
+    const modelGroup: ModelProviderModelGroup = {
+      providerId: 'ade-cred:native-login',
+      nativeHarnessId: 'codex',
+      label: 'Codex',
+      modelIds: ['gpt-6.2-sol', 'gpt-6-luna'],
+      modelInfo: {
+        'gpt-6.2-sol': { id: 'gpt-6.2-sol', serviceTiers: [{ id: 'priority' }, { id: 'ultrafast' }] },
+        'gpt-6-luna': { id: 'gpt-6-luna', serviceTiers: [{ id: 'priority' }] }
+      }
+    }
+    useChatStore.getState().setComposerSpeedTier('ultrafast')
+    try {
+      const entitled = useWorkbenchComposerSubmitController(controllerParams({
+        route: 'chat', input: 'ship it', composerModel: 'gpt-6.2-sol', composerProviderId: modelGroup.providerId,
+        composerModelGroups: [modelGroup], composerFastMode: false, getAttachmentScope: () => 'chat', sendMessage
+      }))
+      entitled.handleSend()
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(
+        'ship it', 'agent', expect.objectContaining({ serviceTier: 'ultrafast' })
+      ))
+      sendMessage.mockClear()
+      const plain = useWorkbenchComposerSubmitController(controllerParams({
+        route: 'chat', input: 'ship it', composerModel: 'gpt-6-luna', composerProviderId: modelGroup.providerId,
+        composerModelGroups: [modelGroup], composerFastMode: false, getAttachmentScope: () => 'chat', sendMessage
+      }))
+      plain.handleSend()
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(
+        'ship it',
+        'agent',
+        expect.not.objectContaining({ serviceTier: expect.any(String) })
+      ))
+    } finally {
+      useChatStore.getState().setComposerSpeedTier('standard')
+    }
+  })
+
   it('snapshots the priority service tier for an eligible Codex Write send', async () => {
     const sendMessage = vi.fn(async () => true)
     const modelGroup: ModelProviderModelGroup = {

@@ -1,6 +1,7 @@
 import { useRoomOverlayLayout } from './useRoomViewport'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, PanelRight, X } from 'lucide-react'
+import { ArrowLeft, X } from 'lucide-react'
+import { KubaiPanelRight as PanelRight } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { roomButtonClass } from './RoomSettings'
 import { RoomPanelResizeHandle } from './RoomPanelResizeHandle'

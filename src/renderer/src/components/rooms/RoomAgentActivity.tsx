@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { PanelRightOpen } from 'lucide-react'
+import { KubaiPanelRight as PanelRightOpen } from '../icons/kubai-main-icons'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentDirectActivity, Room } from '@shared/rooms-api'

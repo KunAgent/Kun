@@ -11,6 +11,7 @@ import {
   resolveManagerDataRequestTimeoutMs
 } from './remote-data-stores.js'
 import { isManagerStoreRead } from './remote-data-store-request.js'
+import { registerInProcessManager } from './in-process-manager-transport.js'
 import { USAGE_QUERY_TIMEOUT_MS } from './usage-query-executor.js'
 import { runWithTurnMutationFence } from './turn-mutation-context.js'
 import {
@@ -374,5 +375,102 @@ describe('remote memory retrieval policy compatibility', () => {
       value: { query: 'recorder', workspace: '/workspace', limit: 3, purpose: 'tool' }
     })
     expect(input).toEqual(original)
+  })
+})
+
+describe('ManagerRemoteSessionStore snapshot caching and validation', () => {
+  const sampleItem = {
+    id: 'item-1',
+    turnId: 'turn-1',
+    threadId: 'thread-snap',
+    role: 'user' as const,
+    status: 'completed' as const,
+    createdAt: '2026-12-10T00:00:00.000Z',
+    kind: 'user_message' as const,
+    text: 'hello'
+  }
+
+  it('reuses a matching loadItemSnapshot baseline in rewriteItemsIfRevision and invalidates on mutation or conflict', async () => {
+    let snapshotFetches = 0
+    let serverRevision = 3
+    let lastRewriteBody: { value: { itemReferences?: unknown[] } } | undefined
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const op = String(input).split('/').pop()
+      if (op === 'loadItemSnapshot') {
+        snapshotFetches += 1
+        return new Response(JSON.stringify({ result: { revision: serverRevision, items: [sampleItem] } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      }
+      if (op === 'rewriteItemsIfRevision') {
+        lastRewriteBody = JSON.parse(String(init?.body ?? '{}')) as { value: { itemReferences?: unknown[] } }
+        const expected = (JSON.parse(String(init?.body ?? '{}')) as { value: { expectedRevision: number } }).value.expectedRevision
+        const applied = expected === serverRevision
+        if (applied) serverRevision += 1
+        return new Response(JSON.stringify({
+          result: applied ? { applied: true, revision: serverRevision } : { applied: false, reason: 'conflict', revision: serverRevision }
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      }
+      return new Response(JSON.stringify({ result: null }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    }))
+
+    const store = new ManagerRemoteSessionStore(managerConnection())
+    const snapshot = await store.loadItemSnapshot('thread-snap')
+    expect(snapshotFetches).toBe(1)
+    const added = { ...sampleItem, id: 'item-2', text: 'world' }
+    const first = await store.rewriteItemsIfRevision('thread-snap', snapshot.revision, [sampleItem, added])
+    expect(first).toEqual({ applied: true, revision: 4 })
+    expect(snapshotFetches).toBe(1)
+    expect(lastRewriteBody?.value.itemReferences).toEqual(['item-1', added])
+
+    // Concurrent server advancement is still rejected and drops the cached baseline.
+    serverRevision = 5
+    const conflict = await store.rewriteItemsIfRevision('thread-snap', 4, [sampleItem])
+    expect(conflict).toEqual({ applied: false, reason: 'conflict', revision: 5 })
+    expect(snapshotFetches).toBe(1)
+
+    // Intervening local mutation also invalidates the baseline.
+    await store.loadItemSnapshot('thread-snap')
+    expect(snapshotFetches).toBe(2)
+    await store.appendItem('thread-snap', added)
+    await store.rewriteItemsIfRevision('thread-snap', 5, [sampleItem])
+    expect(snapshotFetches).toBe(3)
+  })
+
+  it('rejects malformed snapshot containers in-process while keeping Zod parsing over HTTP', async () => {
+    const conn = managerConnection()
+    let payload: unknown = { revision: 1, items: [sampleItem] }
+    const unregister = registerInProcessManager({
+      instanceId: conn.discovery.instanceId,
+      baseUrl: conn.discovery.baseUrl,
+      managerToken: conn.discovery.managerToken,
+      dispatchStore: async () => payload,
+      createAttachmentBinary: async () => ({}),
+      resolveAttachmentBinary: async () => { throw new Error('unused') },
+      readAtomicJsonConditional: async () => ({ revision: 0, etag: '', value: null }),
+      heartbeat: async () => true
+    })
+    const store = new ManagerRemoteSessionStore(conn)
+    try {
+      expect(await store.loadItemSnapshot('thread-snap')).toEqual({ revision: 1, items: [sampleItem] })
+      payload = { revision: -1, items: [] }
+      await expect(store.loadItemSnapshot('thread-snap')).rejects.toThrow(TypeError)
+      payload = 'not-an-array'
+      await expect(store.loadItems('thread-snap')).rejects.toThrow(TypeError)
+    } finally {
+      unregister()
+    }
+
+    stubManagerResult({ revision: 1, items: [{ id: 'broken' }] })
+    await expect(store.loadItemSnapshot('thread-snap')).rejects.toThrow()
+    stubManagerResult([{ id: 'broken' }])
+    await expect(store.loadItems('thread-snap')).rejects.toThrow()
   })
 })

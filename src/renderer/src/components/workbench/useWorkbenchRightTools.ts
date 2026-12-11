@@ -91,10 +91,16 @@ export function useWorkbenchRightTools({
   useEffect(() => {
     const previousThreadId = prevThreadId.current
     prevThreadId.current = activeThreadId
-    if (previousThreadId !== null && previousThreadId !== activeThreadId && sidePanel.open) {
-      setSidePanelOpen(false)
+    const topic = useTopicBriefStore.getState()
+    if (topic.boardTarget && topic.boardTarget.threadId !== activeThreadId) topic.setBoardTarget(null)
+    if (previousThreadId !== null && previousThreadId !== activeThreadId) {
+      if (sidePanel.open) setSidePanelOpen(false)
+      // Layout restores the incoming thread's expansion first. Only a visible board follows the switch.
+      if (activeThreadId && codeRightTabs.expanded && rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.board) {
+        openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.board)
+      }
     }
-  }, [activeThreadId, prevThreadId, setSidePanelOpen, sidePanel.open])
+  }, [activeThreadId, codeRightTabs.expanded, openRightPanelTab, prevThreadId, rightPanelMode, setSidePanelOpen, sidePanel.open])
 
   // "Start side conversation" on a selection opens the draft tab; the quote
   // itself already waits in the side draft composer.
@@ -210,34 +216,19 @@ export function useWorkbenchRightTools({
   useEffect(() => {
     const handleOpenBoard = (event: Event): void => {
       const detail = (event as CustomEvent<OpenProjectBoardPanelDetail>).detail ?? {}
-      const topicStore = useTopicBriefStore.getState()
-      if (detail.toggleTopicFilter && detail.filterThreadId) {
-        if (
-          codeRightTabs.expanded &&
-          rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.board &&
-          topicStore.boardFilterThreadId === detail.filterThreadId
-        ) {
-          collapseRightPanel()
-          return
-        }
-        topicStore.setBoardFilterThreadId(detail.filterThreadId)
-        openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.board)
+      if (!activeThreadId || useChatStore.getState().activeThreadId !== activeThreadId ||
+          (detail.threadId !== undefined && detail.threadId !== activeThreadId)) return
+      const { highlightSeq: seq, highlightCardId: cardId } = detail
+      useTopicBriefStore.getState().setBoardTarget(cardId || seq !== undefined ? { threadId: activeThreadId, cardId, seq } : null)
+      if (detail.toggle && codeRightTabs.expanded && rightPanelMode === BUILTIN_RIGHT_PANEL_IDS.board) {
+        collapseRightPanel()
         return
-      }
-      if (detail.filterThreadId !== undefined) {
-        topicStore.setBoardFilterThreadId(detail.filterThreadId)
-      }
-      if (detail.highlightSeq !== undefined || detail.highlightCardId !== undefined) {
-        topicStore.setHighlightedBoardTarget({
-          seq: detail.highlightSeq ?? null,
-          cardId: detail.highlightCardId ?? null
-        })
       }
       openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.board)
     }
     window.addEventListener(OPEN_PROJECT_BOARD_PANEL_EVENT, handleOpenBoard)
     return () => window.removeEventListener(OPEN_PROJECT_BOARD_PANEL_EVENT, handleOpenBoard)
-  }, [codeRightTabs.expanded, collapseRightPanel, openRightPanelTab, rightPanelMode])
+  }, [activeThreadId, codeRightTabs.expanded, collapseRightPanel, openRightPanelTab, rightPanelMode])
 
   // Settings replaces the workbench. Its request must survive until Code is mounted.
   const colabPanelRequested = useColabStore((state) => state.panelOpenRequested)

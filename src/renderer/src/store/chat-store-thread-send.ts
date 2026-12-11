@@ -242,8 +242,9 @@ export async function sendThreadMessage(
         queued?.modelLabel ?? overrides?.modelLabel ?? optimisticUserModelLabel(composerModel, threadSnap?.model)
       const displayText = queued?.displayText ?? overrides?.displayText?.trim()
       const reasoningEffort = queued?.reasoningEffort ?? overrides?.reasoningEffort?.trim()
-      const serviceTier = (queued?.serviceTier ?? overrides?.serviceTier) === 'priority'
-        ? 'priority' as const
+      const requestedServiceTier = queued?.serviceTier ?? overrides?.serviceTier
+      const serviceTier = requestedServiceTier === 'priority' || requestedServiceTier === 'ultrafast'
+        ? requestedServiceTier
         : undefined
       const subagentResume = queued?.subagentResume ?? overrides?.subagentResume
       const attachmentIds = queued?.attachmentIds ?? overrides?.attachmentIds?.filter((id) => id.trim().length > 0)
@@ -416,10 +417,10 @@ export async function sendThreadMessage(
     const threadSnap = get().threads.find((thread) => thread.id === activeThreadId)
     const { composerModel, composerProviderId, composerAccountId, composerHarnessId, composerCredentialMode, composerGatewayBinding } = selectedRoute
     const reasoningEffort = queued?.reasoningEffort ?? overrides?.reasoningEffort?.trim()
-    const serviceTier =
-      (queued?.serviceTier ?? overrides?.serviceTier) === 'priority'
-        ? 'priority' as const
-        : undefined
+    const requestedServiceTier = queued?.serviceTier ?? overrides?.serviceTier
+    const serviceTier = requestedServiceTier === 'priority' || requestedServiceTier === 'ultrafast'
+      ? requestedServiceTier
+      : undefined
     const subagentResume = queued?.subagentResume ?? overrides?.subagentResume
     const guiDesignCanvas = (queued?.guiDesignCanvas ?? overrides?.guiDesignCanvas) === true
     const guiExcalidrawCanvas = (queued?.guiExcalidrawCanvas ?? overrides?.guiExcalidrawCanvas) === true

@@ -46,7 +46,7 @@ export function AccountAvatarPicker({ user }: { user: KunAccountUser }): ReactEl
   }
   const upload = () => file.current?.click()
   const hint = invalid ? t('kunAccountAvatarInvalid')
-    : !ownActive ? t('kunAccountAvatarHintKun')
+    : !ownActive ? null
       : value.custom ? t('kunAccountAvatarHintLocal') : t('kunAccountAvatarHintAccount')
   return (
     <section className="kun-account-avatar-picker" data-kun-avatar-picker aria-label={t('kunAccountAvatarTitle')}>
@@ -69,7 +69,7 @@ export function AccountAvatarPicker({ user }: { user: KunAccountUser }): ReactEl
         </button>
       </div>
       <div className="kun-account-avatar-foot">
-        <p role={invalid ? 'alert' : undefined} data-tone={invalid ? 'bad' : undefined}>{hint}</p>
+        {hint ? <p role={invalid ? 'alert' : undefined} data-tone={invalid ? 'bad' : undefined}>{hint}</p> : null}
         {ownActive ? (
           <span className="kun-account-avatar-links">
             <button type="button" onClick={upload}>{t('kunAccountAvatarReplace')}</button>

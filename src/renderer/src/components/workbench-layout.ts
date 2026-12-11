@@ -33,8 +33,8 @@ import {
 } from './workbench/code-right-tabs-state'
 import {
   advancePreviewAutoOpenTracker,
-  applyThreadRightPanelExpansion,
   createPreviewAutoOpenTracker,
+  restoreThreadRightPanelState,
   transitionCodeRightTabsForThread
 } from './workbench/thread-right-panel-state'
 
@@ -119,7 +119,7 @@ export function useWorkbenchLayout({
   const legacyModeRef = useRef(readStoredRightPanelMode())
   const [codeRightTabs, setCodeRightTabs] = useState<CodeRightTabsState>(() => {
     const stored = tabsRegistryRef.current.workspaces[initialScopeRef.current]
-    return applyThreadRightPanelExpansion(
+    return restoreThreadRightPanelState(
       initialCodeRightTabsForLaunch(stored, legacyModeRef.current),
       activeThreadId,
       threadExpansionRegistryRef.current
@@ -159,7 +159,6 @@ export function useWorkbenchLayout({
     readStoredWidth(TERMINAL_HEIGHT_KEY, TERMINAL_HEIGHT_DEFAULT)
   )
   const shellRef = useRef<HTMLDivElement | null>(null)
-  const layoutThreadIdRef = useRef<string | null>(activeThreadId)
   const previewAutoOpenTrackerRef = useRef(createPreviewAutoOpenTracker({
     threadId: activeThreadId,
     threadLoadingId,
@@ -213,21 +212,26 @@ export function useWorkbenchLayout({
 
   useEffect(() => {
     const scope = initialScopeRef.current
+    const canvas = BUILTIN_RIGHT_PANEL_IDS.canvas
+    const workspaceTabs = closeCodeRightTab(codeRightTabs, canvas)
     tabsRegistryRef.current = {
       version: 1,
       workspaces: {
         ...tabsRegistryRef.current.workspaces,
-        [scope]: codeRightTabs
+        [scope]: workspaceTabs
       }
     }
     persistCodeRightTabsRegistry(tabsRegistryRef.current)
-    persistRightPanelMode(codeRightTabs.expanded ? codeRightTabs.activeId : null)
+    persistRightPanelMode(workspaceTabs.expanded ? workspaceTabs.activeId : null)
     const ownerThreadId = codeRightTabsOwnerThreadIdRef.current
     if (ownerThreadId) {
+      const whiteboardTab = codeRightTabs.activeId === canvas ? 'active'
+        : codeRightTabs.tabs.includes(canvas) ? 'open' : null
       threadExpansionRegistryRef.current = rememberThreadRightPanelExpansion(
         ownerThreadId,
         codeRightTabs.expanded,
-        threadExpansionRegistryRef.current
+        threadExpansionRegistryRef.current,
+        whiteboardTab
       )
       saveThreadRightPanelExpansionRegistry(threadExpansionRegistryRef.current)
     }
@@ -235,29 +239,32 @@ export function useWorkbenchLayout({
 
   useEffect(() => {
     const nextScope = codeRightTabsWorkspaceScope(workspaceRoot)
-    const previousScope = initialScopeRef.current
-    if (nextScope === previousScope) return
-    tabsRegistryRef.current = {
-      version: 1,
-      workspaces: {
-        ...tabsRegistryRef.current.workspaces,
-        [previousScope]: codeRightTabs
-      }
-    }
+    const scopeChanged = nextScope !== initialScopeRef.current
+    const threadChanged = activeThreadId !== codeRightTabsOwnerThreadIdRef.current
+    if (!scopeChanged && !threadChanged) return
+
+    // Transition once when workspace and conversation change together. The
+    // preceding persistence effect still belongs to the outgoing layout.
     initialScopeRef.current = nextScope
+    codeRightTabsOwnerThreadIdRef.current = activeThreadId
+    setCanvasFocusMode(false)
+    const registry = threadExpansionRegistryRef.current
+    if (!scopeChanged) {
+      setCodeRightTabs((current) => transitionCodeRightTabsForThread(current, activeThreadId, registry))
+      return
+    }
+
     setTransientRightPanelMode(transientRightPanelModeForWorkspaceChange)
-    const nextTabs = applyThreadRightPanelExpansion(
-      tabsRegistryRef.current.workspaces[nextScope] ?? emptyCodeRightTabsState(),
-      activeThreadId,
-      threadExpansionRegistryRef.current
-    )
+    const workspaceTabs = tabsRegistryRef.current.workspaces[nextScope] ?? emptyCodeRightTabsState()
+    const restore = threadChanged ? transitionCodeRightTabsForThread : restoreThreadRightPanelState
+    const nextTabs = restore(workspaceTabs, activeThreadId, registry)
     setCodeRightTabs(nextTabs)
     const nextWidth = widthsRegistryRef.current.workspaces[nextScope]
     if (nextWidth) setCodeRightWidth(nextWidth)
     else if (nextTabs.expanded) {
       setCodeRightWidth((width) => Math.max(width, CODE_PANEL_PREFERRED))
     }
-  }, [activeThreadId, codeRightTabs, workspaceRoot])
+  }, [activeThreadId, workspaceRoot])
 
   useEffect(() => {
     removeBrowserStorageItem(TERMINAL_OPEN_KEY)
@@ -309,18 +316,6 @@ export function useWorkbenchLayout({
     window.addEventListener(CODE_CANVAS_FOCUS_REQUEST_EVENT, onCanvasFocusRequest)
     return () => window.removeEventListener(CODE_CANVAS_FOCUS_REQUEST_EVENT, onCanvasFocusRequest)
   }, [ensureInitialCodePanelWidth])
-
-  useEffect(() => {
-    if (layoutThreadIdRef.current === activeThreadId) return
-    layoutThreadIdRef.current = activeThreadId
-    codeRightTabsOwnerThreadIdRef.current = activeThreadId
-    setCanvasFocusMode(false)
-    setCodeRightTabs((current) => transitionCodeRightTabsForThread(
-      current,
-      activeThreadId,
-      threadExpansionRegistryRef.current
-    ))
-  }, [activeThreadId])
 
   useEffect(() => {
     const transition = advancePreviewAutoOpenTracker(previewAutoOpenTrackerRef.current, {
@@ -437,14 +432,6 @@ export function useWorkbenchLayout({
     if (!canvasFocusMode) return
     if (route !== 'chat' || !canvasTabStillOpen) setCanvasFocusMode(false)
   }, [canvasFocusMode, canvasTabStillOpen, route])
-
-  const focusWorkspaceScopeRef = useRef(codeRightTabsWorkspaceScope(workspaceRoot))
-  useEffect(() => {
-    const nextScope = codeRightTabsWorkspaceScope(workspaceRoot)
-    if (nextScope === focusWorkspaceScopeRef.current) return
-    focusWorkspaceScopeRef.current = nextScope
-    setCanvasFocusMode(false)
-  }, [workspaceRoot])
 
   const beginLeftResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (leftSidebarCollapsed || event.button !== 0) return

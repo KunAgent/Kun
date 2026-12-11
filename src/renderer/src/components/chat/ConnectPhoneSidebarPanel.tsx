@@ -4,11 +4,13 @@ import {
   CheckCircle2,
   Loader2,
   LogOut,
-  MessageSquare,
-  Plus,
-  QrCode,
-  Settings
+  QrCode
 } from 'lucide-react'
+import {
+  KubaiMessageCircle as MessageSquare,
+  KubaiPlus as Plus,
+  KubaiSettings as Settings
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { ClawImChannelV1 } from '@shared/app-settings'
 import { confirmDialog } from '../../lib/confirm-dialog'

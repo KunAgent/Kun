@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp/kun-test' } }))
+vi.mock('electron', () => ({ app: { getPath: () => '/tmp/kun-test', quit: vi.fn() }, dialog: { showSaveDialog: vi.fn() } }))
+vi.mock('./main-window', () => ({ trustedWorkbenchRendererUrl: () => 'http://127.0.0.1:5173/index.html' }))
 vi.mock('./runtime/kun-adapter', () => ({
   getRuntimeBaseUrlForSettings: (settings: {
     agents: { kun: { baseUrl?: string; port?: number } }
@@ -53,6 +54,7 @@ describe('runtime-sse-ipc remote overflow', () => {
   it('stops only the overflowed stream when the remote hub drops its backlog', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => null,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -92,6 +94,7 @@ describe('runtime-sse-ipc remote overflow', () => {
   it('does not leave an ACK timer that later emits a stray terminal after an in-send overflow', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => null,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -132,6 +135,7 @@ describe('runtime-sse-ipc remote overflow', () => {
   it('tags oversized SSE frames with replay_stream_error so the renderer forces timeline hydration', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => null,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,

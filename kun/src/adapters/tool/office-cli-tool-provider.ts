@@ -18,7 +18,9 @@ import { LocalToolHost, type LocalTool } from './local-tool-host.js'
 import {
   abortError,
   OFFICECLI_MAX_OPERATIONS,
+  assertCommittedFileIdentity,
   assertFileIdentityUnchanged,
+  assertMatchesApprovedExternalTarget,
   assertOfficeCliSuccess,
   assertOfficeCliValidationSuccess,
   boundedLogValue,
@@ -37,8 +39,9 @@ import {
   type OfficeCliRunResult,
   type OfficeEditOperation
 } from './office-cli-tool-support.js'
-import { assertCanWritePath } from './sandbox-policy.js'
+import { assertCanWritePath, assertWritePathPhysicalBoundary } from './sandbox-policy.js'
 import { resolveWorkspacePath, withToolBoundary } from './builtin-tool-utils.js'
+import { sameFilesystemPath } from './workspace-path.js'
 
 const OFFICECLI_TIMEOUT_MS = 60_000
 const OFFICECLI_MAX_OUTPUT_BYTES = 2 * 1024 * 1024
@@ -464,9 +467,10 @@ function createOfficeEditTool(runner: Pick<OfficeCliRunner, 'run'>): LocalTool {
           isError: true
         }
       }
-      const resolvedPath = await resolveWorkspacePath(rawPath, context)
+      const resolvedPath = await resolveWorkspacePath(rawPath, context, { forWrite: true })
       officeFormat(resolvedPath.absolutePath)
       assertCanWritePath(resolvedPath.absolutePath, context)
+      await assertWritePathPhysicalBoundary(resolvedPath.absolutePath, context)
       return withFileMutationQueue(resolvedPath.absolutePath, async () =>
         executeAtomicOfficeEdit({
           runner,
@@ -475,7 +479,7 @@ function createOfficeEditTool(runner: Pick<OfficeCliRunner, 'run'>): LocalTool {
           relativePath: resolvedPath.relativePath,
           expectedSha256,
           operations
-        }))
+        }), { signal: context.abortSignal })
     })
   })
 }
@@ -488,7 +492,15 @@ async function executeAtomicOfficeEdit(input: {
   expectedSha256: string
   operations: OfficeEditOperation[]
 }): Promise<{ output: unknown }> {
+  await assertWritePathPhysicalBoundary(input.absolutePath, input.context)
   const identity = await captureFileIdentity(input.absolutePath)
+  const externalTarget = input.context.approvedExternalWriteTargets?.find((target) =>
+    sameFilesystemPath(target.path, input.absolutePath) ||
+    sameFilesystemPath(target.path, identity.physicalPath)
+  )
+  if (externalTarget) {
+    assertMatchesApprovedExternalTarget(identity, externalTarget)
+  }
   const beforeSha256 = await sha256File(input.absolutePath, input.context.abortSignal)
   if (beforeSha256 !== input.expectedSha256) {
     throw new Error(
@@ -538,13 +550,24 @@ async function executeAtomicOfficeEdit(input: {
     }
 
     const afterSha256 = await sha256File(temporaryPath, input.context.abortSignal)
-    await assertFileIdentityUnchanged(input.absolutePath, identity)
+    await assertWritePathPhysicalBoundary(input.absolutePath, input.context)
+    const preCommitIdentity = await assertFileIdentityUnchanged(input.absolutePath, identity)
+    if (externalTarget) {
+      assertMatchesApprovedExternalTarget(preCommitIdentity, externalTarget)
+    }
     const currentSha256 = await sha256File(input.absolutePath, input.context.abortSignal)
     if (currentSha256 !== beforeSha256) {
       throw new Error('Office document contents changed while the edit was being prepared.')
     }
+    const stagedIdentity = await captureFileIdentity(temporaryPath)
 
     await rename(temporaryPath, input.absolutePath)
+    await assertCommittedFileIdentity(
+      input.absolutePath,
+      stagedIdentity,
+      externalTarget ?? identity,
+      externalTarget?.path ?? identity.physicalPath
+    )
     return {
       output: {
         path: input.absolutePath,

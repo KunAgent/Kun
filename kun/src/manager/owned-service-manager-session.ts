@@ -146,7 +146,8 @@ export function createOwnedServiceManagerSession(input: {
           const launched = await launchServiceManagerProcess({
             ...profile, appOwner: owner, reservationPath: reservation!.path, beforeLaunch: async () => check(),
             ...(request.buildId ? { buildId: request.buildId } : {}),
-            ...(request.launch ? { launch: request.launch } : {})
+            ...(request.launch ? { launch: request.launch } : {}),
+            ...(request.nodeBackendLaunch ? { nodeBackendLaunch: request.nodeBackendLaunch } : {})
           })
           const child = launched.child
           managerChildren.add(child)

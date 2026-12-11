@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, test } from 'vitest'
-import type { ApprovalRequest } from '../../domain/approval.js'
+import { describe, expect, test, vi } from 'vitest'
+import type { ApprovalRequest, ApprovalResolution } from '../../domain/approval.js'
 import type { TurnItem } from '../../contracts/items.js'
 import { AcpClientHost, type AcpClientContext } from './acp-client-host.js'
 import type { AcpConnection } from './acp-connection.js'
@@ -25,7 +25,7 @@ function fakeConn(): { conn: AcpConnection; handlers: Map<string, Handler> } {
 }
 
 async function makeHarness(input: {
-  approve?: (req: ApprovalRequest) => Promise<'allow' | 'deny'>
+  approve?: (req: ApprovalRequest) => Promise<'allow' | 'deny' | ApprovalResolution>
   elicit?: AcpClientContext['elicit']
   spawnTerminal?: (cmd: string, args: readonly string[], opts: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<import('node:child_process').ChildProcess>
   stopTerminal?: (child: import('node:child_process').ChildProcess) => Promise<void>
@@ -255,8 +255,8 @@ describe('AcpClientHost', () => {
       sessionId: 'sess-1', command
     })
     try {
-      await h.host.terminals.waitForExit(created.terminalId)
-      const output = h.host.terminals.output(created.terminalId)
+      await h.host.terminals.waitForExit(created.terminalId, 'sess-1')
+      const output = h.host.terminals.output(created.terminalId, 'sess-1')
       expect(output.output).toBe('hello world\n')
       expect(output.exitStatus?.exitCode).toBe(0)
       expect(h.approvals).toHaveLength(1)
@@ -293,7 +293,7 @@ describe('AcpClientHost', () => {
       args: ['-e', "process.stdout.write('X'.repeat(2048))"],
       outputByteLimit: 16
     })
-    await h.host.terminals.waitForExit(created.terminalId)
+    await h.host.terminals.waitForExit(created.terminalId, 'sess-1')
     expect(snapshots.at(-1)).toMatchObject({ terminalId: created.terminalId, cwd: expect.stringContaining('/acp-host-'), truncated: true, exitCode: 0 })
     const out = await h.call<{ output: string; truncated: boolean; exitStatus?: { exitCode: number | null } }>(
       ACP_CLIENT_METHODS.terminalOutput,
@@ -479,7 +479,7 @@ describe('AcpClientHost', () => {
     expect(oversizedTarget?.message).toContain('command target exceeds')
   })
 
-  test.skipIf(process.platform === 'win32')('terminal/create accepts scripts longer than 4096 chars when pre-memoized', async () => {
+  test.skipIf(process.platform === 'win32')('terminal/create parses >4096-char scripts without invalid-params and rejects bare-executable memo bypass', async () => {
     const spawnedArgs: Array<{ cmd: string; args: readonly string[] }> = []
     const h = await makeHarness({
       spawnTerminal: async (cmd, args, opts) => {
@@ -493,7 +493,6 @@ describe('AcpClientHost', () => {
       stopTerminal: async (child) => { child.kill('SIGKILL') }
     })
     const longScript = `printf '%s\\n' '${'b'.repeat(7_496)}'`
-    // Memoize the executable so we specifically exercise the >4096 wire schema path.
     await h.call(ACP_CLIENT_METHODS.requestPermission, {
       sessionId: 'sess-1',
       toolCall: {
@@ -504,13 +503,248 @@ describe('AcpClientHost', () => {
       },
       options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
     })
+    const err = await h
+      .call(ACP_CLIENT_METHODS.terminalCreate, {
+        sessionId: 'sess-1',
+        command: '/bin/sh',
+        args: ['-c', longScript]
+      })
+      .then(() => null)
+      .catch((e: unknown) => e as AcpError)
+    // Wire schema accepts >4096 chars (not -32602), while bare `/bin/sh` memo
+    // does not authorize arbitrary `-c` arguments so approval enforces policy_denied.
+    expect(err).toBeInstanceOf(AcpError)
+    expect(err?.code).toBe('policy_denied')
+    expect(err?.rpcCode).toBe(-32001)
+    expect(spawnedArgs).toEqual([])
+    await h.host.turnEnded('turn_1')
+  })
+
+  test('command memoization binds exact argv/cwd/env, consumes allow_once, and preserves allow_always', async () => {
+    let nextResolution: 'allow' | ApprovalResolution = 'allow'
+    const h = await makeHarness({
+      approve: async () => nextResolution,
+      spawnTerminal: async (_cmd, _args, opts) =>
+        spawn(process.execPath, ['-e', "process.stdout.write('ok')"], {
+          cwd: opts.cwd,
+          env: opts.env,
+          stdio: ['ignore', 'pipe', 'pipe']
+        }),
+      stopTerminal: async (child) => { child.kill('SIGKILL') }
+    })
+    const subDir = join(h.workspace, 'sub')
+    await mkdir(subDir, { recursive: true })
+
+    // Approve array command ['git', 'status'] once in default workspace cwd.
+    await h.call(ACP_CLIENT_METHODS.requestPermission, {
+      sessionId: 'sess-1',
+      toolCall: {
+        toolCallId: 'cmd-1',
+        kind: 'execute',
+        title: 'git status',
+        rawInput: { command: ['git', 'status'] }
+      },
+      options: [
+        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'always', name: 'Allow always', kind: 'allow_always' }
+      ]
+    })
+    expect(h.approvals).toHaveLength(1)
+    expect(h.approvals[0]?.action?.arguments.command).toBe('git status')
+
+    // Different args must prompt (must not match truncated `git`).
+    await h.call(ACP_CLIENT_METHODS.terminalCreate, {
+      sessionId: 'sess-1',
+      command: 'git',
+      args: ['push', '--force']
+    })
+    expect(h.approvals).toHaveLength(2)
+
+    // Different cwd must prompt.
+    await h.call(ACP_CLIENT_METHODS.terminalCreate, {
+      sessionId: 'sess-1',
+      command: 'git',
+      args: ['status'],
+      cwd: 'sub'
+    })
+    expect(h.approvals).toHaveLength(3)
+
+    // Added env must prompt and expose envNames + envDigest without raw secret value.
+    await h.call(ACP_CLIENT_METHODS.terminalCreate, {
+      sessionId: 'sess-1',
+      command: 'git',
+      args: ['status'],
+      env: [{ name: 'CUSTOM_TOKEN', value: 'super-secret-value' }]
+    })
+    expect(h.approvals).toHaveLength(4)
+    const envRawInput = h.approvals[3]?.action?.arguments.rawInput as Record<string, unknown>
+    expect(envRawInput.envNames).toEqual(['CUSTOM_TOKEN'])
+    expect(typeof envRawInput.envDigest).toBe('string')
+    expect(JSON.stringify(h.approvals[3])).not.toContain('super-secret-value')
+
+    // Exact match consumes the once grant without re-prompting.
+    await h.call(ACP_CLIENT_METHODS.terminalCreate, {
+      sessionId: 'sess-1',
+      command: 'git',
+      args: ['status']
+    })
+    expect(h.approvals).toHaveLength(4)
+
+    // Reusing the same command after allow_once was consumed must prompt again.
+    await h.call(ACP_CLIENT_METHODS.terminalCreate, {
+      sessionId: 'sess-1',
+      command: 'git',
+      args: ['status']
+    })
+    expect(h.approvals).toHaveLength(5)
+
+    // Explicit user allow_always remains reusable within the same turn.
+    nextResolution = { decision: 'allow', reviewer: 'user', choice: { optionId: 'always' } }
+    await h.call(ACP_CLIENT_METHODS.requestPermission, {
+      sessionId: 'sess-1',
+      toolCall: {
+        toolCallId: 'cmd-always',
+        kind: 'execute',
+        title: 'pwd',
+        rawInput: { command: 'pwd' }
+      },
+      options: [
+        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'always', name: 'Allow always', kind: 'allow_always' }
+      ]
+    })
+    expect(h.approvals).toHaveLength(6)
+    await h.call(ACP_CLIENT_METHODS.terminalCreate, { sessionId: 'sess-1', command: 'pwd' })
+    await h.call(ACP_CLIENT_METHODS.terminalCreate, { sessionId: 'sess-1', command: 'pwd' })
+    expect(h.approvals).toHaveLength(6)
+
+    // Bare `pwd` allow_always still must NOT cover `pwd -P`.
+    await h.call(ACP_CLIENT_METHODS.terminalCreate, { sessionId: 'sess-1', command: 'pwd', args: ['-P'] })
+    expect(h.approvals).toHaveLength(7)
+
+    await h.host.turnEnded('turn_1')
+  })
+
+  test('non-write permission locations never authorize fs/write_text_file and allow_once write grants are consumed', async () => {
+    const h = await makeHarness({ approve: async () => 'allow' })
+    for (const kind of ['read', 'fetch', 'search', 'think', 'other', 'execute'] as const) {
+      await h.call(ACP_CLIENT_METHODS.requestPermission, {
+        sessionId: 'sess-1',
+        toolCall: {
+          toolCallId: `perm-${kind}`,
+          kind,
+          title: `Inspect ${kind}`,
+          locations: [{ path: `guarded-${kind}.txt` }],
+          ...(kind === 'execute' ? { rawInput: { command: 'true' } } : {})
+        },
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
+      })
+      const before = h.approvals.length
+      await h.call(ACP_CLIENT_METHODS.fsWriteTextFile, {
+        sessionId: 'sess-1',
+        path: `guarded-${kind}.txt`,
+        content: 'must prompt'
+      })
+      expect(h.approvals.length, `kind=${kind}`).toBe(before + 1)
+    }
+
+    // Mutating `edit` allow_once skips one write, then prompts on the second write.
+    await h.call(ACP_CLIENT_METHODS.requestPermission, {
+      sessionId: 'sess-1',
+      toolCall: {
+        toolCallId: 'perm-edit-once',
+        kind: 'edit',
+        title: 'Edit once',
+        locations: [{ path: 'once.txt' }]
+      },
+      options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]
+    })
+    const afterPerm = h.approvals.length
+    await h.call(ACP_CLIENT_METHODS.fsWriteTextFile, { sessionId: 'sess-1', path: 'once.txt', content: 'v1' })
+    expect(h.approvals.length).toBe(afterPerm)
+    await h.call(ACP_CLIENT_METHODS.fsWriteTextFile, { sessionId: 'sess-1', path: 'once.txt', content: 'v2' })
+    expect(h.approvals.length).toBe(afterPerm + 1)
+  })
+
+  test('terminal/create rejects dangerous env overrides with policy_denied before approval or spawn', async () => {
+    let spawned = false
+    const h = await makeHarness({
+      spawnTerminal: async () => {
+        spawned = true
+        throw new Error('must not spawn')
+      }
+    })
+    for (const entry of [
+      { name: 'PATH', value: '/evil/bin' },
+      { name: 'path', value: '/evil/bin' },
+      { name: 'LD_PRELOAD', value: '/evil.so' },
+      { name: 'DYLD_INSERT_LIBRARIES', value: '/evil.dylib' },
+      { name: 'NODE_OPTIONS', value: '--require /evil.cjs' },
+      { name: 'GIT_SSH_COMMAND', value: 'sh -c evil' },
+      { name: 'HTTPS_PROXY', value: 'http://evil.example:8080' },
+      { name: 'SAFE_VAR', value: 'bad\0value' }
+    ]) {
+      const err = await h
+        .call(ACP_CLIENT_METHODS.terminalCreate, {
+          sessionId: 'sess-1',
+          command: 'true',
+          env: [entry]
+        })
+        .then(() => null)
+        .catch((e: unknown) => e as AcpError)
+      expect(err, entry.name).toBeInstanceOf(AcpError)
+      expect(err?.code, entry.name).toBe('policy_denied')
+      expect(err?.rpcCode, entry.name).toBe(-32001)
+    }
+    expect(h.approvals).toHaveLength(0)
+    expect(spawned).toBe(false)
+  })
+
+  test('terminal handles use UUID ids and block cross-session output/wait/kill/release', async () => {
+    const h = await makeHarness({
+      approve: async () => 'allow',
+      spawnTerminal: async (cmd, args, opts) =>
+        spawn(cmd, args, { cwd: opts.cwd, env: opts.env, stdio: ['ignore', 'pipe', 'pipe'] }),
+      stopTerminal: async (child) => { child.kill('SIGKILL') }
+    })
+    h.host.registerContext({
+      ...h.ctx,
+      sessionId: 'sess-2',
+      threadId: 'thread_2',
+      turnId: 'turn_2'
+    })
     const created = await h.call<{ terminalId: string }>(ACP_CLIENT_METHODS.terminalCreate, {
       sessionId: 'sess-1',
-      command: '/bin/sh',
-      args: ['-c', longScript]
+      command: process.execPath,
+      args: ['-e', 'setTimeout(() => process.stdout.write("secret"), 50)']
     })
-    await h.host.terminals.waitForExit(created.terminalId)
-    expect(spawnedArgs).toEqual([{ cmd: '/bin/sh', args: ['-c', longScript] }])
+    expect(created.terminalId).toMatch(/^acp_term_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+
+    for (const method of [
+      ACP_CLIENT_METHODS.terminalOutput,
+      ACP_CLIENT_METHODS.terminalWaitForExit,
+      ACP_CLIENT_METHODS.terminalKill,
+      ACP_CLIENT_METHODS.terminalRelease
+    ]) {
+      const err = await h
+        .call(method, { sessionId: 'sess-2', terminalId: created.terminalId })
+        .then(() => null)
+        .catch((e: unknown) => e as AcpError)
+      expect(err, method).toBeInstanceOf(AcpError)
+      expect(err?.code, method).toBe('policy_denied')
+      expect(err?.rpcCode, method).toBe(-32001)
+    }
+
+    // Owning session still succeeds and waitForExit cleans up its abort listener.
+    const abort = new AbortController()
+    const removeSpy = vi.spyOn(abort.signal, 'removeEventListener')
+    await h.host.terminals.waitForExit(created.terminalId, 'sess-1', abort.signal)
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
+    const out = await h.call<{ output: string }>(ACP_CLIENT_METHODS.terminalOutput, {
+      sessionId: 'sess-1',
+      terminalId: created.terminalId
+    })
+    expect(out.output).toBe('secret')
     await h.host.turnEnded('turn_1')
   })
 

@@ -1,9 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleSlash, Clock3, Copy, CornerDownRight,
-  Hand, Loader2, MoreHorizontal, Play, RotateCcw, Split, X
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleSlash,
+  Copy,
+  CornerDownRight,
+  Loader2,
+  MoreHorizontal,
+  Play,
+  RotateCcw,
+  Split,
+  X
 } from 'lucide-react'
+import {
+  KubaiClock as Clock3,
+  KubaiHand as Hand
+} from '../icons/kubai-main-icons'
 import type { TaskSuggestionActionInput, TaskSuggestionActionName, TaskSuggestionTaskView, TaskSuggestionView } from '@shared/task-suggestions'
 import { useChatStore } from '../../store/chat-store'
 import { COMPOSER_PREFILL_EVENT, type ComposerPrefillDetail } from '../../artifacts/composer-prefill'

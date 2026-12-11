@@ -115,5 +115,6 @@ export type CompatPostResult =
       kind: 'error'
       message: string
       code?: string
+      codexTransportInterrupted?: true
       failure: import('../../contracts/model-route-pool.js').ModelFailureMetadata
     }

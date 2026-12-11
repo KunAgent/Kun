@@ -314,3 +314,25 @@
 .rooms-workbench-result-copy[data-expanded='false'] {
   display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
 }
+
+.rooms-workbench-rail .ds-side-rail-button {
+  position: relative;
+}
+
+.rooms-rail-memory-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ds-accent);
+  color: var(--ds-control-foreground, #ffffff);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--ds-bg-main);
+  pointer-events: none;
+}

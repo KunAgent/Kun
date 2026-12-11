@@ -298,4 +298,37 @@ describe('useWorkspaceOfficePreview', () => {
       workspaceRoot: '/repo'
     })
   })
+
+  it('does not tear down or re-fetch when parent passes fresh target objects with identical fields', async () => {
+    readWorkspaceOfficePreview.mockResolvedValue(preview('a'.repeat(64), 'stable'))
+    function FreshObjectHarness({ renderTick }: { renderTick: number }) {
+      latestPreview = useWorkspaceOfficePreview({
+        target: { path: 'reports/brief.docx', workspaceRoot: '/repo' },
+        workspaceRoot: `/repo`,
+        enabled: renderTick >= 0
+      })
+      return null
+    }
+
+    await act(async () => {
+      renderer = create(createElement(FreshObjectHarness, { renderTick: 1 }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await act(async () => {
+      renderer.update(createElement(FreshObjectHarness, { renderTick: 2 }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await act(async () => {
+      renderer.update(createElement(FreshObjectHarness, { renderTick: 3 }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const kunGui = (window as unknown as { kunGui: { watchWorkspaceFile: ReturnType<typeof vi.fn> } }).kunGui
+    expect(readWorkspaceOfficePreview).toHaveBeenCalledTimes(1)
+    expect(kunGui.watchWorkspaceFile).toHaveBeenCalledTimes(1)
+    expect(latestPreview.officeResult).toMatchObject({ ok: true, sourceSha256: 'a'.repeat(64) })
+  })
 })

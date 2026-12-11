@@ -299,6 +299,20 @@ export function expectRendererModelCredentialsRedacted(value: unknown): void {
   expect(projected.agents.kun.runtimeToken).toBe('')
 }
 
+export function trustedWorkbenchFixture(url = 'http://127.0.0.1:5173/index.html') {
+  const mainFrame = { processId: 10, routingId: 20, url }
+  const contents = { id: 7, mainFrame, send: vi.fn(), isDestroyed: () => false }
+  const mainWindow = { isDestroyed: () => false, webContents: contents }
+  return {
+    mainFrame,
+    contents,
+    mainWindow,
+    trustedEvent: { sender: contents, senderFrame: mainFrame },
+    untrustedEvent: { sender: { id: 99 }, senderFrame: { processId: 90, routingId: 91, url } },
+    getMainWindow: () => mainWindow as never
+  }
+}
+
 export function registerOptions(overrides: Partial<Parameters<typeof import('./register-app-ipc-handlers').registerAppIpcHandlers>[0]> = {}) {
   const applySettingsPatch = vi.fn(async () => settings())
   const saveSettingsPatch = vi.fn(async () => settings())

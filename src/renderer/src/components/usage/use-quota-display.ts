@@ -1,9 +1,22 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { QuotaDisplayMode } from './quota-view-model'
 
+/** Whether subscription allowances appear as full cards or expandable single rows. */
+export type QuotaLayoutMode = 'cards' | 'compact'
+
 const MODE_KEY = 'kun.quota.displayMode'
+const LAYOUT_KEY = 'kun.quota.layoutMode'
 const EXPANDED_KEY = 'kun.quota.expandedProviders'
 const MODE_EVENT = 'kun-quota-display-mode'
+const LAYOUT_EVENT = 'kun-quota-layout-mode'
+
+function readLayoutMode(): QuotaLayoutMode {
+  try {
+    return window.localStorage.getItem(LAYOUT_KEY) === 'compact' ? 'compact' : 'cards'
+  } catch {
+    return 'cards'
+  }
+}
 
 function readModeState(): { mode: QuotaDisplayMode; explicit: boolean } {
   try {
@@ -64,6 +77,39 @@ export function useQuotaDisplayMode(): [QuotaDisplayMode, (mode: QuotaDisplayMod
   }, [])
 
   return [state.mode, setMode]
+}
+
+/** Card deck or compact accordion rows, synced across quota surfaces. */
+export function useQuotaLayoutMode(): [QuotaLayoutMode, (mode: QuotaLayoutMode) => void] {
+  const [layout, setLayoutState] = useState<QuotaLayoutMode>(readLayoutMode)
+
+  useEffect(() => {
+    const sync = (): void => {
+      const next = readLayoutMode()
+      setLayoutState((prev) => (prev === next ? prev : next))
+    }
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key === LAYOUT_KEY) sync()
+    }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener(LAYOUT_EVENT, sync)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener(LAYOUT_EVENT, sync)
+    }
+  }, [])
+
+  const setLayout = useCallback((next: QuotaLayoutMode): void => {
+    setLayoutState(next)
+    try {
+      window.localStorage.setItem(LAYOUT_KEY, next)
+    } catch {
+      // A blocked store keeps the choice for this window only.
+    }
+    window.dispatchEvent(new Event(LAYOUT_EVENT))
+  }, [])
+
+  return [layout, setLayout]
 }
 
 /** Which providers' cards list every window rather than the first few. */

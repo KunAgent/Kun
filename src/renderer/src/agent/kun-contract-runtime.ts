@@ -510,7 +510,7 @@ export type CoreRuntimeEventJson = {
   /** turn_started: the effective routing and reasoning configuration. */
   accountId?: string
   reasoningEffort?: 'auto' | 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   /** turn_started uses 'agent' | 'plan'; handoff_injected uses 'full' | 'delta'. */
   mode?: 'agent' | 'plan' | 'full' | 'delta'
   agentSurface?: 'code' | 'write' | 'design'

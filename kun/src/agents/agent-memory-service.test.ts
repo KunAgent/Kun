@@ -142,4 +142,26 @@ describe('agent memory service', () => {
     await f.service.create(f.agent.id, f.input)
     await expect(f.service.create(f.agent.id, { ...f.input, content: 'Changed input with reused key' })).rejects.toThrow('another scope')
   })
+
+  it('allows explicit user-authored preferences without source messages while rejecting transient or secret notes', async () => {
+    const f = await fixture()
+    const note = await f.service.create(f.agent.id, {
+      clientRequestId: 'quick-teach-1',
+      conversationId: f.room.id,
+      content: 'Always summarize PR changes before diving into line diffs.',
+      type: 'preference',
+      shared: true
+    })
+    expect(note.memory.agentContext?.locked).toBe(true)
+    expect(note.memory.agentContext?.shared).toBe(true)
+    expect(note.memory.sources[0]).toMatchObject({ kind: 'user', trust: 'explicit-user', locator: `room:${f.room.id}/note:quick-teach-1` })
+    expect((await f.service.context(f.agent.id, 'other-room', 'summarize PR changes')).records.map((r) => r.id)).toContain(note.memory.id)
+
+    await expect(f.service.create(f.agent.id, {
+      clientRequestId: 'quick-transient',
+      conversationId: f.room.id,
+      content: 'Use debug logs only for this session.',
+      type: 'fact'
+    })).rejects.toThrow('transient')
+  })
 })

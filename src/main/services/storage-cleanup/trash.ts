@@ -14,6 +14,20 @@ type TrashEntry = { original: string; stored: string; bytes: number }
 type TrashManifest = { runId: string; createdAt: string; expiresAt: string; entries: TrashEntry[] }
 
 const MANIFEST = 'manifest.json'
+let nextRunSequence = 0
+let nextManifestTempSequence = 0
+
+async function writeManifestAtomic(dir: string, data: TrashManifest): Promise<void> {
+  const target = join(dir, MANIFEST)
+  const temp = join(dir, `.${MANIFEST}.${process.pid}.${++nextManifestTempSequence}.tmp`)
+  await writeFile(temp, JSON.stringify(data, null, 2), 'utf8')
+  try {
+    await rename(temp, target)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined)
+    throw error
+  }
+}
 
 function isInside(parent: string, child: string): boolean {
   const rel = relative(parent, child)
@@ -40,9 +54,10 @@ export class StorageTrash {
     commit: () => Promise<number>
   }> {
     const createdAt = this.now()
-    const runId = `${createdAt.toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`
+    const runId = `${createdAt.toISOString().replace(/[:.]/g, '-')}-${++nextRunSequence}-${randomUUID().slice(0, 8)}`
     const runDir = join(this.root, runId)
     const entries: TrashEntry[] = []
+    let nextEntrySequence = 0
     const manifest = (): TrashManifest => ({
       runId,
       createdAt: createdAt.toISOString(),
@@ -54,7 +69,7 @@ export class StorageTrash {
       move: async (path, bytes) => {
         const source = resolve(path)
         if (isInside(source, this.root) || source === resolve(this.root)) return false
-        const stored = join('files', String(entries.length))
+        const stored = join('files', String(nextEntrySequence++))
         const target = join(runDir, stored)
         await mkdir(dirname(target), { recursive: true })
         if (!shouldContinue()) return false
@@ -63,7 +78,12 @@ export class StorageTrash {
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
           if (!shouldContinue()) return false
-          await cp(source, target, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true })
+          try {
+            await cp(source, target, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true })
+          } catch (copyError) {
+            await rm(target, { recursive: true, force: true }).catch(() => undefined)
+            throw copyError
+          }
           if (!shouldContinue()) {
             await rm(target, { recursive: true, force: true })
             return false
@@ -72,7 +92,7 @@ export class StorageTrash {
         }
         entries.push({ original: source, stored, bytes })
         // Persist after every move so a crash mid-run still leaves a restorable manifest.
-        await writeFile(join(runDir, MANIFEST), JSON.stringify(manifest(), null, 2))
+        await writeManifestAtomic(runDir, manifest())
         return true
       },
       commit: async () => {
@@ -80,7 +100,7 @@ export class StorageTrash {
           await rm(runDir, { recursive: true, force: true })
           return 0
         }
-        await writeFile(join(runDir, MANIFEST), JSON.stringify(manifest(), null, 2))
+        await writeManifestAtomic(runDir, manifest())
         return entries.length
       }
     }
@@ -141,7 +161,7 @@ export class StorageTrash {
       }
     }
     if (remaining.length === 0) await rm(found.dir, { recursive: true, force: true })
-    else await writeFile(join(found.dir, MANIFEST), JSON.stringify({ ...found.manifest, entries: remaining }, null, 2))
+    else await writeManifestAtomic(found.dir, { ...found.manifest, entries: remaining })
     return { restored, kept: remaining.length, failures }
   }
 
@@ -149,7 +169,8 @@ export class StorageTrash {
     const now = this.now().getTime()
     let removed = 0
     for (const { manifest, dir } of await this.manifests()) {
-      if (Date.parse(manifest.expiresAt) > now) continue
+      const expiresAtMs = Date.parse(manifest.expiresAt)
+      if (!Number.isFinite(expiresAtMs) || expiresAtMs > now) continue
       await rm(dir, { recursive: true, force: true })
       removed += 1
     }

@@ -28,6 +28,8 @@ import { useSidebarBackgroundActivity } from './useSidebarBackgroundActivity'
 import { SidebarProjectsSection } from './SidebarProjectsSection'
 import { registerSidebarDragAutoScroll } from './sidebar-drag-auto-scroll'
 import { SidebarAgentChatsSection } from './SidebarAgentChatsSection'
+import { SidebarKunRow } from './SidebarKunRow'
+import { useAgentChatNavigationStore } from '../rooms/agent-chat-navigation'
 import { SidebarMenuRow, SidebarNavRow, SidebarPrimaryActions } from './SidebarCodeNav'
 import { SidebarProjectBoardsSection } from './SidebarProjectBoardsSection'
 import { CodexReferenceDialog } from '../../history-reference/CodexReferenceDialog'
@@ -115,8 +117,11 @@ export function Sidebar({
 }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const clawChannelExits = useListExitMotion<ClawImChannelV1>((channel) => channel.id)
-  // 对话 is the agent-chat route: the sidebar lists conversations instead of projects.
-  const chatsScope = useChatStore((state) => state.route === 'agent-chat')
+  // 对话 is the agent-chat route: the sidebar lists conversations instead of projects,
+  // unless the conversation was opened from Code's 小 Kun row.
+  const agentChatRoute = useChatStore((state) => state.route === 'agent-chat')
+  const kunCodeEntry = useAgentChatNavigationStore((state) => state.codeEntry)
+  const chatsScope = agentChatRoute && !kunCodeEntry
   const iconProps = { className: 'h-4 w-4', strokeWidth: 1.75 }
   // HTML5 drag does not scroll containers; without this, dragged sidebar rows
   // cannot reach projects above or below the visible window.
@@ -215,6 +220,7 @@ export function Sidebar({
           />
         ) : null}
         {!chatsScope ? <nav className="sidebar-code-nav" aria-label={t('sidebarTools')}>
+          {activeView !== 'claw' ? <SidebarKunRow runtimeReady={runtimeReady} /> : null}
           {codexReferenceEnabled && activeView === 'chat' ? <SidebarNavRow
             icon={<Clock3 {...iconProps} />} label={t('codexHistoryCreate')} active={false}
             disabled={!runtimeReady} onClick={() => setCodexDialogOpen(true)}

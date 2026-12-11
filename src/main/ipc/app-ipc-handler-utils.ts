@@ -47,7 +47,7 @@ import {
   expandHomePath,
   resolveOpenTargetPath
 } from '../services/workspace-service'
-import { trustedRendererSenderIsCurrent } from '../renderer-trust-policy'
+import { trustedPetOverlaySenderIsCurrent, trustedRendererSenderIsCurrent } from '../renderer-trust-policy'
 import { trustedWorkbenchRendererUrl } from '../main-window'
 
 type OptionalDialogParentMethods = Partial<Pick<BrowserWindow,
@@ -115,6 +115,23 @@ export function trustedWorkbenchSenderIsCurrent(
     trustedRendererUrl: trustedWorkbenchRendererUrl(),
     surface: 'workbench'
   })
+}
+
+export function trustedPetOverlayRendererUrl(workbenchUrl = trustedWorkbenchRendererUrl()): string {
+  const url = new URL(workbenchUrl)
+  if (url.protocol === 'file:') {
+    return new URL('pet-overlay.html', url).href
+  }
+  url.pathname = '/pet-overlay.html'
+  url.search = ''
+  url.hash = ''
+  return url.href
+}
+
+export function trustedPetOverlaySenderIsActive(
+  event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>
+): boolean {
+  return trustedPetOverlaySenderIsCurrent(event, trustedPetOverlayRendererUrl())
 }
 
 export function assertTrustedWorkbenchSender(

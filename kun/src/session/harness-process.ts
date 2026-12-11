@@ -8,7 +8,6 @@
  * fragments before any of it can reach a log or user-facing error.
  */
 import type { ChildProcess } from 'node:child_process'
-import { StringDecoder } from 'node:string_decoder'
 import { redactApprovalSensitiveText } from '../domain/approval.js'
 import { isOwnedProcess, spawnOwnedProcess, stopOwnedProcess } from '../process/owned-process.js'
 import { buildHarnessEnv } from '../harness/harness-env.js'
@@ -25,34 +24,52 @@ export type HarnessProcessExitInfo = {
 export class HarnessProcess {
   readonly child: ChildProcess
   readonly exit: Promise<HarnessProcessExitInfo>
-  private readonly stderrDecoder = new StringDecoder('utf8')
-  private stderrText = ''
+  private stderrChunks: Buffer[] = []
+  private stderrHead = 0
+  private stderrBytes = 0
+  private stderrTrimmed = false
   private readonly maxTailBytes: number
 
   constructor(child: ChildProcess, options: { stderrTailBytes?: number } = {}) {
     this.child = child
-    this.maxTailBytes = options.stderrTailBytes ?? HARNESS_STDERR_TAIL_BYTES
+    this.maxTailBytes = Math.max(0, options.stderrTailBytes ?? HARNESS_STDERR_TAIL_BYTES)
     this.exit = new Promise<HarnessProcessExitInfo>((resolve) => {
       child.once('exit', (code, signal) => {
-        this.stderrText += this.stderrDecoder.end()
         resolve({ code, signal })
       })
     })
     child.stderr?.on('data', (chunk: Buffer | string) => {
-      // Child streams may split a UTF-8 character across data events; decode
-      // incrementally so multibyte stderr survives chunk boundaries.
-      this.stderrText +=
-        typeof chunk === 'string' ? chunk : this.stderrDecoder.write(chunk)
-      const bytes = Buffer.byteLength(this.stderrText, 'utf8')
-      if (bytes > this.maxTailBytes) {
-        // Drop from the front until under the cap. Slicing by code units may
-        // cut a UTF-8 sequence at the boundary, but this text is only a
-        // diagnostics tail — never parsed.
-        let cut = this.stderrText.length - this.maxTailBytes
-        while (cut > 0 && Buffer.byteLength(this.stderrText.slice(cut), 'utf8') > this.maxTailBytes) {
-          cut += 1
+      const raw = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
+      if (raw.length === 0 || this.maxTailBytes === 0) {
+        if (raw.length > 0 && this.maxTailBytes === 0) this.stderrTrimmed = true
+        return
+      }
+      if (raw.length >= this.maxTailBytes) {
+        if (this.stderrBytes > 0 || raw.length > this.maxTailBytes) {
+          this.stderrTrimmed = true
         }
-        this.stderrText = this.stderrText.slice(cut)
+        this.stderrChunks = [Buffer.from(raw.subarray(raw.length - this.maxTailBytes))]
+        this.stderrHead = 0
+        this.stderrBytes = this.maxTailBytes
+        return
+      }
+      this.stderrChunks.push(Buffer.from(raw))
+      this.stderrBytes += raw.length
+      while (this.stderrBytes > this.maxTailBytes && this.stderrHead < this.stderrChunks.length) {
+        this.stderrTrimmed = true
+        const excess = this.stderrBytes - this.maxTailBytes
+        const head = this.stderrChunks[this.stderrHead]!
+        if (head.length <= excess) {
+          this.stderrHead += 1
+          this.stderrBytes -= head.length
+        } else {
+          this.stderrChunks[this.stderrHead] = head.subarray(excess)
+          this.stderrBytes -= excess
+        }
+      }
+      if (this.stderrHead >= 256 && this.stderrHead * 2 >= this.stderrChunks.length) {
+        this.stderrChunks = this.stderrChunks.slice(this.stderrHead)
+        this.stderrHead = 0
       }
     })
   }
@@ -67,13 +84,29 @@ export class HarnessProcess {
 
   /** Raw stderr tail for internal diagnostics — never user-facing unsanitized. */
   stderrTail(): string {
-    return this.stderrText
+    if (this.stderrBytes === 0) return ''
+    const activeCount = this.stderrChunks.length - this.stderrHead
+    const combined = activeCount === 1
+      ? this.stderrChunks[this.stderrHead]!
+      : Buffer.concat(this.stderrChunks.slice(this.stderrHead), this.stderrBytes)
+    if (activeCount > 1 || this.stderrHead > 0) {
+      this.stderrChunks = [combined]
+      this.stderrHead = 0
+    }
+    let start = 0
+    if (this.stderrTrimmed) {
+      // Skip up to 3 orphaned UTF-8 continuation bytes left at the front of the ring window.
+      while (start < combined.length && start < 3 && (combined[start]! & 0xc0) === 0x80) {
+        start += 1
+      }
+    }
+    return combined.subarray(start).toString('utf8')
   }
 
   /** Credential-bearing fragments removed; safe for logs and error text. */
   sanitizedStderrTail(): string {
     // Terminal colour codes from CLIs (e.g. OpenCode's error banner) are noise in UI text.
-    return redactApprovalSensitiveText(stripTerminalEscapes(this.stderrText)).slice(-4_096)
+    return redactApprovalSensitiveText(stripTerminalEscapes(this.stderrTail())).slice(-4_096)
   }
 
   async stop(graceMs = 1_000, timeoutMs = 5_000): Promise<void> {

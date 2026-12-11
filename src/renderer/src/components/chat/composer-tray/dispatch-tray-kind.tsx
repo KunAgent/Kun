@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Bot } from 'lucide-react'
+import { KubaiBot as Bot } from '../../icons/kubai-main-icons'
 import {
   formatDispatchableNames,
   isDispatchManagerThread,

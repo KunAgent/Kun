@@ -1,3 +1,4 @@
+import { isRemoteWeb } from '../lib/remote-mobile'
 import {
   ContributionIdSchema,
   ExtensionContributionsSchema,
@@ -655,6 +656,7 @@ export class ContributionRegistry {
 
   private installBuiltins(): void {
     for (const [id, title] of BUILTIN_PANEL_DEFINITIONS) {
+      if (id === BUILTIN_RIGHT_PANEL_IDS.wardrobe && !isRemoteWeb()) continue
       this.contributions.set(id, {
         id,
         point: 'views.rightSidebar',

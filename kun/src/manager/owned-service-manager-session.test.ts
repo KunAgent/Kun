@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { cp, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -292,6 +292,54 @@ setInterval(() => {}, 1000);
     expect(runtimeProcessIsAlive(records.manager.pid, records.manager)).toBe(false)
     await expect(fetch(`${records.manager.baseUrl}/health`)).rejects.toThrow()
     expect(JSON.parse(await readFile(input.settingsPath, 'utf8'))).toMatchObject({ preserved: 'last-runtime-write' })
+    await expect(session.ensure(input)).resolves.toHaveProperty('discovery.appOwner.ownerSessionId', session.ownerSessionId)
+  }, 20_000)
+
+  it('deduplicates co-hosted Runtime participants and exits promptly on owner kill without self-waiting', async () => {
+    const { session, input } = await fixture()
+    const fixturePath = join(bundleRoot, 'cohosted-owner-fixture.mjs')
+    await writeFile(fixturePath, `
+import { createOwnedServiceManagerSession } from ${JSON.stringify(pathToFileURL(sessionEntry).href)};
+const input = JSON.parse(process.env.KUN_LIFECYCLE_TEST_INPUT);
+const session = createOwnedServiceManagerSession({ ownerKind: 'gui' });
+const manager = await session.ensure(input);
+const registration = {
+  flavor: 'production', instanceId: 'cohosted-runtime-test', pid: manager.discovery.pid,
+  startedAt: new Date().toISOString(), host: '127.0.0.1', port: 18998,
+  baseUrl: 'http://127.0.0.1:18998', runtimeToken: 'test-token', appOwner: manager.discovery.appOwner
+};
+const response = await fetch(manager.discovery.baseUrl + '/v1/runtimes/production/register', {
+  method: 'PUT', headers: { authorization: 'Bearer ' + manager.discovery.managerToken, 'content-type': 'application/json' },
+  body: JSON.stringify(registration)
+});
+if (!response.ok) throw new Error('Co-hosted registration failed ' + response.status + ': ' + await response.text());
+process.send({ manager: manager.discovery });
+setInterval(() => {}, 1000);
+`)
+    const parent = spawn(process.execPath, [fixturePath], {
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'], env: { ...process.env, KUN_LIFECYCLE_TEST_INPUT: JSON.stringify(input) }
+    })
+    parents.push(parent)
+    const { manager } = await new Promise<{ manager: { pid: number; startedAt: string } }>((accept, reject) => {
+      let stderr = ''
+      parent.stderr?.on('data', (data: Buffer) => { stderr = (stderr + String(data)).slice(-8_192) })
+      const timeout = setTimeout(() => reject(new Error(`Co-hosted fixture timed out: ${stderr}`)), 8_000)
+      parent.once('message', (value) => { clearTimeout(timeout); accept(value as never) })
+      parent.once('error', (error) => { clearTimeout(timeout); reject(error) })
+      parent.once('close', (code, signal) => { clearTimeout(timeout); reject(new Error(`Co-hosted fixture exited (${code}/${signal}): ${stderr}`)) })
+    })
+    for (const claim of [join(input.dataDir, '.app-session'), join(input.controlDir, '.app-session'), `${input.settingsPath}.kun-app-session`]) {
+      const files = (await readdir(claim)).filter((name) => name.startsWith('process-')).sort()
+      expect(files).toEqual(['process-manager-1.json'])
+    }
+    const killedAt = Date.now()
+    parent.kill('SIGKILL')
+    const deadline = killedAt + 5_000
+    while (runtimeProcessIsAlive(manager.pid, manager) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(runtimeProcessIsAlive(manager.pid, manager)).toBe(false)
+    expect(Date.now() - killedAt).toBeLessThan(5_000)
     await expect(session.ensure(input)).resolves.toHaveProperty('discovery.appOwner.ownerSessionId', session.ownerSessionId)
   }, 20_000)
 

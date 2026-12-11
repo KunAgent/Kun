@@ -43,6 +43,7 @@ export const EXTERNAL_RUNTIME_MODULES = [
   './manager-retire.js',
   './extension-cli.js',
   './gateway-cli.js',
+  './room-cli.js',
   './worker-callback-cli.js',
   './self-update.js',
   './mcp-bridge-cli.js',
@@ -104,11 +105,12 @@ function externalRuntimeModules() {
  * one of the deliberately emitted modules above, so the shipped Runtime never
  * pulls an arbitrary loose `dist` module at load time.
  */
-export function unbundledImports(output) {
+export function unbundledImports(output, allowedChunkOutputs = new Set()) {
   return (output?.imports ?? []).filter((entry) => {
     if (typeof entry?.path !== 'string') return true
     // Node builtins are always resolved by the runtime itself.
     if (entry.path.startsWith('node:')) return false
+    if (allowedChunkOutputs.has(entry.path)) return false
     return (
       entry.external !== true ||
       (entry.path.startsWith('.') && !isExternalRuntimeModule(entry.path))
@@ -128,6 +130,7 @@ export async function buildRuntimeBundles(options = {}) {
         'run "tsc -p tsconfig.build.json" before bundling'
     )
   }
+  await rm(join(dist, 'chunks'), { recursive: true, force: true })
   const esbuild = options.esbuild ?? loadEsbuild()
   const result = await esbuild.build({
     absWorkingDir: root,
@@ -143,19 +146,26 @@ export async function buildRuntimeBundles(options = {}) {
     packages: 'external',
     external: EXTERNAL_PACKAGES,
     plugins: [externalRuntimeModules()],
-    splitting: false,
+    splitting: true,
+    chunkNames: 'chunks/[name]-[hash]',
     sourcemap: false,
     minifyWhitespace: true,
     minifySyntax: true,
     minifyIdentifiers: true,
     legalComments: 'none',
-    charset: 'utf8',
+    // Escape sparse non-ASCII characters so V8 stores multi-megabyte bundle
+    // script sources as one-byte strings instead of promoting them to UTF-16.
+    charset: 'ascii',
     logLevel: 'warning',
     metafile: true
   })
+  const emittedOutputs = Object.keys(result.metafile?.outputs ?? {})
+  const allowedChunkOutputs = new Set(
+    emittedOutputs.filter((key) => /(?:^|\/)dist\/chunks\/[^/]+\.js$/u.test(key))
+  )
   const bundles = []
   for (const { artifact } of RUNTIME_BUNDLE_ENTRIES) {
-    const path = join(dist, artifact)
+    const path = join(root, 'dist', artifact)
     // esbuild reports outputs relative to `absWorkingDir`; match on the tail so
     // a different working directory reports a clear error instead of throwing
     // a TypeError on an undefined output.
@@ -164,7 +174,7 @@ export async function buildRuntimeBundles(options = {}) {
     if (!output) {
       throw new Error(`[runtime-bundles] esbuild did not report an output for dist/${artifact}`)
     }
-    const leftover = unbundledImports(output)
+    const leftover = unbundledImports(output, allowedChunkOutputs)
     if (leftover.length > 0) {
       throw new Error(
         `[runtime-bundles] ${artifact} still depends on unbundled files: ` +
@@ -172,8 +182,13 @@ export async function buildRuntimeBundles(options = {}) {
       )
     }
     for (const entry of output.imports ?? []) {
-      if (!entry.path.startsWith('.')) continue
-      if (!existsSync(join(dirname(path), entry.path))) {
+      const target = allowedChunkOutputs.has(entry.path)
+        ? resolve(root, entry.path)
+        : entry.path.startsWith('.')
+          ? join(dirname(path), entry.path)
+          : null
+      if (!target) continue
+      if (!existsSync(target)) {
         throw new Error(
           `[runtime-bundles] ${artifact} imports a missing emitted file: ${entry.path}`
         )
@@ -182,6 +197,11 @@ export async function buildRuntimeBundles(options = {}) {
     // The tsc map described the pre-bundle module layout.
     await rm(`${path}.map`, { force: true })
     bundles.push({ artifact, bytes: (await stat(path)).size })
+  }
+  for (const chunkKey of allowedChunkOutputs) {
+    const chunkPath = resolve(root, chunkKey)
+    const artifact = relative(dist, chunkPath).split('\\').join('/')
+    bundles.push({ artifact, bytes: (await stat(chunkPath)).size })
   }
   return bundles
 }

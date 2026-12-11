@@ -92,6 +92,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Prepare Rust targets for Service Manager
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
       - name: Build macOS packages
         run: npm run dist:mac
 
@@ -230,6 +233,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Set up Rust and Cargo for the native Service Manager
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
+
       - name: Build Linux AppImage
         run: npm run dist:linux
 
@@ -299,6 +308,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Set up Rust and Cargo for the native Service Manager
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
 
       - name: Build Linux ARM64 AppImage and deb
         run: npm run dist:linux:arm64

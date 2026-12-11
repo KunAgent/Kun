@@ -32,7 +32,7 @@ describe('Kun account view state', () => {
     expect(kunAccountCardCopy(state({ status: 'authorizing' }))).toEqual({ title: 'kunAccountSigningIn', hint: 'kunAccountCardWaitingHint', tone: 'live' })
     expect(kunAccountCardCopy(state({ error: 'expired' }))).toMatchObject({ title: 'kunAccountCardExpired', tone: 'bad' })
     expect(kunAccountCardCopy(state({ error: 'timeout' }))).toMatchObject({ hint: 'kunAccountCardFailedHint', tone: 'bad' })
-    expect(kunAccountCardCopy(state({ error: 'cancelled' }))).toMatchObject({ hint: 'kunAccountCardSignedOutHint', tone: 'plain' })
+    expect(kunAccountCardCopy(state({ error: 'cancelled' }))).toMatchObject({ hint: null, tone: 'plain' })
     expect(kunAccountCardCopy(state({ status: 'error', user, error: 'service' }))).toEqual({ title: null, hint: 'kunAccountCardSyncHint', tone: 'warn' })
     expect(kunAccountCardCopy(state({ status: 'authenticated', user }))).toEqual({ title: null, hint: null, tone: 'plain' })
   })

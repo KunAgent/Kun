@@ -1,6 +1,7 @@
 import { useMemo, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FileText, FolderOpen, PanelRightOpen, Presentation } from 'lucide-react'
+import { Presentation } from 'lucide-react'
+import { KubaiFileText as FileText, KubaiFolderOpen as FolderOpen, KubaiPanelRight as PanelRightOpen } from '../icons/kubai-main-icons'
 import type { ChatBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import { requestCodeCanvasPanelOpen } from '../../lib/code-canvas-panel-event'

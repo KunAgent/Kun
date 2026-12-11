@@ -111,6 +111,7 @@
 .kun-terminal-pane-header span { overflow: hidden; color: var(--ds-text-muted); text-overflow: ellipsis; white-space: nowrap; }
 .kun-terminal-pane-divider { width: 1px; flex-shrink: 0; background: var(--ds-border); }
 .kun-terminal-viewport { position: relative; min-height: 0; flex: 1; overflow: hidden; padding: 6px 10px 4px 22px; }
+.kun-terminal-host-slot { width: 100%; height: 100%; }
 .kun-terminal-host { width: 100%; height: 100%; }
 .kun-terminal-host .xterm { height: 100%; }
 .kun-terminal-host .xterm .xterm-viewport { background-color: transparent !important; }

@@ -2,12 +2,12 @@ import type WebSocket from 'ws'
 import type { Socket } from 'node:net'
 import type { ModelStreamLimits } from './model-stream-resource-budget.js'
 
-const refused = new WeakSet<Response>()
-export const refusedBeforeGeneration = (response: Response) => refused.has(response)
+const refused = new WeakMap<Response, { code: string; retryWebSocket: boolean }>()
+export const codexPreGenerationRefusal = (response: Response) => refused.get(response)
 
 export function beforeGenerationRefusal(code: string): Response {
   const response = Response.json({ error: { code } }, { status: 400 })
-  refused.add(response)
+  refused.set(response, { code, retryWebSocket: code !== 'unsupported_websocket' && code !== 'websocket_not_supported' })
   return response
 }
 
@@ -75,11 +75,11 @@ export async function openCodexSocket(
 }
 
 // Adapt complete Responses JSON events to the same bounded decoder as HTTP.
-// No tool is executed here. Only a refusal before any response output can
-// authorize a new full HTTP attempt.
+// No tool is executed here. Only an explicit refusal before generation can
+// authorize another attempt after dispatch.
 export function sendCodexFrame(
   socket: WebSocket, text: string, signal: AbortSignal, limits: ModelStreamLimits, idleMs: number,
-  onFailure: () => void
+  onFailure: (transportInterrupted?: boolean) => void
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
@@ -100,8 +100,8 @@ export function sendCodexFrame(
       clearTimeout(timer)
       signal.removeEventListener('abort', abort)
       socket.off('message', receive)
-      socket.off('close', fail)
-      socket.off('error', fail)
+      socket.off('close', closed)
+      socket.off('error', errored)
       if (keep) connections.get(socket)?.unref()
       else socket.terminate()
     }
@@ -111,10 +111,18 @@ export function sendCodexFrame(
       if (started) controller.error(signal.reason)
       else reject(signal.reason)
     }
-    function fail() {
+    function closed(code: number) {
+      // A close before the terminal event is recoverable only for connection
+      // loss, normal shutdown, or a transient upstream failure, not policy/protocol errors.
+      fail([1000, 1001, 1005, 1006, 1011, 1012, 1013, 1014].includes(code))
+    }
+    function errored(error: NodeJS.ErrnoException) {
+      fail(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ECONNABORTED', 'ENETRESET'].includes(error.code ?? ''))
+    }
+    function fail(transportInterrupted = false) {
       if (ended) return
       dispose(false)
-      onFailure()
+      onFailure(transportInterrupted)
       const error = new Error('Codex WebSocket interrupted after dispatch. Check the turn before retrying.')
       if (started) controller.error(error)
       else reject(error)
@@ -122,7 +130,7 @@ export function sendCodexFrame(
     function armTimeout() {
       clearTimeout(timer)
       if (idleMs > 0) {
-        timer = setTimeout(fail, idleMs)
+        timer = setTimeout(() => fail(true), idleMs)
         timer.unref?.()
       }
     }
@@ -149,7 +157,6 @@ export function sendCodexFrame(
         if (code === 'previous_response_not_found' || code === 'websocket_connection_limit_reached' ||
             code === 'unsupported_websocket' || code === 'websocket_not_supported') {
           dispose(false)
-          onFailure()
           resolve(beforeGenerationRefusal(String(code)))
           return
         }
@@ -185,8 +192,8 @@ export function sendCodexFrame(
     }
     connections.get(socket)?.ref()
     socket.on('message', receive)
-    socket.once('close', fail)
-    socket.once('error', fail)
+    socket.once('close', closed)
+    socket.once('error', errored)
     signal.addEventListener('abort', abort, { once: true })
     armTimeout()
     try { socket.send(text, error => { if (error) fail() }) } catch { fail() }

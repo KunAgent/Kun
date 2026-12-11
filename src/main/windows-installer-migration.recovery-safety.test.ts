@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdtempSync,
@@ -32,7 +32,7 @@ function makeTempRoot(): string {
 }
 
 function runHelper(input: {
-  action: 'ResolvePath' | 'ResolveSource' | 'ResolveUpdateScope' | 'Recover' | 'Prepare' | 'FallbackCleanup' | 'Restore' | 'ValidatePayload' | 'CleanupInPlaceLeftovers'
+  action: 'ResolvePath' | 'ResolveSource' | 'ResolveUpdateScope' | 'Recover' | 'Prepare' | 'FallbackCleanup' | 'Restore' | 'ValidatePayload' | 'CleanupInPlaceLeftovers' | 'CleanupJournal'
   source?: string
   secondary?: string
   currentUserSource?: string
@@ -56,6 +56,8 @@ function runHelper(input: {
   canonicalLeaf?: string
   appExecutable?: string
   productName?: string
+  diagnosticPath?: string
+  faultPoint?: string
 }) {
   const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
   const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -93,13 +95,17 @@ function runHelper(input: {
         KUN_INSTALLER_PRIMARY_SOURCE_STALE: input.primarySourceStale ? '1' : '0',
         KUN_INSTALLER_SECONDARY_SOURCE_STALE: input.secondarySourceStale ? '1' : '0',
         KUN_INSTALLER_IN_PLACE_UPDATE: input.inPlaceUpdate ? '1' : '0',
+        KUN_INSTALLER_AUTOMATIC_UPDATE: '0',
+        KUN_INSTALLER_FAULT_INJECTION: input.faultPoint ? '1' : '0',
+        KUN_INSTALLER_FAULT_POINT: input.faultPoint ?? '',
         KUN_INSTALLER_INSTALL_MODE: input.installMode ?? 'CurrentUser',
         KUN_INSTALLER_APP_GUID: input.appGuid ?? 'test-kun-app-guid',
         KUN_INSTALLER_CANONICAL_LEAF: input.canonicalLeaf ?? 'Kun',
         KUN_INSTALLER_APP_EXECUTABLE: input.appExecutable ?? 'Kun.exe',
         KUN_INSTALLER_PRODUCT_NAME: input.productName ?? 'Kun',
         KUN_INSTALLER_SELF_PID: String(process.pid),
-        KUN_INSTALLER_SELF_PATH: ''
+        KUN_INSTALLER_SELF_PATH: '',
+        ...(input.diagnosticPath ? { KUN_INSTALLER_DIAGNOSTIC_PATH: input.diagnosticPath } : {})
       }
     }
   )
@@ -122,8 +128,60 @@ afterEach(() => {
   }
 })
 
+describe('manual fallback cleanup and journal recovery contracts', () => {
+  it('stages manual cleanup reversibly, preserves in-place root, and logs lock holders', () => {
+    const actions = readFileSync(join(process.cwd(), 'build/windows-installer-migration-actions.ps1'), 'utf8')
+    const cleanup = actions.slice(
+      actions.indexOf('function Invoke-FallbackCleanup'),
+      actions.indexOf('function Remove-EmptyLegacyContainers')
+    )
+    expect(cleanup).toContain('$stageInsideSource = $isInPlace')
+    expect(cleanup).toContain('$blockedPath = Join-Path $source $leaf')
+    expect(cleanup).toContain('[KunInstallerPayloadCopy]::CreateNewDirectory($blockedPath)')
+    expect(cleanup).toContain('[KunInstallerPayloadCopy]::MoveEntry($entrySource, $entryStaged, 10000)')
+    expect(cleanup).toContain('if (-not $stageInsideSource -and @(Get-ChildItem -LiteralPath $source -Force).Count -eq 0)')
+    expect(cleanup).toContain('[KunInstallerPayloadCopy]::RemoveEmptyDirectory($source, 10000)')
+    expect(cleanup).toContain('Write-CleanupOccupancyDiagnostic $blockedPath $source')
+    expect(cleanup).toContain('CLEANUP_ROLLBACK outcome=restored')
+    expect(cleanup).toContain('Invoke-RestoreJournal')
+    expect(cleanup).toContain('CLEANUP_JOURNAL_RETAINED')
+    expect(cleanup).toContain('CLEANUP_ROLLBACK outcome=incomplete')
+    expect(cleanup.indexOf('Invoke-RestoreJournal')).toBeLessThan(
+      cleanup.indexOf('CLEANUP_ROLLBACK outcome=incomplete')
+    )
+    expect(cleanup.indexOf('RemoveEmptyDirectory($source, 10000)')).toBeLessThan(
+      cleanup.indexOf('[KunInstallerPayloadCopy]::Remove([string]$item.Staged)')
+    )
+  })
+
+  it('only retires cross-target preservation journals proven empty and non-conflicting', () => {
+    const actions = readFileSync(join(process.cwd(), 'build/windows-installer-migration-actions.ps1'), 'utf8')
+    const prepare = actions.slice(
+      actions.indexOf('function Invoke-Prepare'),
+      actions.indexOf('function Assert-FallbackCleanupSource')
+    )
+    expect(prepare.indexOf('Clear-StaleEmptyJournalForPrepare')).toBeGreaterThan(-1)
+    expect(prepare.indexOf('Clear-StaleEmptyJournalForPrepare')).toBeLessThan(
+      prepare.indexOf('Invoke-RestoreJournal')
+    )
+
+    const journalScript = readFileSync(join(process.cwd(), 'build/windows-installer-migration-journal.ps1'), 'utf8')
+    const retire = journalScript.slice(
+      journalScript.indexOf('function Clear-StaleEmptyJournalForPrepare'),
+      journalScript.indexOf('function Invoke-CleanupJournal')
+    )
+    expect(retire).toContain('Assert-JournalStorageTrusted')
+    expect(retire).toContain('$schemaVersion -ne 3')
+    expect(retire).toContain('Get-JournalAppGuid')
+    expect(retire).toContain('Get-NormalizedInstallMode')
+    expect(retire).toContain("'restore-conflict'")
+    expect(retire).toContain('Get-ExistingJournalPreservationRoots')
+    expect(retire).toContain('Test-JournalPreservationRootBlocksRecovery $stash')
+  })
+})
+
 windowsOnly('Windows installer migration helper', () => {
-it('preserves unknown top-level content and restores it after fallback cleanup', () => {
+  it('leaves user files in place at a retired source throughout manual migration', () => {
     const root = makeTempRoot()
     const source = join(root, 'DeepSeek GUI')
     const target = join(root, 'Kun')
@@ -134,24 +192,116 @@ it('preserves unknown top-level content and restores it after fallback cleanup',
 
     const prepared = runHelper({ action: 'Prepare', source, target, journal })
     expect(prepared.status, processError(prepared)).toBe(0)
-    expect(existsSync(join(source, 'notes.txt'))).toBe(false)
+    expect(readFileSync(join(source, 'notes.txt'), 'utf8')).toBe('keep me')
     expect(existsSync(join(source, 'Kun.exe'))).toBe(true)
-
-    const journalData = readJournal(journal)
-    expect(readFileSync(join(journalData.Records[0].Stash, 'content', 'notes.txt'), 'utf8')).toBe(
-      'keep me'
-    )
+    expect(existsSync(readJournal(journal).Records[0].Stash)).toBe(false)
 
     // Manual overwrite owns the allowlisted cleanup; no old uninstaller runs first.
     const cleaned = runHelper({ action: 'FallbackCleanup', source, target, journal })
     expect(cleaned.status, processError(cleaned)).toBe(0)
     expect(existsSync(join(source, 'Kun.exe'))).toBe(false)
+    expect(readFileSync(join(source, 'notes.txt'), 'utf8')).toBe('keep me')
 
     const restored = runHelper({ action: 'Restore', source, target, journal })
     expect(restored.status, processError(restored)).toBe(0)
     expect(readFileSync(join(source, 'notes.txt'), 'utf8')).toBe('keep me')
     expect(existsSync(journal)).toBe(false)
   }, 15_000)
+
+  it('rolls back the first staged move and restores user content from inside the target', () => {
+    const root = makeTempRoot()
+    const source = join(root, 'Kun')
+    const journal = join(root, 'recovery', 'journal.json')
+    const diagnosticPath = join(root, 'recovery', 'diagnostic.log')
+    const input = { source, target: source, journal, diagnosticPath }
+    mkdirSync(source)
+    writeFileSync(join(source, 'Kun.exe'), 'old app')
+    writeFileSync(join(source, 'ffmpeg.dll'), 'old DLL')
+    writeFileSync(join(source, 'notes.txt'), 'private bytes')
+
+    const prepared = runHelper({ action: 'Prepare', ...input })
+    expect(prepared.status, processError(prepared)).toBe(0)
+    const stash = readJournal(journal).Records[0].Stash
+    expect(stash.toLowerCase()).toMatch(/\\kun\\\.kun-installer-preserved-[0-9a-f]{16}$/u)
+    expect(readFileSync(join(stash, 'content', 'notes.txt'), 'utf8')).toBe('private bytes')
+    const uninstall = runHelper({ action: 'CleanupJournal', ...input })
+    expect(uninstall.status).toBe(1)
+    expect(uninstall.stderr).toContain('must be recovered before uninstalling')
+
+    const cleaned = runHelper({ action: 'FallbackCleanup', ...input, faultPoint: 'cleanup.after_first_move' })
+    expect(cleaned.status).toBe(1)
+    expect(cleaned.stderr).toContain('KUN_INSTALLER_FAULT_INJECTION:cleanup.after_first_move')
+    expect(readFileSync(diagnosticPath, 'utf8')).toContain('CLEANUP_ROLLBACK outcome=restored count=1')
+    expect(readdirSync(source).sort()).toEqual(['Kun.exe', 'ffmpeg.dll', 'notes.txt'].sort())
+    expect(readFileSync(join(source, 'Kun.exe'), 'utf8')).toBe('old app')
+    expect(readFileSync(join(source, 'ffmpeg.dll'), 'utf8')).toBe('old DLL')
+    expect(readFileSync(join(source, 'notes.txt'), 'utf8')).toBe('private bytes')
+    expect(existsSync(journal)).toBe(false)
+  }, 30_000)
+
+  it('retires the payload in place when a separate old parent denies sibling staging', () => {
+    const root = makeTempRoot()
+    const restricted = join(root, 'restricted parent')
+    const source = join(restricted, 'DeepSeek GUI')
+    const target = join(root, 'Kun')
+    const journal = join(root, 'recovery', 'journal.json')
+    const diagnosticPath = join(root, 'recovery', 'diagnostic.log')
+    const input = { source, target, journal, diagnosticPath }
+    mkdirSync(source, { recursive: true })
+    writeFileSync(join(source, 'Kun.exe'), 'old app')
+    writeFileSync(join(source, 'notes.txt'), 'keep in the old location')
+    const icacls = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'icacls.exe')
+    const denied = spawnSync(icacls, [restricted, '/deny', '*S-1-1-0:(AD)'], { encoding: 'utf8' })
+    expect(denied.status, processError(denied)).toBe(0)
+    try {
+      expect(() => mkdirSync(join(restricted, 'forbidden sibling'))).toThrow()
+
+      const impossibleTarget = runHelper({
+        action: 'Prepare', ...input, target: join(restricted, 'Kun')
+      })
+      expect(impossibleTarget.status).toBe(1)
+      expect(impossibleTarget.stderr).toContain('The target directory cannot be created under')
+      expect(readFileSync(join(source, 'Kun.exe'), 'utf8')).toBe('old app')
+      expect(existsSync(journal)).toBe(false)
+
+      const prepared = runHelper({ action: 'Prepare', ...input })
+      expect(prepared.status, processError(prepared)).toBe(0)
+      const cleaned = runHelper({ action: 'FallbackCleanup', ...input })
+      expect(cleaned.status, processError(cleaned)).toBe(0)
+      const restored = runHelper({ action: 'Restore', ...input })
+      expect(restored.status, processError(restored)).toBe(0)
+      expect(readFileSync(diagnosticPath, 'utf8')).toContain(`CLEANUP_STAGING path=${source}\\.kun-cleanup-`)
+      expect(readdirSync(source)).toEqual(['notes.txt'])
+      expect(readFileSync(join(source, 'notes.txt'), 'utf8')).toBe('keep in the old location')
+      expect(existsSync(journal)).toBe(false)
+    } finally {
+      const reset = spawnSync(icacls, [restricted, '/remove:d', '*S-1-1-0'], { encoding: 'utf8' })
+      expect(reset.status, processError(reset)).toBe(0)
+    }
+  }, 30_000)
+
+  it('leaves retained cleanup staging and a junction at the reserved name untouched', () => {
+    const root = makeTempRoot()
+    const source = join(root, 'Kun')
+    const outside = join(root, 'outside')
+    const journal = join(root, 'recovery', 'journal.json')
+    mkdirSync(source)
+    mkdirSync(outside)
+    writeFileSync(join(source, 'Kun.exe'), 'old app')
+    writeFileSync(join(outside, 'keep.txt'), 'keep')
+    const staging = join(source, '.kun-cleanup-123456abcdef')
+    symlinkSync(outside, staging, 'junction')
+
+    for (const action of ['Prepare', 'FallbackCleanup', 'CleanupJournal'] as const) {
+      const result = runHelper({ action, source, target: source, journal })
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('Retained manual cleanup staging requires inspection')
+    }
+    expect(existsSync(staging)).toBe(true)
+    expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('keep')
+    expect(readFileSync(join(source, 'Kun.exe'), 'utf8')).toBe('old app')
+    expect(existsSync(journal)).toBe(false)
+  }, 30_000)
 
   it('authorizes fallback cleanup for a validated source without unknown content', () => {
     const root = makeTempRoot()
@@ -280,7 +430,7 @@ it('preserves unknown top-level content and restores it after fallback cleanup',
     })
     expect(result.status, processError(result)).toBe(0)
     expect(existsSync(join(source, 'personal.txt'))).toBe(false)
-    expect(existsSync(join(secondary, 'personal.txt'))).toBe(false)
+    expect(readFileSync(join(secondary, 'personal.txt'), 'utf8')).toBe(secondary)
 
     const restored = runHelper({
       action: 'Restore', source, target: source, journal, secondary, userProfile: root
@@ -309,7 +459,7 @@ it('preserves unknown top-level content and restores it after fallback cleanup',
     })
 
     expect(prepared.status, processError(prepared)).toBe(0)
-    expect(existsSync(join(secondary, 'personal.txt'))).toBe(false)
+    expect(readFileSync(join(secondary, 'personal.txt'), 'utf8')).toBe('keep external content')
     expect(readFileSync(join(secondary, 'resources', 'app.asar'), 'utf8')).toBe('packaged app')
 
     const restored = runHelper({
@@ -610,4 +760,178 @@ it('preserves unknown top-level content and restores it after fallback cleanup',
     expect(linkedResult.stderr).toContain('reparse point')
     expect(readFileSync(join(realSource, 'Kun.exe'), 'utf8')).toBe('app')
   })
+
+  it('rolls back FallbackCleanup without wiping files when a payload file is locked and records lock holders', async () => {
+    const root = makeTempRoot()
+    const source = join(root, 'KunAgent')
+    const journal = join(root, 'recovery', 'journal.json')
+    const diagnosticPath = join(root, 'recovery', 'diagnostic.log')
+    mkdirSync(join(source, 'resources'), { recursive: true })
+    writeFileSync(join(source, 'Kun.exe'), 'app binary')
+    writeFileSync(join(source, 'ffmpeg.dll'), 'ffmpeg binary')
+    writeFileSync(join(source, 'personal.txt'), 'keep user file')
+    const lockedAsar = join(source, 'resources', 'app.asar')
+    writeFileSync(lockedAsar, 'asar payload')
+
+    const prepared = runHelper({ action: 'Prepare', source, target: source, journal, diagnosticPath })
+    expect(prepared.status, processError(prepared)).toBe(0)
+    expect(existsSync(join(source, 'personal.txt'))).toBe(false)
+
+    const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+    const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const lockScript = [
+      '$ErrorActionPreference = "Stop"',
+      '$stream = [IO.File]::Open($env:KUN_TEST_LOCK, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)',
+      'try { [Console]::Out.WriteLine("LOCKED"); [Console]::Out.Flush(); [Console]::In.ReadLine() | Out-Null } finally { $stream.Dispose() }'
+    ].join('; ')
+    const locker = spawn(powershell, ['-NoProfile', '-NonInteractive', '-Command', lockScript], {
+      env: { ...process.env, KUN_TEST_LOCK: lockedAsar },
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+    locker.stdin.on('error', () => undefined)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let out = ''
+        let err = ''
+        const timer = setTimeout(() => reject(new Error(`Locker timed out: ${err}`)), 15_000)
+        locker.stdout.on('data', (chunk) => {
+          out += String(chunk)
+          if (out.includes('LOCKED')) { clearTimeout(timer); resolve() }
+        })
+        locker.stderr.on('data', (chunk) => { err += String(chunk) })
+        locker.once('exit', (code) => { clearTimeout(timer); reject(new Error(`Locker exited early (${code}): ${err}`)) })
+      })
+
+      const cleaned = runHelper({ action: 'FallbackCleanup', source, target: source, journal, diagnosticPath })
+      expect(cleaned.status).toBe(1)
+      expect(cleaned.stderr).toContain('kept unchanged')
+      expect(readFileSync(join(source, 'Kun.exe'), 'utf8')).toBe('app binary')
+      expect(readFileSync(join(source, 'ffmpeg.dll'), 'utf8')).toBe('ffmpeg binary')
+      expect(readFileSync(join(source, 'personal.txt'), 'utf8')).toBe('keep user file')
+      expect(readFileSync(lockedAsar, 'utf8')).toBe('asar payload')
+      expect(existsSync(journal)).toBe(false)
+      expect(readdirSync(source).filter((name) => name.startsWith('.kun-cleanup-'))).toEqual([])
+      expect(readdirSync(root).filter((name) => name.startsWith('.kun-cleanup-'))).toEqual([])
+      const diag = readFileSync(diagnosticPath, 'utf8')
+      expect(diag).toContain('CLEANUP_BLOCKED')
+      expect(diag).toContain('CLEANUP_ROLLBACK outcome=restored')
+      if (locker.pid) expect(diag).toContain(`pid=${locker.pid}`)
+    } finally {
+      try { locker.stdin.write('\n') } catch { /* ignore */ }
+      locker.kill()
+    }
+  }, 60_000)
+
+  it('keeps an in-place target directory open during FallbackCleanup and rolls back a busy legacy directory', async () => {
+    const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+    const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const holdCwd = async (dir: string) => {
+      const child = spawn(powershell, [
+        '-NoProfile', '-NonInteractive', '-Command',
+        '[Console]::Out.WriteLine("READY"); [Console]::Out.Flush(); [Console]::In.ReadLine() | Out-Null'
+      ], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] })
+      child.stdin.on('error', () => undefined)
+      await new Promise<void>((resolve, reject) => {
+        let out = ''
+        const timer = setTimeout(() => reject(new Error('CWD holder timed out')), 15_000)
+        child.stdout.on('data', (chunk) => {
+          out += String(chunk)
+          if (out.includes('READY')) { clearTimeout(timer); resolve() }
+        })
+        child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`CWD holder exited (${code})`)) })
+      })
+      return child
+    }
+
+    const inPlaceRoot = makeTempRoot()
+    const inPlaceSource = join(inPlaceRoot, 'KunAgent')
+    const inPlaceJournal = join(inPlaceRoot, 'recovery', 'journal.json')
+    mkdirSync(join(inPlaceSource, 'resources'), { recursive: true })
+    writeFileSync(join(inPlaceSource, 'Kun.exe'), 'app')
+    const inPlaceHolder = await holdCwd(inPlaceSource)
+    try {
+      expect(runHelper({ action: 'Prepare', source: inPlaceSource, target: inPlaceSource, journal: inPlaceJournal }).status).toBe(0)
+      const cleaned = runHelper({ action: 'FallbackCleanup', source: inPlaceSource, target: inPlaceSource, journal: inPlaceJournal })
+      expect(cleaned.status, processError(cleaned)).toBe(0)
+      expect(existsSync(inPlaceSource)).toBe(true)
+      expect(existsSync(join(inPlaceSource, 'Kun.exe'))).toBe(false)
+    } finally {
+      try { inPlaceHolder.stdin.write('\n') } catch { /* ignore */ }
+      inPlaceHolder.kill()
+    }
+
+    const legacyRoot = makeTempRoot()
+    const legacySource = join(legacyRoot, 'DeepSeek GUI')
+    const legacyTarget = join(legacyRoot, 'Kun')
+    const legacyJournal = join(legacyRoot, 'recovery', 'journal.json')
+    mkdirSync(join(legacySource, 'resources'), { recursive: true })
+    writeFileSync(join(legacySource, 'Kun.exe'), 'legacy app')
+    const legacyHolder = await holdCwd(legacySource)
+    try {
+      expect(runHelper({ action: 'Prepare', source: legacySource, target: legacyTarget, journal: legacyJournal }).status).toBe(0)
+      const cleaned = runHelper({ action: 'FallbackCleanup', source: legacySource, target: legacyTarget, journal: legacyJournal })
+      expect(cleaned.status).toBe(1)
+      expect(readFileSync(join(legacySource, 'Kun.exe'), 'utf8')).toBe('legacy app')
+      expect(existsSync(legacyJournal)).toBe(false)
+      expect(readdirSync(legacyRoot).filter((name) => name.startsWith('.kun-cleanup-'))).toEqual([])
+    } finally {
+      try { legacyHolder.stdin.write('\n') } catch { /* ignore */ }
+      legacyHolder.kill()
+    }
+  }, 90_000)
+
+  it('retires an empty stale cross-target journal during Prepare while failing closed when files or conflicts remain', () => {
+    const root = makeTempRoot()
+    const oldSource = join(root, 'KunAgent')
+    const newTarget = join(root, 'Kun')
+    const journal = join(root, 'recovery', 'journal.json')
+    mkdirSync(oldSource, { recursive: true })
+    writeFileSync(join(oldSource, 'Kun.exe'), 'old app')
+
+    // Case 1: empty journal (no unknown user files) left from an aborted attempt at oldSource.
+    const firstPrepare = runHelper({ action: 'Prepare', source: oldSource, target: oldSource, journal })
+    expect(firstPrepare.status, processError(firstPrepare)).toBe(0)
+    expect(existsSync(journal)).toBe(true)
+
+    const retryDifferentTarget = runHelper({ action: 'Prepare', source: oldSource, target: newTarget, journal })
+    expect(retryDifferentTarget.status, processError(retryDifferentTarget)).toBe(0)
+    const updated = JSON.parse(readFileSync(journal, 'utf8').replace(/^\uFEFF/, '')) as { Target: string }
+    expect(updated.Target).toBe(newTarget)
+
+    // Case 2: journal with preserved user file must fail closed on target mismatch.
+    const rootWithFiles = makeTempRoot()
+    const sourceWithFiles = join(rootWithFiles, 'KunAgent')
+    const otherTarget = join(rootWithFiles, 'Kun')
+    const journalWithFiles = join(rootWithFiles, 'recovery', 'journal.json')
+    mkdirSync(sourceWithFiles, { recursive: true })
+    writeFileSync(join(sourceWithFiles, 'Kun.exe'), 'old app')
+    writeFileSync(join(sourceWithFiles, 'personal.txt'), 'keep me')
+    expect(runHelper({ action: 'Prepare', source: sourceWithFiles, target: sourceWithFiles, journal: journalWithFiles }).status).toBe(0)
+    const stash = readJournal(journalWithFiles).Records[0].Stash
+
+    const blocked = runHelper({ action: 'Prepare', source: sourceWithFiles, target: otherTarget, journal: journalWithFiles })
+    expect(blocked.status).not.toBe(0)
+    expect(blocked.stderr).toContain('target does not match')
+    expect(existsSync(journalWithFiles)).toBe(true)
+    expect(readFileSync(join(stash, 'content', 'personal.txt'), 'utf8')).toBe('keep me')
+
+    // Case 3: restore-conflict journal must never be auto-retired even if empty.
+    const conflictJournal = join(makeTempRoot(), 'recovery', 'journal.json')
+    const conflictSource = join(makeTempRoot(), 'OldKun')
+    mkdirSync(conflictSource, { recursive: true })
+    writeFileSync(join(conflictSource, 'Kun.exe'), 'old app')
+    expect(runHelper({ action: 'Prepare', source: conflictSource, target: conflictSource, journal: conflictJournal }).status).toBe(0)
+    const parsedConflict = JSON.parse(readFileSync(conflictJournal, 'utf8').replace(/^\uFEFF/, '')) as Record<string, unknown>
+    parsedConflict.Phase = 'restore-conflict'
+    writeFileSync(conflictJournal, JSON.stringify(parsedConflict, null, 2), 'utf8')
+    const blockedConflict = runHelper({
+      action: 'Prepare',
+      source: conflictSource,
+      target: join(makeTempRoot(), 'NewKun'),
+      journal: conflictJournal
+    })
+    expect(blockedConflict.status).not.toBe(0)
+    expect(blockedConflict.stderr).toContain('target does not match')
+    expect(existsSync(conflictJournal)).toBe(true)
+  }, 60_000)
 })

@@ -1,6 +1,261 @@
-/* Allowance board, continued: rings, balances, problems, empty and loading states. */
+/* Allowance board, continued: compact list, rings, balances, problems, empty and loading states. */
 
-/* Tray variant: rings beside the reset line. */
+/* Compact single-row accordion view with collapsible healthy group. */
+.kq-compact-list {
+  container-type: inline-size;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--kq-border);
+  border-radius: var(--kq-radius-card);
+  background: var(--kq-card);
+}
+
+.kq-compact-entry {
+  min-width: 0;
+  transition: background-color var(--kq-duration) ease;
+}
+
+.kq-compact-entry + .kq-compact-entry {
+  border-top: 1px solid color-mix(in srgb, var(--kq-border) 72%, transparent);
+}
+
+.kq-compact-entry[data-highlighted='true'] {
+  background: color-mix(in srgb, var(--kq-focus) 8%, transparent);
+}
+
+.kq-compact-row {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: 26px minmax(0, 1fr) 42px 14px;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  --kq-fill: var(--kq-accent);
+  transition: background-color var(--kq-duration) ease;
+}
+
+.kq-compact-row .kq-track {
+  display: none;
+}
+
+.kq-compact-row:hover {
+  background: var(--kq-hover);
+}
+
+.kq-compact-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.kq-compact-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.kq-compact-title strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--kq-text);
+  font-size: 13px;
+  font-weight: var(--kq-weight-strong, 500);
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kq-compact-copy small {
+  overflow: hidden;
+  color: var(--kq-faint);
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kq-compact-value {
+  color: var(--kq-text);
+  font-size: 12.5px;
+  font-weight: var(--kq-weight-strong, 500);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.kq-compact-spacer {
+  min-width: 0;
+}
+
+.kq-compact-chevron {
+  display: inline-grid;
+  place-items: center;
+  color: var(--kq-faint);
+}
+
+.kq-compact-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.kq-compact-divider {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--kq-border) 72%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--kq-border) 72%, transparent);
+  color: var(--kq-muted);
+  background: var(--kq-subtle);
+  font-size: 11px;
+  font-weight: var(--kq-weight-strong, 500);
+  cursor: pointer;
+  transition: color var(--kq-duration) ease, background-color var(--kq-duration) ease;
+}
+
+.kq-compact-divider:last-child {
+  border-bottom: 0;
+}
+
+.kq-compact-divider:hover {
+  color: var(--kq-text);
+  background: var(--kq-hover);
+}
+
+.kq-compact-divider-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--kq-faint);
+  font-weight: 500;
+}
+
+.kq-compact-divider-action svg {
+  width: 12px;
+  height: 12px;
+}
+
+.kq-compact-detail {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 12px 11px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--kq-border) 50%, transparent);
+}
+
+.kq-compact-sub {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+  --kq-fill: var(--kq-accent);
+}
+
+.kq-compact-sub .kq-track {
+  display: none;
+}
+
+.kq-compact-sub-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.kq-compact-sub-copy > span {
+  overflow: hidden;
+  color: var(--kq-text);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kq-compact-sub-copy small {
+  overflow: hidden;
+  color: var(--kq-faint);
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kq-compact-sub-value {
+  justify-self: end;
+  font-size: 12px;
+}
+
+.kq-compact-foot {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--kq-border);
+}
+
+.kq-compact-meta {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kq-compact-meta small {
+  overflow: hidden;
+  color: var(--kq-faint);
+  font-size: 11px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container (min-width: 310px) {
+  .kq-compact-row {
+    grid-template-columns: 26px minmax(0, 1fr) 92px 42px 14px;
+  }
+
+  .kq-compact-row .kq-track,
+  .kq-compact-sub .kq-track {
+    display: block;
+  }
+
+  .kq-compact-spacer {
+    grid-column: span 2;
+  }
+
+  .kq-compact-detail {
+    padding-left: 48px;
+  }
+
+  .kq-compact-sub {
+    grid-template-columns: minmax(0, 1fr) 92px 44px;
+    padding-right: 24px;
+  }
+}
+
+/* Radial meter variant: rings beside the reset line. */
 .kq-rings-row {
   display: flex;
   min-width: 0;
@@ -98,10 +353,10 @@
   white-space: nowrap;
 }
 
-/* Balances: one small tile each, two to a row. */
+/* Balances: standalone cards or borderless summary strip embedded in overview card. */
 .kq-balances {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
   gap: 8px;
 }
 
@@ -109,12 +364,24 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
+  gap: 3px;
+  padding: 11px 13px;
   border: 1px solid var(--kq-border);
   border-radius: var(--kq-radius-card);
   background: var(--kq-card);
   text-align: left;
+}
+
+.kq-balances[data-embedded='true'] {
+  gap: 4px 10px;
+}
+
+.kq-balances[data-embedded='true'] .kq-balance {
+  margin: -4px -6px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--kq-radius-inner, 8px);
+  background: transparent;
 }
 
 button.kq-balance {
@@ -127,6 +394,10 @@ button.kq-balance:hover {
   background: var(--kq-hover);
 }
 
+.kq-balances[data-embedded='true'] button.kq-balance:hover {
+  background: var(--kq-subtle);
+}
+
 .kq-balance-name {
   display: flex;
   min-width: 0;
@@ -134,51 +405,73 @@ button.kq-balance:hover {
   gap: 6px;
   color: var(--kq-muted);
   font-size: 11.5px;
+  line-height: 16px;
 }
 
 .kq-balance-name > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.kq-balance-arrow {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  margin-left: auto;
+  color: var(--kq-faint);
+  opacity: 0;
+  transition: opacity var(--kq-duration) ease;
+}
+
+button.kq-balance:hover .kq-balance-arrow,
+button.kq-balance:focus-visible .kq-balance-arrow {
+  opacity: 1;
+}
+
 .kq-balance-amount {
   color: var(--kq-text);
-  font-size: 17px;
-  font-weight: 500;
-  line-height: 22px;
+  font-size: 18px;
+  font-weight: var(--kq-weight-strong, 500);
+  line-height: 23px;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
 .kq-balance-extra {
   color: var(--kq-faint);
   font-size: 11px;
+  line-height: 15px;
 }
 
-/* What needs the user: one row a provider, its fix at the end. */
+/* Providers that need user action: individual status cards with soft action banners. */
 .kq-problems {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  overflow: hidden;
-  border: 1px solid var(--kq-border);
-  border-radius: var(--kq-radius-card);
-  background: var(--kq-card);
+  gap: 8px;
 }
 
 .kq-problem {
   display: flex;
   min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--kq-border);
+  border-radius: var(--kq-radius-card);
+  background: var(--kq-card);
+}
+
+.kq-problem-head {
+  display: flex;
+  min-width: 0;
   align-items: center;
   gap: 9px;
-  padding: 9px 10px 9px 12px;
 }
 
-.kq-problem + .kq-problem {
-  border-top: 1px solid var(--kq-border);
-}
-
-.kq-problem-copy {
+.kq-problem-identity {
   display: flex;
   min-width: 0;
   flex: 1;
@@ -186,46 +479,17 @@ button.kq-balance:hover {
   gap: 1px;
 }
 
-.kq-problem-title {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-}
-
-.kq-problem-title strong {
-  min-width: 0;
+.kq-problem-identity strong {
   overflow: hidden;
   color: var(--kq-text);
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: var(--kq-weight-strong, 500);
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.kq-problem-status {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-  color: var(--kq-danger);
-  font-size: 11px;
-}
-
-.kq-problem[data-status='missing_credentials'] .kq-problem-status {
-  color: var(--kq-warn);
-}
-
-.kq-problem[data-status='available'] .kq-problem-status {
-  color: var(--kq-faint);
-}
-
-.kq-problem-status svg {
-  width: 11px;
-  height: 11px;
-}
-
-.kq-problem-copy small {
+.kq-problem-identity small {
   overflow: hidden;
   color: var(--kq-faint);
   font-size: 11px;
@@ -234,12 +498,91 @@ button.kq-balance:hover {
   white-space: nowrap;
 }
 
-.kq-problem[data-status='unsupported'] .kq-problem-copy small {
-  white-space: normal;
+.kq-problem-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--kq-danger);
+  background: var(--kq-danger-soft, color-mix(in srgb, var(--kq-danger) 12%, transparent));
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.kq-problem-status[data-tone='warn'] {
+  color: var(--kq-warn);
+  background: var(--kq-warn-soft);
+}
+
+.kq-problem-status[data-tone='neutral'] {
+  color: var(--kq-muted);
+  background: var(--kq-subtle);
+}
+
+.kq-problem-status svg {
+  width: 11px;
+  height: 11px;
+}
+
+.kq-problem-stale {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  opacity: 0.5;
+}
+
+.kq-problem-stale-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  --kq-fill: var(--kq-accent);
+}
+
+.kq-problem-stale-row > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--kq-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kq-problem-banner {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--kq-radius-inner, 8px);
+  background: var(--kq-subtle);
+}
+
+.kq-problem-banner[data-tone='warn'] {
+  background: var(--kq-warn-soft);
+}
+
+.kq-problem-banner[data-tone='danger'] {
+  background: var(--kq-danger-soft, color-mix(in srgb, var(--kq-danger) 12%, transparent));
+}
+
+.kq-problem-banner p {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  color: var(--kq-text);
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
 }
 
 .kq-footnote {
-  margin: -6px 2px 0;
+  margin: -4px 2px 0;
   color: var(--kq-faint);
   font-size: 11px;
   line-height: 16px;
@@ -250,16 +593,18 @@ button.kq-balance:hover {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 28px 16px 20px;
+  padding: 30px 18px 24px;
   border: 1px dashed var(--kq-border-strong);
   border-radius: var(--kq-radius-card);
+  background: var(--kq-card);
   text-align: center;
 }
 
 .kq-empty-icon {
   display: grid;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 2px;
   place-items: center;
   border-radius: 10px;
   color: var(--kq-muted);
@@ -267,19 +612,19 @@ button.kq-balance:hover {
 }
 
 .kq-empty-icon svg {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
 }
 
 .kq-empty strong {
   color: var(--kq-text);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: var(--kq-weight-strong, 500);
 }
 
 .kq-empty p {
   max-width: 280px;
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   color: var(--kq-muted);
   font-size: 12px;
   line-height: 18px;
@@ -287,7 +632,7 @@ button.kq-balance:hover {
 
 /* Loading: two cards' outlines while the vendors answer. */
 .kq-skeleton {
-  gap: 9px;
+  gap: 10px;
 }
 
 .kq-skeleton span {
@@ -304,11 +649,12 @@ button.kq-balance:hover {
 }
 
 .kq-skeleton span:nth-child(2) {
-  width: 92%;
+  width: 100%;
+  height: 6px;
 }
 
 .kq-skeleton span:nth-child(3) {
-  width: 64%;
+  width: 52%;
 }
 
 @keyframes kq-pulse {

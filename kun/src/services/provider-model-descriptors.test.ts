@@ -22,6 +22,18 @@ describe('account model metadata discovery', () => {
       defaultEffort: 'medium', requestProtocol: 'openai-responses', effortMapping: { max: 'xhigh' } })
     expect(result.modelProfiles.denied.reasoning).toBeUndefined()
   })
+  it('keeps Fast and Ultrafast from service tiers and does not invent Ultrafast from the legacy list when tiers are declared', () => {
+    const listed = parseCodexModelDescriptors(JSON.stringify({ models: [
+      { slug: 'gpt-6.2-sol', visibility: 'list', service_tiers: [
+        { id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultrafast' }
+      ], additional_speed_tiers: ['fast'] },
+      { slug: 'gpt-6-luna', visibility: 'list', service_tiers: [], additional_speed_tiers: ['fast', 'ultrafast'] },
+      { slug: 'legacy-fast', visibility: 'list', additional_speed_tiers: ['fast', 'ultrafast'] }
+    ] }))
+    expect(listed.modelProfiles['gpt-6.2-sol']?.serviceTiers).toEqual(['priority', 'ultrafast'])
+    expect(listed.modelProfiles['gpt-6-luna']?.serviceTiers).toEqual([])
+    expect(listed.modelProfiles['legacy-fast']?.serviceTiers).toEqual(['priority'])
+  })
   it('keeps unknown, false and missing values distinct and discards only malformed fields', () => {
     expect(parseProviderModelDescriptor({ context_window: -1, max_input_tokens: 128000, supports_tools: false })).toMatchObject({
       maxInputTokens: 128000, supportsToolCalling: false, metadataIssues: [{ field: 'contextWindowTokens', code: 'invalid' }] })

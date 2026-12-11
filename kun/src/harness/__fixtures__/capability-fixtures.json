@@ -221,8 +221,7 @@
             "supported": true
           },
           "manualCompact": {
-            "supported": false,
-            "reason": "not-implemented"
+            "supported": true
           },
           "kunTools": {
             "supported": true
@@ -312,8 +311,7 @@
             "supported": true
           },
           "manualCompact": {
-            "supported": false,
-            "reason": "not-implemented"
+            "supported": true
           },
           "kunTools": {
             "supported": true

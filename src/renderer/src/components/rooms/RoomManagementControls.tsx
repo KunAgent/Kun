@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bell, BellOff, SlidersHorizontal } from 'lucide-react'
+import { BellOff } from 'lucide-react'
+import { KubaiBell as Bell, KubaiSliders as SlidersHorizontal } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { RoomPreferenceDetail, RoomRepositoryChoice } from '@shared/rooms-api'
 import { roomNotificationsMuted } from '../../../../../kun/src/contracts/room-experience'

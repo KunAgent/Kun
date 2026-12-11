@@ -66,7 +66,7 @@ async function seeded(
 ) {
   const stores = await setupAdeStores()
   const harness = makeHarness(stores, {
-    harnesses: opts.harnesses ?? [def('kun'), def('claude-code'), def('cursor')],
+    harnesses: opts.harnesses ?? [def('kun'), def('claude-code'), def('cursor-cli')],
     capabilities: ALL_SUPPORTED,
     statusFor: (id) => ({ ...READY, harnessId: id }),
     ...('selector' in opts ? { selector: opts.selector } : { selector: SELECTOR }),

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleStop, Hand, Loader2, Pause, Pencil, Play } from 'lucide-react'
+import { CircleStop, Loader2, Pause, Play } from 'lucide-react'
+import { KubaiHand as Hand, KubaiSquarePen as Pencil } from '../icons/kubai-main-icons'
 import type { AgentDispatchIntentView } from '@shared/agent-dispatch'
 import { useAgentDispatchIntent } from './use-agent-dispatch-intent'
 

@@ -170,8 +170,14 @@ export function outputText(value: unknown): string {
   }
 }
 
+/** Harness call IDs may restart at each turn; the timeline key must not. */
+export function toolCallBlockId(turnId: string | undefined, callId: string): string {
+  return turnId ? `tool:${JSON.stringify([turnId, callId])}` : `tool_${callId}`
+}
+
 export function toolBlockId(item: CoreTurnItemJson): string {
-  return item.callId?.trim() ? `tool_${item.callId}` : item.id
+  const callId = item.callId?.trim()
+  return callId ? toolCallBlockId(item.turnId, callId) : item.id
 }
 
 export function stringArray(value: unknown): string[] | undefined {

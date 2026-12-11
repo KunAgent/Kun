@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { useChatStore } from '../../store/chat-store'
+import { arxivIdFromDoi, stripArxivVersion } from '@shared/paper/paper-ids'
 import { ensurePaperSpace, paperSpaceReadingSettings } from '../../paper/paper-space'
-import { DEFAULT_PAPER_SEARCH_SOURCES, PAPER_SEARCH_SOURCE_LABELS,
+import { dedupePaperSpaceRoots } from '../../paper/paper-space-store'
+import { DEFAULT_PAPER_SEARCH_SOURCES, PAPER_SEARCH_SOURCE_LABELS, titleKey,
   type PaperSearchHit, type PaperSearchSource } from '@shared/paper/paper-search'
 import { listResearchSessions, newResearchSessionId, readLastResearchSession,
   writeLastResearchSession } from '../../paper/paper-research-sessions'
@@ -25,7 +27,8 @@ export function MobilePaperDiscover({ onBack, onSettings, onBusyChange }: Props)
   const { t } = useTranslation('common')
   const paperMode = useWriteWorkspaceStore((state) => state.paperMode)
   const papersDir = useWriteWorkspaceStore((state) => state.paperReading.papersDir)
-  const root = mobilePaperLibraryRoot(paperMode.libraries, paperMode.activeLibrary)
+  const libraries = useMemo(() => dedupePaperSpaceRoots(paperMode.libraries), [paperMode.libraries])
+  const root = mobilePaperLibraryRoot(libraries, paperMode.activeLibrary)
   const { listing: libraryListing, loading: libraryLoading, error: libraryError, refresh: refreshLibrary } =
     useMobilePaperLibraryIndex(root, papersDir)
   const threads = useChatStore((state) => state.threads)
@@ -55,6 +58,7 @@ export function MobilePaperDiscover({ onBack, onSettings, onBusyChange }: Props)
   const [browseBusy, setBrowseBusy] = useState(false)
   const [loading, setLoading] = useState(false)
   const [importing, setImporting] = useState(false)
+  const importingRef = useRef(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const requestSeq = useRef(0)
@@ -102,15 +106,17 @@ export function MobilePaperDiscover({ onBack, onSettings, onBusyChange }: Props)
   }
   const importSelected = async (): Promise<void> => {
     const viewRoot = activeRootRef.current
-    const targetRoot = await ensurePaperSpace().catch((cause: unknown) => { setError(String(cause)); return '' })
     const batch = (tab === 'research' ? pool.entries : hits)
       .filter((hit) => selected.includes(hit.key)).slice(0, 20)
-    if (!targetRoot || activeRootRef.current !== viewRoot || !batch.length || importing) return
+    if (importingRef.current || importing || !batch.length) return
+    importingRef.current = true
     setImporting(true); setError('')
     cancelBatch.current = false
     const failures: string[] = []
     let imported = 0
     try {
+      const targetRoot = await ensurePaperSpace()
+      if (!targetRoot || activeRootRef.current !== viewRoot) return
       for (const hit of batch) {
         if (cancelBatch.current) break
         const input = hit.arxivId || hit.doi || hit.coolId || hit.pdfUrl || hit.url
@@ -137,7 +143,9 @@ export function MobilePaperDiscover({ onBack, onSettings, onBusyChange }: Props)
       setSelected([])
       refreshLibrary()
       if (failures.length) setError(failures.join('；'))
-    } finally { jobRef.current = null; jobRootRef.current = null; setImporting(false) }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally { jobRef.current = null; jobRootRef.current = null; importingRef.current = false; setImporting(false) }
   }
   const startResearch = (): void => {
     if (!root || importing || browseBusy) return
@@ -159,7 +167,7 @@ export function MobilePaperDiscover({ onBack, onSettings, onBusyChange }: Props)
       <button type="button" disabled={importing || browseBusy} aria-current={tab === 'research' ? 'page' : undefined}
         onClick={() => { setSelected([]); setTab('research') }}>{t('mobileWorkPaperResearchTab')}</button>
     </nav>
-    {tab === 'browse' ? <MobilePaperBrowse root={root} papersDir={papersDir}
+    {tab === 'browse' ? <MobilePaperBrowse root={root} papersDir={papersDir} libraryEntries={libraryEntries}
       onBusyChange={setBrowseBusy} onImported={refreshLibrary} /> : tab === 'search' ? <>
       <form className="kun-mobile-paper-search kun-mobile-field" onSubmit={(event) => { event.preventDefault(); void search() }}>
         <label>{t('mobileWorkPaperSearchInput')}<input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
@@ -235,8 +243,20 @@ export function MobilePaperDiscover({ onBack, onSettings, onBusyChange }: Props)
         {libraryError ? <p role="alert">{t('mobileWorkPaperIndexUnavailable', { error: libraryError })}</p> : null}
         {pool.stats.failedSources.length ? <p role="status">{t('mobileWorkPaperFailedSources', { sources: pool.stats.failedSources.join('、') })}</p> : null}
         {pool.entries.length ? <><ul>{pool.entries.slice(0, 80).map((item) => {
-          const inLibrary = libraryEntries?.some((entry) => entry.meta.doi && entry.meta.doi === item.doi ||
-            entry.meta.arxivId && entry.meta.arxivId === item.arxivId)
+          const arxivOf = (arxivId: string | undefined, doi: string | undefined): string =>
+            arxivId ? stripArxivVersion(arxivId).toLowerCase() : (arxivIdFromDoi(doi)?.toLowerCase() ?? '')
+          const wantArxiv = arxivOf(item.arxivId, item.doi)
+          const wantDoi = item.doi?.toLowerCase()
+          const wantTitle = item.title ? titleKey(item.title) : ''
+          const wantYear = item.year !== undefined ? String(item.year) : undefined
+          const inLibrary = libraryEntries?.some((entry) => {
+            const entryArxiv = arxivOf(entry.meta.arxivId, entry.meta.doi)
+            return (Boolean(wantDoi) && entry.meta.doi?.toLowerCase() === wantDoi)
+              || (Boolean(wantArxiv) && entryArxiv === wantArxiv)
+              || (Boolean(item.coolId) && entry.meta.coolPapers?.id === item.coolId)
+              || (Boolean(wantTitle) && Boolean(entry.meta.title) && titleKey(entry.meta.title) === wantTitle
+                && (!wantYear || !entry.meta.year || entry.meta.year === wantYear))
+          })
           return <li key={item.key}><label><input type="checkbox" checked={selected.includes(item.key)}
             onChange={(event) => setSelected((current) => event.target.checked
               ? [...current, item.key] : current.filter((key) => key !== item.key))} />

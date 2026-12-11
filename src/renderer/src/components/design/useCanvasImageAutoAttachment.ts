@@ -66,10 +66,11 @@ export function useCanvasImageAutoAttachment(
       try {
         let imageData = parseCanvasImageDataUrl(candidate.imageUrl)
         if (!imageData) {
-          if (typeof window.kunGui?.readWorkspaceImage !== 'function') return
+          const workspaceRoot = dynamicRef.current.workspaceRoot.trim()
+          if (!workspaceRoot || typeof window.kunGui?.readWorkspaceImage !== 'function') return
           const result = await window.kunGui.readWorkspaceImage({
             path: candidate.imageUrl,
-            workspaceRoot: dynamicRef.current.workspaceRoot
+            workspaceRoot
           })
           if (!result.ok || seqRef.current !== seq) return
           imageData = parseCanvasImageDataUrl(result.dataUrl)

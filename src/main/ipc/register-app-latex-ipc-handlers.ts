@@ -2,13 +2,13 @@ import { app, dialog, ipcMain, net } from 'electron'
 import { join, basename } from 'node:path'
 import { stat, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
-import type { LatexResult } from '../../shared/latex-project'
+import type { LatexProject, LatexResult } from '../../shared/latex-project'
 import { isLatexFilePath } from '../../shared/latex-project'
 import { assertTrustedWorkbenchSender } from './app-ipc-handler-utils'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
 import { configureLatexProject, createLatexProject, latexConfigSchema, MAX_SOURCE_BYTES, readLatexProject, readLatexSource } from '../services/latex/project'
 import { LatexBuildService } from '../services/latex/build'
-import { detectLatexTools } from '../services/latex/detect'
+import { detectLatexTools, validateLatexToolDirectory } from '../services/latex/detect'
 import { importLatexProject, latexSourceZip, currentLatexPdf } from '../services/latex/import-export'
 import { syncLatexSource } from '../services/latex/synctex'
 import { proposeLatexFix } from '../services/latex/propose-fix'
@@ -46,17 +46,33 @@ export function registerAppLatexIpcHandlers(options: RegisterAppIpcHandlersOptio
     const result = await dialog.showOpenDialog({ properties: ['openDirectory'] })
     return result.canceled || !result.filePaths[0] ? { canceled: true } : { toolDirectory: result.filePaths[0] }
   })
-  handle('latex:read-project', target, async (input) => ({ project: await readLatexProject(input) }))
-  handle('latex:configure', target.extend({ config: latexConfigSchema }), async (input) => ({
-    project: await service.serialized((await readLatexProject(input)).rootPath, () => configureLatexProject(input, input.config))
-  }))
+  const readHostToolDirectory = async (): Promise<string> => (await options.store.load()).write.latex.texPath.trim()
+  const withHostToolDirectory = async (project: LatexProject): Promise<LatexProject> => ({
+    ...project,
+    config: { ...project.config, toolDirectory: await readHostToolDirectory() }
+  })
+  handle('latex:read-project', target, async (input) => ({ project: await withHostToolDirectory(await readLatexProject(input)) }))
+  handle('latex:configure', target.extend({ config: latexConfigSchema }), async (input) => {
+    const project = await readLatexProject(input)
+    const currentToolDirectory = await readHostToolDirectory()
+    const nextToolDirectory = validateLatexToolDirectory(input.config.toolDirectory)
+    const updated = await service.serialized(project.rootPath, () => configureLatexProject(input, input.config))
+    if (nextToolDirectory !== currentToolDirectory) {
+      await options.saveSettingsPatch({ write: { latex: { texPath: nextToolDirectory } } })
+    }
+    return { project: { ...updated, config: { ...updated.config, toolDirectory: nextToolDirectory } } }
+  })
   handle('latex:create', z.object({ workspaceRoot: path, name: z.string().min(1).max(200), template: z.enum(['chinese', 'english', 'blank']), autoBuild: z.boolean() }).strict(),
-    async (input) => ({ project: await createLatexProject(input, (await options.store.load()).write.latex) }))
+    async (input) => {
+      const defaults = (await options.store.load()).write.latex
+      const project = await createLatexProject(input, defaults)
+      return { project: { ...project, config: { ...project.config, toolDirectory: defaults.texPath.trim() } } }
+    })
   handle('latex:import', z.object({ workspaceRoot: path, kind: z.enum(['folder', 'zip']) }).strict(), async (input) => {
     const result = await dialog.showOpenDialog({ properties: input.kind === 'folder' ? ['openDirectory'] : ['openFile'],
       ...(input.kind === 'zip' ? { filters: [{ name: 'LaTeX ZIP', extensions: ['zip'] }] } : {}) })
     if (result.canceled || !result.filePaths[0]) return { canceled: true }
-    return { project: await importLatexProject(input.workspaceRoot, result.filePaths[0], input.kind) }
+    return { project: await withHostToolDirectory(await importLatexProject(input.workspaceRoot, result.filePaths[0], input.kind)) }
   })
   handle('latex:read-source', target, async (input) => {
     const path = await resolveOpenTargetPath(input.path, input.workspaceRoot, { allowBasenameFallback: false })
@@ -65,16 +81,22 @@ export function registerAppLatexIpcHandlers(options: RegisterAppIpcHandlersOptio
   handle('latex:save', target.extend({ edits: z.array(edit).max(50) }), async (input) => { await service.save(input, input.edits); return {} })
   handle('latex:detect-tools', target, async (input) => {
     const project = await readLatexProject(input)
-    return { tools: await detectLatexTools(project.config.engine, project.config.toolDirectory, managedRoot) }
+    return { tools: await detectLatexTools(project.config.engine, await readHostToolDirectory(), managedRoot) }
   })
   handle('latex:pick-tools', target, async (input) => {
     const result = await dialog.showOpenDialog({ properties: ['openDirectory'] })
     if (result.canceled || !result.filePaths[0]) return { canceled: true }
+    const nextToolDirectory = validateLatexToolDirectory(result.filePaths[0])
     const project = await readLatexProject(input)
-    return { project: await configureLatexProject(input, { ...project.config, toolDirectory: result.filePaths[0] }) }
+    const updated = await configureLatexProject(input, { ...project.config, toolDirectory: '' })
+    await options.saveSettingsPatch({ write: { latex: { texPath: nextToolDirectory } } })
+    return { project: { ...updated, config: { ...updated.config, toolDirectory: nextToolDirectory } } }
   })
   handle('latex:build', target.extend({ buildId, sourceRevision: z.number().int().min(0) }), async (input, event) => ({
-    build: await service.build(input, (text) => { if (!event.sender.isDestroyed()) event.sender.send('latex:build-log', { buildId: input.buildId, text }) })
+    build: await service.build(
+      { ...input, toolDirectory: await readHostToolDirectory() },
+      (text) => { if (!event.sender.isDestroyed()) event.sender.send('latex:build-log', { buildId: input.buildId, text }) }
+    )
   }))
   handle('latex:abort-build', target.extend({ buildId }), async (input) => { await service.abort(input); return {} })
   handle('latex:read-pdf', target.extend({ metadataOnly: z.boolean().optional() }), async (input) => {
@@ -83,7 +105,7 @@ export function registerAppLatexIpcHandlers(options: RegisterAppIpcHandlersOptio
   })
   handle('latex:sync', target.extend({ buildId, direction: z.enum(['forward', 'inverse']), file: path.optional(), line: z.number().int().min(1).optional(),
     page: z.number().int().min(1).optional(), x: z.number().finite().optional(), y: z.number().finite().optional() }),
-    async (input) => ({ point: await syncLatexSource(service, await readLatexProject(input), input) }))
+    async (input) => ({ point: await syncLatexSource(service, await readLatexProject(input), input, await readHostToolDirectory()) }))
   handle('latex:propose-fix', target.extend({ providerId: z.string().max(128).optional(), model: z.string().max(512).optional(), instruction: z.string().max(8000),
     diagnostics: z.array(z.object({ level: z.enum(['error', 'warning']), message: z.string().max(2000), code: z.enum(['tex', 'missing-package', 'undefined-command', 'citation', 'overflow']), file: path.optional(), line: z.number().int().optional() })).max(200),
     files: z.array(z.object({ file: path.refine(isLatexFilePath), content: source }).strict()).max(30)

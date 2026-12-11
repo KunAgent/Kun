@@ -7,7 +7,7 @@ import {
   type ReactElement
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Gauge } from 'lucide-react'
+import { KubaiGauge as Gauge } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { ComposerSubscriptionQuotaRequest } from '@shared/composer-subscription-quota'
 import type { RequestContextSnapshot } from '../../agent/types'

@@ -4,6 +4,7 @@ import { ThreadTaskOriginSchema } from './thread-task-origin.js'
 import { HarnessGatewayBindingSchema } from './harness-gateway-binding.js'
 import { z } from 'zod'
 import { ContextSnapshotEvent } from './context-snapshot.js'
+import { HarnessSessionStateEvent } from './harness-session-state.js'
 import { RoomThreadContextSchema } from './thread-room-context.js'
 import { ExecutionTaskStateSchema } from './execution-tasks.js'
 import { ThreadTodoListSchema, ThreadTodoSourceSchema, ThreadTodoStatus, MAX_THREAD_TODOS, MAX_THREAD_TODO_CONTENT_CHARS } from './thread-todos.js'
@@ -12,14 +13,7 @@ import { ThreadWorkbenchOriginSchema } from './thread-workbench-origin.js'
 import { TurnSchema, TurnStatus } from './turns.js'
 import { HarnessCredentialModeSchema, HarnessIdSchema } from './harness.js'
 import { KnowledgeBaseMountsSchema } from './thread-knowledge.js'
-import {
-  ApprovalPolicySchema,
-  ApprovalReviewerSchema,
-  DEFAULT_APPROVAL_POLICY,
-  DEFAULT_APPROVAL_REVIEWER,
-  DEFAULT_SANDBOX_MODE,
-  SandboxModeSchema
-} from './policy.js'
+import { ApprovalPolicySchema, ApprovalReviewerSchema, DEFAULT_APPROVAL_POLICY, DEFAULT_APPROVAL_REVIEWER, DEFAULT_SANDBOX_MODE, SandboxModeSchema } from './policy.js'
 import {
   DesignDocumentTargetSchema,
   DesignTaskProfileSchema
@@ -394,6 +388,7 @@ export type ThreadRecord = z.infer<typeof ThreadSchema>
 
 export const ThreadTimelineResponseSchema = ThreadSchemaReadable.extend({
   contextSnapshot: ContextSnapshotEvent.nullable().optional(),
+  harnessSessionState: HarnessSessionStateEvent.nullable().optional(),
   latestSeq: z.number().int().nonnegative(),
   activeTurn: TurnSchema.omit({ items: true }).nullable().optional(),
   latestTurn: TurnSchema.omit({ items: true }).nullable(),

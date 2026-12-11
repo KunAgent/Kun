@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plus, X } from 'lucide-react'
+import { X } from 'lucide-react'
+import { KubaiPlus as Plus } from '../icons/kubai-main-icons'
 import { roomPath, roomRequestId, roomsRequest } from './rooms-client'
 
 export function RoomPollCreator({ roomId, replyToMessageId, onClose }: { roomId: string; replyToMessageId?: string; onClose: () => void }) {

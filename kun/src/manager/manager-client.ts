@@ -318,7 +318,8 @@ export async function ensureServiceManagerWithStartLockHeld(
     dataDir: input.dataDir,
     settingsPath,
     ...(input.buildId ? { buildId: input.buildId } : {}),
-    ...(input.launch ? { launch: input.launch } : {})
+    ...(input.launch ? { launch: input.launch } : {}),
+    ...(input.nodeBackendLaunch ? { nodeBackendLaunch: input.nodeBackendLaunch } : {})
   })
   let spawnError: Error | undefined
   child.on('error', (error) => { spawnError = error })

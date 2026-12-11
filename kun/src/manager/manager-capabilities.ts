@@ -2,6 +2,7 @@ export const KUN_MANAGER_CAPABILITIES = [
   'mutation-replay-v1',
   'runtime-slots-v1',
   'shared-data-v1',
+  'attachment-binary-v1',
   'artifact-memory-data-v1',
   'memory-lifecycle-v1',
   'atomic-json-v1',

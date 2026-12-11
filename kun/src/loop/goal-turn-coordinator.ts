@@ -294,7 +294,10 @@ export class GoalTurnCoordinator {
           kind: 'goal', prompt: GOAL_RESUME_PROMPT
         })
       } catch (error) {
-        this.resume.defer(threadId)
+        if (error instanceof TurnCapacityError || error instanceof ThreadExecutionBusyError) {
+          this.resume.defer(threadId)
+          return
+        }
         throw error
       }
       this.restartSourceTurnByThread.delete(threadId)

@@ -1,4 +1,4 @@
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkbenchLink } from '../contracts/workbench-links.js'
@@ -51,11 +51,28 @@ describe('Work file safety', () => {
     const outside = await f.makeDirectory('outside')
     await symlink(outside, join(root, 'link'))
     await expect(createWorkFile(root, 'link/escape.md', 'x')).rejects.toThrow('outside the workspace')
+    // Must not create nested directories through a symlink pointing outside the workspace.
+    await expect(createWorkFile(root, 'link/nested/deep/escape.md', 'x')).rejects.toThrow('outside the workspace')
+    await expect(lstat(join(outside, 'nested'))).rejects.toMatchObject({ code: 'ENOENT' })
     await createWorkFile(root, 'a/b/new.md', '# hi')
     expect(await readFile(join(root, 'a/b/new.md'), 'utf8')).toBe('# hi')
     await expect(createWorkFile(root, 'a/b/new.md', 'again')).rejects.toThrow('already exists')
     await expect(createWorkFile(root, 'a/prog.exe', 'x')).rejects.toThrow('unsupported')
     await expect(readWorkText(root, 'link/../escape.md', 0, 100)).rejects.toThrow()
+  })
+
+  it.skipIf(process.platform === 'win32')('does not follow a pre-planted .kun-edit symlink during replaceWorkFile', async () => {
+    const f = await fixture()
+    const root = await workspace(f)
+    const outside = await f.makeDirectory('outside-edit')
+    const targetFile = join(root, 'doc.md')
+    const outsideSecret = join(outside, 'secret.txt')
+    await writeFile(targetFile, 'hello world')
+    await writeFile(outsideSecret, 'untouched')
+    await symlink(outsideSecret, `${targetFile}.kun-edit`)
+    await replaceWorkFile(root, 'doc.md', [{ oldText: 'world', newText: 'kun' }], sha256('hello world'))
+    expect(await readFile(targetFile, 'utf8')).toBe('hello kun')
+    expect(await readFile(outsideSecret, 'utf8')).toBe('untouched')
   })
 
   it('pages text and refuses a replace when the document changed', async () => {

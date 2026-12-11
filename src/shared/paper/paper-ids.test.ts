@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  arxivIdFromDoi,
   isVenueCoolId,
   paperBoardTag,
   paperSlugForArxiv,
@@ -15,6 +16,7 @@ import {
 describe('stripArxivVersion', () => {
   it('strips the version suffix and arXiv prefix', () => {
     expect(stripArxivVersion('2608.13558v3')).toBe('2608.13558')
+    expect(stripArxivVersion('2608.13558V3')).toBe('2608.13558')
     expect(stripArxivVersion('arXiv:1706.03762v2')).toBe('1706.03762')
     expect(stripArxivVersion('arxiv:1706.03762')).toBe('1706.03762')
     expect(stripArxivVersion('  1706.03762  ')).toBe('1706.03762')
@@ -23,6 +25,7 @@ describe('stripArxivVersion', () => {
     expect(stripArxivVersion('cs.CL/0101001')).toBe('cs.CL/0101001')
     // A leading `v` is never treated as a version marker.
     expect(stripArxivVersion('v2')).toBe('v2')
+    expect(stripArxivVersion('V2')).toBe('V2')
   })
 })
 
@@ -51,6 +54,14 @@ describe('parseArxivId', () => {
     expect(parseArxivId('https://papers.cool/arxiv/2608.13558')).toBeNull()
     expect(parseArxivId('https://arxiv.org/list/cs.AI/recent')).toBeNull()
     expect(parseArxivId('12345')).toBeNull()
+  })
+  it('extracts canonical arXiv ids from DataCite 10.48550/arXiv DOIs', () => {
+    expect(arxivIdFromDoi('10.48550/arXiv.1706.03762')).toBe('1706.03762')
+    expect(arxivIdFromDoi('10.48550/ARXIV.2401.12345v3')).toBe('2401.12345')
+    expect(arxivIdFromDoi('https://doi.org/10.48550/arXiv.2401.12345V2')).toBe('2401.12345')
+    expect(arxivIdFromDoi('doi:10.48550/arXiv.hep-th/9901001v1')).toBe('hep-th/9901001')
+    expect(arxivIdFromDoi('10.1145/3696630.3728549')).toBeNull()
+    expect(arxivIdFromDoi(undefined)).toBeNull()
   })
 })
 
@@ -93,8 +104,10 @@ describe('parseCoolPapersUrl', () => {
 })
 
 describe('paper slugs', () => {
-  it('keeps the arxiv id verbatim', () => {
+  it('keeps modern arxiv ids verbatim and flattens slashes in old-style ids', () => {
     expect(paperSlugForArxiv('1706.03762')).toBe('1706.03762')
+    expect(paperSlugForArxiv('hep-th/9901001')).toBe('hep-th-9901001')
+    expect(paperSlugForArxiv('cs.CL/0101001')).toBe('cs.CL-0101001')
   })
 
   it('replaces @ in venue ids', () => {

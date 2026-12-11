@@ -86,7 +86,7 @@ export async function usageJsonResponse(
       return jsonResponse(await indexOrFallback(
         async () => runtime.sessionStore.aggregateUsage!(
           { groupBy: 'thread', ...(threadId ? { threadId } : {}) },
-          await loadLiveUsageRemainders(runtime, { ...(threadId ? { threadId } : {}) }, true)
+          await loadLiveUsageRemainders(runtime, { ...(threadId ? { threadId } : {}) }, true), request.signal
         ),
         () => buildFallback('jsonl-only')
       ))
@@ -102,7 +102,7 @@ export async function usageJsonResponse(
       }
       return jsonResponse(await indexOrFallback(
         async () => runtime.sessionStore.aggregateUsage!(
-          { ...dayQuery, ...range }, await loadLiveUsageRemainders(runtime, range, true)
+          { ...dayQuery, ...range }, await loadLiveUsageRemainders(runtime, range, true), request.signal
         ),
         () => buildFallback('jsonl-only')
       ))
@@ -118,7 +118,7 @@ export async function usageJsonResponse(
       }
       return jsonResponse(await indexOrFallback(
         async () => runtime.sessionStore.aggregateUsage!(
-          { ...modelQuery, ...range }, await loadLiveUsageRemainders(runtime, range, true)
+          { ...modelQuery, ...range }, await loadLiveUsageRemainders(runtime, range, true), request.signal
         ),
         () => buildFallback('jsonl-only')
       ))
@@ -136,7 +136,7 @@ export async function usageJsonResponse(
       return jsonResponse(await withTurnModelTiming(runtime, TurnUsageResponseSchema.parse(await indexOrFallback(
         async () => runtime.sessionStore.aggregateUsage!(
           turnQuery,
-          await loadLiveUsageRemainders(runtime, { threadId: turnQuery.threadId }, true)
+          await loadLiveUsageRemainders(runtime, { threadId: turnQuery.threadId }, true), request.signal
         ),
         () => buildFallback('jsonl-only')
       ))))

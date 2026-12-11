@@ -99,27 +99,39 @@ export function applyTokenEconomyToRequest(
   }
 }
 
+const compactedToolSpecs = new WeakMap<ModelToolSpec, ModelToolSpec>()
+const compactedHistoryItems = new WeakMap<TurnItem, TurnItem>()
+
 export function compactToolSpec(tool: ModelToolSpec): ModelToolSpec {
-  return {
+  const cached = compactedToolSpecs.get(tool)
+  if (cached) return cached
+  const compacted: ModelToolSpec = {
     ...tool,
     description: compressProse(tool.description),
     inputSchema: compactSchemaDescriptions(tool.inputSchema) as Record<string, unknown>
   }
+  compactedToolSpecs.set(tool, compacted)
+  return compacted
 }
 
 export function compactHistoryItem(item: TurnItem): TurnItem {
+  const cached = compactedHistoryItems.get(item)
+  if (cached) return cached
+  let compacted: TurnItem
   switch (item.kind) {
     case 'tool_call': {
       const summary = item.summary ? compressProse(item.summary) : item.summary
-      return summary === item.summary ? item : { ...item, summary }
+      compacted = summary === item.summary ? item : { ...item, summary }
+      break
     }
     case 'tool_result':
-      return {
+      compacted = {
         ...item,
         output: compactToolOutput(item.toolName, item.output)
       }
+      break
     case 'user_input':
-      return {
+      compacted = {
         ...item,
         questions: item.questions.map((question) => ({
           ...question,
@@ -130,9 +142,12 @@ export function compactHistoryItem(item: TurnItem): TurnItem {
           }))
         }))
       }
+      break
     default:
-      return item
+      compacted = item
   }
+  compactedHistoryItems.set(item, compacted)
+  return compacted
 }
 
 export function compressProse(text: string): string {

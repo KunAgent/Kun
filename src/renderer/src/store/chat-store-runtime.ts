@@ -239,10 +239,16 @@ export function buildThreadEventSink(
   get: () => ChatState,
   binding: ThreadEventSinkBinding = {}
 ): ThreadEventSink {
-  const batch = createBatchedStoreAccess<ChatState>(set, get)
+  const rawSet = set
+  const rawGet = get
+  const boundThreadId = binding.threadId?.trim() ?? ''
+  const isCurrentStream = (): boolean => {
+    if (binding.signal?.aborted) return false
+    return !boundThreadId || rawGet().activeThreadId === boundThreadId
+  }
+  const batch = createBatchedStoreAccess<ChatState>(rawSet, rawGet, isCurrentStream)
   set = batch.set
   get = batch.get
-  const boundThreadId = binding.threadId?.trim() ?? ''
   let appliedDeltaSeqFloor = binding.sinceSeq ?? 0
   // Hydrated threads subscribe exactly at their snapshot's high-water mark, so
   // the first accepted event on a stream is live runtime evidence: any pending
@@ -270,10 +276,6 @@ export function buildThreadEventSink(
       settlePendingRuntimeWork: settlePendingRuntimeWorkAfterInterrupt,
       threadSnapshotLooksRunning
     })
-  const isCurrentStream = (): boolean => {
-    if (binding.signal?.aborted) return false
-    return !boundThreadId || get().activeThreadId === boundThreadId
-  }
   const runEffects = createChatRuntimeEffectRunner({
     set,
     get,
@@ -634,7 +636,7 @@ export function buildThreadEventSink(
       // Workspace prep is owner-thread-scoped, not stream-scoped: a worktree
       // may finish preparing while the user already navigated away.
       receiveTaskWorkspaceThreadEvent(event)
-      if (event.state === 'ready') void bindReadyTaskWorkspace(event, set, get)
+      if (event.state === 'ready') void bindReadyTaskWorkspace(event, rawSet, rawGet)
     },
     onHandoff: (event) => {
       if (!isCurrentStream()) return

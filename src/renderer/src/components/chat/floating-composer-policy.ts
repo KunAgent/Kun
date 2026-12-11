@@ -250,6 +250,7 @@ export type FloatingComposerProps = {
   composerModelGroups?: ModelProviderModelGroup[]
   composerReasoningEffort?: string
   composerFastMode?: boolean
+  composerSpeedTier?: 'standard' | 'priority' | 'ultrafast'
   /** Selected Code-persona preset id; undefined hides the picker (non-Code surfaces). */
   composerPersonaId?: string
   codeAgentPresets?: readonly CodeAgentPresetV1[]
@@ -257,6 +258,7 @@ export type FloatingComposerProps = {
   onComposerModelChange: (modelId: string, providerId?: string) => void
   onComposerReasoningEffortChange?: (effort: ComposerReasoningEffort) => void
   onComposerFastModeChange?: (enabled: boolean) => void
+  onComposerSpeedTierChange?: (tier: 'standard' | 'priority' | 'ultrafast') => void
   onComposerPersonaChange?: (presetId: string) => void
   onConfigureProviders?: () => void
   hideModelPicker?: boolean

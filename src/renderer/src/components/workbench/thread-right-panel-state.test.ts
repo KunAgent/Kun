@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { BUILTIN_RIGHT_PANEL_IDS } from '../../extensions/contribution-ids'
+import { initialCodeRightTabsForLaunch } from '../workbench-layout-storage'
 import {
   emptyThreadRightPanelExpansionRegistry,
   rememberThreadRightPanelExpansion
 } from '../../lib/thread-right-panel-expansion'
 import {
   emptyCodeRightTabsState,
+  expandCodeRightTabs,
+  normalizeStoredCodeRightTabsRegistry,
   openCodeRightTab
 } from './code-right-tabs-state'
 import {
@@ -16,6 +19,23 @@ import {
 } from './thread-right-panel-state'
 
 describe('thread right-panel state', () => {
+  it('does not reopen an empty right panel from a pre-upgrade wardrobe-only layout', () => {
+    const { wardrobe, files } = BUILTIN_RIGHT_PANEL_IDS
+    const old = { version: 1, tabs: [wardrobe], activeId: wardrobe, expanded: true }
+    const { workspaces } = normalizeStoredCodeRightTabsRegistry({
+      version: 1, workspaces: { retired: old, mixed: { ...old, tabs: [wardrobe, files] } }
+    })
+    const registry = rememberThreadRightPanelExpansion('thread-a', true, emptyThreadRightPanelExpansionRegistry())
+    const apply = (tabs: ReturnType<typeof emptyCodeRightTabsState>) => applyThreadRightPanelExpansion(tabs, 'thread-a', registry)
+
+    const restored = apply(initialCodeRightTabsForLaunch(workspaces.retired, null))
+    expect(restored).toMatchObject({ expanded: false, tabs: [], activeId: null })
+    expect(transitionCodeRightTabsForThread(restored, 'thread-a', registry)).toEqual(restored)
+    expect(apply(initialCodeRightTabsForLaunch(undefined, 'wardrobe'))).toEqual(restored)
+    expect(apply(initialCodeRightTabsForLaunch(workspaces.mixed, null))).toMatchObject({ expanded: true, tabs: [files], activeId: files })
+    expect(apply(openCodeRightTab(restored, files))).toMatchObject({ expanded: true, activeId: files })
+    expect(expandCodeRightTabs(restored)).toEqual({ ...emptyCodeRightTabsState(), expanded: true })
+  })
   it('restores independent expansion preferences while retaining workspace tabs', () => {
     let registry = rememberThreadRightPanelExpansion(
       'thread-a',

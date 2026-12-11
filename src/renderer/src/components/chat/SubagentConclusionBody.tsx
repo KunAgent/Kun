@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next'
 import { Check, Copy } from 'lucide-react'
 import { AssistantMarkdown } from './AssistantMarkdown'
 import { FastContextEvidenceDetail } from './FastContextEvidenceDetail'
+import { parseFastContextOutput } from './fast-context-view-model'
 import {
   MetaChip,
   ProactiveRetryBadge,
@@ -56,7 +57,9 @@ export function SubagentConclusionBody({
           <p className="max-h-[320px] overflow-y-auto whitespace-pre-wrap text-[13.5px] leading-6 text-ds-ink">{summary}</p>
         )
       ) : null}
-      <FastContextEvidenceDetail pack={evidencePack} t={t} />
+      {evidencePack ? (
+        <FastContextEvidenceDetail parsed={parseFastContextOutput({ pack: evidencePack })} topSummary={summary} t={t} />
+      ) : null}
 
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         {launcher === 'manager-worker' && detail.harnessId ? (

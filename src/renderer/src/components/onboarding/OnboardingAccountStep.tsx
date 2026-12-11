@@ -2,6 +2,7 @@ import type { ReactElement } from 'react'
 import { ArrowUpRight, Check, Gift, Info, LoaderCircle, LockKeyhole, LogIn, Shirt, Sparkles, UserRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { KunAccountState } from '@shared/kun-account'
+import { isRemoteWeb } from '../../lib/remote-mobile'
 import type { KunAccountAction } from '../account/useKunAccount'
 import { kunAccountErrorCopy } from '../account/kun-account-view'
 
@@ -11,16 +12,12 @@ function accountProblem(state: KunAccountState): KunAccountState['error'] {
   return state.error
 }
 
-const BENEFITS = [
+const REMOTE_BENEFITS = [
   { key: 'wardrobe', Icon: Shirt },
   { key: 'bottles', Icon: Sparkles },
   { key: 'invite', Icon: Gift }
 ] as const
 
-/**
- * Optional Kun account sign-in. Everything works signed out; the account only
- * carries the wardrobe, bottles and invite rewards across computers.
- */
 export function OnboardingAccountStep({ state, busy, platform, onAction }: {
   state: KunAccountState
   busy: KunAccountAction | null
@@ -85,24 +82,26 @@ export function OnboardingAccountStep({ state, busy, platform, onAction }: {
         </div>
       ) : null}
 
-      <section aria-labelledby="kun-onb-account-benefits">
-        <div className="kun-onb-section-label">
-          <span id="kun-onb-account-benefits">{t(user ? 'onboarding.account.benefitsSignedIn' : 'onboarding.account.benefits')}</span>
-          <small>{t('onboarding.account.benefitsHint')}</small>
-        </div>
-        <ul className="kun-onb-benefits">
-          {BENEFITS.map(({ key, Icon }) => (
-            <li key={key} className="kun-onb-benefit" data-on={user ? 'true' : undefined}>
-              <span className="kun-onb-benefit-icon" data-kind={key}><Icon size={17} strokeWidth={1.8} aria-hidden="true" /></span>
-              <span className="kun-onb-benefit-text">
-                <b>{t(`onboarding.account.benefit.${key}.title`)}</b>
-                <small>{t(`onboarding.account.benefit.${key}.body`)}</small>
-              </span>
-              {user ? <Check size={16} strokeWidth={2.4} className="kun-onb-benefit-check" aria-hidden="true" /> : null}
-            </li>
-          ))}
-        </ul>
-      </section>
+      {isRemoteWeb() ? (
+        <section aria-labelledby="kun-onb-account-benefits">
+          <div className="kun-onb-section-label">
+            <span id="kun-onb-account-benefits">{t(user ? 'onboarding.account.benefitsSignedIn' : 'onboarding.account.benefits')}</span>
+            <small>{t('onboarding.account.benefitsHint')}</small>
+          </div>
+          <ul className="kun-onb-benefits">
+            {REMOTE_BENEFITS.map(({ key, Icon }) => (
+              <li key={key} className="kun-onb-benefit" data-on={user ? 'true' : undefined}>
+                <span className="kun-onb-benefit-icon" data-kind={key}><Icon size={17} strokeWidth={1.8} aria-hidden="true" /></span>
+                <span className="kun-onb-benefit-text">
+                  <b>{t(`onboarding.account.benefit.${key}.title`)}</b>
+                  <small>{t(`onboarding.account.benefit.${key}.body`)}</small>
+                </span>
+                {user ? <Check size={16} strokeWidth={2.4} className="kun-onb-benefit-check" aria-hidden="true" /> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <div className="kun-onb-callout">
         {unavailable ? <Info size={16} strokeWidth={1.8} aria-hidden="true" /> : <LockKeyhole size={16} strokeWidth={1.8} aria-hidden="true" />}

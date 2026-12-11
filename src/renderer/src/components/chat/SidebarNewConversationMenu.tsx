@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Cloud, MessageCirclePlus, Plus } from 'lucide-react'
+import { KubaiCloud as Cloud, KubaiMessagePlus as MessageCirclePlus, KubaiPlus as Plus } from '../icons/kubai-main-icons'
 import { RoomPopover } from '../rooms/RoomPopover'
 import { SidebarIconButton } from '../sidebar/SidebarPrimitives'
 

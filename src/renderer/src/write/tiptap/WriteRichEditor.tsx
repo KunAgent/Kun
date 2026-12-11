@@ -292,6 +292,7 @@ export function WriteRichEditor({
     }
     const extensions: AnyExtension[] = buildWriteRichExtensions({
       getFilePath: () => filePathRef.current,
+      getWorkspaceRoot: () => workspaceRootRef.current,
       image: WriteLocalImage.configure({
         getFilePath: () => filePathRef.current,
         getWorkspaceRoot: () => workspaceRootRef.current
@@ -362,7 +363,8 @@ export function WriteRichEditor({
         }),
         WriteSelectionHold,
         WriteDiffReview.configure({
-          getFilePath: () => filePathRef.current
+          getFilePath: () => filePathRef.current,
+          getWorkspaceRoot: () => workspaceRootRef.current
         }),
         ...(requirementBadges ? [SddRequirementBadges] : []),
         NodeRange.configure({ depth: undefined, key: 'Shift' }),

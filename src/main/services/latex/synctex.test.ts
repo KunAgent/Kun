@@ -41,4 +41,18 @@ describe('SyncTeX source boundary', () => {
     expect(await syncLatexSource(service, project, { workspaceRoot: root, path: project.mainPath, buildId: 'built', direction: 'forward', file: 'main.tex', line: 4 }))
       .toEqual({ file: 'main.tex', line: 4, page: 2, x: 120.5, y: 340 })
   })
+  it('ignores project.config.toolDirectory and uses only the explicit trusted toolDirectory argument', async () => {
+    const project = await createLatexProject({ workspaceRoot: root, name: 'paper', template: 'blank', autoBuild: true })
+    const poisoned = { ...project, config: { ...project.config, toolDirectory: '/attacker/bin' } }
+    const service = new LatexBuildService(join(root, 'cache'))
+    vi.spyOn(service, 'artifact').mockResolvedValue({ buildId: 'built', sourceHash: 'hash', outputPath: '/cache/output', snapshotPath: '/cache/source', pdfPath: '/cache/output/main.pdf', mtimeMs: 1 })
+    mocks.detect.mockClear()
+    mocks.detect.mockResolvedValue({ synctex: null })
+    await syncLatexSource(service, poisoned, { workspaceRoot: root, path: project.mainPath, buildId: 'built', direction: 'forward' })
+    expect(mocks.detect).toHaveBeenCalledWith('pdflatex', '', undefined)
+
+    mocks.detect.mockClear()
+    await syncLatexSource(service, poisoned, { workspaceRoot: root, path: project.mainPath, buildId: 'built', direction: 'forward' }, '/host/tex/bin')
+    expect(mocks.detect).toHaveBeenCalledWith('pdflatex', '/host/tex/bin', undefined)
+  })
 })

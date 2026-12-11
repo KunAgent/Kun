@@ -181,6 +181,8 @@ function ScopedDailyNotes({ cloud,
     }
   }, [api, current, finishEditing, replace])
 
+  const requestedDay = useRef(targetDay)
+  requestedDay.current = targetDay
   const initialize = useCallback(async () => {
     setBusy(true)
     setLoadFailure(null)
@@ -188,12 +190,12 @@ function ScopedDailyNotes({ cloud,
       const [appearance, history] = await Promise.all([api.context(), api.listDays()])
       setContext(appearance)
       setDays(history)
-      await openDay(targetDay || localNoteDay())
+      await openDay(requestedDay.current || localNoteDay())
     } catch {
       setLoadFailure('initial')
       setBusy(false)
     }
-  }, [api, openDay, targetDay])
+  }, [api, openDay])
 
   useEffect(() => {
     const unsubscribeClose = api.onCloseRequest(async () => {
@@ -227,19 +229,27 @@ function ScopedDailyNotes({ cloud,
   }, [api, current, initialize, finishEditing, recordSummary, refresh])
 
   useEffect(() => {
-    if (!focusNonce) return
-    if (targetViewMode) {
-      returnPoint.current = null
-      setFocusedTask(null)
-      setOriginalOpen(false)
-      setViewMode(targetViewMode)
-    }
-    if (targetDay && targetDay !== current.current?.day) {
-      void openDay(targetDay)
-    } else {
+    if (!focusNonce && (!current.current || !targetDay || targetDay === current.current.day)) return
+    const navigationRequest = new AbortController()
+    void (async () => {
+      // Keep the editor and its conflict controls visible until it is safe
+      // to leave. Initialization handles the first day on a newly opened dock.
+      if (current.current) {
+        const ready = targetDay && targetDay !== current.current.day
+          ? await openDay(targetDay, undefined, false, navigationRequest.signal)
+          : await finishEditing()
+        if (!ready || navigationRequest.signal.aborted) return
+      }
+      if (targetViewMode) {
+        returnPoint.current = null
+        setFocusedTask(null)
+        setOriginalOpen(false)
+        setViewMode(targetViewMode)
+      }
       editor.current?.focus()
-    }
-  }, [current, focusNonce, openDay, targetDay, targetViewMode])
+    })()
+    return () => navigationRequest.abort()
+  }, [current, finishEditing, focusNonce, openDay, targetDay, targetViewMode])
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>

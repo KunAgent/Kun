@@ -1,6 +1,6 @@
 import { accountNoteDirectory } from '../adapters/file/account-note-directory.js'
 import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { WorkbenchDirectorySchema, type WorkbenchDirectory } from '../contracts/workbench-links.js'
 
 /** True when `target` equals `root` or lives beneath it (both already canonical). */
@@ -97,8 +97,17 @@ export class WorkbenchDirectoryService {
 
   /** Personal daily-notes folder; hidden from repository-restricted Agents. */
   async dailyNotesDirectory(allowedRoots?: readonly string[]): Promise<string | undefined> {
+    return (await this.dailyNotesTarget(allowedRoots))?.directory
+  }
+
+  async dailyNotesTarget(allowedRoots?: readonly string[]): Promise<{ directory: string; owner?: string } | undefined> {
     if (allowedRoots !== undefined) return undefined
-    if (process.env.KUN_TODO_BINDING) return (await accountNoteDirectory()) ?? process.env.KUN_DAILY_NOTES_DIR
-    return (await this.get()).dailyNotesRoot
+    if (process.env.KUN_TODO_BINDING) {
+      const directory = await accountNoteDirectory()
+      if (directory) return { directory, owner: basename(dirname(directory)) }
+      return process.env.KUN_DAILY_NOTES_DIR ? { directory: process.env.KUN_DAILY_NOTES_DIR } : undefined
+    }
+    const directory = (await this.get()).dailyNotesRoot
+    return directory ? { directory } : undefined
   }
 }

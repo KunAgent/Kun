@@ -17,7 +17,8 @@ async function checkCompactListLayout(page, narrow) {
   assert.equal(await source.count(), 1)
   assert.equal(await source.innerText(), narrow ? '原文' : '日记原文')
   assert.equal(await page.getByRole('button', { name: '展开桌面待办', exact: true }).innerText(), narrow ? '展开' : '展开桌面待办')
-  assert.deepEqual(await page.locator('.ct-modes button').allInnerTexts(), ['清单', '四象限', '日历'])
+  assert.deepEqual(await page.locator('.ct-modes button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
+    ['清单', '四象限', '日历'])
   const issues = await page.evaluate(() => {
     const issues = []
     for (const selectors of [
@@ -67,6 +68,27 @@ async function checkCompactComposer(page) {
 }
 
 const listPaper = page => page.locator('.is-compact-list').evaluate(el => getComputedStyle(el).backgroundColor)
+
+async function checkAgentRollover(page, runtimeDir, notes, day) {
+  const sourceDay = '2000-01-01'
+  await writeFile(join(notes, sourceDay + '.md'), '- 手机端\n  - [ ] 整理待办 [会话](kun://thread/demo)\n  - [x] 已完成')
+  const fixtureUrl = pathToFileURL(join(runtimeDir, 'workbench-bridge', 'workbench-test-support.js')).href
+  await promisify(execFile)(process.execPath, ['--input-type=module', '--eval', `
+    const [url, dailyNotesRoot, fromDay, toDay] = process.argv.slice(1)
+    delete process.env.KUN_TODO_BINDING
+    delete process.env.KUN_DAILY_NOTES_DIR
+    const { workbenchFixture } = await import(url)
+    const f = await workbenchFixture()
+    try {
+      await f.bridge.directory.set({ dailyNotesRoot, workRoots: [], codeProjects: [] })
+      const result = await f.run('rollover_daily_note_tasks', { fromDays: [fromDay], toDay })
+      if (result.output.movedCount !== 1) throw new Error(JSON.stringify(result.output))
+    } finally { await f.cleanup() }
+  `, fixtureUrl, notes, sourceDay, day], { timeout: 15_000 })
+  await page.getByRole('checkbox', { name: '整理待办', exact: true }).waitFor()
+  assert.equal(await readFile(join(notes, sourceDay + '.md'), 'utf8'), '- 手机端\n  - [x] 已完成')
+  assert.match(await readFile(join(notes, day + '.md'), 'utf8'), /\[会话\]\(kun:\/\/thread\/demo\)/)
+}
 
 async function checkDesktopOutline(page, { day, parent, child, grandchild }) {
   const list = page.locator('.dnt-main')
@@ -232,8 +254,15 @@ async function main() {
     let page = await open()
     const day = await selectedDay(page)
     const todayFile = join(notes, day + '.md')
+    const runtimeDir = process.env.KUN_DAILY_NOTES_RUNTIME_DIR ?? join(root, 'kun', 'dist')
     await page.getByText('今日暂无待办', { exact: true }).waitFor()
-    await page.getByRole('heading', { name: '历史待办' }).waitFor()
+    if (process.argv.includes('--agent-edits')) {
+      await checkAgentRollover(page, runtimeDir, notes, day)
+      await page.locator('.note-current-rows').getByRole('checkbox', { name: '整理待办' }).waitFor()
+      console.log('Agent rollover updated the open Electron notebook and preserved the source history and thread link.')
+      return
+    }
+    await page.locator('.note-day-stream').getByRole('checkbox', { name: 'Earlier task' }).waitFor()
     const lightPaper = await listPaper(page)
     await resizeNotes(300, 600)
     await checkCompactListLayout(page, true)
@@ -440,7 +469,7 @@ async function main() {
 
     // Rollover banner carries unfinished tasks from nextDay into following day.
     await page.getByRole('button', { name: '返回清单' }).click()
-    await page.getByRole('button', { name: '顺延到今天' }).click()
+    await page.locator(`[data-stream-day="${nextDay}"]`).getByRole('button', { name: '顺延到今天' }).click()
     await page.locator('[aria-labelledby="note-list-label"]').getByRole('checkbox', { name: '跨日顺延待办' }).waitFor()
     assert.equal(await readFile(join(notes, nextDay + '.md'), 'utf8'), '')
 
@@ -450,8 +479,9 @@ async function main() {
     // Detail: write task notes, start a direct session, and return to the same title.
     await taskTitle(page, '跨日顺延待办').click()
     await page.getByRole('button', { name: '编辑详情' }).click()
-    await page.getByRole('textbox', { name: '任务说明' }).focus()
-    await page.keyboard.insertText('- 根源分析说明')
+    await page.getByRole('textbox', { name: '任务说明' }).fill('- 根源分析说明')
+    await page.waitForFunction(async targetDay => (await window.kunDailyNotes.read(targetDay)).markdown.includes('根源分析说明'),
+      await selectedDay(page))
     await page.getByRole('button', { name: '完成编辑' }).click()
     assert.match(await page.locator('.note-detail-description').innerText(), /根源分析说明/)
     await page.getByRole('button', { name: '跨日顺延待办: 直接启动会话' }).click()
@@ -596,7 +626,7 @@ async function main() {
     await page.getByRole('textbox').press('ControlOrMeta+End')
     await page.keyboard.insertText('\n本地草稿')
     await page.getByText('保存中…', { exact: true }).waitFor()
-    const remoteWriter = pathToFileURL(join(root, 'kun', 'dist', 'remote', 'daily-notes', 'service.js')).href
+    const remoteWriter = pathToFileURL(join(runtimeDir, 'remote', 'daily-notes', 'service.js')).href
     await promisify(execFile)(process.execPath, ['--input-type=module', '--eval', `
       const [moduleUrl, dailyNotesDir, day, revision] = process.argv.slice(1)
       const { RemoteDailyNotes } = await import(moduleUrl)
@@ -623,6 +653,8 @@ async function main() {
     await page.getByRole('button', { name: '复制草稿并载入最新版' }).click()
     await page.getByRole('checkbox', { name: '跟进反馈', checked: false }).waitFor()
     assert.match(await page.evaluate(() => window.__copiedDraft), /本地草稿/)
+
+    await checkAgentRollover(page, runtimeDir, notes, day)
 
     await page.getByRole('textbox').press('ControlOrMeta+End')
     await page.keyboard.insertText('保存')

@@ -336,6 +336,84 @@ describe('BrowserUseManager', () => {
     expect(docked.tabs[0].zoomPercent).toBe(125)
   })
 
+  it('re-applies fit and restored zoom across navigation commits, dom-ready, and view reveal', async () => {
+    const h = fakeHarness({ approvalMode: 'always-ask' })
+    let committed = false
+    let hostZoom = 1
+    let viewVisible = false
+    h.webContents.getZoomFactor = () => hostZoom
+    h.webContents.setZoomFactor.mockImplementation((factor: number) => {
+      if (committed) hostZoom = factor
+    })
+    ;(h.view as { getVisible?: () => boolean }).getVisible = () => viewVisible
+    h.view.setVisible.mockImplementation((visible: boolean) => {
+      viewVisible = visible
+    })
+
+    const pending = h.manager.execute('thread-1', 'turn-1', { action: 'open', url: 'https://github.com/getpaseo/paseo' })
+    await vi.waitFor(() => {
+      expect(h.states.at(-1)?.sessionId).toBeTruthy()
+    })
+    h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 320, height: 200 }, true, true, 'turn-1', 12, 1280)
+    await vi.waitFor(() => {
+      expect(h.manager.stateForThread('thread-1').pendingOriginConsent).toBeTruthy()
+    })
+    const consent = h.manager.stateForThread('thread-1').pendingOriginConsent!
+    h.manager.decideOrigin({ threadId: 'thread-1', requestId: consent.id, decision: 'allow-once' })
+    await expect(pending).resolves.toMatchObject({ ok: true, code: 'opened' })
+    // Pre-navigation setZoomFactor calls are ignored by Chromium before commit.
+    expect(hostZoom).toBe(1)
+
+    h.webContents.setZoomFactor.mockClear()
+    committed = true
+    hostZoom = 1
+    h.emitWebContents('did-navigate')
+    expect(hostZoom).toBe(0.25)
+    expect(h.webContents.setZoomFactor).toHaveBeenCalledTimes(1)
+
+    // dom-ready force-pushes the zoom factor even when getZoomFactor already matches.
+    h.emitWebContents('dom-ready')
+    expect(h.webContents.setZoomFactor).toHaveBeenCalledTimes(2)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.25)
+
+    // Cross-host navigation resets host zoom to 1; manager restores active fit zoom after resize.
+    h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 640, height: 400 }, true, true, 'turn-1', 12, 1280)
+    hostZoom = 1
+    h.emitWebContents('did-navigate')
+    expect(hostZoom).toBe(0.5)
+
+    // did-finish-load corrects host zoom drift without repeating an already-synced zoom call.
+    h.webContents.setZoomFactor.mockClear()
+    h.emitWebContents('did-finish-load')
+    expect(h.webContents.setZoomFactor).not.toHaveBeenCalled()
+    hostZoom = 1
+    h.emitWebContents('did-finish-load')
+    expect(hostZoom).toBe(0.5)
+
+    // Transient zero-width PiP mount must not overwrite zoom with 100%.
+    h.webContents.setZoomFactor.mockClear()
+    h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 0, height: 0 }, false, true, 'turn-1', 12, 1280)
+    expect(h.webContents.setZoomFactor).not.toHaveBeenCalled()
+
+    // Re-showing the hidden view force-syncs effective zoom once visible bounds return.
+    h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 640, height: 400 }, true, true, 'turn-1', 12, 1280)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.5)
+
+    // After docking back without fitWidth, navigating to an origin with stale PiP zoom restores 100%.
+    h.manager.mount('thread-1', h.window as never, { x: 0, y: 0, width: 700, height: 600 }, true, true, 'turn-1', 0)
+    expect(hostZoom).toBe(1)
+    hostZoom = 0.25
+    h.emitWebContents('did-navigate')
+    expect(hostZoom).toBe(1)
+
+    // Explicit user zoom also survives cross-host navigation while docked.
+    h.manager.setZoom('thread-1', 125, 'turn-1')
+    expect(hostZoom).toBe(1.25)
+    hostZoom = 1
+    h.emitWebContents('did-navigate')
+    expect(hostZoom).toBe(1.25)
+  })
+
   it('cancels a pending decision when the owning supervision surface is hidden', async () => {
     const harness = fakeHarness({ approvalMode: 'always-ask' })
     await openAuthorized(harness)

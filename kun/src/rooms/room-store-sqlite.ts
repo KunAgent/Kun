@@ -55,6 +55,7 @@ type EventRow = { seq: number; room_id: string; kind: string; payload: string; c
 /** Only Service Manager opens the canonical database; tests may use an isolated path. */
 export class SqliteRoomStore implements RoomStore {
   private opening: Promise<DatabaseSync> | undefined
+  private db: DatabaseSync | undefined
   private closed = false
   private indexTimer?: NodeJS.Immediate
 
@@ -418,11 +419,23 @@ export class SqliteRoomStore implements RoomStore {
     return eraseRoomMemoryProjections(db, input)
   }
 
+  shrinkMemory(options?: { checkpoint?: boolean }): void {
+    // Never lazily open rooms.sqlite solely to reclaim memory.
+    if (!this.db || this.closed) return
+    try {
+      if (options?.checkpoint) this.db.exec('PRAGMA wal_checkpoint(PASSIVE)')
+      this.db.exec('PRAGMA shrink_memory')
+    } catch {
+      // Best-effort release of SQLite page cache when the handle is idle.
+    }
+  }
+
   async close(): Promise<void> {
     if (this.indexTimer) clearImmediate(this.indexTimer)
     if (this.closed) return
     this.closed = true
     const database = await this.opening?.catch(() => undefined)
+    this.db = undefined
     database?.close()
   }
 
@@ -451,7 +464,7 @@ export class SqliteRoomStore implements RoomStore {
       if (previousVersion > 5) {
         throw new Error('room database was created by a newer Kun version')
       }
-      db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000')
+      db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -1024; PRAGMA temp_store = FILE; PRAGMA mmap_size = 0')
       db.exec(`
         CREATE TABLE IF NOT EXISTS room_documents (
           seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, id TEXT NOT NULL,
@@ -495,6 +508,7 @@ export class SqliteRoomStore implements RoomStore {
       }
       this.indexTimer = setImmediate(backfill)
       this.indexTimer.unref()
+      this.db = db
       return db
     } catch (error) {
       db.close()

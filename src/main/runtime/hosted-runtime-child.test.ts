@@ -1,11 +1,16 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { isNativeServiceManagerChild } from '../../../kun/src/manager/manager-launch.js'
 import {
   extractServeCliArgs,
   isHostedRuntimeChild,
   stopHostedRuntimeChild,
   tryLaunchHostedRuntimeInManager
 } from './hosted-runtime-child'
+
+vi.mock('../../../kun/src/manager/manager-launch.js', () => ({
+  isNativeServiceManagerChild: vi.fn(() => false)
+}))
 
 function fakeManagerChild() {
   const sent: Array<Record<string, unknown>> = []
@@ -59,6 +64,35 @@ describe('hosted-runtime-child', () => {
       launchArgs: ['entry.js', 'serve', '--port', '4096'],
       env: {}
     })).toBeNull()
+  })
+
+  it('uses the separate Runtime path for a native Manager with live IPC', () => {
+    const { emitter, sent } = fakeManagerChild()
+    vi.mocked(isNativeServiceManagerChild).mockReturnValueOnce(true)
+    expect(tryLaunchHostedRuntimeInManager({
+      binaryPath: '', hasManagerBinding: true, managerChild: emitter as never,
+      launchArgs: ['entry.js', 'serve'], env: {}
+    })).toBeNull()
+    expect(sent).toEqual([])
+  })
+
+  it('keeps the hosted child alive and retries when cleanup is not confirmed', async () => {
+    const { emitter, sent } = fakeManagerChild()
+    const child = tryLaunchHostedRuntimeInManager({
+      binaryPath: '', hasManagerBinding: true, managerChild: emitter as never,
+      launchArgs: ['entry.js', 'serve'], env: {}
+    })!
+    const exit = vi.fn()
+    child.on('exit', exit)
+    emitter.emit('message', { type: 'kun-hosted-runtime-started', requestId: sent[0].requestId, startupInfo: {} })
+    const first = stopHostedRuntimeChild(child)
+    emitter.emit('message', { type: 'kun-hosted-runtime-error', requestId: sent[1].requestId, message: 'cleanup pending' })
+    await expect(first).rejects.toThrow('cleanup pending')
+    expect(exit).not.toHaveBeenCalled()
+    const retry = stopHostedRuntimeChild(child)
+    emitter.emit('message', { type: 'kun-hosted-runtime-stopped', requestId: sent[2].requestId })
+    await expect(retry).resolves.toBe(true)
+    expect(exit).toHaveBeenCalledWith(0, null)
   })
 
   it('forwards ready marker and stops hosted runtime without killing the manager', async () => {

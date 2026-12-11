@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
-import { ChevronRight, Clock3 } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
+import { KubaiClock as Clock3 } from '../icons/kubai-main-icons'
 
 /**
  * Sidebar footer that points the scheduled-run sessions (hidden from the

@@ -1,5 +1,5 @@
 import { captureDesktopAnalytics } from '../product-analytics/report'
-import { dialog, ipcMain } from 'electron'
+import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import {
   randomBytes
 } from 'node:crypto'
@@ -47,14 +47,23 @@ import {
 } from '../services/skill-service'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
 import { bundledSkillsDirectory } from '../bundled-skill-resources'
-import { parseIpcPayload, pathExists } from './app-ipc-handler-utils'
+import { assertTrustedWorkbenchSender, parseIpcPayload, pathExists } from './app-ipc-handler-utils'
 import { registerAppConfirmationIpcHandlers } from './register-app-confirmation-ipc'
 
 export function registerAppWorkspaceIpcHandlers(options: RegisterAppIpcHandlersOptions): void {
   const { store, getMainWindow } = options
+  const handleTrusted = <TArgs extends unknown[], TResult>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+  ): void => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedWorkbenchSender(event, getMainWindow)
+      return listener(event, ...(args as TArgs))
+    })
+  }
   const nativeDialogs = options.nativeDialogs ?? new NativeDialogCoordinator()
   registerAppConfirmationIpcHandlers(options, nativeDialogs)
-  ipcMain.handle('workspace:pick-directory', async (event, defaultPath: unknown): Promise<WorkspacePickResult> => {
+  handleTrusted('workspace:pick-directory', async (event, defaultPath: unknown): Promise<WorkspacePickResult> => {
     const report = captureDesktopAnalytics(event)
     const normalizedDefaultPath = parseIpcPayload(
       'workspace:pick-directory',
@@ -81,7 +90,7 @@ export function registerAppWorkspaceIpcHandlers(options: RegisterAppIpcHandlersO
     }
   })
 
-  ipcMain.handle('workspace:directory-exists', async (_, workspaceRoot: unknown): Promise<boolean> => {
+  handleTrusted('workspace:directory-exists', async (_, workspaceRoot: unknown): Promise<boolean> => {
     const normalizedWorkspaceRoot = parseIpcPayload(
       'workspace:directory-exists',
       workspaceRootSchema,
@@ -94,7 +103,7 @@ export function registerAppWorkspaceIpcHandlers(options: RegisterAppIpcHandlersO
     }
   })
 
-  ipcMain.handle(
+  handleTrusted(
     'workspace:creation-times',
     async (_, payload: unknown): Promise<WorkspaceCreationTimeEntry[]> => {
       const request = parseIpcPayload(
@@ -120,7 +129,7 @@ export function registerAppWorkspaceIpcHandlers(options: RegisterAppIpcHandlersO
     }
   )
 
-  ipcMain.handle('file:pick-local-files', async (_, defaultPath: unknown) => {
+  handleTrusted('file:pick-local-files', async (_, defaultPath: unknown) => {
     const normalizedDefaultPath = parseIpcPayload(
       'file:pick-local-files',
       z.object({ defaultPath: defaultPathSchema }).strict(),
@@ -142,7 +151,7 @@ export function registerAppWorkspaceIpcHandlers(options: RegisterAppIpcHandlersO
   })
 
   // 在对话工作目录根下创建一个 YYYYMMDD-HHmmss 时间戳子目录作为新对话的工作目录。
-  ipcMain.handle(
+  handleTrusted(
     'conversation:create-workspace',
     async (_, payload: unknown): Promise<ConversationWorkspaceCreateResult> => {
       try {
@@ -188,7 +197,7 @@ export function registerAppWorkspaceIpcHandlers(options: RegisterAppIpcHandlersO
     }
   )
 
-  ipcMain.handle(
+  handleTrusted(
     'skill:save-file',
     async (_, payload: unknown) => {
       const request = parseIpcPayload('skill:save-file', skillSaveFilePayloadSchema, payload)
@@ -204,24 +213,24 @@ export function registerAppWorkspaceIpcHandlers(options: RegisterAppIpcHandlersO
     }
   )
 
-  ipcMain.handle('skill:import-github', async (_, payload: unknown) => {
+  handleTrusted('skill:import-github', async (_, payload: unknown) => {
     const request = parseIpcPayload('skill:import-github', skillGithubImportPayloadSchema, payload)
     return importGithubSkillsToRoot(request)
   })
 
-  ipcMain.handle('skill:list', async (_, payload: unknown) => {
+  handleTrusted('skill:list', async (_, payload: unknown) => {
     const request = parseIpcPayload('skill:list', skillListPayloadSchema, payload)
     const settings = await store.load()
     return listGuiSkills(settings, request.workspaceRoot, bundledSkillsDirectory())
   })
 
-  ipcMain.handle('skill:list-roots', async (_, payload: unknown) => {
+  handleTrusted('skill:list-roots', async (_, payload: unknown) => {
     const request = parseIpcPayload('skill:list-roots', skillListPayloadSchema, payload)
     const settings = await store.load()
     return listGuiSkillRoots(settings, request.workspaceRoot)
   })
 
-  ipcMain.handle('skill:open-root', async (_, rootPath: unknown) => {
+  handleTrusted('skill:open-root', async (_, rootPath: unknown) => {
     const normalizedRootPath = parseIpcPayload('skill:open-root', rootPathSchema, rootPath)
     try {
       const target = expandHomePath(normalizedRootPath)

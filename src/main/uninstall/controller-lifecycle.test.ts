@@ -9,7 +9,9 @@ const state = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
   root: '', events: [] as string[], failSpawn: false,
   spawn: vi.fn(), write: vi.fn(),
-  quit: vi.fn(), relaunch: vi.fn()
+  quit: vi.fn(), relaunch: vi.fn(),
+  markExistingPaths: vi.fn(async (items: unknown[]) => items),
+  resolveAppRemovalTarget: vi.fn()
 }))
 vi.mock('electron', () => ({ app: { getPath: () => state.root, quit: state.quit, relaunch: state.relaunch },
   ipcMain: { removeHandler: (name: string) => state.handlers.delete(name),
@@ -17,7 +19,9 @@ vi.mock('electron', () => ({ app: { getPath: () => state.root, quit: state.quit,
 vi.mock('node:child_process', () => ({ spawn: state.spawn }))
 vi.mock('./cleanup-script', () => ({ writeCleanupScripts: state.write }))
 vi.mock('./paths', () => ({ assertSafeUninstallPath: (path: string) => path,
-  collectUninstallPaths: () => [{ path: join(state.root, 'data') }], markExistingPaths: vi.fn(), resolveAppRemovalTarget: vi.fn() }))
+  collectUninstallPaths: () => [{ kind: 'userData', path: join(state.root, 'data'), exists: false }],
+  markExistingPaths: state.markExistingPaths,
+  resolveAppRemovalTarget: state.resolveAppRemovalTarget }))
 vi.mock('../renderer-trust-policy', () => ({ trustedRendererSenderIsCurrent: () => true }))
 vi.mock('../main-window', () => ({ trustedWorkbenchRendererUrl: () => 'http://trusted.test' }))
 
@@ -95,5 +99,23 @@ describe('uninstall handoff lifecycle', () => {
     expect(state.quit).toHaveBeenCalledOnce()
     expect(state.spawn).not.toHaveBeenCalled()
     expect(state.write).not.toHaveBeenCalled()
+  })
+
+  it('degrades unsafe_uninstall_path from APPIMAGE to mode none in uninstall:status so the plan still opens', async () => {
+    state.markExistingPaths.mockResolvedValueOnce([{ kind: 'userData', path: join(state.root, 'data'), exists: true }])
+    state.resolveAppRemovalTarget.mockRejectedValueOnce(
+      new Error('unsafe_uninstall_path: AppImage target cannot be a directory.')
+    )
+    controller()
+    await expect(state.handlers.get('uninstall:status')!({})).resolves.toMatchObject({
+      canRemoveApp: false,
+      removeAppMode: 'none',
+      appRemovalHint: expect.stringContaining('APPIMAGE'),
+      paths: [{ kind: 'userData', path: join(state.root, 'data'), exists: true }]
+    })
+
+    state.markExistingPaths.mockResolvedValueOnce([])
+    state.resolveAppRemovalTarget.mockRejectedValueOnce(new Error('unexpected failure'))
+    await expect(state.handlers.get('uninstall:status')!({})).rejects.toThrow('unexpected failure')
   })
 })

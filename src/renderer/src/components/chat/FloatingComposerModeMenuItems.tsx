@@ -1,15 +1,17 @@
 import type { ReactElement } from 'react'
 import {
-  Bot,
   Check,
   ChevronRight,
-  ListTodo,
   Loader2,
   Share2,
   Target,
-  Users,
-  Zap
+  Users
 } from 'lucide-react'
+import {
+  KubaiBot as Bot,
+  KubaiListTodo as ListTodo,
+  KubaiZap as Zap
+} from '../icons/kubai-main-icons'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
 
 export function FloatingComposerModeMenuItems({

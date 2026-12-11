@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
-import { ArrowUpFromLine, CircleAlert, GripVertical, Loader2, Pencil, RotateCw, Trash2 } from 'lucide-react'
+import { ArrowUpFromLine, CircleAlert, GripVertical, Loader2, Trash2 } from 'lucide-react'
+import { KubaiRefresh as RotateCw, KubaiSquarePen as Pencil } from '../icons/kubai-main-icons'
 import type { QueuedComposerMessage } from './FloatingComposerQueuedMessages'
 import { QueuedMessageSummary } from './QueuedMessageSummary'
 import { QueueRowMoreMenu, type QueueRowMenuItem } from './FloatingComposerQueueParts'

@@ -15,6 +15,8 @@ const versionReader = join(__dirname, 'smoke-windows-installer-version.cjs')
 
 const support = readFileSync(join(__dirname, 'smoke-windows-installer-update.ps1'), 'utf8').replace(/\r\n/g, '\n')
 const driver = readFileSync(join(__dirname, 'smoke-windows-installer.ps1'), 'utf8').replace(/\r\n/g, '\n')
+const installer = readFileSync(join(__dirname, '../build/installer.nsh'), 'utf8').replace(/\r\n/g, '\n')
+const manualUpgrade = readFileSync(join(__dirname, '../build/installer-manual-upgrade.nsh'), 'utf8').replace(/\r\n/g, '\n')
 
 test('compiled update scenarios remain inside the clean-runner smoke before uninstall', () => {
   assert.match(driver, /\$env:CI -ne 'true'/)
@@ -25,6 +27,28 @@ test('compiled update scenarios remain inside the clean-runner smoke before unin
   assert.ok(active > original)
   assert.ok(driver.indexOf('Move-SmokeInstallationToActiveStageName', original) < active)
   assert.ok(driver.indexOf('  Invoke-SmokeUninstaller', active) > active)
+})
+
+test('covers the compiled manual overwrite with an ACL-denied parent and restores the fixture ACL', () => {
+  const manual = support.slice(
+    support.indexOf('function Invoke-SmokeManualOverwriteWithRestrictedParent'),
+    support.indexOf('function Invoke-SmokeAutomaticUpdate')
+  )
+  assert.ok(driver.indexOf('  Invoke-SmokeManualOverwriteWithRestrictedParent') > driver.indexOf('$existingKun.Count -eq 0'))
+  assert.match(manual, /WindowsIdentity\]::GetCurrent\(\)\.User/)
+  assert.match(manual, /FileSystemRights\]::CreateDirectories,\s*\[Security.AccessControl.AccessControlType\]::Deny/)
+  assert.match(manual, /Assert-True \$denied/)
+  assert.match(manual, /'restricted-parent-manual-overwrite' \$script:InstallerPath @\('\/S', '\/currentuser'\)/)
+  assert.match(manual, /ReadAllText\(\$sentinel\) -ceq \$contents/)
+  assert.match(manual, /SUCCESS action=Prepare.*SUCCESS action=FallbackCleanup.*SUCCESS action=Restore/)
+  assert.match(manual, /CLEANUP_STAGING path=.*insideSource=True/)
+  assert.match(manual, /finally \{\s*Set-Acl -LiteralPath \$parent -AclObject \$originalAcl/)
+})
+
+test('keeps the manual cleanup log and gates recursive uninstall before PATH changes', () => {
+  assert.match(manualUpgrade, /kunRunMigrationHelper FallbackCleanup[\s\S]*FileExists[^\n]+KunInstallerResultPath[\s\S]*StrCpy \$KunInstallerDiagnosticExternal 1/)
+  const uninstall = installer.slice(installer.indexOf('!macro customUnInstall\n'))
+  assert.match(uninstall, /\$\{ifNot\} \$\{isUpdated\}[\s\S]*kunRunMigrationHelper CleanupJournal[^\n]*\n\s*\$\{if\} \$KunInstallerHelperExitCode != 0[\s\S]*SetErrorLevel 1\n\s*Quit[\s\S]*DetailPrint "Removing \$INSTDIR/)
 })
 
 test('reads both transaction versions from the installed app archive', () => {

@@ -13,6 +13,7 @@ import {
   compactWorkspaceRoots,
   normalizePath,
   normalizeWriteSettings,
+  pathsEqual,
   withResolvedInlineCompletionSettings
 } from './write-workspace-store-helpers'
 import { legacyPaperLibraryMigration, withoutPaperLibrary } from './work-space-migration'
@@ -282,13 +283,13 @@ export function createWriteSettingsActions({ set, get }: WriteSettingsActionCont
       set({ settingsLoading: false })
       const state = get()
       const fallback = state.defaultWorkspaceRoot ||
-        state.workspaceRoots.find((item) => item !== normalized) ||
+        state.workspaceRoots.find((item) => !pathsEqual(item, normalized)) ||
         state.workspaceRoot
       const roots = compactWorkspaceRoots([
         fallback,
-        ...state.workspaceRoots.filter((item) => normalizePath(item) !== normalized)
+        ...state.workspaceRoots.filter((item) => !pathsEqual(item, normalized))
       ])
-      const activeWorkspaceRoot = normalizePath(state.workspaceRoot) === normalized
+      const activeWorkspaceRoot = pathsEqual(state.workspaceRoot, normalized)
         ? fallback
         : state.workspaceRoot
       try {
@@ -308,7 +309,7 @@ export function createWriteSettingsActions({ set, get }: WriteSettingsActionCont
           inlineRevisionAtRequest,
           inlineWritePendingAtRequest
         )
-        if (normalizePath(get().workspaceRoot) === normalized) {
+        if (pathsEqual(get().workspaceRoot, normalized)) {
           await get().initializeWorkspace(write.activeWorkspaceRoot)
         }
       } catch (error) {

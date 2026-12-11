@@ -5,6 +5,26 @@ import { fileURLToPath } from 'node:url'
 import { buildQuietSpawnSpec, npmCommand, runQuietCommand } from './lib/quiet-exec.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const NODE_TEST_SCRIPTS = new Set([
+  'test:packaging',
+  'test:release-workflows',
+  'test:kun:npm',
+  'test:avatar-assets',
+  'test:file-lines',
+  'test:kun:npm-publish',
+  'test:kun:npm-registry'
+])
+
+export function buildQuietNpmScriptArgs(scriptName, scriptArgs, workers) {
+  const effectiveArgs = [...scriptArgs]
+  const hasConcurrency = effectiveArgs.some(
+    (arg) => arg === '--test-concurrency' || arg.startsWith('--test-concurrency=')
+  )
+  if (NODE_TEST_SCRIPTS.has(scriptName) && !hasConcurrency && Number.isFinite(workers) && workers >= 1) {
+    effectiveArgs.push(`--test-concurrency=${Math.floor(workers)}`)
+  }
+  return effectiveArgs.length > 0 ? ['run', scriptName, '--', ...effectiveArgs] : ['run', scriptName]
+}
 
 function printHelp() {
   process.stdout.write(`Usage: npm run test:quiet -- [options] [npm-script [args...]]
@@ -93,7 +113,7 @@ function main() {
     const scriptName = parsed.rest[0] || 'test'
     const scriptArgs = parsed.rest.slice(1)
     command = npmCommand()
-    args = scriptArgs.length > 0 ? ['run', scriptName, '--', ...scriptArgs] : ['run', scriptName]
+    args = buildQuietNpmScriptArgs(scriptName, scriptArgs, parsed.workers)
   }
 
   const start = Date.now()

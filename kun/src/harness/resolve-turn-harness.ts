@@ -33,6 +33,9 @@ export function legacyHarnessForProvider(
     !providerId || providerId === 'default'
       ? kinds.defaultKind
       : kinds.byId[providerId] ?? kinds.defaultKind
+  // Keep retired Cursor provider records attributable to Cursor; never send
+  // their credentials or prompts through the Kun model loop.
+  if (kind === 'cursor-sdk') return 'cursor'
   return (kind && harnessForKind(kind)) ?? 'kun'
 }
 

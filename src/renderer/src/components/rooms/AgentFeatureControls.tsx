@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { SlidersHorizontal } from 'lucide-react'
+import { KubaiSliders as SlidersHorizontal } from '../icons/kubai-main-icons'
 import type { AgentFeatures } from '@shared/rooms-api'
 import { RoomPopover } from './RoomPopover'
 import { useAgentResource } from './agent-client'

@@ -4,6 +4,8 @@ import { HarnessContinuationFailureSchema, HarnessContinuationPayloadSchema } fr
 import { z } from 'zod'
 import { ContextSnapshotEvent } from './context-snapshot.js'
 export { ContextSnapshotEvent, RequestContextTokenBreakdownSchema, type RequestContextTokenBreakdown } from './context-snapshot.js'
+import { HarnessSessionStateEvent } from './harness-session-state.js'
+export { HarnessSessionStateEvent } from './harness-session-state.js'
 import { ApprovalChoiceSchema } from './approval-choice.js'
 import {
   isPublicTurnItem,
@@ -47,8 +49,6 @@ import { ModelRequestFailureContextSchema } from './model-request-failure.js'
 import { HarnessIdSchema } from './harness.js'
 import { HarnessCapabilitiesSchema } from './harness-capabilities.js'
 import { TaskWorkspaceEventPayloadSchema } from './task-workspace.js'
-import { HarnessNativeAgentListSchema } from './harness-native-agents.js'
-import { HarnessConfigOptionSchema, HarnessSessionSettingListSchema } from './harness-session-settings.js'
 
 /**
  * Persisted runtime events. Every event has a per-thread `seq` so the
@@ -493,34 +493,6 @@ export const HarnessRuntimeEvent = RuntimeEventBase.extend({
   capabilitiesV2: HarnessCapabilitiesSchema
 })
 export type HarnessRuntimeEvent = z.infer<typeof HarnessRuntimeEvent>
-
-/**
- * Harness-reported session surface state: slash commands, current mode,
- * config options and generic settings.
- * Composer controls refresh off this.
- */
-export const HarnessSessionStateEvent = RuntimeEventBase.extend({
-  kind: z.literal('harness_session_state'),
-  harnessId: HarnessIdSchema,
-  commands: z
-    .array(
-      z
-        .object({
-          name: z.string().min(1).max(256),
-          description: z.string().max(4_096).optional(),
-          inputHint: z.string().max(4_096).optional()
-        })
-        .strict()
-    )
-    .max(200)
-    .optional(),
-  configOptions: z.array(HarnessConfigOptionSchema).max(32).optional(),
-  currentModeId: z.string().max(256).optional(),
-  agents: HarnessNativeAgentListSchema.optional(),
-  /** Agent-published controls Kun does not model itself. */
-  settings: HarnessSessionSettingListSchema.optional()
-})
-export type HarnessSessionStateEvent = z.infer<typeof HarnessSessionStateEvent>
 
 export const GraphRuntimeEvent = RuntimeEventBase.extend({
   kind: z.literal('graph_event'),

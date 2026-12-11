@@ -108,22 +108,30 @@ export async function validateFileReference(
   }
 }
 
+const IDLE_STATE: ValidationState = { status: 'idle' }
+const PENDING_STATE: ValidationState = { status: 'pending' }
+
 export function useValidatedFileReference(
   target: FileReferenceTarget | null,
   workspaceRoot?: string
 ): ValidationState {
-  const key = useMemo(() => cacheKey(target, workspaceRoot), [target, workspaceRoot])
+  const targetPath = target?.path.trim() ?? ''
+  const targetLine = target?.line
+  const targetColumn = target?.column
+  const key = useMemo(
+    () => `${normalizedWorkspaceRoot(workspaceRoot)}\u0000${targetPath}`,
+    [targetPath, workspaceRoot]
+  )
   const [state, setState] = useState<ValidationState>(() => {
-    if (!target?.path.trim()) return { status: 'idle' }
+    if (!targetPath) return IDLE_STATE
     const cached = readValidationCache(key)
-    if (!cached) return { status: 'pending' }
-    if (cached instanceof Promise) return { status: 'pending' }
+    if (!cached || cached instanceof Promise) return PENDING_STATE
     return cached
   })
 
   useEffect(() => {
-    if (!target?.path.trim()) {
-      setState({ status: 'idle' })
+    if (!targetPath) {
+      setState(IDLE_STATE)
       return
     }
 
@@ -134,15 +142,18 @@ export function useValidatedFileReference(
     }
 
     let cancelled = false
-    setState({ status: 'pending' })
-    void validateFileReference(target, workspaceRoot).then((next) => {
+    setState(PENDING_STATE)
+    void validateFileReference(
+      { path: targetPath, line: targetLine, column: targetColumn },
+      workspaceRoot
+    ).then((next) => {
       if (!cancelled) setState(next)
     })
 
     return () => {
       cancelled = true
     }
-  }, [key, target, workspaceRoot])
+  }, [key, targetColumn, targetLine, targetPath, workspaceRoot])
 
   return state
 }

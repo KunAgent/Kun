@@ -74,8 +74,13 @@ export const InterruptedTurnResumeSchema = z.object({
   sourceTurnId: z.string().trim().min(1).max(256)
 }).strict()
 export type InterruptedTurnResume = z.infer<typeof InterruptedTurnResumeSchema>
-/** Canonical Codex/API request value. The legacy UI label is "fast". */
-export const TurnServiceTierSchema = z.literal('priority')
+/**
+ * Codex service tier on a Kun turn. `priority` is Fast and `ultrafast` is
+ * Ultrafast. Standard speed is the absence of this field on a Kun request;
+ * a native Codex turn sends the wire value `default` so a previous thread
+ * tier does not stick.
+ */
+export const TurnServiceTierSchema = z.enum(['priority', 'ultrafast'])
 export type TurnServiceTier = z.infer<typeof TurnServiceTierSchema>
 export const TurnClientSurfaceSchema = z.enum(['gui', 'tui', 'cli', 'api', 'im', 'extension'])
 export type TurnClientSurface = z.infer<typeof TurnClientSurfaceSchema>

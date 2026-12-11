@@ -23,10 +23,12 @@ import {
   type ItemIndexViewStats
 } from './file-session-item-index-view.js'
 import { errorMessage } from '../../shared/value-utils.js'
+import { setBoundedMap, trimBoundedSet } from '../../shared/bounded-collection.js'
 
 const INDEX_VERSION = 3
 const DEFAULT_INDEX_MAX_BYTES = 32 * 1024 * 1024
 const SCAN_CHUNK_BYTES = 64 * 1024
+const VERIFIED_ITEM_TAILS_MAX_THREADS = 512
 
 type ItemIndexState = {
   version: 3
@@ -43,6 +45,7 @@ type ItemIndexState = {
 export class FileSessionItemIndex {
   private readonly rebuilds = new Map<string, Promise<void>>()
   private readonly verifiedItemTails = new Set<string>()
+  private readonly stateCache = new Map<string, ItemIndexState>()
   private readonly views: ItemIndexViewCache
   private readonly indexMaxBytes: number
 
@@ -70,6 +73,7 @@ export class FileSessionItemIndex {
       path: input.sourcePath,
       evidencePath: input.evidencePath
     })
+    trimBoundedSet(this.verifiedItemTails, VERIFIED_ITEM_TAILS_MAX_THREADS)
     const generation = this.views.currentGeneration(input.sourcePath)
     const before = await stat(input.sourcePath).catch(() => null)
     const offset = before?.size ?? 0
@@ -78,21 +82,26 @@ export class FileSessionItemIndex {
     } catch (error) {
       this.verifiedItemTails.delete(input.threadId)
       this.views.clearSource(input.sourcePath)
+      this.stateCache.delete(input.sourcePath)
       throw error
     }
     try {
-      const state = await readIndexState(input.statePath)
-      const canExtend = offset === 0
-        ? !state || state.sourceBytes === 0
-        : Boolean(state && state.sourceBytes === offset && sourceMatches(before, state))
-      if (!canExtend) {
+      const cachedState = this.stateCache.get(input.sourcePath)
+      const matchesOffset = (candidate: ItemIndexState | null | undefined): boolean =>
+        offset === 0
+          ? !candidate || candidate.sourceBytes === 0
+          : Boolean(candidate && candidate.sourceBytes === offset && sourceMatches(before, candidate))
+      const state = cachedState && matchesOffset(cachedState)
+        ? cachedState
+        : await readIndexState(input.statePath)
+      if (!matchesOffset(state)) {
         await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
         return
       }
       const row = rowForItem(input.item, offset, Buffer.byteLength(input.record, 'utf8'))
       await appendFile(input.indexPath, `${JSON.stringify(row)}\n`, { encoding: 'utf8', mode: 0o600 })
       const after = await stat(input.sourcePath)
-      await atomicWriteFile(input.statePath, JSON.stringify({
+      const nextState: ItemIndexState = {
         version: INDEX_VERSION,
         tailReady: true,
         sourceBytes: after.size,
@@ -105,7 +114,9 @@ export class FileSessionItemIndex {
           [input.item.kind]: (state?.kindCounts[input.item.kind] ?? 0) + 1
         },
         baselineCount: (state?.baselineCount ?? 0) + (isBaselineItem(input.item) ? 1 : 0)
-      } satisfies ItemIndexState))
+      }
+      await atomicWriteFile(input.statePath, JSON.stringify(nextState))
+      setBoundedMap(this.stateCache, input.sourcePath, nextState, VERIFIED_ITEM_TAILS_MAX_THREADS)
       if (before && state) {
         this.views.applyAppend({
           sourcePath: input.sourcePath,
@@ -175,6 +186,7 @@ export class FileSessionItemIndex {
         path: input.sourcePath,
         evidencePath: input.evidencePath
       })
+      trimBoundedSet(this.verifiedItemTails, VERIFIED_ITEM_TAILS_MAX_THREADS)
       const before = await stat(input.sourcePath).catch(() => null)
       if (!before) return null
       const rows: ItemIndexRow[] = []
@@ -198,6 +210,7 @@ export class FileSessionItemIndex {
     }
     let canonicalBytes = 0
     for (const bytes of rebuilt.latest.values()) canonicalBytes += bytes + 1
+    this.stateCache.delete(input.sourcePath)
     await writeIndexFiles(input.indexPath, input.statePath, rebuilt.rows, rebuilt.source)
     this.views.publish(input.sourcePath, identityFromStat(rebuilt.source), rebuilt.view, generation)
     return { rawCount: rebuilt.rows.length, uniqueCount: rebuilt.latest.size, canonicalBytes }
@@ -226,6 +239,10 @@ export class FileSessionItemIndex {
     await Promise.all([...this.rebuilds.values()])
   }
 
+  evictIdle(maxIdleMs: number, now?: number): void {
+    this.views.evictIdle(maxIdleMs, now)
+  }
+
   clear(): void {
     this.rebuilds.clear()
     this.verifiedItemTails.clear()
@@ -234,6 +251,7 @@ export class FileSessionItemIndex {
 
   clearSource(sourcePath: string): void {
     this.views.clearSource(sourcePath)
+    this.stateCache.delete(sourcePath)
   }
 
   cacheStats(): ItemIndexViewStats {
@@ -265,12 +283,14 @@ export class FileSessionItemIndex {
       await this.invalidate(input.sourcePath, input.indexPath, input.statePath)
       return
     }
+    this.stateCache.delete(input.sourcePath)
     await writeIndexFiles(input.indexPath, input.statePath, rows, source)
     this.views.publish(input.sourcePath, identityFromStat(source), view, generation)
   }
 
   invalidate(sourcePath: string, indexPath: string, statePath: string): Promise<void> {
     this.views.clearSource(sourcePath)
+    this.stateCache.delete(sourcePath)
     return Promise.all([
       rm(indexPath, { force: true }),
       rm(statePath, { force: true })

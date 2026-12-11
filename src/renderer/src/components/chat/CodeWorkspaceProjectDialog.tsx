@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Folder, FolderPlus, Loader2, X } from 'lucide-react'
+import { Check, Loader2, X } from 'lucide-react'
+import { KubaiFolder as Folder, KubaiFolderPlus as FolderPlus } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   MAX_ADDITIONAL_WORKSPACES,

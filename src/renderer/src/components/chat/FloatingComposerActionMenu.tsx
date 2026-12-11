@@ -10,20 +10,22 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  Blocks,
   Check,
   ChevronRight,
-  CircleHelp,
   CircleSlash,
-  FileText,
-  Folder,
   ImagePlus,
   Loader2,
   Paperclip,
-  Settings2,
-  Sparkles,
   UserRound
 } from 'lucide-react'
+import {
+  KubaiBlocks as Blocks,
+  KubaiCircleHelp as CircleHelp,
+  KubaiFileText as FileText,
+  KubaiFolder as Folder,
+  KubaiSliders as Settings2,
+  KubaiSparkles as Sparkles
+} from '../icons/kubai-main-icons'
 import { LucideIconByName } from '../lucide-icon-by-name'
 import { bodyZoom } from '../../lib/body-zoom'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'

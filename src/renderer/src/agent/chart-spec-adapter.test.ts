@@ -32,7 +32,7 @@ describe('renderer chart adapter', () => {
       status: 'completed' as const, createdAt: '2026-08-27T00:00:00Z',
       kind: 'tool_result', callId: 'call-1', toolName: 'render_chart', output: spec
     }
-    expect(chatBlockFromItem(item)).toMatchObject({ kind: 'chart', id: 'tool_call-1', spec: { title: 'Errors' } })
+    expect(chatBlockFromItem(item)).toMatchObject({ kind: 'chart', id: toolEventFromItem(item).itemId, spec: { title: 'Errors' } })
     expect(toolEventFromItem(item).meta).toMatchObject({ chartSpec: { title: 'Errors' } })
   })
 

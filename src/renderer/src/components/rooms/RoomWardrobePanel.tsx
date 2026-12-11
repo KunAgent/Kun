@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { Check, Feather, Shirt, Sparkles } from 'lucide-react'
+import { Check, Feather } from 'lucide-react'
+import { KubaiShirt as Shirt, KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   KUN_AVATAR_CATALOG, KUN_AVATAR_PRESETS, KUN_AVATAR_RARITY_LABELS, kunWardrobeRules, kunAvatarRarity,

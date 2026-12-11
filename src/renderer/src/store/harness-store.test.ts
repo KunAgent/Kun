@@ -2,6 +2,7 @@ import { withHarnessReadiness } from '@shared/test-support/harness-readiness'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import {
+  hydrateHarnessSessionState,
   loadHarnesses,
   loadHarnessModels,
   receiveHarnessSessionState,
@@ -449,5 +450,57 @@ describe('readiness refresh-ahead polling', () => {
     const now = 1_000_000
     expect(nextReadinessPoll([now + 300_000], now)).toBe(now + 300_000 - READINESS_REFRESH_AHEAD_MS)
     expect(nextReadinessPoll([now + 30_000], now)).toBe(now + 30_001)
+  })
+})
+
+describe('receiveHarnessSessionState isolation', () => {
+  beforeEach(() => { resetStore() })
+
+  it('retains commands and mode for the same harness and clears them on harness switch', () => {
+    receiveHarnessSessionState({
+      threadId: 'thr_1',
+      harnessId: 'devin',
+      commands: [{ name: 'compact', description: 'Force conversation compaction' }],
+      currentModeId: 'bypass'
+    })
+    receiveHarnessSessionState({ threadId: 'thr_1', harnessId: 'devin' })
+    expect(useHarnessStore.getState().sessions.thr_1?.commands).toEqual([
+      { name: 'compact', description: 'Force conversation compaction' }
+    ])
+    expect(useHarnessStore.getState().sessions.thr_1?.currentModeId).toBe('bypass')
+
+    receiveHarnessSessionState({ threadId: 'thr_1', harnessId: 'opencode' })
+    expect(useHarnessStore.getState().sessions.thr_1?.harnessId).toBe('opencode')
+    expect(useHarnessStore.getState().sessions.thr_1?.commands).toBeUndefined()
+    expect(useHarnessStore.getState().sessions.thr_1?.currentModeId).toBeUndefined()
+  })
+
+  it('hydrates persisted harness session state without clobbering newer live fields or switched harness', () => {
+    hydrateHarnessSessionState({
+      threadId: 'thr_2',
+      harnessId: 'opencode',
+      commands: [{ name: 'compact', description: 'Compact session' }],
+      currentModeId: 'build'
+    })
+    expect(useHarnessStore.getState().sessions.thr_2?.commands).toEqual([
+      { name: 'compact', description: 'Compact session' }
+    ])
+    receiveHarnessSessionState({ threadId: 'thr_2', harnessId: 'opencode', currentModeId: 'plan' })
+    hydrateHarnessSessionState({
+      threadId: 'thr_2',
+      harnessId: 'opencode',
+      commands: [{ name: 'stale' }],
+      currentModeId: 'build'
+    })
+    expect(useHarnessStore.getState().sessions.thr_2?.commands).toEqual([
+      { name: 'compact', description: 'Compact session' }
+    ])
+    expect(useHarnessStore.getState().sessions.thr_2?.currentModeId).toBe('plan')
+
+    // Never overwrite a newer live switch to another harness.
+    receiveHarnessSessionState({ threadId: 'thr_2', harnessId: 'cursor' })
+    hydrateHarnessSessionState({ threadId: 'thr_2', harnessId: 'opencode', commands: [{ name: 'compact' }] })
+    expect(useHarnessStore.getState().sessions.thr_2?.harnessId).toBe('cursor')
+    expect(useHarnessStore.getState().sessions.thr_2?.commands).toBeUndefined()
   })
 })

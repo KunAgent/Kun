@@ -33,8 +33,9 @@ export const projectBoardApi = {
     return request<{ workspaceRoot: string; revision: number; card: ProjectBoardCard; warning?: string }>(
       `${kunProjectBoardCardPath(cardId)}?${new URLSearchParams({ workspace })}`, 'GET')
   },
-  snapshot(workspace: string, options: { includeArchived?: boolean; cursor?: string } = {}) {
+  snapshot(workspace: string, options: { threadId?: string; includeArchived?: boolean; cursor?: string } = {}) {
     const params = new URLSearchParams({ workspace })
+    if (options.threadId !== undefined) params.set('threadId', options.threadId)
     if (options.includeArchived) params.set('includeArchived', 'true')
     if (options.cursor) params.set('cursor', options.cursor)
     return request<ProjectBoardSnapshot>(`${KUN_PROJECT_BOARD_SNAPSHOT_PATH}?${params}`, 'GET')
@@ -50,6 +51,7 @@ export const projectBoardApi = {
 
   createCard(input: {
     workspace: string
+    threadId?: string
     expectedRevision: number
     title: string
     description?: string
@@ -62,6 +64,7 @@ export const projectBoardApi = {
 
   patchCard(cardId: string, input: {
     workspace: string
+    threadId?: string
     expectedRevision: number
     title?: string
     description?: string
@@ -97,6 +100,7 @@ export const projectBoardApi = {
 
   patchTodoOverlay(card: ProjectBoardCard, input: {
     workspace: string
+    threadId?: string
     expectedRevision: number
     category?: ProjectBoardCategory | null
     priority?: ProjectBoardPriority
@@ -113,6 +117,7 @@ export const projectBoardApi = {
 
   patchDispatchOverlay(card: ProjectBoardCard, input: {
     workspace: string
+    threadId?: string
     expectedRevision: number
     archived: boolean
   }) {

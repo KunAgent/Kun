@@ -27,6 +27,42 @@ export function compactStrings(values: unknown): string[] {
   return out
 }
 
+/**
+ * Lexical key for deduplicating configured workspace/library paths across
+ * separator spellings (`\` vs `/`), trailing slashes, and Windows casing while
+ * preserving POSIX case sensitivity and filesystem root slashes.
+ */
+export function workspacePathDedupeKey(raw: string): string {
+  let normalized = raw.trim().replace(/\\/g, '/')
+  while (
+    normalized.length > 1 &&
+    normalized.endsWith('/') &&
+    !/^[A-Za-z]:\/$/.test(normalized)
+  ) {
+    normalized = normalized.slice(0, -1)
+  }
+  const isWin =
+    (typeof process !== 'undefined' && process.platform === 'win32') ||
+    /^[A-Za-z]:(?:\/|$)/.test(normalized)
+  return isWin ? normalized.toLowerCase() : normalized
+}
+
+export function compactWorkspacePaths(values: unknown): string[] {
+  if (!Array.isArray(values)) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const value of values) {
+    if (typeof value !== 'string') continue
+    const trimmed = value.trim()
+    if (!trimmed) continue
+    const key = workspacePathDedupeKey(trimmed)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push(trimmed)
+  }
+  return out
+}
+
 export function normalizeBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback
 }

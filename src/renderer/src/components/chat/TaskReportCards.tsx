@@ -1,6 +1,7 @@
 import { useMemo, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleAlert, CircleCheck, CircleSlash, GitBranch, Split } from 'lucide-react'
+import { CircleAlert, CircleCheck, CircleSlash, Split } from 'lucide-react'
+import { KubaiGitBranch as GitBranch } from '../icons/kubai-main-icons'
 import type { TaskSuggestionTaskView, TaskSuggestionView } from '@shared/task-suggestions'
 import { useThreadTaskSuggestions, useTaskSuggestion } from './use-task-suggestion'
 import { pendingTaskReports } from './task-suggestion-card-model'

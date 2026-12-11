@@ -295,4 +295,23 @@ describe('write-export-service helpers', () => {
     })
     expect(clipboard.write).not.toHaveBeenCalled()
   })
+
+  it('drops rejected dangerous image/link URLs while preserving #anchor and mailto links', async () => {
+    const sourcePath = join(workspaceRoot, 'safe.md')
+    const html = await buildWriteClipboardHtmlFragment({
+      sourcePath,
+      content: [
+        '[jump](#intro)',
+        '[mail](mailto:user@example.com)',
+        '[unc](//evil.example/share/a.md)',
+        '![svg](data:image/svg+xml;utf8,<svg/>)',
+        '![unc](//evil.example/share/a.png)'
+      ].join('\n\n')
+    })
+
+    expect(html).toContain('href="#intro"')
+    expect(html).toContain('href="mailto:user@example.com"')
+    expect(html).not.toContain('evil.example')
+    expect(html).not.toContain('image/svg+xml')
+  })
 })

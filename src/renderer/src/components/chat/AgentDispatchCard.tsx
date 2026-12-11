@@ -2,9 +2,9 @@ import { useTeamWorkers } from '../workers/use-team-workers'
 import { useChatStore } from '../../store/chat-store'
 import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Columns3, GitBranch, ShieldCheck, Timer } from 'lucide-react'
-import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
-import { useProjectBoardStore } from '../../project-board/project-board-store'
+import { Check, ShieldCheck, Timer } from 'lucide-react'
+import { KubaiColumns as Columns3, KubaiGitBranch as GitBranch } from '../icons/kubai-main-icons'
+import { useConversationBoard } from '../../project-board/conversation-board-store'
 import { requestOpenProjectBoardPanel } from '../../topic-brief/topic-brief-types'
 import {
   AgentDispatchIntentPublicSchema,
@@ -91,12 +91,9 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
   const intentState = intent?.state
   // The editor belongs to a paused card; any other transition (resume elsewhere, cancel) closes it.
   useEffect(() => { if (intentState && intentState !== 'paused') setDraft(undefined) }, [intentState])
-  const normalizedWorkspace = normalizeWorkspaceRoot(intent?.recommendation.workspace)
-  const boardCard = useProjectBoardStore((state) => {
-    if (!normalizedWorkspace) return null
-    return state.snapshotByWorkspace[normalizedWorkspace]?.cards.find(
-      (card) => card.id === `dispatch:${id}` || card.source.dispatchIntentId === id
-    ) ?? null
+  const boardCard = useConversationBoard(state => {
+    if (!intent || intent.source.threadId !== activeThreadId || state.scope?.threadId !== activeThreadId) return null
+    return state.snapshot?.cards.find(card => card.source.dispatchIntentId === id) ?? null
   })
   if (!intent) return <section className="rounded-2xl border border-ds-border bg-ds-card p-4 text-[13px] text-ds-muted" role="status">
     {error || t('dispatchIntent.loading')}
@@ -165,12 +162,14 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
         <button
           type="button"
           data-dispatch-open-board
+          disabled={activeThreadId !== intent.source.threadId}
           onClick={() => requestOpenProjectBoardPanel({
+            threadId: intent.source.threadId,
             highlightCardId: `dispatch:${id}`,
             ...(boardCard?.source.seq !== undefined ? { highlightSeq: boardCard.source.seq } : {})
           })}
           className="inline-flex items-center gap-1 rounded bg-ds-subtle px-1.5 py-0.5 font-mono text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover hover:text-accent"
-          title={t('projectBoardOpen', { defaultValue: 'Open in board' })}
+          title={t('conversationBoardOpen')}
         >
           <Columns3 size={11} aria-hidden />
           <span>

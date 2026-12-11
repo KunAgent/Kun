@@ -17,10 +17,13 @@ import {
   type BrowserUseToolResult as BrowserUseResult
 } from '../../../kun/src/contracts/browser-use.js'
 import { BrowserUseManagerInteractions } from './browser-use-manager-interactions'
-import { attachBrowserUseView, detachBrowserUseView } from './browser-use-mounted-view'
+import {
+  attachBrowserUseView,
+  detachBrowserUseView,
+  syncBrowserUseViewZoom
+} from './browser-use-mounted-view'
 import {
   abortableDelay,
-  computeEffectiveZoomFactor,
   isInteractionAction,
   MAX_BROWSER_USE_SESSIONS,
   normalizeBounds,
@@ -452,7 +455,7 @@ export class BrowserUseManager extends BrowserUseManagerInteractions {
     // Page zoom affects the isolated page only, never the workbench zoom or
     // the DIP bounds of its native view. Retire pre-zoom observation refs.
     tab.userZoomPercent = zoomPercent
-    contents.setZoomFactor(computeEffectiveZoomFactor(zoomPercent, entry.mount))
+    syncBrowserUseViewZoom(entry, tab, true)
     this.invalidateDocument(entry, 'user-zoom')
     this.publish(entry)
     return this.state(entry)

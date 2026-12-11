@@ -1,8 +1,9 @@
 import { PAPER_MODE_MAX_LIBRARIES } from '@shared/app-settings-paper-mode'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
-import { normalizePath } from '../write/write-workspace-store-helpers'
+import { normalizeWorkspaceRoot } from '../lib/workspace-path'
 import { usePaperStore } from '../write/paper/paper-store'
+import { paperSpaceRootKey } from './paper-space-store'
 import { paperConversationResourcePath } from './paper-conversation-scope'
 import { paperModeView } from './paper-view'
 
@@ -43,16 +44,20 @@ export function writeConversationResourcePath(
  * readable there too; the desktop never reads the list for navigation.
  */
 export async function rememberPaperSpace(spaceRoot: string): Promise<void> {
-  const root = normalizePath(spaceRoot)
-  const paperMode = useWriteWorkspaceStore.getState().paperMode
-  if (!root || paperMode.libraries.some((item) => normalizePath(item) === root)) return
-  if (paperMode.libraries.length >= PAPER_MODE_MAX_LIBRARIES) return
+  const root = normalizeWorkspaceRoot(spaceRoot)
+  const key = paperSpaceRootKey(root)
+  if (!key) return
   try {
+    const { write } = await rendererRuntimeClient.getSettings({ forceRefresh: true })
+    const libraries = write.paperMode.libraries
+    if (libraries.some((item) => paperSpaceRootKey(item) === key)) return
+    if (libraries.length >= PAPER_MODE_MAX_LIBRARIES) return
+    const next = [...libraries, root]
     await rendererRuntimeClient.setSettings({
-      write: { paperMode: { libraries: [...paperMode.libraries, root] } }
+      write: { paperMode: { libraries: next } }
     })
     useWriteWorkspaceStore.setState((state) => ({
-      paperMode: { ...state.paperMode, libraries: [...state.paperMode.libraries, root] }
+      paperMode: { ...state.paperMode, libraries: next }
     }))
   } catch {
     // Only the phone's library list misses this space; the desktop is unaffected.

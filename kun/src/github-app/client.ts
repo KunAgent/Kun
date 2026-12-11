@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import type { PatrolConfig } from '../contracts/github-patrol.js'
+import { readPatrol, type PatrolWindow } from './patrol-reader.js'
 import type { GitHubAppConfig } from './config.js'
 import type { GitHubTokens } from './store.js'
 import { GITHUB_WIRE_FENCE, type GitHubFetchInit } from './network.js'
@@ -45,6 +47,9 @@ export class GitHubAppClient {
     }
     return { names: [...new Set(names)], count }
   }
+  patrol(token: string, fence: () => void, config: PatrolConfig, expectedId?: number, window?: PatrolWindow) {
+    return readPatrol(path => this.get(path, token, fence, true), config, expectedId, window)
+  }
   private async token(fields: Record<string, string>, fence: () => void) {
     const response = await this.json('https://github.com/login/oauth/access_token', {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
@@ -59,13 +64,13 @@ export class GitHubAppClient {
       expiresAt: this.now() + parsed.data.expires_in * 1000,
       refreshExpiresAt: this.now() + parsed.data.refresh_token_expires_in * 1000 }
   }
-  private get(path: string, token: string, fence: () => void) {
+  private get(path: string, token: string, fence: () => void, patrol = false) {
     return this.json(`https://api.github.com${path}`, { headers: {
       accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'user-agent': 'Kun-Desktop',
       'x-github-api-version': '2022-11-28'
-    } }, fence)
+    } }, fence, patrol)
   }
-  private async json(url: string, init: RequestInit, fence: () => void): Promise<unknown> {
+  private async json(url: string, init: RequestInit, fence: () => void, patrol = false): Promise<unknown> {
     fence()
     let response: Response
     try { response = await this.request(url, { ...init, signal: AbortSignal.timeout(15000), redirect: 'error',
@@ -73,7 +78,8 @@ export class GitHubAppClient {
     catch { throw new GitHubAppError('network_error', 'GitHub could not be reached; check your connection and retry') }
     fence()
     if (response.status === 401) throw new GitHubAppError('reconnect_required', 'GitHub access was revoked or expired')
-    if (!response.ok) throw new GitHubAppError('github_unavailable', `GitHub returned HTTP ${response.status}`)
+    if (!response.ok) throw new GitHubAppError(patrol && (response.status === 404 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') !== '0'))
+      ? 'repository_permission' : 'github_unavailable', `GitHub returned HTTP ${response.status}`)
     const reader = response.body?.getReader()
     if (!reader) throw new GitHubAppError('invalid_response', 'GitHub returned an empty response')
     let length = 0

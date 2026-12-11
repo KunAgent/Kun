@@ -171,12 +171,28 @@ export function persistComposerReasoningEffort(
   )
 }
 
+export type StoredComposerSpeedTier = 'standard' | 'priority' | 'ultrafast'
+
+export function readStoredComposerSpeedTier(): StoredComposerSpeedTier {
+  const value = readBrowserStorageItem(COMPOSER_FAST_MODE_STORAGE_KEY)
+  if (value === 'true' || value === 'priority') return 'priority'
+  if (value === 'ultrafast') return 'ultrafast'
+  return 'standard'
+}
+
 export function readStoredComposerFastMode(): boolean {
-  return readBrowserStorageItem(COMPOSER_FAST_MODE_STORAGE_KEY) === 'true'
+  return readStoredComposerSpeedTier() === 'priority'
+}
+
+export function persistComposerSpeedTier(tier: StoredComposerSpeedTier): void {
+  writeBrowserStorageItem(
+    COMPOSER_FAST_MODE_STORAGE_KEY,
+    tier === 'priority' ? 'true' : tier === 'ultrafast' ? 'ultrafast' : 'false'
+  )
 }
 
 export function persistComposerFastMode(enabled: boolean): void {
-  writeBrowserStorageItem(COMPOSER_FAST_MODE_STORAGE_KEY, enabled ? 'true' : 'false')
+  persistComposerSpeedTier(enabled ? 'priority' : 'standard')
 }
 
 /**

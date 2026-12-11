@@ -121,8 +121,17 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
     })
   }
   const withRegistryCredentials = options.withRegistryCredentials ?? (async (settings) => settings)
+  const handleTrusted = <TArgs extends unknown[], TResult>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+  ): void => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedWorkbenchSender(event, getMainWindow)
+      return listener(event, ...(args as TArgs))
+    })
+  }
   const nativeDialogs = options.nativeDialogs ?? new NativeDialogCoordinator()
-  ipcMain.handle('settings:open-config-file', async () => {
+  handleTrusted('settings:open-config-file', async () => {
     try {
       await store.save(await store.load())
       const message = await shell.openPath(resolveSettingsConfigPath())
@@ -136,14 +145,12 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
     messageBoxOptions: Electron.MessageBoxOptions
   ): Promise<Electron.MessageBoxReturnValue> => showCoordinatedMessageBox(nativeDialogs, parent, messageBoxOptions)
   const applyProtectedSettingsPatch = protectedExecutionSettings(options, nativeDialogs)
-  ipcMain.handle('settings:get', async (event) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('settings:get', async () => {
     return withoutRendererPlaintextCredentials(await withRegistryCredentials(await store.load(), undefined, { refreshOAuth: false }))
   })
-  ipcMain.handle(
+  handleTrusted(
     'model-provider:credential:reveal',
-    async (event, payload: unknown): Promise<ModelProviderCredentialRevealResult> => {
-      assertTrustedWorkbenchSender(event, getMainWindow)
+    async (_, payload: unknown): Promise<ModelProviderCredentialRevealResult> => {
       const { providerId } = parseIpcPayload(
         'model-provider:credential:reveal',
         modelProviderCredentialRevealPayloadSchema,
@@ -161,8 +168,7 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
       return { providerId, credential }
     }
   )
-  ipcMain.handle('credentials:reset-unreadable', async (event): Promise<CredentialRecoveryResetResult> => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('credentials:reset-unreadable', async (): Promise<CredentialRecoveryResetResult> => {
     const parent = getMainWindow()
     if (!parent || parent.isDestroyed()) {
       throw new Error('Credential recovery window is unavailable.')
@@ -195,12 +201,10 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
   const claudeSubBinary = (): string | undefined =>
     resolveClaudeBinary(app.getPath('userData'), claudeSubKunDirs())
   const resolveProtectedProviderCredential = async (
-    event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
     explicitCredential: unknown,
     providerId: unknown,
     expectedKind: 'agent-sdk' | 'cursor-sdk'
   ): Promise<string | undefined> => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
     const explicit = typeof explicitCredential === 'string' ? explicitCredential.trim() : ''
     if (explicit) return explicit
     const id = typeof providerId === 'string' ? providerId.trim() : ''
@@ -221,14 +225,14 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
   }
   // Claude Pro/Max subscription login. The official CLI owns browser OAuth and
   // platform credential storage; Kun observes only structured, redacted state.
-  ipcMain.handle('claude-subscription:status', async () =>
+  handleTrusted('claude-subscription:status', async () =>
     claudeSubscriptionStatus({ binaryPath: claudeSubBinary() })
   )
-  ipcMain.handle('claude-subscription:sdk-status', async () => ({
+  handleTrusted('claude-subscription:sdk-status', async () => ({
     ...agentSdkStatus(app.getPath('userData'), claudeSubKunDirs()),
     download: agentSdkDownloadState()
   }))
-  ipcMain.handle('claude-subscription:sdk-install', async () =>
+  handleTrusted('claude-subscription:sdk-install', async () =>
     startAgentSdkInstall(
       {
         userDataDir: app.getPath('userData'),
@@ -238,42 +242,42 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
       (state) => getMainWindow()?.webContents.send('claude-subscription:sdk-progress', state)
     )
   )
-  ipcMain.handle('claude-subscription:login', async () =>
+  handleTrusted('claude-subscription:login', async () =>
     runClaudeSubscriptionLogin({ binaryPath: claudeSubBinary() })
   )
-  ipcMain.handle('claude-subscription:probe', async (event, token: unknown, providerId: unknown) =>
+  handleTrusted('claude-subscription:probe', async (_, token: unknown, providerId: unknown) =>
     probeClaudeSubscription({
-      token: await resolveProtectedProviderCredential(event, token, providerId, 'agent-sdk'),
+      token: await resolveProtectedProviderCredential(token, providerId, 'agent-sdk'),
       binaryPath: claudeSubBinary()
     })
   )
-  const savedNativeCatalog = async (event: Electron.IpcMainInvokeEvent, token: unknown, providerId: unknown,
+  const savedNativeCatalog = async (token: unknown, providerId: unknown,
     kind: 'agent-sdk' | 'cursor-sdk'): Promise<ModelDiscoveryResult | undefined> => {
     if (typeof providerId !== 'string' || !providerId.trim() || typeof token === 'string' && token.trim()) return undefined
-    // Validate the trusted caller and saved provider kind using the existing boundary.
-    await resolveProtectedProviderCredential(event, token, providerId, kind)
+    // Validate the saved provider kind using the existing boundary (caller verified by handleTrusted).
+    await resolveProtectedProviderCredential(token, providerId, kind)
     const response = await runtimeRequest(`/v1/model-connections/${encodeURIComponent(providerId)}/probe`, 'POST')
     const body = JSON.parse(response.body)
     if (!response.ok || !Array.isArray(body.models) || !body.modelProfiles) throw new Error(body.message || 'Kun native model discovery failed')
     return body as ModelDiscoveryResult
   }
-  ipcMain.handle('claude-subscription:models', async (event, token: unknown, providerId: unknown) => {
-    const saved = await savedNativeCatalog(event, token, providerId, 'agent-sdk')
+  handleTrusted('claude-subscription:models', async (_, token: unknown, providerId: unknown) => {
+    const saved = await savedNativeCatalog(token, providerId, 'agent-sdk')
     return saved ? saved.models : fetchSdkModels({
-      token: await resolveProtectedProviderCredential(event, token, providerId, 'agent-sdk'),
+      token: await resolveProtectedProviderCredential(token, providerId, 'agent-sdk'),
       kunRoots: claudeSubKunDirs(), binaryPath: claudeSubBinary() })
   })
-  ipcMain.handle('claude-subscription:model-catalog', async (event, token: unknown, providerId: unknown) => {
-    const saved = await savedNativeCatalog(event, token, providerId, 'agent-sdk')
+  handleTrusted('claude-subscription:model-catalog', async (_, token: unknown, providerId: unknown) => {
+    const saved = await savedNativeCatalog(token, providerId, 'agent-sdk')
     return saved ? saved.models.map((id) => ({ id, ...saved.modelDetails?.[id], displayName: saved.modelProfiles[id]?.name, profile: saved.modelProfiles[id] }))
-      : fetchSdkModelCatalog({ token: await resolveProtectedProviderCredential(event, token, providerId, 'agent-sdk'),
+      : fetchSdkModelCatalog({ token: await resolveProtectedProviderCredential(token, providerId, 'agent-sdk'),
         kunRoots: claudeSubKunDirs(), binaryPath: claudeSubBinary() })
   })
-  ipcMain.handle('gemini-subscription:cli-status', async () =>
+  handleTrusted('gemini-subscription:cli-status', async () =>
     requestOfficialProviderCliStatus(runtimeRequest)
   )
   let stopOfficialProviderCliProgress: (() => void) | undefined
-  ipcMain.handle('gemini-subscription:cli-install', async () => {
+  handleTrusted('gemini-subscription:cli-install', async () => {
     const state = await requestOfficialProviderCliInstall(runtimeRequest)
     if (!stopOfficialProviderCliProgress) {
       stopOfficialProviderCliProgress = startOfficialProviderCliProgress(
@@ -283,31 +287,29 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
     }
     return state
   })
-  ipcMain.handle('gemini-subscription:models', async () =>
+  handleTrusted('gemini-subscription:models', async () =>
     requestOfficialProviderCliModels(runtimeRequest)
   )
-  ipcMain.handle('gemini-cli-subscription:status', async () =>
+  handleTrusted('gemini-cli-subscription:status', async () =>
     geminiCliSubscriptionStatus()
   )
-  ipcMain.handle('gemini-cli-subscription:models', async (event, providerId: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('gemini-cli-subscription:models', async (_, providerId: unknown) => {
     if (typeof providerId !== 'string' || !providerId.trim()) return geminiCliSubscriptionModels()
     const result = await runtimeRequest(`/v1/model-connections/${encodeURIComponent(providerId)}/probe`, 'POST')
     const payload = JSON.parse(result.body) as { models?: unknown; message?: string }
     if (!result.ok || !Array.isArray(payload.models)) throw new Error(payload.message || 'Gemini CLI model discovery failed')
     return payload.models.filter((model): model is string => typeof model === 'string')
   })
-  ipcMain.handle('cursor-subscription:discover', async (event, payload: unknown) => {
+  handleTrusted('cursor-subscription:discover', async (_, payload: unknown) => {
     const { apiKey, providerId } = parseIpcPayload(
       'cursor-subscription:discover',
       cursorSubscriptionDiscoveryPayloadSchema,
       payload
     )
-    const saved = await savedNativeCatalog(event, apiKey, providerId, 'cursor-sdk')
+    const saved = await savedNativeCatalog(apiKey, providerId, 'cursor-sdk')
     if (saved) return { account: { apiKeyName: saved.account?.apiKeyName ?? 'Cursor', ...saved.account },
       models: saved.models.map((id) => ({ id, ...saved.modelDetails?.[id], displayName: saved.modelProfiles[id]?.name ?? id, profile: saved.modelProfiles[id] })) }
     const credential = await resolveProtectedProviderCredential(
-      event,
       apiKey,
       providerId,
       'cursor-sdk'
@@ -318,7 +320,7 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
       kunRoots: claudeSubKunDirs()
     })
   })
-  ipcMain.handle('settings:set', async (event, partial: unknown) => {
+  handleTrusted('settings:set', async (event, partial: unknown) => {
     const persisted = await applyProtectedSettingsPatch(
       event,
       withoutRendererProjectConfigGrants(
@@ -328,7 +330,7 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
     )
     return withoutRendererPlaintextCredentials(await withRegistryCredentials(persisted, undefined, { refreshOAuth: false }))
   })
-  ipcMain.handle('settings:save-silent', async (event, partial: unknown) => {
+  handleTrusted('settings:save-silent', async (event, partial: unknown) => {
     const persisted = await applyProtectedSettingsPatch(
       event,
       withoutRendererProjectConfigGrants(
@@ -340,8 +342,7 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
   })
 
   const providerDeleteGuard = new ProviderConfigurationDeleteGuard()
-  ipcMain.handle('runtime:request', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('runtime:request', async (event, payload: unknown) => {
     options.assertRendererRuntimeReady()
     const request = parseIpcPayload('runtime:request', runtimeRequestPayloadSchema, payload)
     if (!request.requestId) {
@@ -366,8 +367,7 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
     }
   })
 
-  ipcMain.handle('runtime:request:cancel', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('runtime:request:cancel', async (event, payload: unknown) => {
     const request = parseIpcPayload(
       'runtime:request:cancel',
       runtimeRequestCancelPayloadSchema,
@@ -381,8 +381,7 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
     return true
   })
 
-  ipcMain.handle('gateway:credential', async (event, action: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('gateway:credential', async (_, action: unknown) => {
     options.assertRendererRuntimeReady()
     if (!['status', 'ensure', 'copy', 'rotate', 'revoke'].includes(String(action))) {
       throw new Error('gateway:credential received an invalid action')
@@ -419,8 +418,7 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
     }
   })
 
-  ipcMain.handle('runtime:attachment:upload-image', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('runtime:attachment:upload-image', async (_, payload: unknown) => {
     options.assertRendererRuntimeReady()
     const request = parseIpcPayload(
       'runtime:attachment:upload-image',
@@ -430,8 +428,7 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
     return uploadRuntimeImageAttachment(request, { runtimeRequest })
   })
 
-  ipcMain.handle('runtime:attachment:upload-document', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('runtime:attachment:upload-document', async (_, payload: unknown) => {
     options.assertRendererRuntimeReady()
     const request = parseIpcPayload(
       'runtime:attachment:upload-document',
@@ -443,8 +440,7 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
 
   const decideRoomApproval = roomProtectedControls(options, nativeDialogs)
   const decideApproval = protectedApprovalControls(options)
-  ipcMain.handle('approval:decide', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('approval:decide', async (event, payload: unknown) => {
     options.assertRendererRuntimeReady()
     const request = parseIpcPayload('approval:decide', kunProtectedApprovalPayloadSchema, payload)
     if (request.source === 'policy' && request.decision === 'allow') throw new Error('Policy allow decisions are Runtime-owned.')
@@ -452,13 +448,11 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
     return decideApproval(event, request)
   })
 
-  ipcMain.handle('runtime:restart', async (event) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('runtime:restart', async () => {
     options.assertRendererRuntimeReady()
     return restartRuntime()
   })
-  ipcMain.handle('runtime:restart-serve', async (event): Promise<{ accepted: boolean; error?: string }> => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('runtime:restart-serve', async (): Promise<{ accepted: boolean; error?: string }> => {
     options.assertRendererRuntimeReady()
     const parent = getMainWindow()
     if (!parent || parent.isDestroyed()) throw new Error('Kun restart window is unavailable.')
@@ -514,6 +508,9 @@ export function registerAppSettingsIpcHandlers(options: RegisterAppIpcHandlersOp
       }
     }
   })
-  ipcMain.handle('runtime:settings-sync-status:get', () => getRuntimeSettingsSyncStatus())
+  ipcMain.handle('runtime:settings-sync-status:get', (event) => {
+    assertTrustedWorkbenchSender(event, getMainWindow)
+    return getRuntimeSettingsSyncStatus()
+  })
 
 }

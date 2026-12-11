@@ -414,4 +414,67 @@ describe('ToolCallDispatcher', () => {
     await expect(semaphore.run(new AbortController().signal, async () => 'released')).resolves.toBe('released')
     expect(semaphore.snapshot()).toEqual({ active: 0, waiting: 0, capacity: 1 })
   })
+
+  it('invokes finalizeToolBatch before persisting parallel Fast Context results, and skips ordinary or aborted batches', async () => {
+    const order: string[] = []
+    const persistedOutputs: unknown[] = []
+    const observedOutputs: unknown[] = []
+    const finalizeToolBatch = vi.fn(async (entries: ReadonlyArray<{ readonly call: ToolCallLike; readonly result: ToolHostResult }>) => {
+      order.push(`finalize:${entries.map((entry) => entry.call.callId).join(',')}`)
+      const first = entries[0]!.result
+      return [{ ...first, item: { ...first.item, output: { ok: true, finalized: true } } }, undefined] as const
+    })
+    const dispatcher = new ToolCallDispatcher({
+      executeSafely: vi.fn(async (input: { call: ToolCallLike }) => {
+        order.push(`exec:${input.call.callId}`)
+        return resultFor(input.call)
+      }),
+      finalizeToolBatch,
+      persistResult: vi.fn(async (_t: string, _u: string, entry: ToolCallLike, result: ToolHostResult) => {
+        order.push(`persist:${entry.callId}`)
+        persistedOutputs.push(result.item.kind === 'tool_result' ? result.item.output : null)
+      }),
+      persistSuppressed: vi.fn(async () => undefined)
+    })
+
+    await expect(dispatcher.dispatch({
+      dispatch: dispatchInput([call('grep', 'g1'), call('grep', 'g2')]),
+      context: { ...context, fastContext: true },
+      onToolExecuted: (_tool, result) => {
+        observedOutputs.push(result.item.kind === 'tool_result' ? result.item.output : null)
+      }
+    })).resolves.toBe('continue')
+    expect(finalizeToolBatch).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['exec:g1', 'exec:g2', 'finalize:g1,g2', 'persist:g1', 'persist:g2'])
+    expect(persistedOutputs).toEqual([{ ok: true, finalized: true }, { ok: true }])
+    expect(observedOutputs).toEqual([{ ok: true, finalized: true }, { ok: true }])
+
+    // Ordinary (non-Fast-Context) batches bypass finalization.
+    finalizeToolBatch.mockClear()
+    await dispatcher.dispatch({
+      dispatch: dispatchInput([call('grep', 'g3'), call('grep', 'g4')]),
+      context
+    })
+    expect(finalizeToolBatch).not.toHaveBeenCalled()
+
+    // Aborted batches bypass finalization and clear deferred presentation state.
+    const abortController = new AbortController()
+    const clearDeferredPresentation = vi.fn()
+    const abortedDispatcher = new ToolCallDispatcher({
+      executeSafely: vi.fn(async (input: { call: ToolCallLike }) => {
+        abortController.abort(new Error('stopped'))
+        return resultFor(input.call)
+      }),
+      finalizeToolBatch,
+      clearDeferredPresentation,
+      persistResult: vi.fn(async () => undefined),
+      persistSuppressed: vi.fn(async () => undefined)
+    })
+    await expect(abortedDispatcher.dispatch({
+      dispatch: dispatchInput([call('grep', 'g5'), call('grep', 'g6')]),
+      context: { ...context, fastContext: true, abortSignal: abortController.signal }
+    })).rejects.toThrow('stopped')
+    expect(finalizeToolBatch).not.toHaveBeenCalled()
+    expect(clearDeferredPresentation).toHaveBeenCalledTimes(2)
+  })
 })

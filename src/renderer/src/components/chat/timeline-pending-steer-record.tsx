@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUp } from 'lucide-react'
+import { KubaiArrowUp as ArrowUp } from '../icons/kubai-main-icons'
 import type { ChatBlock } from '../../agent/types'
 import './timeline-records.css'
 

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { KubaiRefresh as RefreshCw } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { ProviderQuotaEntry } from '@shared/provider-quota'
 import {

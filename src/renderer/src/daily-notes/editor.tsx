@@ -497,6 +497,7 @@ export function NoteEditor({
   onOpenLink
 }: EditorProps) {
   const host = useRef<HTMLDivElement>(null)
+  const editorHost = useRef<HTMLDivElement>(null)
   const startDoc = useRef(value)
   startDoc.current = value
   const syncingExternal = useRef(false)
@@ -597,7 +598,7 @@ export function NoteEditor({
     ]))
 
     const view = new EditorView({
-      parent: host.current!,
+      parent: editorHost.current!,
       state: EditorState.create({
         doc: startDoc.current,
         extensions: [
@@ -664,6 +665,8 @@ export function NoteEditor({
 
   return (
     <div className="note-editor" ref={host} {...attachmentInput?.events}>
+      {/* Separate empty leaf container so CodeMirror DOM never shares a parent with MentionPopover. */}
+      <div className="note-editor-surface" ref={editorHost} />
       {mention && api?.listTargets && (
         <MentionPopover
           state={mention}

@@ -5,7 +5,7 @@ import { sameAppSessionOwner } from '../contracts/app-session-owner.js'
 import { requireRuntimeProcessIdentity, runtimeProcessIsAlive } from '../server/runtime-process-identity.js'
 import {
   AppSessionConflictError, AppSessionParticipantSchema, AppSessionReservationSchema,
-  canonicalSessionPath, type AppSessionReservation
+  canonicalSessionPath, isAppSessionParticipantFile, type AppSessionReservation
 } from './app-session-reservation.js'
 import { readManagerHandoffDiscoveryStrict, removeManagerDiscovery, withManagerStartLock } from './manager-discovery.js'
 
@@ -58,7 +58,8 @@ export async function retireOrphanedAppSessionManager(input: AppSessionReservati
     }
     assertOwnerExited()
     const snapshots = await Promise.all(paths.map(readParticipants))
-    const live = verifiedLiveParticipants(snapshots)
+    const verified = verifiedLiveParticipants(snapshots)
+    const live = verified.targets
     if (live.length === 0) return
     const manager = await readManagerHandoffDiscoveryStrict(profile.controlDir)
     if (manager && (!manager.appOwner || !sameAppSessionOwner(manager.appOwner, {
@@ -91,8 +92,9 @@ export async function retireOrphanedAppSessionManager(input: AppSessionReservati
         throw new Error('Manager identity changed during recovery')
       }
       const remaining = await Promise.all(paths.map(readParticipants))
-      if (verifiedLiveParticipants(remaining).some((entry) => !live.some((original) => sameParticipant(entry, original))) ||
-        live.some((entry) => runtimeProcessIsAlive(entry.pid, entry) &&
+      const remainingVerified = verifiedLiveParticipants(remaining)
+      if (remainingVerified.records.some((entry) => !verified.records.some((original) => sameParticipant(entry, original))) ||
+        verified.records.some((entry) => runtimeProcessIsAlive(entry.pid, entry) &&
           remaining.some((snapshot) => !snapshot.some((current) => sameParticipant(entry, current))))) {
         throw new Error('Application participants changed during recovery')
       }
@@ -126,7 +128,10 @@ export async function retireOrphanedAppSessionManager(input: AppSessionReservati
     // Leave time for serve's own 10-second cleanup deadline before escalation.
     await stopParticipants(runtimes, input.graceMs ?? 15_000)
     await assertEvidence()
-    await stopParticipants(managers, input.graceMs ?? 3_000)
+    // A Manager may co-host the desktop Runtime in-process, whose shutdown
+    // takes up to 10 seconds before Manager closes its stores.
+    const managerGraceMs = input.graceMs ?? (runtimes.length === 0 || verified.hasCoHostedRuntime ? 15_000 : 3_000)
+    await stopParticipants(managers, managerGraceMs)
     await assertEvidence()
     if (manager) await removeManagerDiscovery(profile.controlDir, manager.instanceId, manager)
     // Acquisition reclaims the dead session claims. Never remove business data.
@@ -150,7 +155,7 @@ async function readReservation(path: string): Promise<ReservationState> {
 
 async function readParticipants(path: string): Promise<Participant[]> {
   const entries = await readdir(path)
-  return Promise.all(entries.filter((name) => name.startsWith('process-')).sort().map(async (name) =>
+  return Promise.all(entries.filter(isAppSessionParticipantFile).sort().map(async (name) =>
     AppSessionParticipantSchema.parse(JSON.parse(await readFile(join(path, name), 'utf8')))))
 }
 
@@ -159,18 +164,55 @@ function sameParticipant(left: Participant, right: Participant): boolean {
     left.startedAt === right.startedAt && left.processIdentity === right.processIdentity
 }
 
-function verifiedLiveParticipants(snapshots: Participant[][]): Participant[] {
-  const live = new Map<number, Participant>()
-  const candidates = new Map(snapshots.flat().map((entry) => [JSON.stringify(entry), entry]))
+type VerifiedLiveParticipants = {
+  targets: Participant[]
+  records: Participant[]
+  hasCoHostedRuntime: boolean
+}
+
+function participantKey(entry: Participant): string {
+  return `${entry.pid}\0${entry.instanceId}\0${entry.startedAt}\0${entry.processIdentity}`
+}
+
+function verifiedLiveParticipants(snapshots: Participant[][]): VerifiedLiveParticipants {
+  const byPid = new Map<number, Participant[]>()
+  const records: Participant[] = []
+  const candidates = new Map(snapshots.flat().map((entry) => [participantKey(entry), entry]))
   for (const entry of candidates.values()) {
     if (!runtimeProcessIsAlive(entry.pid, entry)) continue
-    if (snapshots.some((snapshot) => !snapshot.some((current) => sameParticipant(entry, current))) ||
-      (live.has(entry.pid) && !sameParticipant(live.get(entry.pid)!, entry))) {
+    if (snapshots.some((snapshot) => !snapshot.some((current) => sameParticipant(entry, current)))) {
       throw new Error('Application participant identities do not match all profile reservations')
     }
-    live.set(entry.pid, entry)
+    records.push(entry)
+    const group = byPid.get(entry.pid)
+    if (group) group.push(entry)
+    else byPid.set(entry.pid, [entry])
   }
-  return [...live.values()]
+  const targets: Participant[] = []
+  let hasCoHostedRuntime = false
+  for (const [pid, group] of byPid) {
+    if (group.length === 1) {
+      targets.push(group[0]!)
+      continue
+    }
+    const expectedIdentity = group[0]!.processIdentity
+    if (group.some((entry) => entry.processIdentity !== expectedIdentity)) {
+      throw new Error(`Application participant birth identities conflict for pid ${pid}`)
+    }
+    const managerEntries = group.filter((entry) => entry.instanceId.startsWith('manager-'))
+    if (managerEntries.length > 1) {
+      throw new Error(`Multiple Manager participant records share pid ${pid}`)
+    }
+    if (managerEntries.length === 0) {
+      throw new Error(`Conflicting Runtime participant records share pid ${pid}`)
+    }
+    // Pre-fix sessions recorded both manager-<gen> and its in-process co-hosted
+    // Runtime(s) under one PID and birth identity. All records matched across
+    // every claim above, so collapse them onto the Manager target.
+    hasCoHostedRuntime = true
+    targets.push(managerEntries[0]!)
+  }
+  return { targets, records, hasCoHostedRuntime }
 }
 
 function verifySignalTarget(participant: Participant): boolean {

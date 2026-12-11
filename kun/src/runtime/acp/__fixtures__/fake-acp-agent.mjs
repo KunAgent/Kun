@@ -204,8 +204,13 @@ async function handleRequest(id, method, params) {
       }
       const sessionId = scenario.sessionId ?? `sess-${sessions.size + 1}`
       sessions.add(sessionId)
+      if (scenario.onNew?.beforeResponse) {
+        for (const update of scenario.onNew?.updates ?? []) emitUpdate(sessionId, update)
+      }
       respond(id, { sessionId, ...(scenario.newSession ?? {}) })
-      for (const update of scenario.onNew?.updates ?? []) emitUpdate(sessionId, update)
+      if (!scenario.onNew?.beforeResponse) {
+        for (const update of scenario.onNew?.updates ?? []) emitUpdate(sessionId, update)
+      }
       return
     }
     case 'session/load': {

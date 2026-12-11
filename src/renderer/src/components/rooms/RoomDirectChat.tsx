@@ -1,6 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
 import { WorkbenchActiveChip } from './WorkbenchActiveChip'
-import { AlarmClock, BookUser, ChevronDown, CircleAlert, Clock, Cpu, Eraser, FolderOpen, Folders, IdCard, ListTodo, Menu, MoreHorizontal, PanelLeft, PanelRight, PanelRightOpen, PlugZap, Radar, RotateCcw, Search, SlidersHorizontal, Trash2, UserX, X, type LucideIcon } from 'lucide-react'
+import {
+  AlarmClock,
+  BookUser,
+  Brain,
+  ChevronDown,
+  CircleAlert,
+  Cpu,
+  Eraser,
+  Menu,
+  MoreHorizontal,
+  PlugZap,
+  Radar,
+  RotateCcw,
+  Trash2,
+  UserX,
+  X,
+  type LucideIcon
+} from 'lucide-react'
+import {
+  KubaiClock as Clock,
+  KubaiFolderOpen as FolderOpen,
+  KubaiFolders as Folders,
+  KubaiIdBadge as IdCard,
+  KubaiListTodo as ListTodo,
+  KubaiPanelLeft as PanelLeft,
+  KubaiPanelRight as PanelRight,
+  KubaiPanelRight as PanelRightOpen,
+  KubaiSearch as Search,
+  KubaiSliders as SlidersHorizontal
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { AgentDirectActivity, Room } from '@shared/rooms-api'
 import { RoomAvatar } from './RoomAvatar'
@@ -89,12 +118,15 @@ export function RoomNoticeDismiss({ onDismiss }: { onDismiss: () => void }) {
   return <button type="button" className="rooms-notice-dismiss" aria-label={t('roomsDismissNotice')} title={t('roomsDismissNotice')}
     onClick={onDismiss}><X size={13} aria-hidden="true" /></button>
 }
-export function RoomDirectHeader({ room, models, onSidebar, onSearch, onProfile, onInfo, onRemove, onModels, onFiles, onReminders, onReset, onConnect, onApps, onTasks, onLookAround, onSession, sessionOpen, sessionDisabled, embedded = false, onToggleLeftSidebar, onManageAgents }: {
+export function RoomDirectHeader({ room, models, onSidebar, onSearch, onProfile, onInfo, onRemove, onModels, onFiles, onReminders, onReset, onConnect, onApps, onTasks, onLookAround, onSession, sessionOpen, sessionDisabled, embedded = false, onToggleLeftSidebar, onManageAgents, onMemory, memoryOpen = false, pendingMemoryCount = 0, onAutomations, automationsOpen = false, appsStatus }: {
   room: Room; models?: AgentModels | null; onSidebar: () => void; onSearch: () => void; onProfile: () => void; onModels: () => void
   onInfo?: () => void; onRemove?: (removal: ConversationRemoval) => void
   onFiles: () => void; onReminders: () => void; onReset: () => void; onConnect: () => void; onApps?: () => void; onTasks: () => void; onLookAround?: () => void
   onSession: () => void; sessionOpen: boolean; sessionDisabled: boolean
   embedded?: boolean; onToggleLeftSidebar?: () => void; onManageAgents?: () => void
+  onMemory?: () => void; memoryOpen?: boolean; pendingMemoryCount?: number
+  onAutomations?: () => void; automationsOpen?: boolean
+  appsStatus?: { connected: number; needsAuth: number }
 }) {
   const { t } = useTranslation('common')
   const member = room.members[0]
@@ -127,8 +159,33 @@ export function RoomDirectHeader({ room, models, onSidebar, onSearch, onProfile,
     {embedded ? <span className="rooms-private-badge">{t('agentPrivateChatLabel')}</span> : null}
     {embedded ? <button className="direct-workspace-control" onClick={onConnect} title={room.privateWorkspace ?? t('agentPrivateWorkspace')}>
       <FolderOpen size={14} /><span>{room.privateWorkspace?.replaceAll('\\', '/').split('/').at(-1) ?? t('agentPrivateWorkspace')}</span><ChevronDown size={12} /></button> : null}
+    {embedded && onApps && appsStatus && (appsStatus.connected > 0 || appsStatus.needsAuth > 0) ? (
+      <button type="button" className={`direct-connectors-pill${appsStatus.needsAuth > 0 ? ' is-attention' : ''}`}
+        onClick={onApps} title={t('roomsAppsTitle')}>
+        <span className="direct-connectors-dot" aria-hidden="true" />
+        <PlugZap size={12} aria-hidden="true" />
+        <span>
+          {appsStatus.needsAuth > 0
+            ? t('directHeaderAppsNeedsAuth', { count: appsStatus.needsAuth })
+            : t('directHeaderAppsConnected', { count: appsStatus.connected })}
+        </span>
+      </button>
+    ) : null}
     <WorkbenchActiveChip roomId={room.id} />
     <div className="direct-header-spacer" />
+    {!coding && onMemory ? <button type="button" className="rooms-icon-button is-companion-toggle"
+      data-header-tool="memory"
+      aria-label={t('rightPanelAgentMemory')} title={t('rightPanelAgentMemory')}
+      aria-pressed={memoryOpen} onClick={onMemory}>
+      <Brain size={18} />
+      {pendingMemoryCount > 0 ? <span className="direct-header-badge" aria-hidden="true">{pendingMemoryCount > 9 ? '9+' : pendingMemoryCount}</span> : null}
+    </button> : null}
+    {!coding && onAutomations ? <button type="button" className="rooms-icon-button is-companion-toggle"
+      data-header-tool="automations"
+      aria-label={t('rightPanelRoomAutomations')} title={t('rightPanelRoomAutomations')}
+      aria-pressed={automationsOpen} onClick={onAutomations}>
+      <Radar size={18} />
+    </button> : null}
     {onManageAgents ? <button type="button" className="rooms-icon-button" aria-label={t('directManageAllAgents')} title={t('directManageAllAgents')} onClick={onManageAgents}><SlidersHorizontal size={18} /></button> : null}
     <button className="rooms-icon-button" aria-label={t('roomsSearchMessages')} onClick={onSearch}><Search size={18} /></button>
     <button type="button" className="rooms-icon-button is-session-toggle" aria-label={t('roomsViewAgentSession')}

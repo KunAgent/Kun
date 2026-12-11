@@ -21,7 +21,8 @@ export type BatchedStoreAccess<T> = {
 
 export function createBatchedStoreAccess<T extends object>(
   set: (patch: StorePatch<T>) => void,
-  get: () => T
+  get: () => T,
+  canCommit?: () => boolean
 ): BatchedStoreAccess<T> {
   let depth = 0
   let draft: T | null = null
@@ -58,10 +59,19 @@ export function createBatchedStoreAccess<T extends object>(
         queued = []
         effects = []
         draft = null
-        if (pending.length > 0) {
-          set((latest) => pending.reduce(applyPatch, latest))
+        let committed = !canCommit || canCommit()
+        if (committed && pending.length > 0) {
+          set((latest) => {
+            if (canCommit && !canCommit()) {
+              committed = false
+              return latest
+            }
+            return pending.reduce(applyPatch, latest)
+          })
         }
-        for (const effect of committedEffects) effect()
+        if (committed && (!canCommit || canCommit())) {
+          for (const effect of committedEffects) effect()
+        }
       }
     }
   }

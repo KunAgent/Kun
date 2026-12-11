@@ -6,7 +6,8 @@ import type {
   ModelToolSpec
 } from '../ports/model-client.js'
 import type { TokenEconomyConfig } from './token-economy.js'
-import { composeModelRequest } from './model-request-composer.js'
+import { composeModelRequest, type ComposedModelRequest } from './model-request-composer.js'
+import { estimateTurnItemsTokens } from './model-request-estimator.js'
 
 /** Durable per-window initialization items are keyed by this id prefix. */
 export const WINDOW_INIT_ITEM_PREFIX = 'cw_init_'
@@ -50,7 +51,7 @@ export type WindowPreflightEstimateInput = {
   providerId?: string
   accountId?: string
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   promptCachePartition: string
   immutablePrefix: ImmutablePrefix
   threadSystemPrompt?: string
@@ -71,10 +72,28 @@ export type WindowPreflightEstimateInput = {
  * always used; the full pass adds the current history so window-mode budget
  * thresholds see the real upcoming request size instead of zero.
  */
-export function composeWindowPreflightEstimates(
-  input: WindowPreflightEstimateInput & { history: readonly TurnItem[] }
-): { requestOverheadTokens: number; requestInputTokens: number } {
-  const base = {
+export function sameItemReferences(
+  left: readonly TurnItem[],
+  right: readonly TurnItem[]
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false
+  }
+  return true
+}
+
+/**
+ * Single-pass preflight composition that derives both the non-history token
+ * floor and the full upcoming request size, while returning the composed
+ * request so the caller can reuse it unchanged when compaction and attachment
+ * rehydration leave the inputs identical.
+ */
+export function composeWindowPreflight(
+  input: WindowPreflightEstimateInput & { history: readonly TurnItem[]; skipRawEstimate?: boolean }
+): { requestOverheadTokens: number; requestInputTokens: number; composed: ComposedModelRequest } {
+  const composed = composeModelRequest({
     threadId: input.threadId,
     turnId: input.turnId,
     model: input.model,
@@ -93,9 +112,31 @@ export function composeWindowPreflightEstimates(
     tools: input.tools,
     requiredToolName: input.requiredToolName,
     tokenEconomy: input.tokenEconomy,
-    signal: input.signal
+    ...(input.skipRawEstimate ? { skipRawEstimate: true } : {}),
+    signal: input.signal,
+    history: [...input.history]
+  })
+  // Preflight passes no `skillContextInstructions`, so `tools`, `system`, and
+  // `other` are invariant to `history`; only few-shot prefix items contribute
+  // to `messages` when history is empty.
+  const prefixTokens = composed.request.prefix.length > 0
+    ? estimateTurnItemsTokens(composed.request.prefix)
+    : 0
+  const requestOverheadTokens =
+    composed.breakdown.tools + composed.breakdown.system + prefixTokens + composed.breakdown.other
+  return {
+    requestOverheadTokens,
+    requestInputTokens: composed.sentInputTokens,
+    composed
   }
-  const requestOverheadTokens = composeModelRequest({ ...base, history: [] }).sentInputTokens
-  const requestInputTokens = composeModelRequest({ ...base, history: [...input.history] }).sentInputTokens
+}
+
+export function composeWindowPreflightEstimates(
+  input: WindowPreflightEstimateInput & { history: readonly TurnItem[] }
+): { requestOverheadTokens: number; requestInputTokens: number } {
+  const { requestOverheadTokens, requestInputTokens } = composeWindowPreflight({
+    ...input,
+    skipRawEstimate: true
+  })
   return { requestOverheadTokens, requestInputTokens }
 }

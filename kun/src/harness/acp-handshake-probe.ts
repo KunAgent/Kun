@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AcpConnection } from '../runtime/acp/acp-connection.js'
+import { mergeEarlyAcpSessionUpdates } from '../runtime/acp/acp-session-manager.js'
 import { AcpClientHost } from '../runtime/acp/acp-client-host.js'
 import {
   startAcpProcess,
@@ -218,10 +219,17 @@ export async function probeAcpHandshake(
     if (deps.includeModels || deps.session) {
       stage = 'session/new'
       workspace = await mkdtemp(join(tmpdir(), 'kun-acp-readiness-'))
-      const raw = await raceProbeAbort(conn.rpc.request(ACP_AGENT_METHODS.sessionNew,
-        { cwd: workspace, mcpServers: [] }, { timeoutMs }), signal)
-      signal.throwIfAborted()
-      const session = AcpNewSessionResultSchema.parse(raw)
+      const endPending = conn.beginPendingSession()
+      let session: ReturnType<typeof AcpNewSessionResultSchema.parse>
+      try {
+        const raw = await raceProbeAbort(conn.rpc.request(ACP_AGENT_METHODS.sessionNew,
+          { cwd: workspace, mcpServers: [] }, { timeoutMs }), signal)
+        signal.throwIfAborted()
+        const parsed = AcpNewSessionResultSchema.parse(raw)
+        session = mergeEarlyAcpSessionUpdates(parsed, conn.takePendingSessionUpdates(parsed.sessionId))
+      } finally {
+        endPending()
+      }
       catalog = acpSessionCatalog(definition, session)
       if (deps.includeModels) models = catalog.models
       if (deps.session) {

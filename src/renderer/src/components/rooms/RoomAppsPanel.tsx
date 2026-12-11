@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, PlugZap, RefreshCw, X } from 'lucide-react'
+import { Check, PlugZap, X } from 'lucide-react'
+import { KubaiRefresh as RefreshCw } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { addRoomApp, authorizeRoomApp, listRoomApps, type RoomAppInventory } from './room-apps-client'
 
@@ -60,29 +61,40 @@ export function RoomAppsPanel({ onClose, onOpenPlugins }: { onClose: () => void;
             const status = inventory.statuses[server.id] ?? (server.enabled ? 'not_connected' : 'disabled')
             const authorized = inventory.oauth[server.id] === 'authorized'
             const connected = status === 'connected'
-            return <article key={server.id} className="space-y-2 rounded-xl border border-ds-border p-3">
-              <div className="flex items-center gap-2">
+            const needsAuth = status === 'authorization_required'
+            return <article key={server.id} className={`space-y-2 rounded-xl border p-3.5 transition-colors ${connected ? 'border-emerald-500/30 bg-emerald-500/[0.03]' : needsAuth ? 'border-amber-500/35 bg-amber-500/[0.04]' : 'border-ds-border'}`}>
+              <div className="flex items-center gap-2.5">
+                <span className={`h-2 w-2 shrink-0 rounded-full ${connected ? 'bg-emerald-500' : needsAuth ? 'bg-amber-500' : 'bg-ds-faint'}`} aria-hidden="true" />
                 <strong className="min-w-0 flex-1 truncate text-ds-ink">{server.id}</strong>
-                <span className={`text-xs ${connected ? 'text-green-600' : 'text-ds-muted'}`}>{connected ? <><Check size={12} className="inline" /> {t('pluginMcpRuntimeConnected')}</> : status === 'authorization_required' ? t('roomsAppsAuthRequired') : status === 'disabled' ? t('pluginMcpRuntimeDisabled') : status === 'reconnecting' ? t('roomsLoading') : status === 'not_connected' ? t('roomsAppsNotConnected') : t('pluginMcpRuntimeError')}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${connected ? 'bg-emerald-500/10 text-emerald-600' : needsAuth ? 'bg-amber-500/12 text-amber-600' : 'bg-ds-hover text-ds-muted'}`}>
+                  {connected ? <><Check size={11} className="inline mr-0.5" />{t('pluginMcpRuntimeConnected')}</>
+                    : needsAuth ? t('roomsAppsAuthRequired')
+                      : status === 'disabled' ? t('pluginMcpRuntimeDisabled')
+                        : status === 'reconnecting' ? t('roomsLoading')
+                          : status === 'not_connected' ? t('roomsAppsNotConnected')
+                            : t('pluginMcpRuntimeError')}
+                </span>
               </div>
-              <p className="break-all text-xs text-ds-muted">{server.target}</p>
-              <div className="flex gap-2">
-                {server.enabled && server.oauth && !connected ? <button className="rounded-lg bg-ds-hover px-3 py-1.5 text-xs text-ds-ink" disabled={!!busy}
-                  onClick={() => void act(server.id, () => authorizeRoomApp(server.id))}>{busy === server.id ? t('roomsLoading') : t(authorized ? 'roomsAppsReconnect' : 'roomsAppsAuthorize')}</button> : null}
-              </div>
+              <p className="break-all pl-4 text-xs text-ds-muted">{server.target}</p>
+              {server.enabled && server.oauth && !connected ? <div className="flex gap-2 pl-4">
+                <button className="rounded-lg bg-ds-hover px-3 py-1.5 text-xs font-medium text-ds-ink hover:bg-ds-border/40" disabled={!!busy}
+                  onClick={() => void act(server.id, () => authorizeRoomApp(server.id))}>{busy === server.id ? t('roomsLoading') : t(authorized ? 'roomsAppsReconnect' : 'roomsAppsAuthorize')}</button>
+              </div> : null}
             </article>
           })}
         </section>
-        <section className="space-y-2">
-          <h3 className="font-semibold text-ds-ink">{t('roomsAppsCustom')}</h3>
-          <input className="w-full rounded-lg border border-ds-border bg-ds-main p-2 text-ds-ink" aria-label={t('roomsAppsId')} placeholder={t('roomsAppsId')} value={id} onChange={(event) => setId(event.target.value)} />
-          <input className="w-full rounded-lg border border-ds-border bg-ds-main p-2 text-ds-ink" aria-label={t('roomsAppsUrl')} placeholder="https://example.com/mcp" value={url} onChange={(event) => setUrl(event.target.value)} />
-          <button className="rounded-lg bg-ds-hover px-3 py-2 text-xs text-ds-ink" disabled={!!busy || !inventory || !id.trim() || !url.trim()}
-            onClick={() => {
-              if (installed.has(id.trim())) { setError(t('roomsAppsIdExists')); return }
-              void act(id, async () => { await addRoomApp(id.trim(), url.trim()); setId(''); setUrl('') })
-            }}>{t('pluginOAuthInstall')}</button>
-        </section>
+        <details className="rounded-xl border border-ds-border p-3">
+          <summary className="cursor-pointer font-semibold text-ds-ink">{t('roomsAppsCustom')}</summary>
+          <div className="mt-3 space-y-2">
+            <input className="w-full rounded-lg border border-ds-border bg-ds-main p-2 text-ds-ink" aria-label={t('roomsAppsId')} placeholder={t('roomsAppsId')} value={id} onChange={(event) => setId(event.target.value)} />
+            <input className="w-full rounded-lg border border-ds-border bg-ds-main p-2 text-ds-ink" aria-label={t('roomsAppsUrl')} placeholder="https://example.com/mcp" value={url} onChange={(event) => setUrl(event.target.value)} />
+            <button className="rounded-lg bg-ds-hover px-3 py-2 text-xs text-ds-ink" disabled={!!busy || !inventory || !id.trim() || !url.trim()}
+              onClick={() => {
+                if (installed.has(id.trim())) { setError(t('roomsAppsIdExists')); return }
+                void act(id, async () => { await addRoomApp(id.trim(), url.trim()); setId(''); setUrl('') })
+              }}>{t('pluginOAuthInstall')}</button>
+          </div>
+        </details>
         <button className="text-xs text-ds-muted underline" onClick={onOpenPlugins}>{t('roomsAppsOpenPlugins')}</button>
         {error ? <p role="alert" className="break-words text-xs text-red-500">{error}</p> : null}
       </div>

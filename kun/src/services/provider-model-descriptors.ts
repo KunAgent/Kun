@@ -101,10 +101,8 @@ export function parseProviderModelDescriptor(value: unknown, protocol: ModelReas
       profile.supportsReasoning = reasoning.nativeEfforts.some((effort) => effort !== 'off' && effort !== 'none')
     }
   }
-  if (Array.isArray(row.service_tiers)) profile.serviceTiers = [...new Set<ModelServiceTier>(row.service_tiers.flatMap((value) => {
-    const id = typeof value === 'string' ? value : record(value).id
-    return id === 'priority' || id === 'flex' ? [id as ModelServiceTier] : []
-  }))]
+  const serviceTiers = discoveredServiceTiers(row)
+  if (serviceTiers) profile.serviceTiers = serviceTiers
   if (issues.length) profile.metadataIssues = issues
   profile.evidence = metadataEvidence(profile, 'provider', new Date().toISOString())
   for (const field of MODEL_METADATA_FIELDS) if (profile[field] !== undefined) {
@@ -124,6 +122,28 @@ export function parseProviderModelDescriptor(value: unknown, protocol: ModelReas
 }
 
 const CODEX_DEFAULT_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh']
+const DISCOVERED_SERVICE_TIERS = ['priority', 'flex', 'ultrafast'] as const
+
+/**
+ * Codex advertises speed on `service_tiers` (`priority` is Fast, `ultrafast`
+ * is Ultrafast). `additional_speed_tiers` is the older list and only applies
+ * when `service_tiers` itself is absent; an empty `service_tiers` array is an
+ * explicit "no tiers" answer. `fast` is the legacy alias of `priority`.
+ */
+function discoveredServiceTiers(row: Record<string, unknown>): ModelServiceTier[] | undefined {
+  const source = row.service_tiers
+  if (!Array.isArray(source)) {
+    // Codex uses the deprecated list for Fast only, never for Ultrafast.
+    if (!Array.isArray(row.additional_speed_tiers)) return undefined
+    return row.additional_speed_tiers.some((tier) => tier === 'fast' || tier === 'priority') ? ['priority'] : []
+  }
+  return [...new Set(source.flatMap((value) => {
+    const raw = typeof value === 'string' ? value : record(value).id
+    const id = typeof raw === 'string' ? raw.trim() : ''
+    const canonical = id === 'fast' ? 'priority' : id
+    return (DISCOVERED_SERVICE_TIERS as readonly string[]).includes(canonical) ? [canonical as ModelServiceTier] : []
+  }))]
+}
 
 export function parseCodexModelDescriptors(body: string): ModelDiscoveryResult {
   const root = record(JSON.parse(body))

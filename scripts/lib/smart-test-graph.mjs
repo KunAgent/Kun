@@ -200,11 +200,60 @@ export function resolveSpecifier(importerPosix, rawSpecifier, knownFiles) {
   return tryResolveCandidate(targetBase, knownFiles)
 }
 
-export function globToRegExp(globPosix) {
-  let regex = '^'
+function findMatchingBrace(globPosix, openIndex) {
+  let depth = 0
+  for (let i = openIndex; i < globPosix.length; i += 1) {
+    const ch = globPosix[i]
+    if (ch === '\\') {
+      i += 1
+      continue
+    }
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+function splitTopLevelAlternatives(content) {
+  const parts = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < content.length; i += 1) {
+    const ch = content[i]
+    if (ch === '\\') {
+      i += 1
+      continue
+    }
+    if (ch === '{') depth += 1
+    else if (ch === '}') depth -= 1
+    else if (ch === ',' && depth === 0) {
+      parts.push(content.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(content.slice(start))
+  return parts
+}
+
+function globFragmentToRegExp(globPosix) {
+  let regex = ''
   for (let i = 0; i < globPosix.length; i += 1) {
     const ch = globPosix[i]
-    if (ch === '*' && globPosix[i + 1] === '*') {
+    if (ch === '{') {
+      const closeIndex = findMatchingBrace(globPosix, i)
+      if (closeIndex > i) {
+        const parts = splitTopLevelAlternatives(globPosix.slice(i + 1, closeIndex))
+        if (parts.length > 1) {
+          regex += `(?:${parts.map(globFragmentToRegExp).join('|')})`
+          i = closeIndex
+          continue
+        }
+      }
+      regex += '\\{'
+    } else if (ch === '*' && globPosix[i + 1] === '*') {
       if (globPosix[i + 2] === '/') {
         regex += '(?:.*/)?'
         i += 2
@@ -222,7 +271,11 @@ export function globToRegExp(globPosix) {
       regex += ch
     }
   }
-  return new RegExp(`${regex}$`)
+  return regex
+}
+
+export function globToRegExp(globPosix) {
+  return new RegExp(`^${globFragmentToRegExp(globPosix)}$`)
 }
 
 function collectFiles(rootDir, scanRoots = SCAN_ROOTS) {

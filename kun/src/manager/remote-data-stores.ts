@@ -1,5 +1,6 @@
 import { referenceUnchangedItems } from './session-history-rewrite.js'
 import { z } from 'zod'
+import { HarnessSessionStateEvent } from '../contracts/harness-session-state.js'
 import { ContextSnapshotEvent } from '../contracts/context-snapshot.js'
 import { ItemHistoryContentSchema } from '../contracts/item-history.js'
 import type {
@@ -55,8 +56,21 @@ import {
 } from '../contracts/usage-query.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { ServiceManagerConnection } from './manager-client.js'
-import { callManagerStore } from './remote-data-store-request.js'
+import { openManagerRequestSignal } from './manager-client-lifetime.js'
+import {
+  callManagerStore,
+  callManagerStoreWithTransport,
+  MANAGER_USAGE_REQUEST_TIMEOUT_MS
+} from './remote-data-store-request.js'
+import { setBoundedMap } from '../shared/bounded-collection.js'
 import { ManagerRemoteThreadStore } from './remote-thread-store.js'
+import {
+  decodeBinaryAttachmentBuffer,
+  encodeBinaryAttachmentFrame,
+  resolveInProcessManager
+} from './in-process-manager-transport.js'
+import { ATTACHMENT_BINARY_CAPABILITY } from './service-manager-router-attachments.js'
+import { managerErrorCode, ServiceManagerHttpError } from './usage-errors.js'
 export { ManagerRemoteThreadStore } from './remote-thread-store.js'
 export { resolveManagerDataRequestTimeoutMs } from './remote-data-store-request.js'
 
@@ -166,6 +180,7 @@ const AttachmentContentSchema = AttachmentMetadata.extend({
 
 const EVENT_WATCH_POLL_MS = 250
 const EVENT_WATCH_POLL_MAX_MS = 2_000
+const MAX_SNAPSHOT_BASELINE_THREADS = 4
 
 export function createManagerRemoteStores(manager: ServiceManagerConnection): {
   threadStore: ThreadStore
@@ -183,8 +198,18 @@ export class ManagerRemoteSessionStore implements SessionStore {
   }
   /** Used by the HTTP SSE route to bridge events emitted by the other flavor. */
   readonly isManagerBacked = true
+  private readonly snapshotBaselines = new Map<string, ItemHistorySnapshot>()
 
   constructor(private readonly manager: ServiceManagerConnection) {}
+
+  private rememberSnapshotBaseline(threadId: string, snapshot: ItemHistorySnapshot): void {
+    setBoundedMap(
+      this.snapshotBaselines,
+      threadId,
+      { ...snapshot, items: [...snapshot.items] },
+      MAX_SNAPSHOT_BASELINE_THREADS
+    )
+  }
 
   async allocateEventSeq(threadId: string): Promise<number> {
     return z.number().int().positive().parse(await this.call('allocateEventSeq', { threadId }))
@@ -195,6 +220,7 @@ export class ManagerRemoteSessionStore implements SessionStore {
   }
 
   async appendItem(threadId: string, item: TurnItemValue): Promise<void> {
+    this.snapshotBaselines.delete(threadId)
     await this.call('appendItem', { threadId, item })
   }
 
@@ -203,19 +229,29 @@ export class ManagerRemoteSessionStore implements SessionStore {
     item: TurnItemValue,
     representedSeq: number
   ): Promise<void> {
+    this.snapshotBaselines.delete(threadId)
     await this.call('checkpointLiveItem', { threadId, item, representedSeq })
   }
 
   async finalizeLiveItem(threadId: string, item: TurnItemValue): Promise<void> {
+    this.snapshotBaselines.delete(threadId)
     await this.call('finalizeLiveItem', { threadId, item })
   }
 
   async rewriteItems(threadId: string, items: TurnItemValue[]): Promise<void> {
+    this.snapshotBaselines.delete(threadId)
     await this.call('rewriteItems', { threadId, items })
   }
 
   async loadItemSnapshot(threadId: string): Promise<ItemHistorySnapshot> {
-    return ItemSnapshotSchema.parse(await this.call('loadItemSnapshot', { threadId }))
+    const { result, inProcess } = await this.callWithTransport('loadItemSnapshot', { threadId })
+    // Same-process dispatch returns canonical SessionStore objects directly;
+    // keep full Zod decoding strictly for wire responses crossing HTTP/JSON.
+    const snapshot = inProcess
+      ? assertInProcessItemSnapshot(result)
+      : ItemSnapshotSchema.parse(result)
+    this.rememberSnapshotBaseline(threadId, snapshot)
+    return snapshot
   }
 
   async rewriteItemsIfRevision(
@@ -223,13 +259,23 @@ export class ManagerRemoteSessionStore implements SessionStore {
     expectedRevision: number,
     items: TurnItemValue[]
   ): Promise<ItemHistoryCommit> {
-    const snapshot = await this.loadItemSnapshot(threadId)
+    // Reuse the immediately matching baseline read by this client; the Manager
+    // still verifies `expectedRevision` against its authoritative snapshot.
+    const cached = this.snapshotBaselines.get(threadId)
+    const snapshot = cached && cached.revision === expectedRevision
+      ? cached
+      : await this.loadItemSnapshot(threadId)
     if (snapshot.revision !== expectedRevision) {
       return { applied: false, reason: 'conflict', revision: snapshot.revision }
     }
-    return ItemCommitSchema.parse(await this.call('rewriteItemsIfRevision', {
+    this.snapshotBaselines.delete(threadId)
+    const commit = ItemCommitSchema.parse(await this.call('rewriteItemsIfRevision', {
       threadId, expectedRevision, itemReferences: referenceUnchangedItems(snapshot, items)
     }))
+    if (commit.applied) {
+      this.rememberSnapshotBaseline(threadId, { revision: commit.revision, items })
+    }
+    return commit
   }
 
   async updateItem(
@@ -237,6 +283,7 @@ export class ManagerRemoteSessionStore implements SessionStore {
     itemId: string,
     patch: Partial<TurnItemValue>
   ): Promise<TurnItemValue | null> {
+    this.snapshotBaselines.delete(threadId)
     return TurnItem.nullable().parse(await this.call('updateItem', { threadId, itemId, patch }))
   }
 
@@ -244,6 +291,7 @@ export class ManagerRemoteSessionStore implements SessionStore {
     threadId: string,
     options?: { force?: boolean }
   ): Promise<ItemHistoryCompactionResult> {
+    this.snapshotBaselines.delete(threadId)
     return ItemCompactionSchema.parse(await this.call('compactItems', { threadId, options }))
   }
 
@@ -261,6 +309,10 @@ export class ManagerRemoteSessionStore implements SessionStore {
 
   async loadLatestContextSnapshot(threadId: string, maxSeq: number) {
     return ContextSnapshotEvent.nullable().parse(await this.call('loadLatestContextSnapshot', { threadId, maxSeq }))
+  }
+
+  async loadLatestHarnessSessionState(threadId: string, maxSeq: number) {
+    return HarnessSessionStateEvent.nullable().parse(await this.call('loadLatestHarnessSessionState', { threadId, maxSeq }))
   }
 
   async loadEventPage(threadId: string, options: EventHistoryPageOptions): Promise<EventHistoryPage> {
@@ -337,7 +389,10 @@ export class ManagerRemoteSessionStore implements SessionStore {
   }
 
   async loadItems(threadId: string): Promise<TurnItemValue[]> {
-    return TurnItem.array().parse(await this.call('loadItems', { threadId }))
+    const { result, inProcess } = await this.callWithTransport('loadItems', { threadId })
+    return inProcess
+      ? assertInProcessTurnItems(result)
+      : TurnItem.array().parse(result)
   }
 
   async loadItemPage(
@@ -378,10 +433,11 @@ export class ManagerRemoteSessionStore implements SessionStore {
 
   async aggregateUsage(
     query: SessionUsageAggregateQuery,
-    liveRecords: SessionUsageRecord[] = []
+    liveRecords: SessionUsageRecord[] = [],
+    signal?: AbortSignal
   ): Promise<SessionUsageAggregateResponse> {
     return SessionUsageAggregateResponseSchema.parse(
-      await this.call('aggregateUsage', { query, liveRecords })
+      await this.call('aggregateUsage', { query, liveRecords }, signal)
     )
   }
 
@@ -394,18 +450,48 @@ export class ManagerRemoteSessionStore implements SessionStore {
   }
 
   async resetMemory(): Promise<void> {
+    this.snapshotBaselines.clear()
     await this.call('resetMemory', {})
   }
 
   clearThreadMemory(threadId: string): void {
+    this.snapshotBaselines.delete(threadId)
     // This operation only invalidates manager-side read caches. Durable delete
     // is awaited separately through ThreadStore.delete.
     void this.call('clearThreadMemory', { threadId }).catch(() => undefined)
   }
 
-  private call(operation: string, value?: unknown): Promise<unknown> {
-    return callManagerStore(this.manager, 'session', operation, value)
+  private call(operation: string, value?: unknown, signal?: AbortSignal): Promise<unknown> {
+    return callManagerStore(this.manager, 'session', operation, value, signal)
   }
+
+  private callWithTransport(
+    operation: string,
+    value?: unknown,
+    signal?: AbortSignal
+  ): Promise<{ result: unknown; inProcess: boolean }> {
+    return callManagerStoreWithTransport(this.manager, 'session', operation, value, signal)
+  }
+}
+
+function assertInProcessTurnItems(value: unknown): TurnItemValue[] {
+  if (!Array.isArray(value)) {
+    throw new TypeError('in-process session store returned non-array item list')
+  }
+  return value as TurnItemValue[]
+}
+
+function assertInProcessItemSnapshot(value: unknown): ItemHistorySnapshot {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !Number.isInteger((value as ItemHistorySnapshot).revision) ||
+    (value as ItemHistorySnapshot).revision < 0 ||
+    !Array.isArray((value as ItemHistorySnapshot).items)
+  ) {
+    throw new TypeError('in-process session store returned invalid item snapshot')
+  }
+  return value as ItemHistorySnapshot
 }
 
 export class ManagerRemoteArtifactStore implements ArtifactStore {
@@ -537,6 +623,35 @@ export class ManagerRemoteAttachmentStore implements AttachmentStore {
 
   async create(input: Parameters<AttachmentStore['create']>[0]) {
     const { data, ...metadata } = input
+    const inProcess = resolveInProcessManager(this.manager.discovery)
+    if (inProcess) {
+      return AttachmentMetadata.parse(await inProcess.createAttachmentBinary({
+        config: this.config,
+        metadata,
+        data
+      }))
+    }
+    if (this.manager.discovery.capabilities?.includes(ATTACHMENT_BINARY_CAPABILITY)) {
+      const validatedMeta = AttachmentUploadRequest.omit({ dataBase64: true }).parse(metadata)
+      const frame = encodeBinaryAttachmentFrame({ config: this.config, metadata: validatedMeta }, data)
+      const request = openManagerRequestSignal(undefined, MANAGER_USAGE_REQUEST_TIMEOUT_MS)
+      try {
+        const response = await fetch(`${this.manager.discovery.baseUrl}/v1/data/attachment-binary/create`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${this.manager.discovery.managerToken}`,
+            'content-type': 'application/octet-stream'
+          },
+          body: new Uint8Array(frame.buffer as ArrayBuffer, frame.byteOffset, frame.byteLength),
+          signal: request.signal
+        })
+        if (!response.ok) throw await binaryManagerHttpError(response)
+        const payload = z.object({ result: z.unknown() }).strict().parse(await response.json())
+        return AttachmentMetadata.parse(payload.result)
+      } finally {
+        request.dispose()
+      }
+    }
     const request = AttachmentUploadRequest.parse({
       ...metadata,
       dataBase64: data.toString('base64')
@@ -586,6 +701,32 @@ export class ManagerRemoteAttachmentStore implements AttachmentStore {
     id: string,
     scope: { threadId?: string; workspace?: string }
   ): Promise<AttachmentContent> {
+    const inProcess = resolveInProcessManager(this.manager.discovery)
+    if (inProcess) {
+      const content = await inProcess.resolveAttachmentBinary({ config: this.config, id, scope })
+      const { data, ...metadata } = content
+      return { ...AttachmentMetadata.parse(metadata), data }
+    }
+    if (this.manager.discovery.capabilities?.includes(ATTACHMENT_BINARY_CAPABILITY)) {
+      const request = openManagerRequestSignal(undefined, MANAGER_USAGE_REQUEST_TIMEOUT_MS)
+      try {
+        const response = await fetch(`${this.manager.discovery.baseUrl}/v1/data/attachment-binary/resolve-content`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${this.manager.discovery.managerToken}`,
+            'content-type': 'application/json'
+          },
+          body: JSON.stringify({ config: this.config, value: { id, scope } }),
+          signal: request.signal
+        })
+        if (!response.ok) throw await binaryManagerHttpError(response)
+        const raw = Buffer.from(await response.arrayBuffer())
+        const { meta, data } = decodeBinaryAttachmentBuffer(raw)
+        return { ...AttachmentMetadata.parse(meta), data }
+      } finally {
+        request.dispose()
+      }
+    }
     const content = AttachmentContentSchema.parse(await this.call('resolveContent', { id, scope }))
     const { dataBase64, ...metadata } = content
     return { ...metadata, data: Buffer.from(dataBase64, 'base64') }
@@ -609,6 +750,17 @@ export class ManagerRemoteAttachmentStore implements AttachmentStore {
       value: value ?? {}
     })
   }
+}
+
+async function binaryManagerHttpError(response: Response): Promise<ServiceManagerHttpError> {
+  const body = await response.text().catch(() => '')
+  const detail = body.slice(0, 1_024)
+  return new ServiceManagerHttpError(
+    response.status,
+    managerErrorCode(body),
+    `Kun Service Manager request failed with HTTP ${response.status}: ${detail}`,
+    detail
+  )
 }
 
 function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {

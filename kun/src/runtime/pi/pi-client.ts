@@ -138,8 +138,8 @@ export class PiClient {
     return (data ?? {}) as PiSessionState
   }
 
-  async getSessionStats(): Promise<PiSessionStats> {
-    const data = await this.request(PI_COMMANDS.getSessionStats)
+  async getSessionStats(timeoutMs?: number): Promise<PiSessionStats> {
+    const data = await this.request(PI_COMMANDS.getSessionStats, {}, timeoutMs)
     return (data ?? {}) as PiSessionStats
   }
 

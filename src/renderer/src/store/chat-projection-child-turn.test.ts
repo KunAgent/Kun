@@ -29,12 +29,30 @@ describe('child tool projection scope', () => {
       childEvent('child_lifecycle_child_1', 'turn_resume', 'running', 1)
     )).toBe(-1)
   })
+
+  it('preserves structured evidencePack detail across minimal updateOnly child lifecycle snapshots', () => {
+    const richDetail = JSON.stringify({
+      childId: 'child_1',
+      status: 'running',
+      launcher: 'fast_context',
+      evidencePack: { version: 1, tasks: [{ index: 0, title: 'Quota UI', query: 'Trace badge', evidence: [], uncertainties: [] }], uncertainties: [] }
+    })
+    const base = { ...toolEventFromBlock(childBlock('tool_mcp_4', 'turn_1', 'running', 0)), detail: richDetail }
+    const runningTick = { ...childEvent('child_lifecycle_child_1', 'turn_1', 'running', 0), updateOnly: true }
+    const completedTick = { ...childEvent('child_lifecycle_child_1', 'turn_1', 'completed', 0), updateOnly: true }
+    const mid = mergeToolProjectionEvents(base, runningTick)
+    expect(mid.status).toBe('running')
+    expect(mid.detail).toBe(richDetail)
+    const done = mergeToolProjectionEvents(mid, completedTick)
+    expect(done.status).toBe('success')
+    expect(done.detail).toBe(richDetail)
+  })
 })
 
 function childBlock(
   id: string,
   parentTurnId: string,
-  childStatus: 'queued' | 'failed',
+  childStatus: 'queued' | 'running' | 'failed',
   resumeCount: number
 ): ToolBlock {
   return {
@@ -54,11 +72,12 @@ function childBlock(
 function childEvent(
   itemId: string,
   parentTurnId: string,
-  childStatus: 'running',
+  childStatus: 'running' | 'completed',
   resumeCount: number
 ): ToolEventPayload {
   return {
-    itemId, turnId: parentTurnId, summary: 'delegate_task', status: 'running', updateOnly: true,
+    itemId, turnId: parentTurnId, summary: 'delegate_task',
+    status: childStatus === 'completed' ? 'success' : 'running', updateOnly: true,
     detail: JSON.stringify({ childId: 'child_1', status: childStatus, resumeCount }),
     meta: {
       child: {

@@ -43,6 +43,8 @@ export type RoomRunStep =
       status: 'pending' | 'allowed' | 'denied' | 'expired'; startedAt: string; endedAt?: string }
 export type RoomRunSteps = {
   run: Pick<RoomRunRecord, 'id' | 'status' | 'startedAt' | 'endedAt' | 'elapsedMs' | 'error'>
+  participantAgentId?: string
+  memoryReceipt?: MemoryInjectionReceipt
   steps: RoomRunStep[]
   /** The turn had more items than one bounded read returns; its earliest steps are missing. */
   truncated: boolean

@@ -286,14 +286,77 @@ describe('Kun ChatGPT subscription transport', () => {
     expect(http).toHaveLength(1)
   })
 
-  it('falls back before dispatch on handshake failure and cools down', async () => {
+  it('retries the WebSocket handshake five times before switching to HTTP and cooling down', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.spyOn(Math, 'random').mockReturnValue(0.5)
+      const http = httpStub()
+      const openedAt: number[] = []
+      const open = vi.spyOn(wire, 'openCodexSocket').mockImplementation(async () => {
+        expect(http).toHaveLength(0)
+        openedAt.push(Date.now())
+        throw new Error('upgrade rejected')
+      })
+      const client = new CompatModelClient({ ...config, retry: undefined })
+      const runPromise = run(client, request())
+      await vi.advanceTimersByTimeAsync(23_000)
+      const chunks = await runPromise
+      expect(open).toHaveBeenCalledTimes(6)
+      expect(openedAt.map(at => at - openedAt[0])).toEqual([0, 3_000, 8_000, 13_000, 18_000, 23_000])
+      expect(chunks.filter(c => c.kind === 'retrying').map(c => [c.attempt, c.maxAttempts])).toEqual([
+        [1, 5], [2, 5], [3, 5], [4, 5], [5, 5]
+      ])
+      expect(chunks.at(-1)).toMatchObject({ kind: 'completed' })
+      expect(http).toHaveLength(1)
+      expect(http[0].previous_response_id).toBeUndefined()
+      await run(client, request(1))
+      expect(open).toHaveBeenCalledTimes(6)
+      expect(http).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps using WebSocket when a handshake retry succeeds', async () => {
+    const ws = await server()
+    ws.open.mockRejectedValueOnce(new Error('upgrade rejected'))
+    const http = httpStub()
+    const client = new CompatModelClient({ ...config, retry: { maxAttempts: 5, initialDelayMs: 0 } })
+    const chunks = await run(client, request())
+    expect(ws.open).toHaveBeenCalledTimes(2)
+    expect(ws.frames).toHaveLength(1)
+    expect(chunks.at(-1)).toMatchObject({ kind: 'completed' })
+    expect(http).toHaveLength(0)
+  })
+
+  it('skips handshake retries when the request retry budget is zero', async () => {
     const http = httpStub()
     const open = vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('upgrade rejected'))
-    const client = new CompatModelClient(config)
-    await run(client, request())
-    await run(client, request(1))
+    const client = new CompatModelClient({ ...config, retry: undefined })
+    const chunks = await run(client, { ...request(), maxRetryAttempts: 0 })
     expect(open).toHaveBeenCalledOnce()
-    expect(http).toHaveLength(2)
+    expect(http).toHaveLength(1)
+    expect(chunks.some(c => c.kind === 'retrying')).toBe(false)
+  })
+
+  it('cancels during WebSocket backoff without reconnecting or switching to HTTP', async () => {
+    vi.useFakeTimers()
+    try {
+      const http = httpStub()
+      const open = vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('upgrade rejected'))
+      const stop = new AbortController()
+      const client = new CompatModelClient({ ...config, retry: undefined })
+      const stream = client.stream({ ...request(), abortSignal: stop.signal })[Symbol.asyncIterator]()
+      await expect(stream.next()).resolves.toMatchObject({ value: { kind: 'retrying', attempt: 1 } })
+      const pending = stream.next()
+      await vi.advanceTimersByTimeAsync(1)
+      stop.abort()
+      await expect(pending).resolves.toMatchObject({ done: true })
+      expect(open).toHaveBeenCalledOnce()
+      expect(http).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('preserves the empty assistant wrapper when the model returned only a tool', async () => {
@@ -335,7 +398,7 @@ describe('Kun ChatGPT subscription transport', () => {
     expect(http[0].previous_response_id).toBeUndefined()
   })
 
-  it('retries a refused continuation once through normal HTTP admission', async () => {
+  it('retries a refused continuation once through normal HTTP admission when retries are disabled', async () => {
     const ws = await server((s, n) => n === 0 ? respond(s, n) :
       s.send(JSON.stringify({ type: 'error', error: { code: 'previous_response_not_found' } })))
     const http = httpStub()
@@ -355,6 +418,32 @@ describe('Kun ChatGPT subscription transport', () => {
     expect(result.filter(c => c.kind === 'tool_call_complete')).toHaveLength(1)
   })
 
+  it('reconnects with a full WebSocket request after an explicit continuation refusal', async () => {
+    const ws = await server((s, n) => {
+      if (n === 1) s.send(JSON.stringify({ type: 'error', error: { code: 'previous_response_not_found' } }))
+      else respond(s, n)
+    })
+    const http = httpStub()
+    const client = new CompatModelClient({ ...config, retry: { maxAttempts: 5, initialDelayMs: 0 } })
+    await run(client, request())
+    const chunks = await run(client, request(1))
+    expect(ws.headers).toHaveLength(2)
+    expect(ws.frames.map(frame => frame.previous_response_id)).toEqual([undefined, 'r0', undefined])
+    expect(JSON.stringify(ws.frames[2].input)).toContain('answer 0')
+    expect(chunks.filter(c => c.kind === 'tool_call_complete')).toHaveLength(1)
+    expect(http).toHaveLength(0)
+  })
+
+  it('does not retry when the server explicitly rejects WebSocket support', async () => {
+    const ws = await server(s => s.send(JSON.stringify({ type: 'error', error: { code: 'websocket_not_supported' } })))
+    const http = httpStub()
+    const client = new CompatModelClient({ ...config, retry: { maxAttempts: 5, initialDelayMs: 0 } })
+    const chunks = await run(client, request())
+    expect(ws.frames).toHaveLength(1)
+    expect(http).toHaveLength(1)
+    expect(chunks.some(c => c.kind === 'retrying')).toBe(false)
+  })
+
   it.each([[false, false], [true, false], [true, true]])('never replays an ambiguous disconnect (partial %s, full capture %s)', async (partial, capture) => {
     const ws = await server(s => {
       if (!partial) { s.terminate(); return }
@@ -367,6 +456,159 @@ describe('Kun ChatGPT subscription transport', () => {
     expect(chunks.some(c => c.kind === 'tool_call_complete')).toBe(false)
     expect(chunks.find(c => c.kind === 'error')).toMatchObject({ failure: { failoverAllowed: false } })
     expect(ws.frames).toHaveLength(1)
+    expect(http).toHaveLength(0)
+  })
+
+  it.each([false, true])('reconnects an interrupted stream before visible output (full capture %s)', async (capture) => {
+    const ws = await server((s, n) => {
+      if (n > 0) { respond(s, n); return }
+      for (const frame of frames(0, false).slice(0, 2)) s.send(JSON.stringify(frame))
+      s.close()
+    })
+    const http = httpStub()
+    const client = new CompatModelClient({ ...config, debugSink: new LlmDebugRecorder({ shouldCapture: () => capture }),
+      retry: { maxAttempts: 3, initialDelayMs: 0 } })
+    const check = vi.fn()
+    const sent = vi.fn()
+    const chunks = await run(client, { ...request(), beforeWireDispatch: check, onWireDispatch: sent })
+    expect(ws.headers).toHaveLength(2)
+    expect(ws.frames).toHaveLength(2)
+    expect(http).toHaveLength(0)
+    expect(ws.frames[1].previous_response_id).toBeUndefined()
+    expect(ws.frames[1].input).toEqual(ws.frames[0].input)
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(sent).toHaveBeenCalledTimes(2)
+    expect(chunks.filter(c => c.kind === 'retrying')).toMatchObject([{ attempt: 1, maxAttempts: 3 }])
+    expect(chunks.filter(c => c.kind === 'tool_call_complete')).toMatchObject([{ callId: 'c1' }])
+    expect(chunks.some(c => c.kind === 'error')).toBe(false)
+    expect(chunks.at(-1)).toMatchObject({ kind: 'completed' })
+  })
+
+  it('shares the five reconnects across handshake failures and stream interruptions before using HTTP', async () => {
+    const ws = await server((s, n) => {
+      if (n === 1) { s.terminate(); return }
+      for (const frame of frames(n, false).slice(0, 2)) s.send(JSON.stringify(frame))
+      s.close()
+    })
+    const connect = ws.open.getMockImplementation()!
+    let connectionAttempts = 0
+    ws.open.mockImplementation((...args) => {
+      if ([1, 3].includes(++connectionAttempts)) return Promise.reject(new Error('upgrade rejected'))
+      return connect(...args)
+    })
+    const http = httpStub()
+    const client = new CompatModelClient({ ...config, retry: { initialDelayMs: 0 } })
+    const chunks = await run(client, request())
+    expect(ws.open).toHaveBeenCalledTimes(6)
+    expect(ws.frames).toHaveLength(4)
+    expect(ws.frames.every(frame => frame.previous_response_id === undefined)).toBe(true)
+    expect(http).toHaveLength(1)
+    expect(http[0].previous_response_id).toBeUndefined()
+    expect(http[0].input).toEqual(ws.frames[0].input)
+    expect(chunks.filter(c => c.kind === 'retrying').map(c => [c.attempt, c.maxAttempts])).toEqual([
+      [1, 5], [2, 5], [3, 5], [4, 5], [5, 5], [1, 1]
+    ])
+    expect(chunks.filter(c => c.kind === 'tool_call_complete')).toMatchObject([{ callId: 'c0' }])
+    expect(chunks.at(-1)).toMatchObject({ kind: 'completed' })
+  })
+
+  it('makes only one HTTP attempt if all WebSocket handshakes fail', async () => {
+    const open = vi.spyOn(wire, 'openCodexSocket').mockRejectedValue(new Error('upgrade rejected'))
+    const fetch = vi.fn(async () => new Response('unavailable', { status: 503 }))
+    vi.stubGlobal('fetch', fetch)
+    const client = new CompatModelClient({ ...config, retry: { initialDelayMs: 0 } })
+    const chunks = await run(client, request())
+    expect(open).toHaveBeenCalledTimes(6)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(chunks.at(-1)).toMatchObject({ kind: 'error', failure: { failoverAllowed: false } })
+  })
+
+  it.each(['disabled', 'native-image', 'bad-frame', 'policy-close', 'reasoning'] as const)(
+    'does not recover when replay is unsafe or disabled (%s)', async (reason) => {
+      const ws = await server(s => {
+        s.send(JSON.stringify(frames(0)[0]))
+        if (reason === 'bad-frame') s.send('{')
+        else if (reason === 'reasoning') {
+          s.send(JSON.stringify({ type: 'response.reasoning_summary_text.delta', delta: 'thinking' }))
+          s.close()
+        } else s.close(reason === 'policy-close' ? 1008 : 1000)
+      })
+      const http = httpStub()
+      const client = new CompatModelClient({ ...config, model: reason === 'native-image' ? 'gpt-5.5' : config.model,
+        retry: { maxAttempts: 3, initialDelayMs: 0 } })
+      const chunks = await run(client, { ...request(), model: client.model,
+        ...(reason === 'disabled' ? { maxRetryAttempts: 0 } : {}) })
+      expect(ws.frames).toHaveLength(1)
+      if (reason === 'native-image') expect(ws.frames[0].tools).toContainEqual({ type: 'image_generation' })
+      if (reason === 'reasoning') expect(chunks).toContainEqual({ kind: 'assistant_reasoning_delta', text: 'thinking' })
+      expect(http).toHaveLength(0)
+      expect(chunks.at(-1)).toMatchObject({ kind: 'error', failure: { failoverAllowed: false } })
+    }
+  )
+
+  it.each(['http-status', 'incomplete', 'provider-error'] as const)(
+    'does not retry a failed recovery again or emit staged tools (%s)', async (failure) => {
+      const ws = await server(s => { s.send(JSON.stringify(frames(0)[0])); s.close() })
+      const payload = frames(0, false).slice(0, 2).map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('')
+      const fetch = vi.fn(async () => failure === 'http-status' ? new Response('unavailable', { status: 503 })
+        : new Response(payload + (failure === 'incomplete' ? 'data: [DONE]\n\n'
+          : 'data: {"type":"error","error":{"message":"provider failed"}}\n\n'),
+        { headers: { 'content-type': 'text/event-stream' } }))
+      vi.stubGlobal('fetch', fetch)
+      const client = new CompatModelClient({ ...config, retry: { maxAttempts: 5, initialDelayMs: 0 } })
+      const chunks = await run(client, request())
+      expect(ws.frames).toHaveLength(6)
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(chunks.some(c => c.kind === 'tool_call_complete')).toBe(false)
+      expect(chunks.find(c => c.kind === 'error')).toMatchObject({ failure: {
+        failoverAllowed: false, firstStreamFailure: { code: 'stream_read_error' }
+      } })
+    }
+  )
+
+  it('times out the HTTP recovery before headers even without a cooperative fetch', async () => {
+    await server(s => { s.send(JSON.stringify(frames(0)[0])); s.close() })
+    let observedSignal: AbortSignal | null | undefined
+    let onFetch!: () => void
+    const fetching = new Promise<void>(resolve => { onFetch = resolve })
+    const fetch = vi.fn((_url, init: RequestInit) => {
+      observedSignal = init.signal
+      onFetch()
+      return new Promise<Response>(() => {})
+    })
+    vi.stubGlobal('fetch', fetch)
+    const client = new CompatModelClient({ ...config, retry: { maxAttempts: 5, initialDelayMs: 0 } })
+    const stream = client.stream(request())[Symbol.asyncIterator]()
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      expect(await stream.next()).toMatchObject({ value: { kind: 'retrying', attempt, maxAttempts: 5 } })
+    }
+    expect(await stream.next()).toMatchObject({ value: { kind: 'retrying', attempt: 1, maxAttempts: 1 } })
+    vi.useFakeTimers()
+    try {
+      const pending = stream.next()
+      await fetching
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(await pending).toMatchObject({ value: { code: 'codex_http_recovery_headers_timeout', failure: {
+        category: 'timeout', failoverAllowed: false, firstStreamFailure: { code: 'stream_read_error' }
+      } } })
+      expect(observedSignal?.aborted).toBe(true)
+      expect(await stream.next()).toMatchObject({ done: true })
+      expect(fetch).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels the recovery without reconnecting or issuing HTTP at the retry notification', async () => {
+    const ws = await server(s => { s.send(JSON.stringify(frames(0)[0])); s.close() })
+    const http = httpStub()
+    const stop = new AbortController()
+    const client = new CompatModelClient({ ...config, retry: { maxAttempts: 3, initialDelayMs: 0 } })
+    const stream = client.stream({ ...request(), abortSignal: stop.signal })[Symbol.asyncIterator]()
+    expect(await stream.next()).toMatchObject({ value: { kind: 'retrying' } })
+    stop.abort()
+    expect(await stream.next()).toMatchObject({ done: true })
+    expect(ws.open).toHaveBeenCalledOnce()
     expect(http).toHaveLength(0)
   })
 

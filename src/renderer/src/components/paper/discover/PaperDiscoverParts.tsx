@@ -1,16 +1,24 @@
 import { usePaperSpaceStore } from '../../../paper/paper-space-store'
-import { useState, type ReactElement } from 'react'
+import { useRef, useState, type ReactElement } from 'react'
 import { ChevronDown, ChevronUp, Loader2, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { arxivIdFromDoi, stripArxivVersion } from '@shared/paper/paper-ids'
+import { titleKey as normalizedTitleKey } from '@shared/paper/paper-search'
 import type { PaperImportHintMeta } from '@shared/paper/paper-types'
-import { usePaperModeStore } from '../../../paper/paper-mode-store'
 import { paperImportParentDir } from '../../../paper/paper-import-target'
 import { newPaperRequestId, usePaperStore } from '../../../write/paper/paper-store'
-import { ensurePaperSpace, paperSpaceReadingSettings } from '../../../paper/paper-space'
+import { ensurePaperSpace, paperSpaceReadingSettings, refreshPaperSpace } from '../../../paper/paper-space'
 
-/** Normalized title key, mirroring `paperTitleKey` in the unit service. */
+function arxivKey(value: string | undefined, doi?: string): string {
+  if (value) {
+    const fromDoi = arxivIdFromDoi(value)
+    return (fromDoi ?? stripArxivVersion(value)).toLowerCase()
+  }
+  return arxivIdFromDoi(doi)?.toLowerCase() ?? ''
+}
+
 function titleKey(title: string | undefined): string {
-  return title ? title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() : ''
+  return title ? normalizedTitleKey(title) : ''
 }
 
 /**
@@ -31,22 +39,25 @@ export function ImportButton({
 }): ReactElement | null {
   const items = usePaperSpaceStore((s) => s.items)
   const entries = items.map((item) => item.entry)
-  const refreshEntries = usePaperModeStore((s) => s.refreshEntries)
   const folder = ''
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const wantInputArxiv = arxivKey(input)
+  const wantMetaArxiv = arxivKey(meta?.arxivId, meta?.doi)
   const wantTitle = titleKey(meta?.title)
-  const inLibrary = entries.some(
-    (e) =>
-      e.meta.arxivId === input ||
+  const inLibrary = entries.some((e) => {
+    const entryArxiv = arxivKey(e.meta.arxivId, e.meta.doi)
+    return (
+      (entryArxiv !== '' && (entryArxiv === wantInputArxiv || (wantMetaArxiv !== '' && entryArxiv === wantMetaArxiv))) ||
       e.meta.coolPapers?.id === input ||
       e.meta.doi?.toLowerCase() === input.toLowerCase() ||
-      (meta?.arxivId ? e.meta.arxivId === meta.arxivId : false) ||
       (meta?.doi ? e.meta.doi?.toLowerCase() === meta.doi.toLowerCase() : false) ||
       (meta?.coolId ? e.meta.coolPapers?.id === meta.coolId : false) ||
-      (wantTitle && meta?.year
-        ? titleKey(e.meta.title) === wantTitle && (!e.meta.year || e.meta.year === meta.year)
+      (wantTitle
+        ? titleKey(e.meta.title) === wantTitle && (!meta?.year || !e.meta.year || e.meta.year === meta.year)
         : false)
-  )
+    )
+  })
   if (inLibrary) {
     return (
       <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-300">
@@ -55,7 +66,8 @@ export function ImportButton({
     )
   }
   const run = async (): Promise<void> => {
-    if (busy || typeof window.kunGui?.paperImport !== 'function') return
+    if (busyRef.current || busy || typeof window.kunGui?.paperImport !== 'function') return
+    busyRef.current = true
     setBusy(true)
     try {
       const targetRoot = await ensurePaperSpace()
@@ -67,7 +79,7 @@ export function ImportButton({
         requestId: newPaperRequestId()
       })
       if (result.ok) {
-        refreshEntries()
+        await refreshPaperSpace()
         if (!result.reused) {
           usePaperStore.getState().setNotice({
             tone: 'success',
@@ -80,6 +92,7 @@ export function ImportButton({
     } catch (error) {
       usePaperStore.getState().setNotice({ tone: 'error', message: error instanceof Error ? error.message : String(error) })
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }

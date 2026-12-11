@@ -133,6 +133,10 @@ function activeSkillContextSections(text: string): string[] {
   return sections
 }
 
+export function estimateTurnItemsTokens(items?: TurnItem[]): number {
+  return estimateItems(items)
+}
+
 function estimateItems(items?: TurnItem[]): number {
   return items && items.length > 0 ? estimator.estimateItems(items) : 0
 }

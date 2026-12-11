@@ -9,7 +9,29 @@ const RATE_LIMIT_RE =
 const RETRY_AFTER_RE =
   /\b(?:retry[-\s]?after|try again in|wait)\s*:?\s*(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?|m|min|minutes?)?\b/i
 
+function isCompletedNonRateLimitedRecord(output: unknown): boolean {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return false
+  const record = output as Record<string, unknown>
+  if (
+    record.rate_limited === true ||
+    record.code === 'rate_limited' ||
+    record.statusCode === 429 ||
+    record.httpStatus === 429 ||
+    record.error != null
+  ) {
+    return false
+  }
+  return record.status === 'completed' || record.status === 'ok'
+}
+
+export function isStructuredChildToolOutput(output: unknown): boolean {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return false
+  const record = output as Record<string, unknown>
+  return typeof record.childId === 'string' || (Boolean(record.evidencePack) && typeof record.evidencePack === 'object')
+}
+
 export function parseRateLimitedToolResult(output: unknown): ParsedRateLimit | null {
+  if (isCompletedNonRateLimitedRecord(output)) return null
   const text = collectText(output).join('\n').trim()
   if (!text || !RATE_LIMIT_RE.test(text)) return null
   const retryAfter = parseRetryAfterSeconds(text)

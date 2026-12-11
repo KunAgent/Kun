@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { isBackgroundPrivateRequest } from '../agents/agent-direct-mail-hold.js'
 import type { RoomRuntime } from './room-runtime.js'
 import {
   InboundTriggerEventSchema,
@@ -127,6 +128,45 @@ describe('room inbound event triggers', () => {
     const listed = await listRoomInboundTriggers(f.rooms.deps.store, 'room-kun')
     expect(listed).toHaveLength(1)
     expect((listed[0] as RoomInboundTriggerRecord).title).toBe('KUN-101 Fix timeout')
+  })
+
+  it('commits look_around triggers atomically in one transaction with background provenance', async () => {
+    const f = createFakeRooms('user_agent')
+    const res = await dispatchRoomInboundTrigger(f.rooms, 'room-kun', {
+      clientRequestId: 'req-patrol',
+      source: 'github',
+      event: 'check_suite.completed',
+      title: 'CI failed on main',
+      mode: 'look_around'
+    })
+    expect(res.trigger.mode).toBe('look_around')
+    expect(f.store.commit).toHaveBeenCalledTimes(1)
+    const reqDoc = f.docs.get(`request:${res.trigger.requestId}`)?.value as Record<string, unknown>
+    expect(reqDoc.privateLookAround).toMatchObject({ triggeredBy: 'trigger' })
+    expect(reqDoc.privateInboundTrigger).toMatchObject({ source: 'github', event: 'check_suite.completed' })
+    expect(isBackgroundPrivateRequest(reqDoc as never)).toBe(true)
+  })
+
+  it('rejects external triggers on rooms bound to sensitive Gmail data', async () => {
+    const f = createFakeRooms('user_agent')
+    const roomsWithThreadStore = {
+      ...f.rooms,
+      deps: { ...f.rooms.deps, threadStore: { get: vi.fn(), getMetadata: vi.fn() } }
+    } as unknown as RoomRuntime
+    const { bindGmailThreadDataProtection } = await import('../gmail/thread-data-state.js')
+    bindGmailThreadDataProtection(roomsWithThreadStore.deps.threadStore, {
+      hasGoogleData: (scope: string) => scope === 'room:room-kun',
+      markGoogleData: vi.fn(),
+      status: vi.fn(),
+      captureModelSharingFence: vi.fn()
+    } as never)
+
+    await expect(dispatchRoomInboundTrigger(roomsWithThreadStore, 'room-kun', {
+      clientRequestId: 'req-gmail',
+      source: 'slack',
+      event: 'app_mention',
+      title: 'Ping'
+    })).rejects.toThrow('Gmail data')
   })
 
   it('rejects non-private group conversations', async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type CSSProperties, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { MessageCircleMore } from 'lucide-react'
+import { KubaiMessageCircle as MessageCircleMore } from '../icons/kubai-main-icons'
 import type { SideConversation } from '../../store/chat-store-types'
 import { threadHasPendingRuntimeWork } from '../../store/chat-store-runtime-helpers'
 import { ConversationTurn } from './MessageTimeline'

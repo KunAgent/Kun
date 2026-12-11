@@ -7,6 +7,10 @@ import { readRuntimeBuildIdForEntry } from '../server/runtime-build-identity.js'
 import { RuntimeBuildIdSchema } from '../contracts/runtime-info.js'
 import { RuntimeFlavorSchema } from '../contracts/runtime-flavor.js'
 import {
+  KUN_APP_SESSION_OWNER_ENV,
+  KUN_APP_SESSION_RESERVATION_ENV
+} from '../contracts/app-session-owner.js'
+import {
   KUN_RUNTIME_CLIENT_OWNER_KIND_ENV,
   RuntimeClientOwnerKindSchema
 } from '../contracts/runtime-owner.js'
@@ -19,12 +23,13 @@ import {
 import { bindRuntimeManagerDataPlane } from '../manager/owned-manager-binding.js'
 import { runtimeDiscoveryDirectory } from './shared-runtime.js'
 import { runtimeBuildIdForFlavor } from './runtime-flavor.js'
-import type {
-  ManagerOwnershipLostReason,
-  RuntimeManagerHeartbeat
+import {
+  startRuntimeManagerHeartbeat,
+  type ManagerOwnershipLostReason,
+  type RuntimeManagerHeartbeat
 } from './runtime-manager-heartbeat.js'
-import { startIsolatedRuntimeManagerHeartbeat } from './runtime-isolated-heartbeat.js'
-import { createServeShutdownHandler, type ServeShutdownReason } from './serve-shutdown.js'
+import { resolveInProcessManager } from '../manager/in-process-manager-transport.js'
+import type { ServeShutdownReason } from './serve-shutdown.js'
 
 const HOSTED_SHUTDOWN_TIMEOUT_MS = 10_000
 const SELF_VERIFY_TIMEOUT_MS = 5_000
@@ -58,8 +63,8 @@ const PROTECTED_MANAGER_ENV_KEYS = new Set([
   'KUN_PROCESS_STACK_OWNER_PID',
   'KUN_PROCESS_STACK_OWNER_BIRTH',
   'KUN_OWNED_PROCESS_GUARD_BIN',
-  'KUN_APP_SESSION_OWNER',
-  'KUN_APP_SESSION_RESERVATION_PATH',
+  KUN_APP_SESSION_OWNER_ENV,
+  KUN_APP_SESSION_RESERVATION_ENV,
   'KUN_MANAGER_LOG_PATH',
   'KUN_MANAGER_CONTROL_DIR',
   'KUN_MANAGER_SETTINGS_PATH',
@@ -261,9 +266,15 @@ export async function startHostedRuntime(input: {
     })
 
     await registerRuntimeWithManager({ manager, registration })
-    managerHeartbeat = await startIsolatedRuntimeManagerHeartbeat({
+    const inProcess = resolveInProcessManager(manager.discovery)
+    // Co-hosted Runtime and Service Manager share one Node event loop, so an
+    // isolated heartbeat worker thread cannot survive a stalled loop here.
+    managerHeartbeat = startRuntimeManagerHeartbeat({
       manager,
       registration,
+      ...(inProcess ? {
+        heartbeat: ({ flavor, instanceId }) => inProcess.heartbeat(flavor, instanceId)
+      } : {}),
       onAuthorityChange: (state) => server?.runtime.setManagerHeartbeatAuthority?.(state),
       onOwnershipLost: requestOwnershipShutdown
     })
@@ -289,30 +300,31 @@ export async function startHostedRuntime(input: {
     }
 
     const activeServer = server
-    const shutdown = createServeShutdownHandler({
-      identity: { flavor: runtimeFlavor, instanceId: activeServer.instanceId, pid: process.pid },
-      timeoutMs: HOSTED_SHUTDOWN_TIMEOUT_MS,
-      log: (line) => { process.stderr.write(`${line}\n`) },
-      close: async () => {
+    let cleanup: Promise<void> | undefined
+    let serverClosed = false
+    const close = (): Promise<void> => cleanup ??= (async () => {
+      if (!serverClosed) {
         try {
           await managerHeartbeat?.stop()
         } finally {
-          await activeServer.close().finally(() => unregisterRuntimeWithManager({
-            manager,
-            flavor: runtimeFlavor,
-            instanceId: activeServer.instanceId
-          }).catch(() => undefined))
+          await activeServer.close()
+          serverClosed = true
         }
       }
+      await unregisterRuntimeWithManager({ manager, flavor: runtimeFlavor, instanceId: activeServer.instanceId })
+      restoreEnv()
+    })().catch((error: unknown) => {
+      cleanup = undefined
+      throw error
     })
 
     const finalize = (reason: ServeShutdownReason, exitCode: number): void => {
       if (stopped) return
       stopped = true
-      shutdown.request(reason)
-      void shutdown.completed.finally(() => {
-        restoreEnv()
+      void close().then(() => {
         input.onStopped?.({ code: exitCode, detail: reason.code })
+      }, () => {
+        process.stderr.write('kun hosted runtime shutdown did not complete\n')
       })
     }
 
@@ -322,15 +334,19 @@ export async function startHostedRuntime(input: {
     return {
       startupInfo,
       stop: async (timeoutMs = HOSTED_SHUTDOWN_TIMEOUT_MS) => {
-        if (!stopped) {
-          stopped = true
-          shutdown.request({ code: 'client_owner_stop_requested' })
+        stopped = true
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          await Promise.race([
+            close(),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error('Hosted Runtime cleanup is still pending')), Math.max(100, timeoutMs))
+              timer.unref?.()
+            })
+          ])
+        } finally {
+          if (timer) clearTimeout(timer)
         }
-        await Promise.race([
-          shutdown.completed,
-          new Promise<void>((resolve) => setTimeout(resolve, Math.max(100, timeoutMs)).unref?.())
-        ])
-        restoreEnv()
       }
     }
   } catch (error) {

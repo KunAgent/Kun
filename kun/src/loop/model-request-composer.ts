@@ -76,7 +76,7 @@ export type ModelRequestComposerInput = Readonly<{
   providerId?: string
   accountId?: string
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   promptCachePartition?: string
   immutablePrefix: ImmutablePrefix
   threadSystemPrompt?: string
@@ -91,6 +91,8 @@ export type ModelRequestComposerInput = Readonly<{
   requiredToolName?: string
   messageAttachments?: ModelRequest['messageAttachments']
   tokenEconomy?: TokenEconomyConfig
+  /** Omit the pre-economy raw token count when callers only inspect the post-transform request. */
+  skipRawEstimate?: boolean
   signal: AbortSignal
 }>
 
@@ -149,7 +151,7 @@ export function composeModelRequest(input: ModelRequestComposerInput): ComposedM
       : {}),
     abortSignal: input.signal
   }
-  const rawInputTokens = tokenEconomy.enabled
+  const rawInputTokens = tokenEconomy.enabled && !input.skipRawEstimate
     ? estimateModelRequestInputTokens(baseRequest)
     : 0
   const economyRequest = applyTokenEconomyToRequest(baseRequest, tokenEconomy)

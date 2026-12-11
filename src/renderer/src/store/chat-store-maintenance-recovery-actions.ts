@@ -463,9 +463,7 @@ export function createMaintenanceRecoveryActions(
       set({ error: i18n.t('common:runtimeActionNeedsConnection') })
       return
     }
-    const { activeThreadId } = get()
     const p = getProvider()
-    const deletingActive = activeThreadId === targetId
     const wtRecord = readThreadWorktreeRegistry().worktrees[targetId]
     try {
       await p.deleteThread(targetId)
@@ -488,7 +486,8 @@ export function createMaintenanceRecoveryActions(
           }).catch(() => undefined)
         }
       }
-      if (deletingActive) {
+      const stillActive = get().activeThreadId === targetId
+      if (stillActive) {
         sseAbortRef.current?.abort()
         sseAbortRef.current = null
         clearBusyWatchdog()
@@ -505,7 +504,7 @@ export function createMaintenanceRecoveryActions(
           ...(s.lastAdeThreadId === targetId ? { lastAdeThreadId: null } : {}),
           watchTurnCompletion: w,
           unreadThreadIds: u,
-          ...(deletingActive ? clearedThreadSelection() : {}),
+          ...(s.activeThreadId === targetId ? clearedThreadSelection() : {}),
           error: null
         }
       })
@@ -556,6 +555,7 @@ export function createMaintenanceRecoveryActions(
       let fileResetNotice: string | null = null
       if (options?.resetFiles && targetBlock.meta?.workspaceCheckpointId) {
         const reset = await resetFilesForRewind(state, targetBlock.id)
+        if (get().activeThreadId !== threadId) return
         if (reset.kind === 'failed') {
           set({ error: reset.message })
           return
@@ -597,10 +597,6 @@ export function createMaintenanceRecoveryActions(
         delete turnReasoningLastAtByUserId[id]
       }
 
-      sseAbortRef.current?.abort()
-      sseAbortRef.current = null
-      clearBusyWatchdog()
-
       const activeThread = state.threads.find(
         (thread) => thread.id === state.activeThreadId
       )
@@ -623,9 +619,14 @@ export function createMaintenanceRecoveryActions(
             threadId
           })
         : null
+      if (get().activeThreadId !== threadId) return
+      sseAbortRef.current?.abort()
+      sseAbortRef.current = null
+      clearBusyWatchdog()
       if (canvasResend) openCodeCanvasPanel()
       await p.rewindThread(threadId, turnId)
       invalidateThreadSnapshot(threadId)
+      if (get().activeThreadId !== threadId) return
       set({
         blocks: trimmedBlocks,
         ...emptyLiveProjection(state.lastSeq),
@@ -640,7 +641,11 @@ export function createMaintenanceRecoveryActions(
         error: null
       })
       const resend = (clientRequestId?: string): Promise<boolean> => {
-        const overrides = { ...attachmentOverrides, ...(clientRequestId ? { clientRequestId } : {}) }
+        const overrides = {
+          expectedThreadId: threadId,
+          ...attachmentOverrides,
+          ...(clientRequestId ? { clientRequestId } : {})
+        }
         if (canvasResend) {
           return get().sendMessage(canvasResend.text, 'agent', {
             displayText: canvasResend.displayText,
@@ -649,14 +654,11 @@ export function createMaintenanceRecoveryActions(
             ...overrides
           })
         }
-        if (clientRequestId || attachmentIds.length > 0 || composerContexts.length > 0 || fileReferences.length > 0) {
-          return get().sendMessage(trimmed, undefined, overrides)
-        }
-        return get().sendMessage(trimmed)
+        return get().sendMessage(trimmed, undefined, overrides)
       }
       if (state.route === 'write') await sendExplicitWorkMessage(resend, analyticsIntent)
       else await resend()
-      if (fileResetNotice) set({ error: fileResetNotice })
+      if (fileResetNotice && get().activeThreadId === threadId) set({ error: fileResetNotice })
     } catch (e) {
       const message = formatRuntimeError(e)
       // Rewind can lose a race with a server-started continuation. The SSE
@@ -664,8 +666,8 @@ export function createMaintenanceRecoveryActions(
       // turn and resubscribe before surfacing the localized conflict.
       if (get().activeThreadId === threadId) {
         await get().recoverActiveTurn().catch(() => false)
+        if (get().activeThreadId === threadId) set({ error: message })
       }
-      set({ error: message })
     } finally {
       rewindAndResendInFlight.delete(operationKey)
     }

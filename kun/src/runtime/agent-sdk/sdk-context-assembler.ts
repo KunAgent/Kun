@@ -246,7 +246,12 @@ export function composeSdkTurnText(
   >,
   resumed: boolean
 ): string {
-  if (ctx.preserveExactUserPrompt) return ctx.userText
+  if (ctx.preserveExactUserPrompt) {
+    if (ctx.sessionPreparation) {
+      ctx.sessionPreparation.instructionDigest = ctx.sessionPreparation.synchronizedInstructionDigest
+    }
+    return ctx.userText
+  }
   return composeSdkPromptText({
     ...(ctx.handoffBrief
       ? { handoffBrief: ctx.handoffBrief }

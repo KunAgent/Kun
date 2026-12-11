@@ -28,7 +28,7 @@ const { render, unmountAll, forget } = mountTracker()
 afterEach(unmountAll)
 
 beforeEach(() => {
-  useWorkerViewStore.setState({ drafts: {}, labels: {} })
+  useWorkerViewStore.setState({ drafts: {}, labels: {}, seats: {} })
   workerScrollPositions.clear()
   vi.clearAllMocks()
   const team = teamOverview()
@@ -152,6 +152,10 @@ describe('WorkerSessionPanel', () => {
       expect.objectContaining({ priority: 'background', signal: expect.any(AbortSignal) }))
     expect(JSON.stringify(renderer.toJSON())).toContain('worker scoped question')
     expect(useWorkerViewStore.getState().labels.wrk_1).toBe('backend')
+    expect(useWorkerViewStore.getState().seats).toEqual({ wrk_1: 0, wrk_2: 1 })
+    expect(byData(renderer, 'data-kubai-icon', 'bot')[0]?.props.width).toBe(20)
+    expect(byData(renderer, 'data-kubai-icon', 'rotate-cw')).toHaveLength(1)
+    expect(byData(renderer, 'data-worker-engine')[0]?.props.title).toBe('Claude Code')
     expect(useChatStore.getState().activeThreadId).toBe(MGR)
   })
 

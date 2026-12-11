@@ -139,7 +139,6 @@ export type BrowserTab = {
   loading: boolean
   error?: string
   userZoomPercent?: number
-  appliedFitWidth?: number
 }
 
 export type TurnBudget = {
@@ -157,6 +156,8 @@ export type BrowserSessionEntry = {
   lifecycle: BrowserUseViewState['lifecycle']
   reason?: string
   controlOwner: BrowserUseViewState['controlOwner']
+  /** Tracks whether this session has touched Chromium's per-partition HostZoomMap. */
+  zoomManaged?: boolean
   mount?: BrowserMount
   mountWaiters: Set<() => void>
   proxy?: BrowserUsePolicyProxy

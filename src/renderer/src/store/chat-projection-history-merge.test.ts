@@ -346,7 +346,7 @@ describe('selectThread refresh, reconcile, and recoverActiveTurn history retenti
     expect(h.get().threadHasMoreHistory).toBe(false)
   })
 
-  it('matches server nextCursor item IDs against coalesced tool_${callId} blocks on reconcile and gap-guarded merge', () => {
+  it('matches server nextCursor item IDs against coalesced tool blocks on reconcile and gap-guarded merge', () => {
     const turnId = 'turn_mapped'
     const makeToolPair = (index: number): CoreTurnItemJson[] => [
       {
@@ -388,7 +388,7 @@ describe('selectThread refresh, reconcile, and recoverActiveTurn history retenti
       ...makeToolPair(3)
     ])
 
-    // Server returns pinned u_open + continuous tail starting at item_tool_3 (mapped to block.id === 'tool_call_3').
+    // The server cursor refers to item_tool_3, not to the coalesced card's ID.
     const contiguousPersisted = mapItems([
       { id: 'u_open', turnId, threadId: 'thr_map', role: 'user', status: 'completed', createdAt: '2026-10-11T00:00:01.000Z', kind: 'user_message', text: 'Run edits' },
       ...makeToolPair(3),
@@ -404,15 +404,7 @@ describe('selectThread refresh, reconcile, and recoverActiveTurn history retenti
       historyCursor: 'item_tool_3',
       reconcileTurn: reconcileSnapshotTurn
     })
-    expect(contiguous.blocks.map((block) => block.id)).toEqual([
-      'u_prev',
-      'a_prev',
-      'u_open',
-      'tool_call_1',
-      'tool_call_2',
-      'tool_call_3',
-      'a_done'
-    ])
+    expect(contiguous.blocks.map((block) => block.id)).toEqual([...current.map((block) => block.id), 'a_done'])
     expect(contiguous.historyPatch).toEqual({})
 
     // When there is a real gap (tool_call_1..3 in current vs tool_call_9 in persisted),

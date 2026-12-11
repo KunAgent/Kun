@@ -1,5 +1,5 @@
 import type { ModelCapabilityMetadata } from '../../contracts/capabilities.js'
-import { isDeepSeekHost } from './model-error-probe.js'
+import { isDeepSeekHost, isGeminiOpenAiHost } from './model-error-probe.js'
 
 type ModelReasoningCapability = NonNullable<ModelCapabilityMetadata['reasoning']>
 type NormalizedReasoningEffort = ModelReasoningCapability['defaultEffort']
@@ -61,7 +61,7 @@ export function applyReasoningEffort(
   // reject or mishandle it, causing 400 errors or empty responses. See issue #26.
   const nativeDeepSeek = options.nativeDeepSeekHost === true
   if (options.geminiOpenAiHost === true) {
-    applyGeminiOpenAiReasoningEffort(body, normalized)
+    applyGeminiOpenAiReasoningEffort(body, normalized, options.reasoning)
     return
   }
   if (options.reasoning) {
@@ -87,23 +87,29 @@ export function applyReasoningEffort(
 
 function applyGeminiOpenAiReasoningEffort(
   body: Record<string, unknown>,
-  effort: NormalizedReasoningEffort
+  effort: NormalizedReasoningEffort,
+  reasoning?: ModelReasoningCapability
 ): void {
+  if (effort === 'auto') return
+  const mapped = reasoning?.effortMapping?.[effort]
+  if (mapped && (!reasoning?.nativeEfforts || reasoning.nativeEfforts.includes(mapped))) {
+    body.reasoning_effort = mapped
+    return
+  }
   switch (effort) {
-    case 'auto':
-      return
     case 'off':
-      // Gemini 3 models cannot disable thinking. "minimal" is the closest
-      // compatible setting and is also accepted by Gemini 2.5.
+      // Gemini 3/4 models cannot disable thinking. "minimal" is the closest
+      // generic fallback; models that accept "none" (Gemini 2.5 Flash) map it explicitly.
       body.reasoning_effort = 'minimal'
       return
     case 'low':
     case 'medium':
     case 'high':
+    case 'xhigh':
       body.reasoning_effort = effort
       return
     case 'max':
-      body.reasoning_effort = 'high'
+      body.reasoning_effort = reasoning?.supportedEfforts.includes('xhigh') ? 'xhigh' : 'high'
       return
   }
 }
@@ -319,6 +325,9 @@ export function requiresReasoningRoundTrip(
   baseUrl: string,
   reasoning?: ModelReasoningCapability
 ): boolean {
+  // Gemini's OpenAI-compatible endpoint carries tool-turn reasoning continuity via
+  // `extra_content.google.thought_signature`, not synthetic `reasoning_content` blanks.
+  if (isGeminiOpenAiHost(baseUrl)) return false
   if (reasoning) {
     const resolved = resolveReasoningEffort(effort, reasoning)
     if (resolved) {

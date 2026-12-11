@@ -14,7 +14,11 @@ import {
   sanitizeBrowserUseUrl
 } from './network-policy'
 import { BrowserUseManagerFoundation } from './browser-use-manager-foundation'
-import { attachBrowserUseView, detachBrowserUseView } from './browser-use-mounted-view'
+import {
+  attachBrowserUseView,
+  detachBrowserUseView,
+  syncBrowserUseViewZoom
+} from './browser-use-mounted-view'
 import {
   BACKGROUND_VIEW_BOUNDS,
   BrowserUseOperationAbortedError,
@@ -363,7 +367,23 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
       this.publish(entry)
     })
     guest.on('did-navigate', () => {
-      if (ownsTab()) this.publish(entry)
+      if (!ownsTab()) return
+      // Electron drops setZoomFactor before the first navigation commits and
+      // restores Chromium's per-host HostZoomMap zoom on commit (including stale
+      // PiP zoom after docking). Force-push again on dom-ready because the
+      // initial renderer layout can still lag at 100% after getZoomFactor matches.
+      if (entry.activeTabId === tab.id) syncBrowserUseViewZoom(entry, tab, true)
+      this.publish(entry)
+    })
+    guest.on('dom-ready', () => {
+      if (ownsTab() && entry.activeTabId === tab.id) {
+        syncBrowserUseViewZoom(entry, tab, true)
+      }
+    })
+    guest.on('did-finish-load', () => {
+      if (ownsTab() && entry.activeTabId === tab.id) {
+        syncBrowserUseViewZoom(entry, tab)
+      }
     })
     guest.on('did-navigate-in-page', () => {
       if (ownsTab()) this.publish(entry)

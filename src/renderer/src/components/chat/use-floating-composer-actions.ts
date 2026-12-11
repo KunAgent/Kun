@@ -64,7 +64,7 @@ export function useFloatingComposerActions(
     forkActiveThread, goalInputMode, goalPanelDraftObjective, handleComposerImagePaste,
     fileReferences, hideBtwCommand, highlightedSlashCommand, input, inputHistory,
     isComposerSendHotkey,
-    mode, onAddFileReference, onBtwCommand, onGuideQueuedMessage, onNewCommand, onOpenDesignReferencePicker,
+    mode, nativeCompactCommand, onAddFileReference, onBtwCommand, onGuideQueuedMessage, onNewCommand, onOpenDesignReferencePicker,
     onOpenFileReferencePicker, onOrchestrationChange, onPasteClipboardImage, onPasteLongText,
     onPickAttachments, onPickFileReferences, onPlanCommand, onReviewCommand, onSend,
     queuedMessages,
@@ -91,12 +91,31 @@ export function useFloatingComposerActions(
     if (!busy || !onGuideQueuedMessage) return
     steerWindowExpiresAtRef.current = Date.now() + DOUBLE_ENTER_STEER_WINDOW_MS
   }, [busy, onGuideQueuedMessage, queuedMessages.length])
+  const resolvedNativeCompact = nativeCompactCommand ?? (() => {
+    const entry = slashCommands?.find((item: SlashCommand) =>
+      item.kind === 'harness' &&
+      item.nativeText?.trim().replace(/^\/+/u, '').toLowerCase() === 'compact'
+    )
+    return entry?.nativeText?.trim() ? { text: entry.nativeText.trim(), acceptsArgs: false } : null
+  })()
+  const sendNativeCompact = (reason?: string): void => {
+    if (!resolvedNativeCompact) return
+    const trimmedReason = reason?.trim()
+    const text = trimmedReason && resolvedNativeCompact.acceptsArgs
+      ? `${resolvedNativeCompact.text} ${trimmedReason}`
+      : resolvedNativeCompact.text
+    inputHistory.push(text)
+    setInput('')
+    void useChatStore.getState().sendMessage(text)
+    draft.focusComposer()
+  }
   const applySlashCommand = (commandId: SlashCommandId): void => {
     if (route === 'papers') return
     if (commandId.startsWith('harness:')) {
       // Harness-native commands go out verbatim — the owning harness parses
       // them, so the builtin parsers must never touch the text.
       const command = slashCommands.find((item: SlashCommand) => item.id === commandId)
+      if (command?.disabled || !runtimeReady) return
       const nativeText = command?.nativeText?.trim()
       if (nativeText) {
         inputHistory.push(nativeText)
@@ -129,6 +148,10 @@ export function useFloatingComposerActions(
       return
     }
     if (commandId === 'compact') {
+      if (resolvedNativeCompact) {
+        sendNativeCompact()
+        return
+      }
       setInput('')
       void compactActiveThread()
       draft.focusComposer()
@@ -342,6 +365,24 @@ export function useFloatingComposerActions(
     if (setGoalFromComposerInput()) {
       return
     }
+    const trimmedSlash = input.trim()
+    if (trimmedSlash.startsWith('/')) {
+      const typedToken = trimmedSlash.slice(1).split(/\s/u, 1)[0]?.replace(/^\/+/u, '').toLowerCase()
+      if (typedToken && typedToken !== 'compact') {
+        const nativeEntry = slashCommands?.find((item: SlashCommand) =>
+          item.kind === 'harness' &&
+          item.nativeText?.trim().replace(/^\/+/u, '').toLowerCase() === typedToken
+        )
+        if (nativeEntry) {
+          if (nativeEntry.disabled || !runtimeReady) return
+          inputHistory.push(trimmedSlash)
+          setInput('')
+          void useChatStore.getState().sendMessage(trimmedSlash)
+          draft.focusComposer()
+          return
+        }
+      }
+    }
     if (runGoalCommand(parsedGoalCommand)) {
       return
     }
@@ -355,6 +396,16 @@ export function useFloatingComposerActions(
     }
     const compactCommand = parseCompactCommand(input)
     if (compactCommand) {
+      if (resolvedNativeCompact) {
+        const harnessEntry = slashCommands?.find((item: SlashCommand) =>
+          item.kind === 'harness' &&
+          item.nativeText?.trim().replace(/^\/+/u, '').toLowerCase() === 'compact'
+        )
+        const builtinEntry = slashCommands?.find((item: SlashCommand) => item.id === 'compact')
+        if ((harnessEntry ?? builtinEntry)?.disabled || !runtimeReady) return
+        sendNativeCompact(compactCommand.reason)
+        return
+      }
       const command = slashCommands.find((item: SlashCommand) => item.id === 'compact')
       if (command?.disabled) return
       setInput('')

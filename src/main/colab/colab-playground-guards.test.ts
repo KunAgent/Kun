@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { win32 } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { COLAB_RESERVED_VM_PORT } from '../../shared/colab/colab-notebook-types'
 import type { ColabStateSnapshot } from '../../shared/colab/colab-types'
@@ -9,6 +12,7 @@ import {
   type RunColabCliFn
 } from './colab-hardware-provisioner'
 import {
+  buildColabProxyCommand,
   buildSshTunnelArgs,
   classifySshTunnelError,
   ColabPortForwardManager,
@@ -278,7 +282,7 @@ describe('colab VM watchdog and cost guard', () => {
 })
 
 describe('colab SSH port forward manager and helpers', () => {
-  it('multiplexes multiple -L port rules onto one ssh -N command with -F /dev/null', () => {
+  it('multiplexes multiple -L port rules onto one ssh -N command with -F none and per-session TOFU known_hosts', () => {
     const args = buildSshTunnelArgs({
       pythonPath: '/opt/kun/venv/bin/python',
       sessionsJsonPath: '/tmp/conn 1/sessions.json',
@@ -290,13 +294,117 @@ describe('colab SSH port forward manager and helpers', () => {
       ],
       platform: 'darwin'
     })
-    expect(args.slice(0, 4)).toEqual(['-N', '-T', '-F', '/dev/null'])
+    expect(args.slice(0, 4)).toEqual(['-N', '-T', '-F', 'none'])
+    expect(args).toContain('StrictHostKeyChecking=accept-new')
+    expect(args).toContain('GlobalKnownHostsFile=none')
+    expect(args).toContain('UserKnownHostsFile="/tmp/conn 1/known_hosts/kun-nb.known_hosts"')
+    expect(args).not.toContain('StrictHostKeyChecking=no')
+    expect(args).not.toContain('UserKnownHostsFile=/dev/null')
     expect(args).toContain(
       "ProxyCommand='/opt/kun/venv/bin/python' -m colab_cli.cli --config '/tmp/conn 1/sessions.json' ssh --proxy-mode -s 'kun-nb'"
     )
     expect(args).toContain('127.0.0.1:7860:127.0.0.1:7860')
     expect(args).toContain('127.0.0.1:6006:127.0.0.1:6006')
     expect(args.at(-1)).toBe('root@colab-runtime')
+  })
+
+  it('validates session names and keeps Windows proxy paths out of the OpenSSH command', () => {
+    for (const bad of ['', '-leading', '.hidden', 'has space', 'evil;id', 'a%hb', 'a/b', 'a'.repeat(129)]) {
+      expect(() => buildColabProxyCommand({
+        pythonPath: '/usr/bin/python3',
+        sessionsJsonPath: '/tmp/sessions.json',
+        sessionName: bad,
+        platform: 'darwin'
+      }), bad).toThrow(/Invalid Colab session name/)
+    }
+
+    const posixProxy = buildColabProxyCommand({
+      pythonPath: '/opt/100%py/bin/python',
+      sessionsJsonPath: '/tmp/%h/sessions.json',
+      sessionName: 'kun.nb_1-test',
+      platform: 'linux'
+    })
+    expect(posixProxy).toBe(
+      "'/opt/100%%py/bin/python' -m colab_cli.cli --config '/tmp/%%h/sessions.json' ssh --proxy-mode -s 'kun.nb_1-test'"
+    )
+
+    const windowsRoot = 'C:\\Users\\研发 & QA!^100%'
+    const winArgs = buildSshTunnelArgs({
+      pythonPath: `${windowsRoot}\\venv\\Scripts\\python.exe`,
+      sessionsJsonPath: `${windowsRoot}\\sessions.json`,
+      sshKeyPath: `${windowsRoot}\\id_ed25519`,
+      sessionName: 'kun-nb',
+      forwards: [{ localPort: 7860, remotePort: 7860 }],
+      platform: 'win32'
+    })
+    expect(winArgs.filter((arg) => arg.startsWith('ProxyCommand='))).toEqual(['ProxyCommand=-'])
+    expect(winArgs).toContain('IdentityFile="C:\\Users\\研发 & QA!^100%%\\id_ed25519"')
+    expect(winArgs).toContain('UserKnownHostsFile="C:\\Users\\研发 & QA!^100%%\\known_hosts\\kun-nb.known_hosts"')
+    expect(winArgs).toContain('StrictHostKeyChecking=accept-new')
+
+    const quotedArgs = buildSshTunnelArgs({
+      pythonPath: '/usr/bin/python3',
+      sessionsJsonPath: "/tmp/o'connor/sessions.json",
+      sshKeyPath: '/tmp/key',
+      sessionName: 'kun-nb',
+      knownHostsPath: "/tmp/o'connor/100%safe.known_hosts",
+      forwards: [{ localPort: 7860, remotePort: 7860 }],
+      platform: 'linux'
+    })
+    expect(quotedArgs).toContain('UserKnownHostsFile="/tmp/o\'connor/100%%safe.known_hosts"')
+
+    const plainArgs = buildSshTunnelArgs({
+      pythonPath: '/usr/bin/python3',
+      sessionsJsonPath: '/tmp/plain/sessions.json',
+      sshKeyPath: '/tmp/key',
+      sessionName: 'kun-nb',
+      knownHostsPath: '/tmp/plain/sess.known_hosts',
+      forwards: [{ localPort: 7860, remotePort: 7860 }],
+      platform: 'linux'
+    })
+    expect(plainArgs).toContain('UserKnownHostsFile="/tmp/plain/sess.known_hosts"')
+
+    for (const badKnownHosts of ['C:\\Users\\Alice\\', '/tmp/bad"quote', '/tmp/bad\x07bell', '/tmp/bad\nline', '/tmp/bad\x7fdel']) {
+      expect(() => buildSshTunnelArgs({
+        pythonPath: '/usr/bin/python3',
+        sessionsJsonPath: '/tmp/plain/sessions.json',
+        sshKeyPath: '/tmp/key',
+        sessionName: 'kun-nb',
+        knownHostsPath: badKnownHosts,
+        forwards: [{ localPort: 7860, remotePort: 7860 }],
+        platform: 'linux'
+      }), JSON.stringify(badKnownHosts)).toThrow(/known_hosts path contains unsupported characters/)
+    }
+  })
+
+  const systemSsh = win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')
+  it.skipIf(process.platform !== 'win32' || !existsSync(systemSsh))('uses the Windows OpenSSH stdio proxy without a network connection', () => {
+    const root = 'C:\\Users\\研发 & QA!^100%'
+    const key = `${root}\\id_ed25519`
+    const knownHosts = `${root}\\known_hosts`
+    const args = buildSshTunnelArgs({
+      pythonPath: `${root}\\venv\\Scripts\\python.exe`,
+      sessionsJsonPath: `${root}\\sessions.json`,
+      sshKeyPath: key,
+      knownHostsPath: knownHosts,
+      sessionName: 'kun-nb',
+      forwards: [],
+      platform: 'win32'
+    })
+    const opts = { encoding: 'utf8', timeout: 5_000, windowsHide: true } as const
+    const config = spawnSync(systemSsh, ['-G', ...args], opts)
+    expect(config.status, config.stderr).toBe(0)
+    const lines = config.stdout.split(/\r?\n/u)
+    expect(lines).toContain('proxycommand -')
+    for (const [option, path] of [['identityfile ', key], ['userknownhostsfile ', knownHosts]]) {
+      const value = lines.find((line) => line.startsWith(option))?.slice(option.length) ?? ''
+      expect(win32.normalize(value.replaceAll('%%', '%'))).toBe(path)
+    }
+    // ProxyCommand=- sends the SSH greeting to stdout and takes input from stdin.
+    // EOF ends this handshake before authentication or any port forwarding.
+    const handshake = spawnSync(systemSsh, args, { ...opts, input: '' })
+    expect(handshake.error).toBeUndefined()
+    expect(handshake.stdout).toMatch(/^SSH-2\.0-OpenSSH_/u)
   })
 
   it('guards sessions.json membership, classifies SSH errors, and caps backoff at 30s', () => {

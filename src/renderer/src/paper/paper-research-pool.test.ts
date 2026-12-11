@@ -66,4 +66,20 @@ describe('buildResearchPool', () => {
     expect(pool.entries[1]).toMatchObject({ title: 'Invented Paper', recommended: { reason: 'Guess.' } })
     expect(pool.stats.recommended).toBe(2)
   })
+
+  it('merges versioned, prefixed, old-style mixed-case, and 10.48550/arXiv DOI identities', () => {
+    const pool = buildResearchPool([
+      searchBlock('b1', [
+        card('a1', 'Modern Paper', { arxivId: 'arXiv:2401.00001V2' }),
+        card('o1', 'Legacy Paper', { arxivId: 'HEP-TH/9901001v1' })
+      ]),
+      searchBlock('b2', [
+        card('a2', 'Different Display Title', { doi: '10.48550/arXiv.2401.00001', sources: ['openalex'] }),
+        card('o2', 'Another Title', { arxivId: 'hep-th/9901001v3', sources: ['semantic_scholar'] })
+      ])
+    ])
+    expect(pool.entries).toHaveLength(2)
+    expect(pool.entries[0]?.hits).toBe(2)
+    expect(pool.entries[1]?.hits).toBe(2)
+  })
 })

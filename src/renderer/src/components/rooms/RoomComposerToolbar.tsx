@@ -1,6 +1,12 @@
 import type { ReactElement, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AtSign, BarChart3, ChevronDown, FolderOpen, LoaderCircle, Paperclip, Plus, ArrowUp, Square } from 'lucide-react'
+import { AtSign, ChevronDown, LoaderCircle, Paperclip, Square } from 'lucide-react'
+import {
+  KubaiArrowUp as ArrowUp,
+  KubaiBarChart as BarChart3,
+  KubaiFolderOpen as FolderOpen,
+  KubaiPlus as Plus
+} from '../icons/kubai-main-icons'
 import type { Room, RoomTask, SendRoomMessage } from '@shared/rooms-api'
 import { RoomEmojiPicker } from './RoomEmojiPicker'
 import { RoomPopover } from './RoomPopover'

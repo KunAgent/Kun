@@ -1,11 +1,20 @@
 import { Fragment, lazy, Suspense, useMemo, useRef, useState, type ReactNode } from 'react'
-import { FileEdit, Folders, Globe2, IdCard, MessagesSquare, Shirt, Users } from 'lucide-react'
+import { Brain, Radar, Users } from 'lucide-react'
+import {
+  KubaiFileDiff as FileEdit,
+  KubaiFolders as Folders,
+  KubaiGlobe as Globe2,
+  KubaiIdBadge as IdCard,
+  KubaiMessagesSquare as MessagesSquare,
+  KubaiShirt as Shirt
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { AgentDirectActivity, Room, RoomContentReference, RoomMessage } from '@shared/rooms-api'
 import type { ChatBlock } from '../../agent/types'
 import { chatBlockFromItem } from '../../agent/kun-mapper-events'
 import { BUILTIN_RIGHT_PANEL_IDS, type RightPanelContributionId } from '../../extensions/contribution-ids'
 import { CodeRightPanelTabs, codeRightTabDomIds } from '../workbench/CodeRightPanelTabs'
+import { isRemoteWeb } from '../../lib/remote-mobile'
 import { WorkbenchFileTreeSidePanel } from '../workbench/WorkbenchFileTreeSidePanel'
 import type { ChatFileTreeReference } from '../chat/ChatFileTreePanel'
 import type { WorkbenchFileTreeSidePanelView } from '../workbench/useWorkbenchFileTreeController'
@@ -14,12 +23,13 @@ import { WorkbenchSideRailDivider, WorkbenchSideRailSurface, sideRailButtonClass
 import { RailPortal } from '../workbench/rail-slot'
 import { RailCollapseButton, useRailCollapseStore } from '../workbench/rail-collapse'
 import { useRoomWorkbenchLayout } from './useRoomWorkbenchLayout'
-import { CONVERSATION_INFO_TAB, ROOM_COLLABORATION_TAB, type RoomWorkbenchPanel } from './useRoomWorkbenchPanel'
+import { AGENT_MEMORY_TAB, CONVERSATION_INFO_TAB, ROOM_AUTOMATIONS_TAB, ROOM_COLLABORATION_TAB, type RoomWorkbenchPanel } from './useRoomWorkbenchPanel'
 import { useRoomRun } from './useRoomRun'
 import { presentRoomRunItems } from './room-run-presentation'
 import { RoomAgentBrowser } from './RoomAgentBrowser'
 import { RoomDirectFiles } from './RoomDirectChat'
 import type { FilePreviewHostTabActions, FilePreviewHostTabs, FilePreviewHostTabsBridge } from '../workspace-file-preview-host-tabs'
+import { WorkbenchSurfaceErrorBoundary } from '../WorkbenchSurfaceErrorBoundary'
 import './rooms-workbench.css'
 
 const WorkspaceFilePreviewPanel = lazy(() => import('../WorkspaceFilePreviewPanel').then((value) => ({ default: value.WorkspaceFilePreviewPanel })))
@@ -42,6 +52,11 @@ export type RoomWorkbenchRightPanelProps = {
   collaborationTitle?: string
   info?: ReactNode
   infoTitle?: string
+  memory?: ReactNode
+  memoryTitle?: string
+  memoryBadgeCount?: number
+  automations?: ReactNode
+  automationsTitle?: string
   contentPreview?: ReactNode
   contentPreviewTitle?: string
   panel: RoomWorkbenchPanel
@@ -53,7 +68,8 @@ export type RoomWorkbenchRightPanelProps = {
 /** Both room surfaces use the Code file, browser and changes components. */
 export function RoomWorkbenchRightPanel({
   room, directWorkspace, directActivity, directError, selectedRunId, onRefreshDirect, onCurrentBrowser, onOpenContent, runId, messages, collaboration, panel,
-  onCollaborationOpen, onCollaborationClose, onAddReference, collaborationTitle, contentPreview, contentPreviewTitle, info, infoTitle
+  onCollaborationOpen, onCollaborationClose, onAddReference, collaborationTitle, contentPreview, contentPreviewTitle, info, infoTitle,
+  memory, memoryTitle, memoryBadgeCount = 0, automations, automationsTitle
 }: RoomWorkbenchRightPanelProps) {
   const { t } = useTranslation('common')
   const [privateFiles, setPrivateFiles] = useState<{ roomId?: string; workspace: boolean }>({ workspace: false })
@@ -84,24 +100,30 @@ export function RoomWorkbenchRightPanel({
     panel.closeTab(id)
   }
   const railCollapsed = useRailCollapseStore((state) => state.collapsed)
+  const showWardrobe = isRemoteWeb()
   // Same layout as the Code and Work rails: workspace tools, then the conversation's
-  // own tools, with the wardrobe pinned to the bottom.
-  const toolGroups = [[
+  // own tools. Remote web still pins its wardrobe to the bottom.
+  const toolGroups: Array<Array<{ id: RightPanelContributionId; label: string; icon: typeof Folders; badge?: number }>> = [[
     { id: BUILTIN_RIGHT_PANEL_IDS.files, label: t('rightPanelFiles'), icon: Folders },
     { id: BUILTIN_RIGHT_PANEL_IDS.changes, label: t('rightPanelChanges'), icon: FileEdit },
     { id: BUILTIN_RIGHT_PANEL_IDS.browser, label: t('rightPanelBrowserTool'), icon: Globe2 }
   ], [
     ...(room?.conversationKind === 'user_agent' ? [{ id: ROOM_COLLABORATION_TAB, label: t('roomsAgentSession'), icon: MessagesSquare }]
       : [{ id: ROOM_COLLABORATION_TAB, label: t('roomsWorkbenchCollaboration', { defaultValue: 'Collaboration' }), icon: Users }]),
+    ...(room && memory ? [{ id: AGENT_MEMORY_TAB, label: memoryTitle ?? t('rightPanelAgentMemory'), icon: Brain, badge: memoryBadgeCount }] : []),
+    ...(room && automations ? [{ id: ROOM_AUTOMATIONS_TAB, label: automationsTitle ?? t('rightPanelRoomAutomations'), icon: Radar }] : []),
     ...(room && info ? [{ id: CONVERSATION_INFO_TAB, label: infoTitle ?? t('conversationInfoTab'), icon: IdCard }] : [])
-  ], [
-    { id: BUILTIN_RIGHT_PANEL_IDS.wardrobe, label: t('rightPanelWardrobe'), icon: Shirt }
   ]]
+  if (showWardrobe) toolGroups.push([
+    { id: BUILTIN_RIGHT_PANEL_IDS.wardrobe, label: t('rightPanelWardrobe'), icon: Shirt }
+  ])
   const fileTitle = panel.contentTarget ? contentPreviewTitle ?? panel.contentTarget.reference.titleSnapshot
     : panel.fileTarget?.path.replaceAll('\\', '/').split('/').at(-1)
   const titles = {
     [ROOM_COLLABORATION_TAB]: collaborationTitle ?? t(room?.conversationKind === 'user_agent' ? 'roomsAgentSession' : 'roomsWorkbenchCollaboration'),
     [BUILTIN_RIGHT_PANEL_IDS.browser]: t('rightPanelBrowserTool'),
+    ...(memoryTitle ? { [AGENT_MEMORY_TAB]: memoryTitle } : {}),
+    ...(automationsTitle ? { [ROOM_AUTOMATIONS_TAB]: automationsTitle } : {}),
     ...(infoTitle ? { [CONVERSATION_INFO_TAB]: infoTitle } : {}),
     ...(fileTitle ? { [BUILTIN_RIGHT_PANEL_IDS.file]: fileTitle } : {})
   }
@@ -132,9 +154,16 @@ export function RoomWorkbenchRightPanel({
             aria-hidden={!active || undefined} inert={!active || undefined}
             className="absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden"
             style={!active ? { visibility: 'hidden', pointerEvents: 'none' } : undefined}>
+            <WorkbenchSurfaceErrorBoundary
+              surface={`room-right-tab:${id}`}
+              resetKey={`${room?.id ?? ''}:${id}`}
+              onClose={() => close(id)}
+            >
             <Suspense fallback={<div className="grid h-full place-content-center text-xs text-ds-muted">{t('roomsLoading')}</div>}>
               {id === BUILTIN_RIGHT_PANEL_IDS.wardrobe ? <RoomWardrobePanel active={active} />
-                : id === CONVERSATION_INFO_TAB ? info ?? null : id === ROOM_COLLABORATION_TAB ? collaboration ?? <div className="grid h-full place-content-center p-5 text-center text-xs text-ds-muted">
+                : id === AGENT_MEMORY_TAB ? memory ?? null
+                  : id === ROOM_AUTOMATIONS_TAB ? automations ?? null
+                    : id === CONVERSATION_INFO_TAB ? info ?? null : id === ROOM_COLLABORATION_TAB ? collaboration ?? <div className="grid h-full place-content-center p-5 text-center text-xs text-ds-muted">
                 <button className="rooms-workbench-empty-action" onClick={onCollaborationOpen}>{titles[ROOM_COLLABORATION_TAB]}</button>
               </div> : id === BUILTIN_RIGHT_PANEL_IDS.files ? <>
                 {room?.conversationKind === 'user_agent' ? <div className="rooms-private-file-tabs" role="group" aria-label={t('directFiles')}>
@@ -146,7 +175,7 @@ export function RoomWorkbenchRightPanel({
                 workspaceRoot={workspaceRoot} extraWorkspaceRoots={extraRoots}
                 designWorkspaceRoot={workspaceRoot} designDocuments={[]}
                 selectedTarget={panel.fileTarget} onViewChange={setFileView}
-                onPreviewFile={(path, root) => panel.previewFile({ path, workspaceRoot: root ?? workspaceRoot })}
+                onPreviewFile={(path, root, edit) => panel.previewFile({ path, workspaceRoot: root ?? workspaceRoot, ...(edit ? { editRequest: { kind: 'create' } } : {}) })}
                 onAddReference={(reference) => onAddReference?.(reference)}
               />}
               </> : id === BUILTIN_RIGHT_PANEL_IDS.file ? panel.contentTarget ? contentPreview : <WorkspaceFilePreviewPanel
@@ -167,6 +196,7 @@ export function RoomWorkbenchRightPanel({
                 {t('roomsWorkbenchNoRun', { defaultValue: 'Select an Agent session to inspect its changes.' })}
               </div> : null}
             </Suspense>
+            </WorkbenchSurfaceErrorBoundary>
           </div>
         })}
     </WorkbenchRightSidebar> : null}
@@ -175,15 +205,19 @@ export function RoomWorkbenchRightPanel({
         <RailCollapseButton />
         <WorkbenchSideRailDivider />
         {toolGroups.map((group, index) => <Fragment key={index}>
-          {index === toolGroups.length - 1 ? <span className="flex-1" aria-hidden="true" /> : null}
+          {showWardrobe && index === toolGroups.length - 1 ? <span className="flex-1" aria-hidden="true" /> : null}
           {index > 0 ? <WorkbenchSideRailDivider /> : null}
-          {group.map(({ id, label, icon: Icon }) => <button key={id} type="button"
+          {group.map(({ id, label, icon: Icon, badge }) => <button key={id} type="button"
             className={sideRailButtonClass(tabs.expanded && tabs.activeId === id)} aria-label={label} data-tooltip={label}
-            data-room-tool={id === BUILTIN_RIGHT_PANEL_IDS.browser ? 'browser' : id === CONVERSATION_INFO_TAB ? 'info' : id === ROOM_COLLABORATION_TAB ? 'session'
+            data-room-tool={id === BUILTIN_RIGHT_PANEL_IDS.browser ? 'browser' : id === AGENT_MEMORY_TAB ? 'memory' : id === ROOM_AUTOMATIONS_TAB ? 'automations'
+              : id === CONVERSATION_INFO_TAB ? 'info' : id === ROOM_COLLABORATION_TAB ? 'session'
               : id === BUILTIN_RIGHT_PANEL_IDS.wardrobe ? 'wardrobe' : undefined}
             aria-pressed={tabs.expanded && tabs.activeId === id}
             onClick={() => tabs.expanded && tabs.activeId === id ? panel.collapse() : open(id)}>
             <Icon className="h-4 w-4" strokeWidth={1.75} />
+            {badge && badge > 0 ? <span className="rooms-rail-memory-badge" data-rail-badge={badge} aria-hidden="true">
+              {badge > 9 ? '9+' : badge}
+            </span> : null}
           </button>)}
         </Fragment>)}
       </WorkbenchSideRailSurface>

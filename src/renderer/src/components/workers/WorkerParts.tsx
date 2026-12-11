@@ -1,60 +1,39 @@
 import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertCircle, ArrowUp, Check, HelpCircle, Loader2 } from 'lucide-react'
+import { ArrowUp, HelpCircle, Loader2 } from 'lucide-react'
 import type { AdeQuestionRecord } from '@shared/ade-teams'
-import { AgentIcon } from '../agent-icon'
-import { workerHue, type WorkerStatusKind } from './worker-presentation'
+import { KubaiLineIcon } from '../icons/kubai-line-icon'
+import type { KubaiLineIconName } from '../icons/kubai-line-data'
+import type { WorkerStatusKind } from './worker-presentation'
 import { WorkerSeatGlyph } from './worker-seat'
 
 const AVATAR_CLASS = { 24: 'h-6 w-6', 32: 'h-8 w-8', 36: 'h-9 w-9' } as const
-const AVATAR_GLYPH = { 24: 12, 32: 15, 36: 17 } as const
+const AVATAR_GLYPH = { 24: 14, 32: 18, 36: 20 } as const
 
-/**
- * A member's seat: a solid hue tile with the seat glyph. Status sits on the
- * tile instead of a text line: a spinning accent ring while it works, an
- * amber ring while it waits on you, a green or red badge once it settles.
- */
-export function WorkerAvatar({
-  workerId,
-  seat,
-  status,
-  harnessId,
-  size = 32
-}: {
-  workerId: string
-  seat: number
-  /** An external harness (Codex, Claude Code…) shows its mark in the corner; Kun's own does not. */
-  harnessId?: string
-  status?: WorkerStatusKind
-  size?: 24 | 32 | 36
-}): ReactElement {
-  const ring = status === 'working' ? 'running'
-    : status === 'question' || status === 'approval' || status === 'waiting' ? 'warning'
-      : undefined
-  const badge = status === 'done' ? 'success' : status === 'failed' ? 'danger' : undefined
+/** A seat identifies the member independently of engine and status. */
+export function WorkerAvatar({ seat, size = 32 }: { seat: number; size?: 24 | 32 | 36 }): ReactElement {
   return (
-    <span
-      className={`ds-worker-avatar ${AVATAR_CLASS[size]}`}
-      data-hue={workerHue(workerId)}
-      data-ring={ring}
-      data-status={status}
-      aria-hidden
-    >
-      {harnessId && harnessId !== 'kun' ? (
-        <span className="ds-worker-avatar-harness" data-harness={harnessId}>
-          <AgentIcon harnessId={harnessId} size={size === 24 ? 8 : 10} />
-        </span>
-      ) : null}
+    <span className={`ds-worker-avatar ${AVATAR_CLASS[size]}`} data-size={size} aria-hidden>
       <WorkerSeatGlyph seat={seat} size={AVATAR_GLYPH[size]} />
-      {badge ? (
-        <span className="ds-worker-avatar-badge" data-tone={badge}>
-          {badge === 'success'
-            ? <Check strokeWidth={3.2} aria-hidden />
-            : <AlertCircle strokeWidth={3} aria-hidden />}
-        </span>
-      ) : null}
     </span>
   )
+}
+
+const STATUS_ICONS: Partial<Record<WorkerStatusKind, KubaiLineIconName>> = {
+  working: 'rotate-cw',
+  question: 'clock',
+  approval: 'clock',
+  waiting: 'clock',
+  done: 'check-check',
+  failed: 'triangle-alert'
+}
+
+/** Decorative mark paired with the visible, localized status. */
+export function WorkerStatusIcon({ kind }: { kind: WorkerStatusKind }): ReactElement | null {
+  const name = STATUS_ICONS[kind]
+  return name ? (
+    <KubaiLineIcon name={name} size={14} variant="outline" trigger="none" className="ds-worker-status-icon shrink-0" aria-hidden />
+  ) : null
 }
 
 /**

@@ -1,4 +1,5 @@
 import { dailyNoteAttachmentLine } from '../../contracts/daily-notes-attachments.js'
+import { cutDailyNoteTask } from '../../contracts/daily-note-outline.js'
 import { accountNoteDirectory, verifiedRemoteNoteDirectory } from '../../adapters/file/account-note-directory.js'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -72,18 +73,6 @@ function formatPlainNotesInsert(markdown: string, indent: number, notes: readonl
   if (cleaned.length === 0) return ''
   const pad = ' '.repeat(indent + 2)
   return eol + cleaned.map((line) => pad + line).join(eol)
-}
-
-function cutTaskSubtree(markdown: string, task: DailyNoteTask): { remaining: string; block: string } {
-  const block = markdown.slice(task.lineFrom, task.subtreeEnd)
-  let cutFrom = task.lineFrom
-  let cutTo = task.subtreeEnd
-  if (markdown.slice(cutTo, cutTo + 2) === '\r\n') cutTo += 2
-  else if (markdown[cutTo] === '\n') cutTo += 1
-  else if (cutFrom > 0 && markdown[cutFrom - 1] === '\n') {
-    cutFrom -= markdown[cutFrom - 2] === '\r' ? 2 : 1
-  }
-  return { remaining: markdown.slice(0, cutFrom) + markdown.slice(cutTo), block }
 }
 
 function appendRawBlock(markdown: string, block: string): string {
@@ -392,7 +381,7 @@ export class RemoteDailyNotes {
 
         if (p.moveToDay !== undefined) {
           const destCurrent = await notes.readMarkdown(p.moveToDay)
-          const { remaining, block } = cutTaskSubtree(current, target)
+          const { remaining, block } = cutDailyNoteTask(current, target)
           const destNext = appendRawBlock(destCurrent, block)
           await write(p.moveToDay, destNext)
           await write(p.day, remaining)
@@ -416,7 +405,7 @@ export class RemoteDailyNotes {
         }
         const target = parseDailyNoteTasks(current).find((task) => task.line === p.line)
         if (!target) throw new RemoteNoEffect('NOT_FOUND')
-        const { remaining } = cutTaskSubtree(current, target)
+        const { remaining } = cutDailyNoteTask(current, target)
         await write(p.day, remaining)
         return () => this.formatPage(p.day, remaining)
       }

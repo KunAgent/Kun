@@ -10,20 +10,22 @@ import {
   Grid3X3,
   Hexagon,
   Image,
-  Layers3,
-  LayoutGrid,
   Monitor,
   Palette,
   PanelsTopLeft,
-  Settings2,
   ShoppingBag,
-  Smartphone,
-  Sparkles,
   SquareStack,
   Triangle,
-  Zap,
   type LucideIcon
 } from 'lucide-react'
+import {
+  KubaiLayers as Layers3,
+  KubaiLayoutGrid as LayoutGrid,
+  KubaiSliders as Settings2,
+  KubaiSmartphone as Smartphone,
+  KubaiSparkles as Sparkles,
+  KubaiZap as Zap
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { DESIGN_SYSTEM_PRESETS, type DesignSystemPreset } from '@shared/app-settings'
 import { DESIGN_SYSTEM_DISPLAY } from '../../design/design-context'

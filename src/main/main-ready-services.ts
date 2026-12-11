@@ -109,6 +109,7 @@ import {
   revealMainWindow,
   syncTray
 } from './main-tray'
+import { assertTrustedWorkbenchSender } from './ipc/app-ipc-handler-utils'
 
 export interface MainServices {
   initial: AppSettingsV1
@@ -228,7 +229,8 @@ export async function initializeMainServices(input: {
       revision: number
       value: ReturnType<typeof parseSharedClientState>
     } | null = null
-    ipcMain.handle('shared-client-state:get', async () => {
+    ipcMain.handle('shared-client-state:get', async (event) => {
+      assertTrustedWorkbenchSender(event, () => mainState.mainWindow)
       const snapshot = await sharedClientStateDocument.readIfChanged(sharedClientStateCache?.etag)
       if ('unchanged' in snapshot && sharedClientStateCache) {
         sharedClientStateCache.revision = snapshot.revision
@@ -239,7 +241,8 @@ export async function initializeMainServices(input: {
       sharedClientStateCache = full.etag ? { etag: full.etag, revision: full.revision, value } : null
       return { revision: full.revision, value }
     })
-    ipcMain.handle('shared-client-state:put', async (_event, input: unknown) => {
+    ipcMain.handle('shared-client-state:put', async (event, input: unknown) => {
+      assertTrustedWorkbenchSender(event, () => mainState.mainWindow)
       const parsed = parseSharedClientStateWrite(input)
       const committed = await sharedClientStateDocument.write(
         parsed.expectedRevision,

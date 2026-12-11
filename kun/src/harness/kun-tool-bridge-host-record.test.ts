@@ -155,6 +155,98 @@ describe('KunToolBridgeHost result item recording', () => {
       mcpAppArguments: { title: 'Disabled' }
     })
   })
+
+  it('streams live fast_context progress into one canonical item with bridgedHarnessId and finalizes terminal errors once started', async () => {
+    const applied: Array<Record<string, unknown>> = []
+    const updated: Array<{ id: string; patch: Record<string, unknown> }> = []
+    const acpThread = {
+      ...thread,
+      turns: [{ ...thread.turns[0]!, harnessId: 'antigravity' }]
+    } as unknown as ThreadRecord
+
+    let mode: 'complete' | 'fail-after-start' | 'reject-before-start' | 'abort-throw' = 'complete'
+    const toolHost: ToolHost = {
+      id: 'fake',
+      listTools: async () => [],
+      execute: async (call, _context, onUpdate) => {
+        if (mode === 'reject-before-start') {
+          return {
+            item: { kind: 'tool_result', id: 'native_rej', toolName: call.toolName, output: { error: 'fast_context_scope_required' }, isError: true, status: 'failed' },
+            approved: true
+          } as never
+        }
+        await onUpdate?.({
+          kind: 'tool_result', id: 'partial', turnId: 'turn_1', threadId: 'thread_1', callId: call.callId,
+          toolName: 'fast_context', output: { status: 'queued', childId: 'child_1', launcher: 'fast_context' }, isError: false, status: 'running'
+        } as never)
+        await onUpdate?.({
+          kind: 'tool_result', id: 'partial', turnId: 'turn_1', threadId: 'thread_1', callId: call.callId,
+          toolName: 'fast_context', output: { status: 'running', childId: 'child_1', launcher: 'fast_context', model: 'step-5' }, isError: false, status: 'running'
+        } as never)
+        if (mode === 'complete') {
+          await onUpdate?.({
+            kind: 'tool_result', id: 'partial', turnId: 'turn_1', threadId: 'thread_1', callId: call.callId,
+            toolName: 'fast_context', output: { status: 'completed', childId: 'child_1', evidencePack: { version: 1, tasks: [], uncertainties: [] } }, isError: false, status: 'running'
+          } as never)
+        }
+        if (mode === 'abort-throw') throw new Error('aborted by client')
+        if (mode === 'fail-after-start') {
+          return {
+            item: { kind: 'tool_result', id: 'native_fail', toolName: 'fast_context', output: { status: 'aborted', childId: 'child_1', error: 'cancelled' }, isError: true, status: 'failed' },
+            approved: true
+          } as never
+        }
+        return {
+          item: { kind: 'tool_result', id: 'native_ok', toolName: 'fast_context', output: { status: 'completed', childId: 'child_1', evidencePack: { version: 1, tasks: [], uncertainties: [] } }, isError: false, status: 'completed' },
+          approved: true
+        } as never
+      }
+    }
+    let seq = 0
+    const host = createKunToolBridgeHost({
+      threadStore: { get: async () => acpThread } as never,
+      sessionStore: {} as never,
+      registry: { listTools: () => [] } as never,
+      toolHost,
+      turns: {
+        applyItem: async (_threadId: string, item: never) => { applied.push(item) },
+        updateItem: async (_threadId: string, id: string, patch: never) => { updated.push({ id, patch }); return patch as never }
+      } as never,
+      events: { record: async () => undefined } as never,
+      ids: { next: (prefix: string) => `${prefix}_${++seq}` },
+      defaultApprovalPolicy: 'never',
+      recordResultItemTools: new Set(['fast_context']),
+      nowIso: () => '2026-12-10T00:00:05.000Z'
+    })
+
+    await host.execute('thread_1', 'turn_1', { toolName: 'fast_context', args: {}, callId: 'mcp_1', signal: new AbortController().signal })
+    expect(applied).toHaveLength(1)
+    expect(applied[0]).toMatchObject({ id: 'item_toolresult_turn_1_mcp_1_kun_1', status: 'running', meta: { bridgedHarnessId: 'antigravity' } })
+    expect(updated.map((entry) => ({ id: entry.id, status: entry.patch.status }))).toEqual([
+      { id: 'item_toolresult_turn_1_mcp_1_kun_1', status: 'running' },
+      { id: 'item_toolresult_turn_1_mcp_1_kun_1', status: 'completed' },
+      { id: 'item_toolresult_turn_1_mcp_1_kun_1', status: 'completed' }
+    ])
+
+    mode = 'reject-before-start'
+    const beforeReject = applied.length
+    await host.execute('thread_1', 'turn_1', { toolName: 'fast_context', args: {}, callId: 'mcp_2', signal: new AbortController().signal })
+    expect(applied).toHaveLength(beforeReject)
+
+    mode = 'fail-after-start'
+    await host.execute('thread_1', 'turn_1', { toolName: 'fast_context', args: {}, callId: 'mcp_3', signal: new AbortController().signal })
+    expect(updated.at(-1)).toMatchObject({ id: 'item_toolresult_turn_1_mcp_3_kun_2', patch: { status: 'aborted', isError: true } })
+
+    mode = 'abort-throw'
+    const controller = new AbortController()
+    controller.abort('mcp_cancelled')
+    const thrown = await host.execute('thread_1', 'turn_1', { toolName: 'fast_context', args: {}, callId: 'mcp_4', signal: controller.signal })
+    expect(thrown.isError).toBe(true)
+    expect(updated.at(-1)).toMatchObject({
+      id: 'item_toolresult_turn_1_mcp_4_kun_3',
+      patch: { status: 'aborted', isError: true, finishedAt: '2026-12-10T00:00:05.000Z' }
+    })
+  })
 })
 
 

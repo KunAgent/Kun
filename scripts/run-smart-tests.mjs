@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildQuietSpawnSpec, npmCommand, runQuietCommand } from './lib/quiet-exec.mjs'
@@ -213,6 +213,14 @@ function hasTestNameFilter(passthrough) {
   )
 }
 
+function hasCustomOutputFile(passthrough) {
+  return passthrough.some((arg) => arg === '--outputFile' || arg.startsWith('--outputFile='))
+}
+
+function hasCustomReporter(passthrough) {
+  return passthrough.some((arg) => arg === '--reporter' || arg.startsWith('--reporter='))
+}
+
 function readPassingFilesFromVitestJson(jsonPath) {
   try {
     const report = JSON.parse(readFileSync(jsonPath, 'utf8'))
@@ -228,6 +236,21 @@ function readPassingFilesFromVitestJson(jsonPath) {
   }
 }
 
+export function readPassingFilesFromVitestJsonDir(dirPath) {
+  const passed = new Set()
+  try {
+    for (const entry of readdirSync(dirPath)) {
+      if (!entry.endsWith('.json')) continue
+      for (const file of readPassingFilesFromVitestJson(join(dirPath, entry))) {
+        passed.add(file)
+      }
+    }
+  } catch {
+    return []
+  }
+  return [...passed]
+}
+
 function runGuiTests(files, allGuiFilesCount, options, passthrough, canRecordCache) {
   const vitestBin = join(ROOT, 'node_modules', 'vitest', 'vitest.mjs')
   mkdirSync(CACHE_DIR, { recursive: true })
@@ -237,27 +260,32 @@ function runGuiTests(files, allGuiFilesCount, options, passthrough, canRecordCac
     : chunkList(files, process.platform === 'win32' ? 120 : 600)
 
   let finalStatus = 0
-  const passedFiles = []
+  const passedFiles = new Set()
+  const preserveReporter = hasCustomReporter(passthrough)
   for (let i = 0; i < batches.length; i += 1) {
     const batch = batches[i]
     const jsonReport = join(CACHE_DIR, `last-gui-${process.pid}-${i}.json`)
     const args = [vitestBin, 'run', ...batch, ...passthrough]
     if (canRecordCache) {
-      args.push('--reporter=default', '--reporter=json', `--outputFile=${jsonReport}`)
+      if (!preserveReporter) args.push('--reporter=default')
+      args.push('--reporter=json', `--outputFile=${jsonReport}`)
     }
-    const result = runQuietCommand(process.execPath, args, {
-      cwd: ROOT,
-      mode: options.mode,
-      workers: options.workers,
-      maxOldSpaceMb: options.maxOldSpaceMb
-    })
-    if (canRecordCache) {
-      passedFiles.push(...readPassingFilesFromVitestJson(jsonReport))
+    try {
+      const result = runQuietCommand(process.execPath, args, {
+        cwd: ROOT,
+        mode: options.mode,
+        workers: options.workers,
+        maxOldSpaceMb: options.maxOldSpaceMb
+      })
+      if (canRecordCache) {
+        for (const file of readPassingFilesFromVitestJson(jsonReport)) passedFiles.add(file)
+      }
+      if ((result.status ?? 1) !== 0) finalStatus = result.status ?? 1
+    } finally {
+      rmSync(jsonReport, { force: true })
     }
-    rmSync(jsonReport, { force: true })
-    if ((result.status ?? 1) !== 0) finalStatus = result.status ?? 1
   }
-  return { status: finalStatus, passedFiles }
+  return { status: finalStatus, passedFiles: [...passedFiles] }
 }
 
 function chunkList(items, size) {
@@ -271,27 +299,57 @@ function chunkList(items, size) {
 function runKunTests(files, allKunFilesCount, options, passthrough, canRecordCache) {
   const kunDir = join(ROOT, 'kun')
   const runner = join(kunDir, 'scripts', 'run-tests.mjs')
+  mkdirSync(CACHE_DIR, { recursive: true })
   const runningFull = files.length === allKunFilesCount && passthrough.length === 0
   const relFiles = files.map((file) => file.replace(/^kun\//, ''))
-  const args = runningFull ? [runner] : [runner, ...relFiles, ...passthrough]
-  const result = runQuietCommand(process.execPath, args, {
-    cwd: kunDir,
-    mode: options.mode,
-    workers: options.workers,
-    maxOldSpaceMb: options.maxOldSpaceMb
-  })
-  const status = result.status ?? 1
-  return { status, passedFiles: canRecordCache && status === 0 ? files : [] }
+  const batches = runningFull
+    ? [[]]
+    : chunkList(relFiles, process.platform === 'win32' ? 120 : 600)
+
+  let finalStatus = 0
+  const passedFiles = new Set()
+  for (let i = 0; i < batches.length; i += 1) {
+    const batch = batches[i]
+    const jsonDir = join(CACHE_DIR, `last-kun-${process.pid}-${i}`)
+    const args = runningFull ? [runner] : [runner, ...batch, ...passthrough]
+    const env = canRecordCache
+      ? { ...process.env, KUN_VITEST_JSON_DIR: jsonDir }
+      : process.env
+    try {
+      const result = runQuietCommand(process.execPath, args, {
+        cwd: kunDir,
+        env,
+        mode: options.mode,
+        workers: options.workers,
+        maxOldSpaceMb: options.maxOldSpaceMb
+      })
+      const status = result.status ?? 1
+      if (canRecordCache) {
+        const reported = readPassingFilesFromVitestJsonDir(jsonDir)
+        if (reported.length > 0) {
+          for (const file of reported) passedFiles.add(file)
+        } else if (status === 0) {
+          const fallback = runningFull ? files : batch.map((file) => `kun/${file}`)
+          for (const file of fallback) passedFiles.add(file)
+        }
+      }
+      if (status !== 0) finalStatus = status
+    } finally {
+      rmSync(jsonDir, { recursive: true, force: true })
+    }
+  }
+  return { status: finalStatus, passedFiles: [...passedFiles] }
 }
 
 function runScriptTests(files, options, canRecordCache) {
   const rootScripts = files.filter((file) => !file.startsWith('kun/'))
   const kunScripts = files.filter((file) => file.startsWith('kun/'))
+  const concurrencyFlag = `--test-concurrency=${Math.max(1, options.workers)}`
   const passedFiles = []
   let finalStatus = 0
 
   if (rootScripts.length > 0) {
-    const res = runQuietCommand(process.execPath, ['--test', ...rootScripts], {
+    const res = runQuietCommand(process.execPath, ['--test', concurrencyFlag, ...rootScripts], {
       cwd: ROOT,
       mode: options.mode,
       workers: options.workers,
@@ -305,7 +363,7 @@ function runScriptTests(files, options, canRecordCache) {
   }
   if (kunScripts.length > 0) {
     const rel = kunScripts.map((file) => file.replace(/^kun\//, ''))
-    const res = runQuietCommand(process.execPath, ['--test', ...rel], {
+    const res = runQuietCommand(process.execPath, ['--test', concurrencyFlag, ...rel], {
       cwd: join(ROOT, 'kun'),
       mode: options.mode,
       workers: options.workers,
@@ -389,7 +447,7 @@ function main() {
   if (!options.suites.has('scripts')) selected.scripts = []
   if (!options.suites.has('packages')) selected.packages = []
 
-  const canRecordCache = !hasTestNameFilter(options.passthrough)
+  const canRecordCache = !hasTestNameFilter(options.passthrough) && !hasCustomOutputFile(options.passthrough)
   const useCache = options.useCache && canRecordCache
 
   const guiPart = partitionByCache(

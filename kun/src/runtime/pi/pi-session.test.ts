@@ -27,6 +27,11 @@ function fakeTransport() {
     onClose: () => () => undefined,
     write: (value: unknown) => {
       writes.push(value)
+      const record = value as { id?: unknown; type?: unknown }
+      if (record.type === 'get_session_stats' && typeof record.id === 'string') {
+        const reply = { id: record.id, type: 'response', command: 'get_session_stats', success: true, data: {} }
+        queueMicrotask(() => frames.forEach((h) => h(reply, JSON.stringify(reply))))
+      }
       return Promise.resolve()
     }
   } as unknown as JsonlTransport

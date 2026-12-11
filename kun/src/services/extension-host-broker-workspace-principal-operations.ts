@@ -1,9 +1,28 @@
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { z } from 'zod'
 import { WorkspaceFileSchema, type ProviderBinding } from '@kun/extension-api'
 import type { JsonValue } from '../extensions/types.js'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
 import { type ExtensionHostBroker, expandProviderPermissions, confinedWorkspacePath } from './extension-host-broker-core.js'
+
+const MAX_WORKSPACE_FILE_BYTES = 8 * 1024 * 1024
+const WORKSPACE_READ_CHUNK_BYTES = 64 * 1024
+
+async function readBoundedFileHandle(handle: FileHandle, maxBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let total = 0
+  while (true) {
+    const toRead = Math.min(WORKSPACE_READ_CHUNK_BYTES, maxBytes - total + 1)
+    const buffer = Buffer.allocUnsafe(toRead)
+    const { bytesRead } = await handle.read(buffer, 0, toRead, null)
+    if (bytesRead === 0) break
+    total += bytesRead
+    if (total > maxBytes) throw new Error('workspace read exceeds 8 MiB')
+    chunks.push(bytesRead === buffer.byteLength ? buffer : buffer.subarray(0, bytesRead))
+  }
+  return Buffer.concat(chunks, total)
+}
 
 export const extensionHostBrokerWorkspacePrincipalOperations = {
 async workspace(this: ExtensionHostBroker, principal: ExtensionPrincipal, method: string, params: JsonValue) {
@@ -11,8 +30,14 @@ async workspace(this: ExtensionHostBroker, principal: ExtensionPrincipal, method
       const input = WorkspaceFileSchema.parse(params)
       const target = await confinedWorkspacePath(principal, input.path, true)
       const content = input.encoding === 'base64' ? Buffer.from(input.content, 'base64') : Buffer.from(input.content)
-      if (content.byteLength > 8 * 1024 * 1024) throw new Error('workspace write exceeds 8 MiB')
-      await writeFile(target, content)
+      if (content.byteLength > MAX_WORKSPACE_FILE_BYTES) throw new Error('workspace write exceeds 8 MiB')
+      const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0)
+      const handle = await open(target, flags, 0o600)
+      try {
+        await handle.writeFile(content)
+      } finally {
+        await handle.close()
+      }
       return null
     }
     const input = z.strictObject({
@@ -21,8 +46,16 @@ async workspace(this: ExtensionHostBroker, principal: ExtensionPrincipal, method
     }).parse(params)
     const target = await confinedWorkspacePath(principal, input.path, false)
     if (method === 'workspace.readFile') {
-      const content = await readFile(target)
-      if (content.byteLength > 8 * 1024 * 1024) throw new Error('workspace read exceeds 8 MiB')
+      const handle = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      let content: Buffer
+      try {
+        const info = await handle.stat()
+        if (!info.isFile()) throw new Error('workspace path is not a regular file')
+        if (info.size > MAX_WORKSPACE_FILE_BYTES) throw new Error('workspace read exceeds 8 MiB')
+        content = await readBoundedFileHandle(handle, MAX_WORKSPACE_FILE_BYTES)
+      } finally {
+        await handle.close()
+      }
       return {
         path: input.path,
         content: (input.encoding ?? 'utf8') === 'base64' ? content.toString('base64') : content.toString('utf8'),

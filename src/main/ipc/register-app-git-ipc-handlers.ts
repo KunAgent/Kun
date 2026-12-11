@@ -1,5 +1,6 @@
 import {
-  ipcMain
+  ipcMain,
+  type IpcMainInvokeEvent
 } from 'electron'
 import {
   gitBranchPayloadSchema,
@@ -58,10 +59,19 @@ import {
   openEditorPath
 } from '../services/workspace-service'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
-import { parseIpcPayload } from './app-ipc-handler-utils'
+import { assertTrustedWorkbenchSender, parseIpcPayload } from './app-ipc-handler-utils'
 
 export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions): void {
-  const { store, runtimeRequest } = options
+  const { store, getMainWindow, runtimeRequest } = options
+  const handleTrusted = <TArgs extends unknown[], TResult>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+  ): void => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedWorkbenchSender(event, getMainWindow)
+      return listener(event, ...(args as TArgs))
+    })
+  }
   const resolveKunThreadsDataDir = async (): Promise<string> => {
     const settings = await store.load()
     const runtime = resolveKunRuntimeSettings(settings)
@@ -79,20 +89,20 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
     ...(cfg.maxTotalBytes !== undefined ? { maxTotalBytes: cfg.maxTotalBytes } : {}),
     ...(cfg.minFreeDiskBytes !== undefined ? { minFreeDiskBytes: cfg.minFreeDiskBytes } : {})
   })
-  ipcMain.handle('git:branches', async (_, workspaceRoot: unknown) =>
+  handleTrusted('git:branches', async (_, workspaceRoot: unknown) =>
     getGitBranches(parseIpcPayload('git:branches', workspaceRootSchema, workspaceRoot))
   )
-  ipcMain.handle('git:status-files', async (_, workspaceRoot: unknown) =>
+  handleTrusted('git:status-files', async (_, workspaceRoot: unknown) =>
     getGitFileStatus(parseIpcPayload('git:status-files', workspaceRootSchema, workspaceRoot))
   )
-  ipcMain.handle(
+  handleTrusted(
     'git:switch-branch',
     async (_, payload: unknown) => {
       const request = parseIpcPayload('git:switch-branch', gitBranchPayloadSchema, payload)
       return switchGitBranch(request.workspaceRoot, request.branch)
     }
   )
-  ipcMain.handle(
+  handleTrusted(
     'git:create-and-switch-branch',
     async (_, payload: unknown) => {
       const request = parseIpcPayload(
@@ -103,7 +113,7 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
       return createAndSwitchGitBranch(request.workspaceRoot, request.branch)
     }
   )
-  ipcMain.handle('git:checkpoint:create', async (_, payload: unknown) => {
+  handleTrusted('git:checkpoint:create', async (_, payload: unknown) => {
     const request = parseIpcPayload('git:checkpoint:create', gitCheckpointCreatePayloadSchema, payload)
     const settings = await store.load()
     if (!settings.checkpointCleanup.createEnabled) {
@@ -130,7 +140,7 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
       storage: resolveCheckpointStorageOptions(settings.checkpointCleanup)
     })
   })
-  ipcMain.handle('git:checkpoint:restore', async (_, payload: unknown) => {
+  handleTrusted('git:checkpoint:restore', async (_, payload: unknown) => {
     const request = parseIpcPayload('git:checkpoint:restore', gitCheckpointRestorePayloadSchema, payload)
     const settings = await store.load()
     return restoreGitCheckpoint({
@@ -153,31 +163,31 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
       }
     })
   })
-  ipcMain.handle(
+  handleTrusted(
     'git:checkout-branch-worktree',
     async (_, payload: unknown) => {
       const request = parseIpcPayload('git:checkout-branch-worktree', gitBranchPayloadSchema, payload)
       return checkoutGitBranchWorktree(request.workspaceRoot, request.branch)
     }
   )
-  ipcMain.handle(
+  handleTrusted(
     'git:create-branch-worktree',
     async (_, payload: unknown) => {
       const request = parseIpcPayload('git:create-branch-worktree', gitBranchPayloadSchema, payload)
       return createGitBranchWorktree(request.workspaceRoot, request.branch)
     }
   )
-  ipcMain.handle('git:branch-worktrees', async (_, payload: unknown) => {
+  handleTrusted('git:branch-worktrees', async (_, payload: unknown) => {
     const request = parseIpcPayload('git:branch-worktrees', worktreePoolSchema, payload)
     return listGitBranchWorktrees(request.projectPath, request.worktreeRoot)
   })
-  ipcMain.handle('git:remove-branch-worktree', async (_, payload: unknown) => {
+  handleTrusted('git:remove-branch-worktree', async (_, payload: unknown) => {
     const request = parseIpcPayload('git:remove-branch-worktree', gitWorktreeRemoveSchema, payload)
     return removeGitBranchWorktree(request)
   })
 
   // Worktree pool management
-  ipcMain.handle('worktree:acquire', async (_, payload: unknown) => {
+  handleTrusted('worktree:acquire', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:acquire', worktreeOptionalRootSchema, payload)
     return acquireWorktree({
       projectPath: r.projectPath,
@@ -187,15 +197,15 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
       worktreeRoot: r.worktreeRoot
     })
   })
-  ipcMain.handle('worktree:release', async (_, payload: unknown) => {
+  handleTrusted('worktree:release', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:release', worktreePoolIndexSchema, payload)
     return releaseWorktree({ projectPath: r.projectPath, poolIndex: r.poolIndex })
   })
-  ipcMain.handle('worktree:list', async (_, payload: unknown) => {
+  handleTrusted('worktree:list', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:list', worktreePoolSchema, payload)
     return listWorktrees({ projectPath: r.projectPath, worktreeRoot: r.worktreeRoot })
   })
-  ipcMain.handle('worktree:remove', async (_, payload: unknown) => {
+  handleTrusted('worktree:remove', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:remove', worktreePoolIndexSchema, payload)
     return removeWorktree({
       projectPath: r.projectPath,
@@ -203,15 +213,15 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
       worktreeRoot: r.worktreeRoot
     })
   })
-  ipcMain.handle('worktree:changes', async (_, payload: unknown) => {
+  handleTrusted('worktree:changes', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:changes', worktreePathSchema, payload)
     return getWorktreeChanges({ worktreePath: r.worktreePath })
   })
-  ipcMain.handle('worktree:commit', async (_, payload: unknown) => {
+  handleTrusted('worktree:commit', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:commit', worktreeCommitSchema, payload)
     return commitWorktree({ worktreePath: r.worktreePath, message: r.message })
   })
-  ipcMain.handle('worktree:merge', async (_, payload: unknown) => {
+  handleTrusted('worktree:merge', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:merge', worktreeMergeSchema, payload)
     return mergeWorktreeToMain({
       projectPath: r.projectPath,
@@ -220,15 +230,15 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
       worktreeRoot: r.worktreeRoot
     })
   })
-  ipcMain.handle('worktree:abort-merge', async (_, payload: unknown) => {
+  handleTrusted('worktree:abort-merge', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:abort-merge', worktreeProjectPathSchema, payload)
     return abortMerge({ projectPath: r.projectPath })
   })
-  ipcMain.handle('worktree:continue-merge', async (_, payload: unknown) => {
+  handleTrusted('worktree:continue-merge', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:continue-merge', worktreeContinueMergeSchema, payload)
     return continueMerge({ projectPath: r.projectPath, message: r.message })
   })
-  ipcMain.handle('worktree:sync', async (_, payload: unknown) => {
+  handleTrusted('worktree:sync', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:sync', worktreePoolIndexSchema, payload)
     return syncWorktreeFromMain({
       projectPath: r.projectPath,
@@ -236,21 +246,21 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
       worktreeRoot: r.worktreeRoot
     })
   })
-  ipcMain.handle('worktree:abort-rebase', async (_, payload: unknown) => {
+  handleTrusted('worktree:abort-rebase', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:abort-rebase', worktreePathSchema, payload)
     return abortRebase({ worktreePath: r.worktreePath })
   })
-  ipcMain.handle('worktree:cleanup', async (_, payload: unknown) => {
+  handleTrusted('worktree:cleanup', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:cleanup', worktreePoolSchema, payload)
     return cleanupWorktrees({ projectPath: r.projectPath, worktreeRoot: r.worktreeRoot })
   })
-  ipcMain.handle('worktree:find-available', async (_, payload: unknown) => {
+  handleTrusted('worktree:find-available', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:find-available', worktreePoolSchema, payload)
     return findAvailablePoolIndex({ projectPath: r.projectPath, worktreeRoot: r.worktreeRoot })
   })
 
-  ipcMain.handle('editor:list', async () => listEditorsResult())
-  ipcMain.handle('editor:open-path', async (_, payload: unknown) =>
+  handleTrusted('editor:list', async () => listEditorsResult())
+  handleTrusted('editor:open-path', async (_, payload: unknown) =>
     openEditorPath(parseIpcPayload('editor:open-path', openEditorPathPayloadSchema, payload))
   )
 

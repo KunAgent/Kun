@@ -33,7 +33,7 @@ export function resolveWriteMarkdownImage(
 ): WriteMarkdownImageResolution {
   const rawSrc = src?.trim() ?? ''
   const localPath = resolveWriteMarkdownResourcePath(rawSrc, filePath)
-  const fallbackSrc = resolveWriteMarkdownResource(rawSrc, filePath)
+  const fallbackSrc = rawSrc.startsWith('#') ? undefined : resolveWriteMarkdownResource(rawSrc, filePath)
   return {
     rawSrc,
     ...(fallbackSrc ? { fallbackSrc } : {}),
@@ -52,7 +52,8 @@ export function initialWriteMarkdownImageSrc(
 
 export async function loadWriteMarkdownImage(
   src: string | undefined,
-  filePath?: string | null
+  filePath?: string | null,
+  workspaceRoot?: string | null
 ): Promise<WriteMarkdownImageLoadResult> {
   const resolved = resolveWriteMarkdownImage(src, filePath)
   if (!resolved.localPath) {
@@ -75,8 +76,20 @@ export async function loadWriteMarkdownImage(
     }
   }
 
+  const trimmedWorkspaceRoot = workspaceRoot?.trim() ?? ''
+  if (!trimmedWorkspaceRoot) {
+    return {
+      ok: false,
+      localPath: resolved.localPath,
+      message: 'Workspace root is required to load local images.'
+    }
+  }
+
   try {
-    const result = await window.kunGui.readWorkspaceImage({ path: resolved.localPath })
+    const result = await window.kunGui.readWorkspaceImage({
+      path: resolved.localPath,
+      workspaceRoot: trimmedWorkspaceRoot
+    })
     if (result.ok) {
       return {
         ok: true,

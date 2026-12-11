@@ -1,3 +1,4 @@
+import type { ToolCallProviderMetadata } from '../../contracts/items.js'
 import type { UsageSnapshot } from '../../contracts/usage.js'
 import type { ModelStreamChunk } from '../../ports/model-client.js'
 import {
@@ -46,6 +47,7 @@ export function decodeChatCompletionsStreamPayload(input: {
         index?: number
         id?: unknown
         function?: { name?: string; arguments?: string }
+        extra_content?: unknown
       }> | undefined
       for (const call of toolCalls ?? []) {
         const index = numericIndex(call.index)
@@ -57,6 +59,8 @@ export function decodeChatCompletionsStreamPayload(input: {
           budget: input.budget
         })
         if (call.function?.name) pending.name = call.function.name
+        const geminiMetadata = geminiToolCallProviderMetadata(call)
+        if (geminiMetadata) pending.providerMetadata = geminiMetadata
         if (typeof call.function?.arguments === 'string') {
           input.budget.appendArguments(pending, call.function.arguments)
           chunks.push({
@@ -82,13 +86,31 @@ export function decodeChatCompletionsStreamPayload(input: {
         kind: 'tool_call_complete',
         callId,
         toolName,
-        arguments: input.parseToolArguments(raw || '{}')
+        arguments: input.parseToolArguments(raw || '{}'),
+        ...(pending.providerMetadata ? { providerMetadata: pending.providerMetadata } : {})
       })
     }
     input.budget.clearPendingCalls(input.pendingArguments)
     input.pendingByIndex.clear()
   }
   return { chunks, sawTextDelta: sawText, finishReason, usage }
+}
+
+const MAX_GEMINI_THOUGHT_SIGNATURE_LENGTH = 131_072
+
+export function geminiToolCallProviderMetadata(
+  rawCall: unknown
+): ToolCallProviderMetadata | undefined {
+  if (!rawCall || typeof rawCall !== 'object') return undefined
+  const extra = (rawCall as { extra_content?: unknown }).extra_content
+  if (!extra || typeof extra !== 'object') return undefined
+  const google = (extra as { google?: unknown }).google
+  if (!google || typeof google !== 'object') return undefined
+  const signature = (google as { thought_signature?: unknown }).thought_signature
+  if (typeof signature !== 'string') return undefined
+  const trimmed = signature.trim()
+  if (!trimmed || trimmed.length > MAX_GEMINI_THOUGHT_SIGNATURE_LENGTH) return undefined
+  return { gemini: { thoughtSignature: trimmed } }
 }
 
 function numericIndex(value: unknown): number | undefined {

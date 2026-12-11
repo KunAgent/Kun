@@ -340,7 +340,11 @@ async function renderMarkdownFragment(
     math: mathMode,
     highlightedCode,
     ...(options?.renderedDiagrams ? { renderedDiagrams: options.renderedDiagrams } : {}),
-    resolveResource: (src) => resolveWriteMarkdownResource(src, sourcePath) ?? src
+    resolveResource: (src, elementTag) => {
+      const trimmed = src.trim()
+      if (elementTag === 'a' && /^(?:mailto|obsidian):/i.test(trimmed)) return trimmed
+      return resolveWriteMarkdownResource(src, sourcePath)
+    }
   })
 }
 

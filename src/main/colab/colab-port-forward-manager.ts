@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readFile, rm } from 'node:fs/promises'
 import { createConnection, createServer } from 'node:net'
+import { posix, win32 } from 'node:path'
 import {
   COLAB_RESERVED_VM_PORT,
   type ColabPortForwardErrorKind,
@@ -10,6 +11,67 @@ import {
   type ColabPortForwardView
 } from '../../shared/colab/colab-notebook-types'
 import type { ColabService } from './colab-service'
+
+const SAFE_COLAB_SESSION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
+function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+function hasNulOrNewline(value: string): boolean {
+  return value.includes('\0') || value.includes('\r') || value.includes('\n')
+}
+
+export function assertSafeColabSessionName(sessionName: string): string {
+  if (!SAFE_COLAB_SESSION_NAME_RE.test(sessionName)) {
+    throw new Error('Invalid Colab session name.')
+  }
+  return sessionName
+}
+
+function escapeOpenSshPercent(value: string): string {
+  return value.replace(/%/g, '%%')
+}
+
+function windowsColabProxyArgs(pythonPath: string, sessionsJsonPath: string, sessionName: string): string[] {
+  const invalidPath = (value: string): boolean => !win32.isAbsolute(value) || /["<>|*]/u.test(value) ||
+    hasAsciiControlChar(value) || /[\\/]$/u.test(value)
+  if (invalidPath(pythonPath) || !/\.exe$/iu.test(pythonPath) || invalidPath(sessionsJsonPath)) {
+    throw new Error('Colab SSH proxy requires an absolute Python executable and sessions file path.')
+  }
+  return ['-m', 'colab_cli.cli', '--config', sessionsJsonPath, 'ssh', '--proxy-mode', '-s', assertSafeColabSessionName(sessionName)]
+}
+
+function assertSafePosixProxyArg(value: string): string {
+  if (!value || hasNulOrNewline(value)) {
+    throw new Error('Colab SSH ProxyCommand argument contains unsupported characters.')
+  }
+  return value
+}
+
+export function colabSessionKnownHostsPath(
+  sessionsJsonPath: string,
+  sessionKey: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const api = platform === 'win32' ? win32 : posix
+  const safeKey = SAFE_COLAB_SESSION_NAME_RE.test(sessionKey)
+    ? sessionKey
+    : createHash('sha256').update(sessionKey).digest('hex').slice(0, 32)
+  return api.join(api.dirname(sessionsJsonPath), 'known_hosts', `${safeKey}.known_hosts`)
+}
+
+function formatOpenSshPathOption(value: string, label: string): string {
+  if (!value || value.includes('"') || value.includes('${') || hasAsciiControlChar(value) || value.endsWith('\\')) {
+    throw new Error(`Colab SSH ${label} path contains unsupported characters.`)
+  }
+  const escaped = escapeOpenSshPercent(value)
+  return `"${escaped}"`
+}
 
 export function shellQuoteSingle(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
@@ -21,11 +83,13 @@ export function buildColabProxyCommand(params: {
   sessionName: string
   platform?: NodeJS.Platform
 }): string {
-  if ((params.platform ?? process.platform) === 'win32') {
-    const q = (s: string): string => `"${s.replace(/"/g, '\\"')}"`
-    return `${q(params.pythonPath)} -m colab_cli.cli --config ${q(params.sessionsJsonPath)} ssh --proxy-mode -s ${q(params.sessionName)}`
-  }
-  return `${shellQuoteSingle(params.pythonPath)} -m colab_cli.cli --config ${shellQuoteSingle(params.sessionsJsonPath)} ssh --proxy-mode -s ${shellQuoteSingle(params.sessionName)}`
+  const sessionName = assertSafeColabSessionName(params.sessionName)
+  // OpenSSH's '-' proxy uses stdin/stdout; Kun starts Python with literal argv.
+  if ((params.platform ?? process.platform) === 'win32') return '-'
+  const pythonPath = assertSafePosixProxyArg(params.pythonPath)
+  const sessionsJsonPath = assertSafePosixProxyArg(params.sessionsJsonPath)
+  const command = `${shellQuoteSingle(pythonPath)} -m colab_cli.cli --config ${shellQuoteSingle(sessionsJsonPath)} ssh --proxy-mode -s ${shellQuoteSingle(sessionName)}`
+  return escapeOpenSshPercent(command)
 }
 
 export function buildSshTunnelArgs(params: {
@@ -33,22 +97,35 @@ export function buildSshTunnelArgs(params: {
   sessionsJsonPath: string
   sshKeyPath: string
   sessionName: string
+  knownHostsPath?: string
   forwards: ReadonlyArray<{ localPort: number; remotePort: number }>
   platform?: NodeJS.Platform
 }): string[] {
+  const platform = params.platform ?? process.platform
+  const sessionName = assertSafeColabSessionName(params.sessionName)
+  if (!params.sshKeyPath || hasNulOrNewline(params.sshKeyPath)) {
+    throw new Error('Colab SSH key path contains unsupported characters.')
+  }
+  const knownHostsPath = params.knownHostsPath ?? colabSessionKnownHostsPath(
+    params.sessionsJsonPath,
+    sessionName,
+    platform
+  )
   const proxy = buildColabProxyCommand({
     pythonPath: params.pythonPath,
     sessionsJsonPath: params.sessionsJsonPath,
-    sessionName: params.sessionName,
-    platform: params.platform
+    sessionName,
+    platform
   })
   const args = [
     '-N',
     '-T',
     '-F',
-    '/dev/null',
-    '-i',
-    params.sshKeyPath,
+    'none',
+    ...(platform === 'win32'
+      // -i checks the file before OpenSSH expands its percent tokens.
+      ? ['-o', `IdentityFile=${formatOpenSshPathOption(params.sshKeyPath, 'key')}`]
+      : ['-i', params.sshKeyPath]),
     '-o',
     'IdentitiesOnly=yes',
     '-o',
@@ -58,9 +135,11 @@ export function buildSshTunnelArgs(params: {
     '-o',
     'ServerAliveCountMax=3',
     '-o',
-    'StrictHostKeyChecking=no',
+    'StrictHostKeyChecking=accept-new',
     '-o',
-    'UserKnownHostsFile=/dev/null',
+    `UserKnownHostsFile=${formatOpenSshPathOption(knownHostsPath, 'known_hosts')}`,
+    '-o',
+    'GlobalKnownHostsFile=none',
     '-o',
     'LogLevel=ERROR',
     '-o',
@@ -159,8 +238,10 @@ async function isLocalPortListening(port: number, timeoutMs = 300): Promise<bool
 type SessionTunnelGroup = {
   sessionId: string
   child: ChildProcess | null
+  stopProxy: (() => void) | null
   probeTimer: ReturnType<typeof setInterval> | null
   reconnectTimer: ReturnType<typeof setTimeout> | null
+  knownHostsPath: string | null
   generation: number
   attempt: number
 }
@@ -173,15 +254,17 @@ type SessionTunnelGroup = {
 export class ColabPortForwardManager {
   private readonly forwards = new Map<string, ColabPortForwardView>()
   private readonly groups = new Map<string, SessionTunnelGroup>()
+  private readonly sessionKnownHosts = new Map<string, string>()
   private readonly listeners = new Set<(forwards: ColabPortForwardView[]) => void>()
   private readonly unsubService: () => void
 
-  constructor(private readonly service: ColabService) {
+  constructor(private readonly service: ColabService, private readonly platform = process.platform) {
     this.unsubService = service.subscribe((snapshot) => {
       const runningIds = new Set(
         snapshot.sessions.filter((s) => s.phase === 'running').map((s) => s.id)
       )
-      for (const sessionId of [...this.groups.keys()]) {
+      const trackedIds = new Set([...this.groups.keys(), ...this.sessionKnownHosts.keys()])
+      for (const sessionId of trackedIds) {
         if (!runningIds.has(sessionId)) {
           this.closeSessionForwards(sessionId)
         }
@@ -255,6 +338,13 @@ export class ColabPortForwardManager {
         message: '当前没有运行中的 Colab 会话，无法建立端口转发。'
       }
     }
+    if (!SAFE_COLAB_SESSION_NAME_RE.test(session.sessionName)) {
+      return {
+        ok: false,
+        errorKind: 'other',
+        message: 'Colab 会话名称包含不安全字符，已拒绝建立端口转发。'
+      }
+    }
 
     const forward: ColabPortForwardView = {
       id: `pf-${randomUUID().slice(0, 8)}`,
@@ -282,7 +372,7 @@ export class ColabPortForwardManager {
   }
 
   closeSessionForwards(sessionId: string): void {
-    this.teardownGroup(sessionId)
+    this.teardownGroup(sessionId, true)
     let removed = false
     for (const [id, item] of this.forwards.entries()) {
       if (item.sessionId === sessionId) {
@@ -293,17 +383,26 @@ export class ColabPortForwardManager {
     if (removed) this.emit()
   }
 
-  private teardownGroup(sessionId: string): void {
+  private teardownGroup(sessionId: string, clearKnownHosts = false): void {
     const group = this.groups.get(sessionId)
-    if (!group) return
-    group.generation += 1
-    if (group.probeTimer) clearInterval(group.probeTimer)
-    if (group.reconnectTimer) clearTimeout(group.reconnectTimer)
-    group.probeTimer = null
-    group.reconnectTimer = null
-    group.child?.kill('SIGTERM')
-    group.child = null
-    this.groups.delete(sessionId)
+    const knownHostsPath = group?.knownHostsPath ?? this.sessionKnownHosts.get(sessionId) ?? null
+    if (group) {
+      group.generation += 1
+      if (group.probeTimer) clearInterval(group.probeTimer)
+      if (group.reconnectTimer) clearTimeout(group.reconnectTimer)
+      group.probeTimer = null
+      group.reconnectTimer = null
+      group.stopProxy?.()
+      group.child?.kill('SIGTERM')
+      group.child = null
+      this.groups.delete(sessionId)
+    }
+    if (clearKnownHosts) {
+      this.sessionKnownHosts.delete(sessionId)
+      if (knownHostsPath) {
+        void rm(knownHostsPath, { force: true }).catch(() => undefined)
+      }
+    }
   }
 
   private sessionActiveForwards(sessionId: string): ColabPortForwardView[] {
@@ -334,7 +433,7 @@ export class ColabPortForwardManager {
 
     let group = this.groups.get(sessionId)
     if (!group) {
-      group = { sessionId, child: null, probeTimer: null, reconnectTimer: null, generation: 0, attempt: 0 }
+      group = { sessionId, child: null, stopProxy: null, probeTimer: null, reconnectTimer: null, knownHostsPath: null, generation: 0, attempt: 0 }
       this.groups.set(sessionId, group)
     }
     group.generation += 1
@@ -343,6 +442,7 @@ export class ColabPortForwardManager {
     if (group.reconnectTimer) clearTimeout(group.reconnectTimer)
     group.probeTimer = null
     group.reconnectTimer = null
+    group.stopProxy?.()
     if (group.child) {
       const prev = group.child
       group.child = null
@@ -361,6 +461,7 @@ export class ColabPortForwardManager {
     if (active.length === 0 || group.generation !== gen) return
 
     const snapshot = await this.service.getSnapshot()
+    if (group.generation !== gen) return
     const session = snapshot.sessions.find((s) => s.id === group.sessionId)
     if (!session || session.phase !== 'running') {
       this.patchSessionForwards(group.sessionId, {
@@ -380,6 +481,7 @@ export class ColabPortForwardManager {
 
     // Guard against `colab ssh --proxy-mode` silently creating a new billed VM.
     const stateText = await readFile(paths.sessionsJsonPath, 'utf8').catch(() => '')
+    if (group.generation !== gen) return
     if (!stateHasRecordedSession(stateText, session.sessionName)) {
       this.patchSessionForwards(group.sessionId, {
         state: 'failed',
@@ -389,27 +491,87 @@ export class ColabPortForwardManager {
       return
     }
 
-    const args = buildSshTunnelArgs({
-      pythonPath: this.service.cli.venvPythonPath,
-      sessionsJsonPath: paths.sessionsJsonPath,
-      sshKeyPath: paths.sshKeyPath,
-      sessionName: session.sessionName,
-      forwards: active.map((f) => ({ localPort: f.localPort, remotePort: f.remotePort }))
-    })
+    const windows = this.platform === 'win32'
+    const pythonPath = this.service.cli.venvPythonPath
+    let args: string[]
+    let proxyArgs: string[] | undefined
+    try {
+      if (windows) proxyArgs = windowsColabProxyArgs(pythonPath, paths.sessionsJsonPath, session.sessionName)
+      const knownHostsPath = colabSessionKnownHostsPath(
+        paths.sessionsJsonPath,
+        session.id,
+        this.platform
+      )
+      await mkdir((windows ? win32 : posix).dirname(knownHostsPath), { recursive: true, mode: 0o700 })
+      if (group.generation !== gen) return
+      group.knownHostsPath = knownHostsPath
+      this.sessionKnownHosts.set(group.sessionId, knownHostsPath)
+      args = buildSshTunnelArgs({
+        pythonPath,
+        sessionsJsonPath: paths.sessionsJsonPath,
+        sshKeyPath: paths.sshKeyPath,
+        sessionName: session.sessionName,
+        knownHostsPath,
+        platform: this.platform,
+        forwards: active.map((f) => ({ localPort: f.localPort, remotePort: f.remotePort }))
+      })
+    } catch (error) {
+      if (group.generation !== gen) return
+      this.patchSessionForwards(group.sessionId, {
+        state: 'failed',
+        errorKind: 'other',
+        errorMessage: error instanceof Error ? error.message : String(error)
+      })
+      return
+    }
+    if (group.generation !== gen) return
 
-    const child = spawn('ssh', args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('ssh', args, { env, stdio: [windows ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
     group.child = child
     const startedAt = Date.now()
     let stderr = ''
-    child.stderr?.on('data', (chunk: Buffer) => {
-      if (stderr.length < 16_000) stderr += chunk.toString('utf8')
-    })
+    const appendStderr = (chunk: Buffer | string): void => {
+      if (stderr.length < 16_000) stderr += chunk.toString().slice(0, 16_000 - stderr.length)
+    }
+    child.stderr?.on('data', appendStderr)
+
+    if (proxyArgs && child.stdin && child.stdout) {
+      const { stdin, stdout } = child
+      const proxyArgv = proxyArgs
+      child.once('spawn', () => {
+        if (group.generation !== gen) return
+        // Both sides are byte streams. The proxy paths never enter an SSH or shell command.
+        const proxy = spawn(pythonPath, proxyArgv, { env, shell: false, windowsHide: true, stdio: 'pipe' })
+        const stopProxy = (): void => {
+          if (group.stopProxy === stopProxy) group.stopProxy = null
+          proxy.kill('SIGTERM')
+        }
+        group.stopProxy = stopProxy
+        proxy.stderr.on('data', appendStderr)
+        proxy.once('error', (error) => {
+          appendStderr(error.message)
+          if (group.generation !== gen) return
+          this.patchSessionForwards(group.sessionId, {
+            state: 'failed', errorKind: 'other', errorMessage: `无法启动 Colab SSH 代理：${error.message}`
+          })
+          child.kill('SIGTERM')
+        })
+        // Either peer may close its input before the other notices the disconnect.
+        stdin.on('error', () => undefined)
+        proxy.stdin.on('error', () => undefined)
+        stdout.on('error', () => proxy.stdin.end())
+        proxy.stdout.on('error', () => stdin.end())
+        stdout.pipe(proxy.stdin)
+        proxy.stdout.pipe(stdin)
+      })
+    }
 
     group.probeTimer = setInterval(() => {
       if (group.generation !== gen) return
       void Promise.all(
         this.sessionActiveForwards(group.sessionId).map(async (fwd) => {
           const listening = await isLocalPortListening(fwd.localPort)
+          if (group.generation !== gen) return false
           if (listening && fwd.state !== 'up') {
             fwd.state = 'up'
             fwd.errorKind = undefined
@@ -420,6 +582,7 @@ export class ColabPortForwardManager {
           return false
         })
       ).then((changes) => {
+        if (group.generation !== gen) return
         if (changes.some(Boolean)) {
           group.attempt = 0
           this.emit()
@@ -431,6 +594,7 @@ export class ColabPortForwardManager {
       if (group.generation !== gen) return
       if (group.probeTimer) clearInterval(group.probeTimer)
       group.probeTimer = null
+      group.stopProxy?.()
       this.patchSessionForwards(group.sessionId, {
         state: 'failed',
         errorKind: 'ssh_missing',
@@ -443,6 +607,8 @@ export class ColabPortForwardManager {
       if (group.probeTimer) clearInterval(group.probeTimer)
       group.probeTimer = null
       group.child = null
+      group.stopProxy?.()
+      if (this.sessionActiveForwards(group.sessionId).length === 0) return
       const kind = classifySshTunnelError(stderr, code)
       if (
         kind === 'port_in_use' ||
@@ -494,6 +660,7 @@ export class ColabPortForwardManager {
     for (const sessionId of [...this.groups.keys()]) {
       this.teardownGroup(sessionId)
     }
+    this.sessionKnownHosts.clear()
     this.forwards.clear()
   }
 }

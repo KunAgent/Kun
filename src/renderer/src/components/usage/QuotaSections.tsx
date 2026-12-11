@@ -1,4 +1,4 @@
-import { AlertCircle, ExternalLink, KeyRound, RefreshCw } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, ExternalLink, KeyRound, LayoutGrid, List, RefreshCw } from 'lucide-react'
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
@@ -11,20 +11,29 @@ import { ProviderIcon } from '../provider-icon'
 import { formatProviderLocalCostAmount } from '../provider-local-cost-summary'
 import {
   QuotaBarMeter,
-  QuotaGroupedRowMeter,
   QuotaRingMeter,
+  quotaCompoundResetText,
+  quotaGroupTitle,
+  quotaGroupedWindowLabel,
   quotaResetText,
   quotaWindowLabel
 } from './QuotaMeter'
 import {
+  formatPercent,
   formatQuotaAmount,
   groupQuotaMetrics,
   isMeterMetric,
   primaryBalance,
   quotaAccountLabel,
+  quotaFillPercent,
   quotaPlanLabel,
+  quotaSeverity,
+  quotaUsedPercent,
+  sortMetricGroupsByUrgency,
+  tightestUsedPercent,
   type QuotaDisplayMode
 } from './quota-view-model'
+import type { QuotaLayoutMode } from './use-quota-display'
 
 export type QuotaCardVariant = 'bars' | 'rings'
 
@@ -62,6 +71,40 @@ export function QuotaModeToggle({
           {t(option === 'left' ? 'usagePanelModeLeft' : 'usagePanelModeUsed')}
         </button>
       ))}
+    </div>
+  )
+}
+
+export function QuotaLayoutToggle({
+  layout,
+  onChange
+}: {
+  layout: QuotaLayoutMode
+  onChange: (layout: QuotaLayoutMode) => void
+}): ReactElement {
+  const { t } = useTranslation('common')
+  return (
+    <div className="kq-seg is-icon" role="radiogroup" aria-label={t('usagePanelLayoutLabel')}>
+      {(['cards', 'compact'] as const).map((option) => {
+        const label = t(option === 'cards' ? 'usagePanelLayoutCards' : 'usagePanelLayoutCompact')
+        return (
+          <button
+            key={option}
+            type="button"
+            role="radio"
+            aria-checked={layout === option}
+            aria-label={label}
+            title={label}
+            data-active={layout === option ? 'true' : 'false'}
+            data-quota-layout={option}
+            onClick={() => onChange(option)}
+          >
+            {option === 'cards'
+              ? <LayoutGrid aria-hidden="true" strokeWidth={1.8} />
+              : <List aria-hidden="true" strokeWidth={1.8} />}
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -105,7 +148,7 @@ function CardHead({
 }
 
 /** A metric that is not a meter, on a line of its own: a balance, a count of resets. */
-function QuotaDetailRow({ metric, now, locale }: { metric: ProviderQuotaMetric; now: number; locale?: string }): ReactElement | null {
+export function QuotaDetailRow({ metric, now, locale }: { metric: ProviderQuotaMetric; now: number; locale?: string }): ReactElement | null {
   const { t } = useTranslation('common')
   const amount = metric.remaining ?? metric.used ?? metric.limit
   if (amount === undefined) return null
@@ -119,13 +162,25 @@ function QuotaDetailRow({ metric, now, locale }: { metric: ProviderQuotaMetric; 
   )
 }
 
-function LocalCostLine({ summary, locale }: { summary: ProviderLocalCostSummary; locale?: string }): ReactElement {
+export function LocalCostLine({
+  summary,
+  locale,
+  divided = false
+}: {
+  summary: ProviderLocalCostSummary
+  locale?: string
+  divided?: boolean
+}): ReactElement {
   const { t } = useTranslation('common')
   const amount = (value: number | null): string => value === null
     ? t('providerQuotaLocalCostUnavailable')
     : formatProviderLocalCostAmount(value, locale)
   return (
-    <p className="kq-local-cost" title={t('providerQuotaLocalCostDisclaimer')} data-provider-local-cost>
+    <p
+      className={divided ? 'kq-local-cost is-divided' : 'kq-local-cost'}
+      title={t('providerQuotaLocalCostDisclaimer')}
+      data-provider-local-cost
+    >
       {t('usagePanelLocalCost', {
         today: amount(summary.today.amount),
         month: amount(summary.last30Days.amount)
@@ -138,6 +193,7 @@ export function QuotaAllowanceCard({
   entry,
   variant,
   expanded,
+  highlighted = false,
   onToggleExpanded,
   onOpenDashboard,
   ...context
@@ -145,17 +201,20 @@ export function QuotaAllowanceCard({
   entry: ProviderQuotaEntry
   variant: QuotaCardVariant
   expanded: boolean
+  highlighted?: boolean
   onToggleExpanded: () => void
   onOpenDashboard?: (url: string) => void
 }): ReactElement {
   const { t } = useTranslation('common')
   const meters = entry.metrics.filter(isMeterMetric)
   const details = entry.metrics.filter((metric) => !isMeterMetric(metric))
-  const groups = groupQuotaMetrics(meters)
+  const rawGroups = groupQuotaMetrics(meters)
+  const groups = rawGroups ? sortMetricGroupsByUrgency(rawGroups) : undefined
   const limit = COLLAPSED_METERS[variant]
   const shown = groups || expanded ? meters : meters.slice(0, limit)
   const hidden = groups ? 0 : meters.length - shown.length
   const reminders = quotaResetReminders(meters, context.now)
+  const severity = meters.length > 0 ? quotaSeverity(tightestUsedPercent(entry)) : 'ok'
   const Meter = variant === 'rings' ? QuotaRingMeter : QuotaBarMeter
   const moreButton = !groups && meters.length > limit ? (
     <button
@@ -168,26 +227,46 @@ export function QuotaAllowanceCard({
       {expanded ? t('usagePanelShowFewerWindows') : t('usagePanelShowAllWindows', { count: meters.length })}
     </button>
   ) : null
+
   return (
-    <article className="kq-card" data-variant={variant} data-quota-provider={entry.providerId}>
+    <article
+      className="kq-card"
+      data-variant={variant}
+      data-quota-provider={entry.providerId}
+      data-severity={severity === 'ok' ? undefined : severity}
+      data-highlighted={highlighted ? 'true' : undefined}
+    >
       <CardHead entry={entry} onOpenDashboard={onOpenDashboard} />
       {entry.presetId === 'stepthesis' && !meters.length ? null : groups ? (
         <div className="kq-quota-groups">
-          {groups.map((group) => (
-            <section key={group.title} className="kq-quota-group" data-quota-group={group.title}>
-              <h4 className="kq-quota-group-title">{group.title}</h4>
-              <div className="kq-quota-group-rows">
-                {group.items.map((item) => (
-                  <QuotaGroupedRowMeter
-                    key={item.metric.id}
-                    metric={item.metric}
-                    windowTitle={item.windowTitle}
-                    {...context}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
+          {groups.map((group) => {
+            const hasAnyReset = group.items.some((item) => Boolean(item.metric.resetsAt))
+            return (
+              <section key={group.title} className="kq-quota-group" data-quota-group={group.title}>
+                <h4 className="kq-quota-group-title">{quotaGroupTitle(group.title, t)}</h4>
+                <div className="kq-meters" data-count={group.items.length}>
+                  {group.items.map((item) => {
+                    const used = quotaUsedPercent(item.metric) ?? 0
+                    return (
+                      <QuotaBarMeter
+                        key={item.metric.id}
+                        metric={item.metric}
+                        labelOverride={quotaGroupedWindowLabel(item.windowTitle, t)}
+                        resetOverride={item.metric.resetsAt
+                          ? quotaCompoundResetText(item.metric.resetsAt, context.now, t)
+                          : undefined}
+                        idleHint={hasAnyReset && used === 0}
+                        mode={context.mode}
+                        now={context.now}
+                        locale={context.locale}
+                        onToggleMode={context.onToggleMode}
+                      />
+                    )
+                  })}
+                </div>
+              </section>
+            )
+          })}
         </div>
       ) : variant === 'rings' ? (
         <div className="kq-rings-row">
@@ -200,7 +279,7 @@ export function QuotaAllowanceCard({
           </div>
         </div>
       ) : (
-        <div className="kq-meters">
+        <div className="kq-meters" data-count={shown.length}>
           {shown.map((metric) => <Meter key={metric.id} metric={metric} {...context} />)}
         </div>
       )}
@@ -217,7 +296,7 @@ export function QuotaAllowanceCard({
           })}
         </p>
       ))}
-      {entry.localCost ? <LocalCostLine summary={entry.localCost} locale={context.locale} /> : null}
+      {entry.localCost ? <LocalCostLine summary={entry.localCost} locale={context.locale} divided /> : null}
     </article>
   )
 }
@@ -225,15 +304,17 @@ export function QuotaAllowanceCard({
 export function QuotaBalanceGrid({
   entries,
   locale,
-  onOpenDashboard
+  onOpenDashboard,
+  embedded = false
 }: {
   entries: ProviderQuotaEntry[]
   locale?: string
   onOpenDashboard?: (url: string) => void
+  embedded?: boolean
 }): ReactElement {
   const { t } = useTranslation('common')
   return (
-    <div className="kq-balances">
+    <div className="kq-balances" data-embedded={embedded ? 'true' : undefined}>
       {entries.map((entry) => {
         const balance = primaryBalance(entry)
         const others = entry.metrics.filter((metric) => metric !== balance && metric.remaining !== undefined)
@@ -243,6 +324,7 @@ export function QuotaBalanceGrid({
             <span className="kq-balance-name">
               <ProviderIcon presetId={entry.presetId} providerId={entry.providerId} size={14} />
               <span title={entry.providerName}>{entry.providerName}</span>
+              {clickable ? <ArrowUpRight className="kq-balance-arrow" aria-hidden="true" strokeWidth={1.8} /> : null}
             </span>
             <strong className="kq-balance-amount">
               {balance?.remaining !== undefined ? formatQuotaAmount(balance.remaining, balance.unit, locale) : '—'}
@@ -276,8 +358,25 @@ export function QuotaBalanceGrid({
   )
 }
 
+function formatLastUpdated(updatedAt: string | undefined, now: number, locale?: string): string | undefined {
+  if (!updatedAt) return undefined
+  const parsed = Date.parse(updatedAt)
+  if (!Number.isFinite(parsed)) return undefined
+  const date = new Date(parsed)
+  const today = new Date(now)
+  const sameDay = date.toDateString() === today.toDateString()
+  return new Intl.DateTimeFormat(
+    locale,
+    sameDay
+      ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+      : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+  ).format(date)
+}
+
 export function QuotaProblemList({
   entries,
+  mode = 'left',
+  now = Date.now(),
   locale,
   retrying,
   onRetry,
@@ -286,6 +385,8 @@ export function QuotaProblemList({
   fixLabel
 }: {
   entries: ProviderQuotaEntry[]
+  mode?: QuotaDisplayMode
+  now?: number
   locale?: string
   retrying: boolean
   onRetry: () => void
@@ -299,47 +400,76 @@ export function QuotaProblemList({
       {entries.map((entry) => {
         const credentials = entry.status === 'missing_credentials'
         const guideUrl = entry.status === 'unsupported' ? entry.dashboardUrl : undefined
+        const account = quotaAccountLabel(entry.summary)
+        const updatedText = entry.status === 'error' ? formatLastUpdated(entry.updatedAt, now, locale) : undefined
+        const subtitle = updatedText ? t('usagePanelLastUpdatedAt', { time: updatedText }) : account
+        const staleMeters = entry.status === 'error' ? entry.metrics.filter(isMeterMetric).slice(0, 2) : []
         const message = guideUrl && entry.presetId === 'gemini-subscription' && !entry.source
           ? t('usagePanelAntigravityQuotaHint')
           : entry.message || (credentials ? t('providerQuotaMissingCredentialsHint')
             : entry.status === 'available' ? t('providerQuotaNoMetrics') : t('providerQuotaLoadFailed'))
+        const tone = credentials ? 'warn' : guideUrl || entry.status === 'available' ? 'neutral' : 'danger'
         return (
           <div key={entry.providerId} className="kq-problem" data-quota-provider={entry.providerId} data-status={entry.status}>
-            <span className="kq-card-icon">
-              <ProviderIcon presetId={entry.presetId} providerId={entry.providerId} size={15} />
-            </span>
-            <span className="kq-problem-copy">
-              <span className="kq-problem-title">
+            <div className="kq-problem-head">
+              <span className="kq-card-icon">
+                <ProviderIcon presetId={entry.presetId} providerId={entry.providerId} size={15} />
+              </span>
+              <span className="kq-problem-identity">
                 <strong title={entry.providerName}>{entry.providerName}</strong>
-                {guideUrl ? null : <span className="kq-problem-status">
+                {subtitle ? <small title={subtitle}>{subtitle}</small> : null}
+              </span>
+              {guideUrl ? null : (
+                <span className="kq-problem-status" data-tone={tone}>
                   {credentials ? <KeyRound aria-hidden="true" /> : <AlertCircle aria-hidden="true" />}
                   {t(credentials ? 'providerQuotaMissingCredentials'
                     : entry.status === 'available' ? 'usagePanelNoData' : 'providerQuotaError')}
-                </span>}
-              </span>
-              <small title={message}>{message}</small>
-              {entry.localCost ? <LocalCostLine summary={entry.localCost} locale={locale} /> : null}
-            </span>
-            {guideUrl && onOpenDashboard ? (
-              <button type="button" className="kq-chip-button" onClick={() => onOpenDashboard(guideUrl)}>
-                {t('usagePanelOpenQuotaGuide')}
-              </button>
+                </span>
+              )}
+            </div>
+            {staleMeters.length > 0 ? (
+              <div className="kq-problem-stale" aria-hidden="true">
+                {staleMeters.map((metric) => {
+                  const used = quotaUsedPercent(metric) ?? 0
+                  const fill = quotaFillPercent(used, mode)
+                  return (
+                    <div key={metric.id} className="kq-problem-stale-row" data-severity={quotaSeverity(used)}>
+                      <div>
+                        <span>{quotaWindowLabel(metric, t)}</span>
+                        <span>{formatPercent(fill)}</span>
+                      </div>
+                      <span className="kq-track">
+                        <span className="kq-fill" style={{ width: `${fill}%` }} />
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
             ) : null}
-            {credentials && onFix ? (
-              <button type="button" className="kq-chip-button" onClick={onFix}>{fixLabel}</button>
-            ) : null}
-            {!guideUrl && !credentials ? (
-              <button
-                type="button"
-                className="kq-chip-button"
-                onClick={onRetry}
-                disabled={retrying}
-                aria-label={t('usagePanelRetryProvider', { provider: entry.providerName })}
-              >
-                <RefreshCw aria-hidden="true" className={retrying ? 'kq-spin' : undefined} />
-                {t('usagePanelRetry')}
-              </button>
-            ) : null}
+            <div className="kq-problem-banner" data-tone={tone}>
+              <p title={message}>{message}</p>
+              {guideUrl && onOpenDashboard ? (
+                <button type="button" className="kq-chip-button" onClick={() => onOpenDashboard(guideUrl)}>
+                  {t('usagePanelOpenQuotaGuide')}
+                </button>
+              ) : null}
+              {credentials && onFix ? (
+                <button type="button" className="kq-chip-button is-primary" onClick={onFix}>{fixLabel}</button>
+              ) : null}
+              {!guideUrl && !credentials ? (
+                <button
+                  type="button"
+                  className="kq-chip-button"
+                  onClick={onRetry}
+                  disabled={retrying}
+                  aria-label={t('usagePanelRetryProvider', { provider: entry.providerName })}
+                >
+                  <RefreshCw aria-hidden="true" className={retrying ? 'kq-spin' : undefined} />
+                  {t('usagePanelRetry')}
+                </button>
+              ) : null}
+            </div>
+            {entry.localCost ? <LocalCostLine summary={entry.localCost} locale={locale} /> : null}
           </div>
         )
       })}

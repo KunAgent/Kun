@@ -1,6 +1,17 @@
 import type { ReactElement } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Copy, Eye, EyeOff, Loader2, QrCode, RadioTower } from 'lucide-react'
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  EyeOff,
+  Loader2,
+  QrCode,
+  RadioTower
+} from 'lucide-react'
+import { KubaiEye as Eye } from '../icons/kubai-main-icons'
 import { MIN_KUN_LOCAL_PORT, type ClawRunMode } from '@shared/app-settings'
 import {
   CLAW_AGENT_TABS,

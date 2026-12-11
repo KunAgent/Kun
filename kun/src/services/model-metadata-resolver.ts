@@ -92,7 +92,15 @@ export function resolveModelMetadata<T extends object>(profile: T): T & Metadata
     }
     if (hasOverride && observation?.source === 'provider') {
       if (automaticValue === false && configuredValue === true) { effectiveValue = false; reason = 'unsupported' }
-      if (Array.isArray(automaticValue) && Array.isArray(configuredValue)) {
+      // Service tiers are the account's entitlement. A preset or legacy list
+      // must not hide Ultrafast the account advertises, or keep a tier it
+      // dropped. An explicit user override can still only narrow that list.
+      const accountDeclaresServiceTiers = field === 'serviceTiers' && Array.isArray(automaticValue) &&
+        state.overrideEvidence?.[field]?.source !== 'user'
+      if (accountDeclaresServiceTiers) {
+        effectiveValue = automaticValue
+        if (JSON.stringify(effectiveValue) !== JSON.stringify(configuredValue)) reason = 'unsupported'
+      } else if (Array.isArray(automaticValue) && Array.isArray(configuredValue)) {
         effectiveValue = configuredValue.filter((item) => (automaticValue as unknown[]).includes(item))
         if (JSON.stringify(effectiveValue) !== JSON.stringify(configuredValue)) reason = 'unsupported'
       }

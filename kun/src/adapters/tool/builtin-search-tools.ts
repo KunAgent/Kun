@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises'
+import { lstat, readFile, stat } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { LocalToolHost, type LocalTool } from './local-tool-host.js'
 import type {
@@ -25,14 +25,18 @@ import {
   normalizeBoolean,
   normalizePositiveInteger,
   normalizeToolPath,
+  resolveAllowedReadPhysicalRoots,
   resolveExecutable,
   resolveRipgrepExecutable,
   resolveWorkspacePath,
   spawnCapture,
   withToolBoundary
 } from './builtin-tool-utils.js'
+import { isPathInsideOrEqual, resolvePathThroughSymlinks } from './workspace-path.js'
 import { runFastContextGlob } from './fast-context-glob.js'
 import { runFastContextGrep, type FastContextGrepOutcome } from './fast-context-grep.js'
+import { fastContextPatternTerms } from './fast-context-ranking.js'
+import { fastContextShortlist } from './fast-context-shortlist.js'
 import {
   boundFastContextMatch,
   fastContextPageContext,
@@ -239,12 +243,18 @@ function createFileGlobLocalTool(name: 'glob' | 'find', options: FindLocalToolOp
       } else if (rg) {
         const result = await capture(
           rg,
-          ['--files', '--hidden', '--sort', 'path', '-g', pattern, absolutePath],
+          ['--no-config', '--files', '--hidden', '--sort', 'path', '-g', pattern, '--', absolutePath],
           { cwd: root, ...sourceCommandOptions(context) }
         )
         matches = toEntries(result.stdout)
       } else {
-        const paths = await collectPaths(absolutePath, { includeDirectories: false, limit: Number.MAX_SAFE_INTEGER })
+        const allowedPhysicalRoots = await resolveAllowedReadPhysicalRoots(context, absolutePath)
+        const paths = await collectPaths(absolutePath, {
+          includeDirectories: false,
+          limit: Number.MAX_SAFE_INTEGER,
+          allowedPhysicalRoots,
+          signal: context.abortSignal
+        })
         matches = paths
           .map((path) => ({ path, relative_path: normalizeToolPath(relative(root, path) || '.') }))
           .filter((entry) => matcher.test(entry.relative_path))
@@ -326,6 +336,22 @@ function pageSourceEntries<T>(
   const nextIndex = cursor + matches.length
   const hasMore = nextIndex < entries.length
   return { matches, truncated: hasMore, has_more: hasMore, next_cursor: hasMore ? makeCursor(query, nextIndex) : null }
+}
+
+// Reorder only the budgeted page, never the candidates used to compute its
+// byte limit or truncation. Give each visible file one hit before repeated hits.
+function spreadFastContextGrepPage(matches: GrepMatch[]): GrepMatch[] {
+  const seen = new Set<string>()
+  const front: GrepMatch[] = []
+  const rest: GrepMatch[] = []
+  for (const match of matches) {
+    if (seen.has(match.relative_path)) rest.push(match)
+    else {
+      seen.add(match.relative_path)
+      front.push(match)
+    }
+  }
+  return front.concat(rest)
 }
 
 function fastContextGrepOutput(
@@ -478,10 +504,48 @@ export function createGrepLocalTool(options: GrepLocalToolOptions = {}): LocalTo
             isError: true
           }
         }
+        const page = pageSourceEntries(outcome.matches, 0, limit, pageContext, query, true)
+        const usedBytes = Buffer.byteLength(JSON.stringify(page.matches))
+        const evidenceBudget = Math.min(4096, Math.floor((pageContext.sourceResultBudgetTokens ?? 0) * 3) - usedBytes - 64)
+        const shortlistArgs = context.fastContextRun
+          && !targetExcluded
+          && !outcome.meta.commandTimedOut
+          && evidenceBudget >= 256
+          && Math.min(5, limit) > 0
+          ? {
+            root,
+            scope: targetRelative,
+            scopeArg: typeof args.path === 'string' && args.path.trim()
+              ? normalizeToolPath(args.path.trim()).replace(/\/+$/, '')
+              : '',
+            glob,
+            pattern,
+            literal,
+            matches: page.matches,
+            terms: { query: context.fastContextEvidenceTerms ?? context.fastContextRun.queryTerms, pattern: fastContextPatternTerms(pattern, literal) },
+            bounds: fastContext,
+            limit,
+            byteBudget: evidenceBudget,
+            discoverRelatedFiles: outcome.meta.scope === 'path' || outcome.meta.scope === 'workspace'
+          }
+          : null
+        const shortlist = shortlistArgs
+          ? await fastContextShortlist({ ...shortlistArgs, context })
+          : []
+        if (shortlistArgs && context.onFastContextShortlistCapture) {
+          context.onFastContextShortlistCapture((evidenceContext) =>
+            fastContextShortlist({
+              ...shortlistArgs,
+              context: { ...context, fastContextEvidenceContext: evidenceContext }
+            })
+          )
+        }
         return {
           output: {
             ...echo,
-            ...pageSourceEntries(outcome.matches, 0, limit, pageContext, query, true),
+            ...page,
+            matches: spreadFastContextGrepPage(page.matches),
+            ...(shortlist.length ? { evidence_shortlist: shortlist } : {}),
             ...fastContextGrepOutput(outcome, fastContext)
           }
         }
@@ -492,10 +556,17 @@ export function createGrepLocalTool(options: GrepLocalToolOptions = {}): LocalTo
       let skippedLargeFiles = 0
       let scanByteLimitReached = false
       let commandOutputTruncated = false
+      const allowedPhysicalRoots = await resolveAllowedReadPhysicalRoots(context, absolutePath)
       const loadTextLines = async (candidatePath: string): Promise<string[] | null> => {
         if (linesByPath.has(candidatePath)) return linesByPath.get(candidatePath) ?? null
         try {
-          const fileStat = await stat(candidatePath)
+          const linkStat = await lstat(candidatePath)
+          const physicalPath = await resolvePathThroughSymlinks(candidatePath)
+          if (!allowedPhysicalRoots.some((allowed) => isPathInsideOrEqual(allowed, physicalPath))) {
+            linesByPath.set(candidatePath, null)
+            return null
+          }
+          const fileStat = linkStat.isSymbolicLink() ? await stat(physicalPath) : linkStat
           const fileBytes = Math.max(0, fileStat.size)
           if (!fileStat.isFile() ||
             (maxFileBytes !== undefined && fileBytes > maxFileBytes) ||
@@ -505,7 +576,7 @@ export function createGrepLocalTool(options: GrepLocalToolOptions = {}): LocalTo
             linesByPath.set(candidatePath, null)
             return null
           }
-          const buffer = await readFile(candidatePath)
+          const buffer = await readFile(physicalPath)
           // Re-check after opening in case the file changed after stat().
           if ((maxFileBytes !== undefined && buffer.length > maxFileBytes) ||
             (maxTotalBytes !== undefined && scannedBytes + buffer.length > maxTotalBytes)) {
@@ -545,11 +616,11 @@ export function createGrepLocalTool(options: GrepLocalToolOptions = {}): LocalTo
       })
       const rg = resolveSearchRipgrep(options, null)
       if (rg) {
-        const rgArgs = ['--hidden', '--line-number', '--with-filename', '--color', 'never', '--sort', 'path']
+        const rgArgs = ['--no-config', '--hidden', '--line-number', '--with-filename', '--color', 'never', '--sort', 'path']
         if (ignoreCase) rgArgs.push('--ignore-case')
         if (literal) rgArgs.push('--fixed-strings')
         if (glob) rgArgs.push('-g', glob)
-        rgArgs.push(pattern, absolutePath)
+        rgArgs.push('-e', pattern, '--', absolutePath)
         const result = await (options.operations?.spawnCapture ?? spawnCapture)(rg, rgArgs, {
           cwd: root,
           ...sourceCommandOptions(context)
@@ -574,7 +645,12 @@ export function createGrepLocalTool(options: GrepLocalToolOptions = {}): LocalTo
           matches.push(withContext(candidatePath, candidateRelative, lineNumber, (columnMatch?.index ?? 0) + 1, lineText, lines))
         }
       } else {
-        const candidates = await collectPaths(absolutePath, { includeDirectories: false, limit: Number.MAX_SAFE_INTEGER })
+        const candidates = await collectPaths(absolutePath, {
+          includeDirectories: false,
+          limit: Number.MAX_SAFE_INTEGER,
+          allowedPhysicalRoots,
+          signal: context.abortSignal
+        })
         for (const candidatePath of candidates) {
           if (matches.length >= scanLimit) break
           const candidateRelative = normalizeToolPath(relative(root, candidatePath) || '.')

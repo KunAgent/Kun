@@ -1,6 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Archive, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleHelp, CornerUpLeft, Split, Square, Trash2 } from 'lucide-react'
+import {
+  Archive,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CornerUpLeft,
+  Split,
+  Square,
+  Trash2
+} from 'lucide-react'
+import { KubaiCircleHelp as CircleHelp } from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { useActivityStore } from '../../store/activity-store'
 import { SidebarActivityIndicator } from '../sidebar/SidebarActivityIndicator'

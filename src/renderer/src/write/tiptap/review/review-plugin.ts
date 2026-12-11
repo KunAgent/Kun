@@ -97,11 +97,12 @@ function removedWidgetDom(view: EditorView, chunk: ReviewChunkState, controls = 
         return
       }
       const filePath = reviewFilePathFor(view)
+      const workspaceRoot = reviewWorkspaceRootFor(view)
       for (const img of Array.from(body.querySelectorAll('img'))) {
         const src = img.getAttribute('src') ?? ''
         if (!src || src.startsWith('data:')) continue
         void import('../../markdown-image').then(({ loadWriteMarkdownImage }) =>
-          loadWriteMarkdownImage(src, filePath).then((result) => {
+          loadWriteMarkdownImage(src, filePath, workspaceRoot).then((result) => {
             if (img.isConnected && result.ok) img.src = result.src
           })
         )
@@ -248,23 +249,33 @@ export const writeReviewPlugin = new Plugin<WriteReviewPluginState>({
 export type WriteDiffReviewOptions = {
   /** Current file path — removed-block previews resolve relative images. */
   getFilePath: () => string
+  /** Workspace root enclosing the document being reviewed. */
+  getWorkspaceRoot?: () => string
 }
 
 const reviewFilePaths = new WeakMap<EditorView, () => string>()
+const reviewWorkspaceRoots = new WeakMap<EditorView, () => string>()
 
 function reviewFilePathFor(view: EditorView): string {
   return reviewFilePaths.get(view)?.() ?? ''
 }
 
+function reviewWorkspaceRootFor(view: EditorView): string {
+  return reviewWorkspaceRoots.get(view)?.() ?? ''
+}
+
 export const WriteDiffReview = Extension.create<WriteDiffReviewOptions>({
   name: 'writeDiffReview',
   addOptions() {
-    return { getFilePath: () => '' }
+    return { getFilePath: () => '', getWorkspaceRoot: () => '' }
   },
   addProseMirrorPlugins() {
     return [writeReviewPlugin]
   },
   onCreate() {
     reviewFilePaths.set(this.editor.view, this.options.getFilePath)
+    if (this.options.getWorkspaceRoot) {
+      reviewWorkspaceRoots.set(this.editor.view, this.options.getWorkspaceRoot)
+    }
   }
 })

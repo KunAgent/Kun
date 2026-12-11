@@ -387,7 +387,8 @@ describe('KunRuntimeProvider', () => {
 
     expect(sink.onTool).toHaveBeenCalledTimes(1)
     expect(sink.onTool).toHaveBeenCalledWith(expect.objectContaining({
-      itemId: 'tool_call_1',
+      turnId: 'turn_1',
+      meta: expect.objectContaining({ callId: 'call_1' }),
       status: 'success'
     }))
     expect(sink.onApproval).not.toHaveBeenCalled()
@@ -606,7 +607,8 @@ describe('KunRuntimeProvider', () => {
 
     expect(replayTool).toHaveBeenCalledOnce()
     expect(replayTool).toHaveBeenCalledWith(expect.objectContaining({
-      itemId: 'tool_call_retry',
+      turnId: 'turn_1',
+      meta: expect.objectContaining({ callId: 'call_retry' }),
       status: 'success'
     }))
     expect(replaySink.onSeq).toHaveBeenCalledWith(201)

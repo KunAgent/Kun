@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import { isRemoteWeb } from '../lib/remote-mobile'
 import type { KeyboardShortcutBindingsV1 } from '@shared/keyboard-shortcuts'
 import { KEYBOARD_SHORTCUT_COMMANDS } from '@shared/keyboard-shortcuts'
 import {
@@ -295,6 +296,7 @@ function routeEntries(input: PaletteSourcesInput): PaletteEntry[] {
   return (Object.keys(ROUTE_LABEL_KEYS) as AppRoute[])
     // Conversations are opened from the Code sidebar; Rooms is no longer a mode.
     .filter((route) => route !== 'agent-chat' && route !== 'rooms')
+    .filter((route) => route !== 'wardrobe' || isRemoteWeb())
     .filter((route) => route !== 'board' || input.projectBoardEnabled === true)
     .filter((route) => route !== 'ade' || input.adeEnabled === true)
     .map((route) => {

@@ -10,6 +10,10 @@ import {
 import { Streamdown, type StreamdownProps } from 'streamdown'
 import remarkGfm from 'remark-gfm'
 import { harden } from 'rehype-harden'
+import type { Root } from 'hast'
+import { visit } from 'unist-util-visit'
+import { dayFromDailyNoteUrl, isNoteDay } from '@shared/daily-notes'
+import { openDockedDailyNotes } from '../../daily-notes/dock-state'
 import 'streamdown/styles.css'
 import { parseFileReferenceHref, rehypeFileReferences } from '../../lib/file-references'
 import {
@@ -19,7 +23,7 @@ import {
 } from '../../lib/board-task-references'
 import { useValidatedFileReference } from '../../lib/file-reference-validation'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
-import { useProjectBoardStore } from '../../project-board/project-board-store'
+import { useConversationBoard } from '../../project-board/conversation-board-store'
 import { requestOpenProjectBoardPanel } from '../../topic-brief/topic-brief-types'
 import { openWorkspacePathInEditor } from '../../lib/open-workspace-path'
 import { loadKatexCopyTex } from '../../lib/katex-copy-tex'
@@ -43,13 +47,27 @@ import {
   splitAssistantMarkdown
 } from './assistant-markdown-blocks'
 import { useAssistantTextReveal } from './use-assistant-text-reveal'
-import { useTimelineFilePreviewWorkspaceRoot } from './timeline-file-preview-workspace'
+import { useTimelineFilePreviewThreadId, useTimelineFilePreviewWorkspaceRoot } from './timeline-file-preview-workspace'
 import { createMathPlugin } from '@streamdown/math'
 import 'katex/dist/katex.min.css'
 
 export { visibleTextForTypewriter } from './assistant-text-reveal'
 
+function rehypeDailyNoteLinks() {
+  return (tree: Root) => {
+    visit(tree, 'element', node => {
+      if (node.tagName !== 'a' || typeof node.properties.href !== 'string') return
+      const day = dayFromDailyNoteUrl(node.properties.href)
+      if (day) {
+        node.properties.href = '#' + day
+        node.properties.dataDailyNoteDay = day
+      }
+    })
+  }
+}
+
 const rehypePlugins = [
+  rehypeDailyNoteLinks,
   rehypeFileReferences,
   rehypeBoardTaskReferences,
   rehypeLocalImages,
@@ -137,26 +155,27 @@ function StreamdownImage({ src, alt, title }: StreamdownImageProps): ReactElemen
       title={title}
       className={className}
       filePath={workspaceRoot ? `${workspaceRoot.replace(/[\\/]+$/, '')}/.chat.md` : null}
+      workspaceRoot={workspaceRoot ?? null}
     />
   )
 }
 
-type StreamdownLinkProps = ComponentPropsWithRef<'a'> & { node?: unknown }
+type StreamdownLinkProps = ComponentPropsWithRef<'a'> & { node?: unknown; 'data-daily-note-day'?: string }
 
 function StreamdownLink({
   href,
   children,
   className,
-  title
+  title,
+  'data-daily-note-day': noteDay
 }: StreamdownLinkProps): ReactElement {
   const workspaceRoot = useTimelineFilePreviewWorkspaceRoot()
+  const threadId = useTimelineFilePreviewThreadId()
   const boardTaskSeq = parseBoardTaskReferenceHref(href)
-  const boardCard = useProjectBoardStore((state) => {
-    if (boardTaskSeq == null) return null
-    const root = normalizeWorkspaceRoot(workspaceRoot ?? '')
-    const cards = (root ? state.snapshotByWorkspace[root]?.cards : undefined) ??
-      state.snapshotByWorkspace[state.selectedWorkspaceRoot]?.cards
-    return cards?.find((card) => card.source.seq === boardTaskSeq) ?? null
+  const boardCard = useConversationBoard(state => {
+    if (boardTaskSeq == null || !threadId || state.scope?.threadId !== threadId ||
+        state.scope.workspace !== normalizeWorkspaceRoot(workspaceRoot)) return null
+    return state.snapshot?.cards.find(card => card.source.seq === boardTaskSeq) ?? null
   })
   const fileTarget = parseFileReferenceHref(href)
   const validation = useValidatedFileReference(fileTarget, workspaceRoot)
@@ -166,6 +185,18 @@ function StreamdownLink({
     .replace(/\bds-board-task-link\b/g, '')
     .trim()
 
+  if (isNoteDay(noteDay) && href === '#' + noteDay) {
+    if (typeof window === 'undefined' || !window.kunGui?.dailyNotes || window.kunGui.isRemoteWeb) {
+      return <span>{children}</span>
+    }
+    return (
+      <button type="button" data-daily-note-day={noteDay} title={noteDay}
+        className="mx-0.5 inline-flex items-baseline rounded bg-accent/12 px-1.5 py-0.5 text-[0.9em] font-semibold text-accent hover:bg-accent/20"
+        onClick={() => openDockedDailyNotes({ day: noteDay, viewMode: 'page' })}>
+        {children}
+      </button>
+    )
+  }
   if (boardTaskSeq != null) {
     if (!boardCard) {
       return (
@@ -182,6 +213,7 @@ function StreamdownLink({
         onClick={(event) => {
           event.preventDefault()
           requestOpenProjectBoardPanel({
+            threadId,
             highlightCardId: boardCard.id,
             highlightSeq: boardTaskSeq
           })

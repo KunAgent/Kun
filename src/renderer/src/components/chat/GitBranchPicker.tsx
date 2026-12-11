@@ -4,14 +4,16 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
-  GitBranch,
-  GitFork,
   Info,
   Loader2,
-  Plus,
-  Search,
   X
 } from 'lucide-react'
+import {
+  KubaiGitBranch as GitBranch,
+  KubaiGitFork as GitFork,
+  KubaiPlus as Plus,
+  KubaiSearch as Search
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   applyGitBranchPrefix,

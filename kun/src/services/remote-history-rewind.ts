@@ -32,22 +32,30 @@ export async function finishRemoteRewind(service: TurnService, threadId: string,
       await notify(service, threadId, thread.status)
       return thread
     }
+    let stagedSnapshot: Awaited<ReturnType<typeof sessions.loadItemSnapshot>> | undefined
+    let stagedHash: string | undefined
     if (!thread.remoteRewind || thread.remoteRewind.operationKey !== plan.operationKey) {
       if (thread.remoteRewind?.phase === 'pending') throw new PolicyMutationRejected('TASK_BUSY')
       if ((thread.revision ?? 0) !== plan.sourceRevision || (await sessions.itemHistoryVersion?.(threadId) ?? 'legacy') !== plan.historyVersion)
         throw new PolicyMutationRejected('REVISION_CONFLICT')
       if (await remoteHistoryBusy(service, thread)) throw new PolicyMutationRejected('TASK_BUSY')
       const snapshot = await sessions.loadItemSnapshot(threadId)
-      if (snapshot.revision !== plan.itemRevision || rewindItemsHash(snapshot.items) !== plan.beforeHash)
+      const hash = rewindItemsHash(snapshot.items)
+      if (snapshot.revision !== plan.itemRevision || hash !== plan.beforeHash)
         throw new PolicyMutationRejected('REVISION_CONFLICT')
       if (!store.upsertIfRevision) throw new Error('CONDITIONAL_WRITE_UNAVAILABLE')
       const staged = await store.upsertIfRevision({ ...thread, remoteRewind: { ...plan, phase: 'pending' } }, thread.revision ?? 0)
       if (!staged.applied) throw new PolicyMutationRejected('REVISION_CONFLICT')
       thread = staged.thread ?? (await store.get(threadId))!
+      stagedSnapshot = snapshot
+      stagedHash = hash
     }
     // From this point failures are uncertain; never label a staged rewrite as no-effect.
     if (await remoteHistoryBusy(service, thread)) throw new Error('HISTORY_RECONCILIATION_REQUIRED')
-    const snapshot = await sessions.loadItemSnapshot(threadId), hash = rewindItemsHash(snapshot.items)
+    // Reuse the just-verified snapshot when this call staged the pending marker;
+    // `rewriteItemsIfRevision` still guards against intervening item writes via CAS.
+    const snapshot = stagedSnapshot ?? await sessions.loadItemSnapshot(threadId)
+    const hash = stagedHash ?? rewindItemsHash(snapshot.items)
     const keep = new Set(plan.keepTurnIds)
     if (snapshot.revision === plan.itemRevision && hash === plan.beforeHash) {
       const result = await sessions.rewriteItemsIfRevision(threadId, snapshot.revision, snapshot.items.filter(item => keep.has(item.turnId)))

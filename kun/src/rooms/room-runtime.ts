@@ -45,6 +45,7 @@ import { bindRoomContinuationDispatcher } from './room-continuation-dispatch.js'
 import { enqueuePrivateContinuation, roomContinuationIsCurrent } from './room-continuation-service.js'
 import { fireDueRoomReminders } from './room-reminders.js'
 import { bindRoomReminderWake } from './room-reminder-tools.js'
+import { GitHubPatrols } from './github-patrol.js'
 import { WorkbenchBridge, bindWorkbenchBridge } from '../workbench-bridge/bridge.js'
 import { reconcileWorkbench } from '../workbench-bridge/reconcile.js'
 import { reconcileDirectMailHolds } from '../agents/agent-direct-mail-hold.js'
@@ -77,6 +78,8 @@ export class RoomRuntime {
   readonly assistantContinuations: AssistantCodeContinuations
   /** Code/Work hand-offs for private Agents: tools, durable links and outcome delivery. */
   readonly workbench: WorkbenchBridge
+  readonly githubPatrols: GitHubPatrols
+  private patrolPass?: Promise<void>
   private readonly direct: AgentDirectRunner
   private readonly requests: RoomRequestRunner
   private readonly taskDue: RoomTaskDueQueue
@@ -140,6 +143,7 @@ export class RoomRuntime {
     bindRoomReminderWake(deps.threadStore, () => this.wake())
     bindImMessageService(deps.threadStore, this.executionService)
     this.workbench = new WorkbenchBridge(deps, this.executionService, () => this.wake())
+    this.githubPatrols = new GitHubPatrols(deps.store, deps.githubPatrolRead, this.workbench)
     bindWorkbenchBridge(deps.threadStore, this.workbench)
     this.unbindContinuations = bindRoomContinuationDispatcher(deps.threadStore, (input) =>
       this.exclusive(async () => {
@@ -204,6 +208,7 @@ export class RoomRuntime {
     if (this.timer) clearTimeout(this.timer)
     this.timer = undefined
     await this.inFlight
+    await this.patrolPass
     for (const unsubscribe of this.taskSubscriptions.values()) unsubscribe()
     this.taskSubscriptions.clear()
     await this.peers.close()
@@ -395,6 +400,12 @@ export class RoomRuntime {
     } catch (error) {
       console.warn('[kun] workbench bridge:', error instanceof Error ? error.message : String(error))
       outcome.active = true
+    }
+    // GitHub I/O must not hold the room mutation lane or delay conversation turns.
+    if (this.deps.githubPatrolRead && !this.patrolPass && !this.stopped) {
+      this.patrolPass = this.githubPatrols.tick().catch(() => {
+        console.warn('[kun] GitHub patrol reconciliation failed')
+      }).finally(() => { this.patrolPass = undefined })
     }
     const requests = await this.deps.store.list<RoomRequestState>('request', {
       status: ['pending', 'running', 'stopping', 'recovery_required'], limit: 100, order: 'asc', afterSeq: this.requestCursor })

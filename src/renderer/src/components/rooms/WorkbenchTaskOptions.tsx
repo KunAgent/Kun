@@ -2,7 +2,7 @@ import type { WorkbenchExecution, WorkbenchRequest, WorkbenchSchedule } from '@s
 import { useChatStore } from '../../store/chat-store'
 import { WorkbenchSchedulePicker } from './WorkbenchSchedulePicker'
 import { useTranslation } from 'react-i18next'
-import { SlidersHorizontal } from 'lucide-react'
+import { KubaiSliders as SlidersHorizontal } from '../icons/kubai-main-icons'
 import { resolveCodeAgentPreset } from '../chat/code-agent-presets'
 import { WorkbenchTaskAgentPicker } from './WorkbenchTaskAgent'
 import { workbenchDisplayModel, workbenchExternalAgent } from './workbench-agent-selection'

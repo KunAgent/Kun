@@ -10,6 +10,7 @@ import {
   type WriteRichEditorHandle
 } from '../../write/tiptap/WriteRichEditor'
 import { WriteEditorErrorBoundary } from './WriteEditorErrorBoundary'
+import { WorkbenchSurfaceErrorBoundary } from '../WorkbenchSurfaceErrorBoundary'
 import type { WriteEditorSelectionState, WriteMarkdownEditorHandle } from './WriteMarkdownEditor'
 import { WriteMarkdownEditor } from './WriteMarkdownEditor'
 import { WriteWorkspaceStart } from './WriteWorkspaceStart'
@@ -257,16 +258,21 @@ export function WriteWorkspaceDocumentPane({
 
   if (activeFileIsPdf) {
     return (
-      <PdfRenderer
-        filePath={activeFilePath}
-        dataBase64={pdfDataBase64}
-        size={fileSize}
-        mtimeMs={pdfMtimeMs}
-        workspaceRoot={workspaceRoot}
-        pdfView={pdfView}
-        viewerRef={editorPaneRef}
-        onSelectionChange={onSelectionChange}
-      />
+      <WorkbenchSurfaceErrorBoundary
+        surface="write-document-preview"
+        resetKey={`${activeFilePath ?? ''}:${documentEpoch}`}
+      >
+        <PdfRenderer
+          filePath={activeFilePath}
+          dataBase64={pdfDataBase64}
+          size={fileSize}
+          mtimeMs={pdfMtimeMs}
+          workspaceRoot={workspaceRoot}
+          pdfView={pdfView}
+          viewerRef={editorPaneRef}
+          onSelectionChange={onSelectionChange}
+        />
+      </WorkbenchSurfaceErrorBoundary>
     )
   }
 
@@ -312,23 +318,28 @@ export function WriteWorkspaceDocumentPane({
               ) : null}
             </div>
           ) : null}
-          <Suspense fallback={(
-            <div className="flex min-h-0 flex-1 items-center justify-center text-[13px] text-ds-muted">
-              {t('filePreviewLoading')}
-            </div>
-          )}>
-            <WorkspaceUniverSpreadsheetEditor
-              documentPath={activeFilePath ?? officePreview.path}
-              documentEpoch={documentEpoch}
-              result={officePreview}
-              mutations={spreadsheetMutations}
-              sourceSha256={spreadsheetSourceSha256 || officePreview.sourceSha256}
-              commitRevision={spreadsheetCommitRevision}
-              focused={focused}
-              onMutationsChange={onSpreadsheetMutations}
-              onSelectionChange={handleOfficeSelection}
-            />
-          </Suspense>
+          <WorkbenchSurfaceErrorBoundary
+            surface="write-document-preview"
+            resetKey={`${activeFilePath ?? ''}:${documentEpoch}`}
+          >
+            <Suspense fallback={(
+              <div className="flex min-h-0 flex-1 items-center justify-center text-[13px] text-ds-muted">
+                {t('filePreviewLoading')}
+              </div>
+            )}>
+              <WorkspaceUniverSpreadsheetEditor
+                documentPath={activeFilePath ?? officePreview.path}
+                documentEpoch={documentEpoch}
+                result={officePreview}
+                mutations={spreadsheetMutations}
+                sourceSha256={spreadsheetSourceSha256 || officePreview.sourceSha256}
+                commitRevision={spreadsheetCommitRevision}
+                focused={focused}
+                onMutationsChange={onSpreadsheetMutations}
+                onSelectionChange={handleOfficeSelection}
+              />
+            </Suspense>
+          </WorkbenchSurfaceErrorBoundary>
         </div>
       )
     }
@@ -347,14 +358,19 @@ export function WriteWorkspaceDocumentPane({
             </button>
           </div>
         ) : null}
-        <WorkspaceOfficePreview
-          result={officePreview}
-          loading={officeLoading || officeAgentEditing}
-          refreshError={officeRefreshError}
-          onSelectionChange={handleOfficeSelection}
-          onPresentationViewChange={onPresentationViewChange}
-          presentationKeyboardActive={focused}
-        />
+        <WorkbenchSurfaceErrorBoundary
+          surface="write-document-preview"
+          resetKey={`${activeFilePath ?? ''}:${documentEpoch}`}
+        >
+          <WorkspaceOfficePreview
+            result={officePreview}
+            loading={officeLoading || officeAgentEditing}
+            refreshError={officeRefreshError}
+            onSelectionChange={handleOfficeSelection}
+            onPresentationViewChange={onPresentationViewChange}
+            presentationKeyboardActive={focused}
+          />
+        </WorkbenchSurfaceErrorBoundary>
       </div>
     )
   }
@@ -423,8 +439,8 @@ export function WriteWorkspaceDocumentPane({
       ) : null}
       <div className="flex min-h-0 min-w-0 flex-1">
         <div ref={editorPaneRef} className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <WriteEditorErrorBoundary resetKey={`${activeFilePath ?? ''}:${editorSurface}`}>
           {editorSurface === 'document' ? (
-            <WriteEditorErrorBoundary resetKey={activeFilePath ?? ''}>
             <WriteRichEditor
               key={`${workspaceRoot}:${activeFilePath}`}
               value={fileContent}
@@ -450,7 +466,6 @@ export function WriteWorkspaceDocumentPane({
               handleRef={richHandleRef}
               publishToPanels={focused}
             />
-            </WriteEditorErrorBoundary>
           ) : (
             <WriteMarkdownEditor
               key={`${workspaceRoot}:${activeFilePath}`}
@@ -477,6 +492,7 @@ export function WriteWorkspaceDocumentPane({
               handleRef={markdownHandleRef}
             />
           )}
+          </WriteEditorErrorBoundary>
         </div>
       </div>
       <WriteImageLightboxHost workspaceRoot={workspaceRoot} />

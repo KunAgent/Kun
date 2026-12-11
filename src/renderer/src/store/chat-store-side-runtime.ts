@@ -2,14 +2,16 @@ import type {
   AgentProvider,
   ChatBlock,
   CompactionBlock,
+  ThreadDetail,
   ThreadEventSink,
   ToolBlock,
-  ToolEventPayload
+  ToolEventPayload,
+  TurnTerminalEvent
 } from '../agent/types'
 import { DEFAULT_KUN_MODEL, MODEL_REASONING_EFFORTS } from '@shared/app-settings'
 import type { ChatState, SideConversation, SidePanelState } from './chat-store-types'
 import { providerIdForComposerModel } from './chat-store-helpers'
-import { upsertUserBlock } from './chat-store-runtime-helpers'
+import { threadSnapshotLooksRunning, upsertUserBlock } from './chat-store-runtime-helpers'
 import { createBatchedStoreAccess } from './chat-store-batch'
 import { liveBufferMatchesTurn, monotonicToolStatus } from './chat-projection-reducer'
 import {
@@ -29,7 +31,168 @@ export type SideContext = {
   shouldOpenSettingsForError: (error: unknown) => boolean
 }
 
+const SIDE_RECONNECT_BASE_DELAY_MS = 250
+const SIDE_RECONNECT_MAX_DELAY_MS = 15_000
+const MAX_COMPLETED_SIDE_TURNS = 64
+
 const sideAbortControllers = new Map<string, AbortController>()
+const sideReconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const sideReconnectAttempts = new Map<string, number>()
+const completedSideTurns = new Map<string, Set<string>>()
+
+export function sideReconnectBackoffMs(attempt: number): number {
+  const safeAttempt = Math.max(0, Math.floor(attempt))
+  return Math.min(SIDE_RECONNECT_BASE_DELAY_MS * 2 ** safeAttempt, SIDE_RECONNECT_MAX_DELAY_MS)
+}
+
+function isOwnedSideController(sideId: string, ac: AbortController): boolean {
+  return !ac.signal.aborted && sideAbortControllers.get(sideId) === ac
+}
+
+function recordCompletedSideTurn(sideId: string, turnId: string | null | undefined): void {
+  const trimmed = turnId?.trim()
+  if (!trimmed) return
+  let turns = completedSideTurns.get(sideId)
+  if (!turns) {
+    turns = new Set<string>()
+    completedSideTurns.set(sideId, turns)
+  }
+  turns.delete(trimmed)
+  turns.add(trimmed)
+  while (turns.size > MAX_COMPLETED_SIDE_TURNS) {
+    const oldest = turns.values().next().value
+    if (oldest === undefined) break
+    turns.delete(oldest)
+  }
+}
+
+export function hasCompletedSideTurn(sideId: string, turnId: string | null | undefined): boolean {
+  const trimmed = turnId?.trim()
+  if (!trimmed) return false
+  return completedSideTurns.get(sideId)?.has(trimmed) ?? false
+}
+
+function sideBusyStateFromDetail(
+  detail: ThreadDetail,
+  fallbackTurnId: string | null
+): { busy: boolean; turnId: string | null } {
+  if (detail.activeTurn !== undefined) {
+    return {
+      busy: Boolean(detail.activeTurn),
+      turnId: detail.activeTurn?.id ?? null
+    }
+  }
+  const busy = threadSnapshotLooksRunning(
+    detail.blocks,
+    detail.threadStatus,
+    detail.latestTurnStatus
+  )
+  return {
+    busy,
+    turnId: busy ? detail.latestTurnId ?? fallbackTurnId : null
+  }
+}
+
+function clearSideReconnectTimer(sideId: string): void {
+  const timer = sideReconnectTimers.get(sideId)
+  if (timer !== undefined) {
+    globalThis.clearTimeout(timer)
+    sideReconnectTimers.delete(sideId)
+  }
+}
+
+function resetSideReconnectBackoff(sideId: string): void {
+  sideReconnectAttempts.delete(sideId)
+}
+
+function scheduleSideReconnect(sideId: string, ac: AbortController, ctx: SideContext): void {
+  if (!isOwnedSideController(sideId, ac)) return
+  if (sideReconnectTimers.has(sideId)) return
+  const attempt = sideReconnectAttempts.get(sideId) ?? 0
+  sideReconnectAttempts.set(sideId, attempt + 1)
+  const delayMs = sideReconnectBackoffMs(attempt)
+  const timer = globalThis.setTimeout(() => {
+    if (sideReconnectTimers.get(sideId) !== timer) return
+    sideReconnectTimers.delete(sideId)
+    if (!isOwnedSideController(sideId, ac)) return
+    const latestSide = ctx.get().sideConversations[sideId]
+    if (!latestSide) return
+    startSideSubscriptionInternal(sideId, latestSide.lastSeq, ctx, { preserveBackoff: true })
+  }, delayMs)
+  sideReconnectTimers.set(sideId, timer)
+}
+
+async function recoverSideFromDetail(
+  sideId: string,
+  ac: AbortController,
+  ctx: SideContext,
+  mode: 'replay_reset' | 'eof'
+): Promise<void> {
+  try {
+    const detail = await ctx.getProvider().getThreadDetail(sideId)
+    if (!isOwnedSideController(sideId, ac)) return
+    const current = ctx.get().sideConversations[sideId]
+    if (!current) return
+    const { busy, turnId } = sideBusyStateFromDetail(detail, current.turnId)
+    if (!busy) {
+      if (current.turnId) {
+        recordCompletedSideTurn(sideId, current.turnId)
+      }
+      if (detail.latestTurnId && detail.latestTurnStatus !== 'running') {
+        recordCompletedSideTurn(sideId, detail.latestTurnId)
+      }
+    }
+    const nextLastSeq = mode === 'replay_reset'
+      ? detail.latestSeq
+      : Math.max(current.lastSeq, detail.latestSeq)
+    ctx.set((state) => {
+      const sidePatch = patchSide(state, sideId, (side) => ({
+        ...side,
+        blocks: detail.blocks,
+        lastSeq: mode === 'replay_reset' ? detail.latestSeq : Math.max(side.lastSeq, detail.latestSeq),
+        liveReasoning: '',
+        liveAssistant: '',
+        liveReasoningItemId: undefined,
+        liveReasoningTurnId: undefined,
+        liveReasoningCreatedAt: undefined,
+        liveAssistantItemId: undefined,
+        liveAssistantTurnId: undefined,
+        liveAssistantCreatedAt: undefined,
+        busy,
+        turnId,
+        error: null
+      }))
+      if (mode === 'eof' && current.busy && !busy) {
+        return {
+          ...sidePatch,
+          unreadThreadIds: completionIsCurrentlyVisible(state, sideId)
+            ? clearUnreadCompletion(state.unreadThreadIds, sideId)
+            : markUnreadCompletion(state.unreadThreadIds, sideId)
+        }
+      }
+      return sidePatch
+    })
+    if (!isOwnedSideController(sideId, ac)) return
+    if (mode === 'replay_reset') {
+      const attempt = sideReconnectAttempts.get(sideId) ?? 0
+      if (attempt === 0) {
+        sideReconnectAttempts.set(sideId, 1)
+        startSideSubscriptionInternal(sideId, nextLastSeq, ctx, { preserveBackoff: true })
+      } else {
+        scheduleSideReconnect(sideId, ac, ctx)
+      }
+    } else if (busy) {
+      scheduleSideReconnect(sideId, ac, ctx)
+    }
+  } catch (error) {
+    if (!isOwnedSideController(sideId, ac)) return
+    ctx.set((state) => patchSide(state, sideId, (side) => ({
+      ...side,
+      busy: false,
+      error: ctx.formatRuntimeError(error)
+    })))
+  }
+}
 
 function compactTitlePrefix(value: string): string {
   return Array.from(value.trim()).slice(0, 5).join('')
@@ -165,19 +328,36 @@ function upsertSideTimelineBlock(blocks: ChatBlock[], incoming: ChatBlock): Chat
   return next
 }
 
-function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEventSink {
+function buildSideSink(
+  sideId: string,
+  ctx: SideContext,
+  ac: AbortController,
+  sinceSeq = 0,
+  onTerminalHandled?: () => void
+): ThreadEventSink {
   // Replayed or re-delivered deltas duplicate text already on screen;
   // drop anything at or below the subscription's replay floor.
   let appliedDeltaSeqFloor = sinceSeq
-  const batch = createBatchedStoreAccess(ctx.set, ctx.get)
+  const isCurrentStream = (): boolean =>
+    isOwnedSideController(sideId, ac) && Boolean(ctx.get().sideConversations[sideId])
+  const batch = createBatchedStoreAccess(ctx.set, ctx.get, isCurrentStream)
   const set = batch.set
   const get = batch.get
   return {
     runEventBatch: (work) => batch.run(work),
     onSeq: (seq) => {
+      if (!isCurrentStream()) return
+      if (seq > sinceSeq) resetSideReconnectBackoff(sideId)
+      set((s) => patchSide(s, sideId, (side) => ({ ...side, lastSeq: Math.max(side.lastSeq, seq) })))
+    },
+    onHeartbeat: (seq) => {
+      if (!isCurrentStream()) return
+      resetSideReconnectBackoff(sideId)
       set((s) => patchSide(s, sideId, (side) => ({ ...side, lastSeq: Math.max(side.lastSeq, seq) })))
     },
     onUserMessage: (ev) => {
+      if (!isCurrentStream()) return
+      resetSideReconnectBackoff(sideId)
       set((s) =>
         patchSide(s, sideId, (side) => {
           const flushed = flushSideLiveBlocks(side)
@@ -193,6 +373,7 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
       )
     },
     onDeltas: (rawDeltas) => {
+      if (!isCurrentStream()) return
       const deltas: typeof rawDeltas = []
       for (const delta of rawDeltas) {
         if (delta.threadId && delta.threadId !== sideId) continue
@@ -203,6 +384,7 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
         deltas.push(delta)
       }
       if (deltas.length === 0) return
+      resetSideReconnectBackoff(sideId)
       set((s) =>
         patchSide(s, sideId, (side) => {
           const seqs = deltas
@@ -277,7 +459,9 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
       )
     },
     onAssistantItem: (item) => {
+      if (!isCurrentStream()) return
       if (item.threadId !== sideId) return
+      resetSideReconnectBackoff(sideId)
       set((s) =>
         patchSide(s, sideId, (side) => {
           const block: ChatBlock = item.kind === 'agent_message'
@@ -313,6 +497,8 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
       )
     },
     onTool: (ev: ToolEventPayload) => {
+      if (!isCurrentStream()) return
+      resetSideReconnectBackoff(sideId)
       set((s) =>
         patchSide(s, sideId, (side) => {
           const idx = side.blocks.findIndex((b) => b.kind === 'tool' && b.id === ev.itemId)
@@ -352,6 +538,7 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
       )
     },
     onCompaction: (ev) => {
+      if (!isCurrentStream()) return
       set((s) =>
         patchSide(s, sideId, (side) => {
           const index = side.blocks.findIndex(
@@ -381,28 +568,49 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
       )
     },
     onApproval: (req) => {
+      if (!isCurrentStream()) return
       set((s) =>
-        patchSide(s, sideId, (side) => ({
-          ...side,
-          blocks: [
-            ...side.blocks,
-            {
-              kind: 'approval',
-              id: `approval-${req.approvalId}`,
-              turnId: req.turnId,
-              createdAt: req.createdAt ?? new Date().toISOString(),
-              approvalId: req.approvalId,
-              summary: req.summary,
-              toolName: req.toolName,
+        patchSide(s, sideId, (side) => {
+          const existingIndex = side.blocks.findIndex(
+            (block) => block.kind === 'approval' && block.approvalId === req.approvalId
+          )
+          if (existingIndex >= 0) {
+            const current = side.blocks[existingIndex]
+            if (current.kind !== 'approval') return side
+            const blocks = [...side.blocks]
+            blocks[existingIndex] = {
+              ...current,
+              turnId: req.turnId ?? current.turnId,
+              summary: req.summary || current.summary,
+              toolName: req.toolName ?? current.toolName,
               ...(req.action ? { action: req.action } : {}),
-              status: 'pending',
               ...(req.meta ? { meta: req.meta } : {})
             }
-          ]
-        }))
+            return { ...side, blocks }
+          }
+          return {
+            ...side,
+            blocks: [
+              ...side.blocks,
+              {
+                kind: 'approval',
+                id: `approval-${req.approvalId}`,
+                turnId: req.turnId,
+                createdAt: req.createdAt ?? new Date().toISOString(),
+                approvalId: req.approvalId,
+                summary: req.summary,
+                toolName: req.toolName,
+                ...(req.action ? { action: req.action } : {}),
+                status: 'pending',
+                ...(req.meta ? { meta: req.meta } : {})
+              }
+            ]
+          }
+        })
       )
     },
     onApprovalStatus: (ev) => {
+      if (!isCurrentStream()) return
       set((s) =>
         patchSide(s, sideId, (side) => ({
           ...side,
@@ -419,6 +627,7 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
       )
     },
     onApprovalReview: (ev) => {
+      if (!isCurrentStream()) return
       set((s) =>
         patchSide(s, sideId, (side) => {
           const id = `approval-review-${ev.reviewId}`
@@ -449,27 +658,48 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
       )
     },
     onUserInput: (req) => {
+      if (!isCurrentStream()) return
       set((s) =>
-        patchSide(s, sideId, (side) => ({
-          ...side,
-          blocks: [
-            ...side.blocks,
-            {
-              kind: 'user_input',
-              id: req.itemId,
-              turnId: req.turnId,
-              createdAt: req.createdAt ?? new Date().toISOString(),
-              requestId: req.requestId,
+        patchSide(s, sideId, (side) => {
+          const existingIndex = side.blocks.findIndex(
+            (block) =>
+              block.kind === 'user_input' &&
+              (block.requestId === req.requestId || block.id === req.itemId)
+          )
+          if (existingIndex >= 0) {
+            const current = side.blocks[existingIndex]
+            if (current.kind !== 'user_input') return side
+            const blocks = [...side.blocks]
+            blocks[existingIndex] = {
+              ...current,
+              turnId: req.turnId ?? current.turnId,
               questions: req.questions,
-              ...(req.timeoutSeconds !== undefined ? { timeoutSeconds: req.timeoutSeconds } : {}),
-              status: 'pending',
-              live: true
+              ...(req.timeoutSeconds !== undefined ? { timeoutSeconds: req.timeoutSeconds } : {})
             }
-          ]
-        }))
+            return { ...side, blocks }
+          }
+          return {
+            ...side,
+            blocks: [
+              ...side.blocks,
+              {
+                kind: 'user_input',
+                id: req.itemId,
+                turnId: req.turnId,
+                createdAt: req.createdAt ?? new Date().toISOString(),
+                requestId: req.requestId,
+                questions: req.questions,
+                ...(req.timeoutSeconds !== undefined ? { timeoutSeconds: req.timeoutSeconds } : {}),
+                status: 'pending',
+                live: true
+              }
+            ]
+          }
+        })
       )
     },
     onUserInputStatus: (ev) => {
+      if (!isCurrentStream()) return
       set((s) =>
         patchSide(s, sideId, (side) => ({
           ...side,
@@ -492,8 +722,14 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
     onTodos: () => {
       // Side conversations do not render runtime todo chips yet.
     },
-    onTurnComplete: () => {
-      const completedTurnId = get().sideConversations[sideId]?.turnId
+    onTurnComplete: (event?: TurnTerminalEvent) => {
+      if (!isCurrentStream()) return
+      if (event?.child) return
+      if (event?.threadId && event.threadId !== sideId) return
+      resetSideReconnectBackoff(sideId)
+      const activeSideTurnId = get().sideConversations[sideId]?.turnId
+      const completedTurnId = event?.turnId ?? activeSideTurnId
+      if (completedTurnId) recordCompletedSideTurn(sideId, completedTurnId)
       set((s) => {
         const sidePatch = patchSide(s, sideId, (side) => {
           const flushed = flushSideLiveBlocks(side)
@@ -506,9 +742,11 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
             : markUnreadCompletion(s.unreadThreadIds, sideId)
         }
       })
-      void reconcileCompletedSideTurn(sideId, completedTurnId, ctx)
+      void reconcileCompletedSideTurn(sideId, completedTurnId, ac, ctx)
     },
     onError: (err, options) => {
+      if (!isCurrentStream()) return
+      onTerminalHandled?.()
       const reset = err as Error & { code?: unknown; threadId?: unknown; floorSeq?: unknown }
       const isReplayReset =
         reset.code === 'replay_reset_required' &&
@@ -518,56 +756,33 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
         reset.code === 'replay_stream_error' &&
         (!reset.threadId || reset.threadId === sideId)
       if (isReplayReset || isReplayStreamError) {
-        void ctx.getProvider().getThreadDetail(sideId).then((detail) => {
-          if (sideAbortControllers.get(sideId)?.signal.aborted) return
-          set((state) => patchSide(state, sideId, (side) => ({
-            ...side,
-            blocks: detail.blocks,
-            lastSeq: detail.latestSeq,
-            liveReasoning: '',
-            liveAssistant: '',
-            liveReasoningItemId: undefined,
-            liveReasoningTurnId: undefined,
-            liveReasoningCreatedAt: undefined,
-            liveAssistantItemId: undefined,
-            liveAssistantTurnId: undefined,
-            liveAssistantCreatedAt: undefined,
-            error: null
-          })))
-          startSideSubscription(sideId, detail.latestSeq, ctx)
-        }).catch((error) => {
-          set((state) => patchSide(state, sideId, (side) => ({
-            ...side,
-            busy: false,
-            error: ctx.formatRuntimeError(error)
-          })))
-        })
+        void recoverSideFromDetail(sideId, ac, ctx, 'replay_reset')
         return
       }
       // Remote transport terminals (sender reset / expiry / hub overflow / ACK
-      // timeout) do not end the side turn; resubscribe from the cursor.
+      // timeout) do not end the side turn; resubscribe from the cursor with
+      // bounded exponential backoff.
       if (
         reset.code === 'remote_client_expired' ||
         reset.code === 'remote_buffer_overflow' ||
         reset.code === 'renderer_ack_timeout'
       ) {
-        const side = get().sideConversations[sideId]
-        const controller = sideAbortControllers.get(sideId)
-        // Only a still-owned subscription is rebuilt; a torn-down side stays down.
-        if (side && controller && !controller.signal.aborted) {
-          startSideSubscription(sideId, side.lastSeq, ctx)
-        }
+        scheduleSideReconnect(sideId, ac, ctx)
         return
       }
-      const completedTurnId = get().sideConversations[sideId]?.turnId
+      const completedTurnId = options?.turnId ?? get().sideConversations[sideId]?.turnId
+      if (options?.terminal && completedTurnId) {
+        recordCompletedSideTurn(sideId, completedTurnId)
+      }
       set((s) =>
         patchSide(s, sideId, (side) => ({
           ...side,
           busy: false,
+          ...(options?.terminal ? { turnId: null } : {}),
           error: ctx.formatRuntimeError(err)
         }))
       )
-      if (options?.terminal) void reconcileCompletedSideTurn(sideId, completedTurnId, ctx)
+      if (options?.terminal) void reconcileCompletedSideTurn(sideId, completedTurnId, ac, ctx)
     },
     onUsage: (usage) => {
       // Side usage is reported only to keep lastSeq cursors consistent;
@@ -580,10 +795,12 @@ function buildSideSink(sideId: string, ctx: SideContext, sinceSeq = 0): ThreadEv
 async function reconcileCompletedSideTurn(
   sideId: string,
   completedTurnId: string | null | undefined,
+  ac: AbortController,
   ctx: SideContext
 ): Promise<void> {
   try {
     const detail = await ctx.getProvider().getThreadDetail(sideId)
+    if (!isOwnedSideController(sideId, ac)) return
     ctx.set((state) =>
       patchSide(state, sideId, (side) => {
         if (side.busy || side.turnId) return side
@@ -612,7 +829,10 @@ async function reconcileCompletedSideTurn(
   }
 }
 
-export function teardownSideSubscription(sideId: string): void {
+function clearSideSubscription(sideId: string, options: { resetBackoff: boolean; clearCompleted: boolean }): void {
+  clearSideReconnectTimer(sideId)
+  if (options.resetBackoff) resetSideReconnectBackoff(sideId)
+  if (options.clearCompleted) completedSideTurns.delete(sideId)
   const ac = sideAbortControllers.get(sideId)
   if (ac) {
     ac.abort()
@@ -620,13 +840,43 @@ export function teardownSideSubscription(sideId: string): void {
   }
 }
 
-export function startSideSubscription(sideId: string, sinceSeq: number, ctx: SideContext): void {
-  teardownSideSubscription(sideId)
+export function teardownSideSubscription(sideId: string): void {
+  clearSideSubscription(sideId, { resetBackoff: true, clearCompleted: true })
+}
+
+function startSideSubscriptionInternal(
+  sideId: string,
+  sinceSeq: number,
+  ctx: SideContext,
+  options: { preserveBackoff: boolean }
+): void {
+  clearSideSubscription(sideId, {
+    resetBackoff: !options.preserveBackoff,
+    clearCompleted: false
+  })
   const ac = new AbortController()
   sideAbortControllers.set(sideId, ac)
-  const sink = buildSideSink(sideId, ctx, sinceSeq)
+  let handledTerminal = false
+  const sink = buildSideSink(sideId, ctx, ac, sinceSeq, () => {
+    handledTerminal = true
+  })
   const provider = ctx.getProvider()
   void provider.subscribeThreadEvents(sideId, sinceSeq, sink, ac.signal)
+    .catch((error) => {
+      if (!isOwnedSideController(sideId, ac)) return
+      handledTerminal = true
+      sink.onError(error instanceof Error ? error : new Error(String(error)))
+    })
+    .then(() => {
+      if (handledTerminal || !isOwnedSideController(sideId, ac)) return
+      const latestSide = ctx.get().sideConversations[sideId]
+      if (!latestSide || (!latestSide.busy && !latestSide.submitting)) return
+      void recoverSideFromDetail(sideId, ac, ctx, 'eof')
+    })
+}
+
+export function startSideSubscription(sideId: string, sinceSeq: number, ctx: SideContext): void {
+  startSideSubscriptionInternal(sideId, sinceSeq, ctx, { preserveBackoff: false })
 }
 
 /**
@@ -634,6 +884,10 @@ export function startSideSubscription(sideId: string, sinceSeq: number, ctx: Sid
  * `boot`/`unmount` path to avoid dangling SSE streams on app shutdown.
  */
 export function teardownAllSideSubscriptions(): void {
+  for (const timer of sideReconnectTimers.values()) globalThis.clearTimeout(timer)
+  sideReconnectTimers.clear()
+  sideReconnectAttempts.clear()
+  completedSideTurns.clear()
   for (const ac of sideAbortControllers.values()) ac.abort()
   sideAbortControllers.clear()
 }

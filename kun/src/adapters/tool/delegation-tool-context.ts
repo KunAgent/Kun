@@ -30,6 +30,7 @@ export function parentModelRoute(context: ToolHostContext): ChildRunRecord['pare
     model, providerId,
     accountId: context.actingModelRoute?.accountId,
     reasoningEffort: normalizeInheritedReasoningEffort(context.reasoningEffort),
-    serviceTier: context.serviceTier
+    // Child runs only inherit Fast. Ultrafast stays on the parent turn.
+    serviceTier: context.serviceTier === 'priority' ? 'priority' : undefined
   }
 }

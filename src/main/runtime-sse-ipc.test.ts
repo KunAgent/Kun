@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp/kun-test' } }))
+vi.mock('electron', () => ({ app: { getPath: () => '/tmp/kun-test', quit: vi.fn() }, dialog: { showSaveDialog: vi.fn() } }))
+vi.mock('./main-window', () => ({ trustedWorkbenchRendererUrl: () => 'http://127.0.0.1:5173/index.html' }))
 vi.mock('./runtime/kun-adapter', () => ({
   getRuntimeBaseUrlForSettings: (settings: {
     agents: { kun: { baseUrl?: string; port?: number } }
@@ -19,6 +20,7 @@ describe('runtime-sse-ipc', () => {
   let mockEnsureRuntime: any
   let mockLogError: any
   let mockEvent: any
+  let mockWindow: any
   let mockFetch: any
   let destroySender: () => void
 
@@ -46,13 +48,18 @@ describe('runtime-sse-ipc', () => {
     mockLogError = vi.fn()
 
     const destroyedListeners: Array<() => void> = []
-    mockEvent = { sender: {
+    const mainFrame = { processId: 10, routingId: 20, detached: false, url: 'http://127.0.0.1:5173/index.html' }
+    const sender = {
+      id: 7,
+      mainFrame,
       isDestroyed: () => false,
       send: vi.fn(),
       once: vi.fn((name: string, listener: () => void) => {
         if (name === 'destroyed') destroyedListeners.push(listener)
       })
-    } }
+    }
+    mockWindow = { isDestroyed: () => false, webContents: sender }
+    mockEvent = { sender, senderFrame: mainFrame }
     destroySender = () => destroyedListeners.splice(0).forEach((listener) => listener())
 
     mockFetch = vi.fn()
@@ -91,6 +98,7 @@ describe('runtime-sse-ipc', () => {
   it('flushes pending events and updates nextSinceSeq correctly on disconnect and reconnects from last seq', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -195,6 +203,7 @@ describe('runtime-sse-ipc', () => {
   it('emits runtime:sse-open before the first event once the reader is ready', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -229,6 +238,7 @@ describe('runtime-sse-ipc', () => {
   it('uses the replay synchronization cursor when reconnecting after an id-less marker', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -271,6 +281,7 @@ describe('runtime-sse-ipc', () => {
   it('surfaces replay reset as a control error and never reconnects the stale cursor', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -308,6 +319,7 @@ describe('runtime-sse-ipc', () => {
   it('retries a bounded number of times on 404 before surfacing the error', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -347,6 +359,7 @@ describe('runtime-sse-ipc', () => {
   it('reports a terminal error after exhausting 404 retries', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -383,6 +396,7 @@ describe('runtime-sse-ipc', () => {
   it('treats terminated stream reads as reconnectable SSE disconnects', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -443,6 +457,7 @@ describe('runtime-sse-ipc', () => {
   it('re-resolves the shared runtime URL and token before reconnecting', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -498,6 +513,7 @@ describe('runtime-sse-ipc', () => {
   it('advances the reconnect cursor on send and accepts the renderer acknowledgement', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -554,6 +570,7 @@ describe('runtime-sse-ipc', () => {
   it('sends a renderer_ack_timeout error and no end when the renderer never acknowledges', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -624,6 +641,7 @@ describe('runtime-sse-ipc', () => {
   it('surfaces an id-less server replay error instead of reconnecting into the same cursor', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -650,6 +668,7 @@ describe('runtime-sse-ipc', () => {
   it('rejects SSE attach while the desktop startup gate is not ready', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => {
@@ -670,6 +689,7 @@ describe('runtime-sse-ipc', () => {
   it('aborts all SSE workers owned by a destroyed renderer', async () => {
     registerRuntimeSseIpc({
       ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,
@@ -693,5 +713,23 @@ describe('runtime-sse-ipc', () => {
 
     expect(fetchSignal?.aborted).toBe(true)
     expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects untrusted senders across runtime:sse:start, ack, and stop', async () => {
+    const assertReady = vi.fn()
+    registerRuntimeSseIpc({
+      ipcMain: mockIpcMain,
+      getMainWindow: () => mockWindow,
+      store: mockStore,
+      ensureRuntime: mockEnsureRuntime,
+      assertRendererRuntimeReady: assertReady,
+      logError: mockLogError
+    })
+    const untrusted = { sender: { id: 99 }, senderFrame: mockEvent.senderFrame }
+    await expect(handlers.get('runtime:sse:start')!(untrusted, null)).rejects.toThrow(/trusted workbench frame/)
+    await expect(handlers.get('runtime:sse:ack')!(untrusted, null)).rejects.toThrow(/trusted workbench frame/)
+    await expect(handlers.get('runtime:sse:stop')!(untrusted, null)).rejects.toThrow(/trusted workbench frame/)
+    expect(assertReady).not.toHaveBeenCalled()
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 })

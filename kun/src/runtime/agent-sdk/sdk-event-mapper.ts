@@ -28,11 +28,8 @@ import { redactBrowserUseActionForPersistence } from '../../contracts/browser-us
 import type { UsageSnapshot } from '../../contracts/usage.js'
 import type { TurnItem } from '../../contracts/items.js'
 import { DEFAULT_MODEL_STREAM_LIMITS } from '../../adapters/model/model-stream-resource-budget.js'
-import {
-  makeAssistantTextItem,
-  makeAssistantReasoningItem,
-  makeToolCallItem,
-  makeToolResultItem
+import { boundedCommands } from '../acp/acp-session-state-bounds.js'
+import { makeAssistantTextItem, makeAssistantReasoningItem, makeToolCallItem, makeToolResultItem
 } from '../../domain/item.js'
 import { takeSdkToolResultMeta } from './sdk-tool-result-meta.js'
 import { SdkSubagentRouter } from './sdk-subagent-router.js'
@@ -228,10 +225,7 @@ export class SdkEventMapper {
     if (routed) return routed
     switch (message.type) {
       case 'system':
-        if ((message as { subtype?: string }).subtype === 'init') {
-          this.sessionId = (message as { session_id?: string }).session_id ?? this.sessionId
-        }
-        return []
+        return this.mapSystem(message as { subtype?: string; session_id?: string; slash_commands?: unknown; compact_metadata?: { trigger?: string; pre_tokens?: number; post_tokens?: number } })
       case 'stream_event':
         return this.mapStreamEvent(message as { event?: unknown })
       case 'assistant':
@@ -243,6 +237,26 @@ export class SdkEventMapper {
       default:
         return []
     }
+  }
+
+  private mapSystem(msg: { subtype?: string; session_id?: string; slash_commands?: unknown; compact_metadata?: { trigger?: string; pre_tokens?: number; post_tokens?: number } }): RuntimeEventDraft[] {
+    if (msg.subtype === 'init') {
+      this.sessionId = msg.session_id ?? this.sessionId
+      if (!Array.isArray(msg.slash_commands)) return []
+      const commands = boundedCommands(msg.slash_commands.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map((name) => ({ name: name.trim() })))
+      return commands.length ? [{ kind: 'harness_session_state', threadId: this.ctx.threadId, turnId: this.ctx.turnId, harnessId: 'claude-code', commands }] : []
+    }
+    if (msg.subtype === 'compact_boundary') {
+      const m = msg.compact_metadata
+      const pre = typeof m?.pre_tokens === 'number' && Number.isFinite(m.pre_tokens) ? Math.max(0, Math.trunc(m.pre_tokens)) : undefined
+      const post = typeof m?.post_tokens === 'number' && Number.isFinite(m.post_tokens) ? Math.max(0, Math.trunc(m.post_tokens)) : undefined
+      return [{
+        kind: 'compaction_completed', threadId: this.ctx.threadId, turnId: this.ctx.turnId, auto: m?.trigger !== 'manual',
+        ...(pre !== undefined && post !== undefined && pre > post ? { replacedTokens: pre - post } : {}),
+        ...(post !== undefined ? { contextEstimate: post } : {})
+      }]
+    }
+    return []
   }
 
   private mapStreamEvent(message: { event?: unknown }): RuntimeEventDraft[] {

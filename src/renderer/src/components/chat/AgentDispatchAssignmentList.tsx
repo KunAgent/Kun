@@ -1,6 +1,7 @@
 import type { AdeDispatchRecord } from '@shared/ade-teams'
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, CircleCheck, CircleSlash, CircleX, Clock3, Hand, Loader2 } from 'lucide-react'
+import { ChevronRight, CircleCheck, CircleSlash, CircleX, Loader2 } from 'lucide-react'
+import { KubaiClock as Clock3, KubaiHand as Hand } from '../icons/kubai-main-icons'
 import type { AgentDispatchAssignmentRoute, AgentDispatchAssignmentView, AgentDispatchIntentView } from '@shared/agent-dispatch'
 import { AgentIcon } from '../agent-icon'
 import { agentIconId } from '../../lib/agent-icon-aliases'

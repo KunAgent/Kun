@@ -1,4 +1,5 @@
-import { Ban, CirclePause, LogOut, Repeat2, TriangleAlert } from 'lucide-react'
+import { Ban, CirclePause, LogOut, Repeat2 } from 'lucide-react'
+import { KubaiAlertTriangle as TriangleAlert } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 
 type Props = {

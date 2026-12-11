@@ -113,7 +113,7 @@ enforcement or remove a check from the required list to unblock a merge.
 
 When your change affects project usage or collaboration, update the relevant docs:
 
-- `README.md` and `README.en.md` for project-level usage
+- `README.md` (default English) and `README.zh-CN.md` (Chinese) for project-level usage
 - `docs/DEVELOPMENT.md` and `docs/DEVELOPMENT.zh-CN.md` for workflow/process updates
 - this contributing guide when standards change
 

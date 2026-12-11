@@ -37,8 +37,8 @@ describe('provider module registry', () => {
     const ids = PROVIDER_MODULES.map((module) => module.definition.id)
     expect(new Set(ids).size).toBe(ids.length)
     expect(BUILTIN_HARNESSES.map((definition) => definition.id)).toEqual(ids)
-    expect(ids.slice(0, 11)).toEqual(['deepseek-harness', 'kun', 'claude-code', 'cursor', 'antigravity',
-      'codex', 'pi', 'opencode', 'codemaker', 'opencode2', 'devin'])
+    expect(ids.slice(0, 11)).toEqual(['deepseek-harness', 'kun', 'claude-code', 'antigravity',
+      'codex', 'pi', 'opencode', 'codemaker', 'opencode2', 'devin', 'cursor-cli'])
     for (const id of ids) expect(providerModule(id)?.definition.id).toBe(id)
     expect(providerModule('custom-agent')).toBeUndefined()
   })

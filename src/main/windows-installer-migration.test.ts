@@ -528,7 +528,8 @@ windowsOnly('Windows installer migration helper', () => {
     const preserved = runHelper({
       action: 'CleanupJournal', source: preservedSource, target: preservedSource, journal: preservedJournal
     })
-    expect(preserved.status, processError(preserved)).toBe(0)
+    expect(preserved.status, processError(preserved)).toBe(1)
+    expect(preserved.stderr).toContain('must be recovered before uninstalling')
     expect(existsSync(preservedJournal)).toBe(true)
   })
 

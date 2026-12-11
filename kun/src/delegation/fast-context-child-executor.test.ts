@@ -223,6 +223,41 @@ describe('Fast Context child executor', () => {
     })
   })
 
+  it('returns each task’s evidence after an earlier task fills its slots with grep hits', async () => {
+    let round = 0
+    const model: ModelClient = {
+      provider: 'test', model: 'multi-task-evidence',
+      async *stream(): AsyncIterable<ModelStreamChunk> {
+        if (++round === 1) {
+          yield { kind: 'tool_call_complete', callId: 'grep', toolName: 'grep', arguments: { pattern: 'target', task_indexes: [1] } }
+        } else if (round === 2) {
+          yield { kind: 'tool_call_complete', callId: 'read', toolName: 'read', arguments: { path: 'src/target.ts', task_indexes: [1, 2] } }
+        } else {
+          yield { kind: 'assistant_text_delta', text: 'Task 1: implementation found.\nTask 2: caller found.' }
+          yield { kind: 'completed', stopReason: 'stop' }
+          return
+        }
+        yield { kind: 'completed', stopReason: 'tool_calls' }
+      }
+    }
+    const grep: LocalTool = {
+      ...sourceTool('grep'), execute: async () => ({
+        output: { matches: Array.from({ length: 30 }, (_, i) => ({ relative_path: 'src/search.ts', line: i + 1, text: 'target' })) }
+      })
+    }
+    const executor = createChildAgentExecutor({
+      model, toolHost: new LocalToolHost({ tools: [grep, sourceTool('read')] }),
+      prefix: createImmutablePrefix({ systemPrompt: 'test' }), defaultModel: model.model
+    })
+
+    const result = await executor({ ...fastContextInput(model.model), fastContextTasks: groupedTasks })
+    const read = expect.objectContaining({ path: 'src/target.ts', ranges: [[10, 12]], reason: 'local file read' })
+    expect(result.evidencePack?.tasks.map((task) => task.evidence)).toEqual([
+      [...[1, 2, 3].map((line) => expect.objectContaining({ path: 'src/search.ts', ranges: [[line, line]] })), read],
+      [read]
+    ])
+  })
+
   it('caps a Fast Context child at four model steps, reserving the fourth for synthesis', async () => {
     const model = new ReadForeverModel()
     let reads = 0

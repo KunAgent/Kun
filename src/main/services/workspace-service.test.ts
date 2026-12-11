@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readFile, realpath, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, realpath, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
@@ -401,6 +401,38 @@ describe('workspace-service boundary checks', () => {
     expect(result.dataUrl).toBe('data:image/png;base64,iVBORw==')
   })
 
+  it('rejects missing workspaceRoot, outside paths, and UNC network paths when reading workspace images', async () => {
+    const outsideImage = join(rootDir, 'outside.png')
+    await writeFile(outsideImage, Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+
+    for (const root of [undefined, '', '   ']) {
+      await expect(readWorkspaceImage({ path: outsideImage, workspaceRoot: root })).resolves.toMatchObject({
+        ok: false,
+        message: expect.stringMatching(/Workspace root is required/i)
+      })
+    }
+
+    await expect(readWorkspaceImage({ path: outsideImage, workspaceRoot })).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/within the selected workspace/i)
+    })
+
+    for (const unc of ['\\\\evil\\share\\secret.png', '//evil/share/secret.png', '"\\\\evil\\share\\secret.png"']) {
+      await expect(readWorkspaceImage({ path: unc, workspaceRoot })).resolves.toMatchObject({
+        ok: false,
+        message: expect.stringMatching(/UNC network paths/i)
+      })
+    }
+
+    await expect(readWorkspaceImage({
+      path: 'sample.png',
+      workspaceRoot: '\\\\evil\\share'
+    })).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/UNC network paths/i)
+    })
+  })
+
   it('saves renderer image bytes under an exact safe workspace filename', async () => {
     const bytes = Buffer.from('whiteboard-png')
     const result = await saveWorkspaceImageBytes({
@@ -657,5 +689,59 @@ describe('workspace-service boundary checks', () => {
     expect(deleteResult.ok).toBe(false)
     expect(await readFile(join(outsideDir, 'victim.txt'), 'utf8')).toBe('outside')
     await expect(readFile(join(outsideDir, 'new.txt'), 'utf8')).rejects.toThrow()
+  })
+
+  it('unlinks symlinks without deleting their target directories or files', async () => {
+    if (process.platform === 'win32') return
+    const outsideDir = join(rootDir, 'outside-target-dir')
+    await mkdir(outsideDir)
+    await writeFile(join(outsideDir, 'keep.txt'), 'keep-outside', 'utf8')
+    const outsideLink = join(workspaceRoot, 'link-outside-dir')
+    await symlink(outsideDir, outsideLink, 'dir')
+
+    const insideDir = join(workspaceRoot, 'real-inside-dir')
+    await mkdir(insideDir)
+    await writeFile(join(insideDir, 'keep.txt'), 'keep-inside', 'utf8')
+    const insideLink = join(workspaceRoot, 'link-inside-dir')
+    await symlink(insideDir, insideLink, 'dir')
+
+    const danglingLink = join(workspaceRoot, 'dangling-link')
+    await symlink(join(rootDir, 'missing-target.txt'), danglingLink)
+
+    expect(await deleteWorkspaceEntry({ path: 'link-outside-dir', workspaceRoot })).toMatchObject({ ok: true })
+    await expect(lstat(outsideLink)).rejects.toThrow()
+    expect(await readFile(join(outsideDir, 'keep.txt'), 'utf8')).toBe('keep-outside')
+
+    expect(await deleteWorkspaceEntry({ path: 'link-inside-dir', workspaceRoot })).toMatchObject({ ok: true })
+    await expect(lstat(insideLink)).rejects.toThrow()
+    expect(await readFile(join(insideDir, 'keep.txt'), 'utf8')).toBe('keep-inside')
+
+    expect(await deleteWorkspaceEntry({ path: 'dangling-link', workspaceRoot })).toMatchObject({ ok: true })
+    await expect(lstat(danglingLink)).rejects.toThrow()
+  })
+
+  it('rejects writing or creating through dangling symlinks pointing outside the workspace', async () => {
+    if (process.platform === 'win32') return
+    const outsideMissingFile = join(rootDir, 'created-via-dangling.txt')
+    await symlink(outsideMissingFile, join(workspaceRoot, 'dangling-file.txt'))
+
+    const outsideMissingDir = join(rootDir, 'created-via-dangling-dir')
+    await symlink(outsideMissingDir, join(workspaceRoot, 'dangling-dir'), 'dir')
+
+    const writeLeaf = await writeWorkspaceFile({
+      path: 'dangling-file.txt', workspaceRoot, content: 'escaped'
+    })
+    const createLeaf = await createWorkspaceFile({
+      path: 'dangling-file.txt', workspaceRoot, content: 'escaped'
+    })
+    const createUnderDir = await createWorkspaceFile({
+      path: 'dangling-dir/sub/escape.txt', workspaceRoot, content: 'escaped'
+    })
+
+    expect(writeLeaf).toMatchObject({ ok: false, message: expect.stringContaining('within the selected workspace') })
+    expect(createLeaf).toMatchObject({ ok: false, message: expect.stringContaining('within the selected workspace') })
+    expect(createUnderDir).toMatchObject({ ok: false, message: expect.stringContaining('within the selected workspace') })
+    await expect(lstat(outsideMissingFile)).rejects.toThrow()
+    await expect(lstat(outsideMissingDir)).rejects.toThrow()
   })
 })

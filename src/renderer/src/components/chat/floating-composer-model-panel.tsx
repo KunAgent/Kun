@@ -1,13 +1,15 @@
 import { capabilityFieldKnown } from '../../../../../kun/src/contracts/model-metadata-evidence.js'
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
 import type { TFunction } from 'i18next'
-import { Check, ChevronRight, Search, Settings2, X, Zap } from 'lucide-react'
+import { Check, ChevronRight, X } from 'lucide-react'
+import { KubaiSearch as Search, KubaiSliders as Settings2, KubaiZap as Zap } from '../icons/kubai-main-icons'
 import { modelSupportsImageInput } from '@shared/app-settings-provider-core'
-import type { ComposerFastModeState } from './composer-fast-mode'
+import type { ComposerFastModeState, ComposerSpeedOption, ComposerSpeedTier } from './composer-fast-mode'
 import { ComposerModelSourceIcon } from './ComposerModelSourceIcon'
 import { DevinModelList } from './DevinModelList'
 import {
   UNGROUPED_MODEL_PROVIDER_ID,
+  composerModelDisplayName,
   composerModelMenuItemSelected,
   composerReasoningEffortForRailKey,
   filterComposerModelIds,
@@ -61,6 +63,9 @@ type ComposerModelPanelProps = {
   fastModeState: ComposerFastModeState
   fastModeEnabled: boolean
   onFastModeToggle?: () => void
+  speedOptions?: ComposerSpeedOption[]
+  speedTier?: ComposerSpeedTier
+  onSpeedTierChange?: (tier: ComposerSpeedTier) => void
   groups: ComposerModelMenuGroup[]
   selectedProviderId: string | null
   currentModel: string
@@ -95,6 +100,7 @@ export function ComposerModelPanel(props: ComposerModelPanelProps): ReactElement
           <X className="h-3.5 w-3.5" aria-hidden />
         </button>
       </div> : null}
+      {props.speedOptions?.length ? <ComposerSpeedSection {...props} options={props.speedOptions} /> : null}
       {showReasoning ? <ComposerReasoningSection {...props} /> : null}
       {props.beforeModels ? <div className="shrink-0 border-b border-ds-border-muted">{props.beforeModels}</div> : null}
       <ComposerModelList key={props.catalogKey} {...props} />
@@ -135,9 +141,48 @@ export function ComposerModelPanel(props: ComposerModelPanelProps): ReactElement
   )
 }
 
+function ComposerSpeedSection({
+  t, locked, options, speedTier = 'standard', onSpeedTierChange
+}: ComposerModelPanelProps & { options: ComposerSpeedOption[] }): ReactElement {
+  const selected = options.some((option) => option.id === speedTier) ? speedTier : 'standard'
+  const labelFor = (option: ComposerSpeedOption): string => option.name?.trim() || t(
+    option.id === 'priority' ? 'composerSpeedFast' : option.id === 'ultrafast' ? 'composerSpeedUltrafast' : 'composerSpeedStandard'
+  )
+  const hintFor = (option: ComposerSpeedOption): string => option.description?.trim() || t(
+    option.id === 'priority' ? 'composerSpeedFastHint' : option.id === 'ultrafast' ? 'composerSpeedUltrafastHint' : 'composerSpeedStandardHint'
+  )
+  return (
+    <div className="shrink-0 border-b border-ds-border-muted px-1.5 py-1.5" data-composer-speed-section>
+      <div role="radiogroup" aria-label={t('composerSpeedLabel')} className="flex flex-col">
+        {options.map((option) => {
+          const checked = option.id === selected
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              data-composer-speed={option.id}
+              disabled={locked}
+              onClick={() => { if (!checked) onSpeedTierChange?.(option.id) }}
+              className={`flex items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-ds-hover disabled:cursor-default ${checked ? 'bg-ds-hover' : ''}`}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium text-ds-ink">{labelFor(option)}</span>
+                <span className="block text-[12px] leading-4 text-ds-muted">{hintFor(option)}</span>
+              </span>
+              {checked ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-ds-ink" aria-hidden /> : <span className="mt-0.5 h-4 w-4 shrink-0" />}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 function ComposerReasoningSection({
   t, locked, reasoningEnabled, reasoningScope, reasoningUnavailable, reasoningInherited, reasoningOptions, autoReasoningHint, currentReasoning, onReasoningChange,
-  fastModeState, fastModeEnabled, onFastModeToggle
+  fastModeState, fastModeEnabled, onFastModeToggle, speedOptions
 }: ComposerModelPanelProps): ReactElement {
   const levels = useMemo(() => composerReasoningLevels(reasoningOptions), [reasoningOptions])
   const autoSupported = reasoningOptions.some((option) => option.id === 'auto')
@@ -217,7 +262,7 @@ function ComposerReasoningSection({
           </p> : null}
         </>
       ) : null}
-      {fastModeState !== 'hidden' ? (
+      {fastModeState !== 'hidden' && !speedOptions?.length ? (
         <div className={`flex flex-wrap items-center gap-2${reasoningEnabled ? ' mt-2.5' : ''}`}>
           <button
             type="button"
@@ -270,7 +315,7 @@ function ComposerModelList({
     const profile = modelProfileForModel(group, id)
     const selected = composerModelMenuItemSelected({ groupProviderId: group.providerId, selectedProviderId, currentModel, modelId: id })
     const fullName = group.modelInfo?.[id]?.displayName ?? id
-    const title = shortName ?? fullName
+    const title = shortName ?? composerModelDisplayName(id, group.modelInfo?.[id]?.displayName, group.modelIds)
     const engineOptions = engines && !locked ? engines.options(id) : []
     const rowEffort = selected && inlineEffort && reasoningEnabled
     const row = (

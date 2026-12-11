@@ -8,6 +8,22 @@ import { snapshotProject } from './snapshot'
 import type { LatexBuildService } from './build'
 import { resolveTargetPathWithinWorkspace } from '../workspace-paths'
 
+function sanitizeImportedManifest(target: string, raw: Buffer): Buffer {
+  if (basename(target) !== LATEX_MANIFEST) return raw
+  try {
+    const parsed = JSON.parse(raw.toString('utf8')) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'toolDirectory' in parsed) {
+      return Buffer.from(
+        JSON.stringify({ ...(parsed as Record<string, unknown>), toolDirectory: '' }, null, 2) + '\n',
+        'utf8'
+      )
+    }
+  } catch {
+    // Preserve invalid JSON so readLatexProject reports the manifest parse error.
+  }
+  return raw
+}
+
 export async function importLatexProject(workspaceRoot: string, source: string, kind: 'folder' | 'zip'): Promise<LatexProject> {
   const name = basename(source, kind === 'zip' ? extname(source) : undefined)
   const destination = await resolveTargetPathWithinWorkspace(name, workspaceRoot)
@@ -17,7 +33,8 @@ export async function importLatexProject(workspaceRoot: string, source: string, 
       for (const file of await listProjectFiles(source)) {
         const target = await projectFile(destination, file)
         await mkdir(join(target, '..'), { recursive: true })
-        await writeFile(target, await readFile(await projectFile(source, file)))
+        const raw = await readFile(await projectFile(source, file))
+        await writeFile(target, sanitizeImportedManifest(target, raw))
       }
     } else {
       if ((await stat(source)).size > MAX_PROJECT_BYTES) throw new Error('ZIP exceeds the 100 MB import limit.')
@@ -40,7 +57,7 @@ export async function importLatexProject(workspaceRoot: string, source: string, 
           chunks.push(buffer)
         }
         await mkdir(join(target, '..'), { recursive: true })
-        await writeFile(target, Buffer.concat(chunks))
+        await writeFile(target, sanitizeImportedManifest(target, Buffer.concat(chunks)))
       }
     }
     return await readLatexProject({ workspaceRoot, path: destination })

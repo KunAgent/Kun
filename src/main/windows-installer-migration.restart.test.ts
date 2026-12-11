@@ -83,6 +83,10 @@ describe('Installer restart recovery source contract', () => {
     const installer = readFileSync(join(process.cwd(), 'build/installer-automatic-update.nsh'), 'utf8').replace(/\r\n/g, '\n')
     const recover = installer.slice(installer.indexOf('Function KunRecoverInterruptedAutomaticUpdate'), installer.indexOf('Function KunRunAutomaticUpdateHealthCheck'))
     expect(recover.indexOf('Call KunSetMigrationEnvironment')).toBeLessThan(recover.indexOf('kunRunMigrationHelper RecoverInstallerUpdateTransaction'))
+    const transaction = readFileSync(join(process.cwd(), 'build/windows-installer-migration-transaction.ps1'), 'utf8').replace(/\r\n/g, '\n')
+    const initialize = transaction.slice(transaction.indexOf('function Initialize-UpdateTransaction'), transaction.indexOf('function Invoke-SwitchUpdatePayload'))
+    expect(initialize.indexOf('Read-TrustedUpdateTransaction')).toBeLessThan(initialize.indexOf('Recover-InstallerUpdateTransaction'))
+    expect(initialize.indexOf('Recover-InstallerUpdateTransaction')).toBeLessThan(initialize.indexOf('Read-UpdateTransaction'))
   })
 })
 
@@ -527,5 +531,28 @@ windowsOnly('native helper staging from a fixed short extraction directory', () 
     else { rmSync(file); mkdirSync(file) }
     assertExpectedFailure(compare(input, candidate), `inventory ${fault}`)
     expect(existsSync(candidate)).toBe(true)
+  }, 120_000)
+
+  it('retires a leftover rolled_back transaction from an earlier installer PID during direct Prepare', () => {
+    const input = installerFixture()
+    assertSucceeded(run(input, 'Prepare'), 'initial Prepare')
+    assertSucceeded(run(input, 'RollbackUpdateTransaction'), 'rollback to rolled_back terminal state')
+    const nextPid = process.pid + 20000
+    const next = {
+      ...input,
+      stage: `${input.target}.kun-stage-${nextPid}`,
+      backup: join(dirname(input.journal), `update-backup-${nextPid}`)
+    }
+    assertSucceeded(
+      run(next, 'Prepare', '', { KUN_INSTALLER_SELF_PID: String(nextPid) }),
+      'Prepare after rolled_back transaction from earlier PID'
+    )
+    const active = JSON.parse(readFileSync(input.transaction, 'utf8').replace(/^\uFEFF/, '')) as {
+      Phase: string
+      StageRoot: string
+    }
+    expect(active.Phase).toBe('prepared')
+    expect(active.StageRoot).toBe(next.stage)
+    expect(existsSync(input.backup)).toBe(false)
   }, 120_000)
 })

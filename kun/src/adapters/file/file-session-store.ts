@@ -2,17 +2,12 @@ import { appendFile, mkdir, stat } from 'node:fs/promises'
 import { bindItemHistoryVersion, advanceItemHistoryVersion } from './file-session-history-version.js'
 import type { FileSessionStoreOptions } from './file-session-store-options.js'
 import { readLatestContextSnapshot } from './file-session-context-snapshot.js'
+import { readLatestHarnessSessionState } from './file-session-harness-state.js'
 import { performance } from 'node:perf_hooks'
 import { join, resolve } from 'node:path'
 import type {
-  EventHistoryPage,
-  EventHistoryPageOptions,
-  ItemHistoryPage,
-  ItemHistoryPageOptions,
-  ItemHistoryCompactionResult,
-  ItemHistoryCommit,
-  ItemHistorySnapshot,
-  ItemTextSearchOptions,
+  EventHistoryPage, EventHistoryPageOptions, ItemHistoryPage, ItemHistoryPageOptions,
+  ItemHistoryCompactionResult, ItemHistoryCommit, ItemHistorySnapshot, ItemTextSearchOptions,
   LiveItemCheckpoint,
   SessionArchiveInput,
   SessionArchiveResult,
@@ -56,6 +51,7 @@ import {
   persistCursorCheckpointEvent, resetCursorCheckpointState
 } from './file-session-cursor-checkpoint.js'
 import { FileSessionRevisionCache } from './file-session-revision-cache.js'
+import { addBoundedSet, type BoundedCacheStats } from '../../shared/bounded-collection.js'
 export { DEFAULT_EVENT_REPLAY_MAX_RECORD_BYTES, readLatestItemsFromJsonl } from './file-session-jsonl.js'
 const DEFAULT_USAGE_EVENT_COMPACTION_MAX_BYTES = 5 * 1024 * 1024
 const DEFAULT_USAGE_EVENT_RETENTION_DAYS = 365
@@ -64,12 +60,13 @@ const DEFAULT_EVENT_HISTORY_RETAIN_BYTES = 48 * 1024 * 1024
 const SLOW_LOAD_ITEMS_LOG_MS = 1_000
 
 const ITEMS_CACHE_MAX_THREADS = 4
-const DEFAULT_ITEMS_CACHE_MAX_BYTES = 64 * 1024 * 1024
+const DEFAULT_ITEMS_CACHE_MAX_BYTES = 16 * 1024 * 1024
 const DEFAULT_ITEM_HISTORY_COMPACTION_MIN_BYTES = 4 * 1024 * 1024
 // Keep lock-free content-search reads well below the compaction threshold.
 const DEFAULT_ITEM_TEXT_SEARCH_MAX_BYTES = 512 * 1024
 const ITEM_HISTORY_REVISION_MAX_THREADS = 512
 const EVENT_HISTORY_REVISION_MAX_THREADS = 512
+const VERIFIED_EVENT_TAILS_MAX_THREADS = 512
 
 /**
  * File-backed session store for per-thread append-only JSONL logs and the
@@ -210,7 +207,7 @@ export class FileSessionStore implements SessionStore {
             this.bumpEventHistoryRevision(threadId)
             throw error
           }
-          this.verifiedEventTails.add(threadId)
+          addBoundedSet(this.verifiedEventTails, threadId, VERIFIED_EVENT_TAILS_MAX_THREADS)
           this.bumpEventHistoryRevision(threadId)
           const info = await this.eventsSizeTracker.observeAfterAppend(threadId, Buffer.byteLength(record))
           await this.eventHistory.recordAppend(threadId, event.seq, Buffer.byteLength(record), info).catch(() => undefined)
@@ -348,7 +345,9 @@ export class FileSessionStore implements SessionStore {
       this.itemsCache.beforeDurableWrite(threadId, itemId)
       await mkdir(this.threadDir(threadId), { recursive: true, mode: 0o700 })
       await this.appendIndexedItem(threadId, updated, record)
-      await this.liveItems.remove(this.liveItemsPath(threadId), threadId, itemId)
+      if (updated.kind === 'assistant_text' || updated.kind === 'assistant_reasoning') {
+        await this.liveItems.remove(this.liveItemsPath(threadId), threadId, itemId)
+      }
       this.bumpItemsVersion(threadId)
       this.applyItemToCache(threadId, updated)
       this.bumpItemHistoryRevision(threadId)
@@ -409,6 +408,12 @@ export class FileSessionStore implements SessionStore {
     if (!isSafeThreadId(threadId)) return null
     const path = this.eventsPath(threadId)
     return this.fileAccess.withRead(path, () => readLatestContextSnapshot(path, threadId, maxSeq))
+  }
+
+  async loadLatestHarnessSessionState(threadId: string, maxSeq: number) {
+    if (!isSafeThreadId(threadId)) return null
+    const path = this.eventsPath(threadId)
+    return this.fileAccess.withRead(path, () => readLatestHarnessSessionState(path, threadId, maxSeq))
   }
 
   async loadEventsSince(threadId: string, sinceSeq: number): Promise<RuntimeEvent[]> {
@@ -558,6 +563,8 @@ export class FileSessionStore implements SessionStore {
     this.usageCompactionDebt.clear()
     this.liveItems.clear()
     this.itemIndex.clear()
+    this.eventHistory.eventIndex.clearMemory()
+    this.verifiedEventTails.clear()
   }
 
   clearThreadMemory(threadId: string): void {
@@ -571,6 +578,30 @@ export class FileSessionStore implements SessionStore {
     this.usageCompactionDebt.clear(threadId)
     this.liveItems.clearThread(threadId)
     this.itemIndex.clearSource(this.messagesPath(threadId))
+    this.eventHistory.eventIndex.clearMemory(threadId)
+    this.verifiedEventTails.delete(threadId)
+  }
+
+  /** Drops only rebuildable read caches without disturbing revision counters or scheduled compactions. */
+  evictIdleMemory(maxIdleMs: number, now = Date.now()): void {
+    this.itemsCache.evictIdle(maxIdleMs, now)
+    this.itemIndex.evictIdle(maxIdleMs, now)
+    if (maxIdleMs <= 0) {
+      this.eventHistory.eventIndex.clearMemory()
+      this.usageIndex.resetMemory()
+    }
+  }
+
+  memoryStats(): { items: BoundedCacheStats; itemIndexViews: BoundedCacheStats } {
+    const viewStats = this.itemIndex.cacheStats()
+    return {
+      items: this.itemsCache.stats(),
+      itemIndexViews: {
+        entries: viewStats.entries,
+        bytes: viewStats.estimatedBytes,
+        maxBytes: viewStats.maxBytes
+      }
+    }
   }
 
   itemCacheStats(): { entries: number; bytes: number; maxBytes: number } {

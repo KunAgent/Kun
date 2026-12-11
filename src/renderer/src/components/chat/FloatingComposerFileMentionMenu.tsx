@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactElement } from 'react'
-import { BookOpen, FileText, Folder, Loader2 } from 'lucide-react'
+import { BookOpen, Loader2 } from 'lucide-react'
+import { KubaiFileText as FileText, KubaiFolder as Folder } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   formatComposerFileMentionToken,

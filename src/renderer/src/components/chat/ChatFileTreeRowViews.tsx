@@ -1,12 +1,14 @@
 import type { GitFileStatusCode } from '@shared/git-file-status'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, type LucideIcon } from 'lucide-react'
 import {
   Fragment,
+  useLayoutEffect,
   type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type RefObject
 } from 'react'
+import { createPortal } from 'react-dom'
 import { FileTypeIcon, FolderTypeIcon } from '../FileTypeIcon'
 import { CHAT_FILE_TREE_INDENT, type ChatFileTreeSearchHit } from './chat-file-tree-rows'
 
@@ -42,6 +44,7 @@ type EntryRowProps = {
   isDirectory: boolean
   open: boolean
   selected: boolean
+  createTarget?: boolean
   focusable: boolean
   dimmed: boolean
   gitStatus: GitFileStatusCode | null
@@ -60,6 +63,7 @@ export function ChatFileTreeEntryRow({
   isDirectory,
   open,
   selected,
+  createTarget,
   focusable,
   dimmed,
   gitStatus,
@@ -80,6 +84,7 @@ export function ChatFileTreeEntryRow({
       data-tree-parent={parentKey ?? undefined}
       data-tree-dir={isDirectory ? 'true' : undefined}
       data-git={visibleStatus ?? undefined}
+      data-create-target={createTarget || undefined}
       aria-level={depth + 1}
       aria-selected={selected}
       aria-expanded={isDirectory ? open : undefined}
@@ -205,40 +210,67 @@ export function ChatFileTreeSearchRow({
 }
 
 export type ChatFileTreeMenuItem =
-  | { kind: 'item'; label: string; shortcut?: string; onSelect: () => void }
+  | { kind: 'item'; label: string; shortcut?: string; detail?: string; icon?: LucideIcon; onSelect: () => void }
   | { kind: 'separator' }
 
 type MenuProps = {
   x: number
   y: number
   label: string
+  heading?: string
+  detail?: string
   items: ChatFileTreeMenuItem[]
   menuRef: RefObject<HTMLDivElement | null>
 }
 
-export function ChatFileTreeContextMenu({ x, y, label, items, menuRef }: MenuProps): ReactElement {
-  return (
+export function ChatFileTreeContextMenu({ x, y, label, heading, detail, items, menuRef }: MenuProps): ReactElement {
+  useLayoutEffect(() => {
+    const element = menuRef.current
+    if (!element) return
+    const position = (): void => {
+      element.style.left = `${Math.max(8, Math.min(x, window.innerWidth - element.offsetWidth - 8))}px`
+      element.style.top = `${Math.max(8, Math.min(y, window.innerHeight - element.offsetHeight - 8))}px`
+    }
+    position()
+    window.addEventListener('resize', position)
+    return () => window.removeEventListener('resize', position)
+  }, [x, y, items.length, heading, menuRef])
+  return createPortal(
     <div
       ref={menuRef}
       role="menu"
       aria-label={label}
-      className="fixed z-50 min-w-[208px] rounded-[10px] border border-ds-border bg-ds-card p-[5px] shadow-xl"
-      style={{ left: x, top: y }}
+      className="ds-file-tree-menu fixed z-50 w-[232px] overflow-auto rounded-[10px] border border-ds-border bg-ds-card p-[5px] shadow-xl"
+      onKeyDown={(event) => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+        if (!buttons.length) return
+        const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+          (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+        event.preventDefault()
+        buttons[next]?.focus()
+      }}
     >
+      {heading ? <div className="px-2 py-1 text-[11.5px] font-semibold text-ds-muted">
+        {heading}{detail ? <code className="block truncate font-normal text-ds-ink" title={detail} dir="auto">{detail}</code> : null}
+      </div> : null}
       {items.map((item, index) => item.kind === 'separator' ? (
         <div key={`separator-${index}`} role="separator" className="mx-1.5 my-1 h-px bg-ds-border-muted" />
       ) : (
         <button
-          key={item.label}
+          key={item.detail ?? item.label}
           type="button"
           role="menuitem"
           onClick={item.onSelect}
-          className="flex h-7 w-full items-center gap-3 rounded-md px-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover focus-visible:bg-ds-hover focus-visible:outline-none"
+          className={`flex ${item.detail ? 'h-10' : 'h-7'} w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover focus-visible:bg-ds-hover focus-visible:outline-none`}
         >
-          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+          {item.icon ? <item.icon size={14} strokeWidth={1.8} aria-hidden="true" /> : null}
+          <span className="min-w-0 flex-1 truncate">{item.label}{item.detail ? <span className="block truncate text-[11px] text-ds-muted" title={item.detail}>{item.detail}</span> : null}</span>
           {item.shortcut ? <span className="text-[11px] text-ds-muted">{item.shortcut}</span> : null}
         </button>
       ))}
-    </div>
+    </div>,
+    document.body
   )
 }

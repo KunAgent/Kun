@@ -65,4 +65,20 @@ describe('mobile paper library ownership', () => {
     await act(async () => finishA(listing('A')))
     expect(host.textContent).toBe('B')
   })
+
+  it('scans lexical root aliases once while still resolving legacy alias resource keys', async () => {
+    const winRoot = 'C:\\Users\\alice\\papers'
+    const slashAlias = 'C:/Users/alice/papers/'
+    const list = vi.fn(async ({ workspaceRoot }: { workspaceRoot: string }) => listing(workspaceRoot))
+    const found = await findMobilePaperResource(
+      [winRoot, slashAlias],
+      slashAlias,
+      paperResourceKey(slashAlias, 'papers/unit'),
+      'papers',
+      list
+    )
+    expect(found).toMatchObject({ root: winRoot, entry: { meta: { title: winRoot } } })
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledWith({ workspaceRoot: winRoot, papersDir: 'papers' })
+  })
 })

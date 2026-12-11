@@ -202,6 +202,8 @@ export type WriteRichRuntimeOptions = {
   extra?: AnyExtension[]
   /** Current file path — raw-block previews resolve relative images with it. */
   getFilePath?: () => string
+  /** Workspace root enclosing the document being edited. */
+  getWorkspaceRoot?: () => string
 }
 
 export function buildWriteRichExtensions(runtime?: WriteRichRuntimeOptions): AnyExtension[] {
@@ -223,7 +225,10 @@ export function buildWriteRichExtensions(runtime?: WriteRichRuntimeOptions): Any
     WriteTaskList,
     TaskItem.configure({ nested: true }),
     WriteCodeBlock,
-    ...buildWorkConstructExtensions({ getFilePath: runtime?.getFilePath }),
+    ...buildWorkConstructExtensions({
+      getFilePath: runtime?.getFilePath,
+      getWorkspaceRoot: runtime?.getWorkspaceRoot
+    }),
     runtime?.image ?? WriteLocalImage,
     ...(runtime?.extra ?? [])
   ]

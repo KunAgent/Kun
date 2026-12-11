@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, MessageCircle, QrCode, ShieldCheck } from 'lucide-react'
+import { Loader2, QrCode, ShieldCheck } from 'lucide-react'
+import { KubaiMessageCircle as MessageCircle } from '../icons/kubai-main-icons'
 import { QRCodeSVG } from 'qrcode.react'
 import { useTranslation } from 'react-i18next'
 import type { RoomMessage } from '@shared/rooms-api'

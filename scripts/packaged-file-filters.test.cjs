@@ -72,6 +72,26 @@ test('keeps the web-tree-sitter runtime opentui loads and drops debug and C sour
   assert.equal(parser.parse('const answer = 42').rootNode.type, 'program')
 })
 
+test('drops Jimp test images and old browser builds but keeps Node runtime assets', (t) => {
+  const legacy = ['@computer-use/nut-js/node_modules/jimp', '@computer-use/shared/node_modules/jimp']
+  const { source, packed } = packKunModules(t, [
+    ...legacy, '@jimp/tiff', '@jimp/plugins', '@jimp/plugin-print'
+  ])
+  for (const name of legacy) {
+    assert.ok(existsSync(source(name, 'browser', 'lib', 'jimp.js')))
+    assert.ok(!existsSync(packed(name, 'browser', 'lib', 'jimp.js')))
+    assert.ok(!existsSync(packed(name, 'browser', 'examples')))
+    for (const file of ['package.json', 'dist/index.js', 'LICENSE', 'browser/lib/jimp.js.LICENSE.txt']) {
+      assert.ok(existsSync(packed(name, file)), `${name}/${file}`)
+    }
+  }
+  assert.ok(existsSync(source('@jimp/tiff', 'test', 'images', 'rgb.tiff')))
+  assert.ok(!existsSync(packed('@jimp/tiff', 'test')))
+  assert.ok(existsSync(packed('@jimp/tiff', 'dist', 'index.js')))
+  assert.ok(!existsSync(packed('@jimp/plugins', 'node_modules', '@jimp', 'plugin-blit', 'test')))
+  assert.ok(existsSync(packed('@jimp/plugin-print', 'fonts', 'open-sans')))
+})
+
 test('drops ESM and CJS declaration twins but keeps the matching runtime modules', (t) => {
   const { source, packed } = packKunModules(t, ['@modelcontextprotocol/client'])
   const distFiles = readdirSync(source('@modelcontextprotocol/client', 'dist'))

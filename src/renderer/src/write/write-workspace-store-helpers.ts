@@ -39,6 +39,7 @@ import {
 import type { WritePreviewMode, WriteWorkspaceState } from './write-workspace-store-types'
 import { normalizeWriteViewMode } from './write-editor-layout'
 import { writeSurfaceKeySuffix } from './write-surface'
+import { expandHomeForMatch } from '../lib/workspace-path'
 import { normalizeWritePath } from './write-path-normalization'
 
 export const WRITE_PREVIEW_MODE_KEY = 'kun.write.preview-mode'
@@ -76,8 +77,18 @@ export function normalizePath(value: string): string {
   return normalizeWritePath(value)
 }
 
+/** Lexical key for Work roots/paths: expands `~`, normalizes separators, and folds case on Windows. */
+export function writeWorkspaceRootKey(value: string): string {
+  const normalized = normalizePath(expandHomeForMatch(value.trim()))
+  if (!normalized) return ''
+  const platform = typeof window !== 'undefined' ? window.kunGui?.platform : undefined
+  return platform === 'win32' || /^[A-Za-z]:(?:\/|$)/.test(normalized)
+    ? normalized.toLowerCase()
+    : normalized
+}
+
 export function pathsEqual(a: string, b: string): boolean {
-  return normalizePath(a) === normalizePath(b)
+  return writeWorkspaceRootKey(a) === writeWorkspaceRootKey(b)
 }
 
 export function commonPrefixLength(a: string, b: string): number {
@@ -93,8 +104,9 @@ export function compactWorkspaceRoots(values: string[]): string[] {
   const roots: string[] = []
   for (const value of values) {
     const normalized = normalizePath(value.trim())
-    if (!normalized || seen.has(normalized)) continue
-    seen.add(normalized)
+    const key = writeWorkspaceRootKey(normalized)
+    if (!normalized || !key || seen.has(key)) continue
+    seen.add(key)
     roots.push(normalized)
   }
   return roots
@@ -122,7 +134,7 @@ export function normalizeWriteSettings(
   const rawModel = typeof rawInlineCompletion.model === 'string' ? rawInlineCompletion.model.trim() : ''
   return {
     defaultWorkspaceRoot,
-    activeWorkspaceRoot: workspaces.includes(activeWorkspaceRoot) ? activeWorkspaceRoot : defaultWorkspaceRoot,
+    activeWorkspaceRoot: workspaces.find((item) => pathsEqual(item, activeWorkspaceRoot)) ?? defaultWorkspaceRoot,
     workspaces: workspaces.length > 0 ? workspaces : [defaultWorkspaceRoot],
     autoSaveEnabled: settings?.autoSaveEnabled !== false,
     autoSaveDelayMs: Number.isFinite(autoSaveDelayMs)

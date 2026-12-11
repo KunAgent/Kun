@@ -203,6 +203,29 @@ describe('discovery', () => {
     expect(JSON.parse(response.body)).toMatchObject({ name: 'kun', gateway: { enabled: true, v1: 'http://127.0.0.1:18899/v1' } })
     expect(response.body).not.toContain(KEY)
   })
+  it('never reflects unvalidated external Host headers in /api/hello', async () => {
+    const baseRuntime = runtime(new ScriptedModel([]))
+    const unconfigured = JSON.parse(gatewayHello(baseRuntime, new Request('http://evil.example:9999/api/hello')).body)
+    expect(unconfigured.gateway).toMatchObject({
+      v1: '/v1',
+      anthropic: '/',
+      routeTrace: '/v1/kun/route',
+      limit: '/v1/kun/limit'
+    })
+    expect(JSON.stringify(unconfigured)).not.toContain('evil.example')
+
+    const configuredRuntime = {
+      ...baseRuntime,
+      harnesses: { gatewayEndpoint: { baseUrl: 'http://127.0.0.1:18899' } }
+    } as unknown as ServerRuntime
+    const configured = JSON.parse(gatewayHello(configuredRuntime, new Request('http://evil.example:9999/api/hello')).body)
+    expect(configured.gateway).toMatchObject({
+      v1: 'http://127.0.0.1:18899/v1',
+      anthropic: 'http://127.0.0.1:18899',
+      routeTrace: 'http://127.0.0.1:18899/v1/kun/route',
+      limit: 'http://127.0.0.1:18899/v1/kun/limit'
+    })
+  })
   it('writes a secret-free rendezvous file and removes only its own', async () => {
     dir = await mkdtemp(join(tmpdir(), 'kun-gateway-discovery-'))
     process.env.KUN_GATEWAY_DISCOVERY_FILE = join(dir, 'gateway.json')

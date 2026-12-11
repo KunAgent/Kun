@@ -443,6 +443,24 @@ export function fullModelLabel(model: string, autoLabel: string): string {
   return trimmed
 }
 
+/** Strip a leading REST `models/` prefix for composer display unless it collides with a sibling id. */
+export function composerModelDisplayName(
+  modelId: string,
+  displayName?: string,
+  siblingModelIds?: readonly string[]
+): string {
+  const trimmed = modelId.trim()
+  const named = displayName?.trim()
+  if (named && !modelIdsMatch(named, trimmed)) return named
+  const stripped = trimmed.replace(/^models\/(?=\S)/iu, '')
+  if (stripped === trimmed) return named || trimmed
+  const key = normalizeModelCapabilityKey(stripped)
+  const collides = siblingModelIds?.some(
+    (candidate) => !modelIdsMatch(candidate, trimmed) && normalizeModelCapabilityKey(candidate) === key
+  )
+  return collides ? (named || trimmed) : stripped
+}
+
 export function normalizeModelCapabilityKey(modelId: string): string {
   return modelId.trim().toLowerCase()
 }

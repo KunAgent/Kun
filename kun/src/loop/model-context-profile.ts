@@ -6,7 +6,8 @@ import type {
   ModelCapabilityMetadata,
   ModelInputModality,
   ModelMessagePartSupport,
-  ModelReasoningCapabilityMetadata
+  ModelReasoningCapabilityMetadata,
+  ModelServiceTier
 } from '../contracts/capabilities.js'
 import { redactSecretText } from '../config/secret-redaction.js'
 
@@ -183,11 +184,26 @@ export function modelCapabilitiesForProviderModel(
   const builtIn = scopeBuiltInModelCapability(input, candidate, Boolean(selected &&
     MODEL_CONTEXT_PROFILES.some((profile) => profile.canonicalModel === selected.canonicalModel)))
   const reasoning = providerReasoningCapability(input)
+  const providerDefaults = providerDeclaredModelDefaults(input)
   const serviceTiers = providerServiceTiers(input)
+  const mergedDefaults: Partial<ModelCapabilityMetadata> = {}
+  const evidence = { ...builtIn.evidence ?? metadataEvidence({}, 'adapter') }
+  if (providerDefaults) {
+    for (const field of ['contextWindowTokens', 'inputModalities', 'outputModalities', 'messageParts', 'supportsToolCalling', 'supportsReasoning'] as const) {
+      const currentStatus = evidence[field]?.status
+      if (currentStatus === 'declared' || currentStatus === 'verified') continue
+      const value = providerDefaults[field]
+      if (value === undefined) continue
+      Object.assign(mergedDefaults, { [field]: Array.isArray(value) ? [...value] : value })
+      evidence[field] = { source: 'adapter', status: 'declared' }
+    }
+  }
+  if (reasoning) evidence.reasoning = { source: 'adapter', status: 'declared' }
+  if (serviceTiers) evidence.serviceTiers = { source: 'adapter', status: 'declared' }
   return {
     ...builtIn,
-    evidence: { ...builtIn.evidence ?? metadataEvidence({}, 'adapter'), ...(reasoning ? { reasoning: { source: 'adapter', status: 'declared' } } : {}),
-      ...(serviceTiers ? { serviceTiers: { source: 'adapter', status: 'declared' } } : {}) },
+    ...mergedDefaults,
+    evidence,
     ...(reasoning ? { reasoning: copyReasoningCapability(reasoning) } : {}),
     ...(serviceTiers ? { serviceTiers } : {})
   }
@@ -215,7 +231,7 @@ export function modelContextProfilesForProvider(input: ProviderModelCapabilityIn
 
 function providerServiceTiers(
   input: ProviderModelCapabilityInput
-): ('priority' | 'flex')[] | undefined {
+): ModelServiceTier[] | undefined {
   const presetSource = input.presetSource?.trim().toLowerCase() ?? ''
   const providerId = input.providerId?.trim().toLowerCase() ?? ''
   const codexSubscription =
@@ -315,6 +331,9 @@ function providerReasoningCapability(
   ) {
     return reasoning(['auto', 'off'], 'auto', 'thinking-toggle-chat-completions')
   }
+  if (isGeminiApiProvider(input, identityMatches, provider, endpoint)) {
+    return geminiApiReasoningCapability(geminiApiModelBasename(model))
+  }
   if (
     (provider === 'zenmux' || provider.includes('zenmux') || providerHostMatches(endpoint, 'zenmux.ai')) &&
     isKnownZenMuxReasoningModel(model)
@@ -322,6 +341,96 @@ function providerReasoningCapability(
     return reasoning(['low', 'medium', 'high'], 'medium', 'openai-chat-completions')
   }
   return undefined
+}
+
+const GEMINI_API_HOST = 'generativelanguage.googleapis.com'
+const GEMINI_NON_THINKING_VARIANT = /(?:^|-)(?:image|tts|native-audio|live|embedding|non-reasoning)(?:-|$)/u
+
+function isExactGeminiApiUrl(value: string | undefined): boolean {
+  const endpoint = parseProviderEndpoint(value)
+  return endpoint?.hostname.toLowerCase().replace(/\.$/u, '') === GEMINI_API_HOST
+}
+
+function isGeminiApiProvider(
+  input: ProviderModelCapabilityInput,
+  identityMatches: boolean,
+  scopedProvider: string,
+  endpoint: URL | undefined
+): boolean {
+  if (
+    input.kind === 'antigravity-cli' ||
+    input.kind === 'gemini-cli-api' ||
+    input.kind === 'gemini-code-assist'
+  ) {
+    return false
+  }
+  if (Object.values(input.endpoints ?? {}).some((url) => Boolean(url?.trim()) && !isExactGeminiApiUrl(url))) {
+    return false
+  }
+  if (endpoint?.hostname.toLowerCase().replace(/\.$/u, '') === GEMINI_API_HOST) return true
+  if (!identityMatches || input.baseUrl?.trim()) return false
+  return scopedProvider.split(/\s+/u).some((token) => /^gemini-api(?:-\d+)?$/u.test(token))
+}
+
+function geminiApiModelBasename(model: string): string {
+  return model.startsWith('models/') ? model.slice('models/'.length) : model
+}
+
+function geminiApiReasoningCapability(
+  basename: string
+): ModelReasoningCapabilityMetadata | undefined {
+  if (!basename.startsWith('gemini-') || GEMINI_NON_THINKING_VARIANT.test(basename)) return undefined
+  // Gemini 4 Neon and Hydrogen expose xhigh (default high); Carbon/Argon top out at high (default medium).
+  if (/^gemini-4(?:\.\d+)?-(?:neon|hydrogen)(?:-|$)/u.test(basename)) {
+    return reasoning(['low', 'medium', 'high', 'xhigh'], 'high', 'openai-chat-completions')
+  }
+  if (/^gemini-4(?:\.\d+)?-(?:carbon|argon)(?:-|$)/u.test(basename)) {
+    return reasoning(['low', 'medium', 'high'], 'medium', 'openai-chat-completions')
+  }
+  if (/^gemini-4(?:\.\d+)?-/u.test(basename)) {
+    return reasoning(['low', 'medium', 'high'], 'high', 'openai-chat-completions')
+  }
+  // Gemini 3.0 Pro rejects `medium` with HTTP 400 on both native and OpenAI-compat routes.
+  if (/^gemini-3-pro(?:-|$)/u.test(basename)) {
+    return reasoning(['low', 'high'], 'high', 'openai-chat-completions')
+  }
+  if (/^gemini-3(?:\.\d+)?-flash-lite(?:-|$)/u.test(basename)) {
+    return reasoning(['low', 'medium', 'high'], 'low', 'openai-chat-completions')
+  }
+  if (/^gemini-3(?:\.\d+)?-/u.test(basename)) {
+    return reasoning(['low', 'medium', 'high'], basename.includes('pro') ? 'high' : 'medium', 'openai-chat-completions')
+  }
+  if (/^gemini-2\.5-pro(?:-|$)/u.test(basename)) {
+    return reasoning(['low', 'medium', 'high'], 'high', 'openai-chat-completions')
+  }
+  if (/^gemini-2\.5-flash(?:-|$)/u.test(basename)) {
+    return {
+      supportedEfforts: ['off', 'low', 'medium', 'high'],
+      defaultEffort: basename.includes('flash-lite') ? 'off' : 'medium',
+      requestProtocol: 'openai-chat-completions',
+      effortMapping: { off: 'none', low: 'low', medium: 'medium', high: 'high' }
+    }
+  }
+  return undefined
+}
+
+function providerDeclaredModelDefaults(
+  input: ProviderModelCapabilityInput
+): Partial<ModelCapabilityMetadata> | undefined {
+  const identityMatches = !input.baseUrl || providerPresetScopeMatches({ id: input.providerId, presetSource: input.presetSource, baseUrl: input.baseUrl, kind: input.kind, endpointFormat: input.endpointFormat, endpoints: input.endpoints })
+  const scopedProvider = identityMatches ? `${input.providerId ?? ''} ${input.presetSource ?? ''}`.trim().toLowerCase() : ''
+  const endpoint = parseProviderEndpoint(input.baseUrl)
+  if (!isGeminiApiProvider(input, identityMatches, scopedProvider, endpoint)) return undefined
+  const basename = geminiApiModelBasename(normalizeModelId(input.model))
+  if (!geminiApiReasoningCapability(basename)) return undefined
+  return {
+    contextWindowTokens: 1_048_576,
+    inputModalities: ['text', 'image'],
+    outputModalities: ['text'],
+    messageParts: ['text', 'image_url'],
+    supportsToolCalling: true,
+    supportsReasoning: true
+  }
 }
 
 function parseProviderEndpoint(value: string | undefined): URL | undefined {

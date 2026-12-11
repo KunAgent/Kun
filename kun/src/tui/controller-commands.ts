@@ -127,11 +127,17 @@ export abstract class TuiControllerCommands extends TuiControllerIntegrations {
       )?.modelCapabilities?.[model]?.contextWindowTokens
       const contextWindow = configuredContextWindow ??
         modelCapabilitiesForProviderModel({ providerId, model }).contextWindowTokens
+      const knownThreshold = contextSnapshot &&
+        !(contextSnapshot.contextManagement === 'sdk-managed' && contextSnapshot.softThresholdTokens >= contextSnapshot.contextWindowTokens)
       const requestLines = contextSnapshot
         ? [
             `Latest request (estimated): ${contextSnapshot.estimatedInputTokens.toLocaleString()} / ${contextSnapshot.contextWindowTokens.toLocaleString()} tokens`,
-            `Auto-compact threshold: ${contextSnapshot.softThresholdTokens.toLocaleString()} tokens`,
-            `Hard threshold: ${contextSnapshot.hardThresholdTokens.toLocaleString()} tokens`
+            ...(knownThreshold
+              ? [
+                  `Auto-compact threshold: ${contextSnapshot.softThresholdTokens.toLocaleString()} tokens`,
+                  `Hard threshold: ${contextSnapshot.hardThresholdTokens.toLocaleString()} tokens`
+                ]
+              : ['Auto-compact threshold: managed by agent'])
           ]
         : [
             'Latest request: no request-local context snapshot yet',

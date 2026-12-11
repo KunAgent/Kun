@@ -6,7 +6,7 @@
   font-size: .875rem;
   color: var(--ds-text);
 }
-.rooms-sidebar { width: 20rem; }
+.rooms-sidebar { width: 20rem; --kl-bg: var(--ds-bg-sidebar); }
 .rooms-sidebar-heading { display: flex; align-items: center; gap: .125rem; padding: 1rem 1.125rem .75rem; }
 .rooms-sidebar-heading h2 { flex: 1; min-width: 0; font-size: 1.25rem; font-weight: 600; letter-spacing: -.025em; }
 .rooms-icon-button {
@@ -16,6 +16,7 @@
   -webkit-app-region: no-drag;
 }
 .rooms-icon-button:hover, .rooms-icon-button[aria-expanded='true'], .rooms-icon-button[aria-pressed='true'] {
+  --kl-bg: var(--ds-surface-hover);
   color: var(--ds-text); background: var(--ds-surface-hover);
 }
 .rooms-icon-button:disabled { opacity: .4; cursor: not-allowed; }

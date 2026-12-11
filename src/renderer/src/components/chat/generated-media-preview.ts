@@ -22,11 +22,14 @@ export async function readGeneratedWorkspaceImagePreview(options: {
     window.setTimeout(resolve, delayMs)
   }))
 
+  const workspaceRoot = options.workspaceRoot?.trim() ?? ''
+  if (!workspaceRoot) return null
+
   for (const delayMs of delays) {
     if (delayMs > 0) await wait(delayMs)
     const result = await options.readImage({
       path: options.path,
-      ...(options.workspaceRoot ? { workspaceRoot: options.workspaceRoot } : {})
+      workspaceRoot
     })
     if (result.ok) return result.dataUrl
   }

@@ -16,7 +16,7 @@ import {
   type ArtifactSort
 } from './artifact-view-model'
 import { ARTIFACT_KIND_ICONS, ArtifactCard, ArtifactListRow } from './ArtifactCard'
-import { projectNameForRoot } from './artifact-index'
+import { artifactRootKey, projectNameForRoot } from './artifact-index'
 import { ArtifactViewer } from './ArtifactViewer'
 import { InstalledAppsSection } from '../app-surfaces/widget-apps/InstalledAppsSection'
 import type { ArtifactChatHost } from './chat/use-artifact-office-session'
@@ -100,8 +100,8 @@ export function ArtifactsPage({ leftSidebarCollapsed, onToggleLeftSidebar, chat,
 
   const scopedItems = useMemo(() => {
     if (!isWork || !workRoot) return items
-    const root = normalizeWorkspaceRoot(workRoot)
-    return items.filter((item) => normalizeWorkspaceRoot(item.workspaceRoot) === root)
+    const rootKey = artifactRootKey(normalizeWorkspaceRoot(workRoot))
+    return items.filter((item) => artifactRootKey(normalizeWorkspaceRoot(item.workspaceRoot)) === rootKey)
   }, [isWork, items, workRoot])
   const projects = useMemo(() => projectOptions(scopedItems), [scopedItems])
   const scoped = useMemo(() => filterArtifacts(scopedItems, { kind: 'all', project, query: '', sort }), [scopedItems, project, sort])

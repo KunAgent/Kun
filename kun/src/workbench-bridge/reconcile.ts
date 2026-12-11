@@ -129,7 +129,8 @@ async function reconcileTarget(bridge: WorkbenchBridge, row: RoomStoredDocument<
   const status: WorkbenchLinkStatus = turn.status === 'completed' ? 'completed' : turn.status === 'aborted' ? 'cancelled' : 'failed'
   const cleanError = status === 'failed' ? clip(redactSecretText(turn.error ?? 'The task failed.'), 2000) : undefined
   const wakes = status !== 'cancelled' && !took && !link.cancelRequested && (link.request.report === 'final' || status === 'failed' && link.request.report === 'failure') &&
-    (link.origin.kind === 'tool' || link.origin.kind === 'series' || link.kind === 'watch')
+    (link.origin.kind === 'tool' || link.origin.kind === 'series' || link.kind === 'watch' ||
+      (link.origin.kind === 'user' && link.origin.action === 'github_patrol'))
   const settled = await updateWorkbenchLink(bridge.store, link.roomId, link.id, () => ({ status, result, turnId: turn.id, userTookOver: took,
     attention: undefined, snoozedUntil: undefined, ...(cleanError ? { error: cleanError } : {}),
     ...(wakes ? { reported: false } : {}) }))
@@ -153,8 +154,8 @@ async function reconcileLink(bridge: WorkbenchBridge, row: RoomStoredDocument<Wo
   return reconcileTarget(bridge, row)
 }
 
-/** A finished watch announces itself with a fresh card so the room shows unread activity. */
-async function announceWatch(bridge: WorkbenchBridge, link: WorkbenchLink): Promise<void> {
+/** Publish a fresh result card in the source room without starting a conversation turn. */
+async function announceInRoom(bridge: WorkbenchBridge, link: WorkbenchLink): Promise<void> {
   const id = interactionId('workbench-card-done', link.id)
   if (await bridge.store.get('message', id)) return
   const message = RoomMessageSchema.parse({ id, roomId: link.roomId, messageSeq: 1, authorKind: 'member', authorMemberId: link.memberId,
@@ -169,7 +170,7 @@ async function announceWatch(bridge: WorkbenchBridge, link: WorkbenchLink): Prom
 async function reportOutcome(bridge: WorkbenchBridge, row: RoomStoredDocument<WorkbenchLink>): Promise<void> {
   const link = row.value
   let outcomeRequestId: string | undefined
-  if (link.kind === 'watch') await announceWatch(bridge, link)
+  if (link.kind === 'watch' || (link.origin.kind === 'user' && link.origin.action === 'github_patrol')) await announceInRoom(bridge, link)
   else {
     const parent = link.origin.kind === 'series' ? (await bridge.store.get<WorkbenchLink>('workbench_link', link.origin.seriesId))?.value : undefined
     const originRunId = link.originRunId ?? parent?.originRunId

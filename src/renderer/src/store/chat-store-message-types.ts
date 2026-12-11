@@ -48,7 +48,7 @@ export type QueuedUserMessage = {
   credentialMode?: string
   modelLabel?: string
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   subagentResume?: { childId: string; expectedResumeCount: number }
   messageSource?: 'design_continuation'
   /** Renderer-only guard that prevents a scoped send from falling back to another thread. */
@@ -151,7 +151,7 @@ export type SendMessageOverrides = {
   useComposerAgent?: boolean
   modelLabel?: string
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   /** Structured one-click resume identity forwarded to Kun. */
   subagentResume?: { childId: string; expectedResumeCount: number }
   /** Internal Design runner progress retained by Kun but hidden as a user bubble. */

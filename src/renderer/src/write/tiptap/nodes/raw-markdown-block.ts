@@ -22,6 +22,8 @@ import { loadWriteMarkdownImage } from '../../markdown-image'
 export type RawMarkdownBlockOptions = {
   /** Current file path — relative images inside previews resolve via IPC. */
   getFilePath: () => string
+  /** Workspace root enclosing the document being edited. */
+  getWorkspaceRoot?: () => string
 }
 
 /** A rendered preview whose visible payload is empty (HTML comments,
@@ -32,17 +34,22 @@ function hasVisiblePayload(root: HTMLElement): boolean {
   return Boolean(root.querySelector('img,video,svg,table,math,iframe,hr,input,object'))
 }
 
-function resolvePreviewImages(root: HTMLElement, filePath: string): void {
+function resolvePreviewImages(root: HTMLElement, filePath: string, workspaceRoot: string): void {
   for (const img of Array.from(root.querySelectorAll('img'))) {
     const src = img.getAttribute('src') ?? ''
     if (!src || src.startsWith('data:')) continue
-    void loadWriteMarkdownImage(src, filePath).then((result) => {
+    void loadWriteMarkdownImage(src, filePath, workspaceRoot).then((result) => {
       if (img.isConnected && result.ok) img.src = result.src
     })
   }
 }
 
-function renderPreview(dom: HTMLElement, raw: string, getFilePath: () => string): void {
+function renderPreview(
+  dom: HTMLElement,
+  raw: string,
+  getFilePath: () => string,
+  getWorkspaceRoot: () => string
+): void {
   dom.textContent = ''
   const preview = document.createElement('div')
   preview.className = 'write-raw-preview'
@@ -60,7 +67,7 @@ function renderPreview(dom: HTMLElement, raw: string, getFilePath: () => string)
         preview.textContent = raw
         return
       }
-      resolvePreviewImages(preview, getFilePath())
+      resolvePreviewImages(preview, getFilePath(), getWorkspaceRoot())
     })
     .catch(() => {
       preview.classList.add('write-raw-preview-plain')
@@ -118,10 +125,11 @@ function createRawNodeView(
   node: PmNode,
   editor: Editor,
   getPos: () => number | undefined,
-  getFilePath: () => string
+  getFilePath: () => string,
+  getWorkspaceRoot: () => string
 ): NodeView {
   const { dom, badge, previewHost } = buildDom(String(node.attrs.reason ?? ''))
-  renderPreview(previewHost, String(node.attrs.raw ?? ''), getFilePath)
+  renderPreview(previewHost, String(node.attrs.raw ?? ''), getFilePath, getWorkspaceRoot)
 
   let editing = false
   let cm: EditorView | undefined
@@ -131,7 +139,7 @@ function createRawNodeView(
     cm?.destroy()
     cm = undefined
     previewHost.textContent = ''
-    renderPreview(previewHost, String(node.attrs.raw ?? ''), getFilePath)
+    renderPreview(previewHost, String(node.attrs.raw ?? ''), getFilePath, getWorkspaceRoot)
     dom.classList.remove('is-editing')
   }
 
@@ -189,7 +197,7 @@ function createRawNodeView(
     update: (updated) => {
       if (updated.type.name !== node.type.name) return false
       if (updated.attrs.raw !== node.attrs.raw && !editing) {
-        renderPreview(previewHost, String(updated.attrs.raw ?? ''), getFilePath)
+        renderPreview(previewHost, String(updated.attrs.raw ?? ''), getFilePath, getWorkspaceRoot)
       }
       badge.title = `raw markdown · ${String(updated.attrs.reason ?? '')}`
       return true
@@ -209,7 +217,8 @@ export const RawMarkdownBlock = TiptapNode.create<RawMarkdownBlockOptions>({
 
   addOptions() {
     return {
-      getFilePath: () => ''
+      getFilePath: () => '',
+      getWorkspaceRoot: () => ''
     }
   },
 
@@ -243,7 +252,8 @@ export const RawMarkdownBlock = TiptapNode.create<RawMarkdownBlockOptions>({
 
   addNodeView() {
     const getFilePath = () => this.options.getFilePath()
+    const getWorkspaceRoot = () => this.options.getWorkspaceRoot?.() ?? ''
     return ({ node, editor, getPos }) =>
-      createRawNodeView(node, editor, getPos as () => number | undefined, getFilePath)
+      createRawNodeView(node, editor, getPos as () => number | undefined, getFilePath, getWorkspaceRoot)
   }
 })

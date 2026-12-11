@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
+import { KubaiRefresh as RefreshCw } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   formatCompactNumber,

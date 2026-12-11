@@ -20,6 +20,19 @@ export type HostedRuntimeHostController = {
   dispose(): void
 }
 
+const BASE_MANAGER_PROCESS_TITLE = 'kun-service-manager'
+const HOSTED_MANAGER_PROCESS_TITLE = 'kun-service-manager (hosted-runtime)'
+
+function setManagerProcessTitle(hosted: boolean): void {
+  if (
+    process.title !== BASE_MANAGER_PROCESS_TITLE &&
+    !process.title.startsWith(`${BASE_MANAGER_PROCESS_TITLE} `)
+  ) {
+    return
+  }
+  process.title = hosted ? HOSTED_MANAGER_PROCESS_TITLE : BASE_MANAGER_PROCESS_TITLE
+}
+
 function sendIpc(payload: Record<string, unknown>): void {
   if (process.connected && typeof process.send === 'function') {
     process.send(payload, () => undefined)
@@ -33,18 +46,30 @@ function sendIpc(payload: Record<string, unknown>): void {
  */
 export function attachHostedRuntimeIpc(manager: ServiceManagerHandle): HostedRuntimeHostController {
   let active: HostedRuntimeHandle | null = null
+  let unregisterInProcess: (() => void) | null = null
   let lifecycle = Promise.resolve()
   let disposed = false
 
-  const stopActive = async (timeoutMs?: number): Promise<void> => {
-    const current = active
-    active = null
-    if (!current) return
-    await current.stop(timeoutMs)
+  const releaseInProcess = (): void => {
+    const release = unregisterInProcess
+    unregisterInProcess = null
+    release?.()
   }
 
-  const enqueue = (task: () => Promise<void>): void => {
-    lifecycle = lifecycle.then(task, task)
+  const stopActive = async (timeoutMs?: number): Promise<void> => {
+    const current = active
+    if (current) await current.stop(timeoutMs)
+    if (active === current) {
+      active = null
+      setManagerProcessTitle(false)
+      releaseInProcess()
+    }
+  }
+
+  const enqueue = (task: () => Promise<void>): Promise<void> => {
+    const run = lifecycle.then(task, task)
+    lifecycle = run.catch(() => undefined)
+    return run
   }
 
   const onMessage = (raw: unknown): void => {
@@ -57,21 +82,27 @@ export function attachHostedRuntimeIpc(manager: ServiceManagerHandle): HostedRun
           if (disposed) throw new Error('Service Manager is shutting down')
           await stopActive(5_000)
           process.env.KUN_HOSTED_RUNTIME_IMPORT = '1'
+          unregisterInProcess ??= manager.registerInProcessTransport?.() ?? null
           const mod = await import('../cli/serve-main.js')
           const started = await mod.startHostedRuntime({
             args: request.args,
             env: request.env,
             manager: { discovery: manager.discovery },
             onStopped: ({ code }) => {
-              if (active === started) active = null
-              sendIpc({ type: 'kun-hosted-runtime-exit', code })
+              if (active === started) {
+                active = null
+                setManagerProcessTitle(false)
+                releaseInProcess()
+                sendIpc({ type: 'kun-hosted-runtime-exit', code })
+              }
             }
           })
+          active = started
           if (disposed) {
-            await started.stop(5_000)
+            await stopActive(5_000)
             throw new Error('Service Manager is shutting down')
           }
-          active = started
+          setManagerProcessTitle(true)
           sendIpc({
             type: 'kun-hosted-runtime-started',
             requestId: request.requestId,
@@ -79,6 +110,7 @@ export function attachHostedRuntimeIpc(manager: ServiceManagerHandle): HostedRun
             startupInfo: started.startupInfo
           })
         } catch (error) {
+          if (!active) releaseInProcess()
           sendIpc({
             type: 'kun-hosted-runtime-error',
             requestId: request.requestId,
@@ -93,6 +125,7 @@ export function attachHostedRuntimeIpc(manager: ServiceManagerHandle): HostedRun
           await stopActive(request.timeoutMs)
           sendIpc({ type: 'kun-hosted-runtime-stopped', requestId: request.requestId })
         } catch (error) {
+          if (!active) releaseInProcess()
           sendIpc({
             type: 'kun-hosted-runtime-error',
             requestId: request.requestId,
@@ -105,13 +138,30 @@ export function attachHostedRuntimeIpc(manager: ServiceManagerHandle): HostedRun
 
   process.on('message', onMessage)
   return {
-    stopActive: async (timeoutMs) => {
-      await lifecycle.catch(() => undefined)
-      await stopActive(timeoutMs)
+    stopActive: async (timeoutMs = 10_000) => {
+      const budgetMs = Math.max(100, timeoutMs)
+      const deadline = Date.now() + budgetMs
+      await waitBounded(enqueue(() => stopActive(Math.max(100, deadline - Date.now()))), budgetMs)
     },
     dispose: () => {
       disposed = true
+      if (!active) releaseInProcess()
       process.removeListener('message', onMessage)
     }
+  }
+}
+
+async function waitBounded(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Hosted Runtime cleanup is still pending')), timeoutMs)
+        timer.unref?.()
+      })
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }

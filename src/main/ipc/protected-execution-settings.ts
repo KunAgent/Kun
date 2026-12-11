@@ -53,11 +53,11 @@ export function protectedExecutionSettings(options: RegisterAppIpcHandlersOption
     partial: AppSettingsPatch,
     persist: (patch: AppSettingsPatch) => Promise<AppSettingsV1>
   ): Promise<AppSettingsV1> => {
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
     const current = await options.store.load()
     const detected = kunExecutionSettingsChange(current, partial)
     if (!detected) return persist(partial)
     const change = structuredClone(detected)
-    assertTrustedWorkbenchSender(event, options.getMainWindow)
     const parent = options.getMainWindow(), senderFrame = event.senderFrame
     if (!parent || parent.isDestroyed() || !senderFrame) throw new Error('Protected execution-settings window is unavailable.')
     const senderCurrent = () => options.getMainWindow() === parent && dialogParentIsAvailable(parent) && trustedWorkbenchSenderIsCurrent(event, parent)

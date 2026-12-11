@@ -166,7 +166,7 @@ export function buildFastContextToolProvider(
             agentSurface: context.agentSurface ?? 'code',
             inheritSessionDefaults: inheritParentDefaults,
             ...(cfg?.fast === true ? { serviceTier: 'priority' as const } : {}),
-            ...(inheritParentDefaults && context.serviceTier ? { inheritedServiceTier: context.serviceTier } : {}),
+            ...(inheritParentDefaults && context.serviceTier === 'priority' ? { inheritedServiceTier: 'priority' as const } : {}),
             ...routeFields,
             ...(inheritParentDefaults && context.reasoningEffort?.trim()
               ? { inheritedReasoningEffort: context.reasoningEffort.trim() }

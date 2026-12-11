@@ -76,6 +76,7 @@ resources/native/remote-desktop-input.exe
 resources/native/linux-desktop/
 resources/native/pet-activity
 resources/native/owned-process-guard
+resources/native/kun-service-manager
 # Test-only self-signed CA for the 0.3.7 standalone TUI self-update harness.
 !scripts/fixtures/tui-self-update-ca/cert.pem
 !scripts/fixtures/tui-self-update-ca/key.pem

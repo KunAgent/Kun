@@ -299,6 +299,9 @@ export function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRunti
     sourceItemKind: item.kind,
     ...(item.callId ? { callId: item.callId } : {}),
     ...(item.toolName ? { toolName: item.toolName } : {}),
+    ...(typeof item.meta?.bridgedHarnessId === 'string' && item.meta.bridgedHarnessId.trim()
+      ? { bridgedHarnessId: item.meta.bridgedHarnessId.trim() }
+      : {}),
     ...(item.cancelRequestedAt ? { cancelRequestedAt: item.cancelRequestedAt } : {})
   }
   applyRuntimeDisclosureMeta(meta, item, child)
@@ -365,7 +368,7 @@ export function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRunti
   }
   const status = componentDesignStatusOverride(item, componentPrototype) ?? diagramStatusOverride(item, diagramPrototype) ??
     designOpenStatusOverride(item, designOpenRequest) ?? reportOpenStatusOverride(item, reportOpenRequest) ??
-    delegateTaskStatusOverride(item, payload) ?? toolStatus(item)
+    delegateTaskStatusOverride(item, payload) ?? fastContextStatusOverride(item, payload) ?? toolStatus(item)
   const semantic = meta.toolPresentation as ReturnType<typeof toolPresentationFromItem>
   if (status === 'running' && ['completed', 'failed', 'canceled'].includes(semantic.state)) semantic.state = 'running'
   else if (status === 'success') semantic.state = 'completed'
@@ -403,6 +406,18 @@ export function diagramStatusOverride(
   if (prototype.status === 'preparing' || prototype.status === 'running') return 'running'
   if (prototype.status === 'failed') return 'error'
   return 'success'
+}
+
+export function fastContextStatusOverride(
+  item: CoreTurnItemJson,
+  payload: Record<string, unknown>
+): ToolBlock['status'] | undefined {
+  if (item.toolName !== 'fast_context' || payload.code !== 'rate_limited' || payload.rate_limited !== true) {
+    return undefined
+  }
+  const original = payload.original
+  if (!original || typeof original !== 'object' || Array.isArray(original)) return undefined
+  return (original as Record<string, unknown>).status === 'completed' ? 'success' : undefined
 }
 
 export function delegateTaskStatusOverride(

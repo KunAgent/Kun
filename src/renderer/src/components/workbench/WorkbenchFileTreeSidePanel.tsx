@@ -26,7 +26,7 @@ export type WorkbenchFileTreeSidePanelProps = {
   selectedTarget?: WorkspaceFileTarget | null
   generatedDocumentCollection?: GeneratedDocumentCollection | null
   onViewChange: (view: WorkbenchFileTreeSidePanelView) => void
-  onPreviewFile: (path: string, workspaceRoot?: string) => void
+  onPreviewFile: (path: string, workspaceRoot?: string, edit?: boolean) => void
   onPreviewGeneratedDocument?: (file: GeneratedDocumentArtifact, workspaceRoot: string) => void
   onAddReference: (reference: ChatFileTreeReference) => void
   onOpenDesignInWhiteboard?: (documentId: string) => void

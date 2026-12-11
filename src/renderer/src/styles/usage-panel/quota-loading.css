@@ -1,19 +1,19 @@
 [data-provider-quota-loading] {
-  --kq-track: color-mix(in srgb, var(--kq-text) 11%, transparent);
-  gap: 8px;
+  --kq-track: color-mix(in srgb, var(--kq-text) 10%, transparent);
+  gap: 10px;
 }
 
 .provider-quota-load-status {
   display: flex;
-  min-height: 44px;
+  min-height: 36px;
   align-items: center;
   gap: 8px;
-  padding: 0 4px;
+  padding: 0 2px;
 }
 
 .provider-quota-loader {
-  width: 20px;
-  height: 20px;
+  width: 17px;
+  height: 17px;
   flex: none;
   transform-origin: center;
 }
@@ -30,9 +30,9 @@
 .provider-quota-load-error strong {
   display: block;
   color: var(--kq-text);
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 600;
-  line-height: 20px;
+  line-height: 19px;
 }
 
 .provider-quota-load-status p,
@@ -40,48 +40,54 @@
   margin: 2px 0 0;
   color: var(--kq-muted);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 17px;
 }
 
 .provider-quota-placeholders {
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 
 .kq-card.provider-quota-placeholder {
-  gap: 12px;
+  gap: 13px;
 }
 
 .provider-quota-placeholder-head,
 .provider-quota-placeholder-meter > div {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
 }
 
 .provider-quota-placeholder span {
   display: block;
   border-radius: 6px;
   background: var(--kq-track);
-  animation: provider-quota-breathe 1.8s ease-in-out infinite;
+  animation: provider-quota-breathe 1.6s ease-in-out infinite;
 }
 
 .provider-quota-placeholder-head span:first-child {
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   flex: none;
   border-radius: 8px;
 }
 
 .provider-quota-placeholder-head span:nth-child(2) {
-  width: 112px;
-  height: 12px;
+  width: 118px;
+  height: 13px;
 }
 
 .provider-quota-placeholder-head span:last-child {
-  width: 32px;
-  height: 12px;
+  width: 34px;
+  height: 18px;
   margin-inline-start: auto;
+}
+
+.provider-quota-placeholder-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
 .provider-quota-placeholder-meter > div {
@@ -89,35 +95,43 @@
 }
 
 .provider-quota-placeholder-meter > div span {
-  width: 64px;
+  width: 72px;
   height: 10px;
 }
 
 .provider-quota-placeholder-meter > div span:last-child {
-  width: 28px;
+  width: 42px;
 }
 
 .provider-quota-placeholder-meter > span {
   height: 6px;
-  margin-top: 6px;
+  border-radius: 999px;
+}
+
+.provider-quota-placeholder-meter > span.is-foot {
+  width: 48%;
+  height: 9px;
+  border-radius: 5px;
 }
 
 @keyframes provider-quota-breathe {
   50% {
-    opacity: 0.65;
+    opacity: 0.5;
   }
 }
 
 .kq-card.provider-quota-load-error {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-columns: 30px minmax(0, 1fr);
   align-items: start;
-  gap: 8px;
+  gap: 10px;
+  padding: 14px;
 }
 
 .provider-quota-load-error-icon {
   display: grid;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   place-items: center;
   border-radius: 8px;
   color: var(--kq-danger);
@@ -125,11 +139,11 @@
 }
 
 .provider-quota-load-error .provider-quota-retry {
-  min-height: 30px;
-  margin-top: 12px;
-  padding: 4px 12px;
-  border-radius: 8px;
-  font-size: 13px;
+  min-height: 29px;
+  margin-top: 11px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 12px;
   font-weight: 600;
 }
 

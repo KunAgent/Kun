@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, stat } from 'node:fs/promises'
 import { dirname, extname, resolve } from 'node:path'
+import type { ApprovedExternalWriteTarget } from '../../ports/tool-host.js'
 import { resolvePathThroughSymlinks, sameFilesystemPath } from './workspace-path.js'
 import { repairPptxPresentationChildOrder } from './office-pptx-presentation-order.js'
 
@@ -114,7 +115,10 @@ export async function captureFileIdentity(filePath: string): Promise<FileIdentit
   }
 }
 
-export async function assertFileIdentityUnchanged(filePath: string, expected: FileIdentity): Promise<void> {
+export async function assertFileIdentityUnchanged(
+  filePath: string,
+  expected: FileIdentity
+): Promise<FileIdentity> {
   const current = await captureFileIdentity(filePath)
   if (
     current.device !== expected.device ||
@@ -127,6 +131,40 @@ export async function assertFileIdentityUnchanged(filePath: string, expected: Fi
     !sameFilesystemPath(current.physicalPath, expected.physicalPath)
   ) {
     throw new Error('Office document identity or parent directory changed while editing.')
+  }
+  return current
+}
+
+export function assertMatchesApprovedExternalTarget(
+  identity: FileIdentity,
+  target: ApprovedExternalWriteTarget
+): void {
+  if (
+    identity.device !== target.device ||
+    identity.inode !== target.inode ||
+    identity.parentDevice !== target.parentDevice ||
+    identity.parentInode !== target.parentInode ||
+    !sameFilesystemPath(identity.physicalPath, target.path)
+  ) {
+    throw new Error(`approved external Office document changed before execution: ${target.path}`)
+  }
+}
+
+export async function assertCommittedFileIdentity(
+  filePath: string,
+  staged: Pick<FileIdentity, 'device' | 'inode'>,
+  expectedParent: Pick<FileIdentity, 'parentDevice' | 'parentInode'>,
+  expectedPhysicalPath: string
+): Promise<void> {
+  const committed = await captureFileIdentity(filePath)
+  if (
+    committed.device !== staged.device ||
+    committed.inode !== staged.inode ||
+    committed.parentDevice !== expectedParent.parentDevice ||
+    committed.parentInode !== expectedParent.parentInode ||
+    !sameFilesystemPath(committed.physicalPath, expectedPhysicalPath)
+  ) {
+    throw new Error('Office document identity or parent directory changed during commit.')
   }
 }
 

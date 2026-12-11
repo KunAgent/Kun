@@ -51,6 +51,34 @@ describe('chat-store-maintenance-actions fork actions', () => {
     expect(state.activeThreadId).toBe('thr_forked')
   })
 
+  it('allows forking the active thread and a historical turn while the parent thread is busy', async () => {
+    const activeFork = buildHarness()
+    activeFork.state.busy = true
+    activeFork.state.blocks = [
+      { kind: 'user', id: 'user_1', turnId: 'turn_1', text: 'running question' }
+    ]
+
+    await activeFork.actions.forkActiveThread()
+
+    expect(activeFork.provider.forkThread).toHaveBeenCalledWith('thr_existing', undefined)
+    expect(activeFork.selectThread).toHaveBeenCalledWith('thr_forked')
+    expect(activeFork.state.error).toBeNull()
+
+    const turnFork = buildHarness()
+    turnFork.state.busy = true
+    turnFork.state.blocks = [
+      { kind: 'user', id: 'user_1', turnId: 'turn_1', text: 'question' },
+      { kind: 'assistant', id: 'assistant_1', turnId: 'turn_1', text: 'answer' },
+      { kind: 'user', id: 'user_2', turnId: 'turn_2', text: 'still running' }
+    ]
+
+    await turnFork.actions.forkThreadFromTurn('turn_1')
+
+    expect(turnFork.provider.forkThread).toHaveBeenCalledWith('thr_existing', { turnId: 'turn_1' })
+    expect(turnFork.selectThread).toHaveBeenCalledWith('thr_forked')
+    expect(turnFork.state.error).toBeNull()
+  })
+
   it('clones a locked Design document and sends the independent target to the fork', async () => {
     const cleanup = vi.fn(async () => undefined)
     const cloneDesignDocumentForFork = vi.fn(async () => ({

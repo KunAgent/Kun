@@ -59,7 +59,7 @@ export const SessionStoreOperationSchema = z.enum([
   'loadEventPage', 'trimEventsFromSeq', 'eventReplayFloorSeq',
   'loadItems', 'searchItemText', 'loadItemPage', 'loadSession', 'upsertSession',
   'highestSeq', 'allocateEventSeq',
-  'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestUsageSnapshots', 'resetMemory', 'clearThreadMemory'
+  'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestHarnessSessionState', 'loadLatestUsageSnapshots', 'resetMemory', 'clearThreadMemory'
 ])
 export const ArtifactStoreOperationSchema = z.enum([
   'put', 'releaseOwner', 'releaseOwners', 'delete', 'list', 'get', 'readRange', 'stat'
@@ -597,6 +597,8 @@ export type ServiceManagerHandle = NodeHttpServerHandle & {
     durableLag: number
     stats: ManagerStateWriteQueueStats
   }
+  /** Registers a same-process data/heartbeat fast path for a co-hosted Runtime; returns an unregister callback. */
+  registerInProcessTransport?: () => () => void
 }
 
 export async function reconcileVerifiedForcedRuntimeRecovery(input: {

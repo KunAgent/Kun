@@ -3,12 +3,14 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import type { PaperLibraryEntry } from '@shared/paper/paper-library-types'
 import { normalizeAppSettings, type AppSettingsV1 } from '@shared/app-settings'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
-import { usePaperSpaceStore, paperSpaceItemKey, patchPaperSpaceItem } from './paper-space-store'
+import { findPaperSpaceItem, usePaperSpaceStore, paperSpaceItemKey, paperSpaceItems, patchPaperSpaceItem } from './paper-space-store'
 import { ensurePaperSpace, openPaperSpace, openPaperSpaceItem, paperSpaceReadingSettings, refreshPaperSpace } from './paper-space'
+import { rememberPaperSpace } from './paper-mode-actions'
 
 const chat = vi.hoisted(() => ({ setState: vi.fn() }))
 const readSettings = vi.hoisted(() => vi.fn())
-vi.mock('../agent/runtime-client', () => ({ rendererRuntimeClient: { getSettings: readSettings } }))
+const writeSettings = vi.hoisted(() => vi.fn(async () => ({})))
+vi.mock('../agent/runtime-client', () => ({ rendererRuntimeClient: { getSettings: readSettings, setSettings: writeSettings } }))
 vi.mock('../store/chat-store', () => ({ useChatStore: chat }))
 vi.mock('./paper-notes-draft', () => ({ preparePaperNotesForNavigation: vi.fn(async () => true) }))
 
@@ -144,6 +146,91 @@ describe('the global paper space', () => {
     expect(chat.setState).toHaveBeenCalledWith({ route: 'papers' })
     expect(select).not.toHaveBeenCalled()
     expect(usePaperSpaceStore.getState().view).toBe('discover:search')
+  })
+
+  it('deduplicates Windows separator, trailing-slash, case, and home aliases during refresh and actions', async () => {
+    const winRoot = 'C:\\Users\\alice\\AppData\\Roaming\\Kun\\paper-workspaces\\default'
+    const slashAlias = 'C:/Users/alice/AppData/Roaming/Kun/paper-workspaces/default'
+    const lowerAlias = 'c:\\users\\alice\\appdata\\roaming\\kun\\paper-workspaces\\default\\'
+    const tildeAlias = '~/.kun/write_workspace'
+    const expandedHome = 'C:\\Users\\alice\\.kun\\write_workspace'
+    ensure.mockResolvedValueOnce({ ok: true, workspaceRoot: winRoot, libraries: [winRoot, slashAlias], defaultWorkspaceRoot: winRoot })
+    readSettings.mockResolvedValue(registration({
+      libraries: [winRoot, lowerAlias],
+      workspaces: [slashAlias, tildeAlias, expandedHome]
+    }))
+    Object.assign(window.kunGui, { platform: 'win32', homeDir: 'C:\\Users\\alice' })
+    list.mockImplementation(async ({ workspaceRoot }: { workspaceRoot: string }) => listing(
+      workspaceRoot === winRoot ? [entry('Single Paper')] : []
+    ))
+
+    await refreshPaperSpace()
+    const state = usePaperSpaceStore.getState()
+    expect(state.sourceRoots).toEqual([winRoot, tildeAlias])
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(state.items).toHaveLength(1)
+    expect(state.items[0].libraryRoot).toBe(winRoot)
+
+    patchPaperSpaceItem(slashAlias, 'papers/same', { hasNotes: false })
+    expect(usePaperSpaceStore.getState().entriesByRoot[winRoot][0].hasNotes).toBe(false)
+
+    await openPaperSpaceItem({ key: paperSpaceItemKey(slashAlias, 'papers/same'), libraryRoot: slashAlias, entry: entry('Single Paper') })
+    expect(usePaperSpaceStore.getState().items).toHaveLength(1)
+    expect(Object.keys(usePaperSpaceStore.getState().entriesByRoot)).toEqual([winRoot, tildeAlias])
+    expect(paperSpaceItems({ [winRoot]: [entry('A')], [slashAlias]: [entry('A')] })).toHaveLength(1)
+  })
+
+  it('collapses symlink/canonical aliases reported by paperLibraryList while keeping distinct POSIX roots', async () => {
+    readSettings.mockResolvedValue(registration({ libraries: ['/fixed', '/alias', '/Fixed'], workspaces: [] }))
+    list.mockImplementation(async ({ workspaceRoot }: { workspaceRoot: string }) => ({
+      ...listing([entry(workspaceRoot)]),
+      workspaceRoot: workspaceRoot === '/alias' ? '/fixed' : workspaceRoot
+    }))
+
+    await refreshPaperSpace()
+    const state = usePaperSpaceStore.getState()
+    expect(state.items.map((item) => item.libraryRoot)).toEqual(['/fixed', '/Fixed'])
+  })
+
+  it('resolves canonical roots to configured symlink buckets and drops stale alias caches on partial failure', async () => {
+    readSettings.mockResolvedValue(registration({ libraries: ['/alias'], workspaces: [] }))
+    ensure.mockResolvedValueOnce({ ok: true, workspaceRoot: '/alias', libraries: ['/alias'], defaultWorkspaceRoot: '/alias' })
+    list.mockResolvedValue({ ...listing([entry('Symlink Paper')]), workspaceRoot: '/actual' })
+
+    await refreshPaperSpace()
+    const found = findPaperSpaceItem(usePaperSpaceStore.getState(), '/actual', 'papers/same')
+    expect(found?.libraryRoot).toBe('/alias')
+
+    patchPaperSpaceItem('/actual', 'papers/same', { hasNotes: false })
+    expect(usePaperSpaceStore.getState().entriesByRoot['/alias'][0].hasNotes).toBe(false)
+
+    await openPaperSpaceItem({ key: paperSpaceItemKey('/actual', 'papers/same'), libraryRoot: '/actual', entry: entry('Symlink Paper') })
+    expect(usePaperSpaceStore.getState().items).toHaveLength(1)
+    expect(Object.keys(usePaperSpaceStore.getState().entriesByRoot)).toEqual(['/alias'])
+
+    readSettings.mockResolvedValue(registration({ libraries: ['/alias', '/actual'], workspaces: [] }))
+    list.mockImplementation(async ({ workspaceRoot }: { workspaceRoot: string }) =>
+      workspaceRoot === '/alias'
+        ? { ok: false, code: 'io', message: 'broken symlink' }
+        : { ...listing([entry('Fresh Actual')]), workspaceRoot: '/actual' })
+
+    await refreshPaperSpace()
+    const after = usePaperSpaceStore.getState()
+    expect(after.items).toHaveLength(1)
+    expect(after.items[0]).toMatchObject({ libraryRoot: '/actual', entry: { meta: { title: 'Fresh Actual' } } })
+  })
+
+  it('does not overwrite persisted libraries or add slash aliases in rememberPaperSpace', async () => {
+    const winRoot = 'C:\\Users\\alice\\AppData\\Roaming\\Kun\\paper-workspaces\\default'
+    useWriteWorkspaceStore.setState({ paperMode: { ...useWriteWorkspaceStore.getState().paperMode, libraries: [] } })
+    readSettings.mockResolvedValueOnce(registration({ libraries: [winRoot, '/legacy'], workspaces: [] }))
+
+    await rememberPaperSpace('C:/Users/alice/AppData/Roaming/Kun/paper-workspaces/default')
+    expect(writeSettings).not.toHaveBeenCalled()
+
+    readSettings.mockResolvedValueOnce(registration({ libraries: ['/legacy'], workspaces: [] }))
+    await rememberPaperSpace(winRoot)
+    expect(writeSettings).toHaveBeenCalledWith({ write: { paperMode: { libraries: ['/legacy', winRoot] } } })
   })
 })
 

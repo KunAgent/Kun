@@ -1,3 +1,4 @@
+import type { AdeHarnessSessionState } from '@shared/ade-harnesses'
 import type { GuiDesignArtifactMessageContext } from '../store/chat-store-message-types'
 import type { PaperTurnContext } from '@shared/paper/paper-turn-context'
 import type { HarnessGatewayBinding } from '../../../../kun/src/contracts/harness-gateway-binding.js'
@@ -144,8 +145,10 @@ export type ThreadLiveProjection = {
 
 export type ThreadDetail = {
   contextSnapshot?: RequestContextSnapshot | null
+  harnessSessionState?: AdeHarnessSessionState | null
   activeTurn?: { id: string; status: string; orchestration: 'direct' | 'graph' } | null
   blocks: ChatBlock[]
+  fastContextSteps?: import('./fast-context-steps').FastContextStep[]
   latestSeq: number
   /** Cumulative unfinished text restored separately from settled timeline blocks. */
   liveProjection?: ThreadLiveProjection
@@ -416,6 +419,7 @@ export interface AgentProvider {
     itemId?: string
     signal?: AbortSignal
     priority?: 'foreground' | 'background'
+    includeFastContextSteps?: boolean
   }): Promise<ThreadDetail>
   /** Lean single-thread projection for targeted sidebar hydration. */
   getThreadSummary?(threadId: string): Promise<NormalizedThread>
@@ -441,7 +445,7 @@ export interface AgentProvider {
       /** Harness credential path; absent = the harness's default. */
       gatewayBinding?: HarnessGatewayBinding; credentialMode?: 'native-login' | 'provider' | 'kun-gateway'
       reasoningEffort?: string
-      serviceTier?: 'priority'
+      serviceTier?: 'priority' | 'ultrafast'
       subagentResume?: { childId: string; expectedResumeCount: number }
       messageSource?: 'design_continuation'
       displayText?: string

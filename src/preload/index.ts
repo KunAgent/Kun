@@ -273,6 +273,8 @@ const api = {
     ipcRenderer.invoke('design:lint-project-design-md', { content }),
   readWorkspaceImage: (options) =>
     ipcRenderer.invoke('file:read-workspace-image', options),
+  confirmLocalImagePreview: (options) =>
+    ipcRenderer.invoke('file:confirm-local-image-preview', options),
   readWorkspacePdf: (options) =>
     ipcRenderer.invoke('file:read-workspace-pdf', options),
   openWorkspacePreviewResource: (options) =>

@@ -30,7 +30,7 @@ import { restoreUnexecutedHistory } from './preserve-unexecuted-history.js'
 
 export type HistoryCompactionServiceDeps = {
   sessionStore: SessionStore
-  threadStore?: Pick<ThreadStore, 'get'>
+  threadStore?: Pick<ThreadStore, 'get' | 'getMetadata'>
   compactor: ContextCompactor
   prefix: ImmutablePrefix
   model: ModelClient
@@ -69,7 +69,7 @@ export type CompactIfNeededInput = {
     model: string
     providerId?: string
     accountId?: string
-    serviceTier?: 'priority'
+    serviceTier?: 'priority' | 'ultrafast'
     signal: AbortSignal
     threadId: string
     turnId: string
@@ -95,7 +95,9 @@ export class HistoryCompactionService {
 
   private async projectExecutableHistory(threadId: string, items: TurnItem[]): Promise<TurnItem[]> {
     if (!this.deps.threadStore) return items
-    const thread = await this.deps.threadStore.get(threadId)
+    const thread = this.deps.threadStore.getMetadata
+      ? await this.deps.threadStore.getMetadata(threadId)
+      : await this.deps.threadStore.get(threadId)
     if (!thread) throw new Error(`thread not found during history compaction: ${threadId}`)
     return executableHistory(items, thread)
   }

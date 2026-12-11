@@ -346,62 +346,27 @@ export function ColabFilesTab({
       : remoteRoot
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-colab-tab-pane="files">
-      <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-ds-border/70 px-3 text-[12px]">
-        <span className="min-w-0 truncate font-mono text-ds-muted" title={filesRootLabel}>
-          {filesRootLabel}
-        </span>
-        <span className="flex shrink-0 items-center gap-0.5">
-          {!usingJupyter ? (
-            isMounted ? (
-              <button
-                type="button"
-                data-colab-drive-mounted
-                title={driveState.mountPath}
-                onClick={() =>
-                  void revealRemotePaths(sessionId, [remoteRoot, driveState.mountPath])
-                }
-                className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
-              >
-                <CloudCheck className="h-3.5 w-3.5 shrink-0" />
-                <span>{t('colabNb.driveMountedShort')}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                data-colab-mount-drive
-                disabled={isMountBusy}
-                title={t('colabNb.mountDriveTooltip')}
-                onClick={() => void mountDrive(sessionId)}
-                className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 font-medium text-accent hover:bg-accent-tint/10 disabled:opacity-50"
-              >
-                {isMountBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                ) : (
-                  <HardDrive className="h-3.5 w-3.5 shrink-0" />
-                )}
-                <span>
-                  {driveState?.status === 'mounting'
-                    ? t('colabNb.mountingDriveShort')
-                    : driveState?.status === 'unmounting'
-                      ? t('colabNb.unmountingDriveShort')
-                      : t('colabNb.mountDriveShort')}
-                </span>
-              </button>
-            )
-          ) : null}
-
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-colab-tab-pane="files">
+      <p className="shrink-0 px-3.5 pb-2.5 pt-3.5 text-[12px] leading-relaxed text-ds-muted">
+        {t('colabNb.runtimeFilesDescription')}
+      </p>
+      <div className="mx-3.5 mb-2 shrink-0 overflow-hidden rounded-[10px] border border-ds-border">
+        <div className="flex min-h-9 shrink-0 items-center gap-1.5 border-b border-ds-border-muted bg-ds-subtle px-2 text-[12px]">
+          <Folder className="h-3.5 w-3.5 shrink-0 text-ds-muted" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate font-mono text-ds-muted" title={filesRootLabel}>
+            {filesRootLabel}
+          </span>
           <button
             type="button"
-            className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"
+            className="inline-flex h-7 min-w-0 items-center gap-1 rounded-md border border-ds-border bg-ds-card px-1.5 text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"
             title={t('colabNb.upload')}
+            aria-label={t('colabNb.upload')}
             disabled={transfer?.busy}
             onClick={() => void upload(sessionId)}
           >
-            <Upload className="h-3.5 w-3.5 shrink-0" />
+            <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{t('colabNb.uploadShort')}</span>
           </button>
-
           <button
             type="button"
             className={iconButton}
@@ -409,9 +374,19 @@ export function ColabFilesTab({
             aria-label={t('colabNb.refresh')}
             onClick={handleRefresh}
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
-        </span>
+        </div>
+        <div className="max-h-[40vh] overflow-auto p-1.5">
+          <RemoteTree
+            sessionId={sessionId}
+            path={remoteRoot}
+            depth={0}
+            uploadBusy={Boolean(transfer?.busy)}
+            mountedDrivePath={isMounted ? driveState.mountPath : undefined}
+            onUploadToDir={(dirPath) => void upload(sessionId, undefined, undefined, dirPath)}
+          />
+        </div>
       </div>
 
       {!usingJupyter && driveState?.status === 'needs_auth' ? (
@@ -458,15 +433,20 @@ export function ColabFilesTab({
       {isMounted ? (
         <div
           data-colab-drive-status-bar
-          className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-[8px] border border-emerald-500/25 bg-emerald-500/[0.06] px-2.5 py-1.5 text-[11.5px]"
+          className="mx-3.5 mt-2 flex shrink-0 flex-wrap items-center gap-2 rounded-[8px] border border-emerald-500/25 bg-emerald-500/[0.06] px-2.5 py-1.5 text-[11.5px]"
         >
-          <span
-            className="min-w-0 flex-1 truncate font-mono text-[11px] text-emerald-800 dark:text-emerald-200"
+          <button
+            type="button"
+            data-colab-drive-mounted
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 text-left font-mono text-[11px] text-emerald-800 hover:bg-emerald-500/10 dark:text-emerald-200"
             title={driveState.mountPath}
+            aria-label={t('colabNb.driveMountedShort')}
+            onClick={() => void revealRemotePaths(sessionId, [remoteRoot, driveState.mountPath])}
           >
-            {driveState.mountPath}
-          </span>
-          <span className="flex shrink-0 items-center gap-1">
+            <CloudCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{driveState.mountPath}</span>
+          </button>
+          <span className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               data-colab-copy-ckpt-path
@@ -522,7 +502,7 @@ export function ColabFilesTab({
       ) : driveState?.status !== 'needs_auth' && driveState?.status !== 'error' ? (
         <div
           data-colab-drive-unmounted-callout
-          className="mx-3 mt-2 rounded-[9px] border border-ds-border/80 bg-ds-main/50 px-2.5 py-2 text-[11.5px]"
+          className="mx-3.5 mb-2 shrink-0 rounded-[9px] border border-ds-border bg-ds-card px-2.5 py-2 text-[11.5px]"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-ds-ink">
@@ -531,10 +511,11 @@ export function ColabFilesTab({
             </span>
             <button
               type="button"
-              data-colab-mount-drive-callout
+              data-colab-mount-drive
               disabled={isMountBusy}
+              title={t('colabNb.mountDriveTooltip')}
               onClick={() => void mountDrive(sessionId)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-[6px] bg-accent px-2 py-0.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              className="inline-flex shrink-0 items-center gap-1 rounded-[7px] border border-ds-border bg-ds-card px-2.5 py-1 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"
             >
               {isMountBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
               <span>
@@ -552,18 +533,7 @@ export function ColabFilesTab({
 
       <RuntimeUploadStatus sessionId={sessionId} />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-        <RemoteTree
-          sessionId={sessionId}
-          path={remoteRoot}
-          depth={0}
-          uploadBusy={Boolean(transfer?.busy)}
-          mountedDrivePath={isMounted ? driveState.mountPath : undefined}
-          onUploadToDir={(dirPath) => void upload(sessionId, undefined, undefined, dirPath)}
-        />
-      </div>
-
-      <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-ds-border px-2.5 py-2 text-[11.5px] text-ds-muted">
+      <div className="mt-auto flex shrink-0 flex-wrap items-center gap-1 border-t border-ds-border px-2.5 py-2 text-[11.5px] text-ds-muted">
         <button
           type="button"
           disabled={transfer?.busy || !activePath}

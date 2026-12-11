@@ -4,18 +4,21 @@ import { AgentModelSettings, type AgentModels } from './AgentModelSettings'
 import { useDirectChat, RoomDirectHeader, RoomDirectProgress, RoomDirectFiles, RoomNoticeDismiss } from './RoomDirectChat'
 import './rooms-direct.css'
 import { RoomUserAvatarEditor } from './RoomUserAvatarEditor'
-import { RoomWardrobeDropCard } from './RoomWardrobeDropCard'
+import { RemoteWardrobeDropCard } from './RoomWardrobeDropCard'
 import { useRoomUserProfileSync } from './room-user-profile'
 import './rooms-init-im.css'
 import { AgentHandoffPanel } from './AgentHandoffPanel'
 import { AgentDirectory } from './AgentDirectory'
-import { AgentDetails } from './AgentDetails'
+import { AgentMemoryPanel } from './AgentMemoryPanel'
+import { RoomDirectEmptyWelcome } from './RoomDirectEmptyWelcome'
+import { RoomInlineMemoryBar } from './RoomInlineMemoryBar'
+import { useRoomCompanionState } from './useRoomCompanionState'
 import { agentPath, useAgentResource } from './agent-client'
 import type { AgentIdentity } from '@shared/rooms-api'
 import { roomRequestId, roomsRequest } from './rooms-client'
 import { useEffect, useMemo, useState, useRef, type ReactElement, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
-import { MessagesSquare } from 'lucide-react'
+import { KubaiMessagesSquare as MessagesSquare } from '../icons/kubai-main-icons'
 import type { RoomContentOpenTarget, RoomContentReference, RoomMessage, SendRoomMessage } from '@shared/rooms-api'
 import { useChatStore } from '../../store/chat-store'
 import { RoomSettings, roomButtonClass } from './RoomSettings'
@@ -24,6 +27,8 @@ import { RoomDirectModelPicker } from './RoomDirectModelPicker'
 import { RoomHeader } from './RoomHeader'
 import { RoomMemberDetails } from './RoomMemberDetails'
 import { roomsClient } from './rooms-client'
+import { isPatrolRoom, PatrolDraft, proposePatrol } from './RoomGitHubPatrol'
+import { patrolProposal } from '@shared/github-patrol'
 import { useRooms } from './useRooms'
 import './rooms.css'
 import './rooms-chat-surface.css'
@@ -48,6 +53,7 @@ import { RoomDrawerNavigation, useRoomDrawerNavigation } from './RoomDrawerNavig
 import { RoomDrawerTask } from './RoomDrawerTask'
 import { RoomReplyThread } from './RoomReplyThread'
 import { RoomReminderList } from './RoomReminderList'
+import { RoomAutomationsPanel } from './RoomAutomationsPanel'
 import { RoomContentPreview } from './RoomContentPreview'
 import { RoomRunSummary } from './RoomRunSummary'
 import { useRoomPresentationPreferences } from './room-presentation-preferences'
@@ -61,7 +67,8 @@ import { RoomAppsPanel } from './RoomAppsPanel'
 import { useRoomExcalidrawStore, roomExcalidrawBoard } from './room-excalidraw-store'
 import { RoomWorkbenchRightPanel } from './RoomWorkbenchRightPanel'
 import { RoomAgentBrowserStatus } from './RoomAgentBrowser'
-import { ROOM_COLLABORATION_TAB, useRoomWorkbenchPanel } from './useRoomWorkbenchPanel'
+import { AgentDetails } from './AgentDetails'
+import { AGENT_MEMORY_TAB, ROOM_AUTOMATIONS_TAB, ROOM_COLLABORATION_TAB, useRoomWorkbenchPanel } from './useRoomWorkbenchPanel'
 import { AGENT_CHAT_SELECTED_KEY, openAgentConversation, openAgentConversationRoom, useAgentChatNavigationStore } from './agent-chat-navigation'
 import { BUILTIN_RIGHT_PANEL_IDS } from '../../extensions/contribution-ids'
 import { roomWorkbenchScopeKey } from './room-surface-selection'
@@ -115,6 +122,7 @@ export function RoomsWorkspaceView({
   const navigationTarget = useAgentChatNavigationStore((value) => value.target)
   const [busy, setBusy] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [patrolDraft, setPatrolDraft] = useState<{ roomId: string; requestId: string; config: NonNullable<ReturnType<typeof patrolProposal>>['draft'] }>()
   const [jumpMessageId, setJumpMessageId] = useState<string | null>(null)
   const { messages } = state
   const room = state.room?.id === state.selectedId ? state.room : null
@@ -230,8 +238,33 @@ export function RoomsWorkspaceView({
     (openRunId === activeRunId || topDrawerTarget?.kind === 'session')
   )
   const latestRunId = activeRunId ?? (privateChat ? direct.data?.requests[0]?.runId : undefined)
+  const isExternalAgent = Boolean(agentProfile.data?.agent.executor)
   const sessionRefreshKey = [direct.data?.active?.id, direct.data?.active?.status, direct.data?.requests[0]?.id,
     direct.data?.requests[0]?.status, direct.data?.requests[0]?.revision].join(':')
+  const companion = useRoomCompanionState({
+    roomId: room?.id,
+    agentId,
+    enabled: Boolean(privateChat && agentId && !isExternalAgent),
+    appsEnabled: Boolean(privateChat),
+    refreshKey: sessionRefreshKey
+  })
+  const [memoryInitialTab, setMemoryInitialTab] = useState<'overview' | 'pending' | 'soul'>('overview')
+  useEffect(() => setMemoryInitialTab('overview'), [room?.id])
+  const memoryOpen = panel.state.expanded && panel.state.activeId === AGENT_MEMORY_TAB
+  const automationsOpen = panel.state.expanded && panel.state.activeId === ROOM_AUTOMATIONS_TAB
+  const openMemoryPanel = (initialTab: 'overview' | 'pending' | 'soul' = 'overview'): void => {
+    setMemoryInitialTab(initialTab)
+    panel.openTab(AGENT_MEMORY_TAB)
+  }
+  const toggleMemoryPanel = (): void => {
+    if (memoryOpen) panel.collapse()
+    else openMemoryPanel('overview')
+  }
+  const openAutomationsPanel = (): void => panel.openTab(ROOM_AUTOMATIONS_TAB)
+  const toggleAutomationsPanel = (): void => {
+    if (automationsOpen) panel.collapse()
+    else openAutomationsPanel()
+  }
   const toggleSession = (): void => {
     if (sessionOpen) drawer.close()
     else openSession()
@@ -272,6 +305,14 @@ export function RoomsWorkspaceView({
       setChoiceReplies((current) => ({ ...current, [pending.id]: message.body.trim() }))
       await Promise.all([state.refresh(), direct.refresh(), topicState.refresh()])
       return
+    }
+    if (isPatrolRoom(room) && !attachments?.length && !message.attachmentIds?.length && !message.replyToMessageId) {
+      const proposal = patrolProposal(message.body, Intl.DateTimeFormat().resolvedOptions().timeZone)
+      if (proposal) {
+        if (proposal.needsReview) setPatrolDraft({ roomId: room.id, requestId: message.clientRequestId, config: proposal.draft })
+        else { await proposePatrol(room.id, message.clientRequestId, proposal.draft); await state.refresh() }
+        return
+      }
     }
     pendingSends.enqueue(message, attachments)
     try {
@@ -326,12 +367,14 @@ export function RoomsWorkspaceView({
     >
       <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {privateChat && room ? <RoomDirectHeader room={room} models={agentModels.data} onSidebar={onToggleLeftSidebar} onSearch={() => setSearchOpen(!searchOpen)}
-          onProfile={() => drawer.open({ kind: 'agent', agentId: room.members[0].participantAgentId })} onModels={() => drawer.open({ kind: 'models' })}
-          onFiles={() => { drawer.close(); panel.openTab(BUILTIN_RIGHT_PANEL_IDS.files) }} onReminders={() => drawer.open({ kind: 'reminders' })}
+          onProfile={() => isExternalAgent ? drawer.open({ kind: 'agent', agentId }) : openMemoryPanel('soul')} onModels={() => drawer.open({ kind: 'models' })}
+          onFiles={() => { drawer.close(); panel.openTab(BUILTIN_RIGHT_PANEL_IDS.files) }} onReminders={openAutomationsPanel}
           onReset={() => void direct.context('reset')} onConnect={() => void direct.context('workspace')}
           onApps={() => setAppsOpen(true)}
           onTasks={() => drawer.section('tasks')} onLookAround={() => void direct.lookAround()} onSession={toggleSession} sessionOpen={sessionOpen} sessionDisabled={false}
-          onManageAgents={() => drawer.open({ kind: 'directory' })} embedded onToggleLeftSidebar={onToggleLeftSidebar}
+          onMemory={!isExternalAgent && agentId ? toggleMemoryPanel : undefined} memoryOpen={memoryOpen} pendingMemoryCount={companion.candidates.length}
+          onAutomations={toggleAutomationsPanel} automationsOpen={automationsOpen} appsStatus={companion.appsStatus}
+          embedded onToggleLeftSidebar={onToggleLeftSidebar}
           onInfo={infoBoard.toggle} onRemove={(kind) => removal.request(removalTargetFromRoom(room), kind)} /> : <RoomHeader room={room} busy={busy} searchOpen={searchOpen}
           onSidebar={onToggleLeftSidebar}
           onSearch={() => setSearchOpen((value) => !value)}
@@ -380,10 +423,19 @@ export function RoomsWorkspaceView({
             />
             {showActivity ? <div className="agent-collaboration-strip"><button type="button" onClick={() => drawer.open({ kind: 'handoffs' })}>{t('agentsHandoffs')}</button>
             </div> : null}</> : null}
-            {!messages.length && privateChat && !direct.data?.active && !choiceInputs.length && !pendingSends.pending.length && !waitingForReply ? <div className="direct-empty-chat"><h2>{t('directWelcome', { name: room.members[0].displayName })}</h2>
-              <p>{t(setupPending ? 'directSetupWelcomeHint' : 'directWelcomeHint')}</p>
-              {setupPending ? <button type="button" onClick={() => void skipSetup()}>{t('directSkipSetup')}</button> : null}
-            </div> : <RoomTimeline
+            {!messages.length && privateChat && !direct.data?.active && !choiceInputs.length && !pendingSends.pending.length && !waitingForReply ? (
+              <RoomDirectEmptyWelcome
+                room={room}
+                setupPending={setupPending}
+                isExternal={isExternalAgent}
+                memoryCount={companion.memoryCount}
+                onSkipSetup={() => void skipSetup()}
+                onOpenMemory={!isExternalAgent && agentId ? () => openMemoryPanel('overview') : undefined}
+                onOpenAutomations={openAutomationsPanel}
+                onConnectProject={() => void direct.context('workspace')}
+                onQuickPatrol={!isExternalAgent ? () => void direct.lookAround() : undefined}
+              />
+            ) : <RoomTimeline
               key={room.id + '-timeline'}
               searchOpen={searchOpen}
               onSearchClose={() => setSearchOpen(false)}
@@ -393,6 +445,7 @@ export function RoomsWorkspaceView({
               onHandoff={(selectedId) => drawer.open({ kind: 'handoffs', selectedId })}
               onReplyThread={(message) => drawer.open({ kind: 'reply', messageId: message.displayThreadRootId ?? message.id })}
               onOpenContent={openContent}
+              onOpenMemory={!isExternalAgent && agentId ? () => openMemoryPanel('overview') : undefined}
               room={room}
               messages={messages}
               tasks={state.tasks}
@@ -405,7 +458,7 @@ export function RoomsWorkspaceView({
               onJumped={() => setJumpMessageId(null)}
               hideEmpty={Boolean(choiceInputs.length || pendingSends.pending.length || showActivity || direct.data?.approvals.length)}
               afterMessages={<>
-                <RoomWardrobeDropCard roomId={room.id} />
+                <RemoteWardrobeDropCard roomId={room.id} />
                 {choiceInputs.filter((input) => !messages.some((message) => message.clientRequestId === input.id)).map((input) =>
                   <RoomChoiceCard key={input.id} input={input} resolvedAnswer={choiceReplies[input.id]} setupPending={setupPending} onUpdated={async () => { await direct.refresh(); await state.refresh() }} onSkipSetup={skipSetup} />)}
                 {setupPending && !choiceInputs.length ? <button type="button" className="direct-choice-skip" onClick={() => void skipSetup()}>{t('directSkipSetup')}</button> : null}
@@ -426,6 +479,17 @@ export function RoomsWorkspaceView({
             {privateChat ? <RoomAgentBrowserStatus roomId={room.id} activity={direct.data} error={direct.error}
               onOpen={() => { drawer.close(); panel.openTab(BUILTIN_RIGHT_PANEL_IDS.browser) }} /> : null}
             {privateChat ? <RoomDirectProgress room={room} state={direct} onRun={toggleRun} openRunId={activeOpenRunId} onModels={() => drawer.open({ kind: 'models' })} activityInTimeline gatesInTimeline /> : null}
+            {privateChat && room && agentId && !isExternalAgent ? (
+              <RoomInlineMemoryBar
+                agentId={agentId}
+                roomId={room.id}
+                workspaceLabel={(direct.data?.workspace.path ?? room.privateWorkspace)?.replaceAll('\\', '/').split('/').filter(Boolean).at(-1)}
+                candidates={companion.candidates}
+                onUpdated={companion.refreshMemory}
+                onOpenReview={() => openMemoryPanel('pending')}
+                onOpenMemory={() => openMemoryPanel('overview')}
+              />
+            ) : null}
             {room.conversationKind !== 'agent_agent' ? (
               <RoomApprovalDock
                 room={room}
@@ -437,6 +501,12 @@ export function RoomsWorkspaceView({
               />
             ) : null}
             {room.conversationKind === 'agent_agent' ? <p className="agent-conversation-note">{t('agentsPairReadOnly')}</p> : <>
+              {patrolDraft?.roomId === room.id ? <PatrolDraft key={patrolDraft.requestId} initial={patrolDraft.config}
+                onCancel={() => setPatrolDraft(undefined)} onPropose={async config => {
+                  await proposePatrol(room.id, patrolDraft.requestId, config)
+                  setPatrolDraft(undefined)
+                  await state.refresh()
+                }} /> : null}
               <RoomComposer
                 compactControls
                 onVoiceSetup={() => useChatStore.getState().openSettings('speechToText')}
@@ -479,13 +549,48 @@ export function RoomsWorkspaceView({
         onRefreshDirect={direct.refresh} onCurrentBrowser={drawer.close} onOpenContent={openContent}
         contentPreviewTitle={panel.contentTarget?.reference.titleSnapshot}
         collaborationTitle={collaborationTitle}
+        memory={privateChat && room && agentId && !isExternalAgent ? (
+          <AgentMemoryPanel
+            key={agentId}
+            agentId={agentId}
+            roomId={room.id}
+            agent={agentProfile.data?.agent ?? null}
+            initialTab={memoryInitialTab}
+            pendingCount={companion.candidates.length}
+            active={memoryOpen}
+            onSource={(sourceRoomId, messageId) => {
+              if (sourceRoomId === room.id && messageId) {
+                setJumpMessageId(messageId)
+                panel.collapse()
+              } else {
+                chooseRoom(sourceRoomId, { messageId })
+              }
+            }}
+            onAgentUpdated={() => { agentProfile.refresh(); companion.refreshMemory() }}
+            onMemoriesChanged={companion.refreshMemory}
+          />
+        ) : undefined}
+        memoryTitle={t('rightPanelAgentMemory')}
+        memoryBadgeCount={companion.candidates.length}
+        automations={privateChat && room ? (
+          <RoomAutomationsPanel
+            key={room.id}
+            room={room}
+            active={automationsOpen}
+            isExternal={isExternalAgent}
+            onPatrol={(focus) => direct.lookAround(focus)}
+          />
+        ) : undefined}
+        automationsTitle={t('rightPanelRoomAutomations')}
         infoTitle={t(privateChat ? 'conversationInfoAgentTitle' : 'conversationInfoGroupTitle')}
         info={!room || room.conversationKind === 'agent_agent' ? undefined : privateChat
           ? <AgentInfoBoard room={room} active={infoBoard.active} agent={agentProfile.data?.agent ?? null} models={agentModels.data ?? null}
-            activity={direct.data ?? null} onEditProfile={() => drawer.open({ kind: 'agent', agentId })}
+            activity={direct.data ?? null} onEditProfile={() => drawer.open({ kind: 'agent', agentId, tab: 'profile' })}
             onModels={() => drawer.open({ kind: 'models' })} onNewContext={() => void direct.context('reset')}
             onLookAround={() => void direct.lookAround()}
             onWorkspace={() => void direct.context('workspace')}
+            onOpenMemory={!isExternalAgent && agentId ? () => openMemoryPanel('overview') : undefined}
+            onOpenAutomations={openAutomationsPanel}
             onRemove={(kind) => removal.request(removalTargetFromRoom(room), kind)} />
           : <GroupInfoBoard room={room} responding={respondingIds} waiting={waitingIds}
             onSettings={() => drawer.open({ kind: 'settings' })} onMembers={() => drawer.section('members')}
@@ -519,7 +624,7 @@ export function RoomsWorkspaceView({
           key={(room?.id ?? 'agents') + '-details'} frames={drawer.frames}
         onBack={drawer.back} onClose={drawer.close} onSection={drawer.section}
         render={(target, key, active) => {
-          if (target.kind === 'agent') return <AgentDetails key={key} agentId={target.agentId} active={active}
+          if (target.kind === 'agent') return <AgentDetails key={key} agentId={target.agentId} initialTab={target.tab} active={active}
             onSaved={(agent) => {
               void agentProfile.refresh()
               if (!target.agentId) { void openAgent(agent.id).catch(() => undefined) }
@@ -558,7 +663,12 @@ export function RoomsWorkspaceView({
               }} />
           }
           if (target.kind === 'files') return <RoomDirectFiles key={key} room={room} onOpen={(reference) => openContent(reference)} />
-          if (target.kind === 'reminders') return room ? <RoomReminderList key={key} room={room} active={active} /> : null
+          if (target.kind === 'reminders') return room ? (
+            room.conversationKind === 'user_agent'
+              ? <RoomAutomationsPanel key={key} room={room} active={active} isExternal={Boolean(agentProfile.data?.agent.executor)}
+                  onPatrol={(focus) => direct.lookAround(focus)} />
+              : <RoomReminderList key={key} room={room} active={active} />
+          ) : null
           if (target.kind === 'models') return agentId ? <AgentModelSettings key={key} agentId={agentId} room={room} variant="panel"
             onClose={drawer.back} onSaved={() => { agentModels.refresh(); void state.refresh() }} /> : null
           if (target.kind === 'settings') return <RoomSettings key={room.id} room={room} variant="panel"
@@ -576,7 +686,7 @@ export function RoomsWorkspaceView({
           return <RoomTaskStrip key={key} stacked room={room} tasks={state.tasks} selectedId={null} onTask={openTask}
             cursor={state.taskCursor} moreBusy={state.moreBusy} loadMore={state.loadMoreTasks} />
         }} /> : null} />
-      {appsOpen ? <RoomAppsPanel onClose={() => setAppsOpen(false)} onOpenPlugins={() => { setAppsOpen(false); onOpenPlugins() }} /> : null}
+      {appsOpen ? <RoomAppsPanel onClose={() => { setAppsOpen(false); companion.refreshApps() }} onOpenPlugins={() => { setAppsOpen(false); onOpenPlugins() }} /> : null}
       {removal.dialog}
     </div>
   )

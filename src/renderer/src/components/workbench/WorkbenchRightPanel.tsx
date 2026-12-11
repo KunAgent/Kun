@@ -20,6 +20,7 @@ import type { RightPanelMode } from '../chat/WorkbenchTopBar'
 import type { RegisteredContribution } from '../../extensions/contribution-registry'
 import type { ExtensionRightRailViewEntry } from '../../extensions/contribution-registry'
 import { ExtensionViewOutlet } from '../../extensions/ControlledContributionSurfaces'
+import { WorkbenchSurfaceErrorBoundary } from '../WorkbenchSurfaceErrorBoundary'
 import {
   BUILTIN_RIGHT_PANEL_IDS,
   isExtensionContributionId,
@@ -221,6 +222,11 @@ export function WorkbenchRightPanel({
             <X className="h-5 w-5" strokeWidth={1.8} />
           </button>
         ) : null}
+        <WorkbenchSurfaceErrorBoundary
+          surface="workbench-right-panel"
+          resetKey={`${route}:${design.panelMode}:${rightPanelMode ?? ''}`}
+          onClose={onCollapse}
+        >
         <Suspense fallback={<div className="h-full w-full bg-ds-sidebar" />}>
           {design.panelMode !== 'hidden' ? (
             <DesignRightPanelContent {...design} />
@@ -260,6 +266,7 @@ export function WorkbenchRightPanel({
             </div>
           )}
         </Suspense>
+        </WorkbenchSurfaceErrorBoundary>
       </div>
     </>
   )
@@ -479,7 +486,13 @@ function CodeRightPanelWorkspace({
               hidden={!active}
               className="absolute inset-0 min-h-0 overflow-hidden"
             >
-              {renderPanel(id)}
+              <WorkbenchSurfaceErrorBoundary
+                surface={`workbench-right-tab:${id}`}
+                resetKey={`${workspaceRoot}:${id}`}
+                onClose={() => code.onClose(id)}
+              >
+                {renderPanel(id)}
+              </WorkbenchSurfaceErrorBoundary>
             </div>
           )
         })}

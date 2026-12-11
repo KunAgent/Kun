@@ -1,7 +1,8 @@
 import { useCallback, useId, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { FolderGit2, GitBranch, Loader2 } from 'lucide-react'
+import { FolderGit2, Loader2 } from 'lucide-react'
+import { KubaiGitBranch as GitBranch } from '../icons/kubai-main-icons'
 import type { TaskWorkspacePrep } from '../../store/task-workspace-store'
 import { useComposerPickerPopover } from './use-composer-picker-popover'
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { RotateCcw, Settings2 } from 'lucide-react'
+import { RotateCcw } from 'lucide-react'
+import { KubaiSliders as Settings2 } from '../icons/kubai-main-icons'
 import type { AgentIdentity, AgentModelOptions, AgentModelBinding, Room } from '@shared/rooms-api'
 import { RoomModal } from './RoomModal'
 import { agentPath, modelBindingKey, saveAgentModels, useAgentResource } from './agent-client'

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { RoomAvatarReference, RoomPreviewImage, RoomUserProfileDetail } from '@shared/rooms-api'
 import type { KunWardrobeDrop } from '@shared/rooms-api'
+import { isRemoteWeb } from '../../lib/remote-mobile'
 import { RoomModal } from './RoomModal'
 import { RoomAvatarComposer, editableKunAvatarParts } from './RoomAvatarComposer'
 import { RoomWardrobeProgress } from './RoomWardrobeProgress'
@@ -30,6 +31,7 @@ function UserAvatarForm({ initial, onClose, onBusy }: { initial: RoomUserProfile
   const mounted = useRef(true), loadSerial = useRef(0)
   const pending = useRef<{ key: string; id: string } | null>(null)
   const wardrobe = useWardrobe()
+  const showRewards = isRemoteWeb()
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => () => source?.close(), [source])
   // Keep preview and payload identical; the server performs its own bounded normalization.
@@ -76,9 +78,9 @@ function UserAvatarForm({ initial, onClose, onBusy }: { initial: RoomUserProfile
   const wear = (drop: KunWardrobeDrop) => select({ kind: 'composed', version: 1,
     parts: wearWardrobeDrop(editableKunAvatarParts(avatar, 'user-preview', true), drop) })
   return <div className="rooms-user-avatar-form">
-    <RoomWardrobeProgress state={wardrobe} busy={busy} onWear={wear} />
+    {showRewards ? <RoomWardrobeProgress state={wardrobe} busy={busy} onWear={wear} /> : null}
     <RoomAvatarComposer id="user-preview" label={t('roomsMyAvatar')} avatar={avatar} user disabled={busy} photo={!!source}
-      wardrobe={wardrobeGate(wardrobe)} onSeen={(keys) => void markWardrobeSeen(keys).catch(() => undefined)}
+      showRewards={showRewards} wardrobe={wardrobeGate(wardrobe)} onSeen={(keys) => void markWardrobeSeen(keys).catch(() => undefined)}
       onChange={select} onUpload={() => file.current?.click()}
       preview={source ? <div className="rooms-avatar-preview"><canvas width={256} height={256} ref={preview} aria-label={t('roomsAvatarCropPreview')} /></div> : undefined}
       previewControls={source ? <div className="rooms-avatar-crop-controls">

@@ -179,7 +179,7 @@ export async function claimAppSessionReservation(
           `a running ${owner.value.owner.ownerKind} application session (pid ${owner.value.owner.ownerPid}) owns this profile`
         )
       }
-      const orphans = await liveParticipants(path)
+      const orphans = await readClaimParticipants(path)
       if (orphans.length > 0) throw orphanedReservationError(path, owner.value.owner, orphans)
       await retireClaimDirectory(path)
       continue
@@ -217,13 +217,17 @@ async function claimDirectoryAgeMs(path: string): Promise<number | undefined> {
   }
 }
 
-async function claimParticipantConflict(path: string): Promise<AppSessionConflictError | undefined> {
-  let live: LiveParticipant[]
-  try { live = await liveParticipants(path) } catch {
-    return new AppSessionConflictError(path,
+async function readClaimParticipants(path: string): Promise<LiveParticipant[]> {
+  try { return await liveParticipants(path) } catch (error) {
+    if (error instanceof AppSessionConflictError) throw error
+    throw new AppSessionConflictError(path,
       'its leftover process records are unreadable, so ownership cannot be verified',
       'Quit every Kun client, then inspect the app-session directory for diagnosis and retry')
   }
+}
+
+async function claimParticipantConflict(path: string): Promise<AppSessionConflictError | undefined> {
+  const live = await readClaimParticipants(path)
   if (live.length === 0) return undefined
   const listed = live.map((participant) => `pid ${participant.pid} (${participant.instanceId})`).join(', ')
   return new AppSessionConflictError(
@@ -276,13 +280,18 @@ async function participantsAlive(path: string): Promise<boolean> {
   return (await liveParticipants(path)).length > 0
 }
 
+/** Exclude `.tmp` staging files from atomicWriteFile so interrupted writes are ignored. */
+export function isAppSessionParticipantFile(name: string): boolean {
+  return name.startsWith('process-') && name.endsWith('.json')
+}
+
 async function liveParticipants(path: string): Promise<LiveParticipant[]> {
   const entries = await readdir(path).catch((error) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error
   })
   const live: LiveParticipant[] = []
-  for (const entry of entries.filter((name) => name.startsWith('process-')).sort()) {
+  for (const entry of entries.filter(isAppSessionParticipantFile).sort()) {
     const value = AppSessionParticipantSchema.parse(JSON.parse(await readFile(join(path, entry), 'utf8')))
     const state = runtimeProcessOwnerState(value.pid, value)
     if (state === 'unknown') throw new AppSessionConflictError(path, `recorded process ${value.pid} birth identity cannot be verified`)
@@ -343,12 +352,43 @@ export async function recordAppSessionParticipant(path: string, owner: AppSessio
   if (record.owner.ownerSessionId !== owner.ownerSessionId ||
     record.owner.ownerProcessIdentity !== owner.ownerProcessIdentity) throw new AppSessionConflictError(path)
   const processIdentity = requireRuntimeProcessIdentity(participant.pid)
-  const value = AppSessionParticipantSchema.parse({ ...participant, processIdentity })
-  for (const directory of [...new Set([
+  const directories = [...new Set([
     join(record.dataDir, '.app-session'), join(record.controlDir, '.app-session'),
     `${record.settingsPath}.kun-app-session`
-  ])]) {
+  ])].sort()
+  // A Runtime co-hosted inside the owned Service Manager shares its OS PID;
+  // skip writing a duplicate process-*.json when every claim already fences
+  // this exact process incarnation under manager-<generation>.
+  if (participant.pid === process.pid) {
+    for (const directory of directories) await assertReservation(directory, owner.ownerSessionId)
+    if (await hasMatchingManagerParticipant(directories, owner.generation, participant.pid, processIdentity)) {
+      return
+    }
+  }
+  const value = AppSessionParticipantSchema.parse({ ...participant, processIdentity })
+  for (const directory of directories) {
     await assertReservation(directory, owner.ownerSessionId)
     await atomicWriteFile(join(directory, `process-${participant.instanceId.replace(/[^a-zA-Z0-9_-]/gu, '_')}.json`), JSON.stringify(value))
   }
+}
+
+async function hasMatchingManagerParticipant(
+  directories: readonly string[],
+  generation: number,
+  pid: number,
+  processIdentity: string
+): Promise<boolean> {
+  const expectedInstanceId = `manager-${generation}`
+  const file = `process-${expectedInstanceId}.json`
+  for (const directory of directories) {
+    try {
+      const parsed = AppSessionParticipantSchema.parse(JSON.parse(await readFile(join(directory, file), 'utf8')))
+      if (parsed.pid !== pid || parsed.instanceId !== expectedInstanceId || parsed.processIdentity !== processIdentity) {
+        return false
+      }
+    } catch {
+      return false
+    }
+  }
+  return true
 }

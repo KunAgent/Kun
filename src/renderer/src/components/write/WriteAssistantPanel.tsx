@@ -220,6 +220,8 @@ export function WriteAssistantPanel({
     if (detachedKey && detachedKey !== contextKey) useWorkContextStore.getState().attach()
   }, [contextKey, detachedKey])
   const listedTitle = useWorkSessionStore((s) => s.titles)
+  const composerSpeedTier = useChatStore((s) => s.composerSpeedTier)
+  const setComposerSpeedTier = useChatStore((s) => s.setComposerSpeedTier)
   const sessionTitle = useChatStore((s) => {
     const thread = s.threads.find((candidate) => candidate.id === s.activeThreadId)
     return workSessionDisplayTitle(thread?.title, thread?.titleAuto, thread?.id)
@@ -602,6 +604,8 @@ export function WriteAssistantPanel({
             disabledSkillIds={disabledSkillIds}
             composerReasoningEffort={composerReasoningEffort}
             composerFastMode={composerFastMode}
+            composerSpeedTier={composerSpeedTier}
+            onComposerSpeedTierChange={setComposerSpeedTier}
             onComposerModelChange={setComposerModel}
             onComposerReasoningEffortChange={setComposerReasoningEffort}
             onComposerFastModeChange={setComposerFastMode}

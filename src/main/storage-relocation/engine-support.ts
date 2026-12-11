@@ -98,10 +98,58 @@ export async function samePhysicalPath(left: string, right: string): Promise<boo
   return resolve(leftPath) === resolve(rightPath)
 }
 
+async function isDarwinSystemRootSymlink(path: string): Promise<boolean> {
+  if (process.platform !== 'darwin') return false
+  if (path !== '/var' && path !== '/tmp' && path !== '/etc') return false
+  const linkTarget = await readlink(path).catch(() => '')
+  return linkTarget === `private${path}`
+}
+
+async function assertNoReparseAncestors(destinationRoot: string): Promise<void> {
+  const target = resolve(destinationRoot)
+  let current = target
+  for (;;) {
+    try {
+      const metadata = await lstat(current)
+      if (metadata.isSymbolicLink()) {
+        if (current === target || !(await isDarwinSystemRootSymlink(current))) {
+          throw relocationError(
+            'unsafe_reparse_point',
+            current === target
+              ? 'The relocation destination is a reparse point.'
+              : 'An ancestor of the relocation destination is a reparse point.'
+          )
+        }
+      } else if (!metadata.isDirectory()) {
+        throw relocationError(
+          'invalid_destination',
+          current === target
+            ? 'The relocation destination is not a folder.'
+            : 'An ancestor of the relocation destination is not a folder.'
+        )
+      }
+    } catch (error) {
+      const code = String((error as NodeJS.ErrnoException).code)
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
+    }
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+}
+
 export async function ensureDestinationForOperation(journal: StorageRelocationOperationJournal): Promise<void> {
+  await assertNoReparseAncestors(journal.destinationRoot)
   await mkdir(journal.destinationRoot, { recursive: true, mode: 0o700 })
-  await hardenStorageDestinationAcl(journal.destinationRoot)
   if (journal.kind !== 'move') return
+  await assertNoReparseAncestors(journal.destinationRoot)
+  const metadata = await lstat(journal.destinationRoot)
+  if (metadata.isSymbolicLink()) {
+    throw relocationError('unsafe_reparse_point', 'The relocation destination is a reparse point.')
+  }
+  if (!metadata.isDirectory()) {
+    throw relocationError('invalid_destination', 'The relocation destination is not a folder.')
+  }
   const allowed = new Set([
     STORAGE_RELOCATION_OWNERSHIP_MARKER,
     ...journal.roots.flatMap((root) => [basename(root.stagingPath), basename(root.targetPath)])
@@ -113,6 +161,7 @@ export async function ensureDestinationForOperation(journal: StorageRelocationOp
       `The relocation destination now contains unexpected data: ${unexpected.slice(0, 3).join(', ')}`
     )
   }
+  await hardenStorageDestinationAcl(journal.destinationRoot)
 }
 
 export async function fingerprintTree(rootPath: string): Promise<FingerprintResult> {

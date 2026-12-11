@@ -412,7 +412,9 @@ export abstract class AgentLoopBase {
   }
 
   protected async dispatchToolCalls(input: ToolDispatchInput): Promise<ToolDispatchOutcome> {
-    const thread = await this.opts.threadStore.get(input.threadId)
+    const thread = this.opts.threadStore.getMetadata
+      ? await this.opts.threadStore.getMetadata(input.threadId)
+      : await this.opts.threadStore.get(input.threadId)
     const turn = thread?.turns.find((candidate) => candidate.id === input.turnId)
     // Resolve the durable ceiling again before execution, including callbacks
     // that otherwise capture a per-turn request's broader approval settings.

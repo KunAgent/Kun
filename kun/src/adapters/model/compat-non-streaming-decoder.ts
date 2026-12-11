@@ -2,6 +2,7 @@ import type { UsageSnapshot } from '../../contracts/usage.js'
 import type { ModelEndpointFormat } from '../../contracts/model-endpoint-format.js'
 import type { ToolCallProviderMetadata } from '../../contracts/items.js'
 import type { ModelStreamChunk } from '../../ports/model-client.js'
+import { geminiToolCallProviderMetadata } from './chat-completions-stream-decoder.js'
 
 type ModelStopReason = Extract<ModelStreamChunk, { kind: 'completed' }>['stopReason']
 
@@ -50,11 +51,13 @@ function decodeChatCompletions(
     const call = recordValue(value)
     const fn = call ? recordValue(call, 'function') : null
     if (!call || !fn) continue
+    const providerMetadata = geminiToolCallProviderMetadata(call)
     chunks.push({
       kind: 'tool_call_complete',
       callId: recordString(call, 'id'),
       toolName: recordString(fn, 'name'),
-      arguments: deps.parseToolArguments(recordString(fn, 'arguments') || '{}')
+      arguments: deps.parseToolArguments(recordString(fn, 'arguments') || '{}'),
+      ...(providerMetadata ? { providerMetadata } : {})
     })
   }
   const usage = recordValue(payload, 'usage')

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { topicBriefApi, type TopicBriefPatchInput } from './topic-brief-api'
 import type {
+  ConversationBoardTarget,
   TopicBriefAnswerInput,
   TopicBriefDocument,
   TopicBriefResponse
@@ -13,14 +14,10 @@ type TopicBriefState = {
   errorByThreadId: Record<string, string | null>
   /** Draft Autopilot switch before a new conversation creates its threadId. */
   draftAutopilot: boolean
-  /** Split-board filter: when equal to activeThreadId, shows only this topic's cards. */
-  boardFilterThreadId: string | null
-  highlightedBoardSeq: number | null
-  highlightedBoardCardId: string | null
+  boardTarget: ConversationBoardTarget | null
 
   setDraftAutopilot: (enabled: boolean) => void
-  setBoardFilterThreadId: (threadId: string | null) => void
-  setHighlightedBoardTarget: (target: { seq?: number | null; cardId?: string | null }) => void
+  setBoardTarget: (target: ConversationBoardTarget | null) => void
   loadBrief: (threadId: string) => Promise<TopicBriefDocument | null>
   patchBrief: (threadId: string, patch: TopicBriefPatchInput) => Promise<TopicBriefDocument | null>
   toggleAutopilot: (threadId: string | null, busy?: boolean) => Promise<boolean>
@@ -34,18 +31,11 @@ export const useTopicBriefStore = create<TopicBriefState>((set, get) => ({
   busyByThreadId: {},
   errorByThreadId: {},
   draftAutopilot: false,
-  boardFilterThreadId: null,
-  highlightedBoardSeq: null,
-  highlightedBoardCardId: null,
+  boardTarget: null,
 
   setDraftAutopilot: (enabled) => set({ draftAutopilot: enabled }),
 
-  setBoardFilterThreadId: (threadId) => set({ boardFilterThreadId: threadId }),
-
-  setHighlightedBoardTarget: (target) => set({
-    highlightedBoardSeq: target.seq ?? null,
-    highlightedBoardCardId: target.cardId ?? null
-  }),
+  setBoardTarget: (boardTarget) => set({ boardTarget }),
 
   async loadBrief(threadId: string) {
     if (!threadId) return null

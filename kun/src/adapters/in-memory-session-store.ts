@@ -6,6 +6,7 @@ import type {
   LiveItemCheckpoint,
   SessionStore
 } from '../ports/session-store.js'
+import { mergeLatestHarnessSessionState } from './file/file-session-harness-state.js'
 import type { RuntimeEvent } from '../contracts/events.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { AgentSession } from '../domain/session.js'
@@ -177,6 +178,10 @@ export class InMemorySessionStore implements SessionStore {
       if (event.kind === 'context_snapshot' && event.threadId === threadId && !event.child && event.seq <= maxSeq) return event
     }
     return null
+  }
+
+  async loadLatestHarnessSessionState(threadId: string, maxSeq: number) {
+    return mergeLatestHarnessSessionState(this.events.get(threadId) ?? [], threadId, maxSeq)
   }
 
   async loadEventsSince(threadId: string, sinceSeq: number): Promise<RuntimeEvent[]> {

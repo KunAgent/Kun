@@ -1,5 +1,6 @@
 import type { AgentSession } from '../domain/session.js'
 import type { ContextSnapshotEvent } from '../contracts/context-snapshot.js'
+import type { HarnessSessionStateEvent } from '../contracts/harness-session-state.js'
 import type { RuntimeEvent } from '../contracts/events.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { UsageSnapshot } from '../contracts/usage.js'
@@ -237,6 +238,8 @@ export interface SessionStore {
   setEventIndexRebuildWake?(wake: () => void): void
   /** Latest main-agent context telemetry at the hydration replay boundary. */
   loadLatestContextSnapshot?(threadId: string, maxSeq: number): Promise<ContextSnapshotEvent | null>
+  /** Latest merged main-agent `harness_session_state` at the hydration replay boundary. */
+  loadLatestHarnessSessionState?(threadId: string, maxSeq: number): Promise<HarnessSessionStateEvent | null>
   loadEventsSince(threadId: string, sinceSeq: number): Promise<RuntimeEvent[]>
   /** Bounded replay page used by cross-process stores and long backlogs. */
   loadEventPage?(threadId: string, options: EventHistoryPageOptions): Promise<EventHistoryPage>
@@ -293,7 +296,8 @@ export interface SessionStore {
   /** Run a bounded usage aggregation without returning the full fact history. */
   aggregateUsage?(
     query: SessionUsageAggregateQuery,
-    liveRecords?: SessionUsageRecord[]
+    liveRecords?: SessionUsageRecord[],
+    signal?: AbortSignal
   ): Promise<SessionUsageAggregateResponse>
   /** Optional indexed latest cumulative usage snapshot query. */
   loadLatestUsageSnapshots?(options?: { threadIds?: string[] }): Promise<SessionLatestUsageSnapshot[]>

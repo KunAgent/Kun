@@ -23,7 +23,8 @@ import {
   itemCreatedAt,
   normalizeChildMetadata,
   todosFromCore,
-  toolBlockId
+  toolBlockId,
+  toolCallBlockId
 } from './kun-mapper-core'
 import { toolBlockFromItem } from './kun-mapper-tools'
 import { chartSpecFromToolItem } from './chart-spec-adapter'
@@ -242,7 +243,7 @@ export function toolReadyFromEvent(event: CoreRuntimeEventJson): ToolEventPayloa
   const toolName = typeof event.toolName === 'string' && event.toolName.trim() ? event.toolName.trim() : ''
   if (!callId || !toolName) return null
   return {
-    itemId: `tool_${callId}`,
+    itemId: toolCallBlockId(event.turnId, callId),
     turnId: event.turnId,
     createdAt: event.timestamp,
     summary: toolName,

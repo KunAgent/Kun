@@ -223,6 +223,8 @@ export type ChatState = {
   threadHistoryCursor: string | null
   threadHasMoreHistory: boolean
   threadHistoryLoading: boolean
+  /** Identifies the UI request that committed the last older page. */
+  threadHistoryPrependToken?: symbol
   /** 最近一次在 Code 工作台(chat 路由)选中的会话,供从设置/其他工作区/Connect Phone 返回时恢复。 */
   lastCodeThreadId: string | null
   /** 旧 ADE 会话的兼容记忆;打开时进入统一 Code 工作台。 */
@@ -339,6 +341,8 @@ export type ChatState = {
   composerWorktreeStartFrom?: import('@shared/task-workspace').TaskWorkspaceStartFrom
   /** User preference; effective only for eligible ChatGPT subscription models. */
   composerFastMode: boolean
+  /** Codex speed. `priority` keeps `composerFastMode` on; Ultrafast does not. */
+  composerSpeedTier: 'standard' | 'priority' | 'ultrafast'
   composerPickList: string[]
   composerModelGroups: ModelProviderModelGroup[]
   /** Configured Kun default from the catalog, independent of the active Agent. */
@@ -411,6 +415,7 @@ export type ChatState = {
   ) => Promise<boolean>
   setComposerReasoningEffort: (effort: ModelReasoningEffort) => void
   setComposerFastMode: (enabled: boolean) => void
+  setComposerSpeedTier: (tier: 'standard' | 'priority' | 'ultrafast') => void
   setComposerAgentId: (agentId: string) => void
   setComposerPersonaId: (presetId: string) => void
   loadComposerModels: () => Promise<void>
@@ -572,7 +577,7 @@ export type ChatState = {
     /** Ignore this selection when a newer renderer navigation intent wins. */
     selectionGuard?: () => boolean
   }) => Promise<void>
-  loadEarlierThreadHistory: () => Promise<boolean>
+  loadEarlierThreadHistory: (prependToken?: symbol) => Promise<boolean>
   /**
    * 打开 SSE 订阅一条 thread(不预先拉 getThreadDetail)。
    * 用于:onClawChannelActivity 自动切到 bot thread,让流式 deltas 立即可见。

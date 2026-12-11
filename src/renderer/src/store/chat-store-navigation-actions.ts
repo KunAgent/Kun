@@ -51,7 +51,6 @@ import {
   WRITE_ASSISTANT_THREAD_TITLE,
   hydrateWriteThreadRegistry,
   markWriteThread,
-  pruneWriteThreadRegistry,
   readWriteThreadRegistry,
   saveWriteThreadRegistry,
   writeThreadBelongsToWorkspace
@@ -78,7 +77,7 @@ import {
   isCodeThread,
   latestThread,
   readActiveWriteWorkspace,
-  readWriteWorkspaceRoots,
+  readWriteWorkspaceSelection,
   runtimeErrorDetail,
   shouldOpenSettingsForError,
   syncTurnCompletionPoll,
@@ -166,14 +165,6 @@ export function createNavigationModeActions(
       return
     }
 
-    const codeThreads = state.threads.filter((thread) =>
-      !threadBelongsToRemovedCodeProject(
-        thread,
-        state.removedCodeWorkspaces,
-        worktreeRegistry[thread.id]
-      ) &&
-      isCodeThread(thread, state.clawChannels, writeRegistry, designRegistry, sddRegistry)
-    )
     // 返回 Code 工作台时优先恢复上次选中的会话,而不是默认选择更新时间最新的会话。
     const rememberedId = state.lastCodeThreadId?.trim()
     const rememberedThread = rememberedId
@@ -197,14 +188,23 @@ export function createNavigationModeActions(
       return
     }
 
-    const selectedWorkspace = normalizeWorkspaceRoot(state.workspaceRoot)
-    const target =
-      latestThread(codeThreads.filter((thread) => threadBelongsToWorkspace(thread, selectedWorkspace))) ??
-      latestThread(codeThreads)
-
-    if (target && state.runtimeConnection === 'ready') {
-      await get().selectThread(target.id, { selectionGuard: activationAllowed })
-      return
+    if (state.runtimeConnection === 'ready') {
+      const codeThreads = state.threads.filter((thread) =>
+        !threadBelongsToRemovedCodeProject(
+          thread,
+          state.removedCodeWorkspaces,
+          worktreeRegistry[thread.id]
+        ) &&
+        isCodeThread(thread, state.clawChannels, writeRegistry, designRegistry, sddRegistry)
+      )
+      const selectedWorkspace = normalizeWorkspaceRoot(state.workspaceRoot)
+      const target =
+        latestThread(codeThreads.filter((thread) => threadBelongsToWorkspace(thread, selectedWorkspace))) ??
+        latestThread(codeThreads)
+      if (target) {
+        await get().selectThread(target.id, { selectionGuard: activationAllowed })
+        return
+      }
     }
 
     if (!activationAllowed()) return
@@ -284,14 +284,14 @@ export function createNavigationModeActions(
   openWrite: async (options) => {
     const activationAllowed = (): boolean => options?.activationGuard?.() !== false
     if (!activationAllowed()) return
+    const initial = get()
+    const { selectedWorkspace, writeWorkspaceRoots } = await readWriteWorkspaceSelection(initial.workspaceRoot)
     const state = get()
-    const selectedWorkspace = await readActiveWriteWorkspace(state.workspaceRoot)
-    const writeWorkspaceRoots = await readWriteWorkspaceRoots()
-    if (!activationAllowed()) return
+    // Direct route changes (such as Chats) do not use the Code/Work activation guard.
+    if (!activationAllowed() || state.route !== initial.route) return
     const registry = hydrateWriteThreadRegistry(
       state.threads,
-      selectedWorkspace ? [selectedWorkspace, ...writeWorkspaceRoots] : writeWorkspaceRoots,
-      pruneWriteThreadRegistry(state.threads, readWriteThreadRegistry())
+      selectedWorkspace ? [selectedWorkspace, ...writeWorkspaceRoots] : writeWorkspaceRoots
     )
     saveWriteThreadRegistry(registry)
     const activeThread = state.activeThreadId

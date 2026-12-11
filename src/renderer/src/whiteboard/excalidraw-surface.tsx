@@ -2,6 +2,7 @@ import { lazy, Suspense, type ReactElement } from 'react'
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
 import type { ExcalidrawSceneV1 } from './excalidraw-persistence'
 import type { CanvasEngine } from './canvas-engine'
+import { WorkbenchSurfaceErrorBoundary } from '../components/WorkbenchSurfaceErrorBoundary'
 
 export type ExcalidrawSurfaceProps = {
   workspaceRoot: string
@@ -23,18 +24,23 @@ const ExcalidrawSurfaceApp = lazy(async () => {
 
 export function ExcalidrawSurface(props: ExcalidrawSurfaceProps): ReactElement {
   return (
-    <Suspense
-      fallback={(
-        <div
-          className="flex h-full min-h-0 w-full items-center justify-center text-xs text-ds-muted"
-          data-excalidraw-host="loading"
-        >
-          Loading Excalidraw…
-        </div>
-      )}
+    <WorkbenchSurfaceErrorBoundary
+      surface="excalidraw-surface"
+      resetKey={`${props.workspaceRoot}:${props.baseDir}:${props.identityId}`}
     >
-      <ExcalidrawSurfaceApp {...props} />
-    </Suspense>
+      <Suspense
+        fallback={(
+          <div
+            className="flex h-full min-h-0 w-full items-center justify-center text-xs text-ds-muted"
+            data-excalidraw-host="loading"
+          >
+            Loading Excalidraw…
+          </div>
+        )}
+      >
+        <ExcalidrawSurfaceApp {...props} />
+      </Suspense>
+    </WorkbenchSurfaceErrorBoundary>
   )
 }
 

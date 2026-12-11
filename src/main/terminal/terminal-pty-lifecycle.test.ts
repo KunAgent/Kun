@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IPty } from 'node-pty'
+
 import { registerTerminalPtyIpc } from './terminal-pty-ipc'
 
 async function waitFor(read: () => Promise<boolean>, timeout = 5_000): Promise<void> {
@@ -21,14 +22,17 @@ function alive(pid: number): boolean {
 
 function setup(loadPty: Parameters<typeof registerTerminalPtyIpc>[0]['loadPty']) {
   const handlers = new Map<string, (...args: any[]) => any>()
-  const sender = Object.assign(new EventEmitter(), { isDestroyed: (): boolean => false, send: vi.fn() })
+  const mainFrame = { processId: 10, routingId: 20, detached: false, url: 'http://127.0.0.1:5173/index.html' }
+  const sender = Object.assign(new EventEmitter(), { id: 7, mainFrame, isDestroyed: (): boolean => false, send: vi.fn() })
+  const mainWindow = { isDestroyed: () => false, webContents: sender }
   const controller = registerTerminalPtyIpc({
     ipcMain: { handle: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler) } as never,
-    getMainWindow: () => null,
+    getMainWindow: () => mainWindow as never,
+    getTrustedRendererUrl: () => 'http://127.0.0.1:5173/index.html',
     logError: vi.fn(),
     loadPty
   })
-  return { controller, sender, call: (name: string, args: unknown) => handlers.get(name)!({ sender }, args) }
+  return { controller, sender, call: (name: string, args: unknown) => handlers.get(name)!({ sender, senderFrame: mainFrame }, args) }
 }
 
 afterEach(() => vi.unstubAllEnvs())

@@ -6,6 +6,7 @@ import { APP_LOCALE_OPTIONS, normalizeComposerSendKey } from '@shared/app-settin
 import type { ReactElement } from 'react'
 import { SettingRow, SettingsCard } from './settings-controls'
 import { DesktopBehaviorSettingsCard } from './settings-section-general-desktop'
+import { AccountDropSettingsCard } from './account/AccountDropSettingsCard'
 
 /** Language, input habits and how Kun behaves on the desktop. */
 export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): ReactElement {
@@ -71,6 +72,8 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
         startMinimizedSupported: platform === 'win32',
         systemTitleBarSupported: platform === 'linux'
       }} />
+
+      <AccountDropSettingsCard />
 
       <SettingsCard>
         <SettingRow

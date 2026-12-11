@@ -22,6 +22,7 @@ export const CODEX_CLIENT_METHODS = {
   threadResume: 'thread/resume',
   threadFork: 'thread/fork',
   threadRollback: 'thread/rollback',
+  threadCompactStart: 'thread/compact/start',
   turnStart: 'turn/start',
   turnSteer: 'turn/steer',
   turnInterrupt: 'turn/interrupt',
@@ -230,6 +231,12 @@ export type CodexTurnStartParams = {
   approvalPolicy?: CodexAskForApproval
   sandboxPolicy?: CodexSandboxPolicy
   clientUserMessageId?: string
+  /**
+   * App-server speed override for this turn and later turns. `priority` is
+   * Fast, `ultrafast` is Ultrafast, and `default` is explicit Standard so a
+   * tier already stored on the Codex thread does not carry forward.
+   */
+  serviceTier?: string | null
 }
 
 export type CodexTurnSteerParams = {
@@ -374,7 +381,9 @@ export const CodexModelSchema = z
     hidden: z.boolean(),
     defaultReasoningEffort: z.string(),
     supportedReasoningEfforts: z.array(z.unknown()).optional(),
-    inputModalities: z.array(z.string()).optional()
+    inputModalities: z.array(z.string()).optional(),
+    serviceTiers: z.array(z.unknown()).nullish(),
+    additionalSpeedTiers: z.array(z.unknown()).nullish()
   })
   .passthrough()
 export type CodexModel = z.infer<typeof CodexModelSchema>

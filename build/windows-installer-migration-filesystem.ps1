@@ -97,7 +97,7 @@ function Assert-SafeInstallRoot([string]$PathValue, [string]$Label) {
   Assert-NoReparsePathComponents $normalized $Label
 }
 
-function Assert-TargetVolumeReadyAndWritable([string]$Target) {
+function Assert-TargetVolumeReadyAndWritable([string]$Target, [bool]$ProbeMissingDirectory = $false) {
   $targetPath = Normalize-FullPath $Target
   $root = [IO.Path]::GetPathRoot($targetPath)
   if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) {
@@ -128,6 +128,18 @@ function Assert-TargetVolumeReadyAndWritable([string]$Target) {
   }
 
   $probePath = Join-Path $probeDirectory ('.kun-installer-write-probe-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+  if ($ProbeMissingDirectory -and -not (Test-PathEqual $probeDirectory $targetPath)) {
+    # FILE_ADD_FILE on the nearest ancestor does not imply FILE_ADD_SUBDIRECTORY.
+    # Fail before the manual cleanup if the new target cannot be created.
+    . (Join-Path $PSScriptRoot 'windows-installer-migration-payload-copy.ps1')
+    try {
+      [KunInstallerPayloadCopy]::CreateNewDirectory($probePath)
+      [KunInstallerPayloadCopy]::RemoveEmptyDirectory($probePath, 5000)
+    } catch {
+      throw "The target directory cannot be created under $probeDirectory. $($_.Exception.Message)"
+    }
+    return
+  }
   try {
     $stream = [IO.File]::Open(
       $probePath,
@@ -200,13 +212,8 @@ function Remove-KnownApplicationEntry([IO.FileSystemInfo]$Entry) {
     }
   }
 
-  $extendedPath = Get-ExtendedLengthPath $Entry.FullName
-  if ($Entry.PSIsContainer) {
-    [IO.Directory]::Delete($extendedPath, $true)
-  } else {
-    [IO.File]::SetAttributes($extendedPath, [IO.FileAttributes]::Normal)
-    [IO.File]::Delete($extendedPath)
-  }
+  . (Join-Path $PSScriptRoot 'windows-installer-migration-payload-copy.ps1')
+  [KunInstallerPayloadCopy]::Remove((Normalize-FullPath $Entry.FullName))
 }
 
 function Test-InstallerSelfEntry([IO.FileSystemInfo]$Entry, [string]$Source) {

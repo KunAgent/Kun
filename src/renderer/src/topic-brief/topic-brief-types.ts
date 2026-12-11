@@ -66,18 +66,25 @@ export type TopicBriefAnswerInput = {
 
 export const OPEN_PROJECT_BOARD_PANEL_EVENT = 'kun:open-project-board-panel'
 
+export type ConversationBoardTarget = { threadId: string; cardId?: string | null; seq?: number | null }
+
 export type OpenProjectBoardPanelDetail = {
-  /** When set, filters the split board to this topic thread (`null` clears the topic filter). */
-  filterThreadId?: string | null
+  /** Origin only: never a request to navigate to, or filter by, another thread. */
+  threadId?: string
   /** Optional `#seq` task number to highlight/reveal on the board. */
   highlightSeq?: number
   /** Optional board card id to highlight/reveal on the board. */
   highlightCardId?: string
   /** Toggle behavior when clicking the capsule's board segment. */
-  toggleTopicFilter?: boolean
+  toggle?: boolean
 }
 
-export function requestOpenProjectBoardPanel(detail: OpenProjectBoardPanelDetail = {}): void {
+export function requestOpenProjectBoardPanel({ filterThreadId, ...detail }: OpenProjectBoardPanelDetail & {
+  /** Older inline decision cards supply their originating thread under this name. */
+  filterThreadId?: string
+} = {}): void {
   if (typeof window === 'undefined') return
-  window.dispatchEvent(new CustomEvent<OpenProjectBoardPanelDetail>(OPEN_PROJECT_BOARD_PANEL_EVENT, { detail }))
+  window.dispatchEvent(new CustomEvent<OpenProjectBoardPanelDetail>(OPEN_PROJECT_BOARD_PANEL_EVENT, {
+    detail: { ...detail, threadId: detail.threadId ?? filterThreadId }
+  }))
 }

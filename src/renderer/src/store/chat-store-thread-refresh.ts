@@ -38,8 +38,6 @@ import {
 import {
   hydrateWriteThreadRegistry,
   isWriteAssistantThread,
-  pruneWriteThreadRegistry,
-  readWriteThreadRegistry,
   saveWriteThreadRegistry,
   writeWorkspaceForThreadId
 } from '../write/write-thread-registry'
@@ -257,11 +255,7 @@ export function createRefreshThreadsAction(
       }
       displayThreads = retainThreadAdditionalWorkspaces(displayThreads, get().threads)
       const writeWorkspaceRoots = await readWriteWorkspaceRoots()
-      const writeRegistry = hydrateWriteThreadRegistry(
-        displayThreads,
-        writeWorkspaceRoots,
-        pruneWriteThreadRegistry(displayThreads, readWriteThreadRegistry())
-      )
+      const writeRegistry = hydrateWriteThreadRegistry(displayThreads, writeWorkspaceRoots)
       saveWriteThreadRegistry(writeRegistry)
       displayThreads = displayThreads.map((thread) => {
         const writeWorkspace = writeWorkspaceForThreadId(thread.id, writeRegistry)

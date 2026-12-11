@@ -97,7 +97,7 @@ describe('HybridThreadDocumentRepository cache budget', () => {
       bytes: 0,
       maxBytes: 1_024
     })
-    const readSpy = vi.spyOn(sessionJsonl, 'readJsonlTail')
+    const readSpy = vi.spyOn(sessionJsonl, 'forEachJsonlTailLine')
     expect(await documents.readThread(threadId)).toMatchObject({
       id: threadId,
       turns: [{ items: [{ id: item.id, text: 'x'.repeat(4_096) }] }]
@@ -228,7 +228,7 @@ describe('HybridThreadDocumentRepository incremental mirrors', () => {
   )
 
   it('folds appended metadata and item tails instead of re-reading history', async () => {
-    const readTail = vi.spyOn(sessionJsonl, 'readJsonlTail')
+    const readTail = vi.spyOn(sessionJsonl, 'forEachJsonlTailLine')
     const root = await mkdtemp(join(tmpdir(), 'kun-thread-mirror-'))
     roots.push(root)
     const threadId = 'thread_incremental'
@@ -274,7 +274,7 @@ describe('HybridThreadDocumentRepository incremental mirrors', () => {
     const items = record?.turns.flatMap((turn) => turn.items) ?? []
     expect(items.map((item) => item.id)).toEqual(['a1', 'a2'])
     expect(items[0]).toMatchObject({ id: 'a1', text: 'one-edited' })
-    expect(readTail.mock.calls).toEqual([
+    expect(readTail.mock.calls.map(([path, offset]) => [path, offset])).toEqual([
       [metadataPath, metadataOffset],
       [messagesPath, itemsOffset]
     ])
@@ -285,12 +285,12 @@ describe('HybridThreadDocumentRepository incremental mirrors', () => {
     await appendFile(messagesPath, `${JSON.stringify({ ...item2, text: 'two-edited' })}\n`)
     const updated = await documents.readThread(threadId)
     expect(updated?.turns.flatMap((turn) => turn.items)).toContainEqual({ ...item2, text: 'two-edited' })
-    expect(readTail.mock.calls).toEqual([[messagesPath, nextItemsOffset]])
+    expect(readTail.mock.calls.map(([path, offset]) => [path, offset])).toEqual([[messagesPath, nextItemsOffset]])
 
     documents.invalidate(threadId)
     readTail.mockClear()
     expect(await documents.readThread(threadId)).toEqual(updated)
-    expect(readTail.mock.calls).toEqual([[metadataPath, 0], [messagesPath, 0]])
+    expect(readTail.mock.calls.map(([path, offset]) => [path, offset])).toEqual([[metadataPath, 0], [messagesPath, 0]])
   })
 
   it('re-reads after an atomic compaction rewrite shrinks the log', async () => {
@@ -322,5 +322,54 @@ describe('HybridThreadDocumentRepository incremental mirrors', () => {
     await rename(tmpPath, metadataPath)
 
     expect((await documents.readLatestMetadata(threadId))?.title).toBe('compacted')
+  })
+
+  it('enforces byte budgets and idle TTL on metadata and item mirrors', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kun-thread-mirror-bounds-'))
+    roots.push(root)
+    let now = 1_000
+    const writeThread = async (threadId: string, text: string) => {
+      const dir = join(root, 'threads', threadId)
+      await mkdir(dir, { recursive: true })
+      const base = {
+        ...createThreadRecord({ id: threadId, title: threadId, workspace: '/tmp', model: 'test' }),
+        turns: [createTurnRecord({ id: 'turn_1', threadId, prompt: 'test', status: 'completed' })]
+      }
+      const item = makeAssistantTextItem({ id: `${threadId}_item`, threadId, turnId: 'turn_1', text, status: 'completed' })
+      await writeFile(join(dir, 'metadata.jsonl'), `${JSON.stringify({
+        kind: 'thread_metadata',
+        version: 1,
+        timestamp: base.updatedAt,
+        thread: stripThreadItemBodies(base)
+      })}\n`)
+      await writeFile(join(dir, 'messages.jsonl'), `${JSON.stringify(item)}\n`)
+    }
+    await writeThread('t1', 'a'.repeat(500))
+    await writeThread('t2', 'b'.repeat(500))
+    await writeThread('t_huge', 'c'.repeat(2_000))
+
+    const documents = new HybridThreadDocumentRepository(root, {
+      cacheMaxBytes: 4_096,
+      itemsMirrorMaxBytes: 1_000,
+      metadataMirrorMaxBytes: 2_048,
+      now: () => now
+    })
+    await documents.readThread('t1')
+    expect(documents.memoryStats().itemsMirrors.entries).toBe(1)
+    expect(documents.memoryStats().itemsMirrors.bytes).toBeLessThanOrEqual(1_000)
+
+    await documents.readThread('t2')
+    expect(documents.memoryStats().itemsMirrors.entries).toBe(1)
+    expect(documents.memoryStats().itemsMirrors.bytes).toBeLessThanOrEqual(1_000)
+
+    const huge = await documents.readThread('t_huge')
+    expect(huge?.turns[0]?.items[0]).toMatchObject({ id: 't_huge_item', text: 'c'.repeat(2_000) })
+    expect(documents.memoryStats().itemsMirrors.bytes).toBeLessThanOrEqual(1_000)
+
+    now += 60_000
+    documents.evictIdle(30_000)
+    expect(documents.memoryStats().records.entries).toBe(0)
+    expect(documents.memoryStats().metadataMirrors.entries).toBe(0)
+    expect(documents.memoryStats().itemsMirrors.entries).toBe(0)
   })
 })

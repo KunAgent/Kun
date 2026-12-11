@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { RoomMessageSchema, SendRoomMessageSchema, type Room } from '../contracts/rooms.js'
 import { privateAdmissionChecks } from '../agents/agent-lifecycle-state.js'
-import { triggerDirectLookAround } from '../agents/agent-look-around.js'
+import { isBoundGmailSensitiveRoom } from '../gmail/thread-data-state.js'
 import { interactionFingerprint, interactionId, interactionReplay } from './room-interaction-store.js'
 import type { RoomRuntime } from './room-runtime.js'
 import { RoomStoreConflictError, type RoomStore } from './room-store.js'
@@ -125,7 +125,13 @@ export async function dispatchRoomInboundTrigger(
   if (!member?.participantAgentId || !member.enabled || member.removedAt) {
     throw new RoomStoreConflictError('the Agent is unavailable')
   }
-  await rooms.agents.active(member.participantAgentId)
+  if (rooms.deps.threadStore && await isBoundGmailSensitiveRoom(rooms.deps.threadStore, roomId)) {
+    throw new RoomStoreConflictError('Use a separate Agent conversation for external triggers; this conversation contains Gmail data')
+  }
+  const agent = await rooms.agents.active(member.participantAgentId)
+  if (input.mode === 'look_around' && agent.executor) {
+    throw new RoomStoreConflictError('Read-only patrol is supported for Kun native Agents')
+  }
 
   const triggerId = input.dedupeKey
     ? interactionId('inbound-trigger-key', roomId, input.source, input.event, input.dedupeKey)
@@ -141,35 +147,13 @@ export async function dispatchRoomInboundTrigger(
   }
 
   const now = new Date().toISOString()
-  if (input.mode === 'look_around') {
-    const patrol = await triggerDirectLookAround(rooms, roomId, {
-      clientRequestId: interactionId('inbound-patrol', roomId, input.clientRequestId),
-      focus: formatLookAroundFocus(input)
-    })
-    const trigger = RoomInboundTriggerRecordSchema.parse({
-      id: triggerId, roomId, agentId: member.participantAgentId,
-      source: input.source, event: input.event, title: input.title,
-      ...(input.url ? { url: input.url } : {}),
-      ...(input.actor ? { actor: input.actor } : {}),
-      ...(input.repository ? { repository: input.repository } : {}),
-      ...(input.dedupeKey ? { dedupeKey: input.dedupeKey } : {}),
-      mode: 'look_around',
-      messageId: patrol.messageId, requestId: patrol.requestId, receivedAt: now
-    })
-    const result: DispatchInboundTriggerResult = { deduplicated: false, trigger }
-    await store.commit({
-      requestId: receipt, fingerprint,
-      checks: [{ kind: 'room_inbound_trigger', id: triggerId, expectedRevision: null }],
-      puts: [{ kind: 'room_inbound_trigger', id: triggerId, roomId, value: trigger }],
-      result
-    })
-    return result
-  }
-
   const lifecycleChecks = await privateAdmissionChecks(store, roomRow.value)
   const requestId = interactionId('inbound-req', roomId, input.clientRequestId)
   const messageId = interactionId('inbound-msg', roomId, input.clientRequestId)
-  const body = formatInboundTriggerBody(input)
+  const lookAroundFocus = input.mode === 'look_around' ? formatLookAroundFocus(input) : undefined
+  const body = input.mode === 'look_around'
+    ? `只读巡视（${input.source}/${input.event}）：${lookAroundFocus}`
+    : formatInboundTriggerBody(input)
   const message = RoomMessageSchema.parse({
     id: messageId, roomId, messageSeq: 1,
     authorKind: 'system', authorLabelSnapshot: 'Kun',
@@ -185,6 +169,16 @@ export async function dispatchRoomInboundTrigger(
     }),
     sourceMessageId: messageId
   })
+  request.privateInboundTrigger = {
+    triggerId, source: input.source, event: input.event, title: input.title, receivedAt: now
+  }
+  if (input.mode === 'look_around') {
+    request.privateLookAround = {
+      ...(lookAroundFocus ? { focus: lookAroundFocus } : {}),
+      triggeredBy: 'trigger',
+      triggeredAt: now
+    }
+  }
   const trigger = RoomInboundTriggerRecordSchema.parse({
     id: triggerId, roomId, agentId: member.participantAgentId,
     source: input.source, event: input.event, title: input.title,
@@ -192,7 +186,7 @@ export async function dispatchRoomInboundTrigger(
     ...(input.actor ? { actor: input.actor } : {}),
     ...(input.repository ? { repository: input.repository } : {}),
     ...(input.dedupeKey ? { dedupeKey: input.dedupeKey } : {}),
-    mode: 'message',
+    mode: input.mode,
     messageId, requestId, receivedAt: now
   })
   const result: DispatchInboundTriggerResult = { deduplicated: false, trigger }

@@ -7,6 +7,7 @@ import {
   groupWorkerRows,
   previewLine,
   workerActivityText,
+  workerEngineName,
   workerHue,
   workerMetaParts,
   workerStatus,
@@ -52,19 +53,21 @@ describe('worker presentation', () => {
 
   it('describes live work by tool family instead of raw tool names', () => {
     const live = (currentTool: string) => row({ activityRow: workerRow({ currentTool }) })
-    expect(workerActivityText(live('read_file'), t)).toBe('Reading files')
-    expect(workerActivityText(live('apply_patch'), t)).toBe('Editing files')
-    expect(workerActivityText(live('grep'), t)).toBe('Searching the code')
-    expect(workerActivityText(live('bash'), t)).toBe('Running a command')
-    expect(workerActivityText(live('mcp__figma__export'), t)).toBe('Calling mcp__figma__export')
-    expect(workerActivityText(row({ progressNote: 'Checking NSIS macros' }), t)).toBe('Checking NSIS macros')
+    expect(workerActivityText(live('read_file'), 'working', t)).toBe('Working · Reading files')
+    expect(workerActivityText(live('apply_patch'), 'working', t)).toBe('Working · Editing files')
+    expect(workerActivityText(live('grep'), 'working', t)).toBe('Working · Searching the code')
+    expect(workerActivityText(live('bash'), 'working', t)).toBe('Working · Running a command')
+    expect(workerActivityText(live('mcp__figma__export'), 'working', t)).toBe('Working · Calling mcp__figma__export')
+    expect(workerActivityText(row({ progressNote: 'Checking NSIS macros' }), 'working', t)).toBe('Working · Checking NSIS macros')
   })
 
   it('cleans streamed previews that start mid-sentence or carry markdown', () => {
     expect(previewLine('。')).toBe('')
     expect(previewLine('——**否（FAIL）** 最终')).toBe('…否（FAIL） 最终')
     expect(previewLine('Patched `update-health.ts`, tests pass')).toBe('Patched update-health.ts, tests pass')
-    expect(workerActivityText(row({ bucket: 'done', lastMessagePreview: '。' }), t)).toBe('Done')
+    expect(workerActivityText(row({ bucket: 'done', lastMessagePreview: '。' }), 'done', t)).toBe('Done')
+    expect(workerActivityText(row({ lastMessagePreview: 'Review submitted' }), 'done', t)).toBe('Done · Review submitted')
+    expect(workerActivityText(row({ lastMessagePreview: 'Tests failed' }), 'failed', t)).toBe('Failed · Tests failed')
   })
 
   it('formats usage, clocks and agent meta compactly', () => {
@@ -74,7 +77,10 @@ describe('worker presentation', () => {
     expect(formatWorkerClock(225_000)).toBe('3:45')
     expect(formatWorkerClock(3_723_000)).toBe('1:02:03')
     expect(workerMetaParts(row({ harnessId: 'kun', model: 'deepseek-flash', totalTokens: 4_100_000 })))
-      .toEqual(['Kun', 'deepseek-flash', '4.1M tok'])
+      .toEqual(['deepseek-flash', '4.1M tok'])
+    expect(workerEngineName(row({ harnessId: 'codex', activityRow: workerRow({}) }))).toBe('Codex')
+    expect(workerEngineName(row({ activityRow: workerRow({}) }))).toBe('Kun')
+    expect(workerEngineName(row({}))).toBeUndefined()
   })
 
   it('shows a clock while live and a relative time once settled', () => {

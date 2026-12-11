@@ -117,6 +117,34 @@ describe('automatic-update payload helper packaging', () => {
       .toContain(filename)
     expect(existsSync(join(process.cwd(), 'build', filename))).toBe(true)
   })
+
+  it('preserves extended drive and UNC roots in EnsureDirectory and keeps native moves atomic', () => {
+    const native = readFileSync(join(process.cwd(), 'build/windows-installer-migration-payload-copy.ps1'), 'utf8')
+    const rootHelper = native.slice(
+      native.indexOf('static int ExtendedRootLength'),
+      native.indexOf('static void EnsureDirectory')
+    )
+    expect(rootHelper).toContain('@"\\\\?\\UNC\\"')
+    expect(rootHelper).toContain('return 7;')
+    const ensureDir = native.slice(
+      native.indexOf('static void EnsureDirectory'),
+      native.indexOf('static int retryWaitMs;')
+    )
+    expect(ensureDir).toContain('int rootLength = ExtendedRootLength(path);')
+    expect(ensureDir).toContain('if (path.Length <= rootLength)')
+    expect(ensureDir).toContain('separator < rootLength ? path.Substring(0, rootLength) : path.Substring(0, separator)')
+    expect(ensureDir).toContain('Payload volume root is unavailable:')
+    const moveEntry = native.slice(
+      native.indexOf('public static void MoveEntry'),
+      native.indexOf('public static void RemoveEmptyDirectory')
+    )
+    expect(moveEntry).toContain('MoveFileExW(from, to, 0)')
+    expect(moveEntry).toContain('error == 32 || error == 33')
+    const rmProbe = native.slice(native.indexOf('public static string[] FindLockingProcesses'))
+    expect(rmProbe).toContain('new System.Text.StringBuilder(64)')
+    expect(rmProbe).toContain('RmStartSession(out session, 0, key)')
+    expect(rmProbe).toContain('RmEndSession(session)')
+  })
 })
 
 windowsOnly('Windows PowerShell 5.1 automatic-update payload copy', () => {
@@ -300,6 +328,70 @@ windowsOnly('Windows PowerShell 5.1 automatic-update payload copy', () => {
     untouchedOutside(input)
     expect(existsSync(join(input.source, 'Kun.exe'))).toBe(true)
   })
+
+  it('stages and restores top-level drive-root directories without stripping the trailing backslash', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kun-drive-root-'))
+    roots.push(root)
+    const driveBacking = join(root, 'drive')
+    const candidate = join(root, 'candidate')
+    const backup = join(root, 'backup')
+    mkdirSync(driveBacking, { recursive: true })
+    put(candidate, 'Kun.exe', Buffer.from('new executable'))
+    put(candidate, join('resources', 'app.asar'), Buffer.from('new asar'))
+    put(backup, 'Kun.exe', Buffer.from('old executable'))
+    put(backup, join('resources', 'app.asar'), Buffer.from('old asar'))
+    const freeLetters = ['Z', 'Y', 'X', 'W', 'V', 'U', 'T', 'S', 'R', 'Q', 'P', 'O', 'N', 'M']
+      .filter((letter) => !existsSync(`${letter}:\\`))
+    expect(freeLetters.length).toBeGreaterThanOrEqual(2)
+    const mapped = freeLetters[0]
+    const unmapped = freeLetters[1]
+    const substSystem = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'subst.exe')
+    const mounted = spawnSync(substSystem, [`${mapped}:`, driveBacking], { encoding: 'utf8' })
+    expect(mounted.status, `${mounted.stdout}\n${mounted.stderr}`).toBe(0)
+    try {
+      const stage = `${mapped}:\\KunAgent.kun-stage-1234`
+      const installDir = `${mapped}:\\KunAgent`
+      const staged = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', [
+        '$ErrorActionPreference = "Stop"',
+        '. (Join-Path $env:KUN_TEST_HELPERS "windows-installer-migration-payload-copy.ps1")',
+        '[KunInstallerPayloadCopy]::CopyExtractedCandidate($env:KUN_TEST_CANDIDATE, $env:KUN_TEST_STAGE)',
+        '[KunInstallerPayloadCopy]::Copy($env:KUN_TEST_BACKUP, $env:KUN_TEST_INSTALL, $false)'
+      ].join('; ')], {
+        encoding: 'utf8',
+        timeout: 60_000,
+        env: {
+          ...process.env,
+          KUN_TEST_HELPERS: dirname(helper),
+          KUN_TEST_CANDIDATE: candidate,
+          KUN_TEST_STAGE: stage,
+          KUN_TEST_BACKUP: backup,
+          KUN_TEST_INSTALL: installDir
+        }
+      })
+      succeeded(staged)
+      expect(readFileSync(join(driveBacking, 'KunAgent.kun-stage-1234', 'Kun.exe'), 'utf8')).toBe('new executable')
+      expect(readFileSync(join(driveBacking, 'KunAgent.kun-stage-1234', 'resources', 'app.asar'), 'utf8')).toBe('new asar')
+      expect(readFileSync(join(driveBacking, 'KunAgent', 'Kun.exe'), 'utf8')).toBe('old executable')
+
+      const missingVolume = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', [
+        '$ErrorActionPreference = "Stop"',
+        '. (Join-Path $env:KUN_TEST_HELPERS "windows-installer-migration-payload-copy.ps1")',
+        '[KunInstallerPayloadCopy]::EnsureDirectoryExists($env:KUN_TEST_MISSING)'
+      ].join('; ')], {
+        encoding: 'utf8',
+        timeout: 60_000,
+        env: {
+          ...process.env,
+          KUN_TEST_HELPERS: dirname(helper),
+          KUN_TEST_MISSING: `${unmapped}:\\KunAgent.kun-stage-1234`
+        }
+      })
+      expect(missingVolume.status).not.toBe(0)
+      expect(`${missingVolume.stdout}\n${missingVolume.stderr}`).toContain('Payload volume root is unavailable')
+    } finally {
+      spawnSync(substSystem, [`${mapped}:`, '/D'], { encoding: 'utf8' })
+    }
+  }, 120_000)
 })
 
 type RollbackAction =

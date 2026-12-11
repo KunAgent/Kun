@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
-import { mkdir, open, readdir, realpath, rename, stat, writeFile, lstat } from 'node:fs/promises'
-import { basename, dirname, extname, join, resolve, sep } from 'node:path'
+import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink, type FileHandle } from 'node:fs/promises'
+import { extname, join, resolve, sep } from 'node:path'
 import type { WorkbenchEdit } from '../contracts/workbench-links.js'
 import { pathWithin } from './directory.js'
 
@@ -48,6 +48,23 @@ export async function resolveWorkFile(root: string, relativePath: string): Promi
 
 export type WorkTextPage = { text: string; offset: number; nextOffset?: number; totalChars: number; sha256: string; bytes: number }
 
+const READ_CHUNK_BYTES = 64 * 1024
+
+async function readFullHandle(handle: FileHandle, maxBytes: number, tooLargeMessage: string): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let total = 0
+  while (true) {
+    const toRead = Math.min(READ_CHUNK_BYTES, maxBytes - total + 1)
+    const buffer = Buffer.allocUnsafe(toRead)
+    const { bytesRead } = await handle.read(buffer, 0, toRead, null)
+    if (bytesRead === 0) break
+    total += bytesRead
+    if (total > maxBytes) throw new Error(tooLargeMessage)
+    chunks.push(bytesRead === buffer.byteLength ? buffer : buffer.subarray(0, bytesRead))
+  }
+  return Buffer.concat(chunks, total)
+}
+
 /** Read a text document in bounded character pages, with the hash of the whole file. */
 export async function readWorkText(root: string, relativePath: string, offset: number, pageChars: number): Promise<WorkTextPage> {
   const path = await resolveWorkFile(root, relativePath)
@@ -55,9 +72,10 @@ export async function readWorkText(root: string, relativePath: string, offset: n
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
   try {
     const info = await handle.stat()
-    if (info.size > MAX_EDITABLE_BYTES * 4) throw new Error('document is too large to read here')
-    const data = Buffer.alloc(info.size)
-    await handle.read(data, 0, data.length, 0)
+    if (!info.isFile()) throw new Error('not a regular file')
+    const maxBytes = MAX_EDITABLE_BYTES * 4
+    if (info.size > maxBytes) throw new Error('document is too large to read here')
+    const data = await readFullHandle(handle, maxBytes, 'document is too large to read here')
     if (data.includes(0)) throw new Error('document is not plain text')
     const text = data.toString('utf8')
     const end = Math.min(text.length, offset + pageChars)
@@ -83,17 +101,53 @@ export async function createWorkFile(root: string, relativePath: string, content
   const rel = assertRelativeWorkPath(relativePath)
   if (!WORK_DOCUMENT_EXTENSIONS.has(extname(rel).toLowerCase())) throw new Error('unsupported document extension')
   const realRoot = await realpath(root)
-  const target = resolve(realRoot, rel)
-  if (!pathWithin(realRoot, target)) throw new Error('document is outside the workspace')
-  await mkdir(dirname(target), { recursive: true })
-  // Re-check after creating parents: an existing symlinked directory must not lead out.
-  const realParent = await realpath(dirname(target))
-  if (!pathWithin(realRoot, realParent)) throw new Error('document is outside the workspace')
-  const final = join(realParent, basename(target))
-  try { await lstat(final); throw new Error('a document with that name already exists') } catch (error) {
+  const parts = rel.split('/')
+  const parentParts = parts.slice(0, -1)
+  const fileName = parts.at(-1)!
+  let current = realRoot
+  for (const segment of parentParts) {
+    const next = join(current, segment)
+    try {
+      const info = await lstat(next)
+      if (info.isSymbolicLink()) throw new Error('document is outside the workspace')
+      if (!info.isDirectory()) throw new Error('parent path is not a directory')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      try {
+        await mkdir(next)
+      } catch (mkdirError) {
+        if ((mkdirError as NodeJS.ErrnoException).code !== 'EEXIST') throw mkdirError
+        const existing = await lstat(next)
+        if (existing.isSymbolicLink()) throw new Error('document is outside the workspace')
+        if (!existing.isDirectory()) throw new Error('parent path is not a directory')
+      }
+    }
+    current = await realpath(next)
+    if (!pathWithin(realRoot, current)) throw new Error('document is outside the workspace')
+  }
+  const final = join(current, fileName)
+  if (!pathWithin(realRoot, final)) throw new Error('document is outside the workspace')
+  try {
+    const existing = await lstat(final)
+    if (existing.isSymbolicLink()) throw new Error('document is outside the workspace')
+    throw new Error('a document with that name already exists')
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
-  await writeFile(final, content, { encoding: 'utf8', flag: 'wx' })
+  let handle: FileHandle
+  try {
+    handle = await open(final, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), 0o600)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error('a document with that name already exists')
+    }
+    throw error
+  }
+  try {
+    await handle.writeFile(content, 'utf8')
+  } finally {
+    await handle.close()
+  }
   return final
 }
 
@@ -105,15 +159,29 @@ export async function replaceWorkFile(root: string, relativePath: string, edits:
   let data: Buffer
   try {
     const info = await handle.stat()
+    if (!info.isFile()) throw new Error('not a regular file')
     if (info.size > MAX_EDITABLE_BYTES) throw new Error('document is too large to edit')
-    data = Buffer.alloc(info.size)
-    await handle.read(data, 0, data.length, 0)
+    data = await readFullHandle(handle, MAX_EDITABLE_BYTES, 'document is too large to edit')
   } finally { await handle.close() }
   if (sha256(data) !== baseSha256) throw new Error('The document changed after this edit was proposed. Ask the assistant to propose it again.')
   const next = applyWorkEdits(data.toString('utf8'), edits)
-  const temp = path + '.kun-edit'
-  await writeFile(temp, next, { encoding: 'utf8', flag: 'w' })
-  await rename(temp, path)
+  const temp = `${path}.${randomBytes(8).toString('hex')}.kun-edit`
+  const tempHandle = await open(
+    temp,
+    constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
+    0o600
+  )
+  let closed = false
+  try {
+    await tempHandle.writeFile(next, 'utf8')
+    await tempHandle.close()
+    closed = true
+    await rename(temp, path)
+  } catch (error) {
+    if (!closed) await tempHandle.close().catch(() => undefined)
+    await unlink(temp).catch(() => undefined)
+    throw error
+  }
   return path
 }
 

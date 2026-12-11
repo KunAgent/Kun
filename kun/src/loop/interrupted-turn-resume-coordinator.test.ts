@@ -123,4 +123,60 @@ describe('InterruptedTurnResumeCoordinator', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(launches).toBe(1)
   })
+
+  it('cancels any prior pending timer when rescheduling so concurrent defer calls cannot storm', async () => {
+    const { scheduled, setTimer } = fakeTimer()
+    let coordinator!: InterruptedTurnResumeCoordinator
+    coordinator = new InterruptedTurnResumeCoordinator({
+      launch: async (threadId) => {
+        // Simulate a buggy caller calling defer() inside launch() before throwing TurnCapacityError.
+        coordinator.defer(threadId)
+        const error = new Error('capacity') as Error & { name: string }
+        error.name = 'TurnCapacityError'
+        throw error
+      },
+      canResume: async () => true,
+      isThreadBusy: async () => false,
+      markResumed: async () => undefined,
+      setTimer,
+      baseDelayMs: 25,
+      maxDelayMs: 200
+    })
+
+    coordinator.defer('thread-1')
+    for (let round = 0; round < 3; round += 1) {
+      const active = scheduled.filter((t) => !t.cancelled)
+      expect(active).toHaveLength(1)
+      const current = active[0]!
+      current.cancelled = true
+      current.callback()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    expect(scheduled.filter((t) => !t.cancelled)).toHaveLength(1)
+    coordinator.shutdown()
+  })
+
+  it('does not reschedule a zombie timer when shutdown happens during an in-flight fire', async () => {
+    const { scheduled, setTimer } = fakeTimer()
+    let rejectLaunch!: (error: Error) => void
+    const coordinator = new InterruptedTurnResumeCoordinator({
+      launch: () => new Promise<void>((_resolve, reject) => { rejectLaunch = reject }),
+      canResume: async () => true,
+      isThreadBusy: async () => false,
+      markResumed: async () => undefined,
+      setTimer,
+      baseDelayMs: 25
+    })
+
+    coordinator.defer('thread-1')
+    expect(scheduled).toHaveLength(1)
+    scheduled[0]!.callback()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    coordinator.shutdown()
+    const error = new Error('capacity') as Error & { name: string }
+    error.name = 'TurnCapacityError'
+    rejectLaunch(error)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(scheduled).toHaveLength(1)
+  })
 })

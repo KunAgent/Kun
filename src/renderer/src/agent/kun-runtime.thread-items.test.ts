@@ -10,6 +10,23 @@ afterEach(() => {
 })
 
 describe('KunRuntimeProvider thread item recovery', () => {
+  it('projects Fast Context calls and results before the chat timeline coalesces them', async () => {
+    const identity = { threadId: 'child', turnId: 'retrieval', role: 'tool', status: 'completed', callId: 'call_1', toolName: 'grep' }
+    installDsGui({
+      runtimeRequest: vi.fn(async () => ({ ok: true, status: 200, body: JSON.stringify({
+        id: 'child', status: 'idle', workspace: '/tmp', turns: [{ id: 'retrieval', status: 'completed', items: [
+          { ...identity, id: 'call', kind: 'tool_call', createdAt: '2026-12-10T00:00:00.000Z', arguments: { pattern: 'palette', path: 'src', task_indexes: [1] } },
+          { ...identity, id: 'result', kind: 'tool_result', createdAt: '2026-12-10T00:00:00.400Z', output: { path: '/tmp/src', relative_path: 'src' } }
+        ] }]
+      }) }))
+    })
+    const provider = new KunRuntimeProvider()
+    expect((await provider.getThreadDetail('child')).fastContextSteps).toBeUndefined()
+    const detail = await provider.getThreadDetail('child', { includeFastContextSteps: true })
+    expect(detail.fastContextSteps).toEqual([expect.objectContaining({
+      tool: 'grep', status: 'done', pattern: 'palette', path: 'src', taskIndexes: [1], durationMs: 400
+    })])
+  })
   it('expires a recovered approval when the runtime approval gate no longer awaits it', async () => {
     const threadBody = (pendingApprovalIds: string[]): string =>
       JSON.stringify({
@@ -118,7 +135,8 @@ describe('KunRuntimeProvider thread item recovery', () => {
     expect(detail.blocks).toHaveLength(1)
     expect(detail.blocks[0]).toMatchObject({
       kind: 'tool',
-      id: 'tool_call_1',
+      turnId: 'turn_1',
+      meta: { callId: 'call_1' },
       status: 'success'
     })
   })

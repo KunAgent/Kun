@@ -23,6 +23,12 @@ import {
 } from './acp-schema.js'
 
 const NotificationRouteSchema = AcpSessionNotificationSchema.pick({ sessionId: true })
+const MAX_PENDING_SESSION_BUCKETS = 16
+const PRE_READY_SESSION_UPDATES: ReadonlySet<string> = new Set([
+  'available_commands_update',
+  'config_option_update',
+  'current_mode_update'
+])
 
 /** Cold starts include first-run bootstraps (OpenCode ~32s); see acp-readiness-probe. */
 export const ACP_INITIALIZE_TIMEOUT_MS = 60_000
@@ -49,6 +55,10 @@ export class AcpConnection {
   private readonly sessionSubscribers = new Map<string, Set<AcpSessionSubscriber>>()
   /** sessionId → owning Kun thread; used to mark bindings when we die. */
   private readonly sessionOwners = new Map<string, string>()
+  /** In-flight `session/new` calls waiting to learn their sessionId. */
+  private pendingNewSessions = 0
+  /** Early state updates emitted by an agent before `session/new` resolves (latest per kind). */
+  private readonly pendingSessionUpdates = new Map<string, Map<string, SessionUpdate | { sessionUpdate: string }>>()
 
   private constructor(input: {
     process: AcpProcess
@@ -140,6 +150,26 @@ export class AcpConnection {
     }
   }
 
+  /** Buffer small session-state updates while `session/new` has not returned its id yet. */
+  beginPendingSession(): () => void {
+    this.pendingNewSessions += 1
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.pendingNewSessions = Math.max(0, this.pendingNewSessions - 1)
+      if (this.pendingNewSessions === 0) this.pendingSessionUpdates.clear()
+    }
+  }
+
+  /** Drain early session-state updates captured for `sessionId` during `session/new`. */
+  takePendingSessionUpdates(sessionId: string): Array<SessionUpdate | { sessionUpdate: string }> {
+    const bucket = this.pendingSessionUpdates.get(sessionId)
+    if (!bucket) return []
+    this.pendingSessionUpdates.delete(sessionId)
+    return [...bucket.values()]
+  }
+
   /** Record which Kun thread owns an ACP session (for exit marking). */
   registerSession(sessionId: string, threadId: string): void {
     this.sessionOwners.set(sessionId, threadId)
@@ -184,7 +214,21 @@ export class AcpConnection {
       return
     }
     const set = this.sessionSubscribers.get(notification.sessionId)
-    if (!set?.size) return
+    if (!set?.size) {
+      if (this.pendingNewSessions > 0 && PRE_READY_SESSION_UPDATES.has(notification.update.sessionUpdate)) {
+        let bucket = this.pendingSessionUpdates.get(notification.sessionId)
+        if (!bucket) {
+          if (this.pendingSessionUpdates.size >= MAX_PENDING_SESSION_BUCKETS) {
+            const oldest = this.pendingSessionUpdates.keys().next().value
+            if (oldest !== undefined) this.pendingSessionUpdates.delete(oldest)
+          }
+          bucket = new Map()
+          this.pendingSessionUpdates.set(notification.sessionId, bucket)
+        }
+        bucket.set(notification.update.sessionUpdate, notification.update)
+      }
+      return
+    }
     for (const subscriber of [...set]) {
       subscriber.onUpdate(notification.update)
     }

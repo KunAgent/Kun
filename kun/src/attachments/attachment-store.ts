@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { z } from 'zod'
+import { atomicWriteFile } from '../adapters/file/atomic-write.js'
 import type { AttachmentsCapabilityConfig } from '../contracts/capabilities.js'
 import type {
   AttachmentDiagnostics,
@@ -68,8 +69,6 @@ export interface AttachmentStore {
 }
 
 export class FileAttachmentStore implements AttachmentStore {
-  private readonly mutations = new Map<string, Promise<void>>()
-
   constructor(
     private readonly options: {
       rootDir: string
@@ -126,11 +125,11 @@ export class FileAttachmentStore implements AttachmentStore {
           ...(descriptor.truncated !== undefined ? { truncated: descriptor.truncated } : {}),
           updatedAt: now
         }, input.leaseId, now), input)
-        await writeFile(contentPath, input.data, { mode: 0o600 })
-        await writeFile(metadataPath, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 })
+        await atomicWriteFile(contentPath, input.data)
+        await this.writeStored(next)
         return publicMetadata(next)
       }
-      const metadata = StoredAttachmentMetadataSchema.parse(mergeScope(mergeLease({
+      const metadata = StoredAttachmentMetadataSchema.parse(mergeScope({
         id,
         name: input.name,
         kind: descriptor.kind,
@@ -147,15 +146,15 @@ export class FileAttachmentStore implements AttachmentStore {
         ...(input.localFilePath ? { localFilePath: input.localFilePath } : {}),
         ...(input.textFallback ? { textFallback: input.textFallback } : {}),
         ...(input.visualPreview ? { visualPreview: input.visualPreview } : {}),
-        pendingLeases: [],
-        leaseManaged: false,
+        pendingLeases: input.leaseId ? [{ id: input.leaseId, createdAt: now }] : [],
+        leaseManaged: Boolean(input.leaseId),
         threadIds: [],
         workspaces: [],
         createdAt: now,
         updatedAt: now
-      }, input.leaseId, now), input))
-      await writeFile(contentPath, input.data, { mode: 0o600 })
-      await writeFile(metadataPath, JSON.stringify(metadata, null, 2), { encoding: 'utf8', mode: 0o600 })
+      }, input))
+      await atomicWriteFile(contentPath, input.data)
+      await atomicWriteFile(metadataPath, JSON.stringify(metadata, null, 2))
       return publicMetadata(metadata)
     })
   }
@@ -257,19 +256,15 @@ export class FileAttachmentStore implements AttachmentStore {
       const written: number[] = []
       try {
         for (let index = 0; index < records.length; index += 1) {
-          await writeFile(
+          await atomicWriteFile(
             this.metadataPath(records[index].id),
-            JSON.stringify(nextRecords[index], null, 2),
-            { encoding: 'utf8', mode: 0o600 }
+            JSON.stringify(nextRecords[index], null, 2)
           )
           written.push(index)
         }
       } catch (error) {
         await Promise.allSettled(written.map((index) =>
-          writeFile(this.metadataPath(records[index].id), records[index].metadataText, {
-            encoding: 'utf8',
-            mode: 0o600
-          })
+          atomicWriteFile(this.metadataPath(records[index].id), records[index].metadataText)
         ))
         throw error
       }
@@ -295,7 +290,7 @@ export class FileAttachmentStore implements AttachmentStore {
       if (!metadata) return false
       if (!metadata.pendingLeases.some((candidate) => candidate.id === leaseId)) return false
       const pendingLeases = metadata.pendingLeases.filter((candidate) => candidate.id !== leaseId)
-      if (!referenced && pendingLeases.length === 0 && !await this.options.isRetained?.(id)) {
+      if (metadata.leaseManaged && !referenced && pendingLeases.length === 0 && !await this.options.isRetained?.(id)) {
         await this.deleteFiles(id)
         return true
       }
@@ -429,22 +424,11 @@ export class FileAttachmentStore implements AttachmentStore {
 
   private async writeStored(metadata: StoredAttachmentMetadata): Promise<void> {
     const parsed = StoredAttachmentMetadataSchema.parse(metadata)
-    await writeFile(this.metadataPath(parsed.id), JSON.stringify(parsed, null, 2), {
-      encoding: 'utf8',
-      mode: 0o600
-    })
+    await atomicWriteFile(this.metadataPath(parsed.id), JSON.stringify(parsed, null, 2))
   }
 
-  private async mutate<T>(id: string, operation: () => Promise<T>): Promise<T> {
-    const previous = this.mutations.get(id) ?? Promise.resolve()
-    const result = previous.then(operation, operation)
-    const settled = result.then(() => undefined, () => undefined)
-    this.mutations.set(id, settled)
-    try {
-      return await result
-    } finally {
-      if (this.mutations.get(id) === settled) this.mutations.delete(id)
-    }
+  private mutate<T>(_id: string, operation: () => Promise<T>): Promise<T> {
+    return withAttachmentStoreLock(this.options.rootDir, operation)
   }
 
   private async ensureRoot(): Promise<void> {
@@ -456,19 +440,20 @@ export class FileAttachmentStore implements AttachmentStore {
 const attachmentStoreLocks = new Map<string, Promise<void>>()
 
 async function withAttachmentStoreLock<T>(rootDir: string, operation: () => Promise<T>): Promise<T> {
-  const previous = attachmentStoreLocks.get(rootDir) ?? Promise.resolve()
+  const key = resolve(rootDir)
+  const previous = attachmentStoreLocks.get(key) ?? Promise.resolve()
   let release!: () => void
-  const current = new Promise<void>((resolve) => {
-    release = resolve
+  const current = new Promise<void>((resolveLock) => {
+    release = resolveLock
   })
   const tail = previous.then(() => current)
-  attachmentStoreLocks.set(rootDir, tail)
+  attachmentStoreLocks.set(key, tail)
   await previous
   try {
     return await operation()
   } finally {
     release()
-    if (attachmentStoreLocks.get(rootDir) === tail) attachmentStoreLocks.delete(rootDir)
+    if (attachmentStoreLocks.get(key) === tail) attachmentStoreLocks.delete(key)
   }
 }
 
@@ -485,10 +470,19 @@ function mergeLease<T extends StoredAttachmentMetadata>(
   leaseId: string | undefined,
   createdAt: string
 ): T {
-  if (!leaseId || metadata.pendingLeases.some((lease) => lease.id === leaseId)) return metadata
+  // Never adopt an already-permanent attachment into draft lease reclamation.
+  if (!metadata.leaseManaged) return metadata
+  // A deduplicating create without a lease promotes the attachment to permanent.
+  if (!leaseId) {
+    return {
+      ...metadata,
+      leaseManaged: false,
+      pendingLeases: []
+    }
+  }
+  if (metadata.pendingLeases.some((lease) => lease.id === leaseId)) return metadata
   return {
     ...metadata,
-    leaseManaged: true,
     pendingLeases: [...metadata.pendingLeases, { id: leaseId, createdAt }]
   }
 }

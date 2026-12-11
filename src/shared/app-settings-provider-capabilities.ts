@@ -159,7 +159,7 @@ export function normalizeModelServiceTiers(
   if (!Array.isArray(value)) return undefined
   return [...new Set(value.filter(
     (tier): tier is NonNullable<ModelProviderModelProfileV1['serviceTiers']>[number] =>
-      tier === 'priority' || tier === 'flex'
+      tier === 'priority' || tier === 'flex' || tier === 'ultrafast'
   ))]
 }
 

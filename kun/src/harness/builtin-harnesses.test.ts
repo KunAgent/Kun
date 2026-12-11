@@ -77,13 +77,26 @@ describe('BUILTIN_HARNESSES', () => {
     })
     // Provider/SDK-only harnesses and the native loop need no setup card data.
     expect(byId.get('kun')?.setup).toBeUndefined()
-    expect(byId.get('cursor')?.setup).toBeUndefined()
+  })
+
+  it('offers Cursor execution only through Cursor CLI ACP', () => {
+    const catalog = new HarnessCatalog()
+    expect(catalog.get('cursor')).toBeUndefined()
+    expect(catalog.get('cursor-cli')).toMatchObject({
+      transport: 'acp',
+      launch: { command: 'agent', args: ['acp'] },
+      credentialModes: ['native-login'],
+      setup: { login: { command: 'agent', args: ['login'] } }
+    })
+    expect(BUILTIN_HARNESSES.some((definition) => definition.transport === 'cursor-sdk')).toBe(false)
   })
 
   it('wires Antigravity onto ACP with Kun Tools while keeping the legacy CLI variant', () => {
     const antigravity = BUILTIN_HARNESSES.find((def) => def.id === 'antigravity')!
     expect(antigravity.transport).toBe('acp')
     expect(antigravity.poolScope).toBe('thread')
+    const pi = BUILTIN_HARNESSES.find((def) => def.id === 'pi')!
+    expect(pi.poolScope).toBe('thread')
     expect(antigravity.launch).toEqual({ command: 'agy', args: ['acp', '--process-per-session'], env: {} })
     expect(antigravity.capabilities.statuses.kunTools).toEqual({ supported: true })
     expect(harnessTurnPermissionMode(antigravity, {

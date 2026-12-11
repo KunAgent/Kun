@@ -73,4 +73,15 @@ describe('mobile paper library home', () => {
     await act(async () => finishB(entries('B-paper')))
     expect(host.textContent).toContain('B-paper')
   })
+
+  it('deduplicates Windows slash and case aliases in the library selector', async () => {
+    const winRoot = 'C:\\Users\\alice\\papers'
+    const slashAlias = 'C:/Users/alice/papers/'
+    list.mockResolvedValue(entries('Only-paper'))
+    useWriteWorkspaceStore.setState({ paperMode: {
+      ...original.paperMode, activeLibrary: slashAlias, libraries: [winRoot, slashAlias, '/B'] } })
+    await render()
+    const options = Array.from(host.querySelectorAll('.kun-mobile-paper-library select option')).map((opt) => (opt as HTMLOptionElement).value)
+    expect(options).toEqual([winRoot, '/B'])
+  })
 })

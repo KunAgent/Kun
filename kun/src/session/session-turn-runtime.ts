@@ -1,5 +1,8 @@
 import { harnessExecutableIdentity } from '../harness/harness-executable-identity.js'
 import { sessionInstructions } from './session-instructions.js'
+import { isPureCompactSlashCommand } from './native-slash-command.js'
+import { ObservedModelWindows, shouldRebaseForShrinkingWindow } from '../runtime/shrinking-window-rebase.js'
+import { completeFreshAcpCompact } from '../runtime/acp/acp-runtime-lifecycle.js'
 /**
  * `SessionTurnRuntime`: the shared
  * `DelegatedTurnRuntime` for session-protocol transports
@@ -121,9 +124,15 @@ export type SessionTurnRuntimeDeps = SessionTurnContextDeps & {
 
 export class SessionTurnRuntime implements DelegatedTurnRuntime {
   private readonly pool: HarnessAgentPool<HarnessAgent>
+  private readonly modelWindows = new ObservedModelWindows()
 
   constructor(private readonly deps: SessionTurnRuntimeDeps) {
     this.pool = deps.pool ?? new HarnessAgentPool()
+  }
+
+  /** Record the Agent-reported window size for `(harnessId, model)`. */
+  observeModelWindow(harnessId: string, model: string | undefined, windowTokens: number): void {
+    this.modelWindows.observe(harnessId, model, windowTokens)
   }
 
   handlesProvider(): boolean {
@@ -259,115 +268,145 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       return 'failed'
     }
 
-    const emitter = new AcpDraftEmitter(
-      { turns: this.deps.turns, events: this.deps.events, subagents: maybeExternalSubagentRouting(this.deps) },
-      threadId,
-      turnId,
-      // Only a kun-gateway route is metered by the loopback gateway; a native login
-      // (which may carry its own API key in the environment) reports its own usage.
-      { gatewayMetered: ctx.credentialMode === 'kun-gateway', coalesceDeltas: true }
-    )
-    const approveCore = makeDelegatedAwaitApproval(
-      {
-        approvalGate: this.deps.approvalGate,
-        approvalReview: this.deps.approvalReview,
-        events: this.deps.events
-      },
-      {
-        approvalPolicy: ctx.approvalPolicy ?? 'on-request',
-        sandboxMode: ctx.sandboxMode,
-        approvalReviewer: ctx.approvalReviewer,
-        actingModelRoute: ctx.actingModelRoute,
-        reviewSource: { harnessId: ctx.definition.id, credentialMode: ctx.credentialMode },
-        intent: ctx.intent,
-        signal
-      }
-    )
-    const sink = new KunTimelineTurnSink({
-      emitter,
-      approve: async (approval: ApprovalRequest) => {
-        const resolution = await approveCore(approval)
-        if (resolution === 'allow' || resolution === 'deny') return resolution
-        return resolution.decision === 'allow' ? 'allow' : 'deny'
-      },
-      userInputGate: this.deps.userInputGate,
-      workspace: ctx.workspace,
-      threadId,
-      turnId,
-      ids: this.deps.ids,
-      ...(this.deps.debug
-        ? { diagnostic: (s) => this.deps.debug?.({ direction: 'note', summary: s }) }
-        : {})
-    })
-
-    const turnHandoff = session.replayedHistory || session.preparation.parkedDelta
-      ? resolveTurnHandoff({
-          enabled: this.deps.deterministicHandoff !== false,
-          preparation: session.preparation,
-          items: ctx.items,
-          currentTurnId: turnId,
-          ownerThreadId: threadId,
-          workspacePath: ctx.workspace,
-          taskWorkspaces: this.deps.taskWorkspaces,
-          harnessName: definition.displayName
-        })
-      : undefined
-    await recordHandoffInjected(
-      (event) => this.deps.events.record(event),
-      { threadId, turnId, harnessId: definition.id },
-      turnHandoff
-    )
-    await this.recordDelegatedRuntime(ctx, session)
-
-    const inputContext = { ...ctx, userItem: sessionUserItem(ctx.userItem, session.preparation.pendingUserMessages) }
-    const input = this.deps.buildTurnInput
-      ? this.deps.buildTurnInput(inputContext, session)
-      : await this.defaultTurnInput(inputContext, session, turnHandoff?.brief.text, kunToolsInstruction)
-
-    let trace = await startDelegatedTrace(this.deps.debugSink, {
-      threadId,
-      turnId,
-      harnessId: definition.id,
-      model: ctx.model ?? 'default',
-      prompt: [input.userText],
-      redactedRequestValues: ctx.redactedRequestValues,
-      phase: this.delegatedPhase(session.preparation),
-      preparationReason: session.preparation.rebaseReason,
-      providerKind: this.deps.providerKind,
-      endpointFormat: this.deps.transport,
-      target: `${this.deps.transport}://${definition.id}/session`,
-      capabilities: this.deps.capabilities
-    })
-
-    // An engine that takes input mid-run gets the composer's guidance; the
-    // loop sealed steering before this turn was handed over.
-    const live = this.deps.capabilitiesV2.statuses?.sameTurnSteer?.supported === true &&
-      typeof session.steer === 'function' && typeof this.deps.turns.openDelegatedSteering === 'function'
-      ? new SessionLiveSteering({
-          steering: this.deps.turns.openDelegatedSteering(threadId, turnId),
-          steer: (text, images) => session.steer!(text, images),
-          resolveEntries: (entries) => resolveSessionGuidanceInput({
-            entries, attachmentStore: this.deps.attachmentStore, threadId, workspace: ctx.workspace, imageCapable: this.deps.imageCapable === true
-          }),
-          diagnostic: (summary) => this.debug(summary)
-        })
-      : undefined
+    let sink: KunTimelineTurnSink | undefined
+    let trace: Awaited<ReturnType<typeof startDelegatedTrace>> | undefined
+    let live: SessionLiveSteering | undefined
     let interruptTimer: ReturnType<typeof setTimeout> | undefined
-    const onAbort = (): void => {
-      void session.interrupt().catch(() => undefined)
-      interruptTimer = setTimeout(() => {
-        this.pool.markUnhealthy(poolKey)
-      }, this.deps.interruptSettleMs ?? SESSION_INTERRUPT_SETTLE_MS)
-      interruptTimer.unref?.()
-    }
-    if (signal.aborted) onAbort()
-    else signal.addEventListener('abort', onAbort, { once: true })
-
+    let onAbort: (() => void) | undefined
+    let turnDispatched = false
     try {
+      const emitter = new AcpDraftEmitter(
+        { turns: this.deps.turns, events: this.deps.events, subagents: maybeExternalSubagentRouting(this.deps) },
+        threadId,
+        turnId,
+        // Only a kun-gateway route is metered by the loopback gateway; a native login
+        // (which may carry its own API key in the environment) reports its own usage.
+        { gatewayMetered: ctx.credentialMode === 'kun-gateway', coalesceDeltas: true }
+      )
+      const approveCore = makeDelegatedAwaitApproval(
+        {
+          approvalGate: this.deps.approvalGate,
+          approvalReview: this.deps.approvalReview,
+          events: this.deps.events
+        },
+        {
+          approvalPolicy: ctx.approvalPolicy ?? 'on-request',
+          sandboxMode: ctx.sandboxMode,
+          approvalReviewer: ctx.approvalReviewer,
+          actingModelRoute: ctx.actingModelRoute,
+          reviewSource: { harnessId: ctx.definition.id, credentialMode: ctx.credentialMode },
+          intent: ctx.intent,
+          signal
+        }
+      )
+      const turnSink = new KunTimelineTurnSink({
+        emitter,
+        approve: async (approval: ApprovalRequest) => {
+          const resolution = await approveCore(approval)
+          if (resolution === 'allow' || resolution === 'deny') return resolution
+          return resolution.decision === 'allow' ? 'allow' : 'deny'
+        },
+        userInputGate: this.deps.userInputGate,
+        turns: this.deps.turns,
+        events: this.deps.events,
+        sessionStore: this.deps.sessionStore,
+        signal,
+        ...(this.deps.nowIso ? { nowIso: this.deps.nowIso } : {}),
+        workspace: ctx.workspace,
+        threadId,
+        turnId,
+        ids: this.deps.ids,
+        ...(this.deps.debug
+          ? { diagnostic: (s) => this.deps.debug?.({ direction: 'note', summary: s }) }
+          : {})
+      })
+      sink = turnSink
+
+      const rawEmit = turnSink.emit.bind(turnSink)
+      turnSink.emit = (drafts) => {
+        for (const draft of drafts) {
+          if (draft.kind === 'context_snapshot' && !draft.child && draft.contextWindowTokens > 0) {
+            this.modelWindows.observe(definition.id, ctx.model ?? draft.model, draft.contextWindowTokens)
+          }
+        }
+        return rawEmit(drafts)
+      }
+      const turnHandoff = session.replayedHistory || session.preparation.parkedDelta
+        ? resolveTurnHandoff({
+            enabled: this.deps.deterministicHandoff !== false,
+            preparation: session.preparation,
+            items: ctx.items,
+            currentTurnId: turnId,
+            ownerThreadId: threadId,
+            workspacePath: ctx.workspace,
+            taskWorkspaces: this.deps.taskWorkspaces,
+            harnessName: definition.displayName
+          })
+        : undefined
+      await recordHandoffInjected(
+        (event) => this.deps.events.record(event),
+        { threadId, turnId, harnessId: definition.id },
+        turnHandoff
+      )
+      await this.recordDelegatedRuntime(ctx, session)
+
+      const inputContext = { ...ctx, userItem: sessionUserItem(ctx.userItem, session.preparation.pendingUserMessages) }
+      const input = this.deps.buildTurnInput
+        ? this.deps.buildTurnInput(inputContext, session)
+        : await this.defaultTurnInput(inputContext, session, turnHandoff?.brief.text, kunToolsInstruction)
+      const skipFreshCompact = !this.deps.buildTurnInput && (definition.id === 'codex' || definition.id === 'pi') &&
+        !session.preparation.resumed && Boolean(input.handoffBrief?.trim() || input.historyTranscript?.trim()) &&
+        isPureCompactSlashCommand({ ...input, hasPendingUserMessages: Boolean(session.preparation.pendingUserMessages?.length) })
+
+      trace = await startDelegatedTrace(this.deps.debugSink, {
+        threadId,
+        turnId,
+        harnessId: definition.id,
+        model: ctx.model ?? 'default',
+        prompt: [input.userText],
+        redactedRequestValues: ctx.redactedRequestValues,
+        phase: this.delegatedPhase(session.preparation),
+        preparationReason: session.preparation.rebaseReason,
+        providerKind: this.deps.providerKind,
+        endpointFormat: this.deps.transport,
+        target: `${this.deps.transport}://${definition.id}/session`,
+        capabilities: this.deps.capabilities
+      })
+
+      // An engine that takes input mid-run gets the composer's guidance; the
+      // loop sealed steering before this turn was handed over.
+      live = this.deps.capabilitiesV2.statuses?.sameTurnSteer?.supported === true &&
+        typeof session.steer === 'function' && typeof this.deps.turns.openDelegatedSteering === 'function'
+        ? new SessionLiveSteering({
+            steering: this.deps.turns.openDelegatedSteering(threadId, turnId),
+            steer: (text, images) => session.steer!(text, images),
+            resolveEntries: (entries) => resolveSessionGuidanceInput({
+              entries, attachmentStore: this.deps.attachmentStore, threadId, workspace: ctx.workspace, imageCapable: this.deps.imageCapable === true
+            }),
+            diagnostic: (summary) => this.debug(summary)
+          })
+        : undefined
+      const abortHandler = (): void => {
+        void session.interrupt().catch(() => undefined)
+        interruptTimer = setTimeout(() => {
+          this.pool.markUnhealthy(poolKey, lease)
+        }, this.deps.interruptSettleMs ?? SESSION_INTERRUPT_SETTLE_MS)
+        interruptTimer.unref?.()
+      }
+      onAbort = abortHandler
+      if (signal.aborted) abortHandler()
+      else signal.addEventListener('abort', abortHandler, { once: true })
+
       await validateLaunch()
+      if (skipFreshCompact) {
+        await finishDelegatedTrace(trace, { kind: 'completed', text: '' })
+        trace = undefined
+        return await completeFreshAcpCompact({ threadId, turnId, itemId: this.deps.ids.next('item'), emitter, turns: this.deps.turns })
+      }
       harnessTurnTiming(threadId, turnId).requestStarted()
       live?.begin()
-      let result = await session.runTurn(input, sink, signal)
+      turnDispatched = true
+      let result = await session.runTurn(input, turnSink, signal)
       // Guidance the engine never received (the run ended first) is answered
       // by a follow-up run of the same turn; admission closes once drained.
       while (live) {
@@ -375,10 +414,10 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
         if (late.length && result.status === 'completed' && !signal.aborted) {
           harnessTurnTiming(threadId, turnId).requestStarted()
           live.begin()
-          result = await session.runTurn(await live.followUpInput(input, late), sink, signal)
+          result = await session.runTurn(await live.followUpInput(input, late), turnSink, signal)
         } else if (live.sealIfEmpty()) break
       }
-      await sink.flush()
+      await turnSink.flush()
       await finishDelegatedTrace(
         trace,
         result.status === 'completed'
@@ -393,37 +432,21 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       }
       if (result.status === 'refused') {
         await this.commitBinding(ctx, session)
-        return this.fail(
-          threadId,
-          turnId,
-          result.message ?? 'The harness refused this turn',
-          'harness_refusal'
-        )
+        return this.fail(threadId, turnId, result.message ?? 'The harness refused this turn', 'harness_refusal')
       }
       if (result.status === 'failed') {
         await this.commitBinding(ctx, session)
-        return this.fail(
-          threadId,
-          turnId,
-          result.message ?? 'delegated turn failed',
-          result.code ?? 'agent_error'
-        )
+        return this.fail(threadId, turnId, result.message ?? 'delegated turn failed', result.code ?? 'agent_error')
       }
       await this.commitBinding(ctx, session)
-      const suspension = await this.deps.turns.suspendGraphLeadTurn?.({
-        threadId,
-        turnId
-      })
-      const outcome: TurnRunOutcome =
-        suspension === 'suspended' || suspension === 'suspended_pending_supervision'
-          ? suspension
-          : 'completed'
+      const suspension = await this.deps.turns.suspendGraphLeadTurn?.({ threadId, turnId })
+      const outcome: TurnRunOutcome = suspension === 'suspended' || suspension === 'suspended_pending_supervision' ? suspension : 'completed'
       if (outcome === 'completed') {
         await this.deps.turns.finishTurn({ threadId, turnId, status: 'completed' })
       }
       return outcome
     } catch (error) {
-      await sink.flush().catch(() => undefined)
+      await sink?.flush().catch(() => undefined)
       await finishDelegatedTrace(trace, { kind: 'error', error })
       trace = undefined
       if (
@@ -431,18 +454,22 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
         (error instanceof HarnessTransportError &&
           error.code === 'request_aborted')
       ) {
-        await this.commitBinding(ctx, session).catch(() => undefined)
+        if (turnDispatched) {
+          await this.commitBinding(ctx, session).catch(() => undefined)
+        }
         await this.deps.turns.finishTurn({ threadId, turnId, status: 'aborted' })
         return 'aborted'
       }
-      await this.commitBinding(ctx, session).catch(() => undefined)
+      if (turnDispatched) {
+        await this.commitBinding(ctx, session).catch(() => undefined)
+      }
       await this.failFromError(threadId, turnId, error, false)
       return 'failed'
     } finally {
-      sink.dispose()
+      sink?.dispose()
       live?.dispose()
       if (interruptTimer) clearTimeout(interruptTimer)
-      signal.removeEventListener('abort', onAbort)
+      if (onAbort) signal.removeEventListener('abort', onAbort)
       session.detach()
       this.deps.kunToolBridge?.releaseTurn(threadId, turnId)
       this.deps.kunToolsMcp?.revokeTurn(turnId)
@@ -464,6 +491,16 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       )
     }
     const caps = agent.sessionCapabilities()
+    const rebaseForWindow = await shouldRebaseForShrinkingWindow({
+      threadId: ctx.thread.id,
+      providerKind: this.deps.providerKind,
+      providerId: ctx.definition.id,
+      requestedModel: ctx.model,
+      targetWindow: this.modelWindows.get(ctx.definition.id, ctx.model) ?? this.modelWindows.get(ctx.definition.id, ctx.wireModel),
+      store: coordinator.store,
+      loadLatestContextSnapshot: () =>
+        this.deps.sessionStore.loadLatestContextSnapshot?.(ctx.thread.id, Number.MAX_SAFE_INTEGER) ?? Promise.resolve(null)
+    })
     const preparation = await coordinator.prepare({
       threadId: ctx.thread.id,
       route: {
@@ -476,8 +513,8 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
           : {}),
         model: ctx.model ?? 'default',
         // Codex sends the model with every turn and Pi sets it per session,
-        // so a model change keeps the native session (no handoff brief).
-        modelScope: 'session',
+        // unless occupancy would crowd or overflow a smaller target window.
+        modelScope: rebaseForWindow ? 'pinned' : 'session',
         capabilityFingerprint: delegatedCapabilityFingerprint(
           caps.fingerprint ?? {}
         ),
@@ -600,33 +637,31 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
       workspace: ctx.workspace,
       imageCapable: this.deps.imageCapable === true
     })
+    const historyTranscript = session.replayedHistory && !handoffBrief
+      ? buildHistoryTranscript(ctx.items, ctx.turn.id, DEFAULT_SDK_HISTORY_TRANSCRIPT_MAX_BYTES) : undefined
+    const bareCompact = (ctx.definition.id === 'codex' || ctx.definition.id === 'pi') &&
+      !handoffBrief?.trim() && !historyTranscript?.trim() &&
+      isPureCompactSlashCommand({ ...userInput, hasPendingUserMessages: Boolean(session.preparation.pendingUserMessages?.length) })
+    const instructionBlocks = bareCompact
+      ? ((session.preparation.instructionDigest = session.preparation.synchronizedInstructionDigest), [])
+      : sessionInstructions(session.preparation, ctx.definition.id === 'codex'
+          ? ctx.turnDynamicContext?.instructions ?? []
+          : [...ctx.instructionBlocks, buildClientSurfaceInstruction(resolveTurnClientSurface(ctx.turn)), ...(kunToolsInstruction ? [kunToolsInstruction] : [])],
+        false, ctx.turnDynamicContext?.instructions ?? [])
     return {
-      instructionBlocks: sessionInstructions(session.preparation, ctx.definition.id === 'codex'
-        ? ctx.turnDynamicContext?.instructions ?? [] : [
-        ...ctx.instructionBlocks,
-        buildClientSurfaceInstruction(resolveTurnClientSurface(ctx.turn)),
-        ...(kunToolsInstruction ? [kunToolsInstruction] : [])
-      ], false, ctx.turnDynamicContext?.instructions ?? []),
-      userText: sessionUserTextWithDocuments(userInput),
-      images: userInput.images,
-      attachmentPaths: userInput.attachmentPaths,
-      fileReferences: userInput.fileReferences,
-      workspacePath: ctx.workspace,
-      workspaceRoots: ctx.workspaceRoots.roots,
-      model: ctx.wireModel ?? ctx.model,
-      reasoningEffort: ctx.turn.reasoningEffort,
+      instructionBlocks,
+      userText: bareCompact ? userInput.userText.trim() : sessionUserTextWithDocuments(userInput),
+      images: userInput.images, attachmentPaths: userInput.attachmentPaths, fileReferences: userInput.fileReferences,
+      workspacePath: ctx.workspace, workspaceRoots: ctx.workspaceRoots.roots,
+      model: ctx.wireModel ?? ctx.model, reasoningEffort: ctx.turn.reasoningEffort,
+      ...(ctx.definition.id === 'codex' ? {
+        serviceTier: ctx.turn.serviceTier === 'priority' || ctx.turn.serviceTier === 'ultrafast'
+          ? ctx.turn.serviceTier : 'default'
+      } : {}),
       ...(handoffBrief ? { handoffBrief } : {}),
-      historyTranscript:
-        session.replayedHistory && !handoffBrief
-          ? buildHistoryTranscript(
-              ctx.items,
-              ctx.turn.id,
-              DEFAULT_SDK_HISTORY_TRANSCRIPT_MAX_BYTES
-            )
-          : undefined,
+      historyTranscript,
       kunPermissionMode: ctx.permissionModeId ?? 'default',
-      approvalPolicy: ctx.approvalPolicy ?? 'ask',
-      sandboxMode: ctx.sandboxMode
+      approvalPolicy: ctx.approvalPolicy ?? 'ask', sandboxMode: ctx.sandboxMode
     }
   }
 

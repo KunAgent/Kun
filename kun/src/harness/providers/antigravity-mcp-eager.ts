@@ -1,4 +1,5 @@
 import { CHART_TOOL_NAME } from '../../adapters/tool/chart-tool-provider.js'
+import { DAILY_NOTES_TOOL_NAMES } from '../../contracts/workbench-policy.js'
 import { COMPONENT_DESIGN_TOOL_NAME } from '../../adapters/tool/component-design-tool-provider.js'
 import { CONVERSATION_VISUALIZATION_TOOL_NAME } from '../../adapters/tool/conversation-visualization-tool-provider.js'
 import { DESIGN_OPEN_EXCALIDRAW_TOOL_NAME } from '../../adapters/tool/design-excalidraw-tool.js'
@@ -87,6 +88,7 @@ const PRIORITY_EAGER_TOOL_NAMES: readonly string[] = [
   'read_thread_history',
   'read_source_history',
   // Tier 1: High-value Kun-exclusive desktop, notebook, media, office, and dispatch tools.
+  ...DAILY_NOTES_TOOL_NAMES,
   'notebook_run_cells',
   'notebook_variables',
   'colab_status',

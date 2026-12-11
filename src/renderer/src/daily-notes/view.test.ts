@@ -421,6 +421,35 @@ describe('DailyNotesView title-first navigation and editing', () => {
     expect(files.get(day)).toBe(checked + '\nDesktop edit')
   })
 
+  it('keeps a conflicting docked draft and its editor visible when another date is requested', async () => {
+    const day = '2026-12-03', next = '2026-12-04'
+    const { api, files } = createMemoryApi({ [day]: '原文', [next]: '下一天' })
+    const frame = (targetDay: string, focusNonce: number) => root.render(createElement(DailyNotesView, {
+      api, surface: 'docked', targetDay, targetViewMode: 'page', focusNonce
+    }))
+    await act(async () => frame(day, 1))
+    await flush()
+    await act(async () => { host.querySelector<HTMLButtonElement>('.note-open-original')!.click() })
+    const editor = EditorView.findFromDOM(host.querySelector('.cm-editor') as HTMLElement)!
+    files.set(day, 'Agent 已写入')
+    await act(async () => { editor.dispatch({ changes: { from: editor.state.doc.length, insert: ' 我的草稿' } }) })
+    await flush()
+    await act(async () => frame(next, 2))
+    await flush()
+    expect(host.querySelector<HTMLElement>('.daily-notes')?.dataset.selectedDay).toBe(day)
+    expect(host.querySelector('.cm-content')?.textContent).toContain('我的草稿')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('草稿')
+    expect(files.get(day)).toBe('Agent 已写入')
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const recover = [...host.querySelectorAll('button')].find(button => button.textContent === '复制草稿并载入最新版')!
+    await act(async () => recover.click())
+    expect(writeText).toHaveBeenCalledWith('原文 我的草稿')
+    await act(async () => frame(next, 3))
+    await flush()
+    expect(host.querySelector<HTMLElement>('.daily-notes')?.dataset.selectedDay).toBe(next)
+  })
+
   it('keeps nested tasks in detail and restores the original day and row after editing a historical task', async () => {
     const day = '2026-11-27'
     const previous = '2026-11-26'

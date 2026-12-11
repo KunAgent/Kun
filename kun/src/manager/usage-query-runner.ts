@@ -31,26 +31,32 @@ export function runUsageAggregateQuery(
   const liveRecords = SessionUsageRecordSchema.array().parse(input.liveRecords ?? [])
   const db = new Database(input.sqlitePath, { readonly: true, fileMustExist: true })
   try {
+    db.pragma('cache_size = -1024')
+    db.pragma('temp_store = FILE')
+    db.pragma('mmap_size = 0')
     const providerRange = query.groupBy === 'provider_local_cost'
       ? {
           fromInclusive: new Date(Date.parse(query.now) - 30 * 24 * 60 * 60 * 1_000).toISOString(),
           toExclusive: new Date(Date.parse(query.now) + 1).toISOString()
         }
       : null
-    const indexedRecords = loadIndexedUsageRecords(
-      db,
-      query.groupBy === 'thread' || query.groupBy === 'turn'
-        ? { ...(query.threadId ? { threadId: query.threadId } : {}) }
-        : query.groupBy === 'day' || query.groupBy === 'model'
-          ? { fromInclusive: query.fromInclusive, toExclusive: query.toExclusive }
-          : providerRange ?? {},
-      {
-        visibleThreadsOnly: true,
-        ...(query.groupBy === 'model' ? { scope: query.scope } : {})
-      }
-    )
-    const visibleThreadIds = readVisibleThreadIds(db)
-    const records = [...indexedRecords, ...reconcileLiveUsageRecords(db, liveRecords)].filter((record) =>
+    // The live baseline must come from the same read snapshot as the indexed rows.
+    const { indexedRecords, visibleThreadIds, live } = db.transaction(() => {
+      const indexedRecords = loadIndexedUsageRecords(
+        db,
+        query.groupBy === 'thread' || query.groupBy === 'turn'
+          ? { ...(query.threadId ? { threadId: query.threadId } : {}) }
+          : query.groupBy === 'day' || query.groupBy === 'model'
+            ? { fromInclusive: query.fromInclusive, toExclusive: query.toExclusive }
+            : providerRange ?? {},
+        {
+          visibleThreadsOnly: true,
+          ...(query.groupBy === 'model' ? { scope: query.scope } : {})
+        }
+      )
+      return { indexedRecords, visibleThreadIds: readVisibleThreadIds(db), live: reconcileLiveUsageRecords(db, liveRecords) }
+    })()
+    const records = [...indexedRecords, ...live].filter((record) =>
       (!visibleThreadIds || visibleThreadIds.has(record.threadId)) &&
       recordMatchesQuery(record, query)
     )

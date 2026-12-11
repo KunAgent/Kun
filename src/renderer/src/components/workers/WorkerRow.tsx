@@ -4,12 +4,13 @@ import { Clock3, ExternalLink, Square, Unplug } from 'lucide-react'
 import type { WorkerRowData } from './worker-row-data'
 import {
   workerActivityText,
+  workerEngineName,
   workerIsLive,
   workerMetaParts,
   workerStatus,
   workerTimeLabel
 } from './worker-presentation'
-import { WorkerAvatar, WorkerQuestionCard } from './WorkerParts'
+import { WorkerAvatar, WorkerQuestionCard, WorkerStatusIcon } from './WorkerParts'
 import { WorkerMoreMenu, type WorkerMenuItem } from './WorkerMoreMenu'
 
 /**
@@ -41,6 +42,8 @@ export function WorkerRow({
 }): ReactElement {
   const { t } = useTranslation('common')
   const status = workerStatus(row)
+  const activity = workerActivityText(row, status.kind, t)
+  const engine = workerEngineName(row)
   const time = workerTimeLabel(row, now, t)
   const meta = workerMetaParts(row)
   const diff = row.diffStats
@@ -72,7 +75,7 @@ export function WorkerRow({
           data-worker-open={row.workerId}
           className="flex min-w-0 flex-1 gap-[11px] text-left outline-none"
         >
-          <WorkerAvatar workerId={row.workerId} seat={seat} status={status.kind} harnessId={row.harnessId ?? row.activityRow?.harnessId} />
+          <WorkerAvatar seat={seat} />
           <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-[13.5px] font-semibold leading-[18px] text-ds-ink" title={row.label}>
@@ -100,7 +103,8 @@ export function WorkerRow({
               }`}
               data-tone={status.tone}
             >
-              <span className="truncate" data-worker-activity>{workerActivityText(row, t)}</span>
+              <WorkerStatusIcon kind={status.kind} />
+              <span className="truncate" data-worker-activity title={activity}>{activity}</span>
             </span>
             {meta.length || diff || row.activityRow?.stalled ? (
               <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-ds-faint">
@@ -121,6 +125,11 @@ export function WorkerRow({
               </span>
             ) : null}
           </span>
+          {engine ? (
+            <span className="max-w-[min(27%,88px)] shrink-0 truncate self-center text-[11.5px] text-ds-muted" data-worker-engine title={engine}>
+              {engine}
+            </span>
+          ) : null}
         </button>
         <div className="relative flex shrink-0 items-start">
           {time ? (

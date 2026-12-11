@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Globe2, Loader2, RotateCcw } from 'lucide-react'
+import { Loader2, RotateCcw } from 'lucide-react'
+import { KubaiGlobe as Globe2 } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { AgentDirectActivity } from '@shared/rooms-api'
 import type { BrowserUseViewState } from '@shared/browser-use'

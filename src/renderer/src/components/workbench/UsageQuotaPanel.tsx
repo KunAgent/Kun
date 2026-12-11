@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react'
+import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { relativeTime } from '../usage/quota-view-model'
@@ -52,6 +52,7 @@ export function UsageQuotaPanel({ activeThreadId, active = true }: Props): React
   const [quotaStatus, setQuotaStatus] = useState<ProviderQuotaPanelStatus>(LOADING_STATUS)
   const activeStatus = activeTab === 'usage' ? usageStatus : quotaStatus
   const quotaRefreshing = activeTab === 'quota' && quotaStatus.refreshing === true
+  const quotaStale = activeTab === 'quota' && quotaStatus.hasError === true
   const spinRefresh = activeTab === 'usage' ? usageStatus.loading : quotaRefreshing
   const now = useNow()
 
@@ -116,8 +117,15 @@ export function UsageQuotaPanel({ activeThreadId, active = true }: Props): React
           {Number.isFinite(updated) ? (
             <span
               className="usage-quota-refreshed-at"
+              data-stale={quotaStale ? 'true' : undefined}
               title={new Intl.DateTimeFormat(i18n.resolvedLanguage, { dateStyle: 'medium', timeStyle: 'short' }).format(updated)}
             >
+              {quotaStale ? (
+                <>
+                  <AlertTriangle aria-hidden="true" strokeWidth={1.9} />
+                  {t('usagePanelRefreshFailedShort')} ·{' '}
+                </>
+              ) : null}
               {t('usagePanelUpdated', {
                 time: now - updated < 60_000 ? t('usagePanelJustNow') : relativeTime(updated - now, i18n.resolvedLanguage)
               })}

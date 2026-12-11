@@ -12,7 +12,7 @@ import { resolveCodeCanvasComposerRoute, codeCanvasAdvertisesShapeOps, codeCanva
 import { useCanvasSelectionStore } from '../../design/canvas/canvas-selection-store'
 import { activePptReviewComposerContexts } from './workbench-ppt-review-context'
 import { composerReasoningEffortRequestValue } from '../chat/FloatingComposerModelPicker'
-import { serviceTierForComposerSelection } from '../chat/composer-fast-mode'
+import { composerSpeedSelection, serviceTierForComposerSelection } from '../chat/composer-fast-mode'
 import type { ComposerFileReference } from '../chat/FloatingComposer'
 import { BUILTIN_RIGHT_PANEL_IDS } from '../../extensions/contribution-ids'
 import {
@@ -147,7 +147,7 @@ export function useWorkbenchComposerSubmitController({
       const reasoningEffort = composerReasoningEffortRequestValue(composerReasoningEffort)
       const serviceTier = route === 'chat'
         ? serviceTierForComposerSelection(
-            composerFastMode,
+            composerSpeedSelection(composerFastMode, useChatStore.getState().composerSpeedTier),
             composerModelGroups,
             composerModel,
             composerProviderId

@@ -382,6 +382,28 @@ describe('manager shared data store', () => {
     await store.close()
   })
 
+  it('preserves reservations when the high-water cache wraps and rejects before overbooking', async () => {
+    const store = await dataStore()
+    const threadId = 'thread-reserved'
+    const reserve = (id: string) => store.executeSession('allocateEventSeq', { threadId: id })
+    const append = (id: string, seq: number) => store.executeSession('appendEvent', {
+      threadId: id, event: { kind: 'heartbeat', threadId: id, seq, timestamp: '2026-08-01T00:00:00.000Z' }
+    })
+    try {
+      expect(await reserve(threadId)).toBe(1)
+      for (let index = 0; index < 1023; ++index) await reserve(`thread-pending-${index}`)
+      await expect(reserve('thread-overflow')).rejects.toThrow('reservation capacity exhausted')
+      await append('thread-pending-0', 1)
+      expect(await reserve('thread-overflow')).toBe(1)
+      expect(await reserve(threadId)).toBe(2)
+      await append(threadId, 1)
+      await append(threadId, 2)
+      await expect(append(threadId, 1)).rejects.toThrow(/high-water/u)
+    } finally {
+      await store.close()
+    }
+  })
+
   it('rejects an unreserved duplicate event sequence', async () => {
     const store = await dataStore()
     const event = {

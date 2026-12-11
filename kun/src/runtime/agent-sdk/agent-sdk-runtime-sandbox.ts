@@ -1,5 +1,5 @@
-import { existsSync, realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { ToolApprovalDecision } from './sdk-options-builder.js'
 import type { SdkTurnContext } from './agent-sdk-runtime-contracts.js'
 
@@ -7,6 +7,21 @@ const SDK_COMMAND_TOOLS = new Set(['Bash'])
 const SDK_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 const SDK_READ_PATH_TOOLS = new Set(['Read', 'Glob', 'Grep', 'NotebookRead'])
 const SDK_NON_PATH_TOOLS = new Set(['WebSearch', 'WebFetch'])
+const SDK_PATH_KEYS = ['file_path', 'path', 'notebook_path'] as const
+type SdkPathKey = (typeof SDK_PATH_KEYS)[number]
+const SDK_REQUIRED_PATH_KEY: Partial<Record<string, SdkPathKey>> = {
+  Write: 'file_path',
+  Edit: 'file_path',
+  MultiEdit: 'file_path',
+  NotebookEdit: 'notebook_path',
+  Read: 'file_path',
+  NotebookRead: 'notebook_path'
+}
+const SDK_CANONICAL_PATH_KEY: Partial<Record<string, SdkPathKey>> = {
+  ...SDK_REQUIRED_PATH_KEY,
+  Glob: 'path',
+  Grep: 'path'
+}
 const KUN_BRIDGED_TOOL_PREFIX = 'mcp__kun__'
 
 export function decideSdkBuiltinSandbox(
@@ -36,10 +51,21 @@ export function decideSdkBuiltinSandbox(
     if (mode === 'external-sandbox') {
       return denySandbox(`tool ${toolName} is blocked because external-sandbox does not allow SDK file mutation`)
     }
-    const path = sdkInputPath(input)
-    if (!path) return denySandbox(`tool ${toolName} is blocked because no workspace path was provided`)
-    if (!isPathInsideAnyWorkspace(path, context.workspace, context.additionalWorkspaces)) {
-      return denySandbox(`tool ${toolName} is limited to the workspace sandbox: ${path}`)
+    const extracted = extractSdkInputPaths(toolName, input)
+    if (!extracted.ok) {
+      return denySandbox(`tool ${toolName} is blocked because no workspace path was provided`)
+    }
+    const requiredKey = SDK_REQUIRED_PATH_KEY[toolName]
+    if (
+      extracted.entries.length === 0
+      || (requiredKey && !extracted.entries.some((entry) => entry.key === requiredKey))
+    ) {
+      return denySandbox(`tool ${toolName} is blocked because no workspace path was provided`)
+    }
+    for (const entry of extracted.entries) {
+      if (!isPathInsideAnyWorkspace(entry.value, context.workspace, context.additionalWorkspaces)) {
+        return denySandbox(`tool ${toolName} is limited to the workspace sandbox: ${entry.value}`)
+      }
     }
   }
 
@@ -50,12 +76,18 @@ export function decideSdkBuiltinSandbox(
     if (toolName === 'Glob' && !isWorkspaceGlobPattern(input.pattern)) {
       return denySandbox(`tool ${toolName} is limited to workspace glob patterns`)
     }
-    const path = sdkInputPath(input)
-    if (!path && toolName === 'Read') {
+    const extracted = extractSdkInputPaths(toolName, input)
+    if (!extracted.ok) {
       return denySandbox(`tool ${toolName} is blocked because no workspace path was provided`)
     }
-    if (path && !isPathInsideAnyWorkspace(path, context.workspace, context.additionalWorkspaces)) {
-      return denySandbox(`tool ${toolName} is limited to workspace paths: ${path}`)
+    const requiredKey = SDK_REQUIRED_PATH_KEY[toolName]
+    if (requiredKey && !extracted.entries.some((entry) => entry.key === requiredKey)) {
+      return denySandbox(`tool ${toolName} is blocked because no workspace path was provided`)
+    }
+    for (const entry of extracted.entries) {
+      if (!isPathInsideAnyWorkspace(entry.value, context.workspace, context.additionalWorkspaces)) {
+        return denySandbox(`tool ${toolName} is limited to workspace paths: ${entry.value}`)
+      }
     }
   }
 
@@ -87,12 +119,23 @@ function isKnownSdkTool(toolName: string): boolean {
     toolName.startsWith(KUN_BRIDGED_TOOL_PREFIX)
 }
 
-function sdkInputPath(input: Record<string, unknown>): string {
-  for (const key of ['file_path', 'path', 'notebook_path']) {
-    const value = input[key]
-    if (typeof value === 'string' && value.trim()) return value.trim()
+function extractSdkInputPaths(
+  toolName: string,
+  input: Record<string, unknown>
+): { ok: true; entries: Array<{ key: SdkPathKey; value: string }> } | { ok: false } {
+  const canonical = SDK_CANONICAL_PATH_KEY[toolName]
+  const orderedKeys: SdkPathKey[] = canonical
+    ? [canonical, ...SDK_PATH_KEYS.filter((key) => key !== canonical)]
+    : [...SDK_PATH_KEYS]
+  const entries: Array<{ key: SdkPathKey; value: string }> = []
+  for (const key of orderedKeys) {
+    const raw = input[key]
+    if (raw === undefined || raw === null) continue
+    if (typeof raw !== 'string') return { ok: false }
+    const trimmed = raw.trim()
+    if (trimmed) entries.push({ key, value: trimmed })
   }
-  return ''
+  return { ok: true, entries }
 }
 
 function isWorkspaceGlobPattern(value: unknown): boolean {
@@ -116,38 +159,84 @@ function isPathInsideWorkspace(inputPath: string, workspace: string): boolean {
       ? resolve(configuredRoot)
       : resolve(process.cwd(), configuredRoot)
     const lexicalCandidate = isAbsolute(inputPath) ? resolve(inputPath) : resolve(lexicalRoot, inputPath)
-    if (!isDescendantOrSame(lexicalRoot, lexicalCandidate)) return false
 
     // A missing cwd will be rejected by the SDK before any tool executes. Keep
     // the lexical check for that invalid configuration, while requiring real
     // filesystem containment whenever the workspace exists.
-    if (!existsSync(lexicalRoot)) return true
+    if (!existsSync(lexicalRoot)) {
+      return isDescendantOrSame(lexicalRoot, lexicalCandidate)
+    }
 
     const root = realpathSync(lexicalRoot)
-    const candidate = isAbsolute(inputPath) ? resolve(inputPath) : resolve(root, inputPath)
+    let candidate: string
+    if (!isAbsolute(inputPath)) {
+      if (!isDescendantOrSame(lexicalRoot, lexicalCandidate)) return false
+      candidate = resolve(root, inputPath)
+    } else if (isDescendantOrSame(lexicalRoot, lexicalCandidate)) {
+      // Translate absolute paths rooted at a symlinked lexicalRoot (e.g.
+      // `/tmp/ws/file.ts` -> `/private/tmp/ws/file.ts` on macOS) into `root`.
+      const relFromLexical = relative(lexicalRoot, lexicalCandidate)
+      candidate = relFromLexical ? resolve(root, relFromLexical) : root
+    } else {
+      candidate = lexicalCandidate
+    }
     if (!isDescendantOrSame(root, candidate)) return false
 
-    // `resolve` only proves lexical containment. Resolve the deepest existing
-    // parent too, so `/workspace/link/outside.txt` cannot escape through a
-    // symlink when the final file does not exist yet.
-    const existingParent = deepestExistingParent(candidate)
-    return existingParent !== null && isDescendantOrSame(root, existingParent)
+    // `resolve` only proves lexical containment. Follow every symlink —
+    // including dangling symlinks — so `/workspace/link/outside.txt` and
+    // `/workspace/dangling-to-outside` cannot escape when targets do not exist.
+    const resolvedTarget = resolvePathThroughSymlinksSync(candidate)
+    return resolvedTarget !== null && isDescendantOrSame(root, resolvedTarget)
   } catch {
     return false
   }
 }
 
-function deepestExistingParent(path: string): string | null {
-  let probe = path
-  const missing: string[] = []
-  while (!existsSync(probe)) {
-    const parent = dirname(probe)
-    if (parent === probe) return null
-    missing.unshift(basename(probe))
-    probe = parent
+function safeRealpathSync(target: string): string | null {
+  try {
+    return realpathSync(target)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    throw error
   }
-  const realParent = realpathSync(probe)
-  return missing.length > 0 ? join(realParent, ...missing) : realParent
+}
+
+function isSymlinkSync(target: string): boolean {
+  try {
+    return lstatSync(target).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+function resolvePathThroughSymlinksSync(lexicalPath: string, depth = 0): string | null {
+  if (depth > 40) return null
+  const direct = safeRealpathSync(lexicalPath)
+  if (direct !== null) return direct
+
+  const segments: string[] = []
+  let current = lexicalPath
+  for (let i = 0; i < 128 && current !== dirname(current); i += 1) {
+    const resolved = safeRealpathSync(current)
+    if (resolved !== null) {
+      return segments.length > 0 ? resolve(resolved, ...segments) : resolved
+    }
+    if (isSymlinkSync(current)) {
+      const linkTarget = readlinkSync(current)
+      const resolvedParent = safeRealpathSync(dirname(current)) ?? dirname(current)
+      const followed = isAbsolute(linkTarget)
+        ? resolve(linkTarget)
+        : resolve(resolvedParent, linkTarget)
+      const rejoined = segments.length > 0 ? resolve(followed, ...segments) : followed
+      return resolvePathThroughSymlinksSync(rejoined, depth + 1)
+    }
+    segments.unshift(basename(current))
+    current = dirname(current)
+  }
+  const rootResolved = safeRealpathSync(current)
+  if (rootResolved === null) return null
+  return segments.length > 0 ? resolve(rootResolved, ...segments) : rootResolved
 }
 
 function isDescendantOrSame(root: string, candidate: string): boolean {

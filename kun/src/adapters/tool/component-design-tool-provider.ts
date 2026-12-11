@@ -4,7 +4,7 @@ import { dirname } from 'node:path'
 import type { DelegationRuntime } from '../../delegation/delegation-runtime.js'
 import type { ToolHostContext, ToolExecutionUpdate } from '../../ports/tool-host.js'
 import { DESIGN_PREVIEW_INSTRUCTION } from '../../shared/design-preview-policy.js'
-import { assertCanWritePath } from './sandbox-policy.js'
+import { assertCanWritePath, assertDelegatedWritePathPhysicalScope } from './sandbox-policy.js'
 import { resolveWorkspacePath, withToolBoundary } from './builtin-tool-utils.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
 import {
@@ -173,8 +173,10 @@ export function buildComponentDesignToolProviders(
           enforceWorkspaceBoundary: true
         })
         assertCanWritePath(target.absolutePath, context)
+        await assertDelegatedWritePathPhysicalScope(target.absolutePath, context)
         if (!args.artifactPath) {
           await mkdir(dirname(target.absolutePath), { recursive: true, mode: 0o700 })
+          await assertDelegatedWritePathPhysicalScope(target.absolutePath, context)
           await writeFile(
             target.absolutePath,
             buildPreparingComponentPrototype(args.title),
@@ -201,6 +203,7 @@ export function buildComponentDesignToolProviders(
             const artifact = await persistComponentPrototypeHtml(
               target.absolutePath,
               content,
+              context,
               args.resourcePolicy
             )
             return {
@@ -308,10 +311,12 @@ export function buildComponentDesignToolProviders(
           if (unexpectedEntries.length > 0) {
             throw new Error(`component designer wrote unexpected files: ${unexpectedEntries.slice(0, 8).join(', ')}`)
           }
+          await assertDelegatedWritePathPhysicalScope(target.absolutePath, context)
           const generated = await readFile(target.absolutePath, 'utf8')
           const artifact = await persistComponentPrototypeHtml(
             target.absolutePath,
             generated,
+            context,
             args.resourcePolicy
           )
           return {
@@ -524,10 +529,13 @@ export function hardenComponentPrototypeHtml(
 async function persistComponentPrototypeHtml(
   absolutePath: string,
   content: string,
+  context: ToolHostContext,
   resourcePolicy: ComponentPrototypeResourcePolicy = emptyResourcePolicy()
 ): Promise<{ byteSize: number; contentHash: string }> {
   const hardened = hardenComponentPrototypeHtml(content, resourcePolicy)
+  await assertDelegatedWritePathPhysicalScope(absolutePath, context)
   await mkdir(dirname(absolutePath), { recursive: true, mode: 0o700 })
+  await assertDelegatedWritePathPhysicalScope(absolutePath, context)
   await writeFile(absolutePath, hardened, { encoding: 'utf8', mode: 0o600 })
   const info = await stat(absolutePath)
   return {

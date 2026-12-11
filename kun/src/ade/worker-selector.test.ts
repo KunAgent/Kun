@@ -37,7 +37,7 @@ function makeDeps(overrides: Partial<WorkerSelectorDeps> & {
     catalog: {
       list: () => defs,
       get: (id: string) => defs.find((entry) => entry.id === id),
-      enabledProfiles: (id: string) => id === 'cursor' ? [{ harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor-work' }] : [],
+      enabledProfiles: (id: string) => id === 'cursor-cli' ? [{ harnessId: 'cursor-cli', credentialMode: 'native-login' }] : [],
       isDisabled: () => false
     },
     detector: {
@@ -45,7 +45,7 @@ function makeDeps(overrides: Partial<WorkerSelectorDeps> & {
     },
     capabilitiesForRoute: async () => ALL_SUPPORTED,
     profiles: async () => [],
-    configuredModel: (id, source) => id === 'cursor' && source === 'cursor-work' ? 'composer' : undefined,
+    configuredModel: (id) => id === 'cursor-cli' ? 'composer' : undefined,
     quota: async () =>
       overrides.quotaEntries
         ? { entries: overrides.quotaEntries, refreshedAt: '2026-01-01T00:00:00.000Z' }
@@ -186,18 +186,18 @@ describe('selectWorkerRoute', () => {
 
   it('consults the optional tie-breaker only when top-2 are within 0.05', async () => {
     // All-default scoring ties; the arbiter promotes the lexical runner-up.
-    const harnesses = [def('kun'), def('claude-code'), def('cursor')]
+    const harnesses = [def('kun'), def('claude-code'), def('cursor-cli')]
     const tieBreak = vi.fn(async () => 'b' as const)
     const tied = await selectWorkerRoute(makeDeps({ harnesses, tieBreak }), baseInput)
     expect(tieBreak).toHaveBeenCalledTimes(1)
-    expect(tied.route.harnessId).toBe('cursor')
+    expect(tied.route.harnessId).toBe('cursor-cli')
     expect(tied.reason).toMatch(/tie-break/)
     expect(tied.alternatives.map((c) => c.route.harnessId)).toEqual(['claude-code', 'kun'])
 
     // A preference bonus widens the gap beyond the arbitration window.
     const gap = vi.fn(async () => 'b' as const)
     const decided = await selectWorkerRoute(
-      makeDeps({ harnesses, tieBreak: gap, agentOrder: () => ['claude-code', 'kun', 'cursor'] }),
+      makeDeps({ harnesses, tieBreak: gap, agentOrder: () => ['claude-code', 'kun', 'cursor-cli'] }),
       baseInput
     )
     expect(gap).not.toHaveBeenCalled()
@@ -311,9 +311,9 @@ describe('selectWorkerRoute', () => {
 
   it('surfaces cost-tier differences between priced models', async () => {
     const deps = makeDeps({
-      harnesses: [def('kun'), def('cursor')],
-      agentOrder: () => ['cursor', 'kun'],
-      modelCostTier: (route) => (route.harnessId === 'cursor' ? 2 : 0)
+      harnesses: [def('kun'), def('cursor-cli')],
+      agentOrder: () => ['cursor-cli', 'kun'],
+      modelCostTier: (route) => (route.harnessId === 'cursor-cli' ? 2 : 0)
     })
     const selection = await selectWorkerRoute(deps, baseInput)
     expect(selection.route.harnessId).toBe('kun')

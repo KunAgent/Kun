@@ -56,6 +56,8 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     retry: ReturnType<typeof normalizeModelRequestRetryConfig>
     usedRetryAttempts: number
     post: () => Promise<CompatPostResult>
+    codexHttpFallback?: boolean
+    recoverCodexStream?: () => AsyncGenerator<ModelStreamChunk, { result: CompatPostResult; viaHttp: boolean } | undefined>
     url: string
     maxErrorBodyBytes: number
     streamLimits: ModelStreamLimits
@@ -68,6 +70,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     let deliveredText = false
     let committedOutput = false
     let attemptedStreamRecovery = false
+    let codexHttpRecovery = input.codexHttpFallback === true
     let firstStreamFailure: { code: string; message: string } | undefined
     // maxAttempts counts retries after the initial request everywhere, and
     // `0` is an explicit "no automatic transport retries" setting. Unlike the
@@ -83,11 +86,16 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
 
     while (true) {
       if (!response.body) {
-        yield withFirstStreamFailure({ kind: 'error', message: 'model response had no body' }, firstStreamFailure)
+        yield withFirstStreamFailure({ kind: 'error', message: 'model response had no body',
+          ...(codexHttpRecovery ? { failure: { category: 'unknown', failoverAllowed: false } } : {})
+        }, firstStreamFailure)
         return
       }
 
       let recoverableError: Extract<ModelStreamChunk, { kind: 'error' }> | null = null
+      const recoverCodexStream = input.recoverCodexStream
+      let recoverCodex = false
+      const observer = codexObserver(response.body)
       let pendingCompletion: Extract<ModelStreamChunk, { kind: 'completed' }> | undefined
       let sawTerminalError = false
       const deferredOutput = new StreamOutputReplayBuffer()
@@ -96,7 +104,8 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         response.body,
         input.request.abortSignal,
         input.endpointFormat,
-        input.model
+        input.model,
+        codexHttpRecovery
       )) {
         if (chunk.kind === 'error') {
           // A turn abort (user stop, tool cancellation, host shutdown) can
@@ -104,10 +113,21 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           // the terminal outcome; surfacing the raw transport error here would
           // fail the turn with a misleading provider-looking message.
           if (input.request.abortSignal.aborted) return
-          if (codexObserver(response.body)?.websocket) {
-            // After a frame was sent, a lost socket is ambiguous. Discard
-            // deferred tools and prohibit both transport replay and failover.
-            yield { ...chunk, failure: { category: 'network', ...chunk.failure, failoverAllowed: false } }
+          if (observer?.websocket) {
+            if (recoverCodexStream && usedRetryAttempts < maxRetryAttempts &&
+                !deliveredText && !emittedReasoning && !committedOutput && !pendingCompletion &&
+                isRecoverableStreamTransportError(chunk) &&
+                (observer.transportInterrupted() || chunk.code === 'stream_idle_timeout')) {
+              // Nothing escaped this attempt. Drop its staged tools and let
+              // the request select the next transport using its shared budget.
+              recoverCodex = true
+              recoverableError = chunk
+              firstStreamFailure ??= { code: chunk.code ?? 'stream_disconnected', message: chunk.message }
+              break
+            }
+            yield { ...chunk, failure: { category: 'network', ...chunk.failure, failoverAllowed: false,
+              ...(deliveredText ? { partialOutput: true } : {}),
+              ...(firstStreamFailure ? { firstStreamFailure } : {}) } }
             return
           }
           if (isRecoverableStreamTransportError(chunk)) {
@@ -120,17 +140,20 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
             continue
           }
           sawTerminalError = true
-          // Protocol/provider errors are terminal diagnostics, not replay
-          // divergence. Commit any completed output before preserving the
-          // provider's remaining error/completed terminal sequence.
-          for (const deferred of deferredOutput.drain()) {
-            committedOutput = true
-            yield deferred
+          // Keep normal HTTP error handling, but a failed Codex recovery
+          // must not release any tool calls from the replacement attempt.
+          if (!codexHttpRecovery) {
+            for (const deferred of deferredOutput.drain()) {
+              committedOutput = true
+              yield deferred
+            }
           }
-          if (attemptedStreamRecovery && firstStreamFailure) {
+          if (codexHttpRecovery || (attemptedStreamRecovery && firstStreamFailure)) {
             yield {
               ...chunk,
-              failure: { category: 'unknown', failoverAllowed: false, ...chunk.failure, firstStreamFailure }
+              failure: { category: 'unknown', failoverAllowed: false, ...chunk.failure,
+                ...(firstStreamFailure ? { firstStreamFailure } : {}),
+                ...(codexHttpRecovery ? { failoverAllowed: false } : {}) }
             }
           } else {
             yield chunk
@@ -152,7 +175,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           // so an interrupted attempt can be discarded and replayed safely.
           continue
         }
-        if (chunk.kind === 'usage' || chunk.kind === 'completed') {
+        if (!codexHttpRecovery && (chunk.kind === 'usage' || chunk.kind === 'completed')) {
           for (const deferred of deferredOutput.drain()) {
             committedOutput = true
             yield deferred
@@ -169,7 +192,12 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
 
       if (!recoverableError) {
         if (!input.request.abortSignal.aborted && pendingCompletion &&
-          (!sawTerminalError || pendingCompletion.stopReason === 'error')) yield pendingCompletion
+            (!sawTerminalError || pendingCompletion.stopReason === 'error')) {
+          if (codexHttpRecovery && !sawTerminalError && pendingCompletion.stopReason !== 'error') {
+            yield* deferredOutput.drain()
+          }
+          yield pendingCompletion
+        }
         return
       }
       if (input.request.abortSignal.aborted) return
@@ -180,16 +208,16 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         responsePhase: 'interrupted' as const,
         partialOutput: deliveredText,
         ...(attemptedStreamRecovery && firstStreamFailure ? { firstStreamFailure } : {}),
-        ...(deliveredText || committedOutput ? { failoverAllowed: false } : {})
+        ...(deliveredText || committedOutput || codexHttpRecovery ? { failoverAllowed: false } : {})
       }
-      if (deliveredText || committedOutput) {
+      if (deliveredText || committedOutput || codexHttpRecovery) {
         yield { ...recoverableError, failure: interruptedFailure }
         return
       }
       const streamRetryCap = input.request.history.length >= 64
         ? Math.min(2, maxRetryAttempts)
         : maxRetryAttempts
-      if (usedRetryAttempts >= streamRetryCap) {
+      if (!recoverCodex && usedRetryAttempts >= streamRetryCap) {
         yield {
           ...recoverableError,
           failure: interruptedFailure,
@@ -198,27 +226,29 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         return
       }
 
-      const nextAttempt = usedRetryAttempts + 1
-      const delayMs = retryDelayMs(response, input.retry.initialDelayMs, usedRetryAttempts)
-      const failureSummary = summarizeModelRetryFailure(recoverableError.message, input.knownSecrets)
-      yield {
-        kind: 'retrying',
-        status: response.status,
-        attempt: nextAttempt,
-        maxAttempts: maxRetryAttempts,
-        delayMs,
-        reason: 'stream_transport',
-        ...(failureSummary ? { failureSummary } : {})
+      // A Codex transport choice already made its one submission here. The
+      // generic HTTP retry loop below must not issue another in that case.
+      let codexResult: CompatPostResult | undefined
+      if (recoverCodex && recoverCodexStream) {
+        const recovered = yield* recoverCodexStream()
+        if (!recovered) return
+        codexHttpRecovery = recovered.viaHttp
+        codexResult = recovered.result
+      } else {
+        const nextAttempt = usedRetryAttempts + 1
+        const delayMs = retryDelayMs(response, input.retry.initialDelayMs, usedRetryAttempts)
+        const failureSummary = summarizeModelRetryFailure(recoverableError.message, input.knownSecrets)
+        yield {
+          kind: 'retrying', status: response.status, attempt: nextAttempt, maxAttempts: maxRetryAttempts,
+          delayMs, reason: 'stream_transport', ...(failureSummary ? { failureSummary } : {})
+        }
+        if (await sleepWithAbort(delayMs, input.request.abortSignal) || input.request.abortSignal.aborted) return
+        usedRetryAttempts = nextAttempt
       }
-      const aborted = await sleepWithAbort(delayMs, input.request.abortSignal)
-      if (aborted || input.request.abortSignal.aborted) {
-        return
-      }
-      usedRetryAttempts = nextAttempt
       attemptedStreamRecovery = true
 
       while (true) {
-        const retried = await input.post()
+        const retried = codexResult ?? await input.post()
         if (input.request.abortSignal.aborted) {
           if (retried.kind === 'response') void retried.response.body?.cancel().catch(() => {})
           return
@@ -228,7 +258,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
             ? Math.min(1, maxRetryAttempts)
             : maxRetryAttempts
           if (
-            retried.failure.failoverAllowed === false ||
+            recoverCodex || retried.failure.failoverAllowed === false ||
             usedRetryAttempts >= failoverCap
           ) {
             yield {
@@ -239,6 +269,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
               ...(retried.code ? { code: retried.code } : {}),
               failure: {
                 ...retried.failure,
+                ...(recoverCodex ? { failoverAllowed: false } : {}),
                 ...(firstStreamFailure ? { firstStreamFailure } : {})
               }
             }
@@ -275,7 +306,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         if (response.ok) break
 
         let errorBody: { text: string; exceeded: boolean } | undefined
-        if (input.retry.httpStatusCodes.includes(response.status)) {
+        if (!recoverCodex && input.retry.httpStatusCodes.includes(response.status)) {
           errorBody = await readLimitedResponseText(response, input.maxErrorBodyBytes, {
             signal: input.request.abortSignal,
             idleTimeoutMs: 30_000
@@ -352,11 +383,20 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           kind: 'error',
           message: `${classified.message}${rateLimitRecoverySuffix(rateLimitRecoveryMs)}`,
           code: classified.code,
-          failure: { ...classified.failure, ...(firstStreamFailure ? { firstStreamFailure } : {}) }
+          failure: { ...classified.failure, ...(firstStreamFailure ? { firstStreamFailure } : {}),
+            ...(recoverCodex ? { failoverAllowed: false } : {}) }
         }
         return
       }
 
+      // The HTTP fallback must still return a streamed Responses result.
+      // Do not materialize calls from JSON in place of a terminal event.
+      if (codexHttpRecovery && !response.headers.get('content-type')?.includes('text/event-stream')) {
+        void response.body?.cancel().catch(() => {})
+        yield withFirstStreamFailure({ kind: 'error', code: 'codex_http_recovery_invalid_response',
+          message: 'ChatGPT HTTP recovery did not return an event stream.' }, firstStreamFailure)
+        return
+      }
       if (
         this.config.nonStreaming ||
         response.headers.get('content-type')?.includes('application/json')
@@ -399,12 +439,13 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     body: ReadableStream<Uint8Array>,
     signal: AbortSignal,
     endpointFormat: ModelEndpointFormat,
-    model: string
+    model: string,
+    requireCodexCompletion = false
   ): AsyncIterable<ModelStreamChunk> {
     const observer = codexObserver(body)
     let success = false
     try {
-      for await (const chunk of this.decodeSse(body, signal, endpointFormat, model)) {
+      for await (const chunk of this.decodeSse(body, signal, endpointFormat, model, requireCodexCompletion)) {
         if (chunk.kind === 'error') observer?.finish(false)
         if (chunk.kind === 'completed') {
           success = chunk.stopReason === 'stop' || chunk.stopReason === 'tool_calls'
@@ -421,9 +462,11 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     body: ReadableStream<Uint8Array>,
     signal: AbortSignal,
     endpointFormat: ModelEndpointFormat,
-    model: string
+    model: string,
+    requireCodexCompletion: boolean
   ): AsyncIterable<ModelStreamChunk> {
     const observer = codexObserver(body)
+    let sawCodexCompletion = false
     const decoder = new TextDecoder('utf-8')
     const reader = body.getReader()
     const frameBuffer = new IncrementalSseFrameBuffer()
@@ -514,7 +557,15 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
             yield { kind: 'error', message: 'model stream contained invalid SSE JSON', code: 'stream_invalid_frame' }
             return
           }
-          if (observer && payload && typeof payload === 'object') observer.frame(payload as Record<string, unknown>)
+          if (payload && typeof payload === 'object') {
+            const event = payload as Record<string, unknown>
+            if (requireCodexCompletion && event.type === 'response.completed') {
+              const completed = event.response as Record<string, unknown> | undefined
+              sawCodexCompletion = typeof completed?.id === 'string' && !!completed.id &&
+                (completed.status === undefined || completed.status === 'completed') && !completed.error
+            }
+            observer?.frame(event)
+          }
           const result = consumeCompatStreamPayload(
             payload as Record<string, unknown>,
             pendingArguments,
@@ -572,7 +623,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     if (signal.aborted) {
       return
     }
-    if (!sawDone && !finishReason) {
+    if ((!sawDone && !finishReason) || (requireCodexCompletion && !sawCodexCompletion && finishReason !== 'error')) {
       yield {
         kind: 'error',
         message: 'model stream ended before a terminal frame',
@@ -602,7 +653,8 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           kind: 'tool_call_complete',
           callId,
           toolName: pending.name,
-          arguments: this.parseToolArguments(argumentsRaw || '{}')
+          arguments: this.parseToolArguments(argumentsRaw || '{}'),
+          ...(pending.providerMetadata ? { providerMetadata: pending.providerMetadata } : {})
         }
       }
     } catch (error) {

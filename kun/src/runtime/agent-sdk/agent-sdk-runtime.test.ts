@@ -245,6 +245,70 @@ describe('AgentSdkRuntime.runTurn', () => {
       allow: false,
       message: expect.stringContaining('limited to the workspace sandbox')
     })
+
+    // Dangling symlinks pointing outside the workspace (file or parent dir) are denied.
+    await symlink(join(outside, 'nonexistent.txt'), join(workspace, 'dangling-file'))
+    await symlink(join(outside, 'missing-dir'), join(workspace, 'dangling-dir'))
+    await symlink(join(workspace, 'inside-new.txt'), join(workspace, 'dangling-inside'))
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(workspace, 'dangling-file') }, {
+      workspace,
+      sandboxMode: 'workspace-write'
+    })).toMatchObject({ allow: false })
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(workspace, 'dangling-dir', 'sub', 'owned.txt') }, {
+      workspace,
+      sandboxMode: 'workspace-write'
+    })).toMatchObject({ allow: false })
+    expect(decideSdkBuiltinSandbox('Read', { file_path: join(workspace, 'dangling-file') }, {
+      workspace,
+      sandboxMode: 'read-only'
+    })).toMatchObject({ allow: false })
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(workspace, 'dangling-inside') }, {
+      workspace,
+      sandboxMode: 'workspace-write'
+    })).toBeNull()
+  })
+
+  test('validates every path-like input key and handles symlinked workspace roots', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kun-sdk-dual-'))
+    cleanup.push(root)
+    const realWs = join(root, 'real-ws')
+    const linkWs = join(root, 'link-ws')
+    const outside = join(root, 'outside')
+    await Promise.all([mkdir(realWs), mkdir(outside)])
+    await symlink(realWs, linkWs, 'dir')
+    await symlink(outside, join(realWs, 'escape'), 'dir')
+
+    const writeCtx = { workspace: linkWs, sandboxMode: 'workspace-write' as const }
+    const readCtx = { workspace: linkWs, sandboxMode: 'read-only' as const }
+
+    // Dual-path bypass attempts are rejected regardless of key order.
+    expect(decideSdkBuiltinSandbox('Grep', { pattern: 'root', file_path: join(linkWs, 'ok.ts'), path: '/etc' }, readCtx))
+      .toMatchObject({ allow: false, message: expect.stringContaining('/etc') })
+    expect(decideSdkBuiltinSandbox('Glob', { pattern: '**/*.ts', file_path: join(linkWs, 'ok.ts'), path: '/etc' }, readCtx))
+      .toMatchObject({ allow: false, message: expect.stringContaining('/etc') })
+    expect(decideSdkBuiltinSandbox('Read', { file_path: join(linkWs, 'ok.ts'), path: '/etc/passwd' }, readCtx))
+      .toMatchObject({ allow: false, message: expect.stringContaining('/etc/passwd') })
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(linkWs, 'ok.ts'), path: '/etc/evil' }, writeCtx))
+      .toMatchObject({ allow: false, message: expect.stringContaining('/etc/evil') })
+    expect(decideSdkBuiltinSandbox('NotebookEdit', { file_path: join(linkWs, 'ok.ipynb'), notebook_path: '/etc/evil.ipynb' }, writeCtx))
+      .toMatchObject({ allow: false, message: expect.stringContaining('/etc/evil.ipynb') })
+    // Missing canonical key fails closed for required-path tools.
+    expect(decideSdkBuiltinSandbox('Write', { path: join(linkWs, 'ok.ts') }, writeCtx))
+      .toMatchObject({ allow: false })
+    expect(decideSdkBuiltinSandbox('NotebookRead', {}, readCtx))
+      .toMatchObject({ allow: false })
+    // Non-string path value fails closed.
+    expect(decideSdkBuiltinSandbox('Grep', { pattern: 'x', path: ['/etc'] }, readCtx))
+      .toMatchObject({ allow: false })
+
+    // Symlinked workspace root accepts both lexical and physical paths inside it,
+    // while still rejecting traversal and symlink escapes.
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(linkWs, 'inside.ts') }, writeCtx)).toBeNull()
+    expect(decideSdkBuiltinSandbox('Read', { file_path: join(realpathSync(realWs), 'inside.ts') }, readCtx)).toBeNull()
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(linkWs, '..', 'outside', 'bad.ts') }, writeCtx))
+      .toMatchObject({ allow: false })
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(linkWs, 'escape', 'bad.ts') }, writeCtx))
+      .toMatchObject({ allow: false })
   })
 
   test('denies unknown SDK tools even in danger-full-access mode', () => {

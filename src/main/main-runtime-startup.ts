@@ -61,7 +61,10 @@ export async function ensureRuntime(settings: AppSettingsV1): Promise<AppSetting
   const verified = runtimeSupervisor.hasPendingOperation()
     ? null
     : recentRuntimeVerification(fingerprint, generation)
-  if (verified) return verified
+  if (verified) {
+    mainState.markRuntimeAwake?.()
+    return verified
+  }
   const ensured = await runtimeSupervisor.ensure(
     fingerprint,
     // Freeze this FIFO node to the snapshot used for its fingerprint. A later
@@ -71,6 +74,7 @@ export async function ensureRuntime(settings: AppSettingsV1): Promise<AppSetting
   )
   if (generation === runtimeSupervisor.lifecycleGeneration()) {
     rememberRuntimeVerification({ fingerprint, generation, settings: ensured })
+    mainState.markRuntimeAwake?.()
   }
   return ensured
 }

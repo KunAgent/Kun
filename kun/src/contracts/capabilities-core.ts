@@ -31,7 +31,7 @@ export type ModelMessagePartSupport = z.infer<typeof ModelMessagePartSupport>
 export const ModelReasoningEffort = z.enum(['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max'])
 export type ModelReasoningEffort = z.infer<typeof ModelReasoningEffort>
 
-export const ModelServiceTier = z.enum(['priority', 'flex'])
+export const ModelServiceTier = z.enum(['priority', 'flex', 'ultrafast'])
 export type ModelServiceTier = z.infer<typeof ModelServiceTier>
 
 export const ModelReasoningRequestProtocol = z.enum([

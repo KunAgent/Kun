@@ -3,9 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 /** Threshold (px) from the top of the scroll container that triggers
  * auto-loading earlier turns. */
 const TOP_LOAD_TRIGGER_PX = 120
-/** Distance (px) from the bottom within which the timeline is considered
- * "stuck to bottom" and will snap-scroll on new content. */
-const STICK_TO_BOTTOM_PX = 96
+// scrollTop can be fractional while scrollHeight and clientHeight are rounded.
+const BOTTOM_EDGE_PX = 2
 const MAX_REMEMBERED_EXPANDED_THREADS = 32
 
 const rememberedExpandedTurns = new Map<string, number>()
@@ -39,14 +38,14 @@ export function clearRememberedTimelineExpansion(): void {
 type UseTimelineScrollOptions = {
   containerRef: RefObject<HTMLDivElement | null>
   contentRef: RefObject<HTMLDivElement | null>
-  endRef: RefObject<HTMLDivElement | null>
   activeThreadId: string | null
   pageSize: number
   totalTurns: number
   busy: boolean
   hasRemoteHistory?: boolean
   remoteHistoryLoading?: boolean
-  loadRemoteHistory?: () => Promise<boolean>
+  remoteHistoryPrependToken?: symbol
+  loadRemoteHistory?: (prependToken: symbol) => Promise<boolean>
   /** Triggers stick-to-bottom snap scroll. */
   scrollDeps: { contentKey: string; streaming: boolean; userTurnKey: string }
 }
@@ -55,6 +54,8 @@ export type UseTimelineScrollResult = {
   visibleTurnCount: number
   hiddenTurnCount: number
   hasEarlierTurns: boolean
+  prependCommit: number | null
+  resumeFollowing: () => void
   loadEarlierTurns: (options?: { userInitiated?: boolean }) => void
   collapseEarlierTurns: () => void
   revealTurnAtIndex: (index: number) => void
@@ -89,7 +90,7 @@ export function isTimelineNearBottom({
   scrollTop: number
   clientHeight: number
 }): boolean {
-  return scrollHeight - scrollTop - clientHeight < STICK_TO_BOTTOM_PX
+  return scrollHeight - scrollTop - clientHeight <= BOTTOM_EDGE_PX
 }
 
 export function deriveTimelineRenderedTurnCount({
@@ -140,22 +141,22 @@ export function deriveTimelineVisibleTurnCount({
   return latestPageCount
 }
 
-/**
- * Owns the timeline scroll behaviour: stick-to-bottom snap scroll,
- * earlier-turns lazy loading, and prepend-position preservation. Pulled
- * out of `MessageTimeline` so the component body can stay focused on
- * rendering.
- */
+type PendingPrepend = { id: number; threadId: string | null } & (
+  | { kind: 'local'; visibleTurnCount: number }
+  | { kind: 'remote'; token: symbol }
+)
+
+/** Owns bottom following and identifies the commit that prepends history. */
 export function useTimelineScroll({
   containerRef,
   contentRef,
-  endRef,
   activeThreadId,
   pageSize,
   totalTurns,
   busy,
   hasRemoteHistory = false,
   remoteHistoryLoading = false,
+  remoteHistoryPrependToken,
   loadRemoteHistory,
   scrollDeps
 }: UseTimelineScrollOptions): UseTimelineScrollResult {
@@ -173,37 +174,42 @@ export function useTimelineScroll({
   )
   const historyExpansionRequestedRef = useRef(initialRemembered !== undefined)
   const busyStateRef = useRef({ threadId: activeThreadId, busy: initialRemembered !== undefined ? busy : false })
+  const stickToBottomRef = useRef(true)
+  const lastScrollTopRef = useRef(0)
+  const lastThreadIdRef = useRef(activeThreadId)
+  const lastUserTurnKeyRef = useRef(userTurnKey)
+  const pendingPrependRef = useRef<PendingPrepend | null>(null)
+  const prependIdRef = useRef(0)
+  const [settledPrependId, setSettledPrependId] = useState<number | null>(null)
+
+  const pendingPrepend = pendingPrependRef.current
+  const currentPrepend = pendingPrepend?.threadId === activeThreadId &&
+    (!userTurnKey || userTurnKey === lastUserTurnKeyRef.current) ? pendingPrepend : null
+  // Only the matching page's store commit owns the anchor, even if a refresh
+  // changes the cursor first or the page adds blocks within a single turn.
+  const remotePrependCommitted = currentPrepend?.kind === 'remote' && currentPrepend.token === remoteHistoryPrependToken
+  // Remote paging only starts after all locally loaded turns are visible.
+  const expandedVisibleTurnCount = remotePrependCommitted ? totalTurns : visibleTurnCount
   // Sending from an expanded long thread used to render the whole history for
   // one frame before the effect below collapsed it. That transient Markdown
   // mount can be enough to exhaust Chromium's renderer on very large threads.
   const rememberedForActive = readRememberedExpandedTurns(activeThreadId, pageSize)
   const renderedVisibleTurnCount = deriveTimelineRenderedTurnCount({
     visibleTurnCount: rememberedForActive !== undefined
-      ? Math.max(visibleTurnCount, Math.min(totalTurns, rememberedForActive))
-      : visibleTurnCount,
+      ? Math.max(expandedVisibleTurnCount, Math.min(totalTurns, rememberedForActive))
+      : expandedVisibleTurnCount,
     totalTurns,
     pageSize,
     busy,
-    historyExpansionRequested: (historyExpansionRequestedRef.current &&
+    historyExpansionRequested: remotePrependCommitted || (historyExpansionRequestedRef.current &&
       busyStateRef.current.threadId === activeThreadId &&
       busyStateRef.current.busy) || rememberedForActive !== undefined
   })
   const hiddenTurnCount = Math.max(0, totalTurns - renderedVisibleTurnCount)
   const hasEarlierTurns = hiddenTurnCount > 0 || hasRemoteHistory
-
-  const stickToBottomRef = useRef(true)
-  const lastThreadIdRef = useRef(activeThreadId)
-  const lastUserTurnKeyRef = useRef(userTurnKey)
-  const pendingPrependRef = useRef<{
-    scrollHeight: number
-    scrollTop: number
-    generation: number
-  } | null>(null)
-  const prependInFlightRef = useRef(false)
-  const remoteLoadStartTotalRef = useRef<number | null>(null)
-  const remoteLoadSettledRef = useRef(false)
-  const remoteLoadProgressedRef = useRef(false)
-  const [remoteLoadCompletionRevision, setRemoteLoadCompletionRevision] = useState(0)
+  const localPrependCommitted = currentPrepend?.kind === 'local' &&
+    renderedVisibleTurnCount > currentPrepend.visibleTurnCount
+  const prependCommit = currentPrepend && (remotePrependCommitted || localPrependCommitted) ? currentPrepend.id : null
   const scrollFrameRef = useRef<number | null>(null)
   const scrollGenerationRef = useRef(0)
 
@@ -217,11 +223,27 @@ export function useTimelineScroll({
     scrollGenerationRef.current += 1
     cancelScheduledScroll()
     pendingPrependRef.current = null
-    prependInFlightRef.current = false
-    remoteLoadStartTotalRef.current = null
-    remoteLoadSettledRef.current = false
-    remoteLoadProgressedRef.current = false
   }, [cancelScheduledScroll])
+
+  const pauseFollowing = useCallback((): void => {
+    stickToBottomRef.current = false
+    cancelScheduledScroll()
+  }, [cancelScheduledScroll])
+
+  const resumeFollowing = useCallback((): void => {
+    invalidateScrollOperations()
+    stickToBottomRef.current = true
+    lastScrollTopRef.current = Math.max(0, containerRef.current?.scrollTop ?? 0)
+  }, [containerRef, invalidateScrollOperations])
+
+  const snapToBottom = useCallback((): void => {
+    const el = containerRef.current
+    if (!el) return
+    // The content has bottom padding after its last child. Scroll the actual
+    // viewport to its edge, rather than aligning a child above the padding.
+    if (!isTimelineNearBottom(el)) el.scrollTop = el.scrollHeight - el.clientHeight
+    lastScrollTopRef.current = Math.max(0, el.scrollTop)
+  }, [containerRef])
 
   const scheduleBottomSnap = useCallback((): void => {
     const generation = scrollGenerationRef.current
@@ -231,70 +253,55 @@ export function useTimelineScroll({
       if (
         generation !== scrollGenerationRef.current ||
         !stickToBottomRef.current ||
-        prependInFlightRef.current
+        pendingPrependRef.current
       ) return
-      endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' })
+      snapToBottom()
     })
-  }, [cancelScheduledScroll, endRef])
+  }, [cancelScheduledScroll, snapToBottom])
 
   const loadEarlierTurns = useCallback(
     (options?: { userInitiated?: boolean }): void => {
-      if ((busy && !options?.userInitiated) || prependInFlightRef.current) return
-      if (hiddenTurnCount === 0 && (!hasRemoteHistory || !loadRemoteHistory || remoteHistoryLoading)) return
-      if (options?.userInitiated) {
-        historyExpansionRequestedRef.current = true
-      }
-      const el = containerRef.current
-      if (el) {
-        pendingPrependRef.current = {
-          scrollHeight: el.scrollHeight,
-          scrollTop: el.scrollTop,
-          generation: scrollGenerationRef.current
-        }
-      }
-      const generation = scrollGenerationRef.current
-      prependInFlightRef.current = true
+      if ((busy && !options?.userInitiated) || pendingPrependRef.current) return
+      const id = ++prependIdRef.current
       if (hiddenTurnCount > 0) {
-        setVisibleTurnCount((count) => {
-          const next = Math.min(totalTurns, count + pageSize)
-          if (options?.userInitiated) rememberExpandedTurns(activeThreadId, next, pageSize)
-          return next
-        })
+        pauseFollowing()
+        pendingPrependRef.current = { id, threadId: activeThreadId, kind: 'local', visibleTurnCount: renderedVisibleTurnCount }
+        historyExpansionRequestedRef.current = true
+        const next = Math.min(totalTurns, renderedVisibleTurnCount + pageSize)
+        rememberExpandedTurns(activeThreadId, next, pageSize)
+        setVisibleTurnCount(next)
         return
       }
-      remoteLoadStartTotalRef.current = totalTurns
-      remoteLoadSettledRef.current = false
-      remoteLoadProgressedRef.current = false
-      void loadRemoteHistory!().then((progressed) => {
-        if (generation !== scrollGenerationRef.current) return
-        remoteLoadProgressedRef.current = progressed
-        if (!progressed) historyExpansionRequestedRef.current = false
-      }).finally(() => {
-        if (generation !== scrollGenerationRef.current) return
-        // Keep the prepend snapshot until React has committed the store update.
-        // Promise settlement normally precedes the totalTurns/content effects.
-        remoteLoadSettledRef.current = true
-        setRemoteLoadCompletionRevision((revision) => revision + 1)
-      })
+      if (!hasRemoteHistory || !loadRemoteHistory || remoteHistoryLoading) return
+      pauseFollowing()
+      const token = Symbol('timeline-prepend')
+      pendingPrependRef.current = { id, threadId: activeThreadId, kind: 'remote', token }
+      historyExpansionRequestedRef.current = true
+      const settle = (): void => {
+        if (pendingPrependRef.current?.id === id) setSettledPrependId(id)
+      }
+      void loadRemoteHistory(token).then(settle, settle)
     },
     [
       activeThreadId,
       busy,
-      containerRef,
       hasRemoteHistory,
       hiddenTurnCount,
       loadRemoteHistory,
       pageSize,
+      pauseFollowing,
       remoteHistoryLoading,
+      renderedVisibleTurnCount,
       totalTurns
     ]
   )
 
   const collapseEarlierTurns = useCallback((): void => {
+    invalidateScrollOperations()
     forgetExpandedTurns(activeThreadId)
     historyExpansionRequestedRef.current = false
     setVisibleTurnCount(pageSize)
-  }, [activeThreadId, pageSize])
+  }, [activeThreadId, invalidateScrollOperations, pageSize])
 
   const revealTurnAtIndex = useCallback((index: number): void => {
     invalidateScrollOperations()
@@ -321,36 +328,72 @@ export function useTimelineScroll({
     }
     if (!userTurnKey || lastUserTurnKeyRef.current === userTurnKey) return
     lastUserTurnKeyRef.current = userTurnKey
-    invalidateScrollOperations()
+    resumeFollowing()
     forgetExpandedTurns(activeThreadId)
     historyExpansionRequestedRef.current = false
-    stickToBottomRef.current = true
-  }, [activeThreadId, invalidateScrollOperations, userTurnKey])
+  }, [activeThreadId, resumeFollowing, userTurnKey])
 
   // Invalidate every delayed write before the new thread can reuse the same
   // DOM nodes. This layout effect intentionally runs before the snap effect.
   useLayoutEffect(() => {
-    invalidateScrollOperations()
-    stickToBottomRef.current = true
+    resumeFollowing()
     const saved = readRememberedExpandedTurns(activeThreadId, pageSize)
     historyExpansionRequestedRef.current = saved !== undefined
     lastUserTurnKeyRef.current = userTurnKey
-    endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' })
-  }, [activeThreadId, endRef, invalidateScrollOperations, pageSize])
+    snapToBottom()
+  }, [activeThreadId, pageSize, resumeFollowing, snapToBottom])
 
-  // Scroll listener: tracks stick-to-bottom + triggers lazy load.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current
     if (!el) return
+    let touchY: number | undefined
     const onScroll = (): void => {
-      stickToBottomRef.current = isTimelineNearBottom(el)
-      if (hasEarlierTurns && el.scrollTop <= TOP_LOAD_TRIGGER_PX) {
-        loadEarlierTurns({ userInitiated: true })
+      const top = Math.max(0, el.scrollTop)
+      const previousTop = lastScrollTopRef.current
+      lastScrollTopRef.current = top
+      if (top < previousTop) {
+        if (!isTimelineNearBottom(el)) pauseFollowing()
+        if (hasEarlierTurns && top <= TOP_LOAD_TRIGGER_PX) loadEarlierTurns({ userInitiated: true })
+      } else if (top > previousTop && !pendingPrependRef.current && isTimelineNearBottom(el)) {
+        stickToBottomRef.current = true
       }
     }
+    const onUpwardInput = (target: EventTarget | null): void => {
+      if (!stickToBottomRef.current && !(hasEarlierTurns && el.scrollTop <= 0)) return
+      // A nested code block or preview may consume this gesture itself.
+      if (target && target instanceof Element) {
+        for (let node: Element | null = target; node && node !== el; node = node.parentElement) {
+          if (node.scrollHeight <= node.clientHeight) continue
+          const { overflowY, overscrollBehaviorY } = window.getComputedStyle(node)
+          if (/^(auto|scroll)$/.test(overflowY) &&
+            (node.scrollTop > 0 || /^(contain|none)$/.test(overscrollBehaviorY))) return
+        }
+      }
+      if (hasEarlierTurns && el.scrollTop <= 0) loadEarlierTurns({ userInitiated: true })
+      else if (el.scrollTop > 0) pauseFollowing()
+    }
+    const onWheel = (event: WheelEvent): void => {
+      if (!event.ctrlKey && event.deltaY < 0 && Math.abs(event.deltaY) >= Math.abs(event.deltaX)) onUpwardInput(event.target)
+    }
+    const onTouchStart = (event: TouchEvent): void => {
+      touchY = event.touches.length === 1 ? event.touches[0]?.clientY : undefined
+    }
+    const onTouchMove = (event: TouchEvent): void => {
+      const y = event.touches.length === 1 ? event.touches[0]?.clientY : undefined
+      if (y !== undefined && touchY !== undefined && y > touchY) onUpwardInput(event.target)
+      touchY = y
+    }
     el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [containerRef, hasEarlierTurns, loadEarlierTurns])
+    el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: true })
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('touchstart', onTouchStart)
+      el.removeEventListener('touchmove', onTouchMove)
+    }
+  }, [containerRef, hasEarlierTurns, loadEarlierTurns, pauseFollowing])
 
   // Snap to bottom when the content or the visible window changes, but only if
   // the user was already at the bottom. Runs as a layout effect so a discrete
@@ -362,12 +405,13 @@ export function useTimelineScroll({
     if (!stickToBottomRef.current) return
     // A visibleTurnCount bump from loading earlier turns must not pull the
     // viewport to the bottom — the prepend effect owns scroll position there.
-    if (prependInFlightRef.current) return
-    if (!streaming) {
-      endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' })
+    if (pendingPrependRef.current) return
+    if (streaming) scheduleBottomSnap()
+    else {
+      cancelScheduledScroll()
+      snapToBottom()
     }
-    scheduleBottomSnap()
-  }, [contentKey, visibleTurnCount, streaming, endRef, scheduleBottomSnap])
+  }, [cancelScheduledScroll, contentKey, visibleTurnCount, streaming, snapToBottom, scheduleBottomSnap, userTurnKey])
 
   // Restore any remembered expansion when switching threads; delayed scroll
   // writes were already fenced synchronously by the layout effect above.
@@ -394,20 +438,14 @@ export function useTimelineScroll({
       }
       const grew = nextHeight > previousHeight
       previousHeight = nextHeight
-      if (!grew || !stickToBottomRef.current || prependInFlightRef.current) return
+      if (!grew || !stickToBottomRef.current || pendingPrependRef.current) return
       scheduleBottomSnap()
     })
     observer.observe(content)
     return () => observer.disconnect()
   }, [activeThreadId, contentRef, scheduleBottomSnap, userTurnKey])
 
-  // Cleanup any pending rAF on unmount.
-  useEffect(
-    () => () => {
-      cancelScheduledScroll()
-    },
-    [cancelScheduledScroll]
-  )
+  useLayoutEffect(() => () => invalidateScrollOperations(), [invalidateScrollOperations])
 
   // Re-derive visible count when the thread / collapse flag / total
   // turns change.
@@ -423,19 +461,25 @@ export function useTimelineScroll({
     )
   }, [activeThreadId, pageSize, shouldCollapseHistory, totalTurns])
 
-  useEffect(() => {
-    const startedWith = remoteLoadStartTotalRef.current
-    if (startedWith === null || totalTurns <= startedWith) return
-    remoteLoadStartTotalRef.current = null
-    remoteLoadSettledRef.current = false
-    remoteLoadProgressedRef.current = true
-    const addedTurns = totalTurns - startedWith
-    setVisibleTurnCount((count) => {
-      const next = Math.min(totalTurns, count + addedTurns)
-      if (historyExpansionRequestedRef.current) rememberExpandedTurns(activeThreadId, next, pageSize)
-      return next
-    })
-  }, [activeThreadId, pageSize, totalTurns])
+  // The child restores the reading anchor in componentDidUpdate, before this
+  // parent layout effect. Keep that resulting offset out of user scroll intent.
+  useLayoutEffect(() => {
+    if (!currentPrepend || pendingPrependRef.current !== currentPrepend) return
+    if (prependCommit !== null) {
+      pendingPrependRef.current = null
+      lastScrollTopRef.current = Math.max(0, containerRef.current?.scrollTop ?? 0)
+      if (remotePrependCommitted) {
+        rememberExpandedTurns(activeThreadId, expandedVisibleTurnCount, pageSize)
+        setVisibleTurnCount(expandedVisibleTurnCount)
+      }
+    } else if (currentPrepend.id === settledPrependId) {
+      // No matching commit: failed/no-op page. Don't replay a stale anchor or
+      // automatically retry it on an underfilled viewport.
+      pendingPrependRef.current = null
+      historyExpansionRequestedRef.current = false
+    }
+  }, [activeThreadId, containerRef, currentPrepend, expandedVisibleTurnCount, pageSize,
+    prependCommit, remotePrependCommitted, settledPrependId])
 
   // While a turn is running, keep the latest page visible by default without
   // mounting every historical turn. A user who explicitly expands history keeps
@@ -454,68 +498,23 @@ export function useTimelineScroll({
     setVisibleTurnCount(Math.min(pageSize, totalTurns))
   }, [activeThreadId, busy, pageSize, totalTurns])
 
-  // After a prepend, restore scroll position so the user's viewport
-  // doesn't jump.
-  useEffect(() => {
-    const snapshot = pendingPrependRef.current
-    const el = containerRef.current
-    if (!snapshot || !el) return
-    if (snapshot.generation !== scrollGenerationRef.current) return
-
-    pendingPrependRef.current = null
-    prependInFlightRef.current = false
-
-    const generation = snapshot.generation
-    cancelScheduledScroll()
-    scrollFrameRef.current = requestAnimationFrame(() => {
-      scrollFrameRef.current = null
-      if (generation !== scrollGenerationRef.current) return
-      const addedHeight = el.scrollHeight - snapshot.scrollHeight
-      el.scrollTop = snapshot.scrollTop + Math.max(0, addedHeight)
-    })
-  }, [cancelScheduledScroll, containerRef, visibleTurnCount])
-
-  // A successful page can contain only more blocks for an already-rendered
-  // turn (for example a tool call split from its result), so totalTurns may not
-  // change. Once the committed content effect had a chance to restore scroll,
-  // release any remaining in-flight guard.
-  useEffect(() => {
-    if (!remoteLoadSettledRef.current || remoteLoadStartTotalRef.current === null) return
-    const snapshot = pendingPrependRef.current
-    const el = containerRef.current
-    remoteLoadSettledRef.current = false
-    if (!remoteLoadProgressedRef.current) historyExpansionRequestedRef.current = false
-    remoteLoadProgressedRef.current = false
-    remoteLoadStartTotalRef.current = null
-    pendingPrependRef.current = null
-    prependInFlightRef.current = false
-    if (snapshot && el && snapshot.generation === scrollGenerationRef.current) {
-      const generation = snapshot.generation
-      cancelScheduledScroll()
-      scrollFrameRef.current = requestAnimationFrame(() => {
-        scrollFrameRef.current = null
-        if (generation !== scrollGenerationRef.current) return
-        const addedHeight = el.scrollHeight - snapshot.scrollHeight
-        el.scrollTop = snapshot.scrollTop + Math.max(0, addedHeight)
-      })
-    }
-  }, [cancelScheduledScroll, containerRef, remoteLoadCompletionRevision, totalTurns])
-
   // If the user explicitly asked to expand history and the container
   // still has room, keep loading earlier turns until it overflows.
   useEffect(() => {
     const el = containerRef.current
-    if (!el || !hasEarlierTurns || prependInFlightRef.current) return
+    if (!el || !hasEarlierTurns || pendingPrependRef.current) return
     if (!historyExpansionRequestedRef.current || busy) return
     if (el.scrollHeight <= el.clientHeight + TOP_LOAD_TRIGGER_PX) {
       loadEarlierTurns()
     }
-  }, [containerRef, hasEarlierTurns, loadEarlierTurns, visibleTurnCount])
+  }, [containerRef, hasEarlierTurns, loadEarlierTurns, prependCommit, visibleTurnCount])
 
   return {
     visibleTurnCount: renderedVisibleTurnCount,
     hiddenTurnCount,
     hasEarlierTurns,
+    prependCommit,
+    resumeFollowing,
     loadEarlierTurns,
     collapseEarlierTurns,
     revealTurnAtIndex

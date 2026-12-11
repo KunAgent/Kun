@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Loader2, RefreshCw, Sparkles } from 'lucide-react'
+import { AlertCircle, Loader2 } from 'lucide-react'
+import { KubaiRefresh as RefreshCw, KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { DailyUsageBucket } from '../../hooks/use-daily-usage'
 import { formatCompactNumber, formatCost, formatPercent } from '../../hooks/use-thread-usage'

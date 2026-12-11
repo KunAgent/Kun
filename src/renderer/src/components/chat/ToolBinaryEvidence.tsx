@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Download, Volume2 } from 'lucide-react'
+import { Volume2 } from 'lucide-react'
+import { KubaiDownload as Download } from '../icons/kubai-main-icons'
 import type { ToolPresentationContent } from '@shared/tool-presentation'
 import { retainedToolBase64, toolEvidenceAudio, toolEvidenceFileName } from './tool-evidence-content'
 

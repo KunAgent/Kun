@@ -119,6 +119,7 @@ function buildHarness(overrides?: {
 }): {
   actions: ReturnType<typeof createNavigationActions>
   state: ChatState
+  set: ChatStoreSet
   createThread: ReturnType<typeof vi.fn>
   refreshThreads: ReturnType<typeof vi.fn>
   selectThread: ReturnType<typeof vi.fn>
@@ -180,6 +181,7 @@ function buildHarness(overrides?: {
     get state() {
       return state
     },
+    set,
     createThread,
     refreshThreads,
     selectThread,
@@ -197,6 +199,39 @@ describe('chat-store navigation workspace selection', () => {
   afterEach(() => {
     rendererRuntimeClient.invalidateSettings()
     vi.unstubAllGlobals()
+  })
+
+  it('restores the remembered Code task before classifying fallback threads', async () => {
+    const harness = buildHarness()
+    const workspace = '/Users/zxy/project'
+    const remembered = thread({ id: 'code-previous', workspace, agentSurface: 'code' })
+    const active = thread({ id: 'work-active', workspace, agentSurface: 'write' })
+    const fallback = thread({ id: 'code-fallback', workspace, agentSurface: 'code' })
+    const fallbackWorkspace = vi.fn(() => workspace)
+    Object.defineProperty(fallback, 'workspace', { get: fallbackWorkspace })
+    harness.set({ route: 'write', activeThreadId: active.id, lastCodeThreadId: remembered.id,
+      threads: [active, remembered, fallback] })
+
+    await harness.actions.openCode()
+
+    expect(harness.state.route).toBe('chat')
+    expect(harness.selectThread).toHaveBeenCalledWith(remembered.id, { selectionGuard: expect.any(Function) })
+    expect(fallbackWorkspace).not.toHaveBeenCalled()
+  })
+
+  it('does not reopen Work after a newer direct Chats navigation', async () => {
+    const pending = deferred<{ write: { activeWorkspaceRoot: string; defaultWorkspaceRoot: string; workspaces: string[] } }>()
+    vi.stubGlobal('window', { kunGui: { getSettings: () => pending.promise } })
+    const harness = buildHarness()
+    const opening = harness.actions.openWrite()
+    harness.set({ route: 'agent-chat' })
+
+    pending.resolve({ write: { activeWorkspaceRoot: '/work', defaultWorkspaceRoot: '', workspaces: ['/work'] } })
+    await opening
+
+    expect(harness.state.route).toBe('agent-chat')
+    expect(harness.state.activeThreadId).toBe('thr_default')
+    expect(harness.selectThread).not.toHaveBeenCalled()
   })
 
   it('does not move the only default thread into a newly picked empty workspace', async () => {

@@ -5,14 +5,10 @@ import { appSandboxApi } from './app-sandbox-client'
 
 const MAX_PROMPT_CHARS = 8_000
 
-function boundedPreview(text: string): string {
-  return text.length > 600 ? `${text.slice(0, 600)}…` : text
-}
-
 /**
- * A page asked to send a follow-up message. A native click inside the page
- * within the gesture window sends directly; otherwise the user confirms the
- * exact text. Only the thread that owns the card can receive the message.
+ * A page asked to send a follow-up message. Always require explicit user
+ * confirmation of the full prompt text before submitting it in agent mode.
+ * Only the thread that owns the card can receive the message.
  */
 export async function sendAppFollowUp(input: {
   instanceId: string
@@ -25,16 +21,14 @@ export async function sendAppFollowUp(input: {
   if (!prompt) return false
   const state = useChatStore.getState()
   if (state.activeThreadId !== input.threadId || state.route !== 'chat') return false
-  const gesture = (await appSandboxApi()?.consumeGesture(input.instanceId)) === true
-  if (!gesture) {
-    const confirmed = await confirmDialog(
-      i18n.t('common:appSurfaceFollowUpConfirm', { app: input.title?.trim() || input.appLabel }),
-      boundedPreview(prompt)
-    )
-    if (!confirmed) return false
-  }
-  if (useChatStore.getState().activeThreadId !== input.threadId) return false
-  return useChatStore.getState().sendMessage(prompt, 'agent', { expectedThreadId: input.threadId })
+  const confirmed = await confirmDialog(
+    i18n.t('common:appSurfaceFollowUpConfirm', { app: input.title?.trim() || input.appLabel }),
+    prompt
+  )
+  if (!confirmed) return false
+  const latest = useChatStore.getState()
+  if (latest.activeThreadId !== input.threadId || latest.route !== 'chat') return false
+  return latest.sendMessage(prompt, 'agent', { expectedThreadId: input.threadId })
 }
 
 export async function openAppLink(input: { instanceId: string; url: string; appLabel: string }): Promise<boolean> {

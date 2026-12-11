@@ -90,6 +90,7 @@ export class ProjectBoardService {
   async snapshot(input: {
     workspace: string
     includeArchived?: boolean
+    threadId?: string
     cursor?: string
     readOnly?: boolean
   }): Promise<ProjectBoardSnapshotResponse> {
@@ -155,13 +156,15 @@ export class ProjectBoardService {
     const workspaceRoot = await canonicalWorkspaceRoot(request.workspace)
     const now = this.options.nowIso()
     const id = request.id ?? this.options.ids.next('board')
+    if (request.threadId) await this.boardThread(workspaceRoot, request.threadId)
     if (request.id) {
       const existing = (await this.options.store.read(workspaceRoot, { repair: false })).document.manualCards[id]
-      if (existing) return this.snapshotCanonical(workspaceRoot, {})
+      if (existing) return this.snapshotCanonical(workspaceRoot, { threadId: request.threadId })
     }
     await this.mutate(workspaceRoot, request.expectedRevision, (document) => {
       const card: ManualProjectBoardCard = {
         id,
+        ...(request.threadId ? { threadId: request.threadId } : {}),
         title: request.title,
         description: request.description,
         status: request.status,
@@ -173,8 +176,8 @@ export class ProjectBoardService {
       }
       document.manualCards[id] = card
       return document
-    })
-    return this.snapshotCanonical(workspaceRoot, {})
+    }, undefined, request.threadId)
+    return this.snapshotCanonical(workspaceRoot, { threadId: request.threadId })
   }
 
   async patchManualCard(
@@ -183,9 +186,10 @@ export class ProjectBoardService {
   ): Promise<ProjectBoardSnapshotResponse> {
     const workspaceRoot = await canonicalWorkspaceRoot(request.workspace)
     const now = this.options.nowIso()
+    if (request.threadId) await this.boardThread(workspaceRoot, request.threadId)
     await this.mutate(workspaceRoot, request.expectedRevision, (document) => {
       const current = document.manualCards[cardId]
-      if (!current) throw new ProjectBoardNotFoundError(`manual board card not found: ${cardId}`)
+      if (!current || (request.threadId && current.threadId !== request.threadId)) throw new ProjectBoardNotFoundError(`manual board card not found: ${cardId}`)
       document.manualCards[cardId] = {
         ...current,
         ...(request.title !== undefined ? { title: request.title } : {}),
@@ -197,8 +201,8 @@ export class ProjectBoardService {
         updatedAt: now
       }
       return document
-    })
-    return this.snapshotCanonical(workspaceRoot, {})
+    }, undefined, request.threadId)
+    return this.snapshotCanonical(workspaceRoot, { threadId: request.threadId })
   }
 
   async deleteManualCard(
@@ -222,7 +226,8 @@ export class ProjectBoardService {
     request: PatchProjectBoardTodoOverlayRequest
   ): Promise<ProjectBoardSnapshotResponse> {
     const workspaceRoot = await canonicalWorkspaceRoot(request.workspace)
-    const threads = await this.boardThreads(workspaceRoot)
+    if (request.threadId && request.threadId !== threadId) throw new ProjectBoardNotFoundError('Plan task is outside this conversation')
+    const threads = request.threadId ? [await this.boardThread(workspaceRoot, threadId)] : await this.boardThreads(workspaceRoot)
     const thread = threads.find((candidate) => candidate.id === threadId)
     const todo = thread?.todos?.items.find((candidate) =>
       candidate.id === todoId && candidate.source?.kind === 'plan')
@@ -240,8 +245,8 @@ export class ProjectBoardService {
         updatedAt: now
       }
       return document
-    }, threads)
-    return this.snapshotCanonical(workspaceRoot, {})
+    }, threads, request.threadId)
+    return this.snapshotCanonical(workspaceRoot, { threadId: request.threadId })
   }
 
   /** Board-only archive flag for a dispatch card; the dispatch record is left untouched. */
@@ -251,14 +256,21 @@ export class ProjectBoardService {
   ): Promise<ProjectBoardSnapshotResponse> {
     const workspaceRoot = await canonicalWorkspaceRoot(request.workspace)
     const now = this.options.nowIso()
+    if (request.threadId) {
+      await this.boardThread(workspaceRoot, request.threadId)
+      const intents = await this.dispatchSources?.dispatchIntents.list(request.threadId)
+      if (!intents?.some((intent) => intent.intentId === intentId && intent.source.threadId === request.threadId)) {
+        throw new ProjectBoardNotFoundError('Dispatch task is outside this conversation')
+      }
+    }
     await this.mutate(workspaceRoot, request.expectedRevision, (document) => {
       document.dispatchOverlays = {
         ...(document.dispatchOverlays ?? {}),
         [intentId]: { archived: request.archived, updatedAt: now }
       }
       return document
-    })
-    return this.snapshotCanonical(workspaceRoot, {})
+    }, undefined, request.threadId)
+    return this.snapshotCanonical(workspaceRoot, { threadId: request.threadId })
   }
 
   async patchCardStatuses(
@@ -403,8 +415,14 @@ export class ProjectBoardService {
     workspaceRoot: string,
     expectedRevision: number,
     update: (document: ProjectBoardDocumentV1) => ProjectBoardDocumentV1,
-    knownThreads?: ThreadSummary[]
+    knownThreads?: ThreadSummary[],
+    threadId?: string
   ): Promise<void> {
+    // A conversation view cannot identify orphaned overlays belonging to other threads.
+    if (threadId) {
+      await this.options.store.mutate(workspaceRoot, expectedRevision, update)
+      return
+    }
     const threads = knownThreads ?? await this.boardThreads(workspaceRoot)
     const activeOverlayKeys = todoOverlayKeys(threads)
     const cutoff = Date.now() - ORPHAN_OVERLAY_RETENTION_MS
@@ -420,11 +438,11 @@ export class ProjectBoardService {
 
   private async snapshotCanonical(
     workspaceRoot: string,
-    input: { includeArchived?: boolean; cursor?: string; readOnly?: boolean }
+    input: { threadId?: string; includeArchived?: boolean; cursor?: string; readOnly?: boolean }
   ): Promise<ProjectBoardSnapshotResponse> {
     const startedAt = performance.now()
     const read = await this.options.store.read(workspaceRoot, { repair: input.readOnly !== true })
-    const projection = await this.allCards(workspaceRoot, read.document)
+    const projection = await this.allCards(workspaceRoot, read.document, input.threadId)
     const allCards = projection.cards
     const counts = countCards(allCards)
     const visible = input.includeArchived ? allCards : allCards.filter((card) => !card.archived)
@@ -454,14 +472,16 @@ export class ProjectBoardService {
   private async allCards(
     workspaceRoot: string,
     document: ProjectBoardDocumentV1,
-    knownThreads?: ThreadSummary[]
+    threadId?: string
   ): Promise<{
     cards: ProjectBoardCard[]
     planFiles: number
     metadataCacheHits: number
   }> {
-    const threads = knownThreads ?? await this.boardThreads(workspaceRoot)
-    const cards: ProjectBoardCard[] = Object.values(document.manualCards).map((card) => projectManualCard(workspaceRoot, card))
+    const threads = threadId ? [await this.boardThread(workspaceRoot, threadId)] : await this.boardThreads(workspaceRoot)
+    const cards: ProjectBoardCard[] = Object.values(document.manualCards)
+      .filter((card) => !threadId || card.threadId === threadId)
+      .map((card) => projectManualCard(workspaceRoot, card))
     const planPaths = new Set<string>()
     for (const thread of threads) {
       for (const todo of thread.todos?.items ?? []) {
@@ -512,6 +532,7 @@ export class ProjectBoardService {
     const dispatchCards = await projectDispatchBoardCards({
       workspaceRoot,
       threads,
+      threadId,
       dispatchSeqs: document.dispatchSeqs ?? {},
       dispatchOverlays: document.dispatchOverlays ?? {},
       sources: this.dispatchSources
@@ -522,6 +543,27 @@ export class ProjectBoardService {
       planFiles: planPaths.size,
       metadataCacheHits: loadedMetadata.cacheHits
     }
+  }
+
+  private async boardThread(workspaceRoot: string, threadId: string): Promise<ThreadSummary> {
+    const store = this.options.threadStore
+    const thread = await (store.getMetadata ? store.getMetadata(threadId) : store.get(threadId))
+    if (!thread || thread.id !== threadId || thread.status === 'deleted' || !thread.workspace ||
+        !threadMembershipMatchesProject(await this.membership(thread), workspaceRoot)) {
+      throw new ProjectBoardNotFoundError('Conversation not found in this workspace')
+    }
+    return thread
+  }
+
+  private async membership(thread: ThreadSummary): Promise<BoardThreadMembership> {
+    const rawWorkspace = thread.workspace ?? ''
+    let resolved = this.membershipPathCache.get(rawWorkspace)
+    if (!resolved) {
+      const workspace = await resolveWorkspacePath(rawWorkspace)
+      resolved = { workspace, gitProjectRoot: await gitProjectRootForWorktree(workspace) }
+      setBoundedCache(this.membershipPathCache, rawWorkspace, resolved, 512)
+    }
+    return { thread, ...resolved }
   }
 
   private async boardThreads(workspaceRoot: string): Promise<ThreadSummary[]> {
@@ -539,16 +581,7 @@ export class ProjectBoardService {
         thread.status !== 'deleted' &&
         thread.relation !== 'side' &&
         thread.agentSurface !== 'write')
-      return Promise.all(candidates.map(async (thread) => {
-        const rawWorkspace = thread.workspace ?? ''
-        let resolved = this.membershipPathCache.get(rawWorkspace)
-        if (!resolved) {
-          const workspace = await resolveWorkspacePath(rawWorkspace)
-          resolved = { workspace, gitProjectRoot: await gitProjectRootForWorktree(workspace) }
-          setBoundedCache(this.membershipPathCache, rawWorkspace, resolved, 512)
-        }
-        return { thread, ...resolved }
-      }))
+      return Promise.all(candidates.map((thread) => this.membership(thread)))
     })().finally(() => {
       if (this.membershipsInFlight === task) this.membershipsInFlight = null
     })
@@ -568,7 +601,7 @@ export class ProjectBoardReadUnavailableError extends Error {
 function projectManualCard(workspaceRoot: string, card: ManualProjectBoardCard): ProjectBoardCard {
   return { id: `manual:${card.id}`, kind: 'manual', workspaceRoot, title: card.title,
     description: card.description, status: card.status, category: card.category, priority: card.priority,
-    archived: card.archived, updatedAt: card.updatedAt, source: { label: 'Manual' } }
+    archived: card.archived, updatedAt: card.updatedAt, source: { label: 'Manual', ...(card.threadId ? { threadId: card.threadId } : {}) } }
 }
 
 export { ProjectBoardBulkConflictError } from './project-board-bulk-status-support.js'

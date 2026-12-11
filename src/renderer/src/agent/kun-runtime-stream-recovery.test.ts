@@ -463,6 +463,133 @@ describe('KunRuntimeProvider', () => {
       expect(resolveKunApproval).not.toHaveBeenCalled()
     }
   })
+
+  it('drains trailing queued batches on graceful onSseEnd without dropping turn_completed (H46d)', async () => {
+    let onData: ((payload: { streamId: string; events: unknown[]; batchId?: string }) => void) | null = null
+    let onEnd: ((payload: { streamId: string }) => void) | null = null
+    let releaseFirstBatch!: () => void
+    const firstBatchGate = new Promise<void>((resolve) => { releaseFirstBatch = resolve })
+    const ackSse = vi.fn(async () => true)
+    const sink: ThreadEventSink = {
+      runEventBatch: async (work) => {
+        await firstBatchGate
+        return work()
+      },
+      onSeq: vi.fn(),
+      onDeltas: vi.fn(),
+      onUserMessage: vi.fn(),
+      onTool: vi.fn(),
+      onCompaction: vi.fn(),
+      onApproval: vi.fn(),
+      onUserInput: vi.fn(),
+      onUserInputStatus: vi.fn(),
+      onGoal: vi.fn(),
+      onTodos: vi.fn(),
+      onTurnComplete: vi.fn(),
+      onError: vi.fn()
+    }
+    installDsGui({
+      ackSse,
+      onSseEvent: vi.fn((handler) => {
+        onData = handler
+        return () => undefined
+      }),
+      onSseEnd: vi.fn((handler) => {
+        onEnd = handler
+        return () => undefined
+      }),
+      startSse: vi.fn(async (_threadId, _sinceSeq, streamId) => {
+        const sid = streamId ?? 'stream-1'
+        queueMicrotask(() => {
+          onData?.({
+            streamId: sid,
+            batchId: 'b1',
+            events: [{
+              kind: 'assistant_text_delta',
+              seq: 10,
+              item: {
+                id: 'item_1', turnId: 'turn_1', threadId: 'thr_1', role: 'assistant',
+                status: 'running', createdAt: 't1', kind: 'assistant_text', text: 'final chunk'
+              }
+            }]
+          })
+          onData?.({
+            streamId: sid,
+            batchId: 'b2',
+            events: [{ kind: 'turn_completed', seq: 11, threadId: 'thr_1', turnId: 'turn_1' }]
+          })
+          onEnd?.({ streamId: sid })
+        })
+        return { streamId: sid }
+      })
+    })
+
+    const sub = new KunRuntimeProvider().subscribeThreadEvents('thr_1', 9, sink, new AbortController().signal)
+    await Promise.resolve()
+    await Promise.resolve()
+    releaseFirstBatch()
+    await sub
+
+    expect(sink.onDeltas).toHaveBeenCalledTimes(1)
+    expect(sink.onTurnComplete).toHaveBeenCalledTimes(1)
+    expect(sink.onSeq).toHaveBeenCalledWith(10)
+    expect(sink.onSeq).toHaveBeenCalledWith(11)
+    expect(sink.onError).not.toHaveBeenCalled()
+    expect(ackSse).not.toHaveBeenCalled()
+  })
+
+  it('stops a zombie stream if aborted while startSse is pending and suppresses post-abort startSse error (H46d)', async () => {
+    let resolveStart!: (value: { streamId: string }) => void
+    const stopSse = vi.fn(async () => true)
+    const ac1 = new AbortController()
+    let capturedStreamId = ''
+    installDsGui({
+      stopSse,
+      startSse: vi.fn((_threadId, _sinceSeq, streamId) => {
+        capturedStreamId = streamId ?? 'stream-1'
+        return new Promise<{ streamId: string }>((resolve) => { resolveStart = resolve })
+      })
+    })
+    const makeSink = (): ThreadEventSink => ({
+      onSeq: vi.fn(),
+      onDeltas: vi.fn(),
+      onUserMessage: vi.fn(),
+      onTool: vi.fn(),
+      onCompaction: vi.fn(),
+      onApproval: vi.fn(),
+      onUserInput: vi.fn(),
+      onUserInputStatus: vi.fn(),
+      onGoal: vi.fn(),
+      onTodos: vi.fn(),
+      onTurnComplete: vi.fn(),
+      onError: vi.fn()
+    })
+
+    const sub1 = new KunRuntimeProvider().subscribeThreadEvents('thr_1', 0, makeSink(), ac1.signal)
+    ac1.abort()
+    await sub1
+    const stopsBeforeResolve = stopSse.mock.calls.length
+    resolveStart({ streamId: capturedStreamId })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(stopSse.mock.calls.length).toBeGreaterThan(stopsBeforeResolve)
+    expect(stopSse).toHaveBeenLastCalledWith(capturedStreamId)
+
+    let rejectStart!: (error: Error) => void
+    const ac2 = new AbortController()
+    const sink2 = makeSink()
+    installDsGui({
+      stopSse,
+      startSse: vi.fn(() => new Promise<{ streamId: string }>((_resolve, reject) => { rejectStart = reject }))
+    })
+    const sub2 = new KunRuntimeProvider().subscribeThreadEvents('thr_1', 0, sink2, ac2.signal)
+    ac2.abort()
+    await sub2
+    rejectStart(new Error('network reset after abort'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(sink2.onError).not.toHaveBeenCalled()
+  })
 })
 
 describe('registry', () => {

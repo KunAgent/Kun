@@ -221,7 +221,18 @@ function ArxivRow({
             {Math.round(item.relevance * 100)}%
           </span>
         ) : null}
-        <ImportButton input={item.arxivId} workspaceRoot={workspaceRoot} t={t} />
+        <ImportButton
+          input={item.arxivId}
+          meta={{
+            title: item.title,
+            authors: item.authors,
+            abstract: item.abstract,
+            year: item.publishedAt?.match(/\b\d{4}\b/)?.[0],
+            arxivId: item.arxivId
+          }}
+          workspaceRoot={workspaceRoot}
+          t={t}
+        />
       </div>
       {item.abstract ? <ExpandableAbstract text={item.abstract} /> : null}
       <div className="mt-2 flex items-center justify-end gap-1">
@@ -481,7 +492,18 @@ function FeedsPane({
                 ) : null}
               </div>
               {item.arxivId || item.doi ? (
-                <ImportButton input={item.arxivId ?? item.doi ?? ''} workspaceRoot={workspaceRoot} t={t} />
+                <ImportButton
+                  input={item.arxivId ?? item.doi ?? ''}
+                  meta={{
+                    title: item.title,
+                    abstract: item.summary,
+                    year: item.publishedAt ? shortDate(item.publishedAt).match(/\b\d{4}\b/)?.[0] : undefined,
+                    arxivId: item.arxivId,
+                    doi: item.doi
+                  }}
+                  workspaceRoot={workspaceRoot}
+                  t={t}
+                />
               ) : null}
             </div>
             {item.summary ? <ExpandableAbstract text={item.summary} /> : null}

@@ -19,6 +19,7 @@ import type {
 import { WriteMarkdownEditor } from '../write/WriteMarkdownEditor'
 import type { WriteRichEditorHandle } from '../../write/tiptap/WriteRichEditor'
 import { WriteRichEditor } from '../../write/tiptap/WriteRichEditor'
+import { WriteEditorErrorBoundary } from '../write/WriteEditorErrorBoundary'
 import { WRITE_SAFE_MARKDOWN_RENDER_MAX_CHARS } from '../../write/write-render-safety'
 import { WriteInlineAgent } from '../write/WriteInlineAgent'
 import type {
@@ -258,6 +259,9 @@ export function SddDraftEditorContent({
           }`}
         >
           {upgrading ? <div className="sdd-editor-progress" /> : null}
+          <WriteEditorErrorBoundary
+            resetKey={`${editorFilePath}:${content.length > WRITE_SAFE_MARKDOWN_RENDER_MAX_CHARS ? 'markdown' : 'rich'}`}
+          >
           {content.length > WRITE_SAFE_MARKDOWN_RENDER_MAX_CHARS ? (
             <WriteMarkdownEditor
               key={editorFilePath}
@@ -318,6 +322,7 @@ export function SddDraftEditorContent({
             onImagePasteError={(message) => setOperationStatus('error', message)}
           />
           )}
+          </WriteEditorErrorBoundary>
         </div>
       </div>
 

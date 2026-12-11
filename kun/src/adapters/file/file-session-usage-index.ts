@@ -13,6 +13,7 @@ import type {
   SessionUsageRecord
 } from '../../ports/session-store.js'
 import { atomicWriteFile } from './atomic-write.js'
+import { setBoundedMap } from '../../shared/bounded-collection.js'
 import {
   appendUsageIndexHashes,
   hashUsageIndexFile,
@@ -23,6 +24,7 @@ import {
 
 const DEFAULT_INDEX_MAX_RECORD_BYTES = 4 * 1024 * 1024
 const USAGE_INDEX_STATE_VERSION = 2
+const USAGE_INDEX_SNAPSHOT_MAX_THREADS = 256
 
 type UsageIndexCorruptionKind = 'invalid-json' | 'invalid-schema' | 'record-too-large'
 
@@ -135,7 +137,12 @@ export class FileSessionUsageIndex {
     }
     const next = appendRowsForEvent(event, state)
     const metadata = await this.appendRows(threadId, next.rows, next.state, snapshot.metadata)
-    this.snapshots.set(threadId, { statSignature: await this.currentIndexSignature(threadId), snapshot: { state: next.state, metadata } })
+    setBoundedMap(
+      this.snapshots,
+      threadId,
+      { statSignature: await this.currentIndexSignature(threadId), snapshot: { state: next.state, metadata } },
+      USAGE_INDEX_SNAPSHOT_MAX_THREADS
+    )
   }
 
   async loadUsageRecords(
@@ -246,12 +253,17 @@ export class FileSessionUsageIndex {
 
     const backfilled = await this.buildRowsFromEvents(threadId, snapshot.state)
     if (backfilled.rows.length === 0) {
-      this.snapshots.set(threadId, { statSignature, snapshot })
+      setBoundedMap(this.snapshots, threadId, { statSignature, snapshot }, USAGE_INDEX_SNAPSHOT_MAX_THREADS)
       return snapshot
     }
     const metadata = await this.appendRows(threadId, backfilled.rows, backfilled.state, snapshot.metadata)
     const current = { state: backfilled.state, metadata }
-    this.snapshots.set(threadId, { statSignature: await this.currentIndexSignature(threadId), snapshot: current })
+    setBoundedMap(
+      this.snapshots,
+      threadId,
+      { statSignature: await this.currentIndexSignature(threadId), snapshot: current },
+      USAGE_INDEX_SNAPSHOT_MAX_THREADS
+    )
     return current
   }
 
@@ -274,7 +286,12 @@ export class FileSessionUsageIndex {
     const metadata = metadataFromRows(rebuilt.rows)
     const completeMetadata = await this.replaceRowsAndState(threadId, rebuilt.rows, rebuilt.state, metadata)
     const snapshot = { state: rebuilt.state, metadata: completeMetadata }
-    this.snapshots.set(threadId, { statSignature: await this.currentIndexSignature(threadId), snapshot })
+    setBoundedMap(
+      this.snapshots,
+      threadId,
+      { statSignature: await this.currentIndexSignature(threadId), snapshot },
+      USAGE_INDEX_SNAPSHOT_MAX_THREADS
+    )
     return snapshot
   }
 

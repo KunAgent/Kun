@@ -5,7 +5,7 @@ import type { CommitmentAttention } from '../../contracts/collaboration-attentio
 import type { RoomStoredDocument } from '../../rooms/room-store.js'
 import type { RoomTaskExecution } from '../../rooms/room-runtime-types.js'
 import type { WorkbenchLink } from '../../contracts/workbench-links.js'
-import { roomFingerprint } from '../../rooms/room-service.js'
+import { roomFingerprint } from '../../rooms/room-fingerprint.js'
 import { followUpScope, followUpPolicyCurrent, type FollowUpState } from './state.js'
 
 export type FollowUpStage = 'stopping' | 'stopped' | 'recovery_required' | 'needs_approval' | 'needs_input' |

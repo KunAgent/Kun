@@ -20,7 +20,7 @@ async suspendGraphLeadTurn(this: TurnService, input: {
     /** Host shutdown retains ownership until AgentLoop finishes suspended accounting. */
     releaseLease?: boolean
   }): Promise<GraphLeadSuspensionResult> {
-    const turn = await this.getTurn(input.threadId, input.turnId)
+    const turn = await loadTurnMetadata(this, input.threadId, input.turnId)
     if (!turn || turn.status !== 'running' || turn.orchestration !== 'graph') return 'not_graph'
     const attached = await this['deps'].resolveGraphLeadRun?.(input)
     if (!attached) return this.suspendGraphPlanningTurn(input)
@@ -257,7 +257,7 @@ async graphRunOwnsLeadLimits(this: TurnService, input: {
     threadId: string
     turnId: string
   }): Promise<boolean> {
-    const turn = await this.getTurn(input.threadId, input.turnId)
+    const turn = await loadTurnMetadata(this, input.threadId, input.turnId)
     if (!turn || turn.status !== 'running' || turn.orchestration !== 'graph') return false
     const attached = await this['deps'].resolveGraphLeadRun?.(input)
     return attached?.terminal === false
@@ -379,4 +379,13 @@ async resumeGraphLeadTurn(this: TurnService, input: {
       finishAdmission()
     }
   },
+}
+
+async function loadTurnMetadata(service: TurnService, threadId: string, turnId: string) {
+  const threadStore = service['deps'].threadStore
+  if (threadStore.getMetadata) {
+    const thread = await threadStore.getMetadata(threadId)
+    return thread?.turns.find((candidate) => candidate.id === turnId) ?? null
+  }
+  return service.getTurn(threadId, turnId)
 }

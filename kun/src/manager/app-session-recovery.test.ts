@@ -328,4 +328,97 @@ describe('orphaned application Manager recovery', () => {
       .rejects.toThrow('cancelled')
     expect(identity.runtimeProcessIsAlive(f.child.pid!)).toBe(true)
   })
+
+  it.each([false, true])('recovers legacy co-hosted Runtime records sharing the Manager PID and birth identity (unpublished Manager: %s)', async (missingDiscovery) => {
+    const f = await fixture()
+    await f.reservation.recordProcess({ pid: f.child.pid!, instanceId: 'hosted-runtime-1' })
+    await f.reservation.recordProcess({ pid: f.child.pid!, instanceId: 'hosted-runtime-2' })
+    const externalRuntime = await childProcess()
+    await f.reservation.recordProcess({ pid: externalRuntime.pid!, instanceId: 'external-runtime' })
+    if (missingDiscovery) await rm(join(f.profile.controlDir, 'manager.json'))
+    const kill = process.kill.bind(process)
+    const signals: Array<{ pid: number; signal: string | number | undefined }> = []
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal && signal !== 0) {
+        signals.push({ pid, signal })
+        if (pid === f.child.pid) {
+          expect(identity.runtimeProcessIsAlive(externalRuntime.pid!)).toBe(false)
+        }
+      }
+      return kill(pid, signal)
+    })
+    await f.recover()
+    expect(identity.runtimeProcessIsAlive(externalRuntime.pid!)).toBe(false)
+    expect(identity.runtimeProcessIsAlive(f.child.pid!)).toBe(false)
+    expect(signals.filter(({ pid }) => pid === f.child.pid).map(({ signal }) => signal)).toEqual(['SIGTERM'])
+    expect(await readManagerHandoffDiscoveryStrict(f.profile.controlDir)).toBeNull()
+    const next = await acquireAppSessionReservation({ ...f.profile, owner: {
+      ...f.owner, ownerSessionId: randomUUID(), ownerPid: process.pid,
+      ownerProcessIdentity: identity.requireRuntimeProcessIdentity()
+    } })
+    await next.release()
+  })
+
+  it('refuses a legacy co-hosted Runtime record missing from any claim', async () => {
+    const f = await fixture()
+    await f.reservation.recordProcess({ pid: f.child.pid!, instanceId: 'hosted-runtime-1' })
+    await rm(join(f.claims[0]!, 'process-hosted-runtime-1.json'))
+    await expect(f.recover()).rejects.toThrow('do not match all profile reservations')
+    expect(identity.runtimeProcessIsAlive(f.child.pid!)).toBe(true)
+  })
+
+  it('stops escalation if a co-hosted Runtime record changes across all claims during recovery', async () => {
+    const f = await fixture({ ignoreTerm: true })
+    await f.reservation.recordProcess({ pid: f.child.pid!, instanceId: 'hosted-runtime-1' })
+    const kill = process.kill.bind(process)
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === f.child.pid && signal === 'SIGTERM') {
+        for (const claim of f.claims) {
+          const path = join(claim, 'process-hosted-runtime-1.json')
+          writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), instanceId: 'hosted-runtime-mutated' }))
+        }
+      }
+      return kill(pid, signal)
+    })
+    await expect(f.recover()).rejects.toThrow('Application participants changed during recovery')
+    expect(identity.runtimeProcessIsAlive(f.child.pid!)).toBe(true)
+  })
+
+  it('refuses duplicate PID records with conflicting birth identities when liveness fails closed', async () => {
+    const f = await fixture()
+    await f.reservation.recordProcess({ pid: f.child.pid!, instanceId: 'hosted-runtime-1' })
+    for (const claim of f.claims) {
+      const path = join(claim, 'process-hosted-runtime-1.json')
+      const record = JSON.parse(await readFile(path, 'utf8'))
+      await writeFile(path, JSON.stringify({ ...record, processIdentity: 'previous-incarnation' }))
+    }
+    vi.spyOn(identity, 'runtimeProcessIsAlive').mockImplementation((pid) => pid === f.child.pid)
+    await expect(f.recover()).rejects.toThrow(`birth identities conflict for pid ${f.child.pid}`)
+    expect(f.child.exitCode).toBeNull()
+    expect(f.child.signalCode).toBeNull()
+  })
+
+  it('refuses multiple Manager participant records sharing one PID', async () => {
+    const f = await fixture()
+    await f.reservation.recordProcess({ pid: f.child.pid!, instanceId: 'manager-2' })
+    await expect(f.recover()).rejects.toThrow(`Multiple Manager participant records share pid ${f.child.pid}`)
+    expect(identity.runtimeProcessIsAlive(f.child.pid!)).toBe(true)
+  })
+
+  it('refuses multiple non-Manager Runtime records sharing one PID without a Manager record', async () => {
+    const f = await fixture()
+    const runtime = await childProcess()
+    await f.reservation.recordProcess({ pid: runtime.pid!, instanceId: 'runtime-a' })
+    await f.reservation.recordProcess({ pid: runtime.pid!, instanceId: 'runtime-b' })
+    await expect(f.recover()).rejects.toThrow(`Conflicting Runtime participant records share pid ${runtime.pid}`)
+    expect(identity.runtimeProcessIsAlive(runtime.pid!)).toBe(true)
+    expect(identity.runtimeProcessIsAlive(f.child.pid!)).toBe(true)
+  })
+
+  it('ignores leftover atomicWriteFile .tmp files in claim directories during recovery', async () => {
+    const f = await fixture()
+    await writeFile(join(f.claims[0]!, 'process-manager-1.json.999.1.tmp'), '{"pid":')
+    await f.recover()
+    expect(identity.runtimeProcessIsAlive(f.child.pid!)).toBe(false)
+  })
 })

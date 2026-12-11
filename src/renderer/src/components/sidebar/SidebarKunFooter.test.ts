@@ -42,6 +42,7 @@ describe('Sidebar Kun footer', () => {
     await act(async () => root.unmount())
     container.remove()
     setReactActEnvironment(false)
+    vi.unstubAllGlobals()
   })
 
   it('shows the runtime state beside the Kun face and calls a custom open handler', async () => {
@@ -58,7 +59,8 @@ describe('Sidebar Kun footer', () => {
     expect(onOpen).toHaveBeenCalledOnce()
   })
 
-  it('opens the wardrobe page, shows it selected, and goes back on a second click', async () => {
+  it('opens the remote wardrobe page, shows it selected, and goes back on a second click', async () => {
+    vi.stubGlobal('kunGui', { isRemoteWeb: true })
     useChatStore.setState({ route: 'write' })
     useWardrobeRoute.setState({ returnRoute: 'chat' })
     await act(async () => root.render(createElement(SidebarKunStatus)))

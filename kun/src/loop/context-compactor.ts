@@ -250,7 +250,7 @@ export class ContextCompactor {
     // complete batch group of the active turn, so its earlier completed
     // dispatches become the foldable head while the newest interaction stays
     // verbatim in the tail.
-    if (activeTurnPin >= 0 && tailStart > 0) {
+    if (activeTurnPin >= 0 && tailStart >= 0) {
       const pinned = history.slice(0, tailStart)
       const summariesOnly = pinned.every((item) => item.kind === 'compaction')
       if (summariesOnly) {
@@ -313,7 +313,7 @@ export class ContextCompactor {
     // history. Provider usage counters can remain above a threshold after a
     // successful compaction (notably when cached tokens are cumulative), which
     // used to create a fresh compaction item on every following model step.
-    if (head.length > 0 && head.every((item) => item.kind === 'compaction')) {
+    if (head.length === 0 || head.every((item) => item.kind === 'compaction')) {
       return {
         next: unchangedNext,
         summaryItem: makeCompactionItem({

@@ -1,5 +1,5 @@
-# Dot-sourced only by the clean-CI installer smoke. This exercises the compiled
-# --updated path, not a real cross-version upgrade or a normal desktop launch.
+# Dot-sourced only by the clean-CI installer smoke. These tests exercise the
+# compiled installer, not a real cross-version upgrade or normal desktop launch.
 # Runtime health data is temporary; Electron may write disposable CI-profile caches.
 function Resolve-SmokeExpectedVersion([string]$Value) {
   if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:KUN_APP_VERSION }
@@ -9,6 +9,50 @@ function Resolve-SmokeExpectedVersion([string]$Value) {
   }
   if ([string]::IsNullOrWhiteSpace($Value)) { throw 'The expected release version is required.' }
   return $Value.Trim()
+}
+
+function Invoke-SmokeManualOverwriteWithRestrictedParent {
+  $source = $script:installLocation
+  Assert-True ($source.StartsWith($script:root + '\', [StringComparison]::OrdinalIgnoreCase)) `
+    'The manual overwrite smoke must own its temporary installation.'
+  Find-KunRegistration
+  $parent = Split-Path -Parent $source
+  $originalAcl = Get-Acl -LiteralPath $parent
+  $restrictedAcl = Get-Acl -LiteralPath $parent
+  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+  # This-directory-only deny: the child remains writable without granting elevation.
+  $restrictedAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+    $sid, [Security.AccessControl.FileSystemRights]::CreateDirectories,
+    [Security.AccessControl.AccessControlType]::Deny
+  ))
+  $probe = Join-Path $parent ('denied-probe-' + [Guid]::NewGuid().ToString('N'))
+  $sentinel = Join-Path $source 'smoke-manual-user-file.txt'
+  $contents = 'manual overwrite user bytes ' + [Guid]::NewGuid().ToString('N')
+  $beforeLog = (Get-Content -LiteralPath $script:diagnosticPath -Raw).Length
+  try {
+    Set-Acl -LiteralPath $parent -AclObject $restrictedAcl
+    $denied = $false
+    try {
+      [IO.Directory]::CreateDirectory($probe) | Out-Null
+    } catch {
+      $denied = $_.Exception.GetBaseException() -is [UnauthorizedAccessException]
+    }
+    Assert-True $denied 'The fixture must deny creation of new sibling directories.'
+    [IO.File]::WriteAllText($sentinel, $contents)
+    Invoke-CheckedProcess 'restricted-parent-manual-overwrite' $script:InstallerPath @('/S', '/currentuser')
+    Find-KunRegistration
+    Assert-True ([IO.File]::ReadAllText($sentinel) -ceq $contents) 'Manual overwrite changed user bytes.'
+    Assert-True (Test-Path -LiteralPath (Join-Path $source 'Kun.exe') -PathType Leaf) 'Manual overwrite did not publish the payload.'
+    $log = (Get-Content -LiteralPath $script:diagnosticPath -Raw).Substring($beforeLog)
+    $stagePattern = 'CLEANUP_STAGING path=' + [regex]::Escape($source.TrimEnd('\') + '\.kun-cleanup-') + '[0-9a-f]{12} insideSource=True'
+    foreach ($marker in @('SUCCESS action=Prepare', 'SUCCESS action=FallbackCleanup', 'SUCCESS action=Restore')) {
+      Assert-True ($log.Contains($marker)) "Manual overwrite is missing native marker: $marker"
+    }
+    Assert-True ($log -match $stagePattern) 'Manual overwrite did not stage inside its existing target.'
+    Assert-True (@(Get-ChildItem -LiteralPath $source -Force -Filter '.kun-*').Count -eq 0) 'Manual overwrite left staging or preservation data.'
+  } finally {
+    Set-Acl -LiteralPath $parent -AclObject $originalAcl
+  }
 }
 
 function Invoke-SmokeAutomaticUpdate([string]$Scenario) {

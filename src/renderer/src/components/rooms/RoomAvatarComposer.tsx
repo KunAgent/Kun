@@ -1,7 +1,17 @@
 import { useWardrobe, requireKunAppearanceLogin } from './room-wardrobe'
 import { WardrobeGuestCard } from '../wardrobe/WardrobeGuest'
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Ban, Check, Lock, PaintBucket, Palette, RotateCcw, Smile, Sparkles, Upload, type LucideIcon } from 'lucide-react'
+import {
+  Ban,
+  Check,
+  PaintBucket,
+  Palette,
+  RotateCcw,
+  Smile,
+  Upload,
+  type LucideIcon
+} from 'lucide-react'
+import { KubaiLockKeyhole as Lock, KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   KUN_AVATAR_CATALOG, KUN_AVATAR_DEFAULT_PARTS, KUN_AVATAR_PRESETS, KUN_AVATAR_SCENES,
@@ -49,11 +59,12 @@ export function editableKunAvatarParts(avatar: RoomAvatarReference | null | unde
  * With a wardrobe, unowned items show as locked silhouettes that only preview.
  */
 export function RoomAvatarComposer({ id, label, avatar, user = false, disabled = false, photo = false,
-  preview, previewControls, wardrobe = null, onChange, onUpload, onSeen }: {
+  preview, previewControls, wardrobe = null, showRewards = true, onChange, onUpload, onSeen }: {
   id: string; label: string; avatar?: RoomAvatarReference | null; user?: boolean; disabled?: boolean
   photo?: boolean; preview?: ReactNode; previewControls?: ReactNode
   /** Null means nothing is locked. */
   wardrobe?: KunWardrobe | null
+  showRewards?: boolean
   onChange: (avatar: RoomAvatarReference | null) => void; onUpload: () => void
   onSeen?: (keys: string[]) => void
 }) {
@@ -83,14 +94,14 @@ export function RoomAvatarComposer({ id, label, avatar, user = false, disabled =
   const tryOn = (next: KunAvatarParts | null) => { if (!disabled) setTrying(next) }
   // "New" marks fade once the user has looked at that shelf for a moment.
   useEffect(() => {
-    if (!wardrobe || !onSeen) return
+    if (!showRewards || !wardrobe || !onSeen) return
     const keys = category === 'preset' ? wardrobe.roles.map((role) => 'card/' + role)
       : isAccessory(category) ? KUN_AVATAR_CATALOG[category].map((part) => kunWardrobeItemKey(category, part.id)).filter((key) => (wardrobe.items[key] ?? 0) > 0) : []
     const unseen = keys.filter((key) => !wardrobe.seen.includes(key))
     if (!unseen.length) return
     const timer = setTimeout(() => onSeen(unseen), 2000)
     return () => clearTimeout(timer)
-  }, [category, wardrobe, onSeen])
+  }, [category, wardrobe, showRewards, onSeen])
   const card = (key: string, text: string, selected: boolean, art: ReactNode, onClick: () => void, look?: KunAvatarParts,
     details?: { rarity: KunAvatarRarity; flavor: string }, extras: CardExtras = {}) => (
     <button key={key} type="button" className="rooms-avatar-composer-option" disabled={disabled}
@@ -126,7 +137,7 @@ export function RoomAvatarComposer({ id, label, avatar, user = false, disabled =
   }
   const items = () => {
     if (category === 'preset') {
-      return KUN_AVATAR_PRESETS.filter((preset) => !ownedOnly || lit(preset.id)).map((preset) => {
+      return KUN_AVATAR_PRESETS.filter((preset) => (showRewards && !ownedOnly) || lit(preset.id)).map((preset) => {
         const open = lit(preset.id)
         const total = kunWardrobePartKeys(preset.parts).length
         const have = wardrobe ? total - kunWardrobeMissingParts(wardrobe, preset.parts).length : total
@@ -140,7 +151,7 @@ export function RoomAvatarComposer({ id, label, avatar, user = false, disabled =
           active && (avatar?.kind === 'builtin' ? avatar.id === preset.id : avatar?.kind === 'composed' &&
             canonicalKunAvatarKey(parts) === canonicalKunAvatarKey(preset.parts)),
           look(preset.parts), () => choose(composed({ ...preset.parts })), preset.parts, undefined,
-          { fresh: fresh('card/' + preset.id), meta: wardrobe ? t('roomsWardrobeLit') : undefined })
+          showRewards ? { fresh: fresh('card/' + preset.id), meta: wardrobe ? t('roomsWardrobeLit') : undefined } : undefined)
       })
     }
     if (category === 'color' || category === 'face') {
@@ -179,7 +190,7 @@ export function RoomAvatarComposer({ id, label, avatar, user = false, disabled =
     return <>
       {card('none', t('roomsAvatarNone'), active && !parts[slot], <Ban size={22} aria-hidden="true" />,
         () => edit(slot, undefined), updateKunAvatarPart(parts, slot, undefined).parts)}
-      {KUN_AVATAR_CATALOG[slot].filter((part) => !ownedOnly || owns(slot, part.id)).map((part) => {
+      {KUN_AVATAR_CATALOG[slot].filter((part) => (showRewards && !ownedOnly) || owns(slot, part.id)).map((part) => {
         const worn = active && parts[slot] === part.id
         const owned = owns(slot, part.id), key = kunWardrobeItemKey(slot, part.id)
         // An item not found yet keeps its secret: no art, no name, no try-on.
@@ -191,8 +202,8 @@ export function RoomAvatarComposer({ id, label, avatar, user = false, disabled =
         const art = <RoomAvatarItemArt category={slot} id={part.id} size={60} />
         return card(part.id, part.label[language], worn, art,
           () => edit(slot, worn ? undefined : part.id), updateKunAvatarPart(parts, slot, part.id).parts,
-          { rarity: part.rarity, flavor: part.flavor[language] },
-          { fresh: fresh(key), copies: wardrobe?.items[key] })
+          showRewards ? { rarity: part.rarity, flavor: part.flavor[language] } : undefined,
+          showRewards ? { fresh: fresh(key), copies: wardrobe?.items[key] } : undefined)
       })}
     </>
   }
@@ -202,13 +213,16 @@ export function RoomAvatarComposer({ id, label, avatar, user = false, disabled =
   const owned = wardrobe && isAccessory(category) ? KUN_AVATAR_CATALOG[category].filter((part) => owns(category, part.id)).length
     : wardrobe && category === 'preset' ? KUN_AVATAR_PRESETS.filter((preset) => lit(preset.id)).length : null
   const random = () => choose(composed(randomKunAvatarParts(Math.random, wardrobe ? (slot, partId) => kunWardrobeOwns(wardrobe, slot, partId) : undefined)))
-  if (access.mode === 'guest') return <WardrobeGuestCard />
+  if (access.mode === 'guest') return showRewards ? <WardrobeGuestCard /> : (
+    <button type="button" className="rooms-run-primary" disabled={disabled}
+      onClick={requireKunAppearanceLogin}>{t('kunAccountGuestSignIn')}</button>
+  )
   return <div className="rooms-avatar-composer">
     <div className="rooms-avatar-studio">
       <RoomAvatarStage id={id} label={label} user={user} avatar={avatar} parts={parts} trying={trying} active={active}
-        preview={preview} previewControls={previewControls} notice={notice} disabled={disabled} language={language}
+        preview={preview} previewControls={previewControls} notice={notice} disabled={disabled} language={language} showRewards={showRewards}
         onSlot={selectTab} onRemove={(slot) => edit(slot, undefined)} onRandom={random} />
-      <section className="rooms-avatar-wardrobe" aria-label={t('roomsAvatarWardrobe')}>
+      <section className="rooms-avatar-wardrobe" aria-label={t(showRewards ? 'roomsAvatarWardrobe' : 'roomsAvatarCustomize')}>
         <div className="rooms-avatar-wardrobe-tabs" role="tablist" aria-label={t('roomsAvatarCustomize')} onKeyDown={moveTab}>
           {tabs.map((tab) => <button key={tab.id} type="button" role="tab" id={`${base}-tab-${tab.id}`} data-avatar-tab={tab.id}
             aria-selected={category === tab.id} aria-controls={panel} tabIndex={category === tab.id ? 0 : -1}
@@ -218,10 +232,10 @@ export function RoomAvatarComposer({ id, label, avatar, user = false, disabled =
         </div>
         <p className="rooms-avatar-wardrobe-hint">
           <strong>{t(categories[category])}</strong>
-          {owned !== null ? <span>{t('roomsWardrobeOwned', { owned, total: count })}</span>
-            : count ? <span>{t('roomsAvatarItemCount', { count })}</span> : null}
-          <span>{t(category === 'bg' ? 'roomsAvatarBackdropHint' : 'roomsAvatarWardrobeHint')}</span>
-          {owned !== null ? <label className="rooms-avatar-wardrobe-filter">
+          {showRewards && owned !== null ? <span>{t('roomsWardrobeOwned', { owned, total: count })}</span>
+            : showRewards && count ? <span>{t('roomsAvatarItemCount', { count })}</span> : null}
+          {category === 'bg' || showRewards ? <span>{t(category === 'bg' ? 'roomsAvatarBackdropHint' : 'roomsAvatarWardrobeHint')}</span> : null}
+          {showRewards && owned !== null ? <label className="rooms-avatar-wardrobe-filter">
             <input type="checkbox" checked={ownedOnly} onChange={(event) => setOwnedOnly(event.target.checked)} />{t('roomsWardrobeOwnedOnly')}
           </label> : null}
         </p>

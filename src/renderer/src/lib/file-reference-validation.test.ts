@@ -150,4 +150,16 @@ describe('file reference validation cache', () => {
     const href = tree.children[0]?.properties?.href as string | undefined
     expect(parseFileReferenceHref(href)).toEqual({ path: '/tmp/colab-kun-sidebar.png' })
   })
+
+  it('scans long repetitive slash-separated prose without quadratic backtracking', () => {
+    const noExt = '/a '.repeat(20_000)
+    const withTrailing = `${'/a '.repeat(20_000)}src/main.ts:7`
+    const started = performance.now()
+    expect(findFileReferences(noExt)).toEqual([])
+    const matches = findFileReferences(withTrailing)
+    const elapsedMs = performance.now() - started
+
+    expect(matches.at(-1)?.target).toEqual({ path: expect.stringContaining('src/main.ts'), line: 7 })
+    expect(elapsedMs).toBeLessThan(500)
+  })
 })

@@ -1,6 +1,6 @@
 import { GMAIL_CONVERSATION_RECIPIENT } from '../../contracts/gmail.js'
 import { modelRequestCapacityFailure } from './model-request-capacity.js'
-import { refusedBeforeGeneration } from './codex-socket.js'
+import { codexPreGenerationRefusal } from './codex-socket.js'
 import { serialToolStream } from './serial-tool-stream.js'
 import { observeModelAttempts } from './model-attempt-observer.js'
 import type { GoogleWorkspaceModelFence, ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
@@ -16,7 +16,7 @@ import {
   rateLimitRecoverySuffix,
   retryDelayForBudget
 } from './failure-reason.js'
-import type { ChatCompletionResponse } from './compat-model-types.js'
+import type { ChatCompletionResponse, CompatPostResult } from './compat-model-types.js'
 import {
   buildModelEndpointUrl,
   ignoreModelTraceFailure,
@@ -221,7 +221,8 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
     let attemptOrdinal = 0
     const post = (
       requestBody: Record<string, unknown>,
-      reason: 'initial' | 'transport_retry' | 'credential_refresh' | 'stream_options_fallback' | 'request_fallback'
+      reason: 'initial' | 'transport_retry' | 'credential_refresh' | 'stream_options_fallback' | 'request_fallback',
+      codex?: { retryWebSocket?: boolean; codexFallbackReason?: string }
     ) => this.postChatCompletion(url, headers, requestBody, request.abortSignal, {
       round,
       request,
@@ -229,6 +230,7 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       attempt: ++attemptOrdinal,
       reason,
       apiKey: credentials.apiKey,
+      ...codex,
       ...(request.gatewayRouting ? { gatewayRouting: request.gatewayRouting } : {}),
       ...(request.paperReadOnly ? { paperReadOnly: request.paperReadOnly } : {}),
       ...(request.googleWorkspaceData ? { googleWorkspaceData: request.googleWorkspaceData } : {}),
@@ -237,17 +239,59 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       beforeWireDispatch: request.beforeWireDispatch,
       onWireDispatch: request.onWireDispatch
     })
+    const maxWebSocketRetries = Math.min(5, maxRetryAttempts)
+    let webSocketRetries = 0
+    const retryCodex = async function* (
+      refusal: { code: string; retryWebSocket: boolean }, afterStreamInterruption: boolean
+    ): AsyncGenerator<ModelStreamChunk, { result: CompatPostResult; viaHttp: boolean } | undefined> {
+      while (!request.abortSignal.aborted) {
+        if (!refusal.retryWebSocket || webSocketRetries >= maxWebSocketRetries) {
+          if (afterStreamInterruption) {
+            yield { kind: 'retrying', attempt: 1, maxAttempts: 1, delayMs: 0, reason: 'stream_transport',
+              failureSummary: 'ChatGPT WebSocket unavailable; retrying once over HTTP.' }
+            if (request.abortSignal.aborted) return
+          }
+          const codexFallbackReason = afterStreamInterruption ? 'stream_interrupted' : refusal.code
+          return { result: await post(body, 'request_fallback', { codexFallbackReason }), viaHttp: true }
+        }
+        const delayMs = Math.min(5_000, exponentialRetryDelayMs(retry.initialDelayMs, webSocketRetries))
+        yield { kind: 'retrying', attempt: ++webSocketRetries, maxAttempts: maxWebSocketRetries, delayMs,
+          reason: afterStreamInterruption ? 'stream_transport' : 'network',
+          failureSummary: `ChatGPT WebSocket: ${refusal.code}` }
+        if (await sleepWithAbort(delayMs, request.abortSignal) || request.abortSignal.aborted) return
+        const result = await post(body, 'transport_retry', { retryWebSocket: true })
+        if (result.kind === 'response') {
+          const nextRefusal = codexPreGenerationRefusal(result.response)
+          if (nextRefusal) {
+            void result.response.body?.cancel().catch(() => {})
+            refusal = nextRefusal
+            continue
+          }
+        } else if (afterStreamInterruption && result.codexTransportInterrupted) {
+          // This replacement socket died before exposing a response stream.
+          refusal = { code: 'stream_interrupted', retryWebSocket: true }
+          continue
+        }
+        return { result, viaHttp: false }
+      }
+    }
     let result = await post(body, 'initial')
-    if (result.kind === 'response' && refusedBeforeGeneration(result.response) && !request.abortSignal.aborted) {
-      // Run the full admission, budget and trace path again only for an
-      // explicit pre-generation refusal. This attempt always uses HTTP.
-      result = await post(body, 'request_fallback')
+    let codexHttpFallback = false
+    if (result.kind === 'response') {
+      const refusal = codexPreGenerationRefusal(result.response)
+      if (refusal) {
+        void result.response.body?.cancel().catch(() => {})
+        const retried = yield* retryCodex(refusal, false)
+        if (!retried) return
+        result = retried.result
+        codexHttpFallback = retried.viaHttp
+      }
     }
     let transportRetryAttempt = 0
     let credentialRefreshAttempted = false
     let terminalErrorBody: { text: string; exceeded: boolean } | undefined
     let rateLimitRecoveryMs: number | undefined
-    while (true) {
+    while (!codexHttpFallback) {
       if (result.kind === 'error') {
         // With declared failover alternatives a same-target network retry is
         // capped at one fast attempt — waiting out backoff just delays the
@@ -362,7 +406,7 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
         kind: 'error',
         message: result.message,
         ...(result.code ? { code: result.code } : {}),
-        failure: result.failure
+        failure: codexHttpFallback ? { ...result.failure, failoverAllowed: false } : result.failure
       }
       return
     }
@@ -412,7 +456,7 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
           dropUnreplayableResponsesToolRounds: true
         })
       }
-      if (retryBody) {
+      if (!codexHttpFallback && retryBody) {
         const fallbackResult = await post(retryBody, retryReason)
         if (fallbackResult.kind === 'error') {
           yield {
@@ -522,8 +566,15 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
         kind: 'error',
         message: `${classified.message}${rateLimitRecoverySuffix(rateLimitRecoveryMs)}`,
         code: classified.code,
-        failure: classified.failure
+        failure: codexHttpFallback ? { ...classified.failure, failoverAllowed: false } : classified.failure
       }
+      return
+    }
+    if (codexHttpFallback && !response.headers.get('content-type')?.includes('text/event-stream')) {
+      void response.body?.cancel().catch(() => {})
+      yield { kind: 'error', code: 'codex_http_recovery_invalid_response',
+        message: 'ChatGPT HTTP recovery did not return an event stream.',
+        failure: { category: 'unknown', failoverAllowed: false } }
       return
     }
     if (this.config.nonStreaming || response.headers.get('content-type')?.includes('application/json')) {
@@ -568,7 +619,13 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       model: requestModel,
       retry,
       usedRetryAttempts: transportRetryAttempt,
+      codexHttpFallback,
       post: () => post(body, 'transport_retry'),
+      // Only client-side functions can be safely replayed: their calls are
+      // staged locally. A provider-hosted tool could already have executed.
+      ...((body.tools === undefined || (Array.isArray(body.tools) && body.tools.every(
+        tool => tool?.type === 'function'
+      ))) ? { recoverCodexStream: () => retryCodex({ code: 'stream_interrupted', retryWebSocket: true }, true) } : {}),
       url,
       maxErrorBodyBytes,
       streamLimits: modelStreamLimits,

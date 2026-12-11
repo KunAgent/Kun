@@ -58,6 +58,7 @@ import {
 } from '../services/project-config-service'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
 import {
+  assertTrustedWorkbenchSender,
   parseIpcPayload,
   sameProjectWorkspace,
   validateMcpConfigContent
@@ -74,6 +75,15 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     onKunProjectConfigChanged,
     logError
   } = options
+  const handleTrusted = <TArgs extends unknown[], TResult>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+  ): void => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedWorkbenchSender(event, getMainWindow)
+      return listener(event, ...(args as TArgs))
+    })
+  }
   const nativeDialogs = options.nativeDialogs ?? new NativeDialogCoordinator()
   const showMainWindowMessageBox = (
     parent: BrowserWindow,
@@ -82,7 +92,7 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     if (parent.isDestroyed()) throw new Error('Native dialog parent window is unavailable.')
     return dialog.showMessageBox(parent, messageBoxOptions)
   })
-  ipcMain.handle('kun:config:read', async () => {
+  handleTrusted('kun:config:read', async () => {
     const path = resolveKunConfigPath()
     try {
       const content = await readFile(path, 'utf8')
@@ -95,7 +105,7 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     }
   })
 
-  ipcMain.handle('kun:config:write', async (_, content: unknown, baseContent?: unknown) => {
+  handleTrusted('kun:config:write', async (_, content: unknown, baseContent?: unknown) => {
     const validatedContent = parseIpcPayload(
       'kun:config:write',
       deepseekConfigContentSchema,
@@ -131,7 +141,7 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     return { ok: true as const, path }
   })
 
-  ipcMain.handle('kun:config:open-dir', async () => {
+  handleTrusted('kun:config:open-dir', async () => {
     try {
       const path = resolveKunConfigPath()
       const dirPath = dirname(path)
@@ -159,7 +169,7 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     }
   }
 
-  ipcMain.handle('kun:project-config:read', async (_, payload: unknown) => {
+  handleTrusted('kun:project-config:read', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'kun:project-config:read',
       kunProjectConfigWorkspacePayloadSchema,
@@ -168,7 +178,7 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     return projectConfigFileResult(request.workspaceRoot)
   })
 
-  ipcMain.handle('kun:project-config:write', async (_, payload: unknown) => {
+  handleTrusted('kun:project-config:write', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'kun:project-config:write',
       kunProjectConfigWritePayloadSchema,
@@ -186,7 +196,7 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     return projectConfigFileResult(written.workspaceRoot)
   })
 
-  ipcMain.handle('kun:project-config:trust', async (event: IpcMainInvokeEvent, payload: unknown) => {
+  handleTrusted('kun:project-config:trust', async (event: IpcMainInvokeEvent, payload: unknown) => {
     const request = parseIpcPayload(
       'kun:project-config:trust',
       kunProjectConfigTrustPayloadSchema,
@@ -273,7 +283,7 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     return projectConfigFileResult(canonicalRoot, saved)
   })
 
-  ipcMain.handle('kun:project-config:open-dir', async (_, payload: unknown) => {
+  handleTrusted('kun:project-config:open-dir', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'kun:project-config:open-dir',
       kunProjectConfigWorkspacePayloadSchema,
@@ -300,11 +310,11 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
   // options: an optional directory override (e.g. another drive) and the
   // per-thread retention cap. Home-relative paths are expanded.
 
-  ipcMain.handle('kun:sessions:detect-legacy', async () =>
+  handleTrusted('kun:sessions:detect-legacy', async () =>
     detectLegacySessions({ homeDir: homedir(), destDataDir: await resolveKunThreadsDataDir() })
   )
 
-  ipcMain.handle('kun:sessions:import-legacy', async (_, payload: unknown) => {
+  handleTrusted('kun:sessions:import-legacy', async (_, payload: unknown) => {
     const request = parseIpcPayload('kun:sessions:import-legacy', legacySessionImportPayloadSchema, payload)
     try {
       const summary = await importLegacySessions({
@@ -322,7 +332,7 @@ export function registerAppKunConfigIpcHandlers(options: RegisterAppIpcHandlersO
     }
   })
 
-  ipcMain.handle('kun:sessions:pick-source-dir', async (): Promise<WorkspacePickResult> => {
+  handleTrusted('kun:sessions:pick-source-dir', async (): Promise<WorkspacePickResult> => {
     const options: Electron.OpenDialogOptions = {
       title: 'Select a folder containing previous conversations',
       properties: ['openDirectory', 'dontAddToRecent']

@@ -80,7 +80,8 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
       'agent',
       {
         displayText: '\u7ed9\u6211\u8bbe\u8ba1\u4e00\u4e2a\u5f53\u524d\u76ee\u5f55\u7684\u67b6\u6784\u56fe',
-        guiDesignCanvas: true
+        guiDesignCanvas: true,
+        expectedThreadId: 'thr_existing'
       }
     )
   })
@@ -117,7 +118,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
 
     expect(provider.rewindThread).toHaveBeenCalledWith('thr_existing', 'turn_1')
     expect(requestCodeCanvasPanelOpen).not.toHaveBeenCalled()
-    expect(sendMessage).toHaveBeenCalledWith('Refactor this module')
+    expect(sendMessage).toHaveBeenCalledWith('Refactor this module', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
   })
 
   it('preserves image attachments when editing and resending a user message', async () => {
@@ -163,6 +166,7 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
 
     expect(provider.rewindThread).toHaveBeenCalledWith('thr_existing', 'turn_1')
     expect(sendMessage).toHaveBeenCalledWith('Redesign this reference', undefined, {
+      expectedThreadId: 'thr_existing',
       attachmentIds: ['att_image_1'],
       attachments: [attachment]
     })
@@ -196,6 +200,7 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     await actions.rewindAndResend('user_1', 'Inspect this image again')
 
     expect(sendMessage).toHaveBeenCalledWith('Inspect this image again', undefined, {
+      expectedThreadId: 'thr_existing',
       attachmentIds: ['att_image_1']
     })
   })
@@ -237,6 +242,7 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     await actions.rewindAndResend('user_1', 'Explain this slide again')
 
     expect(sendMessage).toHaveBeenCalledWith('Explain this slide again', undefined, {
+      expectedThreadId: 'thr_existing',
       composerContexts: [composerContext]
     })
   })
@@ -262,12 +268,15 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     }
 
     expect(await resend()).toHaveBeenCalledWith('Check @src/a.ts and @docs/', undefined, {
+      expectedThreadId: 'thr_existing',
       fileReferences: [original]
     })
     expect(await resend({ fileReferences: [original, added] })).toHaveBeenCalledWith(
-      'Check @src/a.ts and @docs/', undefined, { fileReferences: [original, added] }
+      'Check @src/a.ts and @docs/', undefined, { expectedThreadId: 'thr_existing', fileReferences: [original, added] }
     )
-    expect(await resend({ fileReferences: [] })).toHaveBeenCalledWith('Check @src/a.ts and @docs/')
+    expect(await resend({ fileReferences: [] })).toHaveBeenCalledWith('Check @src/a.ts and @docs/', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
   })
 
   const AGENT_SHA = 'a'.repeat(64)
@@ -323,7 +332,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     })
     expect(restoreGitCheckpoint).not.toHaveBeenCalled()
     expect(provider.rewindThread).toHaveBeenCalledWith('thr_existing', 'turn_1')
-    expect(sendMessage).toHaveBeenCalledWith('Retry release review')
+    expect(sendMessage).toHaveBeenCalledWith('Retry release review', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
     expect(state.error).toBeNull()
   })
 
@@ -341,7 +352,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     expect(undoTurnFiles).not.toHaveBeenCalled()
     expect(restoreGitCheckpoint).not.toHaveBeenCalled()
     expect(provider.rewindThread).toHaveBeenCalledOnce()
-    expect(sendMessage).toHaveBeenCalledWith('Conversation only')
+    expect(sendMessage).toHaveBeenCalledWith('Conversation only', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
   })
 
   it('falls back to resetting the conversation when a file is unsafe', async () => {
@@ -360,7 +373,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     await actions.rewindAndResend('user_1', 'Edited prompt', { resetFiles: true })
 
     expect(provider.rewindThread).toHaveBeenCalledOnce()
-    expect(sendMessage).toHaveBeenCalledWith('Edited prompt')
+    expect(sendMessage).toHaveBeenCalledWith('Edited prompt', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
     expect(state.error).toBeTruthy()
   })
 
@@ -385,7 +400,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     expect(provider.rewindThread).toHaveBeenCalledOnce()
     expect(provider.rewindThread).toHaveBeenCalledWith('thr_existing', 'turn_1')
     expect(sendMessage).toHaveBeenCalledOnce()
-    expect(sendMessage).toHaveBeenCalledWith('Edited once')
+    expect(sendMessage).toHaveBeenCalledWith('Edited once', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
   })
 
   it('releases the resend guard when the file reset fails', async () => {
@@ -405,7 +422,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     await actions.rewindAndResend('user_1', 'Edited prompt', { resetFiles: true })
     expect(undoTurnFiles).toHaveBeenCalledTimes(2)
     expect(provider.rewindThread).toHaveBeenCalledOnce()
-    expect(sendMessage).toHaveBeenCalledWith('Edited prompt')
+    expect(sendMessage).toHaveBeenCalledWith('Edited prompt', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
   })
 
   it('recovers canonical turn state and releases the guard after rewind fails', async () => {
@@ -461,7 +480,62 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
 
     expect(provider.rewindThread).toHaveBeenCalledTimes(2)
     expect(sendMessage).toHaveBeenCalledOnce()
-    expect(sendMessage).toHaveBeenCalledWith('Retry after recovery')
+    expect(sendMessage).toHaveBeenCalledWith('Retry after recovery', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
+  })
+
+  it('aborts without touching thread B when activeThreadId changes during resetFilesForRewind, prepareCanvasResend, or rewindThread (H46b)', async () => {
+    // 1. Switch during resetFilesForRewind
+    const resetGate = deferred<typeof undone>()
+    vi.stubGlobal('window', { kunGui: { undoTurnFiles: vi.fn(() => resetGate.promise) } })
+    const h1 = buildHarness({ maintenanceDependencies: { prepareCodeCanvasResend: vi.fn(async () => null) } })
+    Object.assign(h1.state, resendState(checkpointedBlocks()))
+    const streamB1 = new AbortController()
+    const p1 = h1.actions.rewindAndResend('user_1', 'Edited 1', { resetFiles: true })
+    h1.state.activeThreadId = 'thr_other'
+    h1.sseAbortRef.current = streamB1
+    resetGate.resolve(undone)
+    await p1
+    expect(streamB1.signal.aborted).toBe(false)
+    expect(h1.provider.rewindThread).not.toHaveBeenCalled()
+    expect(h1.sendMessage).not.toHaveBeenCalled()
+
+    // 2. Switch during prepareCanvasResend
+    const canvasGate = deferred<null>()
+    const openPanel = vi.fn()
+    const h2 = buildHarness({
+      maintenanceDependencies: {
+        prepareCodeCanvasResend: vi.fn(() => canvasGate.promise),
+        requestCodeCanvasPanelOpen: openPanel
+      }
+    })
+    Object.assign(h2.state, resendState(checkpointedBlocks()))
+    const streamB2 = new AbortController()
+    const p2 = h2.actions.rewindAndResend('user_1', 'Edited 2')
+    h2.state.activeThreadId = 'thr_other'
+    h2.sseAbortRef.current = streamB2
+    canvasGate.resolve(null)
+    await p2
+    expect(streamB2.signal.aborted).toBe(false)
+    expect(openPanel).not.toHaveBeenCalled()
+    expect(h2.provider.rewindThread).not.toHaveBeenCalled()
+    expect(h2.sendMessage).not.toHaveBeenCalled()
+
+    // 3. Switch during rewindThread
+    const rewindGate = deferred<void>()
+    const h3 = buildHarness({ maintenanceDependencies: { prepareCodeCanvasResend: vi.fn(async () => null) } })
+    Object.assign(h3.state, resendState(checkpointedBlocks()))
+    const threadBBlocks: ChatBlock[] = [{ kind: 'user', id: 'user_b', text: 'Thread B prompt' }]
+    h3.provider.rewindThread.mockImplementationOnce(() => rewindGate.promise)
+    const p3 = h3.actions.rewindAndResend('user_1', 'Edited 3')
+    await vi.waitFor(() => expect(h3.provider.rewindThread).toHaveBeenCalledOnce())
+    h3.state.activeThreadId = 'thr_other'
+    h3.state.blocks = threadBBlocks
+    rewindGate.resolve()
+    await p3
+    expect(h3.state.blocks).toBe(threadBBlocks)
+    expect(h3.sendMessage).not.toHaveBeenCalled()
   })
 })
 

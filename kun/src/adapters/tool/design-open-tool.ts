@@ -5,7 +5,7 @@ import type { ToolHostContext } from '../../ports/tool-host.js'
 import { DESIGN_PREVIEW_INSTRUCTION } from '../../shared/design-preview-policy.js'
 import { designToolError, oneOf, stringArg } from './design-canvas-normalization.js'
 import { LocalToolHost, type LocalTool } from './local-tool-host.js'
-import { assertCanWritePath } from './sandbox-policy.js'
+import { assertCanWritePath, assertDelegatedWritePathPhysicalScope } from './sandbox-policy.js'
 import { resolveWorkspacePath, withToolBoundary } from './builtin-tool-utils.js'
 
 export const DESIGN_OPEN_TOOL_NAME = 'design_open'
@@ -228,7 +228,9 @@ export function createDesignOpenTool(): LocalTool {
         const relativePath = `${DESIGN_DIR}/${documentId}/${artifactId}/v1.html`
         const resolved = await resolveWorkspacePath(relativePath, context, { enforceWorkspaceBoundary: true })
         assertCanWritePath(resolved.absolutePath, context)
+        await assertDelegatedWritePathPhysicalScope(resolved.absolutePath, context)
         await mkdir(dirname(resolved.absolutePath), { recursive: true })
+        await assertDelegatedWritePathPhysicalScope(resolved.absolutePath, context)
         await writeFile(resolved.absolutePath, normalizeDesignScreenHtml(screen.html), 'utf8')
         written.push({
           artifactId,

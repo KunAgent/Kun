@@ -371,17 +371,21 @@ export async function* iterateRuntimeEventsJsonl(
  * only treat the result as a continuation when they verified the file is the
  * same incarnation that produced `startByte` (inode / append-only growth).
  */
-export async function readJsonlTail(
+/**
+ * Streams complete newline-terminated records beyond `startByte`, invoking
+ * `onLine` for each line without retaining the full tail array in memory.
+ */
+export async function forEachJsonlTailLine(
   path: string,
   startByte: number,
+  onLine: (line: string, bytes: number) => void,
   options: { maxRecordBytes?: number; chunkBytes?: number } = {}
-): Promise<{ lines: string[]; endOffset: number }> {
+): Promise<number> {
   const maxRecordBytes = Math.max(
     1,
     Math.floor(options.maxRecordBytes ?? DEFAULT_ITEM_HISTORY_MAX_RECORD_BYTES)
   )
   const start = Math.max(0, Math.floor(startByte))
-  const lines: string[] = []
   let endOffset = start
   try {
     for await (const { line, bytes, trailing } of scanJsonlLines(path, {
@@ -393,15 +397,27 @@ export async function readJsonlTail(
     })) {
       if (trailing) break
       if (bytes > maxRecordBytes) throw new Error(`jsonl record exceeds ${maxRecordBytes} bytes`)
-      lines.push(line)
+      onLine(line, bytes)
       endOffset += bytes + 1
     }
   } catch (error) {
     if ((error as { code?: string }).code === 'ENOENT') {
-      return { lines: [], endOffset: start }
+      return start
     }
     throw error
   }
+  return endOffset
+}
+
+export async function readJsonlTail(
+  path: string,
+  startByte: number,
+  options: { maxRecordBytes?: number; chunkBytes?: number } = {}
+): Promise<{ lines: string[]; endOffset: number }> {
+  const lines: string[] = []
+  const endOffset = await forEachJsonlTailLine(path, startByte, (line) => {
+    lines.push(line)
+  }, options)
   return { lines, endOffset }
 }
 

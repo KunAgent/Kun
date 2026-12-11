@@ -92,7 +92,7 @@ export const ModelContextProfileConfigSchema = z
     pricing: ModelCatalogPricing.optional(),
     // An empty array is an explicit "no supported tier" declaration; absent
     // stays "not declared".
-    serviceTiers: z.array(z.enum(['priority', 'flex'])).optional(),
+    serviceTiers: z.array(z.enum(['priority', 'flex', 'ultrafast'])).optional(),
     // Per-model wire-format override. Omitted means "inherit the
     // provider/runtime endpointFormat"; no default coercion here, otherwise
     // every model would be pinned to chat_completions.

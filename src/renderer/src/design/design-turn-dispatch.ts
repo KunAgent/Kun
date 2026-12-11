@@ -19,7 +19,7 @@ export type DesignAssistantModelOptions = {
   model?: string
   providerId?: string
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   expectedThreadId?: string
 }
 

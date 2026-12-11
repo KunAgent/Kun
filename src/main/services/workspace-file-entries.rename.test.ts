@@ -13,6 +13,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     access: (path: string) => fsMock.driver!.access(path),
+    readlink: (path: string) => fsMock.driver!.readlink(path),
     realpath: (path: string) => fsMock.driver!.realpath(path),
     stat: (path: string) => fsMock.driver!.stat(path),
     lstat: (path: string) => fsMock.driver!.lstat(path),
@@ -144,7 +145,8 @@ describe('workspace entry native filesystem rename', () => {
     const root = await nativeFs.realpath(await nativeFs.mkdtemp(join(tmpdir(), 'kun-entry-rename-')))
     temporaryDirectories.push(root)
     fsMock.driver = {
-      access: (path) => nativeFs.access(path), realpath: (path) => nativeFs.realpath(path),
+      access: (path) => nativeFs.access(path), readlink: (path) => nativeFs.readlink(path),
+      realpath: (path) => nativeFs.realpath(path),
       stat: (path) => nativeFs.stat(path), lstat: (path) => nativeFs.lstat(path),
       readdir: (path) => nativeFs.readdir(path), rename: (source, target) => nativeFs.rename(source, target)
     }

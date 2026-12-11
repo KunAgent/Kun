@@ -202,6 +202,7 @@ describe('Kun serve process matching', () => {
 
   it.each([
     ['kun-service-manager', ''],
+    ['kun-service-manager (hosted-runtime)', ''],
     ['/Applications/Kun.app/Contents/MacOS/Kun', ''],
     ['/usr/local/bin/node unrelated-service.js serve', ''],
     ['/bin/sh -c "node /old/serve-entry.js serve"', ''],

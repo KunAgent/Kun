@@ -45,7 +45,10 @@ export function resolveWorkbenchPolicy(value: unknown, engine: 'kun' | 'external
 }
 
 /** Agent tool names by the capability that gates them. */
-export const DAILY_NOTES_TOOL_NAMES = ['read_daily_notes', 'add_daily_note_task', 'set_daily_note_task_done'] as const
+export const DAILY_NOTES_READ_TOOLS = ['read_daily_notes', 'list_daily_notes'] as const
+export const DAILY_NOTES_WRITE_TOOLS = ['add_daily_note_task', 'set_daily_note_task_done', 'update_daily_note_task',
+  'move_daily_note_tasks', 'rollover_daily_note_tasks', 'delete_daily_note_task'] as const
+export const DAILY_NOTES_TOOL_NAMES = [...DAILY_NOTES_READ_TOOLS, ...DAILY_NOTES_WRITE_TOOLS] as const
 export const WORKBENCH_READ_CODE_TOOLS = ['list_code_projects', 'list_code_harnesses', 'search_code_threads', 'read_code_thread'] as const
 export const WORKBENCH_WRITE_CODE_TOOLS = ['create_code_task', 'get_code_task', 'message_code_task', 'stop_code_task', 'add_board_card'] as const
 export const WORKBENCH_READ_WORK_TOOLS = ['list_work_spaces', 'search_work_documents', 'read_work_document'] as const

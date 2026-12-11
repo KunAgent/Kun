@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { ArrowDown, ArrowUpRight, Lock, RefreshCw } from 'lucide-react'
+import { ArrowDown, ArrowUpRight } from 'lucide-react'
+import { KubaiLockKeyhole as Lock, KubaiRefresh as RefreshCw } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { RoomRunListPage, RoomRunRecord } from '@shared/rooms-api'
 import { sessionRuns } from './room-agent-session-runs'

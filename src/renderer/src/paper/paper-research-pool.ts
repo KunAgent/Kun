@@ -1,4 +1,5 @@
 import type { ChatBlock, ToolBlock } from '../agent/types'
+import { arxivIdFromDoi, stripArxivVersion } from '@shared/paper/paper-ids'
 import {
   jaccardSimilarity,
   titleKey,
@@ -54,9 +55,12 @@ function toolName(block: ToolBlock): string {
 
 /** Identity keys of a paper: DOI, arXiv id, venue id, then the normalized title. */
 export function paperIdentityKeys(card: Pick<PaperSearchCardHit, 'doi' | 'arxivId' | 'coolId' | 'title'>): string[] {
+  const arxiv = card.arxivId
+    ? stripArxivVersion(card.arxivId).toLowerCase()
+    : (arxivIdFromDoi(card.doi)?.toLowerCase() ?? '')
   return [
     ...(card.doi ? [`doi:${card.doi.toLowerCase()}`] : []),
-    ...(card.arxivId ? [`arxiv:${card.arxivId}`] : []),
+    ...(arxiv ? [`arxiv:${arxiv}`] : []),
     ...(card.coolId ? [`cool:${card.coolId}`] : []),
     `title:${titleKey(card.title)}`
   ]

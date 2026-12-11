@@ -149,7 +149,7 @@ export type ToolTurnContextInput = {
   actingModelRoute?: ActingTurnModelRoute
   approvalIntent?: string
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   modelCapabilities: ModelCapabilityMetadata
   activeSkillIds: readonly string[]
   allowedToolNames?: readonly string[]

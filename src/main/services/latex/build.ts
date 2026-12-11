@@ -80,7 +80,7 @@ export class LatexBuildService {
     }
   }
 
-  async build(input: LatexTarget & { buildId: string; sourceRevision: number }, onLog?: (text: string) => void): Promise<LatexBuild> {
+  async build(input: LatexTarget & { buildId: string; sourceRevision: number; toolDirectory?: string }, onLog?: (text: string) => void): Promise<LatexBuild> {
     if (!/^[\w-]{1,100}$/.test(input.buildId)) throw new Error('Invalid build identifier.')
     if (this.closing) throw new Error('Kun is shutting down.')
     const project = await readLatexProject(input)
@@ -95,7 +95,7 @@ export class LatexBuildService {
     const outputPath = join(directory, 'output')
     let succeeded = false
     try {
-      const tools = await detectLatexTools(project.config.engine, project.config.toolDirectory, this.managedToolRoot)
+      const tools = await detectLatexTools(project.config.engine, input.toolDirectory ?? '', this.managedToolRoot)
       const base = { buildId: input.buildId, sourceRevision: input.sourceRevision, sourceHash: '', durationMs: 0, completedAt: Date.now(),
         diagnostics: [], log: '', pdf: null, tools } satisfies Omit<LatexBuild, 'status'>
       if (!tools.latexmk || !tools.engine) return { ...base, status: 'missing-tools' }

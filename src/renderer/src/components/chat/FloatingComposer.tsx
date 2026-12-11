@@ -11,7 +11,6 @@ import {
   Monitor,
   Paperclip,
   PauseCircle,
-  Pencil,
   PlayCircle,
   Share2,
   Square,
@@ -30,17 +29,13 @@ import {
   KubaiPlus as Plus,
   KubaiPuzzle as Puzzle,
   KubaiSend as Send,
-  KubaiSparkles as Sparkles
+  KubaiSparkles as Sparkles,
+  KubaiSquarePen as Pencil
 } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
-import type { AttachmentReference, ChatBlock, ReviewTarget } from '../../agent/types'
 import { useActiveThreadMayHaveUsage, useChatStore } from '../../store/chat-store'
-import type { AppRoute } from '../../store/chat-store-types'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
-import {
-  isComposerDirectoryReference,
-  type ComposerFileReference
-} from '../../lib/composer-file-references'
+import { isComposerDirectoryReference } from '../../lib/composer-file-references'
 import {
   buildResearchPrompt,
   COMPOSER_FOCUS_REQUEST_EVENT,
@@ -51,8 +46,7 @@ import {
   parseGoalCommand,
   parseNewCommand,
   parseResearchCommand,
-  parseReviewCommand,
-  type SlashCommandId
+  parseReviewCommand
 } from './floating-composer-commands'
 import {
   formatCompactNumber,
@@ -68,27 +62,14 @@ import { FloatingComposerContextCapacity } from './FloatingComposerContextCapaci
 import { FloatingComposerUsageHistory } from './FloatingComposerUsageHistory'
 import { GitBranchPicker } from './GitBranchPicker'
 import { WorkspaceProjectPicker } from './WorkspaceProjectPicker'
-import {
-  FloatingComposerModelPicker,
-  type ComposerReasoningEffort
-} from './FloatingComposerModelPicker'
+import { FloatingComposerModelPicker } from './FloatingComposerModelPicker'
 import { FloatingComposerAgentPicker } from './FloatingComposerAgentPicker'
 import { FloatingComposerIsolationPicker } from './FloatingComposerIsolationPicker'
 import { FloatingComposerUserInputPanel } from './FloatingComposerUserInputPanel'
-import {
-  useComposerUserInput,
-  type PendingUserInputBlock,
-  type ResolveUserInput
-} from './use-composer-user-input'
+import { useComposerUserInput, type PendingUserInputBlock } from './use-composer-user-input'
 import { selectLivePendingUserInput } from './user-input-panel-logic'
-import {
-  FloatingComposerQueuedMessages,
-  type QueuedComposerMessage
-} from './FloatingComposerQueuedMessages'
-import {
-  FloatingComposerExecutionPicker,
-  type ComposerExecutionSettings
-} from './FloatingComposerExecutionPicker'
+import { FloatingComposerQueuedMessages } from './FloatingComposerQueuedMessages'
+import { FloatingComposerExecutionPicker } from './FloatingComposerExecutionPicker'
 import { FloatingComposerActionMenu } from './FloatingComposerActionMenu'
 import { resolveCodeAgentPreset } from './code-agent-presets'
 import {
@@ -100,20 +81,15 @@ import { useComposerInputHistory } from './use-composer-input-history'
 import { useSpeechToTextSettings, useVoiceDictation } from './use-voice-dictation'
 import { useComposerPromptEnhance } from './use-composer-prompt-enhance'
 import { VoiceRecordingStrip } from './VoiceRecordingStrip'
-import type { DesignComposerContext } from '../../design/design-composer-context'
 import { useComposerFileMentions } from './use-composer-file-mentions'
 import { FloatingComposerFileMentionMenu } from './FloatingComposerFileMentionMenu'
-import { useComposerSlashCommandMenu } from './use-composer-slash-command-menu'
+import { findNativeCompactCommand, useComposerSlashCommandMenu } from './use-composer-slash-command-menu'
 import { useAdeComposerControls } from './use-ade-composer-controls'
 import { useCodeCollaboration } from './use-code-collaboration'
 import { useComposerAutopilot } from './use-composer-autopilot'
 import { FloatingComposerSlashCommandMenu } from './FloatingComposerSlashCommandMenu'
 import { FloatingComposerAboveInputStack } from './FloatingComposerAboveInputStack'
-import {
-  canAcceptComposerFileDrop,
-  routeComposerFileDrop,
-  type ComposerFileDropOptions
-} from './composer-file-drop'
+import { canAcceptComposerFileDrop, routeComposerFileDrop } from './composer-file-drop'
 import { useComposerSendKeySetting } from '../../lib/composer-send-key-settings'
 import { isComposerSendHotkey } from '@shared/app-settings'
 import { selectGraphPlanningCorrectionDraft, useGraphStore } from '../../graph/graph-store'
@@ -175,12 +151,14 @@ export function FloatingComposer({
   composerModelGroups = EMPTY_MODEL_GROUPS,
   composerReasoningEffort,
   composerFastMode,
+  composerSpeedTier,
   composerPersonaId,
   codeAgentPresets,
   showProviderInModelLabel = false,
   onComposerModelChange,
   onComposerReasoningEffortChange,
   onComposerFastModeChange,
+  onComposerSpeedTierChange,
   onComposerPersonaChange,
   onConfigureProviders,
   hideModelPicker = false,
@@ -468,6 +446,17 @@ export function FloatingComposer({
     agentLabel: adeComposer.harnessId !== 'kun' && (adeComposer.credentialMode === 'native-login' || adeComposer.harnessId === 'cursor')
       ? adeComposer.harnessLabel : undefined
   })
+  const advertisedNativeCompact = useMemo(
+    () => findNativeCompactCommand(adeComposer.harnessCommands?.commands),
+    [adeComposer.harnessCommands?.commands]
+  )
+  const nativeCompactCommand = useMemo(() => {
+    if (advertisedNativeCompact) return advertisedNativeCompact
+    if (!adeComposer.hasHarnessCommandCatalog && adeComposer.harnessId === 'devin') return { text: '/compact', acceptsArgs: false }
+    if (!adeComposer.hasHarnessCommandCatalog && adeComposer.harnessId === 'claude-code') return { text: '/compact', acceptsArgs: true }
+    if (adeComposer.harnessId === 'codex' || adeComposer.harnessId === 'pi') return { text: '/compact', acceptsArgs: false }
+    return null
+  }, [advertisedNativeCompact, adeComposer.harnessId, adeComposer.hasHarnessCommandCatalog])
   const slashCommandMenu = useComposerSlashCommandMenu({
     slashQuery,
     route,
@@ -482,6 +471,7 @@ export function FloatingComposer({
     hasBtwCommand: Boolean(onBtwCommand),
     hideBtwCommand,
     hasReviewCommand: adeComposer.harnessId === 'kun' && Boolean(onReviewCommand),
+    hasCompactCommand: adeComposer.harnessId === 'kun' || (!advertisedNativeCompact && nativeCompactCommand !== null),
     skillCommands,
     disabledSkillIds,
     harnessCommands: adeComposer.harnessCommands ?? undefined,
@@ -628,7 +618,7 @@ export function FloatingComposer({
     fileReferences,
     forkActiveThread, goalInputMode, goalPanelDraftObjective, handleComposerImagePaste,
     hideBtwCommand, highlightedSlashCommand, input, inputHistory, isComposerSendHotkey,
-    mode, onAddFileReference, onBtwCommand, onGuideQueuedMessage, onNewCommand, onOpenDesignReferencePicker,
+    mode, nativeCompactCommand, onAddFileReference, onBtwCommand, onGuideQueuedMessage, onNewCommand, onOpenDesignReferencePicker,
     onOpenFileReferencePicker, onOrchestrationChange, onPasteClipboardImage, onPasteLongText,
     onPickAttachments, onPickFileReferences, onPlanCommand, onReviewCommand: canRunReview ? onReviewCommand : undefined, onSend,
     orchestration, parseBtwCommand, parseCompactCommand, parseGoalCommand, parseNewCommand,
@@ -653,7 +643,7 @@ export function FloatingComposer({
     Square, Target, Trash2, TypeIcon, VoiceRecordingStrip, WorkspaceProjectPicker, X, activeThread,
     activeThreadGoal, activeThreadId, activeThreadTodos, adeComposer, adeComposerEnabled, attachmentUploadBusy, attachmentUploadEnabled, attachmentUploadError, attachments, busy, canChangeModel,
     canCompose, canEditComposer, canOpenComposerMenu, canOpenGoalPanel, canPickAttachment, canPickDesignReference, canPickFileReference,
-    canPickLocalFileReference, canSetGoalPanelDraft, canToggleAutoPlanBuildMode, canToggleGraphMode, canTogglePlanMode, canToggleWorktreeMode, clearActiveThreadGoal, compact, composerFastMode,
+    canPickLocalFileReference, canSetGoalPanelDraft, canToggleAutoPlanBuildMode, canToggleGraphMode, canTogglePlanMode, canToggleWorktreeMode, clearActiveThreadGoal, compact, composerFastMode, composerSpeedTier,
     composerMenuButtonRef, composerMenuOpen, composerMenuPanelRef, composerShellRef, composerModel, composerModelGroups: adeComposer.modelGroups ?? composerModelGroups, composerPickList: adeComposer.pickList ?? composerPickList, composerProviderId: adeComposer.modelGroupId ?? composerProviderId, composerReasoningEffort,
     ...collaboration,
     ...autopilot,
@@ -662,7 +652,7 @@ export function FloatingComposer({
     fileInputRef, fileMentions, fileReferenceEnabled, fileReferences, filteredSlashCommands, footerHint, formatCompactNumber, formatCost,
     formatPercent, formatTps, formatTtftSeconds, goalBannerLabel, goalElapsedLabel, goalInputMode, goalMenuChecked, goalPanelOpen,
     goalPanelRef, graphEnabled, graphPlanningNeedsCorrection, hideModelPicker, highlightedSlashCommand, i18n, input, isComposerDirectoryReference,
-    imageGenerationEnabled, imageGenerationAvailable, imageGenerationReason, mode, modelControlVariant, modelPickerMode, onComposerFastModeChange, onComposerModelChange: adeComposer.onModelChange ?? onComposerModelChange, onComposerReasoningEffortChange, onConfigureImageGeneration, onConfigureProviders, onDesignTaskProfileChange, onExecutionSettingsChange,
+    imageGenerationEnabled, imageGenerationAvailable, imageGenerationReason, mode, modelControlVariant, modelPickerMode, onComposerFastModeChange, onComposerSpeedTierChange, onComposerModelChange: adeComposer.onModelChange ?? onComposerModelChange, onComposerReasoningEffortChange, onConfigureImageGeneration, onConfigureProviders, onDesignTaskProfileChange, onExecutionSettingsChange,
     onComposerPersonaChange, codeAgentPresets, composerPersonaId, resolvedCodeAgentPresets,
     onRestoreQueuedMessageToComposer,
     onReorderQueuedMessage: onReorderQueuedMessage ?? storeReorderQueuedMessage, onResumeQueuedMessages: onResumeQueuedMessages ?? storeResumeQueuedMessages,

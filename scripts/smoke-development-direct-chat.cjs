@@ -14,7 +14,7 @@ const { exerciseRoomApprovals } = require('./smoke-room-approvals.cjs')
 const { exerciseAgentChatWorkbench, openAgentPrivateChat, openCodeConversation } = require('./smoke-agent-chat-workbench.cjs')
 const { exerciseAgentChatManagement } = require('./smoke-agent-chat-manage.cjs')
 const { exerciseLayeredAvatarControls } = require('./smoke-layered-avatar-controls.cjs')
-const { exerciseWardrobeDrops } = require('./smoke-wardrobe-drops.cjs')
+const { exerciseDesktopWithoutWardrobe } = require('./smoke-wardrobe-drops.cjs')
 const { exerciseWorkAnnotations } = require('./smoke-work-annotations.cjs')
 const { exerciseWorkSelectionMenu } = require('./smoke-work-selection-menu.cjs')
 const { exerciseWorkLayout } = require('./smoke-work-layout.cjs')
@@ -63,7 +63,7 @@ async function main() {
   assert(!(process.argv.includes('--avatar-only') && process.argv.includes('--real-model')),
     'Layered avatar evidence must stay offline')
   assert(!(process.argv.includes('--wardrobe-only') && process.argv.includes('--real-model')),
-    'Wardrobe drop evidence must stay offline')
+    'Desktop wardrobe removal evidence must stay offline')
   const timeoutMs = positiveIntegerArgument('--timeout-ms', 180_000)
   const evidenceRoot = resolve(argumentValue('--evidence') ?? join(repositoryRoot, 'dist', 'rooms-direct-smoke'))
   for (const entry of ['out/main/index.js', 'kun/dist/cli/serve-entry.js']) {
@@ -108,8 +108,6 @@ async function main() {
     }), { rendererPort, temporaryRoot })
     isolatedEnvironment.NODE_ENV = 'development'
     if (process.argv.includes('--work-annotations-only')) isolatedEnvironment.KUN_STARTUP_TIMEOUT_MS = String(timeoutMs)
-    // The wardrobe smoke needs a full shelf to exercise a real ten-pull.
-    if (process.argv.includes('--wardrobe-only')) isolatedEnvironment.KUN_WARDROBE_SEED_BOTTLES = '11'
     // Development builds fake an upgrade from this version to show the post-update dialog.
     if (process.argv.includes('--whats-new-only')) isolatedEnvironment.KUN_RELEASE_NOTICE_FROM = argumentValue('--whats-new-from') ?? '0.3.8'
     // Exclude ambient Git hooks, signing and global config from the disposable repository.
@@ -203,7 +201,7 @@ async function main() {
       : process.argv.includes('--personal-im-storage-only') ? exercisePersonalAgentImStorage
       : process.argv.includes('--personal-im-only') ? exercisePersonalAgentIm
       : process.argv.includes('--avatar-only') ? exerciseLayeredAvatarControls
-      : process.argv.includes('--wardrobe-only') ? exerciseWardrobeDrops
+      : process.argv.includes('--wardrobe-only') ? exerciseDesktopWithoutWardrobe
       : process.argv.includes('--workbench-only') ? exerciseAgentChatWorkbench
       : process.argv.includes('--manage-only') ? exerciseAgentChatManagement
       : process.argv.includes('--work-annotations-only') ? exerciseWorkAnnotations

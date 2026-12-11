@@ -1,6 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronRight, CircleCheck, CircleSlash, GitBranch, ListChecks, Loader2, Pause, Play, Timer, TriangleAlert } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  CircleSlash,
+  ListChecks,
+  Loader2,
+  Pause,
+  Play,
+  Timer
+} from 'lucide-react'
+import { KubaiAlertTriangle as TriangleAlert, KubaiGitBranch as GitBranch } from '../icons/kubai-main-icons'
 import { TaskSuggestionPublicSchema, type TaskSuggestionView } from '@shared/task-suggestions'
 import type { ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'

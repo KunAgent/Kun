@@ -13,6 +13,12 @@ export type HarnessModelInfo = {
   category?: 'model' | 'fusion'
   /** Section the Agent files the model under (an ACP select option group); absent when its list is flat. */
   group?: string
+  /**
+   * Account catalog speed tiers. Present (even empty) only when the Agent
+   * declared them. `priority` is Fast; `ultrafast` is Ultrafast and is itself
+   * the entitlement — Codex omits it when the account cannot use it.
+   */
+  serviceTiers?: Array<{ id: string; name?: string; description?: string }>
 }
 
 /** Why a live native catalog lookup returned no models (never contains secrets). */

@@ -46,7 +46,7 @@ export type RuntimeQueueSendInput = {
   userModelChip: string | undefined
   displayText: string | undefined
   reasoningEffort: string | undefined
-  serviceTier: 'priority' | undefined
+  serviceTier: 'priority' | 'ultrafast' | undefined
   subagentResume: QueuedUserMessage['subagentResume']
   messageSource: QueuedUserMessage['messageSource']
   persona: SendMessageOverrides['persona']

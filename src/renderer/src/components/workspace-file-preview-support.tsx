@@ -6,9 +6,12 @@ import {
   type ReactElement
 } from 'react'
 import type { WorkspaceFileTarget } from '@shared/workspace-file'
+import { defaultUrlTransform } from 'react-markdown'
 import { harden } from 'rehype-harden'
 import rehypeRaw from 'rehype-raw'
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import type { PluggableList } from 'unified'
+import { rehypeFileReferences, rehypeFileUrlAnchors } from '../lib/file-references'
 import { workspaceFileTargetKey } from '../lib/workspace-file-target-key'
 import {
   readBrowserStorageItem,
@@ -53,17 +56,90 @@ export const COPY_RESET_MS = 1400
 export const MARKDOWN_DEFAULT_ORIGIN = 'https://kun.local'
 export const PREVIEW_SCROLL_POSITIONS_KEY = 'kun.issue781.previewScrollPositions'
 export const MAX_PREVIEW_SCROLL_POSITIONS = 200
+const BLOCKED_PREVIEW_HTML_TAGS = new Set([
+  'style',
+  'script',
+  'iframe',
+  'webview',
+  'form',
+  'meta',
+  'object',
+  'embed',
+  'base',
+  'link',
+  'picture',
+  'source'
+])
+
+const {
+  source: _omittedSourceAttrs,
+  picture: _omittedPictureAttrs,
+  ...allowedPreviewAttributes
+} = defaultSchema.attributes ?? {}
+
+export const previewSanitizeSchema = {
+  ...defaultSchema,
+  clobberPrefix: defaultSchema.clobberPrefix ?? 'user-content-',
+  strip: Array.from(new Set([
+    ...(defaultSchema.strip ?? ['script']),
+    'script',
+    'style',
+    'iframe',
+    'webview',
+    'object',
+    'embed',
+    'source'
+  ])),
+  tagNames: Array.from(new Set([
+    ...(defaultSchema.tagNames ?? []),
+    'details',
+    'summary',
+    'mark',
+    'kbd',
+    'sub',
+    'sup',
+    'u'
+  ])).filter((tag) => !BLOCKED_PREVIEW_HTML_TAGS.has(tag)),
+  ancestors: {
+    ...defaultSchema.ancestors,
+    input: ['li']
+  },
+  required: {
+    ...defaultSchema.required,
+    input: { type: 'checkbox', disabled: true }
+  },
+  attributes: {
+    ...allowedPreviewAttributes,
+    input: [['type', 'checkbox'], 'checked', ['disabled', true]],
+    img: [...(allowedPreviewAttributes.img ?? []), 'width', 'height']
+  },
+  protocols: {
+    ...defaultSchema.protocols,
+    href: Array.from(new Set([...(defaultSchema.protocols?.href ?? []), 'deepseek-file']))
+  }
+}
+
 export const markdownRehypePlugins = [
   rehypeRaw,
+  rehypeFileUrlAnchors,
+  [rehypeSanitize, previewSanitizeSchema],
+  rehypeFileReferences,
   [
     harden,
     {
       defaultOrigin: MARKDOWN_DEFAULT_ORIGIN,
       allowedLinkPrefixes: ['*'],
-      allowedImagePrefixes: ['*']
+      allowedProtocols: ['deepseek-file:'],
+      allowedImagePrefixes: ['*'],
+      linkBlockPolicy: 'text-only'
     }
   ]
 ] as unknown as PluggableList
+
+export function previewMarkdownUrlTransform(url: string): string {
+  if (/^deepseek-file:/i.test(url)) return url
+  return defaultUrlTransform(url)
+}
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -203,12 +279,14 @@ export type ResolvedPreviewImageProps = {
   src?: string
   alt?: string | null
   filePath?: string | null
+  workspaceRoot?: string | null
 } & Omit<ComponentPropsWithoutRef<'img'>, 'src' | 'alt'>
 
 export function ResolvedPreviewImage({
   src,
   alt,
   filePath,
+  workspaceRoot,
   ...props
 }: ResolvedPreviewImageProps): ReactElement {
   const normalizedSrc = normalizePreviewImageSrc(src)
@@ -220,7 +298,7 @@ export function ResolvedPreviewImage({
     setLoadError(null)
     setResolvedSrc(initialWriteMarkdownImageSrc(normalizedSrc, filePath))
 
-    void loadWriteMarkdownImage(normalizedSrc, filePath).then((next) => {
+    void loadWriteMarkdownImage(normalizedSrc, filePath, workspaceRoot).then((next) => {
       if (cancelled) return
       if (next.ok) {
         setResolvedSrc(next.src)
@@ -232,7 +310,7 @@ export function ResolvedPreviewImage({
     return () => {
       cancelled = true
     }
-  }, [normalizedSrc, filePath])
+  }, [normalizedSrc, filePath, workspaceRoot])
 
   if (loadError) {
     return (

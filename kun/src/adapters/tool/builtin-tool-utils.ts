@@ -43,7 +43,7 @@ export async function withToolBoundary(
 export async function resolveWorkspacePath(
   inputPath: string,
   context: ToolHostContext,
-  options: { enforceWorkspaceBoundary?: boolean } = {}
+  options: { enforceWorkspaceBoundary?: boolean; forWrite?: boolean } = {}
 ): Promise<{
   workspaceRoot: string
   absolutePath: string
@@ -70,6 +70,7 @@ export async function resolveWorkspacePath(
   if (
     !delegatedPathBoundary &&
     !options.enforceWorkspaceBoundary &&
+    !options.forWrite &&
     isBackgroundShellOutputPath(lexicalAbsolutePath, {
       runtimeDataDir: context.runtimeDataDir,
       threadId: context.threadId
@@ -82,11 +83,13 @@ export async function resolveWorkspacePath(
     }
   }
   // Full-access and host-read discussion may reach paths outside the workspace.
-  // Writes still follow canWritePath()/sandboxMode; this only authorizes reads.
+  // Writes (`forWrite: true`) must never skip symlink resolution for
+  // `allowHostReads`, otherwise a workspace symlink can escape `workspace-write`.
   if (
     !delegatedPathBoundary &&
     !options.enforceWorkspaceBoundary &&
-    (effectiveSandboxMode(context) === 'danger-full-access' || context.allowHostReads === true)
+    (effectiveSandboxMode(context) === 'danger-full-access' ||
+      (!options.forWrite && context.allowHostReads === true))
   ) {
     return {
       workspaceRoot: root,
@@ -130,6 +133,27 @@ export async function resolveWorkspacePath(
     absolutePath: isApprovedExternalPath ? resolvedAbsolute : lexicalAbsolutePath,
     relativePath: normalizeToolPath(relative(matchingRoot?.lexicalRoot ?? root, lexicalAbsolutePath) || '.')
   }
+}
+
+export async function resolveAllowedReadPhysicalRoots(
+  context: Pick<ToolHostContext, 'workspace' | 'additionalWorkspaces' | 'allowedReadPaths'>,
+  searchAbsolutePath: string
+): Promise<string[]> {
+  const roots = [...new Set([context.workspace, ...(context.additionalWorkspaces ?? [])].map(workspaceRoot))]
+  if (context.allowedReadPaths !== undefined) {
+    const primaryRoot = await resolveExistingWorkspaceRoot(roots[0]!)
+    return delegatedPhysicalReadScopes(primaryRoot, context.allowedReadPaths)
+  }
+  const resolvedRoots = (await Promise.all(roots.map((lexicalRoot) =>
+    resolveExistingWorkspaceRoot(lexicalRoot).catch(() => null)
+  )))
+    .filter((entry): entry is { lexicalRoot: string; physicalRoot: string } => entry !== null)
+    .map((entry) => entry.physicalRoot)
+  const resolvedSearch = await resolvePathThroughSymlinks(searchAbsolutePath).catch(() => resolve(searchAbsolutePath))
+  if (resolvedRoots.some((physicalRoot) => isPathInsideOrEqual(physicalRoot, resolvedSearch))) {
+    return resolvedRoots
+  }
+  return [resolvedSearch]
 }
 
 function delegatedPhysicalReadScopes(
@@ -273,8 +297,13 @@ export async function collectPaths(root: string, options: {
   limit: number
   /** Optional traversal guard for bounded callers such as Fast Context. */
   shouldSkipDirectory?: (path: string) => boolean
+  /** Physical root directories that symlinks are permitted to target. Defaults to resolved `root`. */
+  allowedPhysicalRoots?: readonly string[]
   signal?: AbortSignal
 }): Promise<string[]> {
+  const allowedRoots = options.allowedPhysicalRoots ?? [
+    await resolvePathThroughSymlinks(root).catch(() => resolve(root))
+  ]
   const results: string[] = []
   const queue: string[] = [root]
   while (queue.length > 0 && results.length < options.limit) {
@@ -286,7 +315,13 @@ export async function collectPaths(root: string, options: {
     for (const entry of entries) {
       if (options.signal?.aborted) throw new Error('command aborted')
       const next = join(current, entry.name)
-      if (entry.isDirectory()) {
+      if (entry.isSymbolicLink()) {
+        const physical = await resolvePathThroughSymlinks(next).catch(() => null)
+        if (!physical || !allowedRoots.some((allowed) => isPathInsideOrEqual(allowed, physical))) {
+          continue
+        }
+        results.push(next)
+      } else if (entry.isDirectory()) {
         if (options.shouldSkipDirectory?.(next)) continue
         if (options.includeDirectories) results.push(next)
         queue.push(next)

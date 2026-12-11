@@ -268,6 +268,12 @@ function unwrapChildBackedOutput(output: unknown): Record<string, unknown> | und
   }
   if (!output || typeof output !== 'object' || Array.isArray(output)) return undefined
   const record = output as Record<string, unknown>
+  if (record.code === 'rate_limited' && record.rate_limited === true && record.original !== undefined) {
+    const unwrapped = unwrapChildBackedOutput(record.original)
+    if (unwrapped && (typeof unwrapped.childId === 'string' || unwrapped.evidencePack !== undefined || typeof unwrapped.launcher === 'string')) {
+      return unwrapped
+    }
+  }
   if (typeof record.childId === 'string' || typeof record.status === 'string') return record
   // MCP CallToolResult payloads (Codex / Pi) wrap Kun's JSON output in `content[].text`.
   if (Array.isArray(record.content)) {

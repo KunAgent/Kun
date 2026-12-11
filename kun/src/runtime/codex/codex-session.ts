@@ -13,6 +13,7 @@ import type {
   HarnessTurnSink
 } from '../../session/harness-session.js'
 import { HarnessTransportError } from '../../session/harness-session.js'
+import { isPureCompactSlashCommand } from '../../session/native-slash-command.js'
 import type { CodexClient } from './codex-client.js'
 import { CodexEventMapper } from './codex-event-mapper.js'
 import { isKunToolsElicitation } from './codex-kun-tools.js'
@@ -74,6 +75,9 @@ export class CodexSession implements HarnessSession {
     sink: HarnessTurnSink,
     signal: AbortSignal
   ): Promise<HarnessTurnResult> {
+    if (!this.replayedHistory && isPureCompactSlashCommand(input)) {
+      return this.runNativeCompact(sink, signal)
+    }
     const mapper = new CodexEventMapper({
       threadId: this.input.threadId,
       turnId: this.input.turnId,
@@ -99,6 +103,7 @@ export class CodexSession implements HarnessSession {
         threadId: this.providerSessionId,
         input: wireInput,
         ...(input.model ? { model: input.model } : {}),
+        ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
         ...(codexEffort(input.reasoningEffort) ? { effort: codexEffort(input.reasoningEffort) } : {}),
         cwd: input.workspacePath,
         approvalPolicy: 'untrusted', // every request reaches Kun's gate
@@ -140,6 +145,85 @@ export class CodexSession implements HarnessSession {
       this.turnStarted = undefined
       // A follow-up run of this turn must not feed this run's mapper too.
       unsubscribe()
+    }
+  }
+
+  /** Run Codex native `thread/compact/start` for a standalone `/compact` turn. */
+  private async runNativeCompact(
+    sink: HarnessTurnSink,
+    signal: AbortSignal
+  ): Promise<HarnessTurnResult> {
+    if (signal.aborted) return { status: 'cancelled' }
+    await sink.emit([{
+      kind: 'compaction_started',
+      threadId: this.input.threadId,
+      turnId: this.input.turnId,
+      auto: false,
+      summary: 'Compacting Codex context'
+    }])
+    let settled = false
+    let resolveDone!: (result: HarnessTurnResult) => void
+    const done = new Promise<HarnessTurnResult>((resolve) => { resolveDone = resolve })
+    const unsubs: (() => void)[] = []
+    const finish = (result: HarnessTurnResult): void => {
+      if (settled) return
+      settled = true
+      for (const u of unsubs) u()
+      resolveDone(result)
+    }
+    const matchesThread = (params: unknown): boolean => {
+      const p = params as { threadId?: unknown } | undefined
+      return typeof p?.threadId !== 'string' || p.threadId === this.providerSessionId
+    }
+    const onAbort = (): void => finish({ status: 'cancelled' })
+    signal.addEventListener('abort', onAbort, { once: true })
+    unsubs.push(() => signal.removeEventListener('abort', onAbort))
+    unsubs.push(
+      this.client.onNotification(CODEX_NOTIFICATIONS.threadCompacted, (_m, params) => {
+        if (matchesThread(params)) finish({ status: 'completed' })
+      }),
+      this.client.onNotification(CODEX_NOTIFICATIONS.turnCompleted, (_m, params) => {
+        if (!matchesThread(params)) return
+        const turn = (params as { turn?: { status?: string; error?: { message?: string } } } | undefined)?.turn
+        if (turn?.status === 'failed') {
+          finish({ status: 'failed', code: 'agent_error', message: turn.error?.message ?? 'codex compaction failed' })
+          return
+        }
+        finish({ status: turn?.status === 'interrupted' ? 'cancelled' : 'completed' })
+      }),
+      this.client.onNotification(CODEX_NOTIFICATIONS.threadTokenUsageUpdated, (_m, params) => {
+        const mapper = new CodexEventMapper({
+          threadId: this.input.threadId, turnId: this.input.turnId, codexThreadId: this.providerSessionId, model: this.input.model
+        })
+        const drafts = mapper.mapNotification(CODEX_NOTIFICATIONS.threadTokenUsageUpdated, params)
+          .filter((d) => d.kind === 'context_snapshot')
+        if (drafts.length) void sink.emit(drafts)
+      })
+    )
+    this.disposers.push(() => finish({ status: 'cancelled' }))
+    void this.client.process?.exit?.then((info) => {
+      finish({ status: 'failed', code: 'harness_crashed', message: `codex app-server exited (code ${info.code ?? 'null'}, signal ${info.signal ?? 'null'})` })
+    })
+    try {
+      await this.client.threadCompactStart(this.providerSessionId)
+      const result = await done
+      if (result.status === 'completed') {
+        await sink.emit([{
+          kind: 'compaction_completed',
+          threadId: this.input.threadId,
+          turnId: this.input.turnId,
+          auto: false,
+          summary: 'Codex context compacted'
+        }])
+      }
+      return result
+    } catch (error) {
+      finish({ status: signal.aborted ? 'cancelled' : 'failed' })
+      if (signal.aborted) return { status: 'cancelled' }
+      if (error instanceof HarnessTransportError) {
+        return { status: 'failed', code: error.code, message: error.message }
+      }
+      throw error
     }
   }
 
@@ -205,6 +289,7 @@ export class CodexSession implements HarnessSession {
       CODEX_NOTIFICATIONS.itemCompleted,
       CODEX_NOTIFICATIONS.turnPlanUpdated,
       CODEX_NOTIFICATIONS.threadTokenUsageUpdated,
+      CODEX_NOTIFICATIONS.threadCompacted,
       CODEX_NOTIFICATIONS.turnDiffUpdated,
       // Only spawned subagents' turns map to anything (codex-subagent-tracker).
       CODEX_NOTIFICATIONS.turnStarted,

@@ -5,13 +5,15 @@ import {
   ChevronLeft,
   Image as ImageIcon,
   Maximize2,
-  Mic,
   MoreHorizontal,
   PlusCircle,
   QrCode,
   Smile,
   Wifi
 } from 'lucide-react'
+import {
+  KubaiMic as Mic
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { clawInstallTargetLabel } from './SidebarClawDialogHelpers'
 import { ClawProviderLogo } from './SidebarClaw'

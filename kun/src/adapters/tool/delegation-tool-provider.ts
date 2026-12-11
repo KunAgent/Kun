@@ -291,7 +291,7 @@ async function runChild(
     agentSurface: context.agentSurface ?? 'code',
     ...(readOnlyTask ? { toolPolicyCeiling: 'readOnly' as const } : {}),
     security: childSecurity(context),
-    ...(context.serviceTier ? { inheritedServiceTier: context.serviceTier } : {}),
+    ...(context.serviceTier === 'priority' ? { inheritedServiceTier: 'priority' as const } : {}),
     ...(common.inheritedModel ? { inheritedModel: common.inheritedModel } : {}),
     ...(common.inheritedProviderId ? { inheritedProviderId: common.inheritedProviderId } : {}),
     ...(common.inheritedAccountId ? { inheritedAccountId: common.inheritedAccountId } : {}),

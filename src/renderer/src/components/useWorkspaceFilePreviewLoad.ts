@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useRef,
   useState,
   type Dispatch,
   type MutableRefObject,
@@ -25,9 +26,30 @@ type PreviewKind = ReturnType<typeof workspaceFilePreviewKind>
 
 /** A known-binary file only needs its head for the card and the hex view. */
 const BINARY_PROBE_BYTES = 4096
+const MAX_LOCAL_IMAGE_CACHE_LENGTH = 64 * 1024 * 1024
+
+type ImageSuccess = Extract<WorkspaceImageReadResult, { ok: true }>
+
+function imageTabKey(path: string, workspaceRoot: string): string {
+  return JSON.stringify([workspaceRoot, path])
+}
+
+function rememberLocalImage(cache: Map<string, ImageSuccess>, key: string, image: ImageSuccess): void {
+  cache.delete(key)
+  if (image.dataUrl.length > MAX_LOCAL_IMAGE_CACHE_LENGTH) return
+  let total = image.dataUrl.length
+  for (const item of cache.values()) total += item.dataUrl.length
+  for (const [oldKey, item] of cache) {
+    if (total <= MAX_LOCAL_IMAGE_CACHE_LENGTH) break
+    cache.delete(oldKey)
+    total -= item.dataUrl.length
+  }
+  cache.set(key, image)
+}
 
 type LoadParams = {
   target: WorkspaceFileTarget | null
+  openTargets: readonly WorkspaceFileTarget[]
   workspaceRoot: string
   activeTargetKey: string
   previewKind: PreviewKind
@@ -55,6 +77,7 @@ function failure(error: unknown): { ok: false; message: string } {
 
 export function useWorkspaceFilePreviewLoad({
   target,
+  openTargets,
   workspaceRoot,
   activeTargetKey,
   previewKind,
@@ -73,10 +96,21 @@ export function useWorkspaceFilePreviewLoad({
   setDiskConflict
 }: LoadParams) {
   const [result, setResult] = useState<WorkspaceFileReadResult | null>(null)
-  const [imageResult, setImageResult] = useState<WorkspaceImageReadResult | null>(null)
+  const [imageState, setImageState] = useState<{ key: string; result: WorkspaceImageReadResult } | null>(null)
   const [pdfResult, setPdfResult] = useState<WorkspacePdfReadResult | null>(null)
   const [previewLease, setPreviewLease] = useState<WorkspacePreviewLeaseResult | null>(null)
   const [loading, setLoading] = useState(false)
+  const confirmLocalImageRef = useRef<(() => void) | null>(null)
+  // Keep only the already-read bytes for open tabs, never a reusable permission.
+  const localImagesRef = useRef(new Map<string, ImageSuccess>())
+  const hasTarget = target !== null
+  const targetPath = target?.path ?? ''
+  const targetWorkspaceRoot = target?.workspaceRoot
+  const targetLine = target?.line
+  const targetColumn = target?.column
+  const targetEditRequestKind = target?.editRequest?.kind
+  const imageKey = imageTabKey(targetPath, targetWorkspaceRoot ?? workspaceRoot)
+  const imageResult = imageState?.key === imageKey ? imageState.result : null
   const {
     officeResult,
     officeLoading,
@@ -89,9 +123,18 @@ export function useWorkspaceFilePreviewLoad({
   })
 
   useEffect(() => {
-    if (!target) {
+    if (localImagesRef.current.size === 0) return
+    const openKeys = new Set(openTargets.map((item) => imageTabKey(item.path, item.workspaceRoot ?? workspaceRoot)))
+    if (hasTarget) openKeys.add(imageKey)
+    for (const key of localImagesRef.current.keys()) {
+      if (!openKeys.has(key)) localImagesRef.current.delete(key)
+    }
+  }, [openTargets, workspaceRoot, hasTarget, imageKey])
+
+  useEffect(() => {
+    if (!hasTarget || !targetPath) {
       setResult(null)
-      setImageResult(null)
+      setImageState(null)
       setPdfResult(null)
       setPreviewLease(null)
       setLoading(false)
@@ -106,7 +149,7 @@ export function useWorkspaceFilePreviewLoad({
     setEditingText(false)
     setDiskConflict(false)
     setLoading(true)
-    setImageResult(null)
+    setImageState(null)
     setPdfResult(null)
     setPreviewLease(null)
     // Keep the shown text while "load more" or a re-encode refetches the same file.
@@ -115,34 +158,65 @@ export function useWorkspaceFilePreviewLoad({
       setResult(null)
     }
 
-    const effectiveWorkspaceRoot = target.workspaceRoot ?? workspaceRoot
-    const externalLocalImage =
-      previewKind === 'image' && isExternalLocalImagePreviewPath(target.path, effectiveWorkspaceRoot)
-    const readTarget: WorkspaceFileTarget = externalLocalImage
-      ? {
-          path: target.path,
-          ...(target.line ? { line: target.line } : {}),
-          ...(target.column ? { column: target.column } : {})
-        }
-      : {
-          ...target,
-          workspaceRoot: effectiveWorkspaceRoot
-        }
+    const effectiveWorkspaceRoot = targetWorkspaceRoot ?? workspaceRoot
+    const editRequest = targetEditRequestKind === 'create' ? ({ kind: 'create' } as const) : undefined
+    const readTarget: WorkspaceFileTarget = {
+      path: targetPath,
+      workspaceRoot: effectiveWorkspaceRoot,
+      ...(targetLine !== undefined ? { line: targetLine } : {}),
+      ...(targetColumn !== undefined ? { column: targetColumn } : {}),
+      ...(editRequest ? { editRequest } : {})
+    }
 
     if (previewKind === 'image') {
-      void window.kunGui
-        .readWorkspaceImage(readTarget)
-        .then((next) => {
-          if (!cancelled) setImageResult(next)
+      const setImageResult = (result: WorkspaceImageReadResult) => setImageState({ key: imageKey, result })
+      const cached = localImagesRef.current.get(imageKey)
+      if (cached) {
+        rememberLocalImage(localImagesRef.current, imageKey, cached)
+        setImageResult(cached)
+        setLoading(false)
+        return
+      }
+      const confirm = isExternalLocalImagePreviewPath(targetPath, '')
+        ? window.kunGui.confirmLocalImagePreview : undefined
+      const receiveImage = (next: WorkspaceImageReadResult): void => {
+        if (cancelled) return
+        if (!next.ok && next.code === 'outside_workspace' && confirm) {
+          let confirming = false
+          confirmLocalImageRef.current = () => {
+            if (cancelled || confirming) return
+            confirming = true
+            setLoading(true)
+            void confirm({ path: targetPath }).then((confirmed) => {
+              if (cancelled || 'canceled' in confirmed) return
+              if (confirmed.ok) rememberLocalImage(localImagesRef.current, imageKey, confirmed)
+              setImageResult(confirmed)
+            }).catch((error) => {
+              if (!cancelled) setImageResult(failure(error))
+            }).finally(() => {
+              confirming = false
+              if (!cancelled) setLoading(false)
+            })
+          }
+        }
+        setImageResult(next)
+      }
+      if (!effectiveWorkspaceRoot.trim()) {
+        receiveImage({
+          ok: false,
+          message: 'Workspace root is required to preview images.',
+          ...(confirm ? { code: 'outside_workspace' as const } : {})
         })
-        .catch((error) => {
-          if (!cancelled) setImageResult(failure(error))
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false)
-        })
+        setLoading(false)
+      } else {
+        void window.kunGui.readWorkspaceImage(readTarget)
+          .then(receiveImage)
+          .catch((error) => receiveImage(failure(error)))
+          .finally(() => { if (!cancelled) setLoading(false) })
+      }
       return () => {
         cancelled = true
+        confirmLocalImageRef.current = null
       }
     }
 
@@ -236,7 +310,13 @@ export function useWorkspaceFilePreviewLoad({
     setSvgRendered,
     setTextDraft,
     setTextSaveError,
-    target,
+    hasTarget,
+    imageKey,
+    targetColumn,
+    targetEditRequestKind,
+    targetLine,
+    targetPath,
+    targetWorkspaceRoot,
     textDraftsRef,
     workspaceRoot
   ])
@@ -247,7 +327,7 @@ export function useWorkspaceFilePreviewLoad({
 
   useEffect(() => {
     if (previewKind !== 'html') return
-    if (!target || !htmlRendered || !htmlLeaseVersion) {
+    if (!hasTarget || !targetPath || !htmlRendered || !htmlLeaseVersion) {
       setPreviewLease(null)
       return
     }
@@ -256,8 +336,8 @@ export function useWorkspaceFilePreviewLoad({
     setPreviewLease(null)
     void (async () => {
       const next = await window.kunGui.openWorkspacePreviewResource({
-        path: target.path,
-        workspaceRoot: target.workspaceRoot ?? workspaceRoot,
+        path: targetPath,
+        workspaceRoot: targetWorkspaceRoot ?? workspaceRoot,
         allowScripts: htmlScriptsEnabled
       })
       if (cancelled) {
@@ -273,12 +353,13 @@ export function useWorkspaceFilePreviewLoad({
       cancelled = true
       if (leaseId) void window.kunGui.releaseWorkspacePreviewResource({ leaseId })
     }
-  }, [htmlLeaseVersion, htmlRendered, htmlScriptsEnabled, previewKind, target, workspaceRoot])
+  }, [hasTarget, htmlLeaseVersion, htmlRendered, htmlScriptsEnabled, previewKind, targetPath, targetWorkspaceRoot, workspaceRoot])
 
   return {
     result,
     setResult,
     imageResult,
+    confirmLocalImage: confirmLocalImageRef.current ?? undefined,
     pdfResult,
     officeResult,
     officeAgentEditing,

@@ -9,12 +9,22 @@ import { spawnOwnedProcess } from '../process/owned-process.js'
 import { KUN_NODE_CHILD_V8_FLAGS } from '../process/node-child-v8-flags.js'
 import { hostNodeLaunch } from '../process/host-node.js'
 import { runtimeFileUrl } from '../runtime/runtime-file-paths.js'
+import { KUN_VERSION } from '../version.js'
+import { KUN_MANAGER_CAPABILITIES } from './manager-capabilities.js'
+import { buildNativeServiceManagerLaunch, resolveNativeServiceManagerBinary } from './native-service-manager.js'
 
 export type ManagerLaunchOverride = {
   command: string
   args: string[]
   env?: NodeJS.ProcessEnv
   runAsNode?: boolean
+  nativeGateway?: true
+}
+
+const nativeManagerChildren = new WeakSet<ChildProcess>()
+
+export function isNativeServiceManagerChild(child: ChildProcess): boolean {
+  return nativeManagerChildren.has(child)
 }
 
 export async function launchServiceManagerProcess(input: {
@@ -23,6 +33,7 @@ export async function launchServiceManagerProcess(input: {
   settingsPath: string
   buildId?: string
   launch?: ManagerLaunchOverride
+  nodeBackendLaunch?: ManagerLaunchOverride
   appOwner?: AppSessionOwner
   reservationPath?: string
   beforeLaunch?: () => Promise<unknown>
@@ -32,11 +43,25 @@ export async function launchServiceManagerProcess(input: {
   const logFd = openSync(logPath, 'a', 0o600)
   const managerToken = randomBytes(32).toString('base64url')
   const instanceId = randomUUID()
-  const entry = fileURLToPath(runtimeFileUrl(import.meta.url, 'manager/manager-entry.js'))
   const host = hostNodeLaunch()
-  const command = input.launch?.command ?? host.command
-  const args = input.launch?.args ?? [...KUN_NODE_CHILD_V8_FLAGS, entry]
-  const runAsNode = input.launch?.runAsNode ?? host.runAsNode
+  const nodeLaunch: ManagerLaunchOverride = input.nodeBackendLaunch ?? {
+    ...host,
+    args: [...KUN_NODE_CHILD_V8_FLAGS, fileURLToPath(runtimeFileUrl(import.meta.url, 'manager/manager-entry.js'))]
+  }
+  const nativeBinary = input.launch ? undefined : resolveNativeServiceManagerBinary()
+  const effectiveLaunch = input.launch ?? (nativeBinary
+    ? buildNativeServiceManagerLaunch({
+        binaryPath: nativeBinary,
+        backendCommand: nodeLaunch.command,
+        backendArgs: nodeLaunch.args,
+        backendRunAsNode: nodeLaunch.runAsNode ?? host.runAsNode,
+        serviceVersion: KUN_VERSION,
+        capabilities: KUN_MANAGER_CAPABILITIES,
+        env: { ...process.env, ...nodeLaunch.env }
+      })
+    : nodeLaunch)
+  const { command, args } = effectiveLaunch
+  const runAsNode = effectiveLaunch.runAsNode ?? host.runAsNode
   let child: ChildProcess
   try {
     await input.beforeLaunch?.()
@@ -46,7 +71,8 @@ export async function launchServiceManagerProcess(input: {
       stdio: input.appOwner ? ['ignore', logFd, logFd, 'ipc'] as const : ['ignore', logFd, logFd] as const,
       env: {
         ...process.env,
-        ...(input.launch?.env ?? {}),
+        ...(nativeBinary ? input.nodeBackendLaunch?.env : {}),
+        ...effectiveLaunch.env,
         ...(runAsNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
         // A replacement Manager is the physical owner and must never proxy
         // its AtomicJsonFile operations to its predecessor (or itself).
@@ -62,9 +88,13 @@ export async function launchServiceManagerProcess(input: {
         ...(input.reservationPath ? { [KUN_APP_SESSION_RESERVATION_ENV]: input.reservationPath } : {})
       }
     }
+    // An Electron-as-Node parent may already have the flag set; only the
+    // gateway's Electron backend should receive it.
+    if (effectiveLaunch.nativeGateway) delete options.env.ELECTRON_RUN_AS_NODE
     child = input.appOwner
       ? await spawnOwnedProcess(command, args, { ...options, stdio: [...options.stdio], ownerLossGraceMs: 30_000, beforeLaunch: input.beforeLaunch })
       : spawn(command, args, { ...options, stdio: [...options.stdio] })
+    if (effectiveLaunch.nativeGateway) nativeManagerChildren.add(child)
     if (!input.appOwner) child.unref()
   } finally {
     closeSync(logFd)

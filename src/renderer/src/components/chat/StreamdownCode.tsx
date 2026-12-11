@@ -3,10 +3,12 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Copy,
-  Download,
-  Shapes
+  Copy
 } from 'lucide-react'
+import {
+  KubaiDownload as Download,
+  KubaiShapes as Shapes
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   isValidElement,

@@ -25,6 +25,8 @@ export type AcpSessionFacts = {
   modes?: AcpSessionModes | null
   /** Saw available_commands_update at least once. */
   sawAvailableCommands?: boolean
+  /** Agent advertised a native `/compact` slash command on this session. */
+  hasNativeCompact?: boolean
   /** usage_update carried context-window fields (used/size). */
   sawUsageTelemetry?: boolean
   /** usage_update or a prompt result carried token counts. */
@@ -73,7 +75,7 @@ export function capabilitiesFromAcp(
       ? SUPPORTED
       : unsupported('upstream'),
     planMode: unsupported('upstream'),
-    manualCompact: unsupported('upstream'),
+    manualCompact: session.hasNativeCompact ? SUPPORTED : unsupported('upstream'),
     // Honest declaration: kunTools counts only when a descriptor was
     // actually delivered on a transport the agent accepts.
     kunTools:

@@ -10,7 +10,7 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
-function captureIo(runtimeRequest: RuntimeRequest) {
+function captureIo(runtimeRequest: RuntimeRequest, extra: { stdin?: AsyncIterable<Buffer | string> } = {}) {
   let out = ''
   let err = ''
   return {
@@ -18,6 +18,8 @@ function captureIo(runtimeRequest: RuntimeRequest) {
       stdout: { write: (text: string) => { out += text } },
       stderr: { write: (text: string) => { err += text } },
       env: {},
+      sleep: async () => undefined,
+      ...(extra.stdin ? { stdin: extra.stdin } : {}),
       runtimeRequest
     },
     out: () => out,
@@ -98,5 +100,44 @@ describe('kun room CLI', () => {
     const c = captureIo(async () => ok({}))
     expect(await runRoomCliCommand(['bogus'], c.io)).toBe(2)
     expect(c.err()).toContain('unknown subcommand: bogus')
+  })
+
+  it('supports --flag=value, space aliases, leading dash messages, stdin, and --wait polling', async () => {
+    let polls = 0
+    const postedBodies: unknown[] = []
+    const req: RuntimeRequest = vi.fn(async (path, method, body) => {
+      if (path === '/v1/agents/chat-entry') return ok({ initialized: true, agentId: 'agent-default-kun', roomId: 'room-kun' })
+      if (path === '/v1/rooms/room-kun/messages' && method === 'POST') {
+        postedBodies.push(JSON.parse(body!))
+        return ok({ message: { id: 'msg-user' } })
+      }
+      if (path === '/v1/rooms/room-kun/direct') {
+        polls += 1
+        return ok({
+          active: polls === 1 ? { id: 'req-w', status: 'running' } : undefined,
+          requests: [{ id: 'req-w', clientRequestId: 'cli-wait-1', status: polls === 1 ? 'running' : 'completed' }],
+          approvals: [],
+          userInputs: []
+        })
+      }
+      if (path === '/v1/rooms/room-kun/messages?limit=10') {
+        return ok({
+          messages: [
+            { id: 'msg-reply', authorKind: 'agent', status: 'final', body: 'All checks passed.' },
+            { id: 'msg-user', authorKind: 'user', status: 'final', body: 'run checks' }
+          ]
+        })
+      }
+      return { ok: false, status: 404, body: '{}' }
+    })
+
+    const dashMsg = captureIo(req)
+    expect(await runRoomCliCommand(['send', '小 Kun', '- item 1', '--follow-up'], dashMsg.io)).toBe(0)
+    expect(postedBodies[0]).toMatchObject({ body: '- item 1 --follow-up' })
+
+    const stdinIo = captureIo(req, { stdin: (async function* () { yield Buffer.from('from stdin\n') })() })
+    expect(await runRoomCliCommand(['send', 'kun', '-', '--request-id=cli-wait-1', '--wait'], stdinIo.io)).toBe(0)
+    expect(postedBodies[1]).toMatchObject({ body: 'from stdin', clientRequestId: 'cli-wait-1' })
+    expect(stdinIo.out().trim()).toBe('All checks passed.')
   })
 })

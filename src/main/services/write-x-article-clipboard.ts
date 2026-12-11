@@ -365,8 +365,12 @@ function inlineToHtml(tokens: InlineToken[], sourcePath: string): string {
           return `<i>${escapeHtml(token.text)}</i>`
         case 'strike':
           return `<s>${escapeHtml(token.text)}</s>`
-        case 'link':
-          return `<a href="${escapeAttribute(resolveHref(token.href, sourcePath))}">${escapeHtml(token.text)}</a>`
+        case 'link': {
+          const safeHref = resolveHref(token.href, sourcePath)
+          return safeHref
+            ? `<a href="${escapeAttribute(safeHref)}">${escapeHtml(token.text)}</a>`
+            : escapeHtml(token.text)
+        }
         case 'image':
           return imageToHtml(token, false)
       }
@@ -405,9 +409,10 @@ function autolinkBareUrl(text: string): string | null {
   return `<a href="${escapeAttribute(text)}">${escapeHtml(text)}</a>`
 }
 
-function resolveHref(href: string, sourcePath: string): string {
-  if (/^https?:\/\//i.test(href) || href.startsWith('mailto:')) return href
-  return resolveWriteMarkdownResource(href, sourcePath) ?? href
+function resolveHref(href: string, sourcePath: string): string | undefined {
+  const trimmed = href.trim()
+  if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) return trimmed
+  return resolveWriteMarkdownResource(trimmed, sourcePath)
 }
 
 function bindXArticleLocalImages(blocks: XArticleBlock[], sourcePath: string): XArticleClipboardImage[] {

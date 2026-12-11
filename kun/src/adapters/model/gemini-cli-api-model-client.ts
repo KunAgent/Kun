@@ -284,11 +284,18 @@ export class GeminiCliApiModelClient implements ModelClient {
         terminalProviderError = providerError
         break
       }
-      const delayMs = await geminiRetryDelayMs(
-        result.response,
-        this.retry.initialDelayMs,
-        transportRetryAttempt
-      )
+      let delayMs = budget.fixedDelayMs !== undefined
+        ? budget.fixedDelayMs
+        : await geminiRetryDelayMs(
+            result.response,
+            this.retry.initialDelayMs,
+            transportRetryAttempt,
+            classification.retryAfterMs ?? providerError.retryAfterMs
+          )
+      if (budget.fixedDelayMs === undefined) {
+        if (budget.minDelayMs !== undefined) delayMs = Math.max(delayMs, budget.minDelayMs)
+        if (budget.delayCapMs !== undefined) delayMs = Math.min(delayMs, budget.delayCapMs)
+      }
       const failureSummary = summarizeModelRetryFailure(providerError.message, [accessToken])
       yield {
         kind: 'retrying',

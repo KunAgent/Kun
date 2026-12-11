@@ -45,6 +45,7 @@ const WorkInlineMath = InlineMath.extend({
 
 export function buildWorkConstructExtensions(runtime?: {
   getFilePath?: () => string
+  getWorkspaceRoot?: () => string
 }): AnyExtension[] {
   return [
     WriteBlockId,
@@ -54,7 +55,8 @@ export function buildWorkConstructExtensions(runtime?: {
     WriteTableCell,
     Callout,
     RawMarkdownBlock.configure({
-      getFilePath: runtime?.getFilePath ?? (() => '')
+      getFilePath: runtime?.getFilePath ?? (() => ''),
+      getWorkspaceRoot: runtime?.getWorkspaceRoot ?? (() => '')
     }),
     WikiLink,
     FootnoteReference,

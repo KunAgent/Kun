@@ -173,7 +173,7 @@ const initialState: NotebookState = {
   variables: [],
   variablesLoading: false,
   runtimeBackend: 'colab',
-  sidePanelOpen: true,
+  sidePanelOpen: false,
   sidePanelTab: 'kun',
   kernelPickerOpen: false,
   kernelPickerInitialAddJupyter: false,

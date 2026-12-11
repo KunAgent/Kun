@@ -61,6 +61,7 @@ import type {
   ClipboardImageReadResult,
   ClipboardImageWritePayload,
   ClipboardImageWriteResult,
+  LocalImagePreviewResult,
   LocalPdfTextReadResult,
   LocalPdfTextTarget,
   WorkspaceClipboardImageSavePayload,
@@ -536,6 +537,8 @@ export type KunGuiApi = KunGuiLatexApi & KunGuiTerminalApi & ExtensionIpcApi & R
   readWorkspaceFile: (options: WorkspaceFileReadPayload) => Promise<WorkspaceFileReadResult>
   lintProjectDesignMd: (content: string) => Promise<ProjectDesignMdOfficialLintResult>
   readWorkspaceImage: (options: WorkspaceFileTarget) => Promise<WorkspaceImageReadResult>
+  /** Desktop-only; the main process asks before reading a local image outside the workspace. */
+  confirmLocalImagePreview?: (options: { path: string }) => Promise<LocalImagePreviewResult>
   readWorkspacePdf: (options: WorkspaceFileTarget) => Promise<WorkspacePdfReadResult>
   openWorkspacePreviewResource: (
     options: WorkspacePreviewLeaseTarget

@@ -1,4 +1,4 @@
-import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -132,3 +132,94 @@ describe.each(['workspace-write', 'danger-full-access'] as const)(
     })
   }
 )
+
+describe('workspace-write physical boundary with allowHostReads', () => {
+  it('blocks write and edit through escaping symlinks even when allowHostReads is true', async () => {
+    const { root, outside } = await fixture()
+    const outsideFile = join(outside, 'target.txt')
+    await writeFile(outsideFile, 'do-not-touch', 'utf8')
+    await symlink(outsideFile, join(root, 'escape.txt'))
+    const hostReadContext: ToolHostContext = {
+      threadId: 'thr_host_read',
+      turnId: 'turn_host_read',
+      workspace: root,
+      sandboxMode: 'workspace-write',
+      approvalPolicy: 'auto',
+      allowHostReads: true,
+      abortSignal: new AbortController().signal,
+      awaitApproval: async () => 'allow'
+    }
+
+    const write = await createWriteLocalTool().execute(
+      { path: 'escape.txt', content: 'pwned' },
+      hostReadContext
+    )
+    const edit = await createEditLocalTool().execute(
+      { path: 'escape.txt', oldText: 'do-not-touch', newText: 'pwned' },
+      hostReadContext
+    )
+
+    expect(write.isError).toBe(true)
+    expect(edit.isError).toBe(true)
+    expect(await readFile(outsideFile, 'utf8')).toBe('do-not-touch')
+  })
+
+  it('still allows explicitly approved external write targets when allowHostReads is true', async () => {
+    const { root, outside } = await fixture()
+    const outsideFile = join(outside, 'approved.txt')
+    await writeFile(outsideFile, 'before', 'utf8')
+    await symlink(outsideFile, join(root, 'approved-link.txt'))
+    const physicalTarget = await realpath(outsideFile)
+    const targetStat = await stat(physicalTarget, { bigint: true })
+    const parentStat = await stat(await realpath(outside), { bigint: true })
+    const approvedContext: ToolHostContext = {
+      threadId: 'thr_host_read_ext',
+      turnId: 'turn_host_read_ext',
+      workspace: root,
+      sandboxMode: 'workspace-write',
+      approvalPolicy: 'auto',
+      allowHostReads: true,
+      approvedExternalWriteTargets: [{
+        path: physicalTarget,
+        device: targetStat.dev,
+        inode: targetStat.ino,
+        parentDevice: parentStat.dev,
+        parentInode: parentStat.ino
+      }],
+      abortSignal: new AbortController().signal,
+      awaitApproval: async () => 'allow'
+    }
+
+    const edit = await createEditLocalTool().execute(
+      { path: 'approved-link.txt', oldText: 'before', newText: 'after' },
+      approvedContext
+    )
+    expect(edit.isError).not.toBe(true)
+    expect(await readFile(outsideFile, 'utf8')).toBe('after')
+  })
+
+  it('rechecks workspace-write symlink containment inside the mutation queue after mkdir', async () => {
+    const { root, outside } = await fixture()
+    const tool = createWriteLocalTool({
+      operations: {
+        mkdir: async (path) => symlink(outside, path, 'dir').then(() => undefined),
+        writeFile: async (path, content) => writeFile(path, content)
+      }
+    })
+    const result = await tool.execute(
+      { path: 'raced/escape.txt', content: 'pwned' },
+      {
+        threadId: 'thr_race',
+        turnId: 'turn_race',
+        workspace: root,
+        sandboxMode: 'workspace-write',
+        approvalPolicy: 'auto',
+        allowHostReads: true,
+        abortSignal: new AbortController().signal,
+        awaitApproval: async () => 'allow'
+      }
+    )
+    expect(result.isError).toBe(true)
+    await expect(readFile(join(outside, 'escape.txt'))).rejects.toThrow()
+  })
+})

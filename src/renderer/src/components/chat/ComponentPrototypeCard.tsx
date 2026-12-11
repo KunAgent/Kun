@@ -12,17 +12,19 @@ import { useTranslation } from 'react-i18next'
 import {
   Check,
   Clipboard,
-  Code2,
   Copy,
   Loader2,
   Maximize2,
   Monitor,
   MoreHorizontal,
-  MoveVertical,
-  RefreshCw,
-  Smartphone,
-  TriangleAlert
+  MoveVertical
 } from 'lucide-react'
+import {
+  KubaiAlertTriangle as TriangleAlert,
+  KubaiCode as Code2,
+  KubaiRefresh as RefreshCw,
+  KubaiSmartphone as Smartphone
+} from '../icons/kubai-main-icons'
 import type { ComponentPrototypeMetadata, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import { importComponentPrototypeToDesignCanvas } from '../../design/component-prototype-canvas-import'

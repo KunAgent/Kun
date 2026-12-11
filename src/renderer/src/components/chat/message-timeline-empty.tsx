@@ -1,14 +1,16 @@
 import { type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Bot,
   CircleAlert,
-  CornerUpLeft,
-  GitBranch,
-  GitFork,
-  RefreshCw,
-  Settings
+  CornerUpLeft
 } from 'lucide-react'
+import {
+  KubaiBot as Bot,
+  KubaiGitBranch as GitBranch,
+  KubaiGitFork as GitFork,
+  KubaiRefresh as RefreshCw,
+  KubaiSettings as Settings
+} from '../icons/kubai-main-icons'
 import { resolveChatWelcomeTitle, type ClawImChannelV1 } from '@shared/app-settings'
 import { useChatWelcomeMessageSetting } from '../../lib/chat-welcome-message-settings'
 import { KunStateFigure } from './AnimatedWorkLogo'

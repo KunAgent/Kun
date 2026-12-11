@@ -125,4 +125,82 @@ describe('chat-store deleteThread responsiveness', () => {
     releaseWorktreeDone()
     refreshDone()
   })
+
+  it('does not abort or clear the newly selected thread if activeThreadId changed during deleteThread (H46b)', async () => {
+    let resolveDelete!: () => void
+    const provider = {
+      deleteThread: vi.fn(() => new Promise<void>((resolve) => { resolveDelete = resolve }))
+    }
+    registryMock.getProvider.mockReturnValue(provider)
+    vi.stubGlobal('window', { localStorage: new MemoryStorage(), kunGui: {} })
+
+    const threadBStream = new AbortController()
+    const sseAbortRef = { current: new AbortController() as AbortController | null }
+    const state = {
+      runtimeConnection: 'ready',
+      route: 'chat',
+      activeThreadId: 'thr_a',
+      threads: [thread('thr_a'), thread('thr_b')],
+      adeThreads: [],
+      lastAdeThreadId: null,
+      watchTurnCompletion: { thr_a: true, thr_b: true },
+      unreadThreadIds: { thr_a: true },
+      error: null,
+      refreshThreads: vi.fn(async () => undefined)
+    } as unknown as ChatState
+    const set: ChatStoreSet = (partial) => {
+      Object.assign(state, typeof partial === 'function' ? partial(state) : partial)
+    }
+    const actions = createMaintenanceActions({ set, get: () => state, sseAbortRef })
+
+    const deleting = actions.deleteThread('thr_a')
+    // User switches to thread B while deleteThread('thr_a') is in flight.
+    state.activeThreadId = 'thr_b'
+    sseAbortRef.current = threadBStream
+    resolveDelete()
+    await deleting
+
+    expect(state.activeThreadId).toBe('thr_b')
+    expect(threadBStream.signal.aborted).toBe(false)
+    expect(sseAbortRef.current).toBe(threadBStream)
+    expect(state.threads.map((item) => item.id)).toEqual(['thr_b'])
+  })
+
+  it('clears selection if the user switched into the deleted thread while deleteThread was in flight (H46b)', async () => {
+    let resolveDelete!: () => void
+    const provider = {
+      deleteThread: vi.fn(() => new Promise<void>((resolve) => { resolveDelete = resolve }))
+    }
+    registryMock.getProvider.mockReturnValue(provider)
+    vi.stubGlobal('window', { localStorage: new MemoryStorage(), kunGui: {} })
+
+    const targetStream = new AbortController()
+    const sseAbortRef = { current: null as AbortController | null }
+    const state = {
+      runtimeConnection: 'ready',
+      route: 'chat',
+      activeThreadId: 'thr_a',
+      threads: [thread('thr_a'), thread('thr_b')],
+      adeThreads: [],
+      lastAdeThreadId: null,
+      watchTurnCompletion: {},
+      unreadThreadIds: {},
+      error: null,
+      refreshThreads: vi.fn(async () => undefined)
+    } as unknown as ChatState
+    const set: ChatStoreSet = (partial) => {
+      Object.assign(state, typeof partial === 'function' ? partial(state) : partial)
+    }
+    const actions = createMaintenanceActions({ set, get: () => state, sseAbortRef })
+
+    const deleting = actions.deleteThread('thr_b')
+    state.activeThreadId = 'thr_b'
+    sseAbortRef.current = targetStream
+    resolveDelete()
+    await deleting
+
+    expect(state.activeThreadId).toBeNull()
+    expect(targetStream.signal.aborted).toBe(true)
+    expect(sseAbortRef.current).toBeNull()
+  })
 })

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentIdentity } from '../contracts/agent-identities.js'
 import type { MemoryRecord } from '../contracts/memory.js'
 import type { RoomRuntime } from '../rooms/room-runtime.js'
+import { decideAgentMemoryCandidatesBatch } from './agent-memory-candidates.js'
+import type { AgentMemoryService } from './agent-memory-service.js'
 import {
   exportAgentMarkdownBundle,
   formatMemoryMarkdown,
@@ -64,6 +66,14 @@ describe('agent markdown bundle (SOUL.md / MEMORY.md)', () => {
     })
     expect(parseSoulMarkdown('You are a focused PR reviewer.\nAlways check edge cases.')).toEqual({
       instructions: 'You are a focused PR reviewer.\nAlways check edge cases.'
+    })
+    expect(parseSoulMarkdown('---\nname: "小 Kun"\ntitle: "新标题"\n---\n')).toEqual({
+      name: '小 Kun',
+      title: '新标题'
+    })
+    expect(parseSoulMarkdown('---\nname: "小 Kun"\n---\n\n# 小 Kun\n\n> 旧标题\n\n只保留这一段指令。')).toEqual({
+      name: '小 Kun',
+      instructions: '只保留这一段指令。'
     })
   })
 
@@ -168,5 +178,80 @@ describe('agent markdown bundle (SOUL.md / MEMORY.md)', () => {
     })
     expect(replayed).toEqual(imported)
     expect(puts).toHaveLength(1)
+  })
+
+  it('marks truncated: true when active memories exceed 500 inside a single page and handles batch candidate decisions', async () => {
+    const lastPage = Array.from({ length: 120 }, (_, i) => ({
+      memory: sampleMemory(`mem-${i}`, 'fact', `Fact #${i}`),
+      fingerprint: 'a'.repeat(64)
+    }))
+    const fullPages = Array.from({ length: 5 }, (_, p) => ({
+      available: true,
+      memories: p === 4 ? lastPage : Array.from({ length: 100 }, (_, i) => ({
+        memory: sampleMemory(`mem-${p}-${i}`, 'fact', `Fact ${p}-${i}`),
+        fingerprint: 'b'.repeat(64)
+      })),
+      nextCursor: p < 4 ? `cursor-${p}` : undefined
+    }))
+    let pageIdx = 0
+    const rooms = {
+      agents: { get: vi.fn(async () => sampleAgent()) },
+      agentMemory: {
+        available: vi.fn(async () => true),
+        list: vi.fn(async () => fullPages[pageIdx++]!)
+      }
+    } as unknown as RoomRuntime
+    const exported = await exportAgentMarkdownBundle(rooms, 'agent-default-kun')
+    expect(exported.memoryCount).toBe(500)
+    expect(exported.truncated).toBe(true)
+
+    const storeDocs = new Map<string, { id: string; roomId: string; revision: number; value: unknown }>([
+      ['cand-1', {
+        id: 'cand-1', roomId: 'room-kun', revision: 1,
+        value: {
+          id: 'cand-1', phase: 'candidate', participantAgentId: 'agent-default-kun', roomId: 'room-kun',
+          rootRequestId: 'run-1', status: 'pending', action: 'create', captureScope: { conversationId: 'room-kun' },
+          runId: 'run-1', sourceMessageIds: [],
+          candidate: {
+            content: 'Batch fact 1', type: 'fact', confidence: 0.9, importance: 0.6,
+            observedAt: '2026-12-01T00:00:00.000Z', tags: [], sources: [{ id: 's1', kind: 'imported', trust: 'imported' }]
+          }
+        }
+      }],
+      ['cand-stale', {
+        id: 'cand-stale', roomId: 'room-kun', revision: 2,
+        value: {
+          id: 'cand-stale', phase: 'candidate', participantAgentId: 'agent-default-kun', roomId: 'room-kun',
+          rootRequestId: 'run-1', status: 'pending', action: 'create', captureScope: { conversationId: 'room-kun' },
+          runId: 'run-1', sourceMessageIds: [],
+          candidate: {
+            content: 'Batch fact 2', type: 'fact', confidence: 0.9, importance: 0.6,
+            observedAt: '2026-12-01T00:00:00.000Z', tags: [], sources: [{ id: 's2', kind: 'imported', trust: 'imported' }]
+          }
+        }
+      }]
+    ])
+    const fakeMemService = {
+      available: vi.fn(async () => true),
+      scrubForgotten: vi.fn(async () => undefined),
+      store: () => ({ getById: vi.fn(async () => undefined), createWithId: vi.fn(async () => undefined) }),
+      agents: {
+        store: {
+          getRequest: vi.fn(async () => null),
+          get: vi.fn(async (_kind: string, id: string) => storeDocs.get(id) ?? null),
+          commit: vi.fn(async () => ({}))
+        }
+      }
+    } as unknown as AgentMemoryService
+
+    const batch = await decideAgentMemoryCandidatesBatch(fakeMemService, 'agent-default-kun', {
+      clientRequestId: 'batch-1',
+      decision: 'allow',
+      items: [
+        { candidateId: 'cand-1', expectedRevision: 1 },
+        { candidateId: 'cand-stale', expectedRevision: 0 }
+      ]
+    })
+    expect(batch).toEqual({ decidedCount: 1, skippedConflicts: 1 })
   })
 })

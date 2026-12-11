@@ -384,8 +384,17 @@ describe('WorkbenchSideRail', () => {
     act(() => renderer.unmount())
   })
 
-  it('opens the wardrobe rail entry without an unread badge', async () => {
-    await i18n.changeLanguage('en')
+  it('omits the wardrobe from the desktop rail without removing other tabs', () => {
+    const html = renderToStaticMarkup(createElement(WorkbenchSideRail, {
+      rightPanelMode: null,
+      onToggleRightPanelMode: vi.fn()
+    }))
+    expect(html).toContain(`data-rail-entry="${BUILTIN_RIGHT_PANEL_IDS.changes}"`)
+    expect(html).not.toContain(`data-rail-entry="${BUILTIN_RIGHT_PANEL_IDS.wardrobe}"`)
+  })
+
+  it('opens the remote wardrobe rail entry without an unread badge', async () => {
+    vi.stubGlobal('window', { kunGui: { isRemoteWeb: true } })
     const onToggleRightPanelMode = vi.fn()
     let renderer!: ReturnType<typeof createRenderer>
     act(() => {
@@ -401,5 +410,6 @@ describe('WorkbenchSideRail', () => {
     act(() => wardrobe.props.onClick())
     expect(onToggleRightPanelMode).toHaveBeenCalledWith(BUILTIN_RIGHT_PANEL_IDS.wardrobe)
     act(() => renderer.unmount())
+    vi.unstubAllGlobals()
   })
 })

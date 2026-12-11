@@ -117,6 +117,16 @@ export class HybridMemoryStore implements MemoryStore {
     try { this.db?.close() } finally { this.db = null; this.index = null }
   }
 
+  shrinkMemory(options?: { checkpoint?: boolean }): void {
+    if (!this.db || this.backfillState.running) return
+    try {
+      if (options?.checkpoint) this.db.pragma('wal_checkpoint(PASSIVE)')
+      this.db.pragma('shrink_memory')
+    } catch {
+      // Best-effort memory release; keep index health unaffected when busy.
+    }
+  }
+
   async commitDistillation(candidate: PendingMemoryCandidate): Promise<MemoryRecord> {
     return this.enqueueMutation(async () => {
       this.mutationGeneration += 1
@@ -456,6 +466,9 @@ export class HybridMemoryStore implements MemoryStore {
       this.db.pragma('secure_delete = ON')
       this.db.pragma('busy_timeout = 5000')
       this.db.pragma('foreign_keys = ON')
+      this.db.pragma('cache_size = -1024')
+      this.db.pragma('temp_store = FILE')
+      this.db.pragma('mmap_size = 0')
       this.options.beforeMigrate?.()
       migrateMemoryIndex(this.db)
       if (memoryIndexSchemaVersion(this.db) !== MEMORY_INDEX_SCHEMA_VERSION) {

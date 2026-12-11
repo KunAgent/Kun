@@ -131,6 +131,7 @@ export type ManagerSessionStoreOperation =
   | 'loadUsageRecords'
   | 'aggregateUsage'
   | 'loadLatestContextSnapshot'
+  | 'loadLatestHarnessSessionState'
   | 'loadLatestUsageSnapshots'
   | 'resetMemory'
   | 'clearThreadMemory'
@@ -268,7 +269,7 @@ export const managerHistoryReads: Record<'thread' | 'session', readonly string[]
   thread: ['list', 'listPage', 'get', 'getMetadata', 'hasHistoryReference'],
   session: ['itemHistoryVersion', 'loadItemSnapshot', 'loadEventsSince', 'loadEventPage', 'eventReplayFloorSeq',
     'loadItems', 'searchItemText', 'loadItemPage', 'loadSession', 'highestSeq',
-    'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestUsageSnapshots']
+    'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestHarnessSessionState', 'loadLatestUsageSnapshots']
 }
 
 export function isThreadMutation(operation: ManagerThreadStoreOperation): boolean {

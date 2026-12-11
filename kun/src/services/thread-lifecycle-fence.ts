@@ -239,6 +239,7 @@ export class LifecycleFencedSessionStore implements SessionStore {
   readonly loadUsageRecords?: (options?: { threadId?: string }) => Promise<SessionUsageRecord[]>
   readonly aggregateUsage?: SessionStore['aggregateUsage']
   readonly loadLatestContextSnapshot?: SessionStore['loadLatestContextSnapshot']
+  readonly loadLatestHarnessSessionState?: SessionStore['loadLatestHarnessSessionState']
   readonly loadLatestUsageSnapshots?: (options?: { threadIds?: string[] }) => Promise<SessionLatestUsageSnapshot[]>
   readonly compactItems?: SessionStore['compactItems']
   readonly scheduleItemHistoryCompaction?: SessionStore['scheduleItemHistoryCompaction']
@@ -277,10 +278,13 @@ export class LifecycleFencedSessionStore implements SessionStore {
       this.loadUsageRecords = (options) => raw.loadUsageRecords!(options)
     }
     if (raw.aggregateUsage) {
-      this.aggregateUsage = (query, liveRecords) => raw.aggregateUsage!(query, liveRecords)
+      this.aggregateUsage = (query, liveRecords, signal) => raw.aggregateUsage!(query, liveRecords, signal)
     }
     if (raw.loadLatestContextSnapshot) {
       this.loadLatestContextSnapshot = (threadId, maxSeq) => raw.loadLatestContextSnapshot!(threadId, maxSeq)
+    }
+    if (raw.loadLatestHarnessSessionState) {
+      this.loadLatestHarnessSessionState = (threadId, maxSeq) => raw.loadLatestHarnessSessionState!(threadId, maxSeq)
     }
     if (raw.loadLatestUsageSnapshots) {
       this.loadLatestUsageSnapshots = (options) => raw.loadLatestUsageSnapshots!(options)

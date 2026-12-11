@@ -45,6 +45,21 @@ describe('legacyPaperLibraryMigration', () => {
       .toEqual({ libraries: [OTHER], activeLibrary: '' })
     expect(withoutPaperLibrary({ libraries: [OTHER], activeLibrary: OTHER }, '/docs')).toBeNull()
   })
+
+  it('matches Windows case, slash, and home aliases during migration and removal', () => {
+    vi.stubGlobal('window', { kunGui: { platform: 'win32', homeDir: 'C:\\Users\\alice' } })
+    try {
+      const winLib = 'C:\\Users\\alice\\papers'
+      expect(legacyPaperLibraryMigration({
+        workspaces: ['~/papers'],
+        paperMode: { ...configured({ enabled: false, libraries: [winLib], activeLibrary: 'c:/users/alice/PAPERS/' }).write.paperMode }
+      })).toBeNull()
+      expect(withoutPaperLibrary({ libraries: [winLib, OTHER], activeLibrary: 'c:/users/alice/PAPERS' }, '~/papers'))
+        .toEqual({ libraries: [OTHER], activeLibrary: '' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('desktop Work settings load', () => {

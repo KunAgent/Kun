@@ -12,10 +12,20 @@ import {
   createApprovalRequest,
   safeApprovalActionSummary
 } from '../domain/approval.js'
+import { makeUserInputItem } from '../domain/item.js'
+import type { SessionStore } from '../ports/session-store.js'
 import type { ToolEffects } from '../ports/tool-host.js'
 import { AcpDraftEmitter } from '../runtime/acp/acp-turn-emitter.js'
 import { harnessTurnTiming } from '../runtime/harness-turn-timing.js'
-import type { UserInputGate, UserInputQuestion } from '../ports/user-input-gate.js'
+import type {
+  UserInputGate,
+  UserInputQuestion,
+  UserInputResolution
+} from '../ports/user-input-gate.js'
+import { awaitAbortableGate } from '../services/interactive-gate.js'
+import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
+import type { TurnService } from '../services/turn-service.js'
+import { settleUserInputResolution } from '../services/user-input-settlement.js'
 import type {
   HarnessApprovalRequest,
   HarnessApprovalResponse,
@@ -28,6 +38,11 @@ export type KunTimelineTurnSinkDeps = {
   emitter: AcpDraftEmitter
   approve: (approval: ApprovalRequest) => Promise<'allow' | 'deny'>
   userInputGate?: UserInputGate
+  turns?: Pick<TurnService, 'applyItem' | 'updateItem'>
+  events?: Pick<RuntimeEventRecorder, 'record'>
+  sessionStore?: SessionStore
+  signal?: AbortSignal
+  nowIso?: () => string
   threadId: string
   turnId: string
   workspace: string
@@ -105,6 +120,8 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
   private pending: Promise<void> = Promise.resolve()
   private failed = false
   private failure: unknown
+  private disposed = false
+  private readonly pendingUserInputs = new Set<string>()
   constructor(private readonly deps: KunTimelineTurnSinkDeps) {}
 
   emit(drafts: Parameters<AcpDraftEmitter['emitAll']>[0]): Promise<void> {
@@ -131,6 +148,14 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
   }
 
   dispose(): void {
+    this.disposed = true
+    const gate = this.deps.userInputGate
+    if (gate) {
+      for (const inputId of this.pendingUserInputs) {
+        gate.resolve(inputId, { status: 'cancelled' })
+      }
+      this.pendingUserInputs.clear()
+    }
     this.deps.emitter.dispose?.()
   }
 
@@ -180,7 +205,7 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
     request: HarnessUserInputRequest
   ): Promise<HarnessUserInputResponse> {
     const gate = this.deps.userInputGate
-    if (!gate) return { cancelled: true }
+    if (!gate || this.disposed || this.deps.signal?.aborted) return { cancelled: true }
     const questions: UserInputQuestion[] = request.questions?.length
       ? request.questions.map((question) => ({
           header: (question.header ?? request.prompt).slice(0, 120),
@@ -193,15 +218,18 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
             })) ?? []
         }))
       : request.kind === 'select' && request.options?.length
-        ? request.options.map((option) => ({
-            header: request.prompt.slice(0, 120),
-            id: option.id,
-            question: option.label,
-            options: [
-              { label: option.label, description: '' },
-              { label: 'Decline', description: '' }
-            ]
-          }))
+        ? [
+            {
+              header: request.prompt.slice(0, 120),
+              id: 'value',
+              question: request.prompt,
+              selectionMode: 'single',
+              options: request.options.map((option) => ({
+                label: option.label,
+                description: ''
+              }))
+            }
+          ]
         : [
             {
               header: request.prompt.slice(0, 120),
@@ -213,14 +241,127 @@ export class KunTimelineTurnSink implements HarnessTurnSink {
               })) ?? [{ label: 'Continue', description: '' }]
             }
           ]
-    const resolution = await gate.request({
-      id: this.deps.ids.next('input'),
+    const inputId = this.deps.ids.next('input')
+    const itemId = this.deps.ids.next('item')
+    // Arm the gate before publishing the item/event so a synchronous
+    // subscriber handling `user_input_requested` can submit immediately.
+    const pending = gate.request({
+      id: inputId,
       threadId: this.deps.threadId,
       turnId: this.deps.turnId,
-      itemId: `item_${this.deps.turnId}_user`,
+      itemId,
       prompt: request.prompt,
       questions
     })
+    this.pendingUserInputs.add(inputId)
+
+    const turns = this.deps.turns
+    const events = this.deps.events
+    const canPersist =
+      typeof turns?.applyItem === 'function' &&
+      typeof events?.record === 'function'
+    let requestedSeq: number | undefined
+    if (canPersist) {
+      const item = makeUserInputItem({
+        id: itemId,
+        threadId: this.deps.threadId,
+        turnId: this.deps.turnId,
+        inputId,
+        prompt: request.prompt,
+        questions
+      })
+      try {
+        await turns.applyItem(this.deps.threadId, item)
+        const recorded = await events.record({
+          kind: 'user_input_requested',
+          threadId: this.deps.threadId,
+          turnId: this.deps.turnId,
+          itemId,
+          inputId,
+          status: 'pending',
+          prompt: request.prompt,
+          questions
+        })
+        requestedSeq = recorded?.seq
+      } catch (error) {
+        this.pendingUserInputs.delete(inputId)
+        gate.resolve(inputId, { status: 'cancelled' })
+        void pending.catch(() => undefined)
+        throw error
+      }
+    }
+    if (this.disposed) {
+      gate.resolve(inputId, { status: 'cancelled' })
+    }
+
+    let resolution: UserInputResolution
+    let claimedByConcurrentWriter = false
+    let cancelAttempted = false
+    const tryCancel = (): void => {
+      cancelAttempted = true
+      if (gate.resolve(inputId, { status: 'cancelled' }) === 'claimed') {
+        claimedByConcurrentWriter = true
+      }
+    }
+    try {
+      resolution = this.deps.signal
+        ? await awaitAbortableGate(
+            pending,
+            this.deps.signal,
+            tryCancel,
+            'cancelled while awaiting user input'
+          )
+        : await pending
+    } catch {
+      if (!cancelAttempted) tryCancel()
+      if (claimedByConcurrentWriter) {
+        void pending.catch(() => undefined)
+      }
+      resolution = { status: 'cancelled' }
+    } finally {
+      this.pendingUserInputs.delete(inputId)
+    }
+
+    if (canPersist && !claimedByConcurrentWriter) {
+      const nowIso = this.deps.nowIso ?? (() => new Date().toISOString())
+      if (this.deps.sessionStore && typeof turns.updateItem === 'function') {
+        await settleUserInputResolution({
+          turns,
+          events,
+          sessionStore: this.deps.sessionStore,
+          threadId: this.deps.threadId,
+          turnId: this.deps.turnId,
+          itemId,
+          inputId,
+          prompt: request.prompt,
+          questions,
+          resolution,
+          requestedSeq,
+          nowIso,
+          signal: this.deps.signal
+        })
+      } else {
+        if (typeof turns.updateItem === 'function') {
+          await turns.updateItem(this.deps.threadId, itemId, {
+            status: resolution.status,
+            finishedAt: nowIso(),
+            ...(resolution.status === 'submitted' ? { answers: resolution.answers } : {})
+          })
+        }
+        await events.record({
+          kind: 'user_input_resolved',
+          threadId: this.deps.threadId,
+          turnId: this.deps.turnId,
+          itemId,
+          inputId,
+          status: resolution.status,
+          prompt: request.prompt,
+          questions,
+          ...(resolution.status === 'submitted' ? { answers: resolution.answers } : {})
+        })
+      }
+    }
+
     if (resolution.status !== 'submitted') return { cancelled: true }
     const answers: Record<string, unknown> = {}
     for (const answer of resolution.answers) {

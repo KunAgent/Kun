@@ -91,6 +91,16 @@ describe('Kun process identity', () => {
     }, managerDiscovery())).toBe(false)
   })
 
+  it('matches an absolute native Manager command without dropping the PID and start-time checks', () => {
+    const commandLine = '/Applications/Kun Preview.app/Contents/Resources/native/kun-service-manager'
+    const identity = { pid: 8124, commandLine, executablePath: commandLine, startedAtMs: Date.parse(startedAt) }
+    expect(identityMatchesExpectedManager(identity, managerDiscovery(), 'darwin')).toBe(true)
+    expect(identityMatchesExpectedManager({ ...identity, pid: 99 }, managerDiscovery(), 'darwin')).toBe(false)
+    expect(identityMatchesExpectedManager({ ...identity, executablePath: '/bin/sh' }, managerDiscovery(), 'darwin')).toBe(false)
+    expect(identityMatchesExpectedManager({ ...identity, executablePath: null }, managerDiscovery(), 'darwin')).toBe(false)
+    expect(commandLooksLikeExpectedManager(`${commandLine}-other`)).toBe(false)
+  })
+
   it('rejects a Manager PID whose start time exceeds the ownership tolerance', () => {
     expect(identityMatchesExpectedManager({
       pid: 8124,

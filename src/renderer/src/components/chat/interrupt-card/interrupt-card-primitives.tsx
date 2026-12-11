@@ -8,7 +8,8 @@ import {
   type ReactNode,
   type RefObject
 } from 'react'
-import { Check, ChevronLeft, ChevronRight, Clock, Info, Loader2 } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Info, Loader2 } from 'lucide-react'
+import { KubaiClock as Clock } from '../../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { useInterruptCountdown, INTERRUPT_COUNTDOWN_WINDOW_SECONDS } from './interrupt-countdown'
 import { useInterruptArmed } from './interrupt-arming'

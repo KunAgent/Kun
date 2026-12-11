@@ -4,6 +4,11 @@ import type i18next from 'i18next'
 import type { AppSettingsV1, ModelReasoningEffort } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { rendererRuntimeClient } from '../agent/runtime-client'
+import {
+  mergeChatGptSubscriptionSpeedCatalog,
+  probeChatGptSubscriptionSpeedCatalog,
+  readChatGptSubscriptionSpeedCatalogs
+} from '../lib/codex-subscription-speed-catalog'
 import { extensionWorkbenchClient } from '../extensions/extension-workbench-client'
 import { readRemoteLocaleOverride } from '../lib/remote-mobile'
 import { applyColorPalette } from '../lib/color-palettes'
@@ -26,6 +31,7 @@ import {
   isNativeAgentRoute,
   rememberThreadComposerReasoning,
   persistComposerIsolation,
+  persistComposerSpeedTier,
   persistComposerPersonaId,
   persistComposerProviderId,
   providerIdForComposerModel,
@@ -39,6 +45,7 @@ import {
 } from './chat-store-thread-composer-state'
 import { useProjectBoardStore } from '../project-board/project-board-store'
 import { effectiveHarnessId } from '../lib/ade-composer-harness'
+import { isRemoteWeb } from '../lib/remote-mobile'
 
 /**
  * Retired workspace modes stay readable as persisted or remote route values,
@@ -46,7 +53,7 @@ import { effectiveHarnessId } from '../lib/ade-composer-harness'
  * conversations.
  */
 function activeAppRoute<R extends AppRoute>(route: R): R | 'chat' | 'agent-chat' {
-  if (route === 'design') return 'chat'
+  if (route === 'design' || (route === 'wardrobe' && !isRemoteWeb())) return 'chat'
   if (route === 'rooms') return 'agent-chat'
   return route
 }
@@ -106,6 +113,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
   | 'requestAdeThreadWorkspace'
   | 'setComposerReasoningEffort'
   | 'setComposerFastMode'
+  | 'setComposerSpeedTier'
   | 'setComposerAgentId'
   | 'setComposerPersonaId'
   | 'loadComposerModels'
@@ -325,7 +333,13 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
 
     setComposerFastMode: (enabled) => {
       persistComposerFastMode(enabled)
-      set({ composerFastMode: enabled })
+      set({ composerFastMode: enabled, composerSpeedTier: enabled ? 'priority' : 'standard' })
+    },
+
+    setComposerSpeedTier: (tier) => {
+      if (tier === 'ultrafast') persistComposerSpeedTier('ultrafast')
+      else persistComposerFastMode(tier === 'priority')
+      set({ composerSpeedTier: tier, composerFastMode: tier === 'priority' })
     },
 
     setComposerAgentId: (agentId) => {
@@ -402,10 +416,21 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
           }]
         })
         const upstreamGroups = res.ok ? res.modelGroups ?? [] : []
-        const groups = [...upstreamGroups, ...extensionGroups]
+        const groups = mergeChatGptSubscriptionSpeedCatalog(
+          [...upstreamGroups, ...extensionGroups],
+          await readChatGptSubscriptionSpeedCatalogs(upstreamGroups)
+        )
+        const upstreamIds = res.ok ? res.modelIds : []
+        const knownModelIds = new Set(upstreamIds.map((model) => model.trim().toLowerCase()))
+        const catalogModelIds = groups.flatMap((group) => group.modelIds.filter((model) => {
+          const key = model.trim().toLowerCase()
+          if (!key || knownModelIds.has(key)) return false
+          knownModelIds.add(key)
+          return true
+        }))
         const pick = mergeComposerPickList(
           res.ok || extensionGroups.length > 0,
-          [...(res.ok ? res.modelIds : []), ...extensionGroups.flatMap((group) => group.modelIds)]
+          [...upstreamIds, ...catalogModelIds, ...extensionGroups.flatMap((group) => group.modelIds)]
         )
         const runtimeDefault = res.ok
           ? res.defaultModel?.modelId.trim() || res.defaultModelId?.trim() || ''
@@ -450,6 +475,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
             composerModelCatalogStatus: 'ready'
           }
         })
+        probeChatGptSubscriptionSpeedCatalog(upstreamGroups)
       })().catch((error) => {
         set({ composerModelCatalogStatus: 'error' })
         throw error

@@ -228,9 +228,12 @@ export function useAdeComposerControls(input: {
     if (selection.providerId) setComposerModel(selection.model, selection.providerId)
   }, [enabled, providerGroupCache, setComposerModel, rows])
 
+  const hasHarnessCommandCatalog = Boolean(
+    enabled && isNativeHarness && session?.harnessId === harnessId && session.commands !== undefined
+  )
   const harnessCommands = useMemo(() => {
-    if (!enabled || !isNativeHarness || !session?.commands?.length) return null
-    return { harnessLabel: session.harnessId === harnessId ? harnessLabel : session.harnessId, commands: session.commands }
+    if (!enabled || !isNativeHarness || session?.harnessId !== harnessId || !session.commands?.length) return null
+    return { harnessLabel, commands: session.commands }
   }, [enabled, harnessId, harnessLabel, isNativeHarness, session?.commands, session?.harnessId])
 
   /** Model picker replacement lists; `null` keeps the provider-registry path. */
@@ -458,6 +461,7 @@ export function useAdeComposerControls(input: {
     nativeProfileReady: Boolean(row && harnessProfileReady(row, { harnessId, credentialMode: 'native-login', providerId: composerProviderId || undefined })),
     onModelChange,
     harnessCommands,
+    hasHarnessCommandCatalog,
     needsSwitchConfirm,
     selectHarness,
     selectHarnessModel: (nextId: string, modelId: string, groupId?: string): boolean =>

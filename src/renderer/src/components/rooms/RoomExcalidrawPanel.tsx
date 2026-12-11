@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
-import { Download, X } from 'lucide-react'
+import { X } from 'lucide-react'
+import { KubaiDownload as Download } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { ExcalidrawSurface } from '../../whiteboard/excalidraw-surface'
 import { WORK_WHITEBOARD_DIR } from '../../write/work-whiteboard'

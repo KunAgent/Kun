@@ -19,3 +19,12 @@ export function isNoteDay(value: unknown): value is string {
 export function isDailyNoteRevision(value: unknown): value is string {
   return typeof value === 'string' && /^daily-v1:[a-f0-9]{64}$/.test(value)
 }
+
+export function dailyNoteUrl(day: string): string {
+  return `kun://daily-note/${day}`
+}
+
+export function dayFromDailyNoteUrl(href?: string): string | null {
+  const day = href?.match(/^kun:\/\/daily-note\/(\d{4}-\d{2}-\d{2})$/)?.[1]
+  return isNoteDay(day) ? day : null
+}

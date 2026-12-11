@@ -15,6 +15,17 @@ import {
 } from './code-right-tabs-state'
 
 describe('code right tab state', () => {
+  it('drops a saved desktop wardrobe tab without losing other tabs or leaving an empty panel open', () => {
+    const { wardrobe, files, browser } = BUILTIN_RIGHT_PANEL_IDS
+    const state = { version: 1, activeId: wardrobe, expanded: true }
+    expect(normalizeCodeRightTabsState({ ...state, tabs: [wardrobe, files, browser] }))
+      .toEqual({ ...state, tabs: [files, browser], activeId: files })
+    const retired = { ...emptyCodeRightTabsState(), retiredWardrobeOnly: true }
+    expect(normalizeCodeRightTabsState({ ...state, tabs: [wardrobe] })).toEqual(retired)
+    expect(normalizeCodeRightTabsState(retired)).toEqual(retired)
+    expect(migrateLegacyRightPanelMode('wardrobe')).toEqual(retired)
+    expect(openCodeRightTab(emptyCodeRightTabsState(), wardrobe)).toEqual(emptyCodeRightTabsState())
+  })
   it('merges old ADE review tabs into the existing changes tab', () => {
     const state = normalizeCodeRightTabsState({
       version: 1,

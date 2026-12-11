@@ -10,13 +10,15 @@ import { useShallow } from 'zustand/react/shallow'
 import {
   ArrowDownToLine,
   ChevronDown,
-  MessageCircleMore,
   Minus,
   MoreHorizontal,
-  Plus,
   Trash2,
   X
 } from 'lucide-react'
+import {
+  KubaiMessageCircle as MessageCircleMore,
+  KubaiPlus as Plus
+} from '../icons/kubai-main-icons'
 import { useChatStore } from '../../store/chat-store'
 import type { KunToolPermissionMode } from '@shared/app-settings'
 import { useHarnessStore } from '../../store/harness-store'

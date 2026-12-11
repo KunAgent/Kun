@@ -11,6 +11,16 @@ export const AgentMemoryCandidateDecision = z.object({
   clientRequestId: z.string().min(1).max(128), expectedRevision: z.number().int().nonnegative(),
   decision: z.enum(['allow', 'skip']), expectedTargetFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional()
 }).strict()
+
+export const AgentMemoryCandidateBatchDecision = z.object({
+  clientRequestId: z.string().min(1).max(128),
+  decision: z.enum(['allow', 'skip']),
+  items: z.array(z.object({
+    candidateId: z.string().min(1).max(128),
+    expectedRevision: z.number().int().nonnegative(),
+    expectedTargetFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional()
+  }).strict()).min(1).max(100)
+}).strict()
 export async function listAgentMemoryCandidates(service: AgentMemoryService, agentId: string, cursor?: number) {
   await service.agents.get(agentId)
   await service.scrubForgotten({ force: true })
@@ -95,4 +105,25 @@ export async function decideAgentMemoryCandidate(service: AgentMemoryService, ag
     puts: [{ kind: 'agent_memory_job', id: candidateId, roomId: row.roomId, value }],
     events: [{ roomId: row.roomId!, kind: 'agent.memory.updated', payload: { agentId } }], result })
   return result
+}
+
+export async function decideAgentMemoryCandidatesBatch(service: AgentMemoryService, agentId: string, raw: unknown) {
+  const input = AgentMemoryCandidateBatchDecision.parse(raw)
+  let decidedCount = 0
+  let skippedConflicts = 0
+  for (const item of input.items) {
+    try {
+      await decideAgentMemoryCandidate(service, agentId, item.candidateId, {
+        clientRequestId: agentStableId('mem-batch', input.clientRequestId, item.candidateId),
+        expectedRevision: item.expectedRevision,
+        decision: input.decision,
+        ...(item.expectedTargetFingerprint ? { expectedTargetFingerprint: item.expectedTargetFingerprint } : {})
+      })
+      decidedCount += 1
+    } catch (error) {
+      if (error instanceof RoomStoreConflictError) skippedConflicts += 1
+      else throw error
+    }
+  }
+  return { decidedCount, skippedConflicts }
 }

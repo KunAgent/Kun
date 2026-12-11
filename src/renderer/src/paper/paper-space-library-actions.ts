@@ -4,7 +4,7 @@ import { revealWorkspacePathInFileManager } from '../lib/open-workspace-path'
 import { usePaperStore } from '../write/paper/paper-store'
 import { writeJoinPath } from '../write/write-workspace-store'
 import { ensurePaperSpace, refreshPaperSpace } from './paper-space'
-import { patchPaperSpaceItem, usePaperSpaceStore, type PaperSpaceItem } from './paper-space-store'
+import { paperSpaceRootKey, patchPaperSpaceItem, usePaperSpaceStore, type PaperSpaceItem } from './paper-space-store'
 import { trashPaperUnits } from './paper-unit-ops'
 
 type Translate = (key: string, opts?: Record<string, unknown>) => string
@@ -31,12 +31,22 @@ export async function trashPaperSpaceItems(items: readonly PaperSpaceItem[], t: 
   if (!items.length || !(await confirmDialog(t('writePaperTrashConfirm', { count: items.length })))) return
   const failed: string[] = []
   let message = ''
-  const roots = [...new Set(items.map((item) => item.libraryRoot))]
-  for (const root of roots) {
-    const outcome = await trashPaperUnits(items.filter((item) => item.libraryRoot === root).map((item) => item.entry.unitDir), root)
+  const groups = new Map<string, { root: string; items: PaperSpaceItem[] }>()
+  for (const item of items) {
+    const key = paperSpaceRootKey(item.libraryRoot) || item.libraryRoot
+    const group = groups.get(key)
+    if (group) group.items.push(item)
+    else groups.set(key, { root: item.libraryRoot, items: [item] })
+  }
+  const normalizeUnit = (unitDir: string): string => unitDir.replace(/\\/g, '/').replace(/\/+$/, '')
+  for (const { root, items: groupItems } of groups.values()) {
+    const unitDirs = [...new Set(groupItems.map((item) => item.entry.unitDir))]
+    const outcome = await trashPaperUnits(unitDirs, root)
     for (const failure of outcome.failed) {
-      const item = items.find((item) => item.libraryRoot === root && item.entry.unitDir === failure.unitDir)
-      if (item) failed.push(item.key)
+      const targetUnit = normalizeUnit(failure.unitDir)
+      for (const item of groupItems) {
+        if (normalizeUnit(item.entry.unitDir) === targetUnit) failed.push(item.key)
+      }
       message ||= failure.message
     }
   }

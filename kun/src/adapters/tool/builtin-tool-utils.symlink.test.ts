@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ToolHostContext } from '../../ports/tool-host.js'
-import { resolveWorkspacePath } from './builtin-tool-utils.js'
+import { collectPaths, resolveWorkspacePath } from './builtin-tool-utils.js'
 import { resolveBackgroundShellOutputPaths } from '../../services/background-shell-output.js'
 
 const directoryLinkType = process.platform === 'win32' ? 'junction' : 'dir'
@@ -217,5 +217,34 @@ describe('resolveWorkspacePath sandbox mode', () => {
       ...fullAccessContext(workspace),
       allowedReadPaths: ['src']
     })).rejects.toThrow(/resolves outside the delegated child read scopes/)
+  })
+
+  it('still resolves symlinks and enforces workspace boundary when forWrite is true and allowHostReads is set', async () => {
+    const target = join(outside, 'secret.txt')
+    await writeFile(target, 'original')
+    await symlink(target, join(workspace, 'escape.txt'))
+    const hostReadWorkspaceWrite: ToolHostContext = {
+      ...context(workspace),
+      sandboxMode: 'workspace-write',
+      allowHostReads: true
+    }
+
+    // Reads continue to honor allowHostReads.
+    await expect(resolveWorkspacePath(target, hostReadWorkspaceWrite)).resolves.toMatchObject({
+      absolutePath: target
+    })
+    // Writes must never bypass symlink containment via allowHostReads.
+    await expect(
+      resolveWorkspacePath('escape.txt', hostReadWorkspaceWrite, { forWrite: true })
+    ).rejects.toThrow(/escapes the workspace root/)
+  })
+
+  it('skips symlinks pointing outside root by default in collectPaths', async () => {
+    await writeFile(join(outside, 'leak.txt'), 'secret')
+    await writeFile(join(workspace, 'keep.txt'), 'ok')
+    await symlink(join(outside, 'leak.txt'), join(workspace, 'leak-link.txt'))
+
+    const entries = await collectPaths(workspace, { includeDirectories: false, limit: 20 })
+    expect(entries).toEqual([join(workspace, 'keep.txt')])
   })
 })

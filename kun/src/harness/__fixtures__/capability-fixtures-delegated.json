@@ -255,8 +255,7 @@
             "supported": true
           },
           "switchModelMidSession": {
-            "supported": false,
-            "reason": "not-implemented"
+            "supported": true
           },
           "setPermissionModeMidSession": {
             "supported": true
@@ -286,8 +285,7 @@
             "supported": true
           },
           "nativeContextTelemetry": {
-            "supported": false,
-            "reason": "not-implemented"
+            "supported": true
           },
           "imageInput": {
             "supported": true
@@ -339,8 +337,7 @@
             "supported": true
           },
           "switchModelMidSession": {
-            "supported": false,
-            "reason": "not-implemented"
+            "supported": true
           },
           "setPermissionModeMidSession": {
             "supported": true
@@ -371,7 +368,8 @@
           },
           "nativeContextTelemetry": {
             "supported": false,
-            "reason": "not-implemented"
+            "reason": "upstream",
+            "upstreamRef": "runtime"
           },
           "imageInput": {
             "supported": true

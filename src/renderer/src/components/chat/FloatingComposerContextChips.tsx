@@ -1,12 +1,14 @@
 import {
   ChevronDown,
   Monitor,
-  Puzzle,
   Quote,
   Target,
   Type as TypeIcon,
   X
 } from 'lucide-react'
+import {
+  KubaiPuzzle as Puzzle
+} from '../icons/kubai-main-icons'
 import {
   useEffect,
   useRef,

@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { CheckCircle2, Loader2, RefreshCw, Send } from 'lucide-react'
+import { CheckCircle2, Loader2 } from 'lucide-react'
+import { KubaiRefresh as RefreshCw, KubaiSend as Send } from '../icons/kubai-main-icons'
 import type {
   ClawImAgentProfileV1,
   ClawImChannelV1,

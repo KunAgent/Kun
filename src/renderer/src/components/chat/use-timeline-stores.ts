@@ -19,7 +19,8 @@ export type TimelineStores = {
   busyUnconfirmed: boolean
   threadHasMoreHistory: boolean
   threadHistoryLoading: boolean
-  loadEarlierThreadHistory: () => Promise<boolean>
+  threadHistoryPrependToken?: symbol
+  loadEarlierThreadHistory: (prependToken?: symbol) => Promise<boolean>
   currentTurnId: string | null
   currentTurnUserId: string | null
   currentTurnStartedAtMs: number | null
@@ -40,6 +41,7 @@ export function useTimelineStores(activeThreadId: string | null): TimelineStores
   const busyUnconfirmed = useChatStore((s) => s.busyUnconfirmed)
   const threadHasMoreHistory = useChatStore((s) => s.threadHasMoreHistory)
   const threadHistoryLoading = useChatStore((s) => s.threadHistoryLoading)
+  const threadHistoryPrependToken = useChatStore((s) => s.threadHistoryPrependToken)
   const loadEarlierThreadHistory = useChatStore((s) => s.loadEarlierThreadHistory)
   const currentTurnId = useChatStore((s) => s.currentTurnId)
   const currentTurnUserId = useChatStore((s) => s.currentTurnUserId)
@@ -66,6 +68,7 @@ export function useTimelineStores(activeThreadId: string | null): TimelineStores
     busyUnconfirmed,
     threadHasMoreHistory,
     threadHistoryLoading,
+    threadHistoryPrependToken,
     loadEarlierThreadHistory,
     currentTurnId,
     currentTurnUserId,

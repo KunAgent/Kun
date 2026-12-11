@@ -615,4 +615,22 @@ describe('design SVG tools', () => {
     expect(result.output).toMatchObject({ ok: false, error: expect.stringContaining('1000000 bytes') })
     expect(await readFile(absolutePath, 'utf8')).toBe(before)
   })
+
+  it('rejects delegated write symlink escape on SVG edits', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-design-svg-scope-'))
+    workspaces.push(workspace)
+    await mkdir(join(workspace, 'src', 'doc', 'artifact'), { recursive: true })
+    const secretSvg = join(workspace, 'src', 'doc', 'artifact', 'v1.svg')
+    const source = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><title id="t">T</title><desc id="d">D</desc><g id="artwork" /></svg>'
+    await writeFile(secretSvg, source, 'utf8')
+    await symlink('src', join(workspace, '.kun-design'), 'dir')
+
+    const result = await createDesignSvgEditTool().execute(
+      { ops: [{ op: 'add', parentId: 'artwork', element: { tag: 'rect', id: 'x', attributes: { width: 1, height: 1 } } }] },
+      { ...context(workspace), allowedReadPaths: ['.'], allowedWritePaths: ['.kun-design'] }
+    )
+    expect(result.isError).toBe(true)
+    expect(String((result.output as { error: string }).error)).toContain('resolves outside')
+    expect(await readFile(secretSvg, 'utf8')).toBe(source)
+  })
 })

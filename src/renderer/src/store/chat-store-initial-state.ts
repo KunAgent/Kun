@@ -1,6 +1,7 @@
 import {
   mergeComposerPickList,
   readStoredComposerFastMode,
+  readStoredComposerSpeedTier,
   readStoredComposerPersonaId,
   readStoredComposerMode
 } from './chat-store-helpers'
@@ -112,6 +113,7 @@ export function createInitialChatStoreState(workingDirectoryLabel: string) {
     composerWorktreeStartFrom: undefined,
     composerReasoningEffort: 'max' as const,
     composerFastMode: readStoredComposerFastMode(),
+    composerSpeedTier: readStoredComposerSpeedTier(),
     composerAgentId: '',
     composerPersonaId: readStoredComposerPersonaId(),
     composerPersonaEnabled: true,

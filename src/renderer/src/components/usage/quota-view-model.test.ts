@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ProviderQuotaEntry, ProviderQuotaMetric } from '@shared/provider-quota'
 import {
   classifyQuotaEntries,
+  collectLowQuotaAlerts,
   formatCompoundResetIn,
   formatQuotaAmount,
   groupQuotaMetrics,
@@ -11,8 +12,11 @@ import {
   quotaPace,
   quotaPlanLabel,
   quotaResetParts,
+  quotaSeverity,
   quotaUsedPercent,
-  quotaWindowName
+  quotaWindowName,
+  sortMetricGroupsByUrgency,
+  tightestQuotaMetric
 } from './quota-view-model'
 
 const HOUR = 3_600_000
@@ -147,5 +151,44 @@ describe('quota view model', () => {
     expect(formatCompoundResetIn(new Date(NOW + (6 * 24 + 6) * HOUR).toISOString(), NOW)).toBe('Resets in 6d 6h')
     expect(formatCompoundResetIn(new Date(NOW + 4 * HOUR + 25 * 60_000).toISOString(), NOW)).toBe('Resets in 4h 25m')
     expect(formatCompoundResetIn(new Date(NOW - HOUR).toISOString(), NOW)).toBeUndefined()
+  })
+
+  it('strips numeric week spans cleanly without leaving a stray digit scope', () => {
+    expect(quotaWindowName(metric({ id: 'primary', label: '1-week usage', windowSeconds: 604_800 })))
+      .toEqual({ span: { unit: 'days', count: 7 } })
+    expect(quotaWindowName(metric({ id: 'spark', label: 'Spark - 1-week usage', windowSeconds: 604_800 })))
+      .toEqual({ scope: 'Spark', span: { unit: 'days', count: 7 } })
+  })
+
+  it('flags metrics below 30% remaining as warn and below 15% as danger and collects sorted alerts', () => {
+    expect(quotaSeverity(70)).toBe('ok')
+    expect(quotaSeverity(71)).toBe('warn')
+    expect(quotaSeverity(85)).toBe('warn')
+    expect(quotaSeverity(86)).toBe('danger')
+
+    const entries = [
+      entry('antigravity', {
+        metrics: [
+          metric({ id: 'gemini-weekly', label: 'Gemini Models · Weekly limit', usedPercent: 77, resetsAt: new Date(NOW + 80 * HOUR).toISOString() }),
+          metric({ id: 'claude-weekly', label: 'Claude and GPT models · Weekly limit', usedPercent: 80, resetsAt: new Date(NOW + 25 * HOUR).toISOString() }),
+          metric({ id: 'claude-5h', label: 'Claude and GPT models · 5h limit', usedPercent: 0 })
+        ]
+      }),
+      entry('chatgpt', {
+        metrics: [metric({ id: 'weekly', label: '1-week usage', usedPercent: 90, resetsAt: new Date(NOW + 20 * HOUR).toISOString() })]
+      }),
+      entry('devin', {
+        metrics: [metric({ id: 'weekly', label: '7-day usage', usedPercent: 11 })]
+      })
+    ]
+    const alerts = collectLowQuotaAlerts(entries)
+    expect(alerts.map((item) => `${item.entry.providerId}:${item.metric.id}:${item.severity}`)).toEqual([
+      'chatgpt:weekly:danger',
+      'antigravity:claude-weekly:warn',
+      'antigravity:gemini-weekly:warn'
+    ])
+    expect(tightestQuotaMetric(entries[0]!)?.metric.id).toBe('claude-weekly')
+    const sorted = sortMetricGroupsByUrgency(groupQuotaMetrics(entries[0]!.metrics)!)
+    expect(sorted.map((group) => group.title)).toEqual(['Claude and GPT models', 'Gemini Models'])
   })
 })

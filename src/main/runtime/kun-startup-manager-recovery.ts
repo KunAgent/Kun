@@ -12,7 +12,8 @@ let startupInput: EnsureServiceManagerInput | undefined
 export function rememberManagerStartupInput(input: EnsureServiceManagerInput): void {
   startupInput = input
   logInfo('startup', 'Service Manager launch identity selected.', {
-    entry: input.launch?.args[0], buildId: input.buildId?.slice(0, 12), flavor: input.flavor
+    entry: input.launch?.args[0] ?? input.nodeBackendLaunch?.args.at(-1),
+    buildId: input.buildId?.slice(0, 12), flavor: input.flavor
   })
 }
 

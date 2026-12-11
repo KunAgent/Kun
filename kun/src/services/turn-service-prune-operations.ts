@@ -92,6 +92,10 @@ export const turnServicePruneOperations = {
         const current = await this['deps'].threadStore.get(input.threadId)
         if (!current) throw new Error(`thread not found: ${input.threadId}`)
         if (current.remoteRewind?.phase === 'pending') throw new TurnConflictError('history reconciliation required')
+        const externalHarness = current.turns.at(-1)?.harnessId ?? current.harnessId
+        if (externalHarness && externalHarness !== 'kun') {
+          throw new TurnConflictError(`compaction is managed by the external Agent (${externalHarness}) for this thread`)
+        }
         if (current.turns.some(isActiveTurn)) throw new TurnConflictError('thread has an active turn')
         if (
           input.request.expectedThreadRevision !== undefined &&

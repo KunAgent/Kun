@@ -105,9 +105,9 @@ describe('createGraphHarnessSummary', () => {
 
   it('omits disabled and not-installed harnesses', async () => {
     const { deps } = makeDeps({
-      harnesses: [def('kun'), def('claude-code'), def('cursor')],
+      harnesses: [def('kun'), def('claude-code'), def('cursor-cli')],
       disabled: (id) => id === 'claude-code',
-      statuses: { cursor: { ...ready('cursor'), installed: 'no' } }
+      statuses: { 'cursor-cli': { ...ready('cursor-cli'), installed: 'no' } }
     })
     const summary = await createGraphHarnessSummary(deps)()
     expect(summary).toContain('- kun')

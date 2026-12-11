@@ -12,6 +12,7 @@ import { isRecord } from '../shared/value-utils.js'
 const CONFIGURATION_STATE_KEY = '__kun_configuration_document_v1'
 const MAX_SETTING_VALUE_BYTES = 16 * 1024
 const MAX_CONFIGURATION_DOCUMENT_BYTES = 1024 * 1024
+const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 
 type ConfigurationValues = Record<string, Record<string, JsonValue>>
 
@@ -62,9 +63,9 @@ export class ExtensionConfigurationService {
       const qualifiedId = `extension:${input.extensionId}/${section.id}`
       if (selected && !selected.has(qualifiedId)) continue
       const stored = section.scope === 'global'
-        ? document.global[section.id]
-        : input.workspaceKey ? document.workspaces[input.workspaceKey]?.[section.id] : undefined
-      values[qualifiedId] = projectDeclaredValues(section, stored)
+        ? ownGet(document.global, section.id)
+        : input.workspaceKey ? ownGet(ownGet(document.workspaces, input.workspaceKey), section.id) : undefined
+      setOwnProperty(values, qualifiedId, projectDeclaredValues(section, stored))
     }
     return { schemaVersion: 1, revision: document.revision, values }
   }
@@ -81,10 +82,10 @@ export class ExtensionConfigurationService {
     const workspaceKey = section.scope === 'workspace' ? requiredWorkspaceKey(this.state, input.principal) : undefined
     const document = await this.readDocument(input.principal.extensionId)
     const stored = section.scope === 'global'
-      ? document.global[section.id]?.[input.key]
-      : document.workspaces[workspaceKey!]?.[section.id]?.[input.key]
+      ? ownGet(ownGet(document.global, section.id), input.key)
+      : ownGet(ownGet(ownGet(document.workspaces, workspaceKey!), section.id), input.key)
     if (stored !== undefined) return structuredClone(stored)
-    const fallback = property.default
+    const fallback = Object.hasOwn(property, 'default') ? property.default : undefined
     return fallback === undefined ? undefined : validateSettingValue(property, fallback)
   }
 
@@ -93,7 +94,7 @@ export class ExtensionConfigurationService {
     sectionId: string
   }): Promise<string[]> {
     return Object.keys(requireSection(input.manifest, input.sectionId).properties)
-      .filter((key) => !isSecretLikeKey(key))
+      .filter((key) => !isForbiddenKey(key) && !isSecretLikeKey(key))
       .sort()
   }
 
@@ -117,13 +118,22 @@ export class ExtensionConfigurationService {
       if (input.expectedRevision !== undefined && input.expectedRevision !== document.revision) {
         throw new ExtensionConfigurationConflictError(document.revision)
       }
-      const scoped = section.scope === 'global'
+      let scoped = section.scope === 'global'
         ? document.global
-        : (document.workspaces[workspaceKey!] ??= {})
-      scoped[section.id] = {
-        ...(scoped[section.id] ?? {}),
-        [input.key]: structuredClone(value)
+        : ownGet(document.workspaces, workspaceKey!)
+      if (!scoped) {
+        scoped = {}
+        setOwnProperty(document.workspaces, workspaceKey!, scoped)
       }
+      const nextSection: Record<string, JsonValue> = {}
+      const previousSection = ownGet(scoped, section.id)
+      if (previousSection) {
+        for (const [existingKey, existingValue] of Object.entries(previousSection)) {
+          if (!isForbiddenKey(existingKey)) setOwnProperty(nextSection, existingKey, existingValue)
+        }
+      }
+      setOwnProperty(nextSection, input.key, structuredClone(value))
+      setOwnProperty(scoped, section.id, nextSection)
       document.revision += 1
       enforceDocumentQuota(document)
       await this.state.setGlobal(input.principal.extensionId, CONFIGURATION_STATE_KEY, document as unknown as JsonValue)
@@ -213,13 +223,19 @@ export function validateSettingValue(property: JsonObject, input: unknown): Json
 }
 
 function requireSection(manifest: ExtensionManifest, sectionId: string): SettingsContribution {
+  if (isForbiddenKey(sectionId)) {
+    throw new Error(`Extension configuration section is not allowed: ${sectionId}`)
+  }
   const section = manifest.contributes.settings.find((candidate) => candidate.id === sectionId)
   if (!section) throw new Error(`Extension configuration section is not declared: ${sectionId}`)
   return section
 }
 
 function requireProperty(section: SettingsContribution, key: string): JsonObject {
-  const property = section.properties[key]
+  if (isForbiddenKey(key)) {
+    throw new Error(`Extension configuration property is not allowed: ${key}`)
+  }
+  const property = ownGet(section.properties, key)
   if (!property) throw new Error(`Extension configuration property is not declared: ${key}`)
   return property
 }
@@ -237,11 +253,12 @@ function projectDeclaredValues(
 ): Record<string, JsonValue> {
   const values: Record<string, JsonValue> = {}
   for (const [key, property] of Object.entries(section.properties)) {
-    if (isSecretLikeKey(key)) continue
-    const candidate = stored?.[key] ?? property.default
+    if (isForbiddenKey(key) || isSecretLikeKey(key)) continue
+    const fallback = Object.hasOwn(property, 'default') ? property.default : undefined
+    const candidate = ownGet(stored, key) ?? fallback
     if (candidate === undefined) continue
     try {
-      values[key] = validateSettingValue(property, candidate)
+      setOwnProperty(values, key, validateSettingValue(property, candidate))
     } catch {
       // Invalid values from an older manifest revision are ignored safely.
     }
@@ -261,7 +278,9 @@ function parseDocument(value: JsonValue | undefined): ConfigurationDocument {
   }
   if (isRecord(value.workspaces)) {
     for (const [workspaceKey, scoped] of Object.entries(value.workspaces)) {
-      if (/^[a-f0-9]{64}$/.test(workspaceKey)) document.workspaces[workspaceKey] = sanitizeValues(scoped)
+      if (/^[a-f0-9]{64}$/.test(workspaceKey)) {
+        setOwnProperty(document.workspaces, workspaceKey, sanitizeValues(scoped))
+      }
     }
   }
   return document
@@ -271,18 +290,35 @@ function sanitizeValues(value: unknown): ConfigurationValues {
   if (!isRecord(value)) return {}
   const result: ConfigurationValues = {}
   for (const [sectionId, section] of Object.entries(value)) {
-    if (!/^[a-z][a-z0-9-]{0,63}$/.test(sectionId) || !isRecord(section)) continue
+    if (isForbiddenKey(sectionId) || !/^[a-z][a-z0-9-]{0,63}$/.test(sectionId) || !isRecord(section)) continue
     const values: Record<string, JsonValue> = {}
     for (const [key, candidate] of Object.entries(section)) {
-      if (isSecretLikeKey(key)) continue
+      if (isForbiddenKey(key) || isSecretLikeKey(key)) continue
       const parsed = JsonValueSchema.safeParse(candidate)
       if (parsed.success && Buffer.byteLength(JSON.stringify(parsed.data)) <= MAX_SETTING_VALUE_BYTES) {
-        values[key] = parsed.data
+        setOwnProperty(values, key, parsed.data)
       }
     }
-    result[sectionId] = values
+    setOwnProperty(result, sectionId, values)
   }
   return result
+}
+
+function isForbiddenKey(key: string): boolean {
+  return FORBIDDEN_KEYS.has(key)
+}
+
+function ownGet<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined
+}
+
+function setOwnProperty<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  })
 }
 
 function emptyDocument(): ConfigurationDocument {

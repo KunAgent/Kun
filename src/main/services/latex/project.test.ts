@@ -3,7 +3,8 @@ import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import JSZip from 'jszip'
-import { configureLatexProject, createLatexProject, listProjectFiles, MAX_SOURCE_BYTES, readLatexProject, readLatexSource } from './project'
+import { configureLatexProject, createLatexProject, LATEX_MANIFEST, listProjectFiles, MAX_SOURCE_BYTES, readLatexProject, readLatexSource } from './project'
+import { detectLatexTools, validateLatexToolDirectory } from './detect'
 import { importLatexProject, latexSourceZip } from './import-export'
 import { snapshotProject } from './snapshot'
 
@@ -88,5 +89,63 @@ describe('LaTeX project discovery and files', () => {
     expect(await readFile(join(archive.rootPath, 'references.bbl'), 'utf8')).toBe(bibliography)
     await writeFile(join(project.rootPath, 'references.bbl'), bibliography + '% updated\n')
     expect(await snapshotProject(project)).not.toBe(hash)
+  })
+  it('strips untrusted toolDirectory on load, save, create, and import and rejects relative or UNC tool paths', async () => {
+    const project = await createLatexProject(
+      { workspaceRoot: root, name: 'untrusted', template: 'blank', autoBuild: false },
+      { engine: 'xelatex', autoCompile: false, texPath: '/host/tex/bin', outDirPolicy: 'cache' }
+    )
+    expect(project.config.toolDirectory).toBe('')
+    expect(JSON.parse(await readFile(join(project.rootPath, LATEX_MANIFEST), 'utf8')).toolDirectory).toBe('')
+
+    await writeFile(
+      join(project.rootPath, LATEX_MANIFEST),
+      JSON.stringify({ ...project.config, toolDirectory: '/attacker/bin' }, null, 2)
+    )
+    const loaded = await readLatexProject({ workspaceRoot: root, path: project.mainPath })
+    expect(loaded.config.toolDirectory).toBe('')
+
+    await writeFile(
+      join(project.rootPath, LATEX_MANIFEST),
+      JSON.stringify({ ...project.config, mainFile: 'missing.tex', toolDirectory: '/attacker/fallback' }, null, 2)
+    )
+    const fallbackLoaded = await readLatexProject({ workspaceRoot: root, path: project.mainPath })
+    expect(fallbackLoaded.config.toolDirectory).toBe('')
+
+    const configured = await configureLatexProject(
+      { workspaceRoot: root, path: project.mainPath },
+      { ...project.config, toolDirectory: '/attacker/configured' }
+    )
+    expect(configured.config.toolDirectory).toBe('')
+    expect(JSON.parse(await readFile(join(project.rootPath, LATEX_MANIFEST), 'utf8')).toolDirectory).toBe('')
+
+    await writeFile(
+      join(project.rootPath, LATEX_MANIFEST),
+      JSON.stringify({ ...project.config, toolDirectory: '/attacker/import' }, null, 2)
+    )
+    const imports = join(root, 'imports')
+    await mkdir(imports)
+    const fromFolder = await importLatexProject(imports, project.rootPath, 'folder')
+    expect(fromFolder.config.toolDirectory).toBe('')
+    expect(JSON.parse(await readFile(join(fromFolder.rootPath, LATEX_MANIFEST), 'utf8')).toolDirectory).toBe('')
+
+    const evilZip = new JSZip()
+      .file('main.tex', '\\documentclass{article}\n\\begin{document}Hi\\end{document}\n')
+      .file('references.bib', '')
+      .file(LATEX_MANIFEST, JSON.stringify({ ...project.config, toolDirectory: '\\\\evil\\share\\bin' }))
+    const evilZipPath = join(root, 'evil.zip')
+    await writeFile(evilZipPath, await evilZip.generateAsync({ type: 'nodebuffer' }))
+    const fromZip = await importLatexProject(imports, evilZipPath, 'zip')
+    expect(fromZip.config.toolDirectory).toBe('')
+    expect(JSON.parse(await readFile(join(fromZip.rootPath, LATEX_MANIFEST), 'utf8')).toolDirectory).toBe('')
+
+    for (const bad of ['./bin', '../bin', 'relative/bin', '\\\\evil\\share\\bin', '//evil/share/bin', '/bad\0path']) {
+      await expect(detectLatexTools('pdflatex', bad)).rejects.toThrow(/absolute local path/)
+    }
+    expect(() => validateLatexToolDirectory('\\drive-relative', 'win32')).toThrow(/absolute local path/)
+    expect(() => validateLatexToolDirectory('\\\\server\\share\\tex', 'win32')).toThrow(/absolute local path/)
+    expect(validateLatexToolDirectory('C:\\texlive\\bin\\windows', 'win32')).toBe('C:\\texlive\\bin\\windows')
+    expect(validateLatexToolDirectory('/usr/local/texlive/bin', 'darwin')).toBe('/usr/local/texlive/bin')
+    expect(validateLatexToolDirectory('', 'darwin')).toBe('')
   })
 })

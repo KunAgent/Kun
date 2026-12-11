@@ -1,6 +1,7 @@
 import { nativeModelCatalogIdentity } from './native-model-catalog-identity.js'
 import { resolveModelsDevProvider } from './models-dev-catalog.js'
 import { publicCatalogService, publicCatalogProfile, publicCatalogProviderId } from './provider-public-catalog.js'
+import type { ModelsDevCatalogModel } from '../contracts/public-model-catalog.js'
 import type { ModelDiscoveryResult } from './provider-model-descriptors.js'
 import { resolvePresetDiscovery } from '@kun/provider-catalog'
 import { ProviderDiscoveryResponseError, ProviderDiscoveryConfigurationError } from './provider-discovery-error.js'
@@ -195,11 +196,43 @@ async function enrichPublicCatalog(registry: ModelConnectionRegistry, providerId
     if (current.identity !== identity) return false
     const previous = await readModelCatalog(registry['options'].dataDir, providerId, identity)
     if (!previous || previous.identityChanged || previous.configurationRevision !== revision) return false
-    const allowed = new Set(models)
-    const exact = result.models.filter((model) => allowed.has(model.id) && model.matchSpecificity === 'exact')
+    const exactById = new Map<string, ModelsDevCatalogModel>()
+    const suggestionById = new Map<string, ModelsDevCatalogModel>()
+    const googleExactByLower = new Map<string, ModelsDevCatalogModel>()
+    const googleSuggestionByLower = new Map<string, ModelsDevCatalogModel>()
+    for (const model of result.models) {
+      const target = model.matchSpecificity === 'exact' ? exactById : suggestionById
+      target.set(model.id, model)
+      if (model.providerKey === 'google') {
+        const googleTarget = model.matchSpecificity === 'exact' ? googleExactByLower : googleSuggestionByLower
+        googleTarget.set(model.id.trim().toLowerCase(), model)
+      }
+    }
+    const matchCatalogModel = (
+      direct: Map<string, ModelsDevCatalogModel>,
+      googleByLower: Map<string, ModelsDevCatalogModel>,
+      modelId: string
+    ): ModelsDevCatalogModel | undefined => {
+      const hit = direct.get(modelId)
+      if (hit) return hit
+      const lower = modelId.trim().toLowerCase()
+      // Google's OpenAI-compatible /models endpoint returns `models/<id>`, while models.dev keys `google` by `<id>`.
+      return lower.startsWith('models/') ? googleByLower.get(lower.slice('models/'.length)) : googleByLower.get(lower)
+    }
+    const catalogProfiles: Record<string, ReturnType<typeof publicCatalogProfile>> = {}
+    const suggestions: ModelsDevCatalogModel[] = []
+    for (const modelId of new Set(models)) {
+      const exactMatch = matchCatalogModel(exactById, googleExactByLower, modelId)
+      if (exactMatch) {
+        catalogProfiles[modelId] = publicCatalogProfile(exactMatch, result.source)
+        continue
+      }
+      const suggestion = matchCatalogModel(suggestionById, googleSuggestionByLower, modelId)
+      if (suggestion) suggestions.push(suggestion.id === modelId ? suggestion : { ...suggestion, id: modelId })
+    }
     const nextPublic = {
-      catalogProfiles: Object.fromEntries(exact.map((model) => [model.id, publicCatalogProfile(model, result.source)])),
-      suggestions: result.models.filter((model) => allowed.has(model.id) && model.matchSpecificity !== 'exact'),
+      catalogProfiles,
+      suggestions,
       publicCatalogFetchedAt: result.models[0]?.observedAt, publicCatalogStale: result.stale
     }
     const oldPublic = { catalogProfiles: previous.catalogProfiles, suggestions: previous.suggestions,

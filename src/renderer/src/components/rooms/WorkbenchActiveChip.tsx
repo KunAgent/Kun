@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Clock, Loader2, ShieldAlert } from 'lucide-react'
+import { Loader2, ShieldAlert } from 'lucide-react'
+import { KubaiClock as Clock } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { WorkbenchLinkEntry } from '@shared/rooms-api'
 import { RoomPopover } from './RoomPopover'

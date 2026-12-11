@@ -201,6 +201,10 @@ export class CodexClient {
     return CodexThreadSchema.parse(raw?.thread)
   }
 
+  async threadCompactStart(threadId: string): Promise<void> {
+    await this.request(CODEX_CLIENT_METHODS.threadCompactStart, { threadId })
+  }
+
   // -- turns -------------------------------------------------------------------
 
   async turnStart(params: CodexTurnStartParams): Promise<CodexTurn> {

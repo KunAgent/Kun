@@ -25,6 +25,7 @@ import type {
   HarnessTurnSink
 } from '../../session/harness-session.js'
 import { HarnessTransportError } from '../../session/harness-session.js'
+import { isPureCompactSlashCommand } from '../../session/native-slash-command.js'
 import type { PiClient } from './pi-client.js'
 import { PiEventMapper } from './pi-event-mapper.js'
 import {
@@ -77,6 +78,10 @@ export class PiSession implements HarnessSession {
     sink: HarnessTurnSink,
     signal: AbortSignal
   ): Promise<HarnessTurnResult> {
+    if (!this.replayedHistory && isPureCompactSlashCommand(input)) {
+      return this.runNativeCompact(input.model, sink, signal)
+    }
+
     // Per-turn permission file write — the bridge re-reads it per tool_call.
     this.writePermissionMode?.(piBridgeMode(input))
 
@@ -102,7 +107,11 @@ export class PiSession implements HarnessSession {
       PI_EVENTS.messageUpdate,
       PI_EVENTS.messageEnd,
       PI_EVENTS.toolExecutionStart,
-      PI_EVENTS.toolExecutionEnd
+      PI_EVENTS.toolExecutionEnd,
+      PI_EVENTS.compactionStart,
+      PI_EVENTS.compactionEnd,
+      PI_EVENTS.autoCompactionStart,
+      PI_EVENTS.autoCompactionEnd
     ]) {
       subscribe(type)
     }
@@ -157,7 +166,11 @@ export class PiSession implements HarnessSession {
         return { status: 'completed' }
       }
       markReady()
-      return await settled.promise
+      const outcome = await settled.promise
+      if (outcome.status === 'completed' && !signal.aborted) {
+        await this.emitContextStats(sink, input.model)
+      }
+      return outcome
     } catch (error) {
       if (signal.aborted) return { status: 'cancelled' }
       if (error instanceof HarnessTransportError) {
@@ -173,6 +186,74 @@ export class PiSession implements HarnessSession {
       unsubs.forEach((unsubscribe) => unsubscribe())
       settled.dispose()
     }
+  }
+
+  /** Run Pi native `compact` RPC for a standalone `/compact` turn and refresh context telemetry. */
+  private async runNativeCompact(
+    model: string | undefined,
+    sink: HarnessTurnSink,
+    signal: AbortSignal
+  ): Promise<HarnessTurnResult> {
+    if (signal.aborted) return { status: 'cancelled' }
+    let sawStart = false
+    let sawEnd = false
+    const mapper = new PiEventMapper({ threadId: this.input.threadId, turnId: this.input.turnId, model })
+    const unsubs = [PI_EVENTS.compactionStart, PI_EVENTS.compactionEnd].map((type) =>
+      this.client.onEvent(type, (event) => {
+        if (type === PI_EVENTS.compactionStart) sawStart = true
+        if (type === PI_EVENTS.compactionEnd) sawEnd = true
+        const drafts = mapper.mapEvent(event)
+        if (drafts.length) void sink.emit(drafts)
+      })
+    )
+    try {
+      await this.client.compact()
+      if (!sawStart) {
+        await sink.emit([{ kind: 'compaction_started', threadId: this.input.threadId, turnId: this.input.turnId, auto: false, summary: 'Compacting Pi context' }])
+      }
+      if (!sawEnd) {
+        await sink.emit([{ kind: 'compaction_completed', threadId: this.input.threadId, turnId: this.input.turnId, auto: false, summary: 'Pi context compacted' }])
+      }
+      await this.emitContextStats(sink, model)
+      return { status: 'completed' }
+    } catch (error) {
+      if (signal.aborted) return { status: 'cancelled' }
+      if (error instanceof HarnessTransportError) {
+        return { status: 'failed', code: error.code, message: error.message }
+      }
+      throw error
+    } finally {
+      for (const u of unsubs) u()
+    }
+  }
+
+  /** Query Pi `get_session_stats` best-effort and emit `context_snapshot` when occupancy is known. */
+  private async emitContextStats(sink: HarnessTurnSink, model: string | undefined): Promise<void> {
+    if (typeof this.client.getSessionStats !== 'function') return
+    const stats = await this.client.getSessionStats(2_000).catch(() => undefined)
+    const usage = stats?.contextUsage
+    const windowTokens = typeof usage?.contextWindow === 'number' && Number.isFinite(usage.contextWindow)
+      ? Math.trunc(usage.contextWindow) : 0
+    const usedTokens = typeof usage?.tokens === 'number' && Number.isFinite(usage.tokens)
+      ? Math.max(0, Math.trunc(usage.tokens)) : -1
+    if (windowTokens <= 0 || usedTokens < 0) return
+    await sink.emit([{
+      kind: 'context_snapshot',
+      threadId: this.input.threadId,
+      turnId: this.input.turnId,
+      model: model ?? 'pi',
+      stepIndex: 0,
+      contextWindowTokens: windowTokens,
+      softThresholdTokens: windowTokens,
+      hardThresholdTokens: windowTokens,
+      estimatedInputTokens: usedTokens,
+      breakdown: { tools: 0, system: 0, skills: 0, messages: usedTokens, other: 0 },
+      toolCount: 0,
+      activeSkillIds: [],
+      contextManagement: 'sdk-managed',
+      nativeHistory: 'known',
+      occupancySource: 'agent'
+    }])
   }
 
   /** Pi `abort`; resolves after the request is acked (session goes idle). */

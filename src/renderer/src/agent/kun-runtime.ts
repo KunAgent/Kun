@@ -380,7 +380,7 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
       /** Harness credential path; absent = the harness's default. */
       gatewayBinding?: HarnessGatewayBinding; credentialMode?: 'native-login' | 'provider' | 'kun-gateway'
       reasoningEffort?: string
-      serviceTier?: 'priority'
+      serviceTier?: 'priority' | 'ultrafast'
       subagentResume?: { childId: string; expectedResumeCount: number }
       messageSource?: 'design_continuation'
       displayText?: string
@@ -467,8 +467,8 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
     if (options?.reasoningEffort?.trim()) {
       body.reasoningEffort = options.reasoningEffort.trim()
     }
-    if (options?.serviceTier === 'priority') {
-      body.serviceTier = 'priority'
+    if (options?.serviceTier === 'priority' || options?.serviceTier === 'ultrafast') {
+      body.serviceTier = options.serviceTier
     }
     if (options?.displayText?.trim() && options.displayText.trim() !== text.trim()) {
       body.displayText = options.displayText.trim()

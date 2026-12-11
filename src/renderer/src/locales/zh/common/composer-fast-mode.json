@@ -7,6 +7,13 @@
   "composerFastModeUnverified": "尚未确认该模型支持快速模式，请在提供商设置中获取并更新模型列表。",
   "composerFastModeUnsupported": "当前模型未提供快速模式。",
   "composerFastModeLabel": "快速模式",
+  "composerSpeedLabel": "速度",
+  "composerSpeedStandard": "标准",
+  "composerSpeedStandardHint": "默认速度",
+  "composerSpeedFast": "Fast",
+  "composerSpeedFastHint": "更快的响应，用量更高",
+  "composerSpeedUltrafast": "Ultrafast",
+  "composerSpeedUltrafastHint": "延迟敏感任务可用的最快响应。",
   "nativeAgentPicker": {
     "title": "Agent",
     "auto": "自动",

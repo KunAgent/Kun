@@ -2,7 +2,8 @@ import { createElement } from 'react'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
-import { BUILTIN_RIGHT_PANEL_IDS } from '../../extensions/contribution-ids'
+import { BUILTIN_RIGHT_PANEL_IDS, workerSessionTabId } from '../../extensions/contribution-ids'
+import { rememberWorkerSeats, useWorkerViewStore } from '../workers/worker-view-store'
 import { CodeRightPanelTabs } from './CodeRightPanelTabs'
 import { emptyCodeRightTabsState, openCodeRightTab } from './code-right-tabs-state'
 
@@ -13,6 +14,31 @@ function textContent(node: ReactTestInstance): string {
 describe('CodeRightPanelTabs', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en')
+  })
+
+  it('shows the worker seat in a compact tile and keeps the status dot separate', () => {
+    const id = workerSessionTabId('worker-preview')
+    const state = openCodeRightTab(emptyCodeRightTabsState(), id)
+    let renderer: ReactTestRenderer | undefined
+    try {
+      act(() => {
+        renderer = create(createElement(CodeRightPanelTabs, {
+          state, domIdPrefix: 'worker-tabs', titles: { [id]: 'Code review' },
+          sideConversationCount: 0, sideConversationRunningCount: 0, extensionItems: [],
+          onActivate: vi.fn(), onClose: vi.fn(), onCollapse: vi.fn()
+        }))
+      })
+      const tab = renderer!.root.findByProps({ role: 'tab', 'aria-label': 'Code review' })
+      expect(tab.findByProps({ 'data-kubai-icon': 'bot' }).props.width).toBe(14)
+      act(() => rememberWorkerSeats(new Map([['worker-preview', 2]])))
+      const avatar = tab.findByProps({ 'data-size': 24 })
+      expect(avatar.findByProps({ 'data-kubai-icon': 'layers' }).props.width).toBe(14)
+      expect(tab.findByProps({ 'data-worker-tab-dot': 'muted' })).toBeTruthy()
+      expect(avatar.findAllByProps({ 'data-worker-tab-dot': 'muted' })).toHaveLength(0)
+    } finally {
+      act(() => { renderer?.unmount() })
+      useWorkerViewStore.setState({ seats: {} })
+    }
   })
 
   it('reveals the active file tab when the shared sidebar becomes narrow', () => {

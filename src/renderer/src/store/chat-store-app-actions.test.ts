@@ -13,6 +13,7 @@ import {
   readStoredComposerModel,
   readStoredComposerReasoningEffort
 } from './chat-store-helpers'
+import { resetChatGptSubscriptionSpeedCatalogProbeForTests } from '../lib/codex-subscription-speed-catalog'
 import { createAppActions } from './chat-store-app-actions'
 import { useProjectBoardStore } from '../project-board/project-board-store'
 
@@ -133,6 +134,7 @@ describe('chat-store app actions composer model loading', () => {
   })
 
   afterEach(() => {
+    resetChatGptSubscriptionSpeedCatalogProbeForTests()
     vi.unstubAllGlobals()
   })
 
@@ -675,6 +677,49 @@ describe('chat-store app actions composer model loading', () => {
 
     expect(state.composerModel).toBe('model-b')
     expect(state.composerProviderId).toBe('provider-b')
+  })
+
+  it('adds a ChatGPT subscription model that advertises Ultrafast and probes that account once', async () => {
+    const runtimeRequest = vi.fn(async (path: string) => {
+      if (String(path).endsWith('/probe')) return { ok: true, status: 200, body: '{}' }
+      return {
+        ok: true,
+        status: 200,
+        body: JSON.stringify({
+          cached: true,
+          source: 'provider',
+          modelProfiles: { 'gpt-6.2-sol': { serviceTiers: ['priority', 'ultrafast'] } }
+        })
+      }
+    })
+    const { actions, state } = buildHarness({
+      ok: true,
+      modelIds: ['gpt-5.6-sol'],
+      modelGroups: [{
+        providerId: 'codex',
+        presetSource: 'codex',
+        label: 'ChatGPT 订阅',
+        modelIds: ['gpt-5.6-sol'],
+        modelProfiles: {
+          'gpt-5.6-sol': {
+            inputModalities: ['text', 'image'],
+            outputModalities: ['text'],
+            supportsToolCalling: true,
+            messageParts: ['text', 'image_url'],
+            serviceTiers: ['priority']
+          }
+        }
+      }]
+    })
+    window.kunGui.runtimeRequest = runtimeRequest
+
+    await actions.loadComposerModels()
+    await actions.loadComposerModels()
+
+    expect(state.composerModelGroups.find((group) => group.providerId === 'codex')?.modelIds)
+      .toEqual(['gpt-5.6-sol', 'gpt-6.2-sol'])
+    expect(state.composerPickList).toContain('gpt-6.2-sol')
+    expect(runtimeRequest.mock.calls.filter(([path]) => String(path).endsWith('/probe'))).toHaveLength(1)
   })
 
 })

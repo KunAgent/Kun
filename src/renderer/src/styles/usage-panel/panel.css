@@ -16,10 +16,13 @@
   --kq-warn: var(--ds-warning);
   --kq-warn-soft: var(--ds-warning-soft);
   --kq-danger: var(--ds-danger);
+  --kq-danger-soft: var(--ds-danger-soft);
   --kq-focus: var(--ds-focus-ring);
   --kq-control: var(--ds-control);
   --kq-control-foreground: var(--ds-control-foreground);
   --kq-radius-card: 12px;
+  --kq-radius-inner: 9px;
+  --kq-weight-strong: 600;
   --kq-duration: var(--ds-duration-functional, 150ms);
   container-type: inline-size;
   display: flex;
@@ -41,8 +44,9 @@
 
 .usage-quota-header {
   flex: none;
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--ds-border-muted);
+  background: var(--ds-surface-card);
 }
 
 .usage-quota-heading {
@@ -59,13 +63,27 @@
 }
 
 .usage-quota-refreshed-at {
+  display: inline-flex;
   min-width: 0;
   flex-shrink: 8;
+  align-items: center;
+  gap: 4px;
   overflow: hidden;
   color: var(--kq-muted);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.usage-quota-refreshed-at[data-stale='true'] {
+  color: var(--kq-warn);
+  font-weight: 500;
+}
+
+.usage-quota-refreshed-at svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
 }
 
 .usage-quota-refreshing {
@@ -96,7 +114,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 12px 12px 16px;
+  padding: 14px 14px 20px;
   scrollbar-gutter: stable;
   touch-action: pan-y;
 }
@@ -139,9 +157,22 @@
 }
 
 .usage-panel-alert.is-inline {
+  align-items: center;
   margin-bottom: 12px;
   color: var(--ds-warning);
   background: var(--ds-warning-soft);
+}
+
+.usage-panel-alert-retry {
+  flex: none;
+  padding: 2px 7px;
+  color: inherit;
+  font-weight: 600;
+}
+
+.usage-panel-alert-retry:hover:not(:disabled) {
+  color: inherit;
+  background: color-mix(in srgb, var(--ds-warning) 16%, transparent);
 }
 
 .usage-panel-alert svg {

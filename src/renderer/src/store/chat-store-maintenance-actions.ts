@@ -186,12 +186,8 @@ function createForkActiveThreadWithOptions(
   cloneDesignDocument: CloneDesignDocumentForFork = cloneDesignDocumentForFork
 ): (options?: { turnId?: string }) => Promise<void> {
   return async (options = {}) => {
-    const { activeThreadId, busy, blocks } = get()
+    const { activeThreadId, blocks } = get()
     if (!activeThreadId) return
-    if (busy) {
-      set({ error: i18n.t('common:threadActionBusy') })
-      return
-    }
     if (get().runtimeConnection !== 'ready') {
       set({ error: i18n.t('common:runtimeActionNeedsConnection') })
       return

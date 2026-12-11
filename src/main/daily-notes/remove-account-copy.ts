@@ -3,7 +3,7 @@ import { writeFile, mkdir, rename, rm, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { localTodoItems } from '@kun/remote-protocol'
-import type { AccountNotebook } from './account-notebook'
+import type { AccountNotebook } from '../../../kun/src/adapters/file/account-notes/account-notebook'
 
 export async function removedDraftScopes(root: string) {
   try {

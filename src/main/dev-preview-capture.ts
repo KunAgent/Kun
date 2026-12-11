@@ -17,6 +17,7 @@ import {
   type DevPreviewCaptureResult
 } from '../shared/dev-preview-capture'
 import { normalizeDevPreviewUrlInput } from '../shared/dev-preview-url'
+import { assertTrustedWorkbenchSender } from './ipc/app-ipc-handler-utils'
 
 const MAX_SOURCE_AREA = 4096 * 4096
 
@@ -103,10 +104,11 @@ function resizedWithinLimit(image: NativeImage): NativeImage {
 }
 
 export async function captureAuthorizedDevPreviewRegion(
-  event: Pick<IpcMainInvokeEvent, 'sender'>,
+  event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
   rawRequest: unknown,
   dependencies: DevPreviewCaptureDependencies
 ): Promise<DevPreviewCaptureResult> {
+  assertTrustedWorkbenchSender(event, dependencies.getMainWindow)
   const request = requestSchema.parse(rawRequest) as DevPreviewCaptureRequest
   if (request.rect.width * request.rect.height > MAX_SOURCE_AREA) {
     throw new Error('Preview capture region is too large')

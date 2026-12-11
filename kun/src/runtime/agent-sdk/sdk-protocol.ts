@@ -80,6 +80,20 @@ export interface SdkSystemInitMessage {
   session_id: string
   model?: string
   tools?: string[]
+  slash_commands?: string[]
+  [key: string]: unknown
+}
+
+export interface SdkCompactBoundaryMessage {
+  type: 'system'
+  subtype: 'compact_boundary'
+  compact_metadata?: {
+    trigger?: 'manual' | 'auto'
+    pre_tokens?: number
+    post_tokens?: number
+    duration_ms?: number
+  }
+  session_id?: string
   [key: string]: unknown
 }
 

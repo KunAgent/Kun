@@ -323,7 +323,7 @@ export const MODEL_REASONING_EFFORTS = ['auto', 'off', 'low', 'medium', 'high', 
 
 export type ModelReasoningEffort = (typeof MODEL_REASONING_EFFORTS)[number]
 
-export const MODEL_SERVICE_TIERS = ['priority', 'flex'] as const
+export const MODEL_SERVICE_TIERS = ['priority', 'flex', 'ultrafast'] as const
 
 export type ModelServiceTier = (typeof MODEL_SERVICE_TIERS)[number]
 

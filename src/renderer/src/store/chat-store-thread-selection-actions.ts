@@ -1,4 +1,5 @@
 import { restoredThreadContextSnapshot } from './thread-context-snapshot'
+import { hydrateHarnessSessionState } from './harness-store'
 import { mergePaginatedHistoryBlocks } from './chat-projection-history-merge'
 import { createLiveThreadSubscription } from './chat-store-live-thread-subscription'
 import { threadSnapshotNeedsRefresh } from './thread-snapshot-refresh'
@@ -377,6 +378,7 @@ export function createThreadSelectionActions(
         detail.activeTurn?.id &&
         detail.activeTurn.id === cached.currentTurnId
       )
+      hydrateHarnessSessionState(detail.harnessSessionState)
       set({
         watchTurnCompletion: nextWatch,
         unreadThreadIds: nextUnread,
@@ -493,7 +495,7 @@ export function createThreadSelectionActions(
       })
     } finally { finishThreadHydration(runtime, hydrationAbort) }
   },
-  loadEarlierThreadHistory: () => loadEarlierThreadHistory(set, get),
+  loadEarlierThreadHistory: (prependToken) => loadEarlierThreadHistory(set, get, prependToken),
   subscribeThreadEventsLive: createLiveThreadSubscription(context, runtime)
   }
 }

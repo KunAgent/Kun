@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronLeft, ChevronRight, Download, File, ImageIcon, Loader2, Video } from 'lucide-react'
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  File,
+  ImageIcon,
+  Loader2,
+  Video
+} from 'lucide-react'
+import { KubaiDownload as Download } from '../icons/kubai-main-icons'
 import type { AttachmentReference, GeneratedFileReference, RuntimeDisclosureMetadata, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import { openWorkspacePathInEditor } from '../../lib/open-workspace-path'

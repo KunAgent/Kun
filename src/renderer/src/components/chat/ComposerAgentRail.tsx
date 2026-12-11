@@ -1,5 +1,5 @@
 import { useEffect, type ReactElement } from 'react'
-import { Settings2 } from 'lucide-react'
+import { KubaiSliders as Settings2 } from '../icons/kubai-main-icons'
 import type { TFunction } from 'i18next'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import { AgentIcon } from '../agent-icon'

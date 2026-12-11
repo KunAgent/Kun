@@ -131,10 +131,13 @@ button:focus-visible {
   --kq-warn: var(--tray-warn);
   --kq-warn-soft: var(--tray-warn-soft);
   --kq-danger: var(--tray-danger);
+  --kq-danger-soft: var(--tray-danger-soft);
   --kq-focus: var(--tray-focus);
   --kq-control: var(--tray-control);
   --kq-control-foreground: var(--tray-control-foreground);
   --kq-radius-card: var(--tray-radius-card);
+  --kq-radius-inner: 8px;
+  --kq-weight-strong: 500;
   --kq-duration: var(--tray-duration);
 }
 

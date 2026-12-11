@@ -113,6 +113,8 @@ export type ToolHostContext = {
   roomAgent?: boolean
   roomStepKind?: 'coordination' | 'discussion' | 'execution' | 'review' | 'conversation'
   roomPeer?: boolean
+  /** Direct desktop chat with access to the active personal notebook. */
+  guiDailyNotes?: boolean
   /** File tools explicitly assigned by the frozen unattended room; never supplied by the model. */
   unattendedRoomReads?: readonly ('read' | 'ls')[]
   threadId: string
@@ -177,6 +179,14 @@ export type ToolHostContext = {
    * tool-host wrapper attaches it; it is never derived from model arguments.
    */
   fastContextRun?: FastContextRunScope
+  /** Host-derived terms for the tasks that own this evidence shortlist. */
+  fastContextEvidenceTerms?: readonly string[]
+  /** Host-derived snapshot of completed prior discoveries visible to this grep's task set. */
+  fastContextEvidenceContext?: FastContextEvidenceContext
+  /** Host callback registering a bounded rescore closure for parallel Fast Context batch finalization. */
+  onFastContextShortlistCapture?: (
+    rescore: (evidenceContext: FastContextEvidenceContext) => Promise<FastContextShortlistAnchor[]>
+  ) => void
   /** Active model provider id selected for this turn. Child agents inherit this routing unless a profile overrides it. */
   modelProviderId?: string
   /** Frozen harness identity for this turn; tool providers use it for harness-aware behavior. */
@@ -205,8 +215,8 @@ export type ToolHostContext = {
   approvalIntent?: string
   /** Effective reasoning strength selected for this model round. Custom child agents inherit it. */
   reasoningEffort?: string
-  /** Effective Codex service tier for this turn ('fast' = priority). Children may inherit it unless a profile/tool overrides it. */
-  serviceTier?: 'priority'
+  /** Effective Codex service tier for this turn. `priority` is Fast and `ultrafast` is Ultrafast. */
+  serviceTier?: 'priority' | 'ultrafast'
   /** Skill ids activated for this turn, if the Skill runtime is enabled. */
   activeSkillIds?: readonly string[]
   /** Optional memory recall/mutation policy for this turn. */
@@ -274,6 +284,63 @@ export type ToolHostContext = {
   ) => Promise<UserInputResolution>
 }
 
+/** Compact summary of one completed Fast Context discovery, scoped to its owning tasks. */
+export interface FastContextPriorDiscovery {
+  readonly id: number
+  readonly kind: 'grep' | 'glob'
+  readonly taskIndexes: readonly number[]
+  readonly pattern: string
+  readonly literal: boolean
+  readonly pathArg?: string
+  readonly paths: readonly string[]
+  readonly matches: readonly { readonly relative_path: string; readonly line: number; readonly text: string }[]
+}
+
+/** Compact import and bare-filename clues extracted from a completed read's visible window. */
+export interface FastContextPriorRead {
+  readonly taskIndexes: readonly number[]
+  readonly path: string
+  readonly importSpecs: readonly string[]
+  readonly bareFileNames: readonly string[]
+}
+
+/** Bounded prefix summary cached per (read scope, path) across one Fast Context child run. */
+export interface FastContextFileBodySummary {
+  readonly prefixLines: number
+  readonly expToks: ReadonlySet<string>
+  readonly declSyms: ReadonlySet<string>
+  readonly headToks: ReadonlySet<string>
+  readonly dl: number
+  readonly tf: ReadonlyMap<string, number>
+  readonly firstNonEmpty: { readonly line: number; readonly text: string } | null
+}
+
+/** Single advisory entry in a Fast Context grep evidence shortlist. */
+export interface FastContextShortlistAnchor {
+  readonly relative_path: string
+  readonly line: number
+  readonly text: string
+  readonly source: 'grep' | 'related_line' | 'related_file'
+}
+
+/** Per-call immutable view of completed run state whose task set covers the active call. */
+export interface FastContextEvidenceContext {
+  readonly priorDiscoveries: readonly FastContextPriorDiscovery[]
+  /** Discovery ids completed inside the same parallel batch as the focal call. */
+  readonly currentDiscoveryIds?: ReadonlySet<number>
+  readonly seenReadPaths: ReadonlySet<string>
+  readonly priorReads?: readonly FastContextPriorRead[]
+  readonly explicitFiles: readonly string[]
+  readonly bareFileNames: readonly string[]
+  readonly testIntent: boolean
+  readonly taskText?: string
+  readonly perTaskTexts?: readonly string[]
+  readonly taskIndexes?: readonly number[]
+  /** Shared per-run cache keyed by `${readScopeKey}\u0000${path}` to avoid rereading prefixes. */
+  readonly bodyCache?: Map<string, Promise<FastContextFileBodySummary | null>>
+  readonly readScopeKey?: string
+}
+
 /** Per-run Fast Context retrieval state shared by grep, glob, and read. */
 export interface FastContextRunScope {
   /** Workspace-relative files or directories the parent marked as likely relevant. */
@@ -335,6 +402,15 @@ export interface ToolHost {
     context: ToolHostContext,
     onUpdate?: (item: TurnItem) => Promise<void> | void
   ): Promise<ToolHostResult>
+  /**
+   * Optional hook run after a parallel Fast Context batch settles and before
+   * results are persisted. Defined entries replace matching indices without
+   * mutating the original result objects.
+   */
+  finalizeToolBatch?(
+    entries: ReadonlyArray<{ readonly call: ToolCallLike; readonly result: ToolHostResult }>,
+    context: ToolHostContext
+  ): Promise<ReadonlyArray<ToolHostResult | undefined>>
   /** Optional runtime hygiene hook used when compaction/discard invalidates read context. */
   clearReadTracker?(threadId?: string): void
 }

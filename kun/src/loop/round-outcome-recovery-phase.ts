@@ -490,7 +490,8 @@ export abstract class RoundOutcomeRecoveryPhase extends RoundOutcomeRequiredTool
       actingModelRoute: prepared.actingModelRoute,
       approvalIntent: input.turn.prompt,
       reasoningEffort: input.modelReasoningEffort,
-      serviceTier: input.turn.serviceTier === 'priority' ? 'priority' : undefined,
+      serviceTier: input.turn.serviceTier === 'priority' || input.turn.serviceTier === 'ultrafast'
+        ? input.turn.serviceTier : undefined,
       modelCapabilities: prepared.modelCapabilities,
       ...(input.sourceResultBudgetTokens !== undefined
         ? { sourceResultBudgetTokens: input.sourceResultBudgetTokens }

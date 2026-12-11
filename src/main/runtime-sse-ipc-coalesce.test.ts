@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp/kun-test' } }))
+vi.mock('electron', () => ({ app: { getPath: () => '/tmp/kun-test', quit: vi.fn() }, dialog: { showSaveDialog: vi.fn() } }))
+vi.mock('./main-window', () => ({ trustedWorkbenchRendererUrl: () => 'http://127.0.0.1:5173/index.html' }))
 vi.mock('./runtime/kun-adapter', () => ({
   getRuntimeBaseUrlForSettings: (settings: {
     agents: { kun: { baseUrl?: string; port?: number } }
@@ -12,7 +13,8 @@ vi.mock('./runtime/kun-adapter', () => ({
 import { MAX_SSE_BATCH_EVENTS, registerRuntimeSseIpc } from './runtime-sse-ipc'
 import type { IpcMain } from 'electron'
 
-const senderEvent = (sender: unknown): { sender: unknown } => ({ sender })
+const mainFrame = { processId: 10, routingId: 20, detached: false, url: 'http://127.0.0.1:5173/index.html' }
+const senderEvent = (sender: unknown): { sender: unknown; senderFrame: typeof mainFrame } => ({ sender, senderFrame: mainFrame })
 
 const eventChunk = (seq: number): string => `id: ${seq}\ndata: {"text": "${seq}"}\n\n`
 
@@ -32,7 +34,8 @@ describe('runtime-sse-ipc coalescing', () => {
         handlers.set(channel, handler)
       }
     } as unknown as IpcMain
-    mockSender = { isDestroyed: () => false, send: vi.fn(), once: vi.fn() }
+    mockSender = { id: 7, mainFrame, isDestroyed: () => false, send: vi.fn(), once: vi.fn() }
+    const mockWindow = { isDestroyed: () => false, webContents: mockSender }
     mockStore = {
       load: vi.fn().mockResolvedValue({
         agents: { kun: { baseUrl: 'http://localhost:18899', runtimeToken: 'test-token' } }
@@ -44,6 +47,7 @@ describe('runtime-sse-ipc coalescing', () => {
     vi.stubGlobal('fetch', mockFetch)
     registerRuntimeSseIpc({
       ipcMain,
+      getMainWindow: () => mockWindow as never,
       store: mockStore,
       ensureRuntime: mockEnsureRuntime,
       assertRendererRuntimeReady: () => undefined,

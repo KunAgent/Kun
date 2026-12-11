@@ -3,10 +3,12 @@ import {
   BookOpen,
   Check,
   ExternalLink,
-  FolderPlus,
-  Loader2,
-  RefreshCw
+  Loader2
 } from 'lucide-react'
+import {
+  KubaiFolderPlus as FolderPlus,
+  KubaiRefresh as RefreshCw
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { KnowledgeBaseIndexStatus, KnowledgeBaseMount } from '../../agent/types'
 import { rendererRuntimeClient } from '../../agent/runtime-client'

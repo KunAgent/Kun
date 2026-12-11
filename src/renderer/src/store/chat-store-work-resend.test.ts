@@ -33,7 +33,7 @@ describe('explicit Work edit and resend', () => {
   it('preserves old send arguments and emits nothing without consent', async () => {
     const f = fixture(); await f.actions.rewindAndResend('user-1', 'edited')
     expect(f.rewindThread).toHaveBeenCalledWith('work-thread', 'old-turn')
-    expect(f.sendMessage).toHaveBeenCalledWith('edited'); expect(track).not.toHaveBeenCalled()
+    expect(f.sendMessage).toHaveBeenCalledWith('edited', undefined, { expectedThreadId: 'work-thread' }); expect(track).not.toHaveBeenCalled()
   })
   it('creates a fresh tracked user submission after rewind without copying the old task identity', async () => {
     setProductCapture(true, epoch)
@@ -48,6 +48,6 @@ describe('explicit Work edit and resend', () => {
     const f = fixture()
     f.rewindThread.mockImplementation(async () => { setProductCapture(true, 'bf5bcf48-b546-4b2e-bab1-154f8fa31f56') })
     await f.actions.rewindAndResend('user-1', 'edited')
-    expect(f.sendMessage).toHaveBeenCalledWith('edited'); expect(track).not.toHaveBeenCalled()
+    expect(f.sendMessage).toHaveBeenCalledWith('edited', undefined, { expectedThreadId: 'work-thread' }); expect(track).not.toHaveBeenCalled()
   })
 })

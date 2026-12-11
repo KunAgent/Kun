@@ -47,7 +47,7 @@ export type AgentMarkdownBundle = {
 export type ParsedSoulMarkdown = {
   name?: string
   title?: string
-  instructions: string
+  instructions?: string
 }
 
 export type ParsedMemoryEntry = {
@@ -145,6 +145,7 @@ export function parseSoulMarkdown(raw: string): ParsedSoulMarkdown {
   let body = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
   let name: string | undefined
   let title: string | undefined
+  let instructions: string | undefined
   const fm = /^---\n([\s\S]*?)\n---\n?/.exec(body)
   if (fm) {
     body = body.slice(fm[0].length)
@@ -156,14 +157,32 @@ export function parseSoulMarkdown(raw: string): ParsedSoulMarkdown {
       if (key === 'name' && value.trim()) name = value.trim().slice(0, 80)
       if (key === 'title') title = value.trim().slice(0, 160)
     }
-    const section = /(?:^|\n)##\s+Instructions\s*\n+([\s\S]*)$/i.exec(body)
-    if (section) body = section[1]!
+    const section = /(?:^|\n)##\s+Instructions\s*\n([\s\S]*)$/i.exec(body)
+    if (section) {
+      instructions = section[1]!.trim()
+    } else {
+      let remaining = body.trimStart()
+      remaining = remaining.replace(/^#\s+[^\n]+\n+/, '')
+      remaining = remaining.replace(/^>\s+[^\n]+\n+/, '')
+      const trimmed = remaining.trim()
+      instructions = trimmed.length > 0 ? trimmed : undefined
+    }
+  } else {
+    const trimmed = body.trim()
+    if (!trimmed) throw new RoomStoreConflictError('SOUL.md cannot be empty')
+    instructions = trimmed
   }
-  const instructions = body.trim()
-  if (instructions.length > MAX_INSTRUCTIONS_CHARS) {
+  if (instructions !== undefined && instructions.length > MAX_INSTRUCTIONS_CHARS) {
     throw new RoomStoreConflictError(`SOUL.md instructions exceed ${MAX_INSTRUCTIONS_CHARS} characters`)
   }
-  return { ...(name ? { name } : {}), ...(title !== undefined ? { title } : {}), instructions }
+  if (name === undefined && title === undefined && instructions === undefined) {
+    throw new RoomStoreConflictError('SOUL.md contains no profile fields or instructions to import')
+  }
+  return {
+    ...(name ? { name } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(instructions !== undefined ? { instructions } : {})
+  }
 }
 
 /** Parses bullet list memories (`- [type] text` or `- text`), filtering transient/credential-like items. */
@@ -239,12 +258,16 @@ async function listActiveMemories(rooms: RoomRuntime, agentId: string): Promise<
   let cursor: string | undefined
   for (let page = 0; page < 10; page += 1) {
     const listed = await rooms.agentMemory.list(agentId, { limit: 100, ...(cursor ? { cursor } : {}), includeDeleted: false })
-    for (const item of listed.memories) {
-      const m = item.memory
+    for (let i = 0; i < listed.memories.length; i += 1) {
+      const m = listed.memories[i]!.memory
       if (m.deletedAt || m.supersededAt || m.disabledAt) continue
       if (m.agentContext?.agentId !== agentId) continue
       out.push(m)
-      if (out.length >= MAX_EXPORT_MEMORIES) return { memories: out, truncated: Boolean(listed.nextCursor) }
+      if (out.length >= MAX_EXPORT_MEMORIES) {
+        const moreInPage = listed.memories.slice(i + 1).some(({ memory: rest }) =>
+          !rest.deletedAt && !rest.supersededAt && !rest.disabledAt && rest.agentContext?.agentId === agentId)
+        return { memories: out, truncated: moreInPage || Boolean(listed.nextCursor) }
+      }
     }
     if (!listed.nextCursor) break
     cursor = listed.nextCursor
@@ -300,9 +323,9 @@ export async function importAgentMarkdownBundle(
   if (parsedSoul) {
     const patch: Record<string, unknown> = {
       clientRequestId: agentStableId('agent-md-soul', agentId, input.clientRequestId),
-      expectedRevision: input.expectedRevision!,
-      instructions: parsedSoul.instructions
+      expectedRevision: input.expectedRevision!
     }
+    if (parsedSoul.instructions !== undefined) patch.instructions = parsedSoul.instructions
     if (parsedSoul.name !== undefined) patch.name = parsedSoul.name
     if (parsedSoul.title !== undefined) patch.title = parsedSoul.title
     const updated = await rooms.agents.update(agentId, patch)

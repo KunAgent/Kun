@@ -75,3 +75,77 @@ describe('queue composer asynchronous restore', () => {
     expect(h.setInput).not.toHaveBeenCalled()
   })
 })
+
+describe('btw command right-panel reveal', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('opens the side conversations tab for both draft /btw and seeded /btw', () => {
+    const spawnSideConversation = vi.fn()
+    const openSideConversationDraft = vi.fn()
+    const openSideConversationsTab = vi.fn()
+    mock.state = {
+      composerModelGroups: [],
+      activeThreadId: 'thread',
+      route: 'chat',
+      blocks: [],
+      restoreQueuedMessage: vi.fn()
+    } as unknown as ChatState
+
+    const props = useWorkbenchChatComposerProps({
+      queuedMessages: [],
+      route: 'chat',
+      activeThreadId: 'thread',
+      taskSurface: 'code',
+      taskSurfaceLocked: false,
+      taskSurfaceTransitioning: false,
+      composerMode: 'agent',
+      composerModelGroups: [],
+      composerPickList: [],
+      codeAgentPresets: [],
+      spawnSideConversation,
+      openSideConversationDraft,
+      openSideConversationsTab
+    } as unknown as Input)
+
+    props.onBtwCommand?.()
+    expect(openSideConversationDraft).toHaveBeenCalledTimes(1)
+    expect(spawnSideConversation).not.toHaveBeenCalled()
+    expect(openSideConversationsTab).toHaveBeenCalledTimes(1)
+
+    props.onBtwCommand?.('check this in parallel')
+    expect(spawnSideConversation).toHaveBeenCalledWith('check this in parallel')
+    expect(openSideConversationsTab).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not open the side conversations tab when no active thread exists', () => {
+    const openSideConversationDraft = vi.fn()
+    const openSideConversationsTab = vi.fn()
+    mock.state = {
+      composerModelGroups: [],
+      activeThreadId: null,
+      route: 'chat',
+      blocks: [],
+      restoreQueuedMessage: vi.fn()
+    } as unknown as ChatState
+
+    const props = useWorkbenchChatComposerProps({
+      queuedMessages: [],
+      route: 'chat',
+      activeThreadId: null,
+      taskSurface: 'code',
+      taskSurfaceLocked: false,
+      taskSurfaceTransitioning: false,
+      composerMode: 'agent',
+      composerModelGroups: [],
+      composerPickList: [],
+      codeAgentPresets: [],
+      spawnSideConversation: vi.fn(),
+      openSideConversationDraft,
+      openSideConversationsTab
+    } as unknown as Input)
+
+    props.onBtwCommand?.()
+    expect(openSideConversationDraft).toHaveBeenCalledTimes(1)
+    expect(openSideConversationsTab).not.toHaveBeenCalled()
+  })
+})

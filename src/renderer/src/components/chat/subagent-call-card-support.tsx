@@ -289,11 +289,21 @@ function parseFastContextEvidence(value: unknown): FastContextEvidence | undefin
   }
 }
 
+function unwrapRateLimitedChildObject(obj: Record<string, unknown>): Record<string, unknown> {
+  if (obj.code !== 'rate_limited' || obj.rate_limited !== true) return obj
+  const original = recordValue(obj.original)
+  if (original && (original.childId !== undefined || original.evidencePack !== undefined || original.launcher !== undefined)) {
+    return original
+  }
+  return obj
+}
+
 function parseDetailObject(detail: string | undefined): Record<string, unknown> | undefined {
   if (!detail || !detail.trim()) return undefined
   try {
-    const obj = recordValue(JSON.parse(detail))
-    if (!obj) return undefined
+    const raw = recordValue(JSON.parse(detail))
+    if (!raw) return undefined
+    const obj = unwrapRateLimitedChildObject(raw)
     if (obj.childId !== undefined || obj.evidencePack !== undefined || obj.tasks !== undefined || obj.launcher !== undefined) {
       return obj
     }
@@ -304,7 +314,7 @@ function parseDetailObject(detail: string | undefined): Record<string, unknown> 
         if (typeof text !== 'string' || !text.trim().startsWith('{')) continue
         try {
           const parsed = recordValue(JSON.parse(text))
-          if (parsed) return parsed
+          if (parsed) return unwrapRateLimitedChildObject(parsed)
         } catch {
           // Non-JSON text block.
         }

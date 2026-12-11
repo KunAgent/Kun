@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PassThrough } from 'node:stream'
 import { HarnessCatalog } from './harness-catalog.js'
 import { probeCodexHandshake } from './codex-handshake-probe.js'
-import { CodexModelProbe } from './codex-model-probe.js'
+import { CodexModelProbe, codexCatalogServiceTiers } from './codex-model-probe.js'
+import type { CodexModel } from '../runtime/codex/codex-protocol.js'
 import { CodexAgent } from '../runtime/codex/codex-agent.js'
 import { startHarnessProcess } from '../session/harness-process.js'
 import type { HarnessAgentConnectInput } from '../session/harness-session.js'
@@ -65,6 +66,20 @@ describe('native launch network parity without paid requests', () => {
       expect(input.env).toMatchObject({ HTTPS_PROXY: 'http://fixture.invalid:8080/',
         NO_PROXY: expect.stringContaining('127.0.0.1') })
     }
+  })
+
+  it('treats a listed ultrafast tier as the account entitlement and an empty list as none', () => {
+    const row = (patch: Record<string, unknown>) => patch as unknown as CodexModel
+    expect(codexCatalogServiceTiers(row({ serviceTiers: [
+      { id: 'priority', name: 'Fast', description: '2x speed, increased usage' },
+      { id: 'ultrafast', name: 'Ultrafast', description: 'The fastest available responses for latency-sensitive work.' }
+    ] }))).toEqual([
+      { id: 'priority', name: 'Fast', description: '2x speed, increased usage' },
+      { id: 'ultrafast', name: 'Ultrafast', description: 'The fastest available responses for latency-sensitive work.' }
+    ])
+    expect(codexCatalogServiceTiers(row({ serviceTiers: [], additionalSpeedTiers: ['ultrafast'] }))).toEqual([])
+    expect(codexCatalogServiceTiers(row({ additionalSpeedTiers: ['fast', 'ultrafast'] }))).toEqual([{ id: 'priority' }])
+    expect(codexCatalogServiceTiers(row({}))).toBeUndefined()
   })
 
   it('keeps Claude actual startup aligned with model discovery while gateway bypasses upstream policy', () => {

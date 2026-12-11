@@ -4,7 +4,8 @@ import {
   handlers,
   registerOptions,
   resetAppIpcHandlerTestState,
-  settings
+  settings,
+  trustedWorkbenchFixture
 } from './register-app-ipc-handlers.test-support'
 import {
   afterEach,
@@ -56,9 +57,10 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
     try {
       await import('node:fs/promises').then(({ mkdir }) => mkdir(workspace))
       const canonicalWorkspace = realpathSync.native(workspace)
-      registerAppIpcHandlers(registerOptions({ onKunProjectConfigChanged }))
+      const wb = trustedWorkbenchFixture()
+      registerAppIpcHandlers(registerOptions({ onKunProjectConfigChanged, getMainWindow: wb.getMainWindow }))
 
-      const written = await handlers.get('kun:project-config:write')?.({}, {
+      const written = await handlers.get('kun:project-config:write')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
         content
       }) as Record<string, unknown>
@@ -73,7 +75,7 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
         join(canonicalWorkspace, '.kun', 'project.json'),
         content
       )
-      await expect(handlers.get('kun:project-config:read')?.({}, { workspaceRoot: workspace }))
+      await expect(handlers.get('kun:project-config:read')?.(wb.trustedEvent, { workspaceRoot: workspace }))
         .resolves.toMatchObject({ status: 'valid', trust: 'untrusted', content })
     } finally {
       rmSync(tempRoot, { recursive: true, force: true })
@@ -97,8 +99,9 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
     try {
       await import('node:fs/promises').then(({ mkdir }) => mkdir(workspace))
       const canonicalWorkspace = realpathSync.native(workspace)
-      registerAppIpcHandlers(registerOptions({ store: store as never, applySettingsPatch }))
-      await handlers.get('kun:project-config:write')?.({}, {
+      const wb = trustedWorkbenchFixture()
+      registerAppIpcHandlers(registerOptions({ store: store as never, applySettingsPatch, getMainWindow: wb.getMainWindow }))
+      await handlers.get('kun:project-config:write')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
         content: JSON.stringify({
           version: 1,
@@ -106,21 +109,21 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
         })
       })
 
-      const reviewed = await handlers.get('kun:project-config:read')?.({}, {
+      const reviewed = await handlers.get('kun:project-config:read')?.(wb.trustedEvent, {
         workspaceRoot: workspace
       }) as { digest: string }
       writeFileSync(join(workspace, '.kun', 'project.json'), JSON.stringify({
         version: 1,
         mcp: { servers: { raced: { transport: 'stdio', command: 'node' } } }
       }))
-      await expect(handlers.get('kun:project-config:trust')?.({}, {
+      await expect(handlers.get('kun:project-config:trust')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
         trusted: true,
         expectedDigest: reviewed.digest
       })).rejects.toThrow(/changed after confirmation/)
       expect(current.agents.kun.projectConfig.grants).toEqual([])
 
-      let currentReview = await handlers.get('kun:project-config:read')?.({}, {
+      let currentReview = await handlers.get('kun:project-config:read')?.(wb.trustedEvent, {
         workspaceRoot: workspace
       }) as { digest: string }
       electronMock.showMessageBox.mockImplementationOnce(async () => {
@@ -130,18 +133,18 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
         }))
         return { response: 0 }
       })
-      await expect(handlers.get('kun:project-config:trust')?.({}, {
+      await expect(handlers.get('kun:project-config:trust')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
         trusted: true,
         expectedDigest: currentReview.digest
       })).rejects.toThrow(/changed during confirmation/)
       expect(current.agents.kun.projectConfig.grants).toEqual([])
 
-      currentReview = await handlers.get('kun:project-config:read')?.({}, {
+      currentReview = await handlers.get('kun:project-config:read')?.(wb.trustedEvent, {
         workspaceRoot: workspace
       }) as { digest: string }
       electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 })
-      await expect(handlers.get('kun:project-config:trust')?.({}, {
+      await expect(handlers.get('kun:project-config:trust')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
         trusted: true,
         expectedDigest: currentReview.digest
@@ -149,12 +152,12 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
       expect(current.agents.kun.projectConfig.grants).toEqual([])
 
       electronMock.showMessageBox.mockResolvedValue({ response: 0 })
-      await expect(handlers.get('kun:project-config:trust')?.({}, {
+      await expect(handlers.get('kun:project-config:trust')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
         trusted: true,
         expectedDigest: currentReview.digest
       })).resolves.toMatchObject({ status: 'valid', trust: 'trusted' })
-      expect(electronMock.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
+      expect(electronMock.showMessageBox).toHaveBeenLastCalledWith(wb.mainWindow, expect.objectContaining({
         title: 'Approve project MCP',
         detail: expect.stringContaining(`SHA-256: ${currentReview.digest}`),
         defaultId: 1,
@@ -168,10 +171,10 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
         version: 1,
         mcp: { servers: { changed: { transport: 'stdio', command: 'node' } } }
       }))
-      await expect(handlers.get('kun:project-config:read')?.({}, { workspaceRoot: workspace }))
+      await expect(handlers.get('kun:project-config:read')?.(wb.trustedEvent, { workspaceRoot: workspace }))
         .resolves.toMatchObject({ status: 'valid', trust: 'stale' })
 
-      await expect(handlers.get('kun:project-config:trust')?.({}, {
+      await expect(handlers.get('kun:project-config:trust')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
         trusted: false
       })).resolves.toMatchObject({ status: 'valid', trust: 'untrusted' })
@@ -187,11 +190,12 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
     const onKunProjectConfigChanged = vi.fn()
     try {
       await import('node:fs/promises').then(({ mkdir }) => mkdir(workspace))
-      registerAppIpcHandlers(registerOptions({ onKunProjectConfigChanged }))
+      const wb = trustedWorkbenchFixture()
+      registerAppIpcHandlers(registerOptions({ onKunProjectConfigChanged, getMainWindow: wb.getMainWindow }))
 
-      await expect(handlers.get('kun:project-config:read')?.({}, { workspaceRoot: 'relative' }))
+      await expect(handlers.get('kun:project-config:read')?.(wb.trustedEvent, { workspaceRoot: 'relative' }))
         .rejects.toThrow(/absolute path/)
-      await expect(handlers.get('kun:project-config:write')?.({}, {
+      await expect(handlers.get('kun:project-config:write')?.(wb.trustedEvent, {
         workspaceRoot: workspace,
         content: JSON.stringify({ version: 1, skills: { roots: ['../escape'] } })
       })).rejects.toThrow(/escapes the workspace/)
@@ -211,17 +215,19 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
     }))
     const pollWeixinInstall = vi.fn(async () => ({ done: false as const }))
 
+    const wb = trustedWorkbenchFixture()
     registerAppIpcHandlers(registerOptions({
       store: store as never,
+      getMainWindow: wb.getMainWindow,
       startWeixinInstallQrcode,
       pollWeixinInstall
     }))
 
     await expect(
-      handlers.get('claw:im-install:qrcode')?.({}, { provider: 'weixin' })
+      handlers.get('claw:im-install:qrcode')?.(wb.trustedEvent, { provider: 'weixin' })
     ).resolves.toMatchObject({ ok: false })
     await expect(
-      handlers.get('claw:im-install:poll')?.({}, { provider: 'weixin', deviceCode: 'device-1' })
+      handlers.get('claw:im-install:poll')?.(wb.trustedEvent, { provider: 'weixin', deviceCode: 'device-1' })
     ).resolves.toEqual({ done: false })
 
     expect(startWeixinInstallQrcode).toHaveBeenCalledWith()
@@ -245,21 +251,23 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
         confirmationText: 'Scheduled.'
       }))
     }
+    const wb = trustedWorkbenchFixture()
     registerAppIpcHandlers(registerOptions({
+      getMainWindow: wb.getMainWindow,
       getScheduleRuntime: () => scheduleRuntime as never
     }))
 
-    await expect(handlers.get('schedule:status')?.({})).resolves.toMatchObject({
+    await expect(handlers.get('schedule:status')?.(wb.trustedEvent)).resolves.toMatchObject({
       internalServerRunning: true,
       runningTaskIds: ['task-1'],
       powerSaveBlockerActive: true
     })
-    await expect(handlers.get('schedule:task:run')?.({}, 'task-1')).resolves.toMatchObject({
+    await expect(handlers.get('schedule:task:run')?.(wb.trustedEvent, 'task-1')).resolves.toMatchObject({
       ok: true,
       taskId: 'task-1'
     })
     await expect(
-      handlers.get('schedule:task:create-from-text')?.({}, {
+      handlers.get('schedule:task:create-from-text')?.(wb.trustedEvent, {
         text: 'Remind me tomorrow.',
         workspaceRoot: '/tmp/schedule',
         clawChannelId: 'channel-1',
@@ -281,7 +289,10 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
   })
 
   it('routes desktop command IPC calls to the focused window and web contents', async () => {
+    const mainFrame = { processId: 10, routingId: 20, url: 'http://127.0.0.1:5173/index.html' }
     const webContents = {
+      id: 7,
+      mainFrame,
       undo: vi.fn(),
       redo: vi.fn(),
       cut: vi.fn(),
@@ -308,10 +319,11 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
     }))
 
     const handler = handlers.get('desktop:command')
-    await handler?.({ sender: webContents }, 'copy')
-    await handler?.({ sender: webContents }, 'zoomIn')
-    await handler?.({ sender: webContents }, 'toggleMaximize')
-    await handler?.({ sender: webContents }, 'close')
+    const trustedEvent = { sender: webContents, senderFrame: mainFrame }
+    await handler?.(trustedEvent, 'copy')
+    await handler?.(trustedEvent, 'zoomIn')
+    await handler?.(trustedEvent, 'toggleMaximize')
+    await handler?.(trustedEvent, 'close')
 
     expect(webContents.copy).toHaveBeenCalledTimes(1)
     expect(webContents.setZoomLevel).toHaveBeenCalledWith(1)
@@ -322,15 +334,17 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
   it('creates a unique conversation workspace, suffixing on timestamp collision', async () => {
     const root = mkdtempSync(join(tmpdir(), 'kun-conv-'))
     try {
+      const wb = trustedWorkbenchFixture()
       registerAppIpcHandlers(registerOptions({
+        getMainWindow: wb.getMainWindow,
         store: { load: vi.fn(async () => ({ ...settings(), conversationWorkspaceRoot: root })) } as never
       }))
 
       const handler = handlers.get('conversation:create-workspace')
       expect(handler).toBeTypeOf('function')
 
-      const first = await handler?.({}) as { ok: boolean; path: string }
-      const second = await handler?.({}) as { ok: boolean; path: string }
+      const first = await handler?.(wb.trustedEvent) as { ok: boolean; path: string }
+      const second = await handler?.(wb.trustedEvent) as { ok: boolean; path: string }
 
       expect(first.ok).toBe(true)
       expect(second.ok).toBe(true)
@@ -349,12 +363,14 @@ describe('registerAppIpcHandlers project config and runtime routing', () => {
     const parent = mkdtempSync(join(tmpdir(), 'kun-conv-missing-'))
     const root = join(parent, 'custom-root', 'nested-root')
     try {
+      const wb = trustedWorkbenchFixture()
       registerAppIpcHandlers(registerOptions({
+        getMainWindow: wb.getMainWindow,
         store: { load: vi.fn(async () => ({ ...settings(), conversationWorkspaceRoot: root })) } as never
       }))
 
       const handler = handlers.get('conversation:create-workspace')
-      const result = await handler?.({}) as { ok: boolean; path: string; error?: string }
+      const result = await handler?.(wb.trustedEvent) as { ok: boolean; path: string; error?: string }
 
       expect(result.ok).toBe(true)
       expect(result.path.startsWith(root)).toBe(true)

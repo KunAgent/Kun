@@ -3,6 +3,7 @@ import { isModelConnectionProfileUsable } from '../contracts/model-connections.j
 import { execFile as execFileCallback } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setProjectionRunningTurn } from './state.js'
+import { hasNativeCommand } from '../session/native-slash-command.js'
 import { isTerminalGraphRun, latestTuiGraphRun } from './graph-mode.js'
 const execFile = promisify(execFileCallback)
 import { modelConnectionUnavailableMessage, isRefreshConflict, replaceGraphRun, mergeAttachmentMetadata } from './controller-utils.js'
@@ -136,6 +137,26 @@ export abstract class TuiControllerTurns extends TuiControllerThreads {
   async compact(): Promise<void> {
     const projection = this.requireProjection()
     if (!projection) return
+    const externalHarness = projection.thread.turns.at(-1)?.harnessId ?? projection.thread.harnessId
+    if (externalHarness && externalHarness !== 'kun') {
+      if (projection.runningTurnId) {
+        this.notify('Wait for the running turn to finish before running /compact.', 'error')
+        return
+      }
+      const sessionState = projection.harnessSessionState?.harnessId === externalHarness
+        ? projection.harnessSessionState : undefined
+      const supportsNative = externalHarness === 'codex' || externalHarness === 'pi' || (
+        sessionState?.commands !== undefined
+          ? hasNativeCommand(sessionState.commands, 'compact')
+          : externalHarness === 'devin' || externalHarness === 'claude-code'
+      )
+      if (!supportsNative) {
+        this.notify(`Compaction is managed by ${externalHarness}, which does not expose manual /compact.`, 'error')
+        return
+      }
+      await this.submit('/compact')
+      return
+    }
     this.patch({ busy: true, busyLabel: 'Compacting conversation' })
     try {
       await this.client.compactThread(projection.thread.id)

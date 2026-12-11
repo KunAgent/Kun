@@ -3,7 +3,7 @@ import type {
   SessionUsageAggregateQuery,
   SessionUsageAggregateResponse
 } from '../contracts/usage-query.js'
-import { UsageQueryExecutor } from './usage-query-executor.js'
+import { USAGE_QUERY_TIMEOUT_MS, UsageQueryExecutor } from './usage-query-executor.js'
 
 describe('UsageQueryExecutor invalidation', () => {
   it('does not reuse or cache an in-flight result from an invalidated epoch', async () => {
@@ -23,13 +23,46 @@ describe('UsageQueryExecutor invalidation', () => {
     executor.invalidate()
     const fresh = executor.execute(query)
 
-    expect(runner).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(runner).toHaveBeenCalledTimes(1))
     deferred[0]!.resolve(threadResponse(1))
-    deferred[1]!.resolve(threadResponse(2))
     await expect(stale).resolves.toMatchObject({ totals: { turns: 1 } })
+    await vi.waitFor(() => expect(runner).toHaveBeenCalledTimes(2))
+    deferred[1]!.resolve(threadResponse(2))
     await expect(fresh).resolves.toMatchObject({ totals: { turns: 2 } })
     await expect(executor.execute(query)).resolves.toMatchObject({ totals: { turns: 2 } })
     expect(runner).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts queue time and skips work that expired before dispatch', async () => {
+    vi.useFakeTimers()
+    const runner = vi.fn(() => new Promise<SessionUsageAggregateResponse>(() => undefined))
+    const executor = new UsageQueryExecutor('/tmp/not-opened.sqlite3', runner)
+    try {
+      const first = expect(executor.execute(rangeQuery('day'))).rejects.toMatchObject({ code: 'usage_query_timeout' })
+      const second = expect(executor.execute(rangeQuery('model'))).rejects.toMatchObject({ code: 'usage_query_timeout' })
+      await vi.advanceTimersByTimeAsync(USAGE_QUERY_TIMEOUT_MS)
+      await Promise.all([first, second])
+      expect(runner).toHaveBeenCalledOnce()
+    } finally {
+      await executor.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves a coalesced query when only one caller disconnects', async () => {
+    let finish!: (value: SessionUsageAggregateResponse) => void
+    const runner = vi.fn(() => new Promise<SessionUsageAggregateResponse>((resolve) => { finish = resolve }))
+    const executor = new UsageQueryExecutor('/tmp/not-opened.sqlite3', runner)
+    const caller = new AbortController()
+    const query = rangeQuery('day')
+    const aborted = expect(executor.execute(query, [], caller.signal)).rejects.toThrow('disconnect')
+    const other = executor.execute(query)
+    caller.abort(new Error('disconnect'))
+    await aborted
+    finish(threadResponse(2))
+    await expect(other).resolves.toMatchObject({ totals: { turns: 2 } })
+    expect(runner).toHaveBeenCalledOnce()
+    await executor.close()
   })
 
   it('bounds the recent-result cache', async () => {
@@ -55,10 +88,10 @@ describe('UsageQueryExecutor invalidation', () => {
     const thread = executor.execute({ groupBy: 'thread', threadId: 'thread-1' })
 
     await vi.waitFor(() => expect(runner).toHaveBeenCalledTimes(2))
-    expect(pending.map((item) => item.query.groupBy)).toEqual(['thread', 'day'])
-    pending[0]!.resolve(threadResponse(1))
+    expect(pending.map((item) => item.query.groupBy).sort()).toEqual(['day', 'thread'])
+    pending.find(({ query }) => query.groupBy === 'thread')!.resolve(threadResponse(1))
     await expect(thread).resolves.toMatchObject({ totals: { turns: 1 } })
-    pending[1]!.resolve(threadResponse(2))
+    pending.find(({ query }) => query.groupBy === 'day')!.resolve(threadResponse(2))
     await expect(daily).resolves.toMatchObject({ totals: { turns: 2 } })
     await vi.waitFor(() => expect(runner).toHaveBeenCalledTimes(3))
     expect(pending[2]!.query.groupBy).toBe('model')

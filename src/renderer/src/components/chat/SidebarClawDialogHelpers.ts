@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
-import { MessageSquare, QrCode, Settings } from 'lucide-react'
+import { QrCode } from 'lucide-react'
+import { KubaiMessageCircle as MessageSquare, KubaiSettings as Settings } from '../icons/kubai-main-icons'
 import type {
   ClawImAgentProfileV1,
   ClawImChannelV1,

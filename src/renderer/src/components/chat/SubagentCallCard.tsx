@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUpRight, ChevronDown, ChevronRight, Eye, Loader2, RotateCcw } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, Loader2, RotateCcw } from 'lucide-react'
+import { KubaiEye as Eye } from '../icons/kubai-main-icons'
 import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
+import { useHarnessStore } from '../../store/harness-store'
 import { BUILTIN_AGENT_CATALOG_BY_ID } from '../../../../../kun/src/delegation/builtin-agent-catalog'
 import { useSubagentElapsed, useSubagentReducedMotion } from '../subagents/SubagentLiveness'
 import { SubagentRoleTile } from '../subagents/SubagentRoleTile'
 import { ExplorePeekPopover } from './ExplorePeekPopover'
-import { FastContextEvidencePill } from './FastContextEvidenceDetail'
+import { FastContextCallCard, type FastContextAcpView } from './FastContextCallCard'
 import { SubagentConclusionBody } from './SubagentConclusionBody'
 import { expandExploreBatchBlock } from './subagent-card-batch'
 import {
   firstUsefulLine,
+  isAcpFastContextWrapperBlock,
   isBareSubagentToolName,
   isFastContextToolBlock,
+  readFastContextAcpMeta,
+  readFastContextInputTasks,
   resolveFastContextTaskTitle,
   splitTaskLine
 } from './fast-context-card-copy'
@@ -80,6 +85,14 @@ export function SubagentCallCard({
   const selectThread = useChatStore((s) => s.selectThread)
   const sendMessage = useChatStore((s) => s.sendMessage)
   const parentBusy = useChatStore((s) => s.busy)
+  const activeThreadId = useChatStore((s) => s.activeThreadId)
+  const activeThreadHarnessId = useChatStore((s) =>
+    s.activeThreadId ? s.threads?.find((thread) => thread.id === s.activeThreadId)?.harnessId : undefined
+  )
+  const composerHarnessId = useChatStore((s) => s.composerHarnessId)
+  const activeSessionHarnessId = useHarnessStore((s) =>
+    activeThreadId ? s.sessions?.[activeThreadId]?.harnessId : undefined
+  )
   const reducedMotion = useSubagentReducedMotion()
   const ref = useRef<HTMLElement | null>(null)
   const onScreen = useOnScreen(ref)
@@ -105,6 +118,29 @@ export function SubagentCallCard({
   const launcher = child.childLauncher || detail.launcher
   const isFastContext = launcher === 'fast_context' || (launcher as string | undefined) === 'explore_agent' ||
     (block.kind === 'tool' && isFastContextToolBlock(block as ToolBlock))
+  const rawAcpMeta = useMemo(
+    () => (block.kind === 'tool' && isFastContext && !external ? readFastContextAcpMeta(block as ToolBlock) : undefined),
+    [block, external, isFastContext]
+  )
+  const bridgedHarnessId = block.kind === 'tool' && typeof block.meta?.bridgedHarnessId === 'string' && block.meta.bridgedHarnessId.trim()
+    ? block.meta.bridgedHarnessId.trim()
+    : undefined
+  const fallbackAcpHarnessId = [activeSessionHarnessId, activeThreadHarnessId, composerHarnessId]
+    .map((value) => value?.trim())
+    .find((value) => Boolean(value && value !== 'kun'))
+  const resolvedHarnessId = rawAcpMeta?.harnessId || bridgedHarnessId || (rawAcpMeta ? fallbackAcpHarnessId : undefined)
+  const harnessRow = useHarnessStore((s) =>
+    resolvedHarnessId ? s.rows.find((row) => row.definition.id === resolvedHarnessId) : undefined
+  )
+  const isAcpFastContext = Boolean(
+    isFastContext && !external && (rawAcpMeta || (bridgedHarnessId && bridgedHarnessId !== 'kun' && harnessRow?.definition.transport === 'acp'))
+  )
+  const fastContextInputTasks = useMemo(() => {
+    if (block.kind !== 'tool' || !isFastContext || external) return undefined
+    const direct = readFastContextInputTasks(block as ToolBlock)
+    if (direct.length > 0) return direct
+    return rawAcpMeta?.wrapperInputTasks
+  }, [block, external, isFastContext, rawAcpMeta])
 
   // Profile id: prefer the live `childProfile` from the runtime metadata (set on
   // the first queued/running event) so the agent type shows immediately; the
@@ -147,12 +183,13 @@ export function SubagentCallCard({
   const model = (child.childModel || detail.model || '').trim() || undefined
   const taskTitle = isFastContext
     ? resolveFastContextTaskTitle({
+      taskTitles: fastContextInputTasks?.map((task) => task.title),
       childLabel: child.childLabel,
       title: detail.title,
-      query: detail.query,
+      query: detail.query ?? fastContextInputTasks?.[0]?.query,
       summary: detail.summary,
       blockSummary: block.kind === 'tool' ? (block as ToolBlock).summary : undefined,
-      fallback: t('exploreTaskDefaultTitle', { defaultValue: 'Explore task' })
+      fallback: isAcpFastContext ? '' : t('exploreTaskDefaultTitle', { defaultValue: 'Explore task' })
     })
     : (
       firstUsefulLine(child.childLabel) ||
@@ -249,6 +286,36 @@ export function SubagentCallCard({
   // Stagger sweep/pulse per child so a swarm reads as independent.
   const staggerDelay = typeof child.childSeq === 'number' ? `${(child.childSeq % 6) * 0.18}s` : '0s'
 
+  if (isFastContext && !external) {
+    const termination = child.childTerminationReason ?? detail.terminationReason
+    const acpStatus: CardStatus = isAcpFastContext
+      ? (rawAcpMeta?.awaitingApproval && !childId && !isTerminal(status)
+          ? 'awaiting-permission'
+          : (rawAcpMeta?.wrapperState === 'canceled' || child.childStatus === 'aborted' || detail.status === 'aborted')
+            ? 'stopped'
+            : status)
+      : status
+    const acpAgentLabel = harnessRow?.definition.displayName?.trim() || (resolvedHarnessId && resolvedHarnessId !== 'kun' ? resolvedHarnessId : undefined)
+    const acpView: FastContextAcpView | undefined = isAcpFastContext
+      ? {
+          isWrapper: block.kind === 'tool' && isAcpFastContextWrapperBlock(block as ToolBlock),
+          ...(acpAgentLabel ? { agentLabel: acpAgentLabel } : {}),
+          ...(rawAcpMeta?.phase ? { phase: rawAcpMeta.phase } : {}),
+          ...(rawAcpMeta?.wrapperRawOutput ? { rawOutput: rawAcpMeta.wrapperRawOutput } : {}),
+          ...((child.failure?.code ?? detail.failure?.code) ? { errorCode: child.failure?.code ?? detail.failure?.code } : {}),
+          stoppedByUser: termination === 'user_stop' || termination === 'manual_stop'
+        }
+      : undefined
+    return <FastContextCallCard key={childId ?? block.id}
+      childId={childId} status={acpStatus} onOpenChild={openChild}
+      inGroup={inGroup} title={taskTitle} query={detail.query} summary={detail.summary}
+      error={detail.error ?? rawAcpMeta?.wrapperError} activity={activityLine} pack={evidencePack}
+      rawDetail={block.kind === 'tool' ? (block as ToolBlock).detail : undefined}
+      rawMeta={block.kind === 'tool' ? (block as ToolBlock).meta : undefined}
+      inputTasks={fastContextInputTasks} acp={acpView} model={model} elapsed={elapsed} stepCount={steps} t={t}
+    />
+  }
+
   const shellClass = inGroup
     ? `border-t border-ds-border-muted first:border-t-0 ${status === 'running' ? 'bg-gradient-to-r from-accent/[0.07] to-transparent' : ''}`
     : 'ds-subagent-mount overflow-hidden rounded-[14px] border border-ds-border bg-ds-card'
@@ -335,7 +402,6 @@ export function SubagentCallCard({
           <ExternalSubagentNotice view={external} t={t} />
           {hasBody && !expanded ? <span className="sr-only">{t('exploreExpandConclusion', { defaultValue: 'Show conclusion' })}</span> : null}
         </div>
-        {isFastContext ? <FastContextEvidencePill pack={evidencePack} status={status} t={t} /> : null}
         <span className="shrink-0 text-right tabular-nums" data-subagent-trailing>
           <span className="block text-[12.5px] font-medium text-ds-ink">{elapsed}</span>
           {typeof steps === 'number' || (status === 'queued' && typeof (child.queuedMs ?? detail.queuedMs) === 'number') ? (

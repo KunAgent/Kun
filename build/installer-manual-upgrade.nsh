@@ -6,10 +6,15 @@
 
     DetailPrint "Cleaning only recognized application payload from $KunInstallerSourceDir."
     Call KunSetMigrationEnvironment
+    Delete "$KunInstallerResultPath"
     !insertmacro kunRunMigrationHelper FallbackCleanup
     ${if} $KunInstallerHelperExitCode != 0
       MessageBox MB_OK|MB_ICONSTOP "Kun could not clean the previous application payload safely.$\r$\n$KunInstallerHelperOutput$\r$\nDiagnostic log: $KunInstallerDiagnosticPath" /SD IDOK
       !insertmacro KunAbortAutomaticUpdate cleanup_failed cleanup "The previous application payload could not be cleaned safely."
+    ${endif}
+    ${if} ${FileExists} "$KunInstallerResultPath"
+      DetailPrint "Manual cleanup staging was retained. Diagnostic log: $KunInstallerDiagnosticPath"
+      StrCpy $KunInstallerDiagnosticExternal 1
     ${endif}
   FunctionEnd
 

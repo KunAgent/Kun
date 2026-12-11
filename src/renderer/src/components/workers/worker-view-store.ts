@@ -17,6 +17,8 @@ type WorkerViewState = {
   drafts: Record<string, WorkerDraft>
   /** Last known label per worker, so its tab has a title before data loads. */
   labels: Record<string, string>
+  /** Last resolved seat for tabs whose session panel is not mounted. */
+  seats: Record<string, number>
 }
 
 /**
@@ -24,7 +26,7 @@ type WorkerViewState = {
  * title and the transcript scroll offset. Worker ids are thread ids, so one
  * flat map serves every manager thread.
  */
-export const useWorkerViewStore = create<WorkerViewState>(() => ({ drafts: {}, labels: {} }))
+export const useWorkerViewStore = create<WorkerViewState>(() => ({ drafts: {}, labels: {}, seats: {} }))
 
 export const workerScrollPositions = new Map<string, number>()
 
@@ -41,6 +43,13 @@ export function rememberWorkerLabel(workerId: string, label: string): void {
   const trimmed = label.trim()
   if (!trimmed || useWorkerViewStore.getState().labels[workerId] === trimmed) return
   useWorkerViewStore.setState((state) => ({ labels: { ...state.labels, [workerId]: trimmed } }))
+}
+
+export function rememberWorkerSeats(seats: ReadonlyMap<string, number>): void {
+  useWorkerViewStore.setState((state) => {
+    const changed = [...seats].filter(([id, seat]) => state.seats[id] !== seat)
+    return changed.length ? { seats: { ...state.seats, ...Object.fromEntries(changed) } } : state
+  })
 }
 
 export function openWorkerSession(workerId: string, label?: string): void {

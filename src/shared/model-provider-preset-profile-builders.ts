@@ -119,6 +119,7 @@ export function codexLiteVisionChatProfile(contextWindowTokens: number): ModelPr
   }
 }
 
+/** Fast (`priority`) is the static fallback. Ultrafast comes from the account catalog, not this preset. */
 export function withPriorityServiceTier(
   profile: ModelProviderModelProfileV1
 ): ModelProviderModelProfileV1 {

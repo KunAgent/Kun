@@ -11,12 +11,17 @@ describe('normalizeWorkbenchRoute', () => {
     expect(normalizeWorkbenchRoute('rooms')).toBe('agent-chat')
   })
 
-  it.each(['chat', 'agent-chat', 'write', 'papers', 'plugins', 'extensions', 'board', 'schedule', 'workflow', 'wardrobe'])(
+  it.each(['chat', 'agent-chat', 'write', 'papers', 'plugins', 'extensions', 'board', 'schedule', 'workflow'])(
     'preserves the active %s route',
     (route) => {
       expect(normalizeWorkbenchRoute(route)).toBe(route)
     }
   )
+
+  it('falls back to chat for desktop wardrobe routes but preserves remote routes', () => {
+    expect(normalizeWorkbenchRoute('wardrobe', false)).toBe('chat')
+    expect(normalizeWorkbenchRoute('wardrobe', true)).toBe('wardrobe')
+  })
 
   it('falls back to chat for an unknown persisted route', () => {
     expect(normalizeWorkbenchRoute('removed-surface')).toBe('chat')

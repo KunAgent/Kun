@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -474,6 +474,21 @@ describe('design_component tool', () => {
         error: expect.stringContaining('public exact HTTPS origin')
       })
     })
+  })
+
+  it('rejects delegated write symlink escape from .kun-design', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-component-scope-'))
+    workspaces.push(workspace)
+    await mkdir(join(workspace, 'src'), { recursive: true })
+    await symlink('src', join(workspace, '.kun-design'), 'dir')
+    const tool = buildComponentDesignToolProviders(undefined)[0]!.tools[0]!
+
+    const result = await tool.execute(
+      { title: 'Escape', html: validHtml() },
+      { ...context(workspace), allowedReadPaths: ['.'], allowedWritePaths: ['.kun-design'] }
+    )
+    expect(result.isError).toBe(true)
+    expect(String((result.output as { error: string }).error)).toContain('resolves outside')
   })
 })
 

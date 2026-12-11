@@ -35,7 +35,7 @@ const claudeCodeStatuses: HarnessCapabilityStatuses = {
   fork: up('agent sdk has no native session fork'),
   rewind: up('agent sdk has no native session rewind'),
   sameTurnSteer: up('agent sdk query cannot be steered mid-turn'),
-  manualCompact: todo(),
+  manualCompact: { supported: true },
   fsMediated: up('agent sdk writes files directly'),
   terminalMediated: up('agent sdk runs commands directly'),
   nativeContextTelemetry: up('agent sdk does not report context usage')
@@ -111,8 +111,6 @@ export const ACP_DEFAULT_CAPABILITIES: HarnessCapabilities = {
     // (ProviderAcpHooks.liveSteering); every other engine answers it right
     // after its current prompt, in the same Kun turn.
     sameTurnSteer: { supported: true },
-    switchModelMidSession: todo(),
-    nativeContextTelemetry: todo(),
     nativeCommands: { supported: true },
     modes: { supported: true }
   },

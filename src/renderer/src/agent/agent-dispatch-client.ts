@@ -9,11 +9,17 @@ import { rendererRuntimeClient } from './runtime-client'
 import { readRuntimeError, readRuntimeJson } from './kun-runtime-services'
 import { runtimeErrorToError } from '@shared/runtime-error'
 
+function parseIntent(body: string, fallback: string): AgentDispatchIntentView {
+  const result = AgentDispatchIntentPublicSchema.safeParse(readRuntimeJson<{ intent: unknown }>(body, fallback).intent)
+  if (!result.success) throw runtimeErrorToError({ code: 'unknown', message: fallback })
+  return result.data
+}
+
 export const agentDispatchClient = {
   async get(intentId: string): Promise<AgentDispatchIntentView> {
     const response = await rendererRuntimeClient.runtimeRequest(agentDispatchPath(intentId), 'GET')
     if (!response.ok) throw runtimeErrorToError(readRuntimeError(response.body, 'Failed to load Agent task'))
-    return AgentDispatchIntentPublicSchema.parse(readRuntimeJson<{ intent: unknown }>(response.body, 'Invalid Agent task').intent)
+    return parseIntent(response.body, 'Invalid Agent task')
   },
   async act(intent: Pick<AgentDispatchIntentView, 'intentId' | 'revision'>, action: AgentDispatchAction,
     changes?: { recommendation?: AgentDispatchRecommendationEdit },
@@ -21,7 +27,7 @@ export const agentDispatchClient = {
     const response = await rendererRuntimeClient.runtimeRequest(`${agentDispatchPath(intent.intentId)}/actions`, 'POST',
       JSON.stringify({ action, expectedRevision: intent.revision, requestId, ...changes }))
     if (!response.ok) throw runtimeErrorToError(readRuntimeError(response.body, 'Failed to update Agent task'))
-    return AgentDispatchIntentPublicSchema.parse(readRuntimeJson<{ intent: unknown }>(response.body, 'Invalid Agent task').intent)
+    return parseIntent(response.body, 'Invalid Agent task')
   }
 }
 

@@ -141,7 +141,7 @@ function normalizeQueuedMessage(value: unknown): QueuedUserMessage | null {
     normalized.editIntent = source.editIntent
     normalized.deliveryState = 'paused'
   } else delete normalized.editIntent
-  if (source.serviceTier === 'priority') normalized.serviceTier = 'priority'
+  if (source.serviceTier === 'priority' || source.serviceTier === 'ultrafast') normalized.serviceTier = source.serviceTier
   else delete normalized.serviceTier
   if (source.messageSource === 'design_continuation') {
     normalized.messageSource = 'design_continuation'

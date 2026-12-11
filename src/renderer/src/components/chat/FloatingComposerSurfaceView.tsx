@@ -57,7 +57,7 @@ export function FloatingComposerSurfaceView({
     activeThreadId, adeComposer, adeComposerEnabled, attachmentUploadEnabled, attachmentUploadError, attachments, busy,
     collaborationError, dismissCollaborationError,
     canChangeModel, canCompose, canEditComposer, canOpenComposerMenu,
-    canToggleWorktreeMode, compact, composerFastMode, composerMenuButtonRef, composerMenuOpen, composerShellRef,
+    canToggleWorktreeMode, compact, composerFastMode, composerSpeedTier, composerMenuButtonRef, composerMenuOpen, composerShellRef,
     composerModel, composerModelGroups, composerPickList, composerProviderId,
     composerReasoningEffort, contextChips, designTaskProfile, designProfileLocked, dictation, draft, effectiveWorkspaceRoot,
     executionSettings, executionSettingsApplying, sideAgentControls, fileInputRef, fileMentions, fileReferences,
@@ -65,7 +65,7 @@ export function FloatingComposerSurfaceView({
     handleComposerDragOver, handleComposerDrop, handleComposerKeyDown, handleComposerMenuButtonClick,
     handleComposerPaste, handleComposerShellMouseDown, handlePrimaryAction,
     hideModelPicker, input, isComposerDirectoryReference,
-    imageGenerationEnabled, imageGenerationAvailable, imageGenerationReason, modelPickerMode, onComposerFastModeChange, onComposerModelChange,
+    imageGenerationEnabled, imageGenerationAvailable, imageGenerationReason, modelPickerMode, onComposerFastModeChange, onComposerSpeedTierChange, onComposerModelChange,
     onComposerReasoningEffortChange, onConfigureImageGeneration, onConfigureProviders, onDesignTaskProfileChange, onExecutionSettingsChange, onInterrupt,
     onRemoveAttachment, onRemoveContextChip, onRemoveFileReference, onToggleWorktreeMode,
     onWorktreeBranchChange, openSettings, placeholder, primaryActionDisabled,
@@ -520,6 +520,8 @@ export function FloatingComposerSurfaceView({
                       allowedReasoningEfforts={modelAgent?.harnessId === 'claude-code' && modelAgent.credentialMode === 'kun-gateway' ? ['off'] : undefined}
                       composerReasoningEffort={composerReasoningEffort}
                       composerFastMode={composerFastMode}
+                      composerSpeedTier={composerSpeedTier}
+                      onComposerSpeedTierChange={onComposerSpeedTierChange}
                       showProviderInModelLabel={showProviderInModelLabel}
                       canChangeModel={canChangeModel}
                       stretch={stretchModelPicker || showToolbarStartControls}

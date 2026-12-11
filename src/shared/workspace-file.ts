@@ -3,6 +3,8 @@ export type WorkspaceFileTarget = {
   workspaceRoot?: string
   line?: number
   column?: number
+  /** One-shot renderer request to focus the built-in text editor. */
+  editRequest?: { readonly kind: 'create' }
 }
 
 export type WorkspaceFileRevealTarget = WorkspaceFileTarget & {
@@ -84,6 +86,7 @@ export type WorkspaceFileCreatePayload = {
   path: string
   workspaceRoot: string
   content?: string
+  requireExistingParent?: boolean
 }
 
 export type WorkspaceDirectoryCreatePayload = {
@@ -236,7 +239,9 @@ export type WorkspaceImageReadResult =
       /** The source format cannot be shown by Chromium and was converted to PNG. */
       convertedFrom?: string
     }
-  | { ok: false; message: string; code?: 'not_found' | 'too_large' | 'unsupported' }
+  | { ok: false; message: string; code?: 'not_found' | 'too_large' | 'unsupported' | 'outside_workspace' }
+
+export type LocalImagePreviewResult = WorkspaceImageReadResult | { ok: false; canceled: true }
 
 export type WorkspacePdfReadResult =
   | {
@@ -334,20 +339,10 @@ export type WorkspaceFileWriteResult =
     }
 
 export type WorkspaceFileCreateResult =
-  | {
-      ok: true
-      path: string
-      createdAt: string
-    }
-  | { ok: false; message: string }
+  | { ok: true; path: string; createdAt: string }
+  | { ok: false; code?: 'already_exists'; message: string }
 
-export type WorkspaceDirectoryCreateResult =
-  | {
-      ok: true
-      path: string
-      createdAt: string
-    }
-  | { ok: false; message: string }
+export type WorkspaceDirectoryCreateResult = WorkspaceFileCreateResult
 
 export type WorkspaceEntryRenameResult =
   | {

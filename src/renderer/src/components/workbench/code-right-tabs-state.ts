@@ -14,6 +14,8 @@ export type CodeRightTabsState = {
   tabs: RightPanelContributionId[]
   activeId: RightPanelContributionId | null
   expanded: boolean
+  /** The last saved tab was retired; ignore stale per-thread auto-expansion until another tool opens. */
+  retiredWardrobeOnly?: true
 }
 
 /** Older ADE review links now open the existing Code changes surface. */
@@ -67,6 +69,10 @@ export function normalizeCodeRightTabsState(
     return migrateLegacyRightPanelMode(legacyMode)
   }
   const tabs = uniqueValidTabs(source.tabs)
+  if (!tabs.length && !isCodeRightTabContributionId(BUILTIN_RIGHT_PANEL_IDS.wardrobe) &&
+      (source.retiredWardrobeOnly === true || (Array.isArray(source.tabs) && source.tabs.includes(BUILTIN_RIGHT_PANEL_IDS.wardrobe)))) {
+    return retiredWardrobeTabsState()
+  }
   const target = isCodeRightTabContributionId(source.activeId) ? codeTabTarget(source.activeId) : null
   const activeId = target && tabs.includes(target)
     ? target
@@ -79,7 +85,14 @@ export function normalizeCodeRightTabsState(
   }
 }
 
+function retiredWardrobeTabsState(): CodeRightTabsState {
+  return { ...emptyCodeRightTabsState(), retiredWardrobeOnly: true }
+}
+
 export function migrateLegacyRightPanelMode(mode: unknown): CodeRightTabsState {
+  if ((mode === 'wardrobe' || mode === BUILTIN_RIGHT_PANEL_IDS.wardrobe) && !isCodeRightTabContributionId(BUILTIN_RIGHT_PANEL_IDS.wardrobe)) {
+    return retiredWardrobeTabsState()
+  }
   const legacy = normalizeStoredRightPanelId(mode)
   if (!isCodeRightTabContributionId(legacy)) return emptyCodeRightTabsState()
   const normalized = codeTabTarget(legacy)
@@ -142,7 +155,7 @@ export function collapseCodeRightTabs(state: CodeRightTabsState): CodeRightTabsS
 
 export function expandCodeRightTabs(state: CodeRightTabsState): CodeRightTabsState {
   if (state.expanded) return state
-  return { ...state, expanded: true, activeId: state.activeId ?? state.tabs[0] ?? null }
+  return { version: state.version, tabs: state.tabs, expanded: true, activeId: state.activeId ?? state.tabs[0] ?? null }
 }
 
 export function retainCodeRightTabs(

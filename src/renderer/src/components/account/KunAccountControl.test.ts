@@ -7,10 +7,9 @@ import type { GuiUpdateState } from '@shared/gui-update'
 import { createKunWardrobe, type KunWardrobeDrop } from '@shared/rooms-api'
 import { useChatStore } from '../../store/chat-store'
 import { acceptWardrobe } from '../rooms/room-wardrobe'
-import { useWardrobeRoute } from '../wardrobe/wardrobe-route'
-import { useWardrobeTabRequest } from '../wardrobe/wardrobe-tab-request'
 import { SidebarStandardFooter } from '../sidebar/SidebarStandardFooter'
 import { KunAccountControl } from './KunAccountControl'
+import { AccountDropSettingsCard } from './AccountDropSettingsCard'
 import { resetAccountAvatarForTests } from './account-avatar'
 
 const roomsRequest = vi.hoisted(() => vi.fn())
@@ -36,6 +35,7 @@ const bridge = {
   getState: vi.fn(async () => current), login: vi.fn(async () => authorizing), reopenLogin: vi.fn(async () => authorizing),
   cancelLogin: vi.fn(async () => anonymous), refresh: vi.fn(async () => signedIn), logout: vi.fn(async () => anonymous),
   openAccountCenter: vi.fn(async () => {}),
+  wardrobe: { settings: vi.fn() },
   onState: vi.fn((handler: (state: KunAccountState) => void) => { handlers.add(handler); return () => { handlers.delete(handler) } })
 }
 const kunGui = {
@@ -61,13 +61,39 @@ beforeEach(() => {
   kunGui.isRemoteWeb = false
   roomsRequest.mockRejectedValue(new Error('offline'))
   useChatStore.setState({ route: 'chat', runtimeConnection: 'ready' })
-  useWardrobeRoute.setState({ returnRoute: 'chat' })
-    useWardrobeTabRequest.setState({ request: null })
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   Object.defineProperty(window, 'kunGui', { configurable: true, value: kunGui })
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false }) })
+
+describe('desktop drop settings', () => {
+  it('saves the account setting without opening the wardrobe or clearing existing inventory', async () => {
+    current = signedIn
+    const existing = { ...createKunWardrobe(1), pending: [drop(1)], feathers: 40 }
+    roomsRequest.mockResolvedValue({ wardrobe: existing, revision: 1, mode: 'account' })
+    bridge.wardrobe.settings.mockResolvedValue({
+      ok: true, value: { wardrobe: { ...existing, settings: { ...existing.settings, drops: false } }, revision: 2, mode: 'account' }
+    })
+    await act(async () => root.render(createElement(AccountDropSettingsCard)))
+    const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    await act(async () => toggle.click())
+    expect(bridge.wardrobe.settings).toHaveBeenCalledExactlyOnceWith({ drops: false })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(useChatStore.getState().route).toBe('chat')
+    bridge.wardrobe.settings.mockResolvedValueOnce({ ok: false, code: 'service' })
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('kunAccountDropsSaveFailed')
+  })
+
+  it('does not render the desktop setting on remote web', async () => {
+    kunGui.isRemoteWeb = true
+    await act(async () => root.render(createElement(AccountDropSettingsCard)))
+    expect(container.textContent).toBe('')
+  })
+})
 
 describe('sidebar Kun account card', () => {
   it('starts the browser sign-in from the card and follows it live', async () => {
@@ -88,20 +114,14 @@ describe('sidebar Kun account card', () => {
     expect(card().dataset.account).toBe('signed-out')
   })
 
-  it('opens the guest menu from the card, with sign-in and the starter wardrobe', async () => {
+  it('opens the guest menu from the card with sign-in but no wardrobe', async () => {
     await act(async () => root.render(createElement(KunAccountControl)))
     await act(async () => entry().click())
     expect(panel()?.dataset.view).toBe('guest')
     expect(entry().getAttribute('aria-expanded')).toBe('true')
-    expect(text()).toContain('kunAccountGuestBody')
-    expect(document.querySelector('[data-kun-account-nav="shop"]')).toBeNull()
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-kun-account-nav="items"]')!.click())
-    expect(useChatStore.getState().route).toBe('wardrobe')
-    expect(useWardrobeTabRequest.getState().request?.tab).toBe('items')
-    expect(panel()).toBeNull()
-    expect(card().dataset.active).toBe('true')
-    await act(async () => entry().click())
-    expect(text()).toContain('kunAccountMenuViewing')
+    expect(text()).not.toContain('kunAccountGuestBody')
+    expect(text()).not.toContain('kunAccountMenuWardrobe')
+    expect(useChatStore.getState().route).toBe('chat')
     await act(async () => button('kunAccountGuestSignIn').click())
     expect(bridge.login).toHaveBeenCalledOnce()
     expect(text()).toContain('kunAccountWaitingTitle')
@@ -119,28 +139,24 @@ describe('sidebar Kun account card', () => {
     expect(card().dataset.account).toBe('signed-in')
     expect(card().textContent).toContain('Person')
     expect(card().textContent).toContain('p@example.test')
-    expect(card().querySelector('[data-sidebar-bottles="3"]')).not.toBeNull()
+    expect(card().querySelector('[data-sidebar-bottles]')).toBeNull()
     expect(entry().getAttribute('aria-label')).toContain('kunAccountOpenMenu:Person')
-    expect(entry().getAttribute('aria-label')).toContain('wardrobePageBadgeHint:3')
+    expect(entry().getAttribute('aria-label')).not.toContain('wardrobePageBadgeHint')
   })
 
-  it('shows the account, its wardrobe numbers and the links into the wardrobe page', async () => {
+  it('shows the account without wardrobe balances, shop, or invitation links', async () => {
     current = signedIn
     await act(async () => root.render(createElement(KunAccountControl)))
     await act(async () => seed())
     await act(async () => entry().click())
     expect(panel()?.dataset.view).toBe('menu')
-    const stats = [...document.querySelectorAll('.kun-account-stat dd')].map((node) => node.textContent)
-    expect(stats).toEqual(['3', '40', expect.stringMatching(/^\d+$/)])
+    expect(document.querySelector('.kun-account-stats')).toBeNull()
+    for (const key of ['kunAccountMenuWardrobe', 'kunAccountMenuShop', 'kunAccountMenuInvite']) {
+      expect(text()).not.toContain(key)
+    }
     expect(text()).toContain('kunAccountKeychainShort')
     expect(text()).toContain('Kun · sidebarKunStatusReady')
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-kun-account-nav="invite"]')!.click())
-    expect(useChatStore.getState().route).toBe('wardrobe')
-    expect(useWardrobeTabRequest.getState().request?.tab).toBe('invite')
-    expect(panel()).toBeNull()
-    await act(async () => entry().click())
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-kun-account-nav="shop"]')!.click())
-    expect(useWardrobeTabRequest.getState().request).toMatchObject({ tab: 'shop', serial: 2 })
+    expect(useChatStore.getState().route).toBe('chat')
   })
 
   it('keeps manage, refresh and local sign-out in the menu', async () => {

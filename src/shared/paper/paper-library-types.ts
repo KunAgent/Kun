@@ -61,6 +61,8 @@ export type PaperLibraryCounts = {
 export type PaperLibraryEntriesResult =
   | {
       ok: true
+      /** Canonical workspace root resolved by main (used to collapse path aliases). */
+      workspaceRoot?: string
       entries: PaperLibraryEntry[]
       counts: PaperLibraryCounts
       tags: string[]

@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -64,8 +64,34 @@ describe('uninstall path safety guard', () => {
   })
 
   it('rejects roots, the home directory, ancestors of home, and relative paths', () => {
-    for (const path of ['/', '/Users', HOME, '~/', 'relative/path']) {
+    for (const path of ['/', '/Users', '/users', '/USERS', HOME, '/users/alice', '/USERS/ALICE/', '~/', 'relative/path']) {
       expect(() => assertSafeUninstallPath(path, { homeDir: HOME, platform: 'darwin' }), path).toThrow()
+    }
+  })
+
+  it('rejects symlinks resolving to root, home, or an ancestor of home', async () => {
+    const temp = await mkdtemp(join(tmpdir(), 'kun-uninstall-symlink-'))
+    try {
+      const fakeHome = join(temp, 'parent', 'home')
+      const safeChild = join(fakeHome, '.kun', 'data')
+      await mkdir(safeChild, { recursive: true })
+      const linkToHome = join(temp, 'link-home')
+      const linkToParent = join(temp, 'link-parent')
+      const linkToRoot = join(temp, 'link-root')
+      await symlink(fakeHome, linkToHome)
+      await symlink(join(temp, 'parent'), linkToParent)
+      await symlink('/', linkToRoot)
+
+      expect(() => assertSafeUninstallPath(linkToHome, { homeDir: fakeHome, platform: process.platform }))
+        .toThrow(/unsafe_uninstall_path/)
+      expect(() => assertSafeUninstallPath(linkToParent, { homeDir: fakeHome, platform: process.platform }))
+        .toThrow(/unsafe_uninstall_path/)
+      expect(() => assertSafeUninstallPath(linkToRoot, { homeDir: fakeHome, platform: process.platform }))
+        .toThrow(/unsafe_uninstall_path/)
+      expect(assertSafeUninstallPath(safeChild, { homeDir: fakeHome, platform: process.platform }))
+        .toBe(safeChild)
+    } finally {
+      await rm(temp, { recursive: true, force: true })
     }
   })
 
@@ -74,11 +100,22 @@ describe('uninstall path safety guard', () => {
       homeDir: 'C:\\Users\\Alice',
       platform: 'win32'
     })).toBe('C:\\Users\\Alice\\.kun\\data')
-    for (const path of ['C:\\', 'C:\\Users', 'c:\\users\\alice', 'C:\\Users\\Alice\\']) {
+    for (const path of [
+      'C:\\',
+      'C:\\Users',
+      'c:\\users\\alice',
+      'C:\\Users\\Alice\\',
+      '\\\\?\\C:\\Users\\Alice\\.kun\\data',
+      '\\\\?\\C:\\',
+      '\\\\.\\C:\\Users\\Alice\\.kun\\data',
+      '\\\\.\\PhysicalDrive0',
+      '//?/C:/Users/Alice/.kun/data',
+      '//./C:/Users/Alice/.kun/data'
+    ]) {
       expect(() => assertSafeUninstallPath(path, {
         homeDir: 'C:\\Users\\Alice',
         platform: 'win32'
-      }), path).toThrow()
+      }), path).toThrow(/unsafe_uninstall_path/)
     }
   })
 })
@@ -125,6 +162,40 @@ describe('app removal target resolution', () => {
     })
     expect(deb.mode).toBe('none')
     expect(deb.hint).toContain('sudo')
+
+    for (const unsafe of ['/', '/home', '/home/Alice', 'relative/Kun.AppImage']) {
+      await expect(resolveAppRemovalTarget({
+        execPath: '/tmp/mount/Kun',
+        isPackaged: true,
+        platform: 'linux',
+        homeDir: '/home/Alice',
+        appImageEnv: unsafe
+      }), unsafe).rejects.toThrow(/unsafe_uninstall_path/)
+    }
+
+    const dirRoot = await mkdtemp(join(tmpdir(), 'kun-appimage-dir-'))
+    try {
+      const appImageDir = join(dirRoot, 'not-a-file.AppImage')
+      const appImageLinkToDir = join(dirRoot, 'link-to-dir.AppImage')
+      await mkdir(appImageDir)
+      await symlink(appImageDir, appImageLinkToDir)
+      await expect(resolveAppRemovalTarget({
+        execPath: '/tmp/mount/Kun',
+        isPackaged: true,
+        platform: 'linux',
+        homeDir: '/home/Alice',
+        appImageEnv: appImageDir
+      })).rejects.toThrow(/unsafe_uninstall_path/)
+      await expect(resolveAppRemovalTarget({
+        execPath: '/tmp/mount/Kun',
+        isPackaged: true,
+        platform: 'linux',
+        homeDir: '/home/Alice',
+        appImageEnv: appImageLinkToDir
+      })).rejects.toThrow(/unsafe_uninstall_path/)
+    } finally {
+      await rm(dirRoot, { recursive: true, force: true })
+    }
   })
 
   it('locates the NSIS uninstaller in the Windows install directory', async () => {

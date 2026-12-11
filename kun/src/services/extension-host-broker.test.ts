@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { resolve } from 'node:path'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { ExtensionManifestSchema } from '@kun/extension-api'
 import type { ExtensionToolHandler } from '../adapters/tool/extension-tool-provider.js'
 import type { ExtensionBrokerRequest, ExtensionPrincipal as HostPrincipal } from '../extensions/host-process.js'
@@ -584,4 +586,68 @@ describe('ExtensionHostBroker', () => {
       expect(result.output).toMatchObject({ generatedArtifacts: [artifact] })
       expect(JSON.stringify(result.output)).not.toContain(WORKSPACE_ROOT)
     })
+
+  it.skipIf(process.platform === 'win32')(
+    'supports symlinked workspace roots, rejects dangling symlink writes, and bounds workspace reads',
+    async () => {
+      const base = await mkdtemp(join(tmpdir(), 'kun-broker-ws-'))
+      try {
+        const realWorkspace = join(base, 'real-ws')
+        const linkedWorkspace = join(base, 'linked-ws')
+        const outside = join(base, 'outside')
+        await mkdir(realWorkspace, { recursive: true })
+        await mkdir(outside, { recursive: true })
+        await symlink(realWorkspace, linkedWorkspace)
+        const broker = createBroker()
+        const wsPrincipal = {
+          extensionId: 'acme.broker',
+          extensionVersion: '1.0.0',
+          permissions: ['workspace.read', 'workspace.write'],
+          workspaceRoots: [linkedWorkspace],
+          workspaceTrusted: true
+        }
+        const call = (method: string, params: Record<string, unknown>) =>
+          broker.handlePrincipal({
+            principal: wsPrincipal,
+            method,
+            params: params as never,
+            signal: new AbortController().signal,
+            requestId: `req_${method}`
+          })
+
+        // Lexical symlinked root prefix works for both write and read.
+        await expect(call('workspace.writeFile', {
+          path: join(linkedWorkspace, 'note.txt'),
+          content: 'hello workspace',
+          encoding: 'utf8'
+        })).resolves.toBeNull()
+        await expect(call('workspace.readFile', { path: 'note.txt' })).resolves.toEqual({
+          path: 'note.txt',
+          content: 'hello workspace',
+          encoding: 'utf8'
+        })
+
+        // Dangling symlink pointing outside the workspace must not be created/written.
+        const escapedTarget = join(outside, 'pwned.txt')
+        await symlink(escapedTarget, join(realWorkspace, 'dangling.txt'))
+        await expect(call('workspace.writeFile', {
+          path: 'dangling.txt',
+          content: 'escape',
+          encoding: 'utf8'
+        })).rejects.toThrow(/symlink|escapes/i)
+        await expect(readFile(escapedTarget, 'utf8')).rejects.toThrow()
+
+        // Oversized file (> 8 MiB) is rejected via fstat/bounded read.
+        const oversizedPath = join(realWorkspace, 'big.bin')
+        await writeFile(oversizedPath, Buffer.alloc(8 * 1024 * 1024 + 1))
+        await expect(call('workspace.readFile', { path: 'big.bin' })).rejects.toThrow(/8 MiB/)
+
+        // Reading a directory via readFile is rejected as non-regular file.
+        await mkdir(join(realWorkspace, 'subdir'))
+        await expect(call('workspace.readFile', { path: 'subdir' })).rejects.toThrow(/regular file/i)
+      } finally {
+        await rm(base, { recursive: true, force: true })
+      }
+    }
+  )
 })

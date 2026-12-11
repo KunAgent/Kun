@@ -32,6 +32,34 @@ import type { ThreadStore } from '../ports/thread-store.js'
 import { atomicWriteFile } from '../adapters/file/atomic-write.js'
 import { RevisionConflictError } from './revisioned-document-store.js'
 import { ManagerMemoryFeedbackOwner } from './memory-feedback-owner.js'
+import { setBoundedMap, touchBoundedMap, type BoundedCacheStats } from '../shared/bounded-collection.js'
+
+const ATOMIC_JSON_CACHE_MAX_ENTRIES = 64
+const ATOMIC_JSON_CACHE_MAX_BYTES = 2 * 1024 * 1024
+const SEQ_FLOORS_MAX_THREADS = 1_024
+const RESERVED_SEQS_MAX_THREADS = 1_024
+const RESERVED_SEQS_MAX_PER_THREAD = 1_024
+const CONTROL_THREADS_MAX_ENTRIES = 1_024
+const ATTACHMENT_STORES_MAX_ENTRIES = 16
+
+type AtomicJsonDocumentEntry = {
+  revision: number
+  initialized: boolean
+  cached: boolean
+  value: unknown | null
+  bytes: number
+  lastAccessedAt: number
+  queue: Promise<unknown>
+}
+
+export type ManagerSharedDataMemoryStats = {
+  sessionItems: BoundedCacheStats
+  itemIndexViews: BoundedCacheStats
+  threadRecords: BoundedCacheStats
+  threadMetadataMirrors: BoundedCacheStats
+  threadItemsMirrors: BoundedCacheStats
+  atomicJson: BoundedCacheStats
+}
 
 import {
   finishedTurnStatus,
@@ -51,7 +79,7 @@ export abstract class ManagerSharedDataStoreCore {
   protected readonly graphStore: GraphRunStore
   protected graphConfig: GraphRuntimeConfig = DEFAULT_GRAPH_RUNTIME_CONFIG
   protected graphQueue: Promise<unknown> = Promise.resolve()
-  protected memoryRepository: MemoryStore | undefined
+  protected memoryRepository: HybridMemoryStore | undefined
   protected readonly memoryDistillationPending: ManagerMemoryDistillationPendingOwner
   protected readonly memoryFeedback: ManagerMemoryFeedbackOwner
   protected memoryQueue: Promise<unknown> = Promise.resolve()
@@ -62,19 +90,22 @@ export abstract class ManagerSharedDataStoreCore {
   protected readonly controlThreads = new Map<string, string>()
   protected readonly dataDir: string
   private readonly atomicJsonEpoch = randomUUID()
-  protected readonly atomicJsonDocuments = new Map<string, {
-    revision: number
-    loaded: boolean
-    value: unknown | null
-    queue: Promise<unknown>
-  }>()
+  protected readonly atomicJsonDocuments = new Map<string, AtomicJsonDocumentEntry>()
+  private readonly atomicJsonCachedKeys = new Set<string>()
+  private atomicJsonCachedBytes = 0
+  private readonly atomicJsonMaxBytes: number
+  private readonly now: () => number
 
   protected constructor(input: {
     dataDir: string
     threadStore: HybridThreadStore
     sessionStore: HybridSessionStore
+    atomicJsonMaxBytes?: number
+    now?: () => number
   }) {
     this.dataDir = resolve(input.dataDir)
+    this.atomicJsonMaxBytes = Math.max(1, Math.floor(input.atomicJsonMaxBytes ?? ATOMIC_JSON_CACHE_MAX_BYTES))
+    this.now = input.now ?? Date.now
     this.roomStore = new SqliteRoomStore({ path: resolve(this.dataDir, 'rooms', 'rooms.sqlite') })
     this.memoryDistillationPending = new ManagerMemoryDistillationPendingOwner(this.dataDir)
     this.memoryFeedback = new ManagerMemoryFeedbackOwner({
@@ -104,8 +135,10 @@ export abstract class ManagerSharedDataStoreCore {
   async readAtomicJson(path: string): Promise<{ revision: number; value: unknown | null }> {
     const target = this.safeDataPath(path)
     const document = this.atomicJsonDocument(target)
-    await this.loadAtomicJson(target, document)
-    return { revision: document.revision, value: document.value }
+    return this.enqueueAtomicJsonRead(document, async () => {
+      const value = await this.loadAtomicJson(target, document)
+      return { revision: document.revision, value }
+    })
   }
 
   /**
@@ -118,10 +151,23 @@ export abstract class ManagerSharedDataStoreCore {
   > {
     const target = this.safeDataPath(path)
     const document = this.atomicJsonDocument(target)
-    await this.loadAtomicJson(target, document)
-    const etag = `${this.atomicJsonEpoch}:${document.revision}`
-    if (ifNoneMatch === etag) return { revision: document.revision, etag, unchanged: true }
-    return { revision: document.revision, etag, value: document.value }
+    return this.enqueueAtomicJsonRead(document, async () => {
+      if (document.initialized && ifNoneMatch === `${this.atomicJsonEpoch}:${document.revision}`) {
+        if (document.cached) await this.loadAtomicJson(target, document)
+        return { revision: document.revision, etag: ifNoneMatch, unchanged: true } as const
+      }
+      const value = await this.loadAtomicJson(target, document)
+      const etag = `${this.atomicJsonEpoch}:${document.revision}`
+      if (ifNoneMatch === etag) return { revision: document.revision, etag, unchanged: true } as const
+      return { revision: document.revision, etag, value }
+    })
+  }
+
+  private enqueueAtomicJsonRead<T>(document: AtomicJsonDocumentEntry, read: () => Promise<T>): Promise<T> {
+    // Hold the document queue through the disk read and capture of its revision.
+    const run = document.queue.then(read)
+    document.queue = run.then(() => undefined, () => undefined)
+    return run
   }
 
   async writeAtomicJson(input: {
@@ -134,13 +180,13 @@ export abstract class ManagerSharedDataStoreCore {
     const document = this.atomicJsonDocument(target)
     const run = document.queue.catch(() => undefined).then(async () => {
       await this.assertProviderRegistryWritable(target)
-      await this.loadAtomicJson(target, document)
+      const currentValue = await this.loadAtomicJson(target, document)
       // Treat an already-satisfied JSON write as success even when the caller
       // read an older Manager revision. Runtime initialization and GUI catalog
       // reconciliation can independently converge on the same canonical
       // document; rewriting that identical value only churns the Manager CAS
       // revision and can starve a real startup mutation behind no-op writers.
-      if (isDeepStrictEqual(document.value, input.value)) {
+      if (isDeepStrictEqual(currentValue, input.value)) {
         return { revision: document.revision, value: input.value }
       }
       if (document.revision !== input.expectedRevision) {
@@ -151,8 +197,9 @@ export abstract class ManagerSharedDataStoreCore {
         beforeCommit: input.beforeCommit,
         allowDirectWriteFallback: !requiresAtomicReplace(this.dataDir, target)
       })
-      document.value = input.value
       document.revision += 1
+      document.initialized = true
+      this.cacheAtomicJsonValue(target, document, input.value, Buffer.byteLength(serialized, 'utf8'))
       return { revision: document.revision, value: input.value }
     })
     document.queue = run.then(() => undefined, () => undefined)
@@ -174,12 +221,71 @@ export abstract class ManagerSharedDataStoreCore {
       }
       input.beforeCommit?.()
       await rm(target, { force: true })
-      document.value = null
       document.revision += 1
+      document.initialized = true
+      this.cacheAtomicJsonValue(target, document, null, 0)
       return { revision: document.revision, value: null } as const
     })
     document.queue = run.then(() => undefined, () => undefined)
     return run
+  }
+
+  clearAtomicJsonCache(): void {
+    for (const key of [...this.atomicJsonCachedKeys]) {
+      const document = this.atomicJsonDocuments.get(key)
+      if (document) this.evictAtomicJsonValue(key, document)
+      else this.atomicJsonCachedKeys.delete(key)
+    }
+    this.atomicJsonCachedBytes = 0
+  }
+
+  evictIdleAtomicJson(maxIdleMs: number, now = this.now()): void {
+    if (maxIdleMs <= 0) {
+      this.clearAtomicJsonCache()
+      return
+    }
+    for (const key of [...this.atomicJsonCachedKeys]) {
+      const document = this.atomicJsonDocuments.get(key)
+      if (!document) {
+        this.atomicJsonCachedKeys.delete(key)
+        continue
+      }
+      if (now - document.lastAccessedAt >= maxIdleMs) {
+        this.evictAtomicJsonValue(key, document)
+      }
+    }
+  }
+
+  shrinkSqliteMemory(options?: { checkpoint?: boolean }): void {
+    this.hybridThreadStore.shrinkMemory(options)
+    this.memoryRepository?.shrinkMemory?.(options)
+    this.roomStore.shrinkMemory(options)
+  }
+
+  reclaimMemory(options: { aggressive?: boolean; idleTtlMs?: number; checkpoint?: boolean; now?: number } = {}): void {
+    const maxIdleMs = options.aggressive ? 0 : Math.max(0, options.idleTtlMs ?? 120_000)
+    const now = options.now ?? this.now()
+    ;(this.sessionStore as HybridSessionStore).evictIdleMemory(maxIdleMs, now)
+    this.hybridThreadStore.evictIdleMemory(maxIdleMs, now)
+    this.evictIdleAtomicJson(maxIdleMs, now)
+    this.shrinkSqliteMemory({ checkpoint: options.checkpoint })
+  }
+
+  memoryStats(): ManagerSharedDataMemoryStats {
+    const session = (this.sessionStore as HybridSessionStore).memoryStats()
+    const thread = this.hybridThreadStore.memoryStats()
+    return {
+      sessionItems: session.items,
+      itemIndexViews: session.itemIndexViews,
+      threadRecords: thread.records,
+      threadMetadataMirrors: thread.metadataMirrors,
+      threadItemsMirrors: thread.itemsMirrors,
+      atomicJson: {
+        entries: this.atomicJsonCachedKeys.size,
+        bytes: this.atomicJsonCachedBytes,
+        maxBytes: this.atomicJsonMaxBytes
+      }
+    }
   }
 
   async close(): Promise<void> {
@@ -304,32 +410,47 @@ export abstract class ManagerSharedDataStoreCore {
   ): Promise<number> {
     return this.enqueueSeq(threadId, async () => {
       assertCurrent?.()
-      let floor = this.seqFloors.get(threadId)
-      if (floor === undefined) floor = await this.sessionStore.highestSeq(threadId)
+      let floor = touchBoundedMap(this.seqFloors, threadId)
+      if (floor === undefined) {
+        floor = await this.sessionStore.highestSeq(threadId)
+        assertCurrent?.()
+        floor = Math.max(floor, this.reservedEventSeqFloor(threadId))
+      }
+      const reserved = this.reservedSeqs.get(threadId)
+      // Outstanding allocations are promises to the caller, not evictable hints.
+      if (reserved ? reserved.size >= RESERVED_SEQS_MAX_PER_THREAD : this.reservedSeqs.size >= RESERVED_SEQS_MAX_THREADS) {
+        throw new Error('Manager event sequence reservation capacity exhausted')
+      }
       const next = floor + 1
-      this.seqFloors.set(threadId, next)
-      const reserved = this.reservedSeqs.get(threadId) ?? new Set<number>()
-      reserved.add(next)
-      this.reservedSeqs.set(threadId, reserved)
+      setBoundedMap(this.seqFloors, threadId, next, SEQ_FLOORS_MAX_THREADS)
+      if (reserved) reserved.add(next)
+      else this.reservedSeqs.set(threadId, new Set([next]))
       return next
     })
   }
 
+  protected reservedEventSeqFloor(threadId: string): number {
+    let floor = 0
+    for (const seq of this.reservedSeqs.get(threadId) ?? []) floor = Math.max(floor, seq)
+    return floor
+  }
+
   protected noteEventSeq(threadId: string, seq: number): void {
-    this.seqFloors.set(threadId, Math.max(seq, this.seqFloors.get(threadId) ?? 0))
+    const current = Math.max(seq, this.seqFloors.get(threadId) ?? 0, this.reservedEventSeqFloor(threadId))
+    setBoundedMap(this.seqFloors, threadId, current, SEQ_FLOORS_MAX_THREADS)
   }
 
   controlThread(kind: 'approval' | 'user-input', id: string): string | null {
-    return this.controlThreads.get(`${kind}:${id}`) ?? null
+    return touchBoundedMap(this.controlThreads, `${kind}:${id}`) ?? null
   }
 
   protected noteControlEvent(event: RuntimeEventValue): void {
     if (event.kind === 'approval_requested') {
-      this.controlThreads.set(`approval:${event.approvalId}`, event.threadId)
+      setBoundedMap(this.controlThreads, `approval:${event.approvalId}`, event.threadId, CONTROL_THREADS_MAX_ENTRIES)
     } else if (event.kind === 'approval_resolved') {
       this.controlThreads.delete(`approval:${event.approvalId}`)
     } else if (event.kind === 'user_input_requested') {
-      this.controlThreads.set(`user-input:${event.inputId}`, event.threadId)
+      setBoundedMap(this.controlThreads, `user-input:${event.inputId}`, event.threadId, CONTROL_THREADS_MAX_ENTRIES)
     } else if (event.kind === 'user_input_resolved') {
       this.controlThreads.delete(`user-input:${event.inputId}`)
     }
@@ -375,10 +496,10 @@ export abstract class ManagerSharedDataStoreCore {
     return target
   }
 
-  protected atomicJsonDocument(path: string) {
+  protected atomicJsonDocument(path: string): AtomicJsonDocumentEntry {
     let document = this.atomicJsonDocuments.get(path)
     if (!document) {
-      document = { revision: 0, loaded: false, value: null, queue: Promise.resolve() }
+      document = { revision: 0, initialized: false, cached: false, value: null, bytes: 0, lastAccessedAt: 0, queue: Promise.resolve() }
       this.atomicJsonDocuments.set(path, document)
     }
     return document
@@ -396,14 +517,14 @@ export abstract class ManagerSharedDataStoreCore {
 
   protected attachmentStore(config: z.infer<typeof AttachmentsCapabilityConfig>): AttachmentStore {
     const key = JSON.stringify(config)
-    let store = this.attachmentStores.get(key)
+    let store = touchBoundedMap(this.attachmentStores, key)
     if (!store) {
       store = new FileAttachmentStore({
         rootDir: resolve(this.dataDir, 'attachments'),
         config,
         isRetained: (id) => this.roomStore.isAttachmentReferenced(id)
       })
-      this.attachmentStores.set(key, store)
+      setBoundedMap(this.attachmentStores, key, store, ATTACHMENT_STORES_MAX_ENTRIES)
     }
     return store
   }
@@ -419,18 +540,65 @@ export abstract class ManagerSharedDataStoreCore {
 
   protected async loadAtomicJson(
     path: string,
-    document: { revision: number; loaded: boolean; value: unknown | null }
-  ): Promise<void> {
-    if (document.loaded) return
+    document: AtomicJsonDocumentEntry
+  ): Promise<unknown | null> {
+    if (document.initialized && document.cached) {
+      document.lastAccessedAt = this.now()
+      this.atomicJsonCachedKeys.delete(path)
+      this.atomicJsonCachedKeys.add(path)
+      return document.value
+    }
+    let value: unknown | null
+    let bytes = 0
     try {
-      document.value = JSON.parse(await readFile(path, 'utf8')) as unknown
-      document.revision = 1
+      const raw = await readFile(path, 'utf8')
+      bytes = Buffer.byteLength(raw, 'utf8')
+      value = JSON.parse(raw) as unknown
+      if (!document.initialized) document.revision = 1
     } catch (error) {
       if (String((error as { code?: unknown })?.code ?? '') !== 'ENOENT') throw error
-      document.value = null
-      document.revision = 0
+      value = null
+      if (!document.initialized) document.revision = 0
     }
-    document.loaded = true
+    document.initialized = true
+    this.cacheAtomicJsonValue(path, document, value, bytes)
+    return value
+  }
+
+  private cacheAtomicJsonValue(
+    path: string,
+    document: AtomicJsonDocumentEntry,
+    value: unknown | null,
+    bytes: number
+  ): void {
+    this.evictAtomicJsonValue(path, document)
+    if (bytes > this.atomicJsonMaxBytes) return
+    document.cached = true
+    document.value = value
+    document.bytes = bytes
+    document.lastAccessedAt = this.now()
+    this.atomicJsonCachedKeys.add(path)
+    this.atomicJsonCachedBytes += bytes
+    while (
+      this.atomicJsonCachedKeys.size > ATOMIC_JSON_CACHE_MAX_ENTRIES ||
+      this.atomicJsonCachedBytes > this.atomicJsonMaxBytes
+    ) {
+      const oldest = this.atomicJsonCachedKeys.values().next().value
+      if (oldest === undefined) break
+      const target = this.atomicJsonDocuments.get(oldest)
+      if (target) this.evictAtomicJsonValue(oldest, target)
+      else this.atomicJsonCachedKeys.delete(oldest)
+    }
+  }
+
+  private evictAtomicJsonValue(path: string, document: AtomicJsonDocumentEntry): void {
+    if (document.cached) {
+      this.atomicJsonCachedBytes = Math.max(0, this.atomicJsonCachedBytes - document.bytes)
+    }
+    document.cached = false
+    document.value = null
+    document.bytes = 0
+    this.atomicJsonCachedKeys.delete(path)
   }
 }
 

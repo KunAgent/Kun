@@ -17,30 +17,18 @@ import { delegatedGraphCompletionCheck, delegatedGraphRecoveryInstruction, parkD
 import { CursorSdkEventMapper } from './cursor-sdk-event-mapper.js'
 import { cursorContextSnapshot, observeCursorCheckpointContext } from './cursor-checkpoint-context.js'
 import {
-  CURSOR_AUTH_RECOVERY_PROMPT,
-  CursorTurnInterruptedError,
-  cursorAgentExecutionOptions,
-  cursorTurnModelParams,
-  cursorSdkErrorCode,
-  resolveCursorSdkImages,
-  resolveCursorTurnCredentials,
-  sanitizeCursorSdkError,
-  type CursorKunTurnContext,
-  type CursorSdkApi,
-  type CursorSdkRuntimeDeps
+  CURSOR_AUTH_RECOVERY_PROMPT, CursorTurnInterruptedError, cursorAgentExecutionOptions, cursorTurnModelParams,
+  cursorSdkErrorCode, resolveCursorSdkImages, resolveCursorTurnCredentials, sanitizeCursorSdkError,
+  type CursorKunTurnContext, type CursorSdkApi, type CursorSdkRuntimeDeps
 } from './cursor-sdk-runtime-support.js'
 import {
-  cursorRunError,
-  cursorSdkCapabilities,
-  estimateDelegatedTokens,
-  finishCursorTrace,
-  finishCursorTraceChunks,
-  startCursorTrace,
-  type CursorTrace
+  cursorRunError, cursorSdkCapabilities, estimateDelegatedTokens, finishCursorTrace,
+  finishCursorTraceChunks, startCursorTrace, type CursorTrace
 } from './cursor-sdk-runtime-trace.js'
 import { consumeCursorMessage, emitCursorDraft } from './cursor-sdk-runtime-events.js'
 import { capabilitiesV2FromLegacy } from '../../harness/effective-capabilities.js'
 import { CURSOR_CAPABILITIES } from '../../harness/builtin-harnesses.js'
+import { shouldRebaseForShrinkingWindow } from '../shrinking-window-rebase.js'
 
 export async function runCursorSdkTurnOwned(
   deps: CursorSdkRuntimeDeps,
@@ -210,8 +198,14 @@ export async function runCursorSdkTurnOwned(
         }
       }
     }
+    const contextProfile = deps.contextProfile?.(model, resolvedProviderId)
     let preparation: DelegatedSessionPreparation | undefined
     if (deps.sessionCoordinator) {
+      const rebaseForWindow = await shouldRebaseForShrinkingWindow({
+        threadId, providerKind: 'cursor-sdk', providerId: resolvedProviderId, requestedModel: model,
+        targetWindow: contextProfile?.contextWindowTokens, store: deps.sessionCoordinator.store,
+        loadLatestContextSnapshot: () => deps.sessionStore.loadLatestContextSnapshot?.(threadId, Number.MAX_SAFE_INTEGER) ?? Promise.resolve(null)
+      })
       preparation = await deps.sessionCoordinator.prepare({
         threadId,
         route: {
@@ -225,7 +219,7 @@ export async function runCursorSdkTurnOwned(
           }),
           workspace: thread.workspace,
           model,
-          modelScope: 'session',
+          modelScope: rebaseForWindow ? 'pinned' : 'session',
           capabilityFingerprint: delegatedCapabilityFingerprint({
             systemPrompt: deps.systemPrompt?.trim() || '',
             threadPersona: thread.systemPrompt?.trim() || '',
@@ -298,7 +292,6 @@ export async function runCursorSdkTurnOwned(
       capabilitiesV2: capabilitiesV2FromLegacy(capabilities, CURSOR_CAPABILITIES)
     })
     await recordHandoff()
-    const contextProfile = deps.contextProfile?.(model, resolvedProviderId)
     const recordContextSnapshot = async (resumed: boolean): Promise<void> => {
       if (!contextProfile) return
       const system = estimateDelegatedTokens(instructionBlocks.join('\n'))

@@ -33,7 +33,9 @@ export async function runPaperModelStep(input: {
   rememberFailure: (turnId: string, failure: TurnExecutionFailure) => void
 }): Promise<ModelRoundOutcome | undefined> {
   const { opts, engine, threadId, turnId, signal } = input
-  const turn = await opts.turns.getTurn(threadId, turnId)
+  const turn = opts.threadStore.getMetadata
+    ? (await opts.threadStore.getMetadata(threadId))?.turns.find((candidate) => candidate.id === turnId) ?? null
+    : await opts.turns.getTurn(threadId, turnId)
   if (!turn?.paperContext) return undefined
   const fail = (code: string, error: string): 'failed' => {
     input.rememberFailure(turnId, { code, error, severity: 'warning' })

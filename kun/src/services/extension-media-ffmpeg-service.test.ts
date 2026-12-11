@@ -170,7 +170,24 @@ describe('validateAndSubstituteFfmpegArguments', () => {
       ['-i', '{{input:source}}', '-pass', '1', '{{output:video}}'],
       ['-i', '{{input:source}}', '-passlogfile:v', '{{output:video}}'],
       ['-i', '{{input:source}}', '-dump_attachment:t:0', '{{output:video}}'],
-      ['-i', '{{input:source}}', '-hls_segment_filename', '{{output:video}}']
+      ['-i', '{{input:source}}', '-hls_segment_filename', '{{output:video}}'],
+      // Double quotes are not quote delimiters in FFmpeg av_get_token().
+      ['-i', '{{input:source}}', '-vf', 'drawtext=text="a,movie=/etc/passwd":expansion=none', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'drawtext=text="a:fontfile=/etc/passwd":expansion=none', '{{output:video}}'],
+      // Inside single quotes, FFmpeg treats backslashes literally (never escaping quotes).
+      ['-i', '{{input:source}}', '-vf', "drawtext=text='a\\',movie=/etc/passwd:expansion=none", '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', "drawtext=text=\\'a\\\\\\':fontfile=/etc/passwd:expansion=none", '{{output:video}}'],
+      // Filtergraph unescaping peels single quotes without collapsing backslashes inside them.
+      ['-i', '{{input:source}}', '-vf', "drawtext=text='a\\\\':fontfile=/etc/passwd:expansion=none", '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', "drawtext=text='a:fontfile=/etc/passwd':expansion=none", '{{output:video}}'],
+      // FFmpeg 7+/8+ `/option=<filepath>` file-loading syntax across allowlisted filters.
+      ['-i', '{{input:source}}', '-vf', 'scale=/w=/etc/passwd:h=720', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'scale=1280:/h=/etc/passwd[out]', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', "scale='/w'=/etc/passwd", '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'scale=\\/w=/etc/passwd', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'scale=\\\\/w=/etc/passwd', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'drawtext=/text=/etc/passwd:expansion=none', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'eq=/brightness=/etc/passwd', '{{output:video}}']
     ])('rejects undeclared paths, protocols, response files, and Host-reserved options', (...args) => {
       expect(() => validateAndSubstituteFfmpegArguments(
         args,
@@ -178,4 +195,60 @@ describe('validateAndSubstituteFfmpegArguments', () => {
         { video: '/host/.staging.mp4' }
       )).toThrow()
     })
+
+  it('strips unquoted trailing pad labels before filter and option validation', () => {
+    expect(() => validateAndSubstituteFfmpegArguments(
+      ['-i', '{{input:source}}', '-filter_complex', '[0:v]null[out]', '-map', '[out]', '{{output:video}}'],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+    expect(() => validateAndSubstituteFfmpegArguments(
+      [
+        '-i', '{{input:source}}',
+        '-filter_complex', '[0:v]drawtext=text=Hello:expansion=none[out]',
+        '-map', '[out]', '{{output:video}}'
+      ],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+    expect(() => validateAndSubstituteFfmpegArguments(
+      [
+        '-i', '{{input:source}}',
+        '-vf', "drawtext=text='hello [world]':expansion=none",
+        '{{output:video}}'
+      ],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+  })
+
+  it('accepts valid FFmpeg single-quoted escapes and literal double quotes in drawtext', () => {
+    expect(() => validateAndSubstituteFfmpegArguments(
+      [
+        '-i', '{{input:source}}',
+        '-vf', 'drawtext=text=He said "hello":expansion=none',
+        '{{output:video}}'
+      ],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+    expect(() => validateAndSubstituteFfmpegArguments(
+      [
+        '-i', '{{input:source}}',
+        '-vf', "drawtext=text='a\\:b':font='Kun Sans':expansion=none",
+        '{{output:video}}'
+      ],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+    expect(() => validateAndSubstituteFfmpegArguments(
+      [
+        '-i', '{{input:source}}',
+        '-vf', "drawtext=text=\\'a:b\\':expansion=none",
+        '{{output:video}}'
+      ],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+  })
 })

@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs'
+import { lstat, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, posix, win32 } from 'node:path'
 import type { AppSettingsV1 } from '../../shared/app-settings'
@@ -33,16 +35,24 @@ function pathApi(platform: UninstallPlatform): typeof posix | typeof win32 {
   return platform === 'win32' ? win32 : posix
 }
 
+function tryRealpathSync(target: string): string | null {
+  try {
+    return realpathSync(target)
+  } catch {
+    return null
+  }
+}
+
 function comparablePath(raw: string, homeDir: string, platform: UninstallPlatform): string {
   const api = pathApi(platform)
   const value = raw.trim()
   const expanded = value.startsWith('~/') || value.startsWith('~\\')
-    ? api.resolve(join(homeDir, value.slice(2)))
+    ? api.resolve(api.join(homeDir, value.slice(2)))
     : api.resolve(value)
   const withoutTrailing = expanded.length > api.parse(expanded).root.length
     ? expanded.replace(/[\\/]+$/u, '')
     : expanded
-  return platform === 'win32'
+  return platform === 'win32' || platform === 'darwin'
     ? withoutTrailing.toLocaleLowerCase('en-US')
     : withoutTrailing
 }
@@ -64,20 +74,40 @@ export function assertSafeUninstallPath(
   if (!value || value.includes('\0')) {
     throw new Error('unsafe_uninstall_path: Path is empty or contains a null byte.')
   }
+  if (platform === 'win32' && /^[\\/]{2}[?.](?:[\\/]|$)/u.test(value)) {
+    throw new Error('unsafe_uninstall_path: Windows extended and device paths cannot be removed.')
+  }
   if (!api.isAbsolute(value)) {
     throw new Error('unsafe_uninstall_path: Only absolute paths can be removed.')
   }
   const resolved = api.resolve(value)
-  if (resolved === api.parse(resolved).root) {
-    throw new Error('unsafe_uninstall_path: A filesystem root cannot be removed.')
+  const assertNotProtected = (candidate: string, homeCandidate: string): void => {
+    if (platform === 'win32' && /^[\\/]{2}[?.](?:[\\/]|$)/u.test(candidate)) {
+      throw new Error('unsafe_uninstall_path: Windows extended and device paths cannot be removed.')
+    }
+    const resolvedCandidate = api.resolve(candidate)
+    if (resolvedCandidate === api.parse(resolvedCandidate).root) {
+      throw new Error('unsafe_uninstall_path: A filesystem root cannot be removed.')
+    }
+    const comparable = comparablePath(resolvedCandidate, homeCandidate, platform)
+    const homeComparable = comparablePath(homeCandidate, homeCandidate, platform)
+    if (comparable === homeComparable) {
+      throw new Error('unsafe_uninstall_path: The user home directory cannot be removed.')
+    }
+    if (homeComparable.startsWith(`${comparable}${api.sep}`)) {
+      throw new Error('unsafe_uninstall_path: An ancestor of the user home cannot be removed.')
+    }
   }
-  const comparable = comparablePath(value, homeDir, platform)
-  const homeComparable = comparablePath(homeDir, homeDir, platform)
-  if (comparable === homeComparable) {
-    throw new Error('unsafe_uninstall_path: The user home directory cannot be removed.')
-  }
-  if (homeComparable.startsWith(`${comparable}${api.sep}`)) {
-    throw new Error('unsafe_uninstall_path: An ancestor of the user home cannot be removed.')
+  assertNotProtected(resolved, homeDir)
+  if (platform === process.platform) {
+    const realCandidate = tryRealpathSync(resolved)
+    if (realCandidate) {
+      assertNotProtected(realCandidate, homeDir)
+      const realHome = tryRealpathSync(homeDir)
+      if (realHome && realHome !== homeDir) {
+        assertNotProtected(realCandidate, realHome)
+      }
+    }
   }
   return resolved
 }
@@ -145,6 +175,7 @@ export async function resolveAppRemovalTarget(input: {
   isPackaged: boolean
   platform: UninstallPlatform
   appImageEnv?: string | undefined
+  homeDir?: string
 }): Promise<UninstallAppRemovalTarget> {
   const { execPath, isPackaged, platform } = input
   if (!isPackaged) {
@@ -169,7 +200,20 @@ export async function resolveAppRemovalTarget(input: {
   }
   if (platform === 'linux') {
     const appImage = input.appImageEnv?.trim()
-    if (appImage) return { mode: 'appimage', target: appImage, installPath: appImage }
+    if (appImage) {
+      const safeAppImage = assertSafeUninstallPath(appImage, { homeDir: input.homeDir, platform })
+      const linkInfo = await lstat(safeAppImage).catch(() => null)
+      if (linkInfo?.isDirectory()) {
+        throw new Error('unsafe_uninstall_path: AppImage target cannot be a directory.')
+      }
+      if (linkInfo?.isSymbolicLink()) {
+        const targetInfo = await stat(safeAppImage).catch(() => null)
+        if (targetInfo?.isDirectory()) {
+          throw new Error('unsafe_uninstall_path: AppImage target cannot point to a directory.')
+        }
+      }
+      return { mode: 'appimage', target: safeAppImage, installPath: safeAppImage }
+    }
     return {
       mode: 'none',
       hint: 'Kun was installed via a system package (deb). Remove it with your package manager, for example: sudo dpkg -r <package>'

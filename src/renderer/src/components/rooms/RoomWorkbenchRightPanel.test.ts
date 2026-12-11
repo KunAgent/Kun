@@ -42,7 +42,7 @@ describe('private Agent Code sidebar', () => {
     expect(shell().props.width).toBe(560)
     expect(shell().props.dividerProps['data-room-workbench-resize']).toBe(true)
     expect(rail().findAllByType('button').map((button) => button.props['aria-label']))
-      .toEqual(['railCollapse', 'rightPanelFiles', 'rightPanelChanges', 'rightPanelBrowserTool', 'roomsAgentSession', 'rightPanelWardrobe'])
+      .toEqual(['railCollapse', 'rightPanelFiles', 'rightPanelChanges', 'rightPanelBrowserTool', 'roomsAgentSession'])
     expect(rail().findByProps({ 'data-room-tool': 'browser' }).props.className).toBe(sideRailButtonClass(true))
     expect(renderer.root.findByType(RoomAgentBrowser).props.active).toBe(true)
     act(() => panel.collapse())
@@ -82,12 +82,41 @@ describe('private Agent Code sidebar', () => {
     act(() => useRailCollapseStore.getState().setCollapsed(false))
     expect(renderer.root.findAllByType(WorkbenchSideRailSurface)).toHaveLength(1)
   })
-  it('opens the wardrobe from the rail without an unread badge', async () => {
+  it('still opens the wardrobe from the remote rail without an unread badge', async () => {
+    Object.assign(window, { kunGui: { isRemoteWeb: true } })
     await act(async () => { renderer = create(createElement(Harness)) })
     const wardrobe = rail().findByProps({ 'data-room-tool': 'wardrobe' })
     expect(wardrobe.findAll((node) => node.props['data-rail-badge'] !== undefined)).toHaveLength(0)
     act(() => wardrobe.props.onClick())
     expect(panel.state.activeId).toBe(BUILTIN_RIGHT_PANEL_IDS.wardrobe)
     expect(panel.state.expanded).toBe(true)
+  })
+  it('promotes Memory and Routines to first-class rail tabs with a pending memory badge when supplied', async () => {
+    function CompanionHarness() {
+      const localPanel = useRoomWorkbenchPanel(room.id)
+      return createElement(RoomWorkbenchRightPanel, {
+        room,
+        messages: [],
+        panel: localPanel,
+        collaboration: null,
+        onCollaborationOpen,
+        memory: createElement('div', { 'data-memory-panel': true }),
+        memoryTitle: 'Memory & Soul',
+        memoryBadgeCount: 3,
+        automations: createElement('div', { 'data-automations-panel': true }),
+        automationsTitle: 'Routines'
+      })
+    }
+    await act(async () => {
+      renderer = create(createElement(CompanionHarness))
+    })
+    const memoryButton = rail().findByProps({ 'data-room-tool': 'memory' })
+    const automationsButton = rail().findByProps({ 'data-room-tool': 'automations' })
+    expect(memoryButton.findByProps({ 'data-rail-badge': 3 }).children).toEqual(['3'])
+    expect(automationsButton.props['aria-label']).toBe('Routines')
+    act(() => memoryButton.props.onClick())
+    expect(renderer.root.findAllByProps({ 'data-memory-panel': true })).toHaveLength(1)
+    act(() => automationsButton.props.onClick())
+    expect(renderer.root.findAllByProps({ 'data-automations-panel': true })).toHaveLength(1)
   })
 })

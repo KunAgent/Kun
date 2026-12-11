@@ -399,7 +399,17 @@ export async function main(argv: readonly string[]): Promise<number> {
       stdout: process.stdout,
       stderr: process.stderr,
       env: process.env,
-      cwd: () => process.cwd()
+      cwd: () => process.cwd(),
+      stdin: process.stdin
+    })
+  }
+  if (argv[0] === '--data-dir' && argv[1] && (argv[2] === 'room' || argv[2] === 'rooms')) {
+    return (await import('./room-cli.js')).runRoomCliCommand(['--data-dir', argv[1], ...argv.slice(3)], {
+      stdout: process.stdout,
+      stderr: process.stderr,
+      env: process.env,
+      cwd: () => process.cwd(),
+      stdin: process.stdin
     })
   }
   if (argv[0] === 'worker') {

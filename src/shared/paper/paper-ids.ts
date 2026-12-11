@@ -20,8 +20,8 @@ export function stripArxivVersion(id: string): string {
     .trim()
     .replace(/^arxiv:/i, '')
     .trim()
-  const i = s.lastIndexOf('v')
-  if (i > 0 && /^v\d+$/.test(s.slice(i))) {
+  const i = s.search(/v\d+$/i)
+  if (i > 0) {
     return s.slice(0, i)
   }
   return s
@@ -73,6 +73,16 @@ export function parseArxivId(text: string): string | null {
     if (isArxivId(bareFirst)) return bareFirst
   }
   return null
+}
+
+/** Extract a canonical arXiv id from a DataCite arXiv DOI (`10.48550/arXiv.<id>`). */
+export function arxivIdFromDoi(doi: string | undefined | null): string | null {
+  const text = doi?.trim().replace(/^doi:\s*/i, '') ?? ''
+  if (!text) return null
+  const fromUrl = /^https?:\/\/(?:dx\.)?doi\.org\/(\S+)$/i.exec(text)?.[1]
+  const normalized = (fromUrl ?? text).replace(/[.;,]+$/, '')
+  const match = /^10\.48550\/arxiv\.(.+)$/i.exec(normalized)
+  return match ? parseArxivId(match[1]) : null
 }
 
 /** papers.cool venue row ids look like `38818@AAAI` or `2024.acl-long.290@ACL`. */
@@ -128,9 +138,13 @@ export function parseCoolPapersUrl(raw: string): CoolPapersRef | null {
 
 const INVALID_FILE_NAME_CHARS = /[\\/:*?"<>|\p{Cc}]/gu
 
-/** arXiv units keep the canonical id verbatim (`1706.03762`). */
+/**
+ * Modern arXiv units keep the canonical id verbatim (`1706.03762`). Old-style
+ * ids (`hep-th/9901001`) flatten `/` to `-` so they stay direct children of
+ * `papers/` instead of creating nested folder groups.
+ */
 export function paperSlugForArxiv(arxivId: string): string {
-  return arxivId
+  return arxivId.replace(/[/\\]+/g, '-')
 }
 
 /** Venue units replace `@` with `-` (`38818@AAAI` -> `38818-AAAI`). */

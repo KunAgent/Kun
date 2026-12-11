@@ -276,6 +276,7 @@ export class WorkbenchHarnessService {
         } catch (error) { reason ??= error instanceof Error ? error.message : String(error) }
       }
       return { harnessId: agent.harnessId, displayName: agent.displayName, available: routes.length > 0,
+        ...(definition.derivedFrom ? { derivedFrom: definition.derivedFrom } : {}),
         ...(routes.length ? {} : { reason: reason ?? 'No available models. Configure or refresh this Agent in Code.' }),
         ...(detecting ? { detecting: true as const } : {}),
         models: routes, ...(models.length > perAgent || agent.modelsTruncated ? { modelsTruncated: (models.length - Math.min(models.length, perAgent)) + (agent.modelsTruncated ?? 0) } : {}),

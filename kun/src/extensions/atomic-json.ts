@@ -8,6 +8,7 @@ import {
 } from '../manager/data-mutex-context.js'
 import { extensionError } from './errors.js'
 import { isInPhysicalManagerScope } from '../manager/physical-owner-context.js'
+import { resolveInProcessManagerByUrl } from '../manager/in-process-manager-transport.js'
 import type { ManagerResourceFence } from '../manager/resource-lease-state.js'
 import { isServiceManagerTimeoutError } from '../manager/usage-errors.js'
 
@@ -295,6 +296,10 @@ async function readManagerSnapshotOnce(
   path: string,
   ifNoneMatch?: string
 ): Promise<ManagerAtomicJsonSnapshot | { revision: number; etag: string; unchanged: true }> {
+  const inProcess = resolveInProcessManagerByUrl(manager)
+  if (inProcess) {
+    return inProcess.readAtomicJsonConditional(path, ifNoneMatch)
+  }
   return withManagerRequestSignal(undefined, async (signal) => {
     const request = (conditional: boolean) => fetch(`${manager.baseUrl}/v1/data/atomic-json/read`, {
       method: 'POST',

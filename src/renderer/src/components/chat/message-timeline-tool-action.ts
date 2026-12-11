@@ -1,5 +1,6 @@
 import type { ToolBlock } from '../../agent/types'
 import { displayedAcpToolKind } from '../../agent/tool-presentation'
+import { isFastContextToolBlock } from './fast-context-card-copy'
 
 type Translate = (key: string, opts?: Record<string, unknown>) => string
 
@@ -41,6 +42,7 @@ export function summarizeToolLiveAction(block: ToolBlock, t: Translate): string 
   const delegate = (): string => t('toolLiveActionDelegate', { defaultValue: t('toolActionTool') })
   const generic = (): string => t('toolLiveActionGeneric', { defaultValue: t('toolActionTool') })
 
+  if (isFastContextToolBlock(block)) return search()
   if (block.toolKind === 'command_execution') return run()
   if (READ_TOOLS.has(toolName)) return read()
   if (SEARCH_TOOLS.has(toolName)) return search()

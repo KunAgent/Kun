@@ -19,6 +19,7 @@ export const EnsureCodingAgentRequest = z.object({
 
 export type CodingAgentCatalogEntry = {
   harnessId: AgentExecutor['harnessId']
+  derivedFrom?: string
   displayName: string
   available: boolean
   reason?: string
@@ -93,7 +94,9 @@ async function discoverCodingAgents(harnesses: WorkbenchHarnessService): Promise
   const listed = await harnesses.list(undefined, undefined, { modelLimit: CODING_AGENT_CATALOG_MODEL_LIMIT,
     harnessIds })
   const agents: CodingAgentCatalogEntry[] = listed.agents.flatMap((agent) => harnessIds.includes(agent.harnessId) ? [{
-    harnessId: agent.harnessId, displayName: agent.displayName, available: agent.available,
+    harnessId: agent.harnessId,
+    ...('derivedFrom' in agent && typeof agent.derivedFrom === 'string' ? { derivedFrom: agent.derivedFrom } : {}),
+    displayName: agent.displayName, available: agent.available,
     ...(agent.reason ? { reason: agent.reason } : {}),
     ...(agent.detecting ? { detecting: true as const } : {}),
     models: agent.models.map((route) => ({ model: route.model,

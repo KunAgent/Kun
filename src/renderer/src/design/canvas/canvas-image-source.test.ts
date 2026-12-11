@@ -52,8 +52,8 @@ describe('canvas image source loading', () => {
     expect(readWorkspaceImage).toHaveBeenCalledTimes(2)
   })
 
-  it('reads absolute local image paths without applying the canvas workspace boundary', async () => {
-    const absolutePath = '/Users/zxy/.kun/default_workspace/.deepseekgui-images/generated.png'
+  it('passes workspaceRoot for absolute local image paths and rejects empty workspaceRoot', async () => {
+    const absolutePath = '/Users/zxy/.kun/design-workspace/.deepseekgui-images/generated.png'
     const readWorkspaceImage = vi.fn(async () => ({
       ok: true,
       dataUrl: 'data:image/png;base64,ok',
@@ -63,10 +63,16 @@ describe('canvas image source loading', () => {
     }))
     vi.stubGlobal('window', { kunGui: { readWorkspaceImage } })
 
+    await expect(loadWorkspaceImageDataUrl('', absolutePath)).resolves.toBeNull()
+    expect(readWorkspaceImage).not.toHaveBeenCalled()
+
     await expect(loadWorkspaceImageDataUrl('/Users/zxy/.kun/design-workspace', absolutePath))
       .resolves.toBe('data:image/png;base64,ok')
     expect(isAbsoluteLocalImagePath(absolutePath)).toBe(true)
-    expect(readWorkspaceImage).toHaveBeenCalledWith({ path: absolutePath })
+    expect(readWorkspaceImage).toHaveBeenCalledWith({
+      path: absolutePath,
+      workspaceRoot: '/Users/zxy/.kun/design-workspace'
+    })
     expect(workspaceImageDataUrlCacheStats('/Users/zxy/.kun/design-workspace').entries).toBe(1)
   })
 })

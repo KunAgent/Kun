@@ -33,6 +33,7 @@ export type ChatFileTreeRow =
       parentKey: string | null
       root: string
     }
+  | { kind: 'create'; key: string; depth: number }
   | { kind: 'loading' | 'empty'; key: string; depth: number }
   | { kind: 'error'; key: string; depth: number; message: string; retryPath: string }
 
@@ -41,6 +42,8 @@ type BuildInput = {
   directories: Readonly<Record<string, ChatFileTreeDirectoryState>>
   expanded: ReadonlySet<string>
   sortMode: FileTreeSortMode
+  createParent?: string
+  revealPath?: string
 }
 
 function visibleEntries(state: ChatFileTreeDirectoryState, sortMode: FileTreeSortMode): WorkspaceEntry[] {
@@ -54,7 +57,7 @@ function visibleEntries(state: ChatFileTreeDirectoryState, sortMode: FileTreeSor
  * Flattens the lazily loaded tree into rows. Also returns the folders that
  * must be listed next: expanded folders and the tails of compact chains.
  */
-export function buildChatFileTreeRows({ roots, directories, expanded, sortMode }: BuildInput): {
+export function buildChatFileTreeRows({ roots, directories, expanded, sortMode, createParent, revealPath }: BuildInput): {
   rows: ChatFileTreeRow[]
   missing: string[]
 } {
@@ -63,6 +66,8 @@ export function buildChatFileTreeRows({ roots, directories, expanded, sortMode }
   const multiRoot = roots.length > 1
 
   const children = (directoryPath: string, depth: number, parentKey: string | null, root: string): void => {
+    const creating = directoryPath === createParent
+    if (creating) rows.push({ kind: 'create', key: `${directoryPath}\0create`, depth })
     const state = directories[directoryPath]
     if (!state) {
       missing.push(directoryPath)
@@ -79,7 +84,7 @@ export function buildChatFileTreeRows({ roots, directories, expanded, sortMode }
     }
     const entries = visibleEntries(state, sortMode)
     if (entries.length === 0) {
-      rows.push({ kind: 'empty', key: `${directoryPath}\0empty`, depth })
+      if (!creating) rows.push({ kind: 'empty', key: `${directoryPath}\0empty`, depth })
       return
     }
     for (const entry of entries) {
@@ -93,7 +98,7 @@ export function buildChatFileTreeRows({ roots, directories, expanded, sortMode }
       const open = expanded.has(entry.path)
       const labels = [entry.name]
       let tail = entry
-      while (open) {
+      while (open && tail.path !== createParent && tail.path !== revealPath) {
         const tailState = directories[tail.path]
         if (!tailState) {
           missing.push(tail.path)
@@ -101,7 +106,7 @@ export function buildChatFileTreeRows({ roots, directories, expanded, sortMode }
         }
         if (tailState.loading || tailState.error) break
         const only = visibleEntries(tailState, sortMode)
-        if (only.length !== 1 || only[0].type !== 'directory') break
+        if (only.length !== 1 || only[0].type !== 'directory' || only[0].path === createParent || only[0].path === revealPath) break
         tail = only[0]
         labels.push(tail.name)
       }

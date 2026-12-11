@@ -11,6 +11,7 @@ export type ProviderQuotaPanelStatus = {
   loading: boolean
   refreshing?: boolean
   refreshedAt?: string
+  hasError?: boolean
 }
 
 export type ProviderQuotaPanelProps = {
@@ -97,14 +98,16 @@ export function ProviderQuotaPanel({
 
   const pending = loading || refreshing || (!result && !error)
   const refreshingHeld = refreshing && result !== null
+  const staleError = Boolean(error && result !== null)
   const refreshedAt = result?.refreshedAt
   useEffect(() => {
     onStatusChange?.({
       loading: pending,
       ...(refreshingHeld ? { refreshing: true } : {}),
-      ...(refreshedAt ? { refreshedAt } : {})
+      ...(refreshedAt ? { refreshedAt } : {}),
+      ...(staleError ? { hasError: true } : {})
     })
-  }, [onStatusChange, pending, refreshedAt, refreshingHeld])
+  }, [onStatusChange, pending, refreshedAt, refreshingHeld, staleError])
 
   const openDashboard = (url: string): void => {
     if (typeof window.kunGui?.openExternal === 'function') void window.kunGui.openExternal(url)
@@ -127,7 +130,15 @@ export function ProviderQuotaPanel({
             {error ? (
               <div role="alert" className="usage-panel-alert is-inline" title={error}>
                 <AlertCircle aria-hidden="true" strokeWidth={1.8} />
-                <span>{t('usagePanelStaleData')}</span>
+                <span className="kq-grow">{t('usagePanelStaleData')}</span>
+                <button
+                  type="button"
+                  className="kq-text-button usage-panel-alert-retry"
+                  onClick={() => void refresh(true)}
+                  disabled={refreshing}
+                >
+                  {t('usagePanelRetry')}
+                </button>
               </div>
             ) : null}
             <QuotaBoard

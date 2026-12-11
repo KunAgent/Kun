@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import { BookMarked, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, FileText, Maximize2, Send } from 'lucide-react'
+import {
+  BookMarked,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCopy,
+  ExternalLink,
+  Maximize2
+} from 'lucide-react'
+import { KubaiFileText as FileText, KubaiSend as Send } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { RendererPaperList, RendererPaperListEntry } from '../../agent/paper-list-adapter'
 import { paperCardUrl } from '../../agent/paper-list-adapter'

@@ -31,7 +31,7 @@ export class ToolCallDispatcher {
     private readonly toolExecution: Pick<
       ToolExecutionService,
       'executeSafely' | 'persistResult' | 'persistSuppressed'
-    >
+    > & Partial<Pick<ToolExecutionService, 'clearDeferredPresentation' | 'finalizeToolBatch'>>
   ) {}
 
   async suppressAll(dispatch: ToolDispatchInput, reason: string): Promise<void> {
@@ -123,9 +123,11 @@ export class ToolCallDispatcher {
           threadId: dispatch.threadId,
           turnId: dispatch.turnId,
           call,
-          context
+          context,
+          deferSettledPresentation: true
         })
         if (input.context.abortSignal.aborted) {
+          this.toolExecution.clearDeferredPresentation?.(dispatch.threadId, dispatch.turnId, call.callId)
           throw input.context.abortSignal.reason ?? new Error('Tool execution aborted')
         }
         executedAny = true
@@ -163,21 +165,63 @@ export class ToolCallDispatcher {
           context: contextForSourceCalls(
             input.context,
             input.context.fastContext ? dispatch.calls : batch
-          )
+          ),
+          deferSettledPresentation: true
         }))
       )
       executedAny = true
+      const clearRemainingDeferred = (fromIndex: number): void => {
+        for (let remaining = fromIndex; remaining < batch.length; remaining += 1) {
+          const pendingCall = batch[remaining]
+          if (pendingCall) {
+            this.toolExecution.clearDeferredPresentation?.(dispatch.threadId, dispatch.turnId, pendingCall.callId)
+          }
+        }
+      }
+      let finalizedResults: ReadonlyArray<ToolHostResult | undefined> | undefined
+      if (
+        input.context.fastContext
+        && batch.length >= 2
+        && !input.context.abortSignal.aborted
+        && this.toolExecution.finalizeToolBatch
+      ) {
+        const firstRejected = settled.findIndex((entry) => entry.status === 'rejected')
+        const prefixLength = firstRejected === -1 ? batch.length : firstRejected
+        if (prefixLength >= 2) {
+          const batchEntries: Array<{ call: ToolCallLike; result: ToolHostResult }> = []
+          for (let batchIndex = 0; batchIndex < prefixLength; batchIndex += 1) {
+            const entry = settled[batchIndex]
+            const batchCall = batch[batchIndex]
+            if (entry?.status === 'fulfilled' && batchCall) {
+              batchEntries.push({ call: batchCall, result: entry.value })
+            }
+          }
+          if (batchEntries.length >= 2) {
+            try {
+              finalizedResults = await this.toolExecution.finalizeToolBatch(batchEntries, input.context)
+            } catch (error) {
+              clearRemainingDeferred(0)
+              throw error
+            }
+          }
+        }
+      }
       for (let batchIndex = 0; batchIndex < batch.length; batchIndex += 1) {
         if (input.context.abortSignal.aborted) {
+          clearRemainingDeferred(batchIndex)
           throw input.context.abortSignal.reason ?? new Error('Tool execution aborted')
         }
         const result = settled[batchIndex]
         const batchCall = batch[batchIndex]
         if (!result || !batchCall) continue
-        if (result.status === 'rejected') throw result.reason
-        await this.toolExecution.persistResult(dispatch.threadId, dispatch.turnId, batchCall, result.value)
-        input.stormBreaker?.recordResult(batchCall, result.value)
-        input.onToolExecuted?.(batchCall.toolName, result.value)
+        if (result.status === 'rejected') {
+          clearRemainingDeferred(batchIndex)
+          throw result.reason
+        }
+        const finalResult = finalizedResults?.[batchIndex] ?? result.value
+        await this.toolExecution.persistResult(dispatch.threadId, dispatch.turnId, batchCall, finalResult)
+        input.stormBreaker?.recordResult(batchCall, finalResult)
+        input.onToolExecuted?.(batchCall.toolName, finalResult)
       }
 
       if (suppressedAfterBatch) {

@@ -1,5 +1,6 @@
 import type { AgentIdentity } from '@shared/rooms-api'
 import { useEffect, useState } from 'react'
+import { rememberAgentIconAliases } from '../../lib/agent-icon-aliases'
 import { roomsRequest } from './rooms-client'
 
 export type CodingAgentRoute = {
@@ -11,6 +12,7 @@ export type CodingAgentRoute = {
 export type CodingAgentEntry = {
   /** Engines whose native tools Kun can force read-only (kun contracts/agent-executor). */
   harnessId: import('../../../../../kun/src/contracts/agent-executor').ConversationHarnessId
+  derivedFrom?: string
   displayName: string
   available: boolean
   reason?: string
@@ -35,7 +37,13 @@ let inflight: Promise<CodingAgentCatalog> | null = null
 /** One shared request; the last result outlives the dialog so reopening it is instant. */
 export function loadCodingAgentCatalog(): Promise<CodingAgentCatalog> {
   inflight ??= roomsRequest<CodingAgentCatalog>('/v1/agents/coding-agents', 'GET')
-    .then((value) => { lastCatalog = value; return value })
+    .then((value) => {
+      rememberAgentIconAliases(value.agents.map((entry) => ({
+        definition: { id: entry.harnessId, ...(entry.derivedFrom ? { derivedFrom: entry.derivedFrom } : {}) }
+      })))
+      lastCatalog = value
+      return value
+    })
     .finally(() => { inflight = null })
   return inflight
 }

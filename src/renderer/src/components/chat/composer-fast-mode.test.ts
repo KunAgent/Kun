@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ModelProviderModelProfileV1 } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import {
+  composerCodexSpeedOptions,
   composerFastModeState,
   composerSupportsCodexFastMode,
   modelProviderSupportsCodexFastMode,
@@ -9,7 +10,7 @@ import {
 } from './composer-fast-mode'
 
 function profile(
-  serviceTiers?: ('priority' | 'flex')[],
+  serviceTiers?: ('priority' | 'flex' | 'ultrafast')[],
   aliases?: string[]
 ): ModelProviderModelProfileV1 {
   return {
@@ -106,5 +107,53 @@ describe('composer Fast mode state', () => {
       presetSource: undefined,
       modelProfiles: { 'gpt-6-astra': profile(['priority']) }
     }, 'gpt-6-astra')).toBe(false)
+  })
+})
+
+describe('Codex speed catalog', () => {
+  const native: ModelProviderModelGroup = {
+    providerId: 'ade-cred:native-login',
+    label: 'Codex',
+    nativeHarnessId: 'codex',
+    modelIds: ['gpt-6.2-sol', 'gpt-6-luna'],
+    modelInfo: {
+      'gpt-6.2-sol': {
+        id: 'gpt-6.2-sol',
+        isDefault: true,
+        serviceTiers: [
+          { id: 'priority', name: 'Fast', description: '2x speed, increased usage' },
+          { id: 'ultrafast', name: 'Ultrafast', description: 'The fastest available responses for latency-sensitive work.' }
+        ]
+      },
+      'gpt-6-luna': {
+        id: 'gpt-6-luna',
+        serviceTiers: [{ id: 'fast', name: 'Fast', description: '1.5x speed' }]
+      }
+    }
+  }
+
+  it('offers Ultrafast only for the model whose catalog lists it', () => {
+    expect(composerCodexSpeedOptions([native], 'gpt-6.2-sol', native.providerId)?.map((option) => option.id))
+      .toEqual(['standard', 'priority', 'ultrafast'])
+    expect(composerCodexSpeedOptions([native], 'gpt-6.2-sol', native.providerId)?.[2]).toMatchObject({
+      name: 'Ultrafast',
+      description: 'The fastest available responses for latency-sensitive work.'
+    })
+    expect(composerCodexSpeedOptions([native], 'gpt-6-luna', native.providerId)?.map((option) => option.id))
+      .toEqual(['standard', 'priority'])
+    expect(serviceTierForComposerSelection('ultrafast', [native], 'gpt-6.2-sol', native.providerId)).toBe('ultrafast')
+    expect(serviceTierForComposerSelection('ultrafast', [native], 'gpt-6-luna', native.providerId)).toBeUndefined()
+    expect(serviceTierForComposerSelection(true, [native], 'gpt-6.2-sol', native.providerId)).toBe('priority')
+    expect(serviceTierForComposerSelection('standard', [native], 'gpt-6.2-sol', native.providerId)).toBeUndefined()
+  })
+
+  it('does not invent Ultrafast for a native Codex model that never declared tiers', () => {
+    const undeclared: ModelProviderModelGroup = {
+      ...native,
+      modelInfo: { 'gpt-6.2-sol': { id: 'gpt-6.2-sol' } }
+    }
+    expect(composerFastModeState([undeclared], 'gpt-6.2-sol', native.providerId)).toBe('unknown')
+    expect(composerCodexSpeedOptions([undeclared], 'gpt-6.2-sol', native.providerId)).toBeUndefined()
+    expect(serviceTierForComposerSelection('ultrafast', [undeclared], 'gpt-6.2-sol', native.providerId)).toBeUndefined()
   })
 })

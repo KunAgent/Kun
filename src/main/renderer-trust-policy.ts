@@ -52,10 +52,38 @@ export function isTrustedRendererSurfaceUrl(
  * entry is removed when the window closes.
  */
 const auxiliaryWorkbenchWindows = new Set<BrowserWindow>()
+const petOverlayWindows = new Set<BrowserWindow>()
 
 export function registerAuxiliaryWorkbenchWindow(window: BrowserWindow): void {
   auxiliaryWorkbenchWindows.add(window)
   window.once('closed', () => auxiliaryWorkbenchWindows.delete(window))
+}
+
+/**
+ * Registers the desktop pet overlay window for tightly scoped IPC channels
+ * (such as `speech:transcribe`). Unlike `registerAuxiliaryWorkbenchWindow`,
+ * this does NOT grant access to general workbench IPC.
+ */
+export function registerPetOverlayWindow(window: BrowserWindow): () => void {
+  petOverlayWindows.add(window)
+  const unregister = (): void => {
+    petOverlayWindows.delete(window)
+  }
+  window.once('closed', unregister)
+  return unregister
+}
+
+export function trustedPetOverlaySenderIsCurrent(
+  event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
+  trustedPetOverlayUrl: string
+): boolean {
+  if (isRemoteClientSender(event.sender)) return false
+  for (const overlay of petOverlayWindows) {
+    if (senderMatchesTopFrame(event, overlay, (url) => isTrustedRendererUrl(url, trustedPetOverlayUrl))) {
+      return true
+    }
+  }
+  return false
 }
 
 export function trustedRendererSenderIsCurrent(
@@ -78,16 +106,14 @@ export function trustedRendererSenderIsCurrent(
   return false
 }
 
-function senderMatchesWindow(
+function senderMatchesTopFrame(
   event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
   window: BrowserWindow | null,
-  options: {
-    trustedRendererUrl: string
-    surface: RendererSurface
-  }
+  isTrustedUrl: (url: string) => boolean
 ): boolean {
   const senderFrame = event.senderFrame
   const mainFrame = window?.webContents.mainFrame
+  const url = typeof senderFrame?.url === 'string' ? senderFrame.url : ''
   return Boolean(
     window &&
     !window.isDestroyed() &&
@@ -98,7 +124,21 @@ function senderMatchesWindow(
     mainFrame.detached !== true &&
     senderFrame.processId === mainFrame.processId &&
     senderFrame.routingId === mainFrame.routingId &&
-    frameHasTrustedSurfaceUrl(senderFrame, options)
+    url &&
+    isTrustedUrl(url)
+  )
+}
+
+function senderMatchesWindow(
+  event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
+  window: BrowserWindow | null,
+  options: {
+    trustedRendererUrl: string
+    surface: RendererSurface
+  }
+): boolean {
+  return senderMatchesTopFrame(event, window, (url) =>
+    isTrustedRendererSurfaceUrl(url, options.trustedRendererUrl, options.surface)
   )
 }
 

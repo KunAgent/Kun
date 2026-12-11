@@ -13,6 +13,7 @@ import { SourceHistoryCard, SourceHistoryTurnLabel, SourceHistoryBoundary } from
 import { isSourceHistoryTurn } from '../../history-reference/history-reference-api'
 import { useTimelineStores } from './use-timeline-stores'
 import { deriveEarlierTimelineButtonLabel, useTimelineScroll } from './use-timeline-scroll'
+import { TimelinePrependAnchor } from './TimelinePrependAnchor'
 import { useTimelineTurnTargetBlocks } from './thread-turn-target'
 import { useTimelineTurnNavigation } from './use-timeline-turn-navigation'
 import { useTimelineFindJump } from './use-timeline-find-jump'
@@ -61,7 +62,7 @@ import { useMobileJumpLatest } from './use-mobile-jump-latest'
 import type { MessageTimelineProps } from './message-timeline-props'
 import { MessageSelectionToolbar } from './MessageSelectionToolbar'
 import { useTurnUsageState } from '../../hooks/use-turn-usage'
-import { RoomWardrobeDropCard } from '../rooms/RoomWardrobeDropCard'
+import { RemoteWardrobeDropCard } from '../rooms/RoomWardrobeDropCard'
 import { useIsPlanBuildSession } from '../plan/PlanBuildSessionCard'
 import {
   timelineTurnAllowsRecoveryContinue,
@@ -148,6 +149,7 @@ export function MessageTimeline({
     busyUnconfirmed,
     threadHasMoreHistory,
     threadHistoryLoading,
+    threadHistoryPrependToken,
     loadEarlierThreadHistory,
     currentTurnId,
     currentTurnUserId,
@@ -173,7 +175,6 @@ export function MessageTimeline({
     route === 'claw' ? 'claw' : 'chat'
   const hasContent = blocks.length > 0 || live || liveReasoning
   const planBuildSession = useIsPlanBuildSession()
-  const endRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null), contentRef = useRef<HTMLDivElement>(null)
   const turnRefMap = useRef(new Map<string, HTMLDivElement>())
   const [activeTurnKey, setActiveTurnKey] = useState<string | null>(null)
@@ -207,6 +208,16 @@ export function MessageTimeline({
     stableTurnsRef.current = stable
     return stable
   }, [blocks])
+  // Runtime acknowledgement replaces the optimistic ID but preserves its
+  // creation time. Don't mistake that reconciliation for a second send.
+  const userTurnKey = useMemo(() => {
+    if (!currentTurnUserId) return ''
+    for (let index = blocks.length - 1; index >= 0; index--) {
+      const block = blocks[index]
+      if (block.kind === 'user' && block.id === currentTurnUserId) return block.createdAt ?? currentTurnUserId
+    }
+    return currentTurnUserId
+  }, [blocks, currentTurnUserId])
   const latestBlock = blocks[blocks.length - 1]
   const scrollContentKey = [
     activeThreadId ?? '',
@@ -219,22 +230,25 @@ export function MessageTimeline({
   const {
     hiddenTurnCount,
     hasEarlierTurns,
+    prependCommit,
+    resumeFollowing,
     loadEarlierTurns,
     revealTurnAtIndex,
     collapseEarlierTurns
   } = useTimelineScroll({
-    containerRef, contentRef, endRef,
+    containerRef, contentRef,
     activeThreadId,
     pageSize: TURN_PAGE_SIZE,
     totalTurns: turns.length,
     busy,
     hasRemoteHistory: threadHasMoreHistory,
     remoteHistoryLoading: threadHistoryLoading,
+    remoteHistoryPrependToken: threadHistoryPrependToken,
     loadRemoteHistory: loadEarlierThreadHistory,
     scrollDeps: {
       contentKey: scrollContentKey,
       streaming: Boolean(live.trim() || liveReasoning.trim()),
-      userTurnKey: currentTurnUserId ?? ''
+      userTurnKey
     }
   })
   const visibleTurns = useMemo(
@@ -401,6 +415,7 @@ export function MessageTimeline({
           ) : null}
         </div>
       ) : null}
+      <TimelinePrependAnchor containerRef={containerRef} contentRef={contentRef} prependCommit={prependCommit}>
       <div ref={contentRef} className={`ds-message-timeline-content ds-chat-column-inset ds-chat-content-max-width mx-auto flex w-full min-w-0 flex-col ${compactCards ? 'gap-5' : 'gap-8'} pt-8 ${
         timelineBottomPaddingClass()
       }`}>
@@ -495,6 +510,7 @@ export function MessageTimeline({
               }}
               className="scroll-mt-6"
               data-turn-id={turn.turnId}
+              data-timeline-turn-key={turnKey}
               data-extension-message-context
               onContextMenu={(event) => {
                 const attachmentItem = event.target instanceof Element
@@ -594,7 +610,7 @@ export function MessageTimeline({
           )
         })}
 
-        {activeThreadId && !busy && threadLoadingId !== activeThreadId && !activeThread?.historyRefId ? <RoomWardrobeDropCard threadId={activeThreadId} /> : null}
+        {activeThreadId && !busy && threadLoadingId !== activeThreadId && !activeThread?.historyRefId ? <RemoteWardrobeDropCard threadId={activeThreadId} /> : null}
         {activeThread?.historyRefId && turns.length > 0 && isSourceHistoryTurn(turns[turns.length - 1]!) ? <SourceHistoryBoundary /> : null}
         {forkPointIndex !== undefined &&
         forkPointIndex === turns.length &&
@@ -648,8 +664,8 @@ export function MessageTimeline({
             })()}
           />
         ) : null}
-        <div ref={endRef} aria-hidden className="h-px w-full shrink-0" />
       </div>
+      </TimelinePrependAnchor>
       {messageSelectionToolbar && surface !== 'mobile' ? <MessageSelectionToolbar containerRef={containerRef} surface="main" /> : null}
       {onExtensionCommand ? (
         <DeclarativeContextMenuOverlay
@@ -678,7 +694,10 @@ export function MessageTimeline({
         <button
           type="button"
           className="kun-mobile-jump-latest"
-          onClick={jumpToLatest}
+          onClick={() => {
+            resumeFollowing()
+            jumpToLatest()
+          }}
           aria-label={t('mobileJumpToLatest')}
         >
           <ArrowDown size={20} aria-hidden />

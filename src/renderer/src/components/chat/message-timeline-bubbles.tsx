@@ -4,7 +4,22 @@ import { useWorkPresentation } from '../../product-analytics/work-presentation'
 import { TimelineApprovalCard } from './TimelineApprovalCard'
 import { memo, useEffect, useState, type ReactElement, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, ChevronRight, FileEdit, GitFork, Loader2, MoreHorizontal, RotateCcw, Terminal, Wrench, Ban, TriangleAlert } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Loader2,
+  MoreHorizontal,
+  RotateCcw,
+  Wrench,
+  Ban
+} from 'lucide-react'
+import {
+  KubaiAlertTriangle as TriangleAlert,
+  KubaiFileDiff as FileEdit,
+  KubaiGitFork as GitFork,
+  KubaiTerminal as Terminal
+} from '../icons/kubai-main-icons'
 import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import { isBackgroundShellNoticeBlock, isBackgroundSubagentNoticeBlock, isWorkerUpdateNoticeBlock } from './message-timeline-turns'

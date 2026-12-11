@@ -123,6 +123,11 @@ export type HarnessTurnInput = {
   workspaceRoots?: readonly string[]
   model?: string
   reasoningEffort?: string
+  /**
+   * Native Codex speed. `priority` / `ultrafast` select Fast / Ultrafast;
+   * `default` clears a tier the Codex thread already stored.
+   */
+  serviceTier?: string
   /** Deterministic handoff brief when the native session is fresh. */
   handoffBrief?: string
   /** Portable transcript when no handoff brief applies. */

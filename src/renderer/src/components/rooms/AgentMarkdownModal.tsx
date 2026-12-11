@@ -1,9 +1,12 @@
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Copy, Download, Upload } from 'lucide-react'
+import { Copy, Upload } from 'lucide-react'
+import { KubaiDownload as Download } from '../icons/kubai-main-icons'
+import type { AgentIdentity } from '@shared/rooms-api'
 import { RoomModal } from './RoomModal'
 import { agentPath } from './agent-client'
 import { roomRequestId, roomsRequest } from './rooms-client'
+import './agents.css'
 
 type MarkdownBundle = {
   agentId: string
@@ -19,6 +22,7 @@ type MarkdownBundle = {
 
 type ImportResult = {
   profileUpdated: boolean
+  agent?: AgentIdentity
   memory: { candidatesCreated: number; skippedDuplicates: number; skippedFiltered: number; truncated: boolean }
 }
 
@@ -46,6 +50,8 @@ export function AgentMarkdownModal({ agentId, onClose, onImported }: {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
+  const soulFileRef = useRef<HTMLInputElement>(null)
+  const memoryFileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     let active = true
@@ -56,13 +62,35 @@ export function AgentMarkdownModal({ agentId, onClose, onImported }: {
     return () => { active = false }
   }, [agentId])
 
-  const readFile = async (event: ChangeEvent<HTMLInputElement>, target: 'soul' | 'memory') => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
+  const loadFile = async (file: File | undefined, target: 'soul' | 'memory') => {
     if (!file) return
     const text = await file.text()
     if (target === 'soul') setSoulInput(text)
     else setMemoryInput(text)
+  }
+
+  const onFileInput = async (event: ChangeEvent<HTMLInputElement>, target: 'soul' | 'memory') => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    await loadFile(file, target)
+  }
+
+  const onDropFile = async (event: DragEvent<HTMLTextAreaElement>, target: 'soul' | 'memory') => {
+    const file = event.dataTransfer.files?.[0]
+    if (!file) return
+    event.preventDefault()
+    await loadFile(file, target)
+  }
+
+  const copyActive = async () => {
+    setError('')
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
+      await navigator.clipboard.writeText(activeText)
+      setStatus(t('agentsMarkdownCopied', { file: activeFilename }))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
   }
 
   const runImport = async () => {
@@ -104,14 +132,14 @@ export function AgentMarkdownModal({ agentId, onClose, onImported }: {
         <button type="button" aria-current={mode === 'import' ? 'page' : undefined} onClick={() => setMode('import')}>{t('agentsMarkdownImport')}</button>
       </nav>
       {mode === 'export' ? <>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex gap-2">
-            <button type="button" className="rooms-run-secondary text-xs" aria-pressed={fileTab === 'soul'} onClick={() => setFileTab('soul')}>SOUL.md</button>
-            <button type="button" className="rooms-run-secondary text-xs" aria-pressed={fileTab === 'memory'} onClick={() => setFileTab('memory')}>MEMORY.md ({bundle?.memoryCount ?? 0})</button>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-border pb-1">
+          <nav className="memory-section-tabs !my-0 !border-b-0" aria-label={t('agentsMarkdownExport')}>
+            <button type="button" aria-current={fileTab === 'soul' ? 'page' : undefined} onClick={() => setFileTab('soul')}>SOUL.md</button>
+            <button type="button" aria-current={fileTab === 'memory' ? 'page' : undefined} onClick={() => setFileTab('memory')}>MEMORY.md ({bundle?.memoryCount ?? 0})</button>
+          </nav>
           <div className="flex gap-2">
             <button type="button" className="rooms-run-secondary inline-flex items-center gap-1 text-xs" disabled={!bundle}
-              onClick={() => { void navigator.clipboard?.writeText(activeText); setStatus(t('agentsMarkdownCopied', { file: activeFilename })) }}>
+              onClick={() => void copyActive()}>
               <Copy size={12} aria-hidden="true" /><span>{t('agentsMarkdownCopy')}</span>
             </button>
             <button type="button" className="rooms-run-primary inline-flex items-center gap-1 text-xs" disabled={!bundle}
@@ -123,22 +151,34 @@ export function AgentMarkdownModal({ agentId, onClose, onImported }: {
         <textarea readOnly rows={14} value={bundle ? activeText : t('roomsLoading')}
           className="w-full rounded-lg border border-ds-border bg-ds-main p-2.5 font-mono text-xs text-ds-ink" />
       </> : <>
-        <label className="block space-y-1">
-          <span className="flex items-center justify-between text-xs font-medium text-ds-ink">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-medium text-ds-ink">
             <span>SOUL.md ({t('agentsMarkdownOptional')})</span>
-            <input type="file" accept=".md,.markdown,text/markdown,text/plain" className="text-xs" onChange={(e) => void readFile(e, 'soul')} />
-          </span>
-          <textarea rows={6} value={soulInput} onChange={(e) => setSoulInput(e.target.value)} placeholder={t('agentsMarkdownSoulPlaceholder')}
+            <input ref={soulFileRef} type="file" hidden accept=".md,.markdown,text/markdown,text/plain" onChange={(e) => void onFileInput(e, 'soul')} />
+            <button type="button" className="rooms-run-secondary inline-flex items-center gap-1 text-xs"
+              onClick={() => soulFileRef.current?.click()}>
+              <Upload size={11} aria-hidden="true" /><span>{t('agentsMarkdownChooseFile')}</span>
+            </button>
+          </div>
+          <textarea rows={6} value={soulInput} onChange={(e) => setSoulInput(e.target.value)}
+            onDragOver={(e) => e.preventDefault()} onDrop={(e) => void onDropFile(e, 'soul')}
+            placeholder={t('agentsMarkdownSoulPlaceholder')}
             className="w-full rounded-lg border border-ds-border bg-ds-main p-2 font-mono text-xs text-ds-ink" />
-        </label>
-        <label className="block space-y-1">
-          <span className="flex items-center justify-between text-xs font-medium text-ds-ink">
+        </div>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-medium text-ds-ink">
             <span>MEMORY.md ({t('agentsMarkdownOptional')})</span>
-            <input type="file" accept=".md,.markdown,text/markdown,text/plain" className="text-xs" onChange={(e) => void readFile(e, 'memory')} />
-          </span>
-          <textarea rows={6} value={memoryInput} onChange={(e) => setMemoryInput(e.target.value)} placeholder={t('agentsMarkdownMemoryPlaceholder')}
+            <input ref={memoryFileRef} type="file" hidden accept=".md,.markdown,text/markdown,text/plain" onChange={(e) => void onFileInput(e, 'memory')} />
+            <button type="button" className="rooms-run-secondary inline-flex items-center gap-1 text-xs"
+              onClick={() => memoryFileRef.current?.click()}>
+              <Upload size={11} aria-hidden="true" /><span>{t('agentsMarkdownChooseFile')}</span>
+            </button>
+          </div>
+          <textarea rows={6} value={memoryInput} onChange={(e) => setMemoryInput(e.target.value)}
+            onDragOver={(e) => e.preventDefault()} onDrop={(e) => void onDropFile(e, 'memory')}
+            placeholder={t('agentsMarkdownMemoryPlaceholder')}
             className="w-full rounded-lg border border-ds-border bg-ds-main p-2 font-mono text-xs text-ds-ink" />
-        </label>
+        </div>
         <p className="rooms-run-note">{t('agentsMarkdownImportGovernance')}</p>
         <button type="button" className="rooms-run-primary inline-flex items-center gap-1.5"
           disabled={busy || (!soulInput.trim() && !memoryInput.trim())} onClick={() => void runImport()}>

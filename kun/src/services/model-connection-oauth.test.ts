@@ -1,15 +1,49 @@
+import type { Server } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExtensionCredentialStore } from './extension-credential-store.js'
 import { ModelConnectionRegistry } from './model-connection-registry.js'
 import { ModelConnectionOAuthService } from './model-connection-oauth.js'
 
 const roots: string[] = []
+beforeEach(() => {
+  vi.stubEnv('KUN_MANAGER_BASE_URL', '')
+  vi.stubEnv('KUN_MANAGER_TOKEN', '')
+  vi.stubEnv('KUN_MANAGER_DATA_DIR', '')
+})
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
+
+function dispatchCallback(
+  server: Server,
+  input: { method: string; url: string; host?: string }
+): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+  return new Promise((resolve) => {
+    let status = 200
+    const headers: Record<string, string> = {}
+    const response = {
+      writeHead(code: number, nextHeaders?: Record<string, string>) {
+        status = code
+        for (const [key, value] of Object.entries(nextHeaders ?? {})) {
+          headers[key.toLowerCase()] = value
+        }
+        return response
+      },
+      end(body = '') {
+        resolve({ status, headers, body: String(body) })
+      }
+    }
+    server.emit('request', {
+      method: input.method,
+      url: input.url,
+      headers: input.host !== undefined ? { host: input.host } : {}
+    } as never, response as never)
+  })
+}
 
 function jwt(claims: Record<string, unknown>): string {
   return `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x`
@@ -187,5 +221,271 @@ describe('ModelConnectionOAuthService', () => {
     expect(JSON.stringify(completed)).not.toContain('browser-code-secret')
     expect(JSON.stringify(completed)).not.toContain('grok-refresh-secret')
     service.close()
+  })
+
+  it('rejects off-origin Grok OIDC endpoints and requires redirect:error on OAuth fetches', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-oauth-grok-origin-'))
+    roots.push(dataDir)
+    const registry = new ModelConnectionRegistry({
+      dataDir,
+      credentials: new ExtensionCredentialStore({ dataDir, profileId: 'oauth-test' })
+    })
+    await registry.initialize()
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({
+        authorization_endpoint: 'https://evil.example/authorize',
+        token_endpoint: 'https://auth.x.ai/oauth/token'
+      }))
+      .mockResolvedValueOnce(Response.json({
+        authorization_endpoint: 'https://auth.x.ai/authorize',
+        token_endpoint: 'http://auth.x.ai/oauth/token'
+      }))
+    const service = new ModelConnectionOAuthService({ registry, fetch: fetchMock })
+
+    await expect(service.start({ expectedRevision: 0, provider: 'grok' }))
+      .rejects.toThrow('https://auth.x.ai')
+    await expect(service.start({ expectedRevision: 0, provider: 'grok' }))
+      .rejects.toThrow('https://auth.x.ai')
+    expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe('error')
+    service.close()
+  })
+
+  it('requires matching state on pasted callback URLs while allowing raw code paste and rejects expired submit', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-oauth-grok-submit-'))
+    roots.push(dataDir)
+    const registry = new ModelConnectionRegistry({
+      dataDir,
+      credentials: new ExtensionCredentialStore({ dataDir, profileId: 'oauth-test' })
+    })
+    await registry.initialize()
+    let now = 1_000_000
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({
+        authorization_endpoint: 'https://auth.x.ai/authorize',
+        token_endpoint: 'https://auth.x.ai/oauth/token'
+      }))
+      .mockResolvedValueOnce(Response.json({
+        access_token: jwt({ sub: 'grok-user' }),
+        refresh_token: 'grok-refresh',
+        expires_in: 3600
+      }))
+      .mockResolvedValueOnce(Response.json({
+        authorization_endpoint: 'https://auth.x.ai/authorize',
+        token_endpoint: 'https://auth.x.ai/oauth/token'
+      }))
+    const service = new ModelConnectionOAuthService({ registry, fetch: fetchMock, now: () => now })
+
+    const started = await service.start({ expectedRevision: 0, provider: 'grok' })
+    await expect(service.submit(started.sessionId, 'http://127.0.0.1:65535/callback?code=abc'))
+      .rejects.toThrow('state mismatch')
+    await expect(service.submit(started.sessionId, '?code=abc&state=wrong'))
+      .rejects.toThrow('state mismatch')
+    const rawCompleted = await service.submit(started.sessionId, 'raw-auth-code')
+    expect(rawCompleted.status).toBe('connected')
+
+    const second = await service.start({ expectedRevision: rawCompleted.snapshot!.revision, provider: 'grok' })
+    now += 11 * 60 * 1000
+    await expect(service.submit(second.sessionId, 'raw-code-after-expiry'))
+      .rejects.toThrow('expired')
+
+    // Expired/terminal sessions are pruned when starting a new session.
+    const thirdFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      device_auth_id: 'd1', user_code: 'WXYZ', interval: 1
+    }))
+    fetchMock.mockImplementationOnce(thirdFetch)
+    await service.start({ expectedRevision: rawCompleted.snapshot!.revision, provider: 'chatgpt' })
+    await expect(service.status(started.sessionId)).rejects.toThrow('not found')
+    await expect(service.status(second.sessionId)).rejects.toThrow('not found')
+    service.close()
+  })
+
+  it('hardens the Grok loopback callback server and deduplicates concurrent status commits', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-oauth-grok-cb-'))
+    roots.push(dataDir)
+    const registry = new ModelConnectionRegistry({
+      dataDir,
+      credentials: new ExtensionCredentialStore({ dataDir, profileId: 'oauth-test' })
+    })
+    await registry.initialize()
+    const connectSpy = vi.spyOn(registry, 'connectAuthenticated')
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({
+        authorization_endpoint: 'https://auth.x.ai/authorize',
+        token_endpoint: 'https://auth.x.ai/oauth/token'
+      }))
+      .mockResolvedValueOnce(Response.json({
+        access_token: jwt({ sub: 'grok-user', email: 'grok@example.com' }),
+        refresh_token: 'grok-refresh-secret',
+        expires_in: 3600
+      }))
+    const service = new ModelConnectionOAuthService({ registry, fetch: fetchMock })
+    try {
+      const started = await service.start({ expectedRevision: 0, provider: 'grok' })
+      const authUrl = new URL(started.url!)
+      const redirectUrl = new URL(authUrl.searchParams.get('redirect_uri')!)
+      const state = authUrl.searchParams.get('state')!
+      const server = (service as unknown as {
+        sessions: Map<string, { server?: Server }>
+      }).sessions.get(started.sessionId)!.server!
+
+      // Non-GET rejected with 405 and security headers.
+      const postResp = await dispatchCallback(server, {
+        method: 'POST',
+        url: '/callback',
+        host: redirectUrl.host
+      })
+      expect(postResp.status).toBe(405)
+      expect(postResp.headers['cache-control']).toBe('no-store')
+      expect(postResp.headers['referrer-policy']).toBe('no-referrer')
+      expect(postResp.headers['content-security-policy']).toBe("default-src 'none'")
+
+      // DNS-rebinding / mismatched Host header is rejected with 400.
+      const badHostResp = await dispatchCallback(server, {
+        method: 'GET',
+        url: `/callback?code=cb-code&state=${state}`,
+        host: `evil.example:${redirectUrl.port}`
+      })
+      expect(badHostResp.status).toBe(400)
+
+      // Wrong state is rejected without consuming the transaction.
+      const badStateResp = await dispatchCallback(server, {
+        method: 'GET',
+        url: '/callback?code=cb-code&state=wrong-state',
+        host: redirectUrl.host
+      })
+      expect(badStateResp.status).toBe(400)
+
+      // Unknown path returns 404 with security headers.
+      const notFoundResp = await dispatchCallback(server, {
+        method: 'GET',
+        url: '/other',
+        host: redirectUrl.host
+      })
+      expect(notFoundResp.status).toBe(404)
+      expect(notFoundResp.headers['cache-control']).toBe('no-store')
+
+      // Valid callback succeeds once and rejects replay with 409.
+      const okResp = await dispatchCallback(server, {
+        method: 'GET',
+        url: `/callback?code=cb-code&state=${state}`,
+        host: redirectUrl.host
+      })
+      expect(okResp.status).toBe(200)
+      expect(okResp.headers['cache-control']).toBe('no-store')
+      expect(okResp.headers['referrer-policy']).toBe('no-referrer')
+      expect(okResp.headers['content-security-policy']).toBe("default-src 'none'")
+
+      const replayResp = await dispatchCallback(server, {
+        method: 'GET',
+        url: `/callback?code=cb-code&state=${state}`,
+        host: redirectUrl.host
+      })
+      expect(replayResp.status).toBe(409)
+
+      // Concurrent status() calls share a single commit and both see 'connected'.
+      const [first, second] = await Promise.all([
+        service.status(started.sessionId),
+        service.status(started.sessionId)
+      ])
+      expect(first.status).toBe('connected')
+      expect(second.status).toBe('connected')
+      expect(connectSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      service.close()
+    }
+  })
+
+  it('rejects oversized OAuth JSON responses', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-oauth-oversized-'))
+    roots.push(dataDir)
+    const registry = new ModelConnectionRegistry({
+      dataDir,
+      credentials: new ExtensionCredentialStore({ dataDir, profileId: 'oauth-test' })
+    })
+    await registry.initialize()
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response('x'.repeat(1024 * 1024 + 16), { status: 200 })
+    )
+    const service = new ModelConnectionOAuthService({ registry, fetch: fetchMock })
+    await expect(service.start({ expectedRevision: 0, provider: 'grok' }))
+      .rejects.toThrow(/maximum allowed size/i)
+    service.close()
+  })
+
+  it('finishes failed Grok callback sessions, unlocks submit on exchange errors, and aborts pending Claude sessions on close', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-oauth-lifecycle-'))
+    roots.push(dataDir)
+    const registry = new ModelConnectionRegistry({
+      dataDir,
+      credentials: new ExtensionCredentialStore({ dataDir, profileId: 'oauth-test' })
+    })
+    await registry.initialize()
+
+    const fetchMock = vi.fn<typeof fetch>()
+      // 1. Grok callback failure finishes session.
+      .mockResolvedValueOnce(Response.json({
+        authorization_endpoint: 'https://auth.x.ai/authorize',
+        token_endpoint: 'https://auth.x.ai/oauth/token'
+      }))
+      .mockResolvedValueOnce(new Response('bad grant', { status: 400 }))
+      // 2. Grok submit failure resets exchanging lock so user can retry.
+      .mockResolvedValueOnce(Response.json({
+        authorization_endpoint: 'https://auth.x.ai/authorize',
+        token_endpoint: 'https://auth.x.ai/oauth/token'
+      }))
+      .mockResolvedValueOnce(new Response('invalid_grant', { status: 400 }))
+      .mockResolvedValueOnce(Response.json({
+        access_token: jwt({ sub: 'grok-retry' }),
+        refresh_token: 'grok-refresh-retry',
+        expires_in: 3600
+      }))
+
+    let resolveLateToken!: (token: string) => void
+    let capturedSignal: AbortSignal | undefined
+    const claude = {
+      status: vi.fn(async () => ({ installed: true, status: 'done' as const, receivedBytes: 0, totalBytes: 0 })),
+      install: vi.fn(),
+      setupToken: vi.fn((_timeoutMs?: number, signal?: AbortSignal) => {
+        capturedSignal = signal
+        return new Promise<string>((resolve) => { resolveLateToken = resolve })
+      })
+    }
+    const service = new ModelConnectionOAuthService({ registry, fetch: fetchMock, claude: claude as never })
+    try {
+      const cbSession = await service.start({ expectedRevision: 0, provider: 'grok' })
+      const authUrl = new URL(cbSession.url!)
+      const redirectUrl = new URL(authUrl.searchParams.get('redirect_uri')!)
+      const state = authUrl.searchParams.get('state')!
+      const server = (service as unknown as {
+        sessions: Map<string, { server?: Server }>
+      }).sessions.get(cbSession.sessionId)!.server!
+
+      const failResp = await dispatchCallback(server, {
+        method: 'GET',
+        url: `/callback?code=bad-code&state=${state}`,
+        host: redirectUrl.host
+      })
+      expect(failResp.status).toBe(400)
+      expect((await service.status(cbSession.sessionId)).status).toBe('failed')
+
+      const submitSession = await service.start({ expectedRevision: 0, provider: 'grok' })
+      await expect(service.submit(submitSession.sessionId, 'typo-code')).rejects.toThrow('HTTP 400')
+      const retried = await service.submit(submitSession.sessionId, 'good-code')
+      expect(retried.status).toBe('connected')
+
+      const claudeSession = await service.start({ expectedRevision: retried.snapshot!.revision, provider: 'claude' })
+      expect(capturedSignal?.aborted).toBe(false)
+      const internalClaude = (service as unknown as {
+        sessions: Map<string, { claudeToken?: string; status: string }>
+      }).sessions.get(claudeSession.sessionId)!
+      service.close()
+      expect(capturedSignal?.aborted).toBe(true)
+      expect(internalClaude.status).toBe('cancelled')
+      resolveLateToken('sk-ant-oat-late-token')
+      await Promise.resolve()
+      expect(internalClaude.claudeToken).toBeUndefined()
+    } finally {
+      service.close()
+    }
   })
 })

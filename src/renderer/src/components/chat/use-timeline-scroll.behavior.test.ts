@@ -12,43 +12,51 @@ type ScrollNode = {
   scrollHeight: number
   scrollTop: number
   clientHeight: number
-  scrollIntoView: ReturnType<typeof vi.fn>
-  getBoundingClientRect: () => { height: number }
-  addEventListener: (name: string, listener: () => void) => void
+  addEventListener: (name: string, listener: (event?: unknown) => void) => void
   removeEventListener: (name: string) => void
-  listeners: Map<string, () => void>
+  listeners: Map<string, (event?: unknown) => void>
 }
 
 let latestScroll: UseTimelineScrollResult | undefined
 
-function Harness(props: { threadId: string; userTurnKey: string; contentKey: string; busy?: boolean }): ReactElement {
+type HarnessProps = {
+  threadId: string
+  userTurnKey: string
+  contentKey: string
+  busy?: boolean
+  streaming?: boolean
+  totalTurns?: number
+  remoteHistoryPrependToken?: symbol
+  loadRemoteHistory?: (token: symbol) => Promise<boolean>
+}
+
+function Harness(props: HarnessProps): ReactElement {
   const containerRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
-  const endRef = useRef<HTMLDivElement>(null)
   latestScroll = useTimelineScroll({
     containerRef,
     contentRef,
-    endRef,
     activeThreadId: props.threadId,
     pageSize: 18,
-    totalTurns: 24,
+    totalTurns: props.totalTurns ?? 24,
     busy: props.busy ?? false,
+    hasRemoteHistory: Boolean(props.loadRemoteHistory),
+    remoteHistoryPrependToken: props.remoteHistoryPrependToken,
+    loadRemoteHistory: props.loadRemoteHistory,
     scrollDeps: {
       contentKey: props.contentKey,
-      streaming: false,
+      streaming: props.streaming ?? false,
       userTurnKey: props.userTurnKey
     }
   })
   return createElement('div', { 'data-node': 'container', ref: containerRef },
-    createElement('div', { 'data-node': 'content', ref: contentRef }),
-    createElement('div', { 'data-node': 'end', ref: endRef }))
+    createElement('div', { 'data-node': 'content', ref: contentRef }))
 }
 
 describe('useTimelineScroll delayed layout behavior', () => {
   let renderer: ReactTestRenderer | undefined
   let container: ScrollNode
   let content: ScrollNode
-  let end: ScrollNode
   let resizeCallback: ((entries: Array<{ contentRect: { height: number } }>) => void) | undefined
   let frames: Array<() => void>
 
@@ -73,7 +81,6 @@ describe('useTimelineScroll delayed layout behavior', () => {
     })
     container = scrollNode(2_000, 0, 500)
     content = scrollNode(1_000, 0, 0)
-    end = scrollNode(0, 0, 0)
   })
 
   afterEach(async () => {
@@ -84,40 +91,94 @@ describe('useTimelineScroll delayed layout behavior', () => {
     vi.unstubAllGlobals()
   })
 
-  it('fences an earlier-turn restore when a new user turn is submitted', async () => {
-    await mount('thread-a', 'user-a', 'content-a')
-    flushFrames()
-    end.scrollIntoView.mockClear()
-
+  it('ignores an old history commit when a new user turn is submitted', async () => {
+    let finish: (value: boolean) => void = () => undefined
+    const loadRemoteHistory = vi.fn((_token: symbol) => new Promise<boolean>((resolve) => { finish = resolve }))
+    const remote = { loadRemoteHistory, totalTurns: 18 }
+    await mount('thread-a', 'user-a', 'content-a', false, remote)
     await act(async () => latestScroll?.loadEarlierTurns({ userInitiated: true }))
     container.scrollHeight = 2_500
-    await act(async () => {
-      renderer?.update(createElement(Harness, {
-        threadId: 'thread-a', userTurnKey: 'user-b', contentKey: 'content-b'
-      }))
-    })
-    flushFrames()
+    await update({ ...remote, remoteHistoryPrependToken: loadRemoteHistory.mock.calls[0][0], userTurnKey: 'user-b', totalTurns: 20 })
+    await act(async () => finish(true))
+    expect(latestScroll?.prependCommit).toBeNull()
+    expect(latestScroll?.visibleTurnCount).toBe(18)
+    expect(container.scrollTop).toBe(2_000)
+  })
 
-    expect(container.scrollTop).toBe(0)
-    expect(end.scrollIntoView).toHaveBeenCalled()
+  it('cancels a streaming snap on upward input before the native scroll event, then resumes only at the edge', async () => {
+    await mount('thread-a', 'user-a', 'content-a', false, { streaming: true })
+    expect(container.scrollTop).toBe(1_500)
+    container.scrollHeight = 2_050
+    await update({ streaming: true, contentKey: 'pending-delta' })
+    container.listeners.get('wheel')?.({ deltaY: -8, deltaX: 1, target: null })
+    flushFrames()
+    expect(container.scrollTop).toBe(1_500)
+
+    scroll(1_492)
+    await update({ streaming: true, contentKey: 'another-delta' })
+    scroll(1_545)
+    flushFrames()
+    expect(container.scrollTop).toBe(1_545)
+
+    scroll(1_550)
+    container.scrollHeight = 2_100
+    await update({ streaming: true, contentKey: 'at-bottom-delta' })
+    flushFrames()
+    expect(container.scrollTop).toBe(1_600)
+  })
+
+  it('does not pull in history on a scroll event from a programmatic bottom snap', async () => {
+    const loadRemoteHistory = vi.fn(async () => false)
+    container.scrollHeight = 550
+    await mount('thread-a', 'user-a', 'content-a', false, { totalTurns: 2, loadRemoteHistory })
+    container.listeners.get('scroll')?.()
+    expect(loadRemoteHistory).not.toHaveBeenCalled()
+    await act(async () => scroll(40))
+    expect(loadRemoteHistory).toHaveBeenCalledOnce()
+  })
+
+  it('anchors only the matching remote commit, including pages inside the same turn', async () => {
+    let settle: (progressed: boolean) => void = () => undefined
+    const loadRemoteHistory = vi.fn((_token: symbol) => new Promise<boolean>((resolve) => { settle = resolve }))
+    const remote = { loadRemoteHistory, totalTurns: 18 }
+    await mount('thread-a', 'user-a', 'content-a', false, remote)
+    await act(async () => latestScroll?.loadEarlierTurns({ userInitiated: true }))
+    await update({ ...remote, contentKey: 'unrelated-update', remoteHistoryPrependToken: Symbol() })
+    expect(latestScroll?.prependCommit).toBeNull()
+    await update({ ...remote, remoteHistoryPrependToken: loadRemoteHistory.mock.calls[0][0] })
+    expect(latestScroll?.prependCommit).toBe(1)
+    await act(async () => settle(true))
+    await act(async () => latestScroll?.loadEarlierTurns({ userInitiated: true }))
+    await update({ ...remote, remoteHistoryPrependToken: loadRemoteHistory.mock.calls[1][0], totalTurns: 23 })
+    expect(latestScroll?.visibleTurnCount).toBe(23)
+    await act(async () => settle(true))
+    expect(loadRemoteHistory).toHaveBeenCalledTimes(2)
+  })
+
+  it('releases a failed history request without moving the viewport or locking out another request', async () => {
+    const loadRemoteHistory = vi.fn(async () => false)
+    await mount('thread-a', 'user-a', 'content-a', false, { totalTurns: 18, loadRemoteHistory })
+    await act(async () => scroll(50))
+    expect(container.scrollTop).toBe(50)
+    expect(latestScroll?.prependCommit).toBeNull()
+    await act(async () => latestScroll?.loadEarlierTurns({ userInitiated: true }))
+    expect(loadRemoteHistory).toHaveBeenCalledTimes(2)
   })
 
   it('follows asynchronous content growth only while pinned to the bottom', async () => {
     await mount('thread-a', 'user-a', 'content-a')
     flushFrames()
-    end.scrollIntoView.mockClear()
-
     resizeCallback?.([{ contentRect: { height: 1_000 } }])
+    container.scrollHeight = 2_300
     resizeCallback?.([{ contentRect: { height: 1_300 } }])
     flushFrames()
-    expect(end.scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(container.scrollTop).toBe(1_800)
 
-    end.scrollIntoView.mockClear()
-    container.scrollTop = 500
-    container.listeners.get('scroll')?.()
+    scroll(500)
+    container.scrollHeight = 2_500
     resizeCallback?.([{ contentRect: { height: 1_500 } }])
     flushFrames()
-    expect(end.scrollIntoView).not.toHaveBeenCalled()
+    expect(container.scrollTop).toBe(500)
   })
 
   it('remembers user-expanded turns across thread switches even while busy', async () => {
@@ -163,18 +224,28 @@ describe('useTimelineScroll delayed layout behavior', () => {
     })).toBe('timelineShowEarlierHistory')
   })
 
-  async function mount(threadId: string, userTurnKey: string, contentKey: string, busy = false): Promise<void> {
+  async function mount(threadId: string, userTurnKey: string, contentKey: string, busy = false, options?: Partial<HarnessProps>): Promise<void> {
     await act(async () => {
-      renderer = create(createElement(Harness, { threadId, userTurnKey, contentKey, busy }), {
+      renderer = create(createElement(Harness, { threadId, userTurnKey, contentKey, busy, ...options }), {
         createNodeMock: (element) => {
           const props = element.props as Record<string, unknown>
           if (props['data-node'] === 'container') return container
           if (props['data-node'] === 'content') return content
-          if (props['data-node'] === 'end') return end
           return {}
         }
       })
     })
+  }
+
+  async function update(props: Partial<HarnessProps>): Promise<void> {
+    await act(async () => renderer?.update(createElement(Harness, {
+      threadId: 'thread-a', userTurnKey: 'user-a', contentKey: 'content-a', ...props
+    })))
+  }
+
+  function scroll(top: number): void {
+    container.scrollTop = top
+    container.listeners.get('scroll')?.()
   }
 
   function flushFrames(): void {
@@ -185,13 +256,11 @@ describe('useTimelineScroll delayed layout behavior', () => {
 })
 
 function scrollNode(scrollHeight: number, scrollTop: number, clientHeight: number): ScrollNode {
-  const listeners = new Map<string, () => void>()
+  const listeners = new Map<string, (event?: unknown) => void>()
   return {
     scrollHeight,
     scrollTop,
     clientHeight,
-    scrollIntoView: vi.fn(),
-    getBoundingClientRect: () => ({ height: scrollHeight }),
     addEventListener: (name, listener) => listeners.set(name, listener),
     removeEventListener: (name) => listeners.delete(name),
     listeners

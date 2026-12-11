@@ -16,7 +16,7 @@ export const RoomDocumentKindSchema = z.enum([
   'rule_version', 'context', 'summary', 'outcome', 'recovery', 'integration', 'read_state', 'cleanup', 'validation',
   'request_input', 'rule_bundle', 'rule_compression',
   'product_analytics', 'room_engagement', 'room_run', 'room_poll', 'room_reactions', 'room_preference', 'room_avatar', 'room_user_profile', 'room_wardrobe', 'room_wardrobe_account',
-  'room_proposal', 'room_reminder', 'room_reminder_budget', 'room_inbound_trigger', 'workbench_link',
+  'room_proposal', 'room_reminder', 'room_reminder_budget', 'room_inbound_trigger', 'workbench_link', 'github_patrol', 'github_patrol_event',
   'peer_topic', 'peer_inbox', 'peer_member', 'peer_publication', 'peer_metric', 'peer_cursor'
 ])
 export type RoomDocumentKind = z.infer<typeof RoomDocumentKindSchema>

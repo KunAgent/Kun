@@ -18,7 +18,8 @@ import {
 } from './context-cap-guard.js'
 import {
   collectWindowContextInstructions,
-  composeWindowPreflightEstimates
+  composeWindowPreflight,
+  sameItemReferences
 } from './context-window-instructions.js'
 import { svgArtifactCompletionState } from './svg-artifact-completion.js'
 import { attachmentRequestPipelineDetails } from './turn-attachment-service.js'
@@ -51,7 +52,8 @@ export class ModelStepService extends ModelStepPreparationService {
       threadId,
       turnId,
       signal,
-      stepIndex
+      stepIndex,
+      contextOverflowRetryAttempt > 0 ? { reserveModelRequest: false } : undefined
     )
     if (typeof preparation === 'string') return preparation
     const {
@@ -104,7 +106,7 @@ export class ModelStepService extends ModelStepPreparationService {
     })
     // Compaction preflight needs the non-history floor AND the full upcoming
     // request estimate so window-mode budget thresholds see real usage.
-    const { requestOverheadTokens, requestInputTokens } = composeWindowPreflightEstimates({
+    const { requestOverheadTokens, requestInputTokens, composed: preflightComposed } = composeWindowPreflight({
       threadId, turnId, model, providerId, accountId,
       reasoningEffort: modelRoute.reasoningEffort, serviceTier,
       promptCachePartition: promptCachePartition.hash,
@@ -124,13 +126,15 @@ export class ModelStepService extends ModelStepPreparationService {
     // goal records, including records for goals that later ended or changed.
     // Always restore the model-facing projection after a compaction result so
     // a CAS retry cannot resurrect an obsolete system instruction.
-    const projectCompactedGoalHistory = async (candidate: TurnItem[]): Promise<TurnItem[]> =>
-      filterGoalContextsForActiveGoal(
-        candidate,
-        planTurnSuppressesGoalContext
-          ? undefined
-          : (await this.deps.threadStore.get(threadId))?.goal
-      )
+    const projectCompactedGoalHistory = async (candidate: TurnItem[], compacted: boolean): Promise<TurnItem[]> => {
+      if (!compacted && sameItemReferences(candidate, items)) return items
+      const latest = planTurnSuppressesGoalContext
+        ? undefined
+        : await (this.deps.threadStore.getMetadata
+            ? this.deps.threadStore.getMetadata(threadId)
+            : this.deps.threadStore.get(threadId))
+      return filterGoalContextsForActiveGoal(candidate, latest?.goal)
+    }
     const firstCompaction = await this.deps.historyCompaction.compactIfNeeded({
       items,
       model,
@@ -177,10 +181,15 @@ export class ModelStepService extends ModelStepPreparationService {
       }
       return 'stop'
     }
-    let history = await projectCompactedGoalHistory(firstCompaction.history)
+    let history = await projectCompactedGoalHistory(firstCompaction.history, firstCompaction.compacted)
     let fallbackCompactionAttempted = false
     let fallbackCompactionApplied = false
     let replacedTokens = firstCompaction.replacedTokens
+    const canReusePreflight =
+      !firstCompaction.compacted &&
+      windowContextInstructions.length === 0 &&
+      skillContextInstructions.length === 0 &&
+      sameItemReferences(history, items)
     let composedRequest = await composeForwardedModelRequest({
       history,
       threadId,
@@ -204,6 +213,7 @@ export class ModelStepService extends ModelStepPreparationService {
       immutablePrefix: this.deps.prefix,
       tokenEconomy: this.deps.tokenEconomy,
       turnAttachments: this.deps.turnAttachments,
+      ...(canReusePreflight ? { preflightComposed } : {}),
       signal
     })
     if (signal.aborted) return 'aborted'
@@ -244,7 +254,7 @@ export class ModelStepService extends ModelStepPreparationService {
         reserveModelRequest: () => this.deps.budgetGate.reserveAdditionalModelRequest(threadId, turnId)
       })
       if (signal.aborted) return 'aborted'
-      history = await projectCompactedGoalHistory(fallbackCompaction.history)
+      history = await projectCompactedGoalHistory(fallbackCompaction.history, fallbackCompaction.compacted)
       // The fallback may have transitioned to a NEW window: re-collect from
       // the REBUILT history so the retried request never carries stale init.
       windowContextInstructions = collectWindowContextInstructions(history, fallbackCompaction.notice ?? firstCompaction.notice)

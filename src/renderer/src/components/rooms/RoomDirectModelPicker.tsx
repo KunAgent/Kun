@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { RotateCcw } from 'lucide-react'
+import { KubaiSliders as SlidersHorizontal } from '../icons/kubai-main-icons'
 import type { Room } from '@shared/rooms-api'
 import { useChatStore } from '../../store/chat-store'
 import { isKunModelProviderGroup } from '../../lib/kun-model-provider-groups'

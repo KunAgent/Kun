@@ -73,12 +73,14 @@ const CLAUDE_KUN_TOOL_INSTRUCTION = [
 
 import type { AgentSdkRuntimeFactoryDeps } from './agent-sdk-runtime-factory-contracts.js'
 import type { AgentSdkFactoryContext } from './agent-sdk-runtime-factory-context.js'
+import { claudeModelContextWindowFallback, shouldRebaseForShrinkingWindow } from '../shrinking-window-rebase.js'
+import { isBareNativeSlashCommand, isPureCompactSlashCommand } from '../../session/native-slash-command.js'
 
 export function createAgentSdkTurnRuntimeDeps(
   deps: AgentSdkRuntimeFactoryDeps,
   context: AgentSdkFactoryContext
 ): Pick<SdkRuntimeDeps, 'handlesProvider' | 'loadTurnContext'> {
-  const { sessionIdsByTurn, sessionPreparationsByTurn, sessionGoalContextKeysByTurn, handoffBriefDigestsByTurn, skillTurnKey, nowIso, toolBridge, resolveImages } = context
+  const { sessionIdsByTurn, sessionPreparationsByTurn, sessionGoalContextKeysByTurn, handoffBriefDigestsByTurn, observedModelWindows, availableCommandsByThread, skillTurnKey, nowIso, toolBridge, resolveImages } = context
   return {
     handlesProvider: (providerId) => {
       if (providerId && deps.agentSdkProviderIds.has(providerId)) return true
@@ -368,6 +370,21 @@ export function createAgentSdkTurnRuntimeDeps(
       let preparation: DelegatedSessionPreparation | undefined
       let claudeConfigDir: string | undefined
       if (deps.sessionCoordinator) {
+        const targetWindow = observedModelWindows.get('claude-code', model) ??
+          claudeModelContextWindowFallback(model) ??
+          deps.contextProfile?.(model ?? 'claude-default', providerId || undefined)?.contextWindowTokens
+        const rebaseForWindow = model
+          ? await shouldRebaseForShrinkingWindow({
+              threadId,
+              providerKind: 'agent-sdk',
+              providerId: providerId || 'default',
+              requestedModel: model,
+              targetWindow,
+              store: deps.sessionCoordinator.store,
+              loadLatestContextSnapshot: () =>
+                deps.sessionStore.loadLatestContextSnapshot?.(threadId, Number.MAX_SAFE_INTEGER) ?? Promise.resolve(null)
+            })
+          : false
         preparation = await deps.sessionCoordinator.prepare({
           threadId,
           route: {
@@ -393,7 +410,7 @@ export function createAgentSdkTurnRuntimeDeps(
             // changes still rebase via `route.providerId` and
             // `route.credentialIdentity`, while omitting `model` keeps the
             // CLI default in its own session.
-            ...(model ? { modelScope: 'session' as const } : {}),
+            ...(model ? { modelScope: (rebaseForWindow ? 'pinned' : 'session') as 'pinned' | 'session' } : {}),
             capabilityFingerprint: delegatedCapabilityFingerprint({
               systemPrompt: deps.prefix.systemPrompt,
               threadPersona: thread.systemPrompt?.trim() || '',
@@ -476,10 +493,39 @@ export function createAgentSdkTurnRuntimeDeps(
         turnId,
         occurredAt: turn.createdAt
       })
+      const hasHandoffOrTranscript = Boolean(turnHandoff?.brief.text?.trim() || historyTranscript?.trim())
+      let bareNativeCommand = false
+      if (modelUserText.trim().startsWith('/') && !hasHandoffOrTranscript && images.length === 0) {
+        let advertised = availableCommandsByThread.get(threadId)
+        if (advertised === undefined && deps.sessionStore.loadLatestHarnessSessionState) {
+          const persisted = await deps.sessionStore.loadLatestHarnessSessionState(threadId, Number.MAX_SAFE_INTEGER).catch(() => null)
+          if (persisted?.harnessId === 'claude-code' && persisted.commands !== undefined) {
+            advertised = persisted.commands
+          }
+        }
+        const fileReferences = userItem?.kind === 'user_message' ? userItem.fileReferences : undefined
+        bareNativeCommand = advertised !== undefined
+          ? isBareNativeSlashCommand({
+              userText: modelUserText,
+              availableCommands: advertised,
+              hasHandoffOrTranscript,
+              images,
+              fileReferences
+            })
+          : Boolean(preparation?.resumed) && isPureCompactSlashCommand({
+              userText: modelUserText,
+              images,
+              fileReferences
+            })
+        if (bareNativeCommand && preparation) {
+          preparation.instructionDigest = preparation.synchronizedInstructionDigest
+        }
+      }
       return {
         workspace: workspaceRoots.primary,
         additionalWorkspaces: workspaceRoots.extras,
-        userText: modelUserText,
+        userText: bareNativeCommand ? modelUserText.trim() : modelUserText,
+        ...(bareNativeCommand ? { preserveExactUserPrompt: true } : {}),
         threadPersona: thread.systemPrompt?.trim() || undefined,
         approvalPolicy,
         sandboxMode,

@@ -420,4 +420,70 @@ describe('built-in reasoning compatibility profiles', () => {
       model: 'x-ai/grok-4.2-fast-non-reasoning'
     }).reasoning).toBeUndefined()
   })
+
+  it.each([
+    ['models/gemini-4-hydrogen', ['low', 'medium', 'high', 'xhigh'], 'high', undefined],
+    ['gemini-4-neon', ['low', 'medium', 'high', 'xhigh'], 'high', undefined],
+    ['models/gemini-4-carbon', ['low', 'medium', 'high'], 'medium', undefined],
+    ['models/gemini-4-argon', ['low', 'medium', 'high'], 'medium', undefined],
+    ['models/gemini-3-pro-preview', ['low', 'high'], 'high', undefined],
+    ['models/gemini-3.5-flash-lite', ['low', 'medium', 'high'], 'low', undefined],
+    ['models/gemini-3.1-pro-preview', ['low', 'medium', 'high'], 'high', undefined],
+    ['models/gemini-3-flash-preview', ['low', 'medium', 'high'], 'medium', undefined],
+    ['models/gemini-2.5-pro', ['low', 'medium', 'high'], 'high', undefined],
+    ['models/gemini-2.5-flash', ['off', 'low', 'medium', 'high'], 'medium', { off: 'none', low: 'low', medium: 'medium', high: 'high' }],
+    ['models/gemini-2.5-flash-lite', ['off', 'low', 'medium', 'high'], 'off', { off: 'none', low: 'low', medium: 'medium', high: 'high' }]
+  ])('declares Google Gemini API vision, 1M window, and reasoning efforts for %s', (
+    model,
+    supportedEfforts,
+    defaultEffort,
+    effortMapping
+  ) => {
+    const capabilities = modelCapabilitiesForProviderModel({
+      providerId: 'gemini-api',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      kind: 'http',
+      model
+    })
+    expect(capabilities).toMatchObject({
+      contextWindowTokens: 1_048_576,
+      inputModalities: ['text', 'image'],
+      messageParts: ['text', 'image_url'],
+      supportsToolCalling: true,
+      supportsReasoning: true,
+      reasoning: {
+        supportedEfforts,
+        defaultEffort,
+        requestProtocol: 'openai-chat-completions',
+        ...(effortMapping ? { effortMapping } : {})
+      }
+    })
+    expect(capabilities.evidence?.reasoning?.status).toBe('declared')
+    expect(capabilities.evidence?.contextWindowTokens?.status).toBe('declared')
+  })
+
+  it('excludes non-thinking Gemini variants and untrusted endpoints from Gemini API defaults', () => {
+    const base = {
+      providerId: 'gemini-api',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      kind: 'http' as const
+    }
+    for (const model of ['models/gemini-2.0-flash', 'models/gemini-2.5-flash-image', 'models/gemini-2.5-flash-preview-tts', 'models/gemma-3-27b-it']) {
+      expect(modelCapabilitiesForProviderModel({ ...base, model }).reasoning).toBeUndefined()
+    }
+    for (const bad of [
+      { providerId: 'gemini-api', presetSource: 'gemini-api', baseUrl: 'https://relay.example/v1' },
+      { providerId: 'custom', baseUrl: 'https://generativelanguage.googleapis.com.attacker.test/v1beta/openai' },
+      { providerId: 'gemini-api', baseUrl: base.baseUrl, endpoints: { chat_completions: 'https://relay.example/v1' } }
+    ]) {
+      const capabilities = modelCapabilitiesForProviderModel({ ...bad, model: 'models/gemini-4-hydrogen' })
+      expect(capabilities.reasoning).toBeUndefined()
+      expect(capabilities.evidence?.contextWindowTokens?.status).toBe('unknown')
+    }
+    expect(modelCapabilitiesForProviderModel({
+      providerId: 'my-google',
+      baseUrl: base.baseUrl,
+      model: 'models/gemini-4-hydrogen'
+    }).reasoning?.supportedEfforts).toEqual(['low', 'medium', 'high', 'xhigh'])
+  })
 })

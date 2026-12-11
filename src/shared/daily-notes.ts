@@ -1,7 +1,7 @@
 import type { AppLocale } from './app-locales'
 import type { DailyNoteSaveResult, DailyNoteSnapshot } from '../../kun/src/contracts/daily-notes'
 
-export { isNoteDay, localNoteDay } from '../../kun/src/contracts/daily-notes'
+export { dayFromDailyNoteUrl, isNoteDay, localNoteDay } from '../../kun/src/contracts/daily-notes'
 export type { DailyNoteSaveResult, DailyNoteSnapshot }
 
 import type { DailyNotesAttachmentsBridge } from './daily-notes-attachments'

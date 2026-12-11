@@ -242,7 +242,7 @@ describe('FileMemoryFeedbackStore', () => {
     expect(await afterRestart.append(afterEvents[1]!)).toBe('replayed')
   })
 
-  it('stops feedback growth at the configured hard capacity', async () => {
+  it('stops feedback growth at the configured hard capacity for uncompactable explicit events', async () => {
     const root = await temporaryRoot()
     const store = new FileMemoryFeedbackStore({
       dataDir: root,
@@ -251,7 +251,13 @@ describe('FileMemoryFeedbackStore', () => {
     let rejected = false
     for (let index = 0; index < 12; index += 1) {
       try {
-        await store.append(largeRetrieved(index))
+        await store.append(MemoryFeedbackEvent.parse({
+          schemaVersion: 1,
+          id: `evt_confirmed_${index}`,
+          kind: 'confirmed',
+          memoryId: 'mem_1',
+          occurredAt: `2026-09-15T00:00:${String(index).padStart(2, '0')}.000Z`
+        }))
       } catch (error) {
         expect(String(error)).toMatch(/storage capacity|checkpoint exceeds/u)
         rejected = true
@@ -260,6 +266,46 @@ describe('FileMemoryFeedbackStore', () => {
     }
     expect(rejected).toBe(true)
     expect(await store.diagnostics()).toMatchObject({ state: 'degraded' })
+  })
+
+  it('prunes old retrieved receipts into compact JSON checkpoints without deadlocking writes', async () => {
+    const root = await temporaryRoot()
+    const tightConfig = { ...compactingConfig, maxTotalBytes: 1_600 }
+    const store = new FileMemoryFeedbackStore({
+      dataDir: root,
+      config: tightConfig,
+      nowIso: () => '2026-09-15T02:00:00.000Z'
+    })
+    const explicit = MemoryFeedbackEvent.parse({
+      schemaVersion: 1,
+      id: 'evt_confirmed_keep',
+      kind: 'confirmed',
+      memoryId: 'mem_1',
+      occurredAt: '2026-09-15T00:00:00.000Z'
+    })
+    await store.append(explicit)
+
+    const events = Array.from({ length: 30 }, (_, index) => largeRetrieved(index))
+    for (const event of events) {
+      expect(await store.append(event)).toBe('appended')
+    }
+
+    const rawCheckpoint = await readFile(join(root, 'memory-feedback', 'checkpoint.json'), 'utf8')
+    expect(rawCheckpoint.trimEnd().includes('\n')).toBe(false)
+    expect(Buffer.byteLength(rawCheckpoint, 'utf8')).toBeLessThanOrEqual(tightConfig.maxTotalBytes)
+    const checkpoint = MemoryFeedbackCheckpoint.parse(JSON.parse(rawCheckpoint))
+    expect(checkpoint.eventReceipts.some((r) => r.id === explicit.id)).toBe(true)
+    expect(checkpoint.eventReceipts.length).toBeLessThan(events.length + 1)
+
+    const restarted = new FileMemoryFeedbackStore({ dataDir: root, config: tightConfig })
+    await restarted.ready()
+    expect(await restarted.aggregate('mem_1')).toMatchObject({
+      retrievalCount: 30,
+      confirmationCount: 1
+    })
+    expect(await restarted.append(explicit)).toBe('replayed')
+    expect(await restarted.append(events.at(-1)!)).toBe('replayed')
+    expect(await restarted.diagnostics()).toMatchObject({ state: 'ready' })
   })
 
   it('observes appends from a second store sharing the same ledger', async () => {

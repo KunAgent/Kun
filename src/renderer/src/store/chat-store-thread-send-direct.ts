@@ -4,7 +4,7 @@ import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
 import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import { currentCodeWorkspaceRoot } from './chat-store-current-workspace'
-import { saveQueuedMessagesForThread } from './queued-message-persistence'
+import { queuedMessagesForThread, saveQueuedMessagesForThread } from './queued-message-persistence'
 import { runtimePromptForSurface } from './chat-store-send-prompt'
 import { currentTurnStartGeneration } from './turn-start-fence'
 import {
@@ -26,6 +26,7 @@ import {
 } from './chat-store-runtime'
 import { ensureRuntimeProviderForSend, subscribeThreadEventsWithRecovery } from './chat-store-thread-action-helpers'
 import { settleAcceptedTurnAfterNavigation } from './chat-store-thread-send-navigation'
+import { invalidateThreadSnapshot } from './thread-snapshot-cache'
 import { useTopicBriefStore } from '../topic-brief/topic-brief-store'
 import { startWorkspaceCheckpointSnapshot } from './chat-store-thread-send-checkpoint'
 import { mergeThreadDesignProfile } from '../design/design-locked-profile'
@@ -175,11 +176,13 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
           return cancelStaleAdeDraftSend(context, previous, userBlockId, runtime.persistActiveQueuedMessages)
         }
         if (!workspaceRoot) {
-          set({
-            ...preSendSnapshotPatch(previous),
-            error: i18n.t('common:workspaceRequiredToCreateThread')
-          })
-          runtime.persistActiveQueuedMessages()
+          if (get().activeThreadId === previous.activeThreadId && get().currentTurnUserId === userBlockId) {
+            set({
+              ...preSendSnapshotPatch(previous),
+              error: i18n.t('common:workspaceRequiredToCreateThread')
+            })
+            runtime.persistActiveQueuedMessages()
+          }
           return false
         }
         if (adeDraft && !(await validateAdeDraftWorkspace(
@@ -207,6 +210,21 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
         await useTopicBriefStore.getState().applyDraftAutopilotToCreatedThread(threadId, displayText)
         if (composerModel && !queuedModelWouldOverwriteUserSelection(queued, threadId, composerModel)) {
           rememberSubmittedComposerRoute(threadId, input)
+        }
+        if (get().activeThreadId !== previous.activeThreadId || get().currentTurnUserId !== userBlockId) {
+          if (createdThread) {
+            set((s) => ({
+              threads: !s.threads.some((thread) => thread.id === createdThread.id)
+                ? [createdThread, ...s.threads]
+                : s.threads,
+              adeThreads: adeSend && !(s.adeThreads ?? []).some((thread) => thread.id === createdThread.id)
+                ? [createdThread, ...(s.adeThreads ?? [])]
+                : (s.adeThreads ?? [])
+            }))
+            void get().refreshThreads()
+            if (adeSend) void get().refreshAdeThreads?.()
+          }
+          return false
         }
         set((s) => ({
           activeThreadId: threadId,
@@ -253,23 +271,56 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
         void window.kunGui.logError('create-thread', 'Failed to create thread', {
           message: e instanceof Error ? e.message : String(e)
         }).catch(() => undefined)
-        set({
-          ...preSendSnapshotPatch(previous),
-          error: formatRuntimeError(e),
-          ...(shouldOpenSettingsForError(e)
-            ? { route: 'settings' as const, settingsSection: 'agents' as const }
-            : {})
-        })
-        runtime.persistActiveQueuedMessages()
+        if (get().activeThreadId === previous.activeThreadId && get().currentTurnUserId === userBlockId) {
+          set({
+            ...preSendSnapshotPatch(previous),
+            error: formatRuntimeError(e),
+            ...(shouldOpenSettingsForError(e)
+              ? { route: 'settings' as const, settingsSection: 'agents' as const }
+              : {})
+          })
+          runtime.persistActiveQueuedMessages()
+        }
         return false
       }
     }
-    sseAbortRef.current?.abort()
-    sseAbortRef.current = null
-    clearBusyWatchdog()
+    let acceptedUserMessageItemId: string | null = null
+    const ownsActiveTurn = (): boolean => {
+      const state = get()
+      return state.activeThreadId === activeThreadId && (
+        state.currentTurnUserId === userBlockId ||
+        (acceptedUserMessageItemId !== null && state.currentTurnUserId === acceptedUserMessageItemId)
+      )
+    }
+    const latestQueuedMessages = (): typeof previous.queuedMessages => {
+      const state = get()
+      return state.activeThreadId === activeThreadId
+        ? state.queuedMessages
+        : queuedMessagesForThread(activeThreadId)
+    }
+    const persistQueueForThread = (
+      transform: (current: typeof previous.queuedMessages) => typeof previous.queuedMessages
+    ): void => {
+      if (get().activeThreadId === activeThreadId) {
+        set((state) => ({ queuedMessages: transform(state.queuedMessages) }))
+        runtime.persistActiveQueuedMessages()
+      } else {
+        saveQueuedMessagesForThread(activeThreadId, transform(queuedMessagesForThread(activeThreadId)))
+      }
+    }
+    if (ownsActiveTurn()) {
+      sseAbortRef.current?.abort()
+      sseAbortRef.current = null
+      clearBusyWatchdog()
+    }
     let runtimeTurnAccepted = false
+    let acceptedTurnId: string | null = null
+    let seqAtSend = 0
+    let sendGeneration = currentTurnStartGeneration()
     try {
-      const seqAtSend = get().lastSeq
+      seqAtSend = get().activeThreadId === activeThreadId
+        ? get().lastSeq
+        : previous.liveProjection.liveDeltaSeqFloor
       const channel = get().route === 'claw' ? activeClawChannel(get()) : null
       if (
         !channel &&
@@ -299,8 +350,7 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
       })
       const runtimeDisplayText = channel ? displayText : (userDisplayText ?? trimmedText)
       if (!expectedThreadStillActive()) {
-        const current = get()
-        if (current.activeThreadId === activeThreadId) {
+        if (ownsActiveTurn()) {
           set({
             ...preSendSnapshotPatch(previous),
             error: i18n.t('common:designThreadChangedBeforeSend')
@@ -316,9 +366,12 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
       // exact same admission instead of creating a duplicate turn.
       saveQueuedMessagesForThread(
         activeThreadId,
-        startingQueuedSubmission(get().queuedMessages, submittedMessageForQueue)
+        startingQueuedSubmission(
+          latestQueuedMessages(),
+          submittedMessageForQueue
+        )
       )
-      const sendGeneration = currentTurnStartGeneration()
+      sendGeneration = currentTurnStartGeneration()
       const {
         turnId,
         userMessageItemId,
@@ -363,6 +416,8 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
         ...((queued?.planBuild ?? overrides?.planBuild) ? { planBuild: true } : {})
       })
       runtimeTurnAccepted = true
+      acceptedTurnId = turnId
+      if (userMessageItemId) acceptedUserMessageItemId = userMessageItemId
       noteWorkSubmissionOutcome(clientRequestId, 'accepted')
       bindWorkAnalyticsTurn(clientRequestId, activeThreadId, turnId)
       if (submittedMessageForQueue.waitForRuntimeAdmission) settleRuntimeTurnAdmission(clientRequestId, true)
@@ -371,7 +426,11 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
         try { await p.interruptTurn(activeThreadId, turnId, { discard: false }) } catch (error) {
           console.warn('[kun-gui] failed to interrupt a turn accepted after stop:', error)
         } finally {
-          set((state) => state.activeThreadId === activeThreadId ? { busy: false, busyUnconfirmed: false } : {})
+          set((state) => state.activeThreadId === activeThreadId && (
+            state.currentTurnUserId === userBlockId ||
+            (acceptedUserMessageItemId !== null && state.currentTurnUserId === acceptedUserMessageItemId) ||
+            state.currentTurnUserId === null
+          ) ? { busy: false, busyUnconfirmed: false } : {})
           void get().refreshThreads()
         }
         return true
@@ -389,15 +448,22 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
             }
           : thread)
       }))
-      if (get().activeThreadId !== activeThreadId) {
+      if (!ownsActiveTurn()) {
+        const currentQueued = latestQueuedMessages()
+        const baseQueued = queued
+          ? currentQueued
+          : currentQueued.filter((message) => message.id !== submittedMessageForQueue.id)
         settleAcceptedTurnAfterNavigation({
           threadId: activeThreadId,
           turnId,
           ...(userMessageItemId ? { userMessageItemId } : {}),
           ...(userModelChip ? { modelLabel: userModelChip } : {}),
           queued,
-          previousQueuedMessages: previous.queuedMessages
+          previousQueuedMessages: baseQueued
         })
+        if (get().activeThreadId === activeThreadId) {
+          set({ queuedMessages: queuedMessagesForThread(activeThreadId) })
+        }
         void get().refreshThreads()
         return true
       }
@@ -497,6 +563,21 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
           })
         }
       }
+      if (!ownsActiveTurn()) {
+        set((s) => ({
+          threads: s.threads.map((thread) => thread.id === activeThreadId
+            ? {
+                ...thread,
+                status: thread.archived ? thread.status : 'running',
+                latestTurnId: turnId,
+                latestTurnStatus: 'running'
+              }
+            : thread)
+        }))
+        invalidateThreadSnapshot(activeThreadId)
+        void get().refreshThreads()
+        return true
+      }
       // Re-baseline the shared delta floor to this send's since_seq right before
       // the sink opens, so a replayed backlog can't re-append text. Subscribe to the
       // turn's event stream BEFORE the cosmetic title rename so a slow/blocked title
@@ -515,6 +596,7 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
             }
           : thread)
       }))
+      sseAbortRef.current?.abort()
       const ac = new AbortController()
       sseAbortRef.current = ac
       const sink = buildThreadEventSink(set, get, { threadId: activeThreadId, signal: ac.signal, sinceSeq: seqAtSend })
@@ -543,51 +625,100 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
       }
       return true
     } catch (e) {
-      clearBusyWatchdog()
+      if (!runtimeTurnAccepted && ownsActiveTurn()) {
+        clearBusyWatchdog()
+      }
       void window.kunGui.logError('send-message', 'Failed to send message', {
         message: e instanceof Error ? e.message : String(e),
         threadId: activeThreadId
       }).catch(() => undefined)
+      if (runtimeTurnAccepted) {
+        if (ownsActiveTurn()) {
+          const view = describeRuntimeError(e)
+          const canAttachStream =
+            currentTurnStartGeneration() === sendGeneration &&
+            get().busy
+          set((state) => ({
+            error: view.summary,
+            ...(acceptedTurnId && !state.currentTurnId && canAttachStream
+              ? { currentTurnId: acceptedTurnId }
+              : {}),
+            ...(canAttachStream && !sseAbortRef.current
+              ? {
+                  liveDeltaSeqFloor: seqAtSend,
+                  threads: state.threads.map((thread) => thread.id === activeThreadId
+                    ? {
+                        ...thread,
+                        status: thread.archived ? thread.status : 'running',
+                        ...(acceptedTurnId ? { latestTurnId: acceptedTurnId } : {}),
+                        latestTurnStatus: 'running'
+                      }
+                    : thread)
+                }
+              : {})
+          }))
+          if (canAttachStream && !sseAbortRef.current) {
+            const ac = new AbortController()
+            sseAbortRef.current = ac
+            const sink = buildThreadEventSink(set, get, { threadId: activeThreadId, signal: ac.signal, sinceSeq: seqAtSend })
+            subscribeThreadEventsWithRecovery(p, activeThreadId, seqAtSend, sink, ac.signal, get)
+            armBusyWatchdog(set, get)
+          }
+        } else {
+          invalidateThreadSnapshot(activeThreadId)
+        }
+        return false
+      }
       const runtimeErrorCode = getRuntimeErrorCode(e)
       if (runtimeErrorCode === 'thread_busy' || looksLikeActiveTurnError(e)) {
-        set((state) => ({
-          blocks: previous.blocks,
-          busy: true,
-          busyUnconfirmed: false,
-          ...previous.liveProjection,
-          currentTurnId: previous.currentTurnId,
-          currentTurnOrchestration: previous.currentTurnOrchestration,
-          currentTurnUserId: previous.currentTurnUserId,
-          turnStartedAtByUserId: previous.turnStartedAtByUserId,
-          turnDurationByUserId: previous.turnDurationByUserId,
-          turnReasoningFirstAtByUserId: previous.turnReasoningFirstAtByUserId,
-          turnReasoningLastAtByUserId: previous.turnReasoningLastAtByUserId,
-          queuedMessages: upsertQueuedSubmission(
-            previous.queuedMessages,
-            submittedMessageForQueue
-          ),
-          extensionComposerContexts: withoutConsumedComposerContexts(state, composerContexts),
-          threads: state.threads.map((thread) => thread.id === activeThreadId
-            ? {
-                ...thread,
-                status: thread.archived ? thread.status : 'running'
-              }
-            : thread),
-          error: i18n.t('common:runtimeThreadBusyQueued'),
-          runtimeErrorDetail: null
-        }))
-        runtime.persistActiveQueuedMessages()
-        await get().recoverActiveTurn()
-        if (
-          get().activeThreadId === activeThreadId &&
-          get().busy &&
-          (
-            get().error === null ||
-            get().error === runtimeStreamRecoveringMessage() ||
-            get().error === i18n.t('common:runtimeThreadBusyQueued')
-          )
-        ) {
-          set({ error: i18n.t('common:runtimeThreadBusyQueued') })
+        if (ownsActiveTurn()) {
+          set((state) => ({
+            blocks: previous.blocks,
+            busy: true,
+            busyUnconfirmed: false,
+            ...previous.liveProjection,
+            currentTurnId: previous.currentTurnId,
+            currentTurnOrchestration: previous.currentTurnOrchestration,
+            currentTurnUserId: previous.currentTurnUserId,
+            turnStartedAtByUserId: previous.turnStartedAtByUserId,
+            turnDurationByUserId: previous.turnDurationByUserId,
+            turnReasoningFirstAtByUserId: previous.turnReasoningFirstAtByUserId,
+            turnReasoningLastAtByUserId: previous.turnReasoningLastAtByUserId,
+            queuedMessages: upsertQueuedSubmission(state.queuedMessages, submittedMessageForQueue),
+            extensionComposerContexts: withoutConsumedComposerContexts(state, composerContexts),
+            threads: state.threads.map((thread) => thread.id === activeThreadId
+              ? {
+                  ...thread,
+                  status: thread.archived ? thread.status : 'running'
+                }
+              : thread),
+            error: i18n.t('common:runtimeThreadBusyQueued'),
+            runtimeErrorDetail: null
+          }))
+          runtime.persistActiveQueuedMessages()
+          await get().recoverActiveTurn()
+          if (
+            get().activeThreadId === activeThreadId &&
+            get().busy &&
+            (
+              get().error === null ||
+              get().error === runtimeStreamRecoveringMessage() ||
+              get().error === i18n.t('common:runtimeThreadBusyQueued')
+            )
+          ) {
+            set({ error: i18n.t('common:runtimeThreadBusyQueued') })
+          }
+        } else {
+          set((state) => ({
+            threads: state.threads.map((thread) => thread.id === activeThreadId
+              ? {
+                  ...thread,
+                  status: thread.archived ? thread.status : 'running'
+                }
+              : thread)
+          }))
+          persistQueueForThread((current) => upsertQueuedSubmission(current, submittedMessageForQueue))
+          invalidateThreadSnapshot(activeThreadId)
         }
         await get().refreshThreads()
         return true
@@ -595,55 +726,61 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
       if (turnAdmissionOutcomeMayBeUnknown(e)) {
         noteWorkSubmissionOutcome(clientRequestId, 'unknown')
         const view = describeRuntimeError(e)
-        set((state) => ({
-          blocks: previous.blocks,
-          busy: false,
-          busyUnconfirmed: false,
-          ...previous.liveProjection,
-          currentTurnId: previous.currentTurnId,
-          currentTurnOrchestration: previous.currentTurnOrchestration,
-          currentTurnUserId: previous.currentTurnUserId,
-          queuedMessages: startingQueuedSubmission(
-            previous.queuedMessages,
-            submittedMessageForQueue
-          ),
-          extensionComposerContexts: withoutConsumedComposerContexts(state, composerContexts),
-          error: view.summary,
-          runtimeErrorDetail: null
-        }))
-        runtime.persistActiveQueuedMessages()
-        const recovered = await get().recoverActiveTurn()
-        if (recovered && submittedMessageForQueue.waitForRuntimeAdmission) {
-          settleRuntimeTurnAdmission(clientRequestId, true)
-        }
-        const retryKey = clientRequestId ?? submittedMessageForQueue.id
-        if (!recovered && get().activeThreadId === activeThreadId) {
-          const scheduled = scheduleUnknownOutcomeRetry(retryKey)
-          if (scheduled.retryable) {
+        if (ownsActiveTurn()) {
+          set((state) => ({
+            blocks: previous.blocks,
+            busy: false,
+            busyUnconfirmed: false,
+            ...previous.liveProjection,
+            currentTurnId: previous.currentTurnId,
+            currentTurnOrchestration: previous.currentTurnOrchestration,
+            currentTurnUserId: previous.currentTurnUserId,
+            queuedMessages: startingQueuedSubmission(state.queuedMessages, submittedMessageForQueue),
+            extensionComposerContexts: withoutConsumedComposerContexts(state, composerContexts),
+            error: view.summary,
+            runtimeErrorDetail: null
+          }))
+          runtime.persistActiveQueuedMessages()
+          const recovered = await get().recoverActiveTurn()
+          if (recovered && submittedMessageForQueue.waitForRuntimeAdmission) {
+            settleRuntimeTurnAdmission(clientRequestId, true)
+          }
+          const retryKey = clientRequestId ?? submittedMessageForQueue.id
+          if (!recovered && get().activeThreadId === activeThreadId) {
+            const scheduled = scheduleUnknownOutcomeRetry(retryKey)
+            if (scheduled.retryable) {
+              set((state) => ({
+                queuedMessages: resetQueuedSubmission(state.queuedMessages, submittedMessageForQueue.id),
+                error: view.summary
+              }))
+              runtime.persistActiveQueuedMessages()
+              // Backoff before the next attempt so the drain loop cannot re-drive
+              // the identical unknown failure immediately.
+              globalThis.setTimeout(() => {
+                if (get().activeThreadId === activeThreadId && !get().busy) {
+                  void get().drainQueuedMessages()
+                }
+              }, scheduled.delayMs)
+              await get().refreshThreads()
+              return false
+            }
             set((state) => ({
-              queuedMessages: resetQueuedSubmission(state.queuedMessages, submittedMessageForQueue.id),
+              queuedMessages: failQueuedSubmission(
+                state.queuedMessages,
+                submittedMessageForQueue.id,
+                view
+              ),
               error: view.summary
             }))
             runtime.persistActiveQueuedMessages()
-            // Backoff before the next attempt so the drain loop cannot re-drive
-            // the identical unknown failure immediately.
-            globalThis.setTimeout(() => {
-              if (!get().busy) void get().drainQueuedMessages()
-            }, scheduled.delayMs)
-            await get().refreshThreads()
-            return false
+          } else if (!recovered) {
+            invalidateThreadSnapshot(activeThreadId)
+          } else {
+            resetUnknownOutcomeAttempts(retryKey)
           }
-          set((state) => ({
-            queuedMessages: failQueuedSubmission(
-              state.queuedMessages,
-              submittedMessageForQueue.id,
-              view
-            ),
-            error: view.summary
-          }))
-          runtime.persistActiveQueuedMessages()
-        } else if (recovered) {
-          resetUnknownOutcomeAttempts(retryKey)
+        } else {
+          persistQueueForThread((current) => startingQueuedSubmission(current, submittedMessageForQueue))
+          invalidateThreadSnapshot(activeThreadId)
         }
         await get().refreshThreads()
         return true
@@ -651,27 +788,33 @@ export async function performPreparedThreadSend(input: PreparedThreadSend): Prom
       noteWorkSubmissionOutcome(clientRequestId, 'failed')
       const view = describeRuntimeError(e)
       if (submittedMessageForQueue.waitForRuntimeAdmission) settleRuntimeTurnAdmission(clientRequestId, false)
-      set((state) => ({
-        blocks: runtimeTurnAccepted
-          ? state.blocks
-          : [...state.blocks, localConversationErrorBlock(e, `local_error_${userBlockId}`)],
-        error: view.summary,
-        busy: false,
-        busyUnconfirmed: false,
-        ...emptyLiveProjection(state.lastSeq),
-        currentTurnId: null,
-        currentTurnStartedAtMs: null,
-        currentTurnOrchestration: null,
-        queuedMessages: failQueuedSubmission(
-          previous.queuedMessages,
-          submittedMessageForQueue.id,
-          view
-        ),
-        ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
-          : {})
-      }))
-      runtime.persistActiveQueuedMessages()
+      const failOrDropQueued = (
+        current: typeof previous.queuedMessages
+      ): typeof previous.queuedMessages => (
+        queued
+          ? failQueuedSubmission(current, submittedMessageForQueue.id, view)
+          : current.filter((message) => message.id !== submittedMessageForQueue.id)
+      )
+      if (ownsActiveTurn()) {
+        set((state) => ({
+          blocks: [...state.blocks, localConversationErrorBlock(e, `local_error_${userBlockId}`)],
+          error: view.summary,
+          busy: false,
+          busyUnconfirmed: false,
+          ...emptyLiveProjection(state.lastSeq),
+          currentTurnId: null,
+          currentTurnStartedAtMs: null,
+          currentTurnOrchestration: null,
+          queuedMessages: failOrDropQueued(state.queuedMessages),
+          ...(shouldOpenSettingsForError(e)
+            ? { route: 'settings' as const, settingsSection: 'agents' as const }
+            : {})
+        }))
+        runtime.persistActiveQueuedMessages()
+      } else {
+        persistQueueForThread(failOrDropQueued)
+        invalidateThreadSnapshot(activeThreadId)
+      }
       if (runtimeErrorCode === 'design_profile_locked' && activeThreadId) {
         try {
           const detail = await p.getThreadDetail(activeThreadId)

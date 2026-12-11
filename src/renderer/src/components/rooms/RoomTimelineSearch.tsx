@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Search, X } from 'lucide-react'
+import { X } from 'lucide-react'
+import { KubaiSearch as Search } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { RoomMessage } from '@shared/rooms-api'
 import { roomPath, roomsRequest } from './rooms-client'

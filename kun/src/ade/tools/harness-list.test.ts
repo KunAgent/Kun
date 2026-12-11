@@ -141,10 +141,8 @@ describe('listHarnessesForManager', () => {
     const out = await listHarnessesForManager(
       deps({ providers: async () => providers })
     )
-    const cursor = out.agents.find((entry) => entry.harnessId === 'cursor')!
-    expect(cursor.models).toEqual([
-      { model: 'composer-2', providerId: 'cursor-prov', credentialMode: 'provider' }
-    ])
+    expect(out.agents.some((entry) => entry.harnessId === 'cursor')).toBe(false)
+    expect(out.agents.flatMap((entry) => entry.models).some((model) => model.providerId === 'cursor-prov')).toBe(false)
     const kun = out.agents.find((entry) => entry.harnessId === 'kun')!
     expect(kun.models.map((entry) => entry.providerId)).toEqual(['deepseek'])
   })

@@ -121,12 +121,17 @@ export function addColumnIfMissing(db: BetterSqliteDatabase, table: string, colu
 
 export const METADATA_COMPACT_MIN_BYTES = 1_000_000
 
-export async function appendJsonlLine(path: string, value: unknown): Promise<void> {
+export async function appendJsonlLine(
+  path: string,
+  value: unknown,
+  options: { sync?: boolean } = {}
+): Promise<void> {
+  const line = `${JSON.stringify(value)}\n`
   await mkdir(dirname(path), { recursive: true })
   const handle = await open(path, 'a')
   try {
-    await handle.writeFile(`${JSON.stringify(value)}\n`, 'utf-8')
-    await handle.sync()
+    await handle.writeFile(line, 'utf-8')
+    if (options.sync !== false) await handle.sync()
   } finally {
     await handle.close()
   }

@@ -136,7 +136,7 @@ export const WorkbenchOriginSchema = z.discriminatedUnion('kind', [
     /** True when the run answers a fresh user message, the only trigger `auto` may act on. */
     fresh: z.boolean()
   }).strict(),
-  z.object({ kind: z.literal('user'), action: z.enum(['watch', 'send_to_bot']) }).strict(),
+  z.object({ kind: z.literal('user'), action: z.enum(['watch', 'send_to_bot', 'github_patrol']), eventId: RoomIdSchema.optional() }).strict(),
   z.object({ kind: z.literal('series'), seriesId: RoomIdSchema, occurrence: z.number().int().positive() }).strict()
 ])
 

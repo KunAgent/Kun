@@ -12,7 +12,7 @@ import { LatexProblems } from './LatexProblems'
 import { useLatexWorkspace } from './use-latex-workspace'
 import { latexCitationInsertions } from './LatexReferencesPanel'
 import { useWriteWorkspaceStore } from '../../../write/write-workspace-store'
-import { usePaperSpaceStore, paperSpaceItems } from '../../../paper/paper-space-store'
+import { dedupePaperSpaceRoots, usePaperSpaceStore, paperSpaceItems } from '../../../paper/paper-space-store'
 import { buildLatex } from '../../../write/latex/latex-build-controller'
 import { proposeLatexRevision } from '../../../write/latex/latex-revision'
 import { configureLatex, editLatexBuffer, isLatexSessionCurrent, latexDirty, latexSession, latexSessionKey, latexTarget, loadLatexBuffer, openLatexSession, patchLatex, patchLatexSession, reconcileLatexProject, saveLatexSession, selectLatexFile, useLatexProjectStore } from '../../../write/latex/latex-project-store'
@@ -84,7 +84,7 @@ export function LatexDocumentPane({ workspaceRoot, path, focused, onSelectionCha
     if (usePaperSpaceStore.getState().loaded) return
     void window.kunGui.paperWorkspaceEnsure().then(async (result) => {
       if (!result.ok) return
-      const roots = result.libraries.length ? result.libraries : [result.workspaceRoot]
+      const roots = dedupePaperSpaceRoots(result.libraries.length ? result.libraries : [result.workspaceRoot])
       const entriesByRoot = { ...usePaperSpaceStore.getState().entriesByRoot }
       for (const root of roots) {
         const entries = await window.kunGui.paperLibraryList({ workspaceRoot: root })

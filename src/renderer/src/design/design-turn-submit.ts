@@ -89,7 +89,7 @@ export type SubmitDesignTurnOptions = SubmitDesignTurnDeps & {
   model?: string
   providerId?: string
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   expectedThreadId?: string
   attachmentIds?: string[]
   attachments?: AttachmentReference[]

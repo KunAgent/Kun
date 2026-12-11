@@ -139,7 +139,7 @@ export function OnboardingShell(props: OnboardingShellProps): ReactElement {
             })}
           </ol>
           <div className="kun-onb-hero" aria-hidden="true">
-            <p key={props.bubble} className="kun-onb-bubble" style={{ marginTop: 0 }}>{props.bubble}</p>
+            {props.bubble ? <p key={props.bubble} className="kun-onb-bubble" style={{ marginTop: 0 }}>{props.bubble}</p> : null}
             <div key={props.step} className="kun-onb-mascot" data-pose={props.step}>
               <img src={mascot.src} alt="" draggable={false} style={{ width: mascot.width }} />
               <span className="kun-onb-mascot-shadow" style={{ bottom: mascot.shadowBottom }} />
@@ -166,7 +166,7 @@ export function OnboardingShell(props: OnboardingShellProps): ReactElement {
               ) : null}
             </div>
             <h1 aria-live="polite" id="kun-onb-title" className="kun-onb-title">{props.title}</h1>
-            <p className="kun-onb-subtitle">{props.subtitle}</p>
+            {props.subtitle ? <p className="kun-onb-subtitle">{props.subtitle}</p> : null}
           </header>
           <div key={props.contentKey} className="kun-onb-body kun-onb-enter" data-direction={props.direction}>
             {props.children}

@@ -49,6 +49,7 @@ import { designDocumentComposerFileReferences } from '../design/design-document-
 import { useWorkbenchFocusedCanvasController } from './workbench/useWorkbenchFocusedCanvasController'
 import { useWorkbenchGraphRuntimeState } from './workbench/useWorkbenchGraphRuntimeState'
 import { readComposerDraft, setComposerDraft } from '../store/composer-draft-store'
+import { leaveCodeEntry } from './rooms/agent-chat-navigation'
 
 export function Workbench(): ReactElement {
   const { t, i18n } = useTranslation('common')
@@ -632,7 +633,7 @@ export function Workbench(): ReactElement {
       shortcutContext={{ composerMode, setComposerMode, handleGuiPlanCommand, createThread,
         chooseWorkspace, toggleTerminal, openSettings, useWorktreePool, setUseWorktreePool,
         worktreeBranch, navigationLocked: designDrawingCreationSubmitting }}
-      actions={{ routes: { chat: openCodeMode, 'agent-chat': () => setRoute('agent-chat'), ade: openAdeMode, write: openWriteMode, papers: () => setRoute('papers'), design: openDesignMode, rooms: () => setRoute('rooms'),
+      actions={{ routes: { chat: openCodeMode, 'agent-chat': () => { leaveCodeEntry(); setRoute('agent-chat') }, ade: openAdeMode, write: openWriteMode, papers: () => setRoute('papers'), design: openDesignMode, rooms: () => setRoute('rooms'),
         settings: openSettings, plugins: openPluginsView, extensions: openExtensionsView,
         claw: openClaw, board: openBoardView, schedule: openScheduleView, workflow: openWorkflowView, wardrobe: () => setRoute('wardrobe'), artifacts: () => setRoute('artifacts'), colab: () => setRoute('colab') },
         openSettings, openThread, selectWorkspaceRoot, selectExtension: selectRightRailExtension,

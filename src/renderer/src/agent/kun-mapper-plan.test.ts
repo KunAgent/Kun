@@ -209,7 +209,8 @@ describe('create_plan tool mapping', () => {
     }, sink, async () => undefined)
 
     expect(captured).toMatchObject({
-      itemId: 'tool_call_delegate',
+      turnId: 'turn_1',
+      meta: { callId: 'call_delegate' },
       status: 'running'
     })
     expect(JSON.parse((captured as { detail: string }).detail)).toMatchObject({

@@ -156,6 +156,23 @@ function recordString(value: unknown, key: string): string {
   return typeof target === 'string' ? target : ''
 }
 
+function mergeUsageCost(
+  currentCost: number | undefined,
+  nextCost: number | undefined,
+  outputOnlyDelta: boolean,
+  currentCompletion: number,
+  nextCompletion: number,
+  mergedCompletion: number
+): number | undefined {
+  if (!outputOnlyDelta) return nextCost ?? currentCost
+  if (currentCost === undefined) return nextCost
+  if (nextCost === undefined) return currentCost
+  if (nextCompletion <= 0 || mergedCompletion <= currentCompletion) return currentCost
+  const incrementalRatio = (mergedCompletion - currentCompletion) / nextCompletion
+  const combined = currentCost + nextCost * incrementalRatio
+  return Number.isFinite(combined) ? Math.max(currentCost, combined) : currentCost
+}
+
 export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSnapshot): UsageSnapshot {
   if (!current) return next
   const promptTokens = next.promptTokens || current.promptTokens
@@ -163,6 +180,29 @@ export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSn
   const totalTokens = next.totalTokens > 0 && next.promptTokens > 0
     ? next.totalTokens
     : promptTokens + completionTokens
+  const outputOnlyDelta =
+    current.promptTokens > 0 &&
+    next.promptTokens === 0 &&
+    (next.cacheHitTokens ?? 0) === 0 &&
+    (next.cacheMissTokens ?? 0) === 0 &&
+    (next.cacheWriteTokens ?? 0) === 0
+  const hasCacheWrite = current.cacheWriteTokens !== undefined || next.cacheWriteTokens !== undefined
+  const valueEstimateUsd = mergeUsageCost(
+    current.valueEstimateUsd,
+    next.valueEstimateUsd,
+    outputOnlyDelta,
+    current.completionTokens,
+    next.completionTokens,
+    completionTokens
+  )
+  const valueEstimateCny = mergeUsageCost(
+    current.valueEstimateCny,
+    next.valueEstimateCny,
+    outputOnlyDelta,
+    current.completionTokens,
+    next.completionTokens,
+    completionTokens
+  )
   return {
     ...current,
     ...next,
@@ -172,9 +212,28 @@ export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSn
     cachedTokens: Math.max(current.cachedTokens ?? 0, next.cachedTokens ?? 0),
     cacheHitTokens: Math.max(current.cacheHitTokens ?? 0, next.cacheHitTokens ?? 0),
     cacheMissTokens: Math.max(current.cacheMissTokens ?? 0, next.cacheMissTokens ?? 0),
+    ...(hasCacheWrite
+      ? { cacheWriteTokens: Math.max(current.cacheWriteTokens ?? 0, next.cacheWriteTokens ?? 0) }
+      : {}),
     cacheHitRate: next.cacheHitRate ?? current.cacheHitRate,
-    costUsd: next.costUsd ?? current.costUsd,
-    costCny: next.costCny ?? current.costCny
+    costUsd: mergeUsageCost(
+      current.costUsd,
+      next.costUsd,
+      outputOnlyDelta,
+      current.completionTokens,
+      next.completionTokens,
+      completionTokens
+    ),
+    costCny: mergeUsageCost(
+      current.costCny,
+      next.costCny,
+      outputOnlyDelta,
+      current.completionTokens,
+      next.completionTokens,
+      completionTokens
+    ),
+    ...(valueEstimateUsd !== undefined ? { valueEstimateUsd } : {}),
+    ...(valueEstimateCny !== undefined ? { valueEstimateCny } : {})
   }
 }
 

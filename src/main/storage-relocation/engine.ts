@@ -133,7 +133,19 @@ export class StorageRelocationEngine extends StorageRelocationEngineCore {
       throw relocationError('operation_conflict', 'Another storage relocation is already pending.')
     }
     const requestedPlan = StorageRelocationPreflightPlanSchema.parse(rawPlan)
-    const currentPlan = await this.createPlan(requestedPlan.kind, requestedPlan.destinationRoot)
+    const destination = validateDestinationPath({
+      destinationRoot: requestedPlan.destinationRoot,
+      homeDir: this.options.homeDir,
+      userDataPath: this.options.userDataPath,
+      installPath: this.options.installPath,
+      restoreDefault: requestedPlan.kind === 'restore-default'
+    })
+    if (requestedPlan.kind === 'move') {
+      await assertEmptyOrMissing(destination)
+    } else if (!(await this.store.readLocation())) {
+      throw relocationError('invalid_destination', 'Kun data is already in the default location.')
+    }
+    const currentPlan = await this.createPlan(requestedPlan.kind, destination)
     const plan = StorageRelocationPreflightPlanSchema.parse({
       ...currentPlan,
       operationId: requestedPlan.operationId

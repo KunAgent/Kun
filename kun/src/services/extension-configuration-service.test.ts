@@ -133,6 +133,50 @@ describe('ExtensionConfigurationService', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it('rejects prototype-polluting and inherited Object.prototype keys in get, update, and persisted documents', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kun-extension-config-proto-'))
+    try {
+      const paths = new ExtensionPaths({
+        packageRoot: join(root, 'packages'),
+        dataRoot: join(root, 'data')
+      })
+      const stateStore = new ExtensionStateStore(paths)
+      const service = new ExtensionConfigurationService(stateStore)
+      const workspaceA = principal(join(root, 'workspace-a'))
+
+      for (const badKey of ['__proto__', 'prototype', 'constructor', 'toString', 'hasOwnProperty']) {
+        await expect(service.get({
+          principal: workspaceA,
+          manifest,
+          sectionId: 'general',
+          key: badKey
+        }), `get ${badKey}`).rejects.toThrow(/not allowed|not declared/)
+        await expect(service.update({
+          principal: workspaceA,
+          manifest,
+          sectionId: 'general',
+          key: badKey,
+          value: 'polluted'
+        }), `update ${badKey}`).rejects.toThrow(/not allowed|not declared/)
+      }
+
+      // Persisted state carrying an own "__proto__" key is stripped safely on read.
+      const poisoned = JSON.parse(
+        '{"schemaVersion":1,"revision":3,"global":{"global":{"__proto__":{"polluted":true},"enabled":true},"constructor":{"x":1}},"workspaces":{}}'
+      )
+      await stateStore.setGlobal(workspaceA.extensionId, '__kun_configuration_document_v1', poisoned)
+      const snapshot = await service.snapshot({
+        extensionId: workspaceA.extensionId,
+        manifest
+      })
+      expect(snapshot.values['extension:acme.settings/global']).toEqual({ enabled: true })
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+      expect(Object.hasOwn(snapshot.values['extension:acme.settings/global']!, '__proto__')).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })
 
 function principal(workspaceRoot: string): ExtensionPrincipal {

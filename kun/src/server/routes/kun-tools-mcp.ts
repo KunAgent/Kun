@@ -31,7 +31,7 @@ export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
 
 export const KUN_TOOLS_MCP_INSTRUCTIONS = [
   'Kun host tools for the active turn, including budgeted repository retrieval (fast_context, when advertised), the built-in editable Kun canvas (mcp_kun_canvas_canvas_create, mcp_kun_canvas_canvas_open, mcp_kun_canvas_canvas_read, mcp_kun_canvas_canvas_apply, mcp_kun_canvas_canvas_list, mcp_kun_canvas_canvas_export),',
-  'UI design boards (design_open), interactive widgets (render_widget), and other Kun-managed capabilities.',
+  'UI design boards (design_open), interactive widgets (render_widget), and desktop Daily Notes tools (list_daily_notes, rollover_daily_note_tasks) when advertised.',
   'If your client loads MCP tools lazily, list the tools on kun-tools before concluding fast_context, a Kun canvas, or a desktop capability is unavailable.'
 ].join(' ')
 
@@ -65,6 +65,27 @@ function rpcResult(id: JsonRpcId | null, result: unknown): JsonResponse {
 function rpcError(id: JsonRpcId | null, code: number, message: string): JsonResponse {
   const body: JsonRpcResponseBody = { jsonrpc: JSON_RPC, id: id ?? null, error: { code, message } }
   return jsonResponse(body)
+}
+
+type InFlightMcpCall = {
+  threadId: string
+  turnId: string
+  requestId: JsonRpcId
+  controller: AbortController
+}
+
+const inFlightMcpCalls = new Set<InFlightMcpCall>()
+
+function cancelInFlightMcpCall(grant: HarnessTokenGrant, requestId: JsonRpcId): void {
+  for (const entry of inFlightMcpCalls) {
+    if (
+      entry.threadId === grant.threadId &&
+      (!grant.turnId || entry.turnId === grant.turnId) &&
+      entry.requestId === requestId
+    ) {
+      entry.controller.abort('mcp_cancelled')
+    }
+  }
 }
 
 function bearer(request: Request): string | null {
@@ -109,9 +130,15 @@ export async function handleKunToolsMcp(
     return rpcError(null, PARSE_ERROR, 'expected a JSON-RPC message object')
   }
 
-  // Notifications carry no id and can never receive a response document; any
-  // id-less message — initialized, cancelled, unknown — is acknowledged.
+  // Notifications carry no id and can never receive a response document; honor
+  // scoped MCP cancellation notifications before acknowledging with 202.
   if (message.id === undefined) {
+    if (message.method === 'notifications/cancelled' && isRecord(message.params)) {
+      const requestId = message.params.requestId
+      if (typeof requestId === 'string' || typeof requestId === 'number') {
+        cancelInFlightMcpCall(grant, requestId)
+      }
+    }
     return new Response(null, { status: 202 })
   }
   if (message.id !== null && typeof message.id !== 'string' && typeof message.id !== 'number') {
@@ -175,13 +202,24 @@ async function handleToolMethod(
     )
   }
   const args = isRecord(params?.arguments) ? params.arguments : {}
-  const signal =
-    runtime.turnService.getAbortController(turn.id) ?? new AbortController().signal
-  const result = await host.execute(grant.threadId, turn.id, {
-    toolName,
-    args,
-    callId: `mcp_${String(id)}`,
-    signal
-  })
-  return rpcResult(id, mapKunResultToSdkContent(result))
+  const turnSignal = runtime.turnService.getAbortController(turn.id)
+  const callController = new AbortController()
+  const onTurnAbort = (): void => callController.abort(turnSignal?.reason)
+  if (turnSignal?.aborted) callController.abort(turnSignal.reason)
+  else turnSignal?.addEventListener('abort', onTurnAbort, { once: true })
+  const entry: InFlightMcpCall | null =
+    id === null ? null : { threadId: grant.threadId, turnId: turn.id, requestId: id, controller: callController }
+  if (entry) inFlightMcpCalls.add(entry)
+  try {
+    const result = await host.execute(grant.threadId, turn.id, {
+      toolName,
+      args,
+      callId: `mcp_${String(id)}`,
+      signal: callController.signal
+    })
+    return rpcResult(id, mapKunResultToSdkContent(result))
+  } finally {
+    if (entry) inFlightMcpCalls.delete(entry)
+    turnSignal?.removeEventListener('abort', onTurnAbort)
+  }
 }

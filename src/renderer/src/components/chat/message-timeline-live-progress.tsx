@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleHelp } from 'lucide-react'
+import { KubaiCircleHelp as CircleHelp } from '../icons/kubai-main-icons'
 import type { ChatBlock } from '../../agent/types'
 import {
   AnimatedWorkLogo,

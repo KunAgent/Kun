@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ReactElement } from 'react'
-import { ListTodo, X } from 'lucide-react'
+import { X } from 'lucide-react'
+import { KubaiListTodo as ListTodo } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { TrayReferenceDisplay } from '../../lib/tray-reference-attachment'
 import { WorkerSeatGlyph } from '../workers/worker-seat'

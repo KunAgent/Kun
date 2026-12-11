@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { realpath } from 'node:fs/promises'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { lstat, realpath } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { z } from 'zod'
 import {
   AgentCreateRunRequestSchema,
@@ -151,22 +151,30 @@ export async function confinedWorkspacePath(
 }
 
 export async function verifyWorkspaceTarget(rootInput: string, targetInput: string, forWrite: boolean): Promise<string> {
-  const root = await realpath(rootInput)
-  const target = resolve(targetInput)
-  if (!inside(root, target)) throw new Error('workspace path escapes the granted root')
+  const lexicalRoot = resolve(rootInput)
+  const root = await realpath(lexicalRoot)
+  const lexicalTarget = resolve(targetInput)
+  const target = inside(root, lexicalTarget)
+    ? lexicalTarget
+    : inside(lexicalRoot, lexicalTarget)
+      ? resolve(root, relative(lexicalRoot, lexicalTarget))
+      : undefined
+  if (!target || !inside(root, target)) throw new Error('workspace path escapes the granted root')
   if (!forWrite) {
     const resolved = await realpath(target)
     if (!inside(root, resolved)) throw new Error('workspace symlink escapes the granted root')
     return resolved
   }
-  const parent = await realpath(resolve(target, '..'))
+  const parent = await realpath(dirname(target))
   if (!inside(root, parent)) throw new Error('workspace write parent escapes the granted root')
-  const existing = await realpath(target).catch((error: unknown) => {
+  const resolvedTarget = join(parent, basename(target))
+  if (!inside(root, resolvedTarget)) throw new Error('workspace path escapes the granted root')
+  const existing = await lstat(resolvedTarget).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
     throw error
   })
-  if (existing && !inside(root, existing)) throw new Error('workspace write symlink escapes the granted root')
-  return target
+  if (existing?.isSymbolicLink()) throw new Error('workspace write symlink escapes the granted root')
+  return resolvedTarget
 }
 
 export function inside(rootInput: string, targetInput: string): boolean {

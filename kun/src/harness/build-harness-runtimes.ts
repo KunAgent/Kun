@@ -13,10 +13,6 @@ import {
   type AcpRuntimeDeps
 } from '../runtime/acp/acp-runtime.js'
 import {
-  createCursorSdkRuntime,
-  type CursorSdkRuntimeFactoryDeps
-} from '../runtime/cursor/cursor-sdk-runtime-factory.js'
-import {
   SessionTurnRuntime,
   type SessionTurnRuntimeDeps
 } from '../session/session-turn-runtime.js'
@@ -32,7 +28,6 @@ import { maybeExternalSubagentRouting, withExternalSubagentSettlement } from '..
 export function buildHarnessRuntimes(input: {
   agentSdk?: AgentSdkRuntimeFactoryDeps | null
   antigravity?: AntigravityCliRuntimeDeps | null
-  cursor?: CursorSdkRuntimeFactoryDeps | null
   acp?: AcpRuntimeDeps | null
   /** native `codex app-server` transport on the shared session layer. */
   codexAppServer?: SessionTurnRuntimeDeps | null
@@ -57,7 +52,6 @@ export function buildHarnessRuntimes(input: {
   const map: Partial<Record<HarnessTransport, DelegatedTurnRuntime>> = {}
   if (input.agentSdk) map['agent-sdk'] = createAgentSdkRuntime(ledger('agent-sdk', input.agentSdk, 'claude-code'))
   if (input.antigravity) map['antigravity-cli'] = new AntigravityCliRuntime(ledger('antigravity-cli', input.antigravity, 'antigravity'))
-  if (input.cursor) map['cursor-sdk'] = createCursorSdkRuntime(ledger('cursor-sdk', input.cursor, 'cursor'))
   if (input.acp) map.acp = new AcpRuntime(ledger('acp', settled(input.acp)))
   if (input.codexAppServer) {
     map['codex-app-server'] = new SessionTurnRuntime(ledger('codex-app-server', settled(input.codexAppServer), 'codex'))

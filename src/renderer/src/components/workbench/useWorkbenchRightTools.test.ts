@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
-import { createElement } from 'react'
+import { createElement, useRef } from 'react'
+import { useTopicBriefStore } from '../../topic-brief/topic-brief-store'
+import { requestOpenProjectBoardPanel } from '../../topic-brief/topic-brief-types'
+import { useWorkbenchLayout } from '../workbench-layout'
 import { act } from 'react-test-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountTracker } from '../workers/worker-test-fixtures'
@@ -36,6 +39,52 @@ function Harness(props: ReturnType<typeof toolsProps>) {
   useWorkbenchRightTools(props)
   return null
 }
+
+describe('conversation board navigation', () => {
+  it('preserves a visible board across the actual layout restore, but not a collapsed board or another tool', async () => {
+    const props = toolsProps()
+    let layout!: ReturnType<typeof useWorkbenchLayout>
+    function LayoutHarness({ thread, workspace }: { thread: string; workspace: string }) {
+      layout = useWorkbenchLayout({ activeThreadId: thread, workspaceRoot: workspace, route: 'chat', threadLoadingId: null,
+        latestAutoOpenDevPreviewSignal: null, designAssistantOpen: false, designImplementOpen: false, writeAssistantOpen: false })
+      useWorkbenchRightTools({ ...props, ...layout, prevThreadId: useRef<string | null>(thread), activeThreadId: thread })
+      return null
+    }
+    const view = (thread: string, workspace = '/ws') => createElement(LayoutHarness, { thread, workspace })
+    const renderer = await render(view('board-a'))
+    await act(async () => layout.openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.board))
+    await act(async () => renderer.update(view('board-b')))
+    expect(layout.rightPanelMode).toBe(BUILTIN_RIGHT_PANEL_IDS.board)
+    await act(async () => renderer.update(view('board-c', '/elsewhere')))
+    expect(layout.rightPanelMode).toBe(BUILTIN_RIGHT_PANEL_IDS.board)
+    await act(async () => layout.collapseRightPanel())
+    await act(async () => renderer.update(view('board-d', '/elsewhere')))
+    expect(layout.rightPanelMode).toBeNull()
+    await act(async () => layout.openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.workers))
+    await act(async () => renderer.update(view('board-e', '/elsewhere')))
+    expect(layout.rightPanelMode).toBeNull()
+  })
+
+  it('toggles only the visible board and scopes seq and dispatch links to the selected thread', async () => {
+    const props = toolsProps()
+    useChatStore.setState({ activeThreadId: 'manager' })
+    function BoardHarness() { useWorkbenchRightTools({ ...props, rightPanelMode: BUILTIN_RIGHT_PANEL_IDS.board }); return null }
+    await render(createElement(BoardHarness))
+    requestOpenProjectBoardPanel({ threadId: 'manager', toggle: true })
+    expect(props.collapseRightPanel).toHaveBeenCalledOnce()
+    requestOpenProjectBoardPanel({ filterThreadId: 'other', highlightSeq: 2 })
+    expect(props.openRightPanelTab).not.toHaveBeenCalled()
+    requestOpenProjectBoardPanel({ filterThreadId: 'manager', highlightSeq: 2 })
+    expect(useTopicBriefStore.getState().boardTarget).toEqual({ threadId: 'manager', seq: 2 })
+    requestOpenProjectBoardPanel({ highlightCardId: 'dispatch:id' })
+    expect(useTopicBriefStore.getState().boardTarget).toEqual({ threadId: 'manager', cardId: 'dispatch:id' })
+    expect(props.openRightPanelTab).toHaveBeenCalledTimes(2)
+    useChatStore.setState({ activeThreadId: 'other' })
+    requestOpenProjectBoardPanel({ threadId: 'manager', highlightSeq: 3 })
+    expect(props.openRightPanelTab).toHaveBeenCalledTimes(2)
+    useTopicBriefStore.getState().setBoardTarget(null)
+  })
+})
 
 describe('Colab navigation', () => {
   it('switches the workbench route to Colab mode when requested', async () => {

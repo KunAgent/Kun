@@ -346,6 +346,39 @@ export async function assertDelegatedWritePathPhysicalScope(
   }
 }
 
+/**
+ * Enforce both delegated write physical scopes and, under `workspace-write`,
+ * physical workspace containment (even when `allowHostReads === true`) unless
+ * the resolved physical path matches an active external write grant.
+ */
+export async function assertWritePathPhysicalBoundary(
+  absolutePath: string,
+  context: Pick<
+    ToolHostContext,
+    'workspace' | 'additionalWorkspaces' | 'sandboxMode' | 'approvedExternalWriteTargets' | 'allowedWritePaths' |
+      'guiDesignArtifact'
+  >
+): Promise<void> {
+  await assertDelegatedWritePathPhysicalScope(absolutePath, context)
+  if (effectiveSandboxMode(context) !== 'workspace-write') return
+  const roots = await resolvedWorkspaceRoots(context)
+  const physicalTarget = await resolvePathThroughSymlinks(absolutePath)
+  if (roots.some((root) => isPathInsideOrEqual(root.physicalRoot, physicalTarget))) {
+    const designBlock = designWriteScopeBlock(physicalTarget, {
+      workspace: roots[0]!.physicalRoot,
+      guiDesignArtifact: context.guiDesignArtifact
+    })
+    if (designBlock) throw new Error(designBlock.message)
+    return
+  }
+  if (context.approvedExternalWriteTargets?.some((target) =>
+    sameFilesystemPath(target.path, physicalTarget)
+  )) {
+    return
+  }
+  throw new Error(`writing escapes the workspace root: ${absolutePath}`)
+}
+
 export function pathAllowedByScopes(
   absolutePath: string,
   workspace: string,

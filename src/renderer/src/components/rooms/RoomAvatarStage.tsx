@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { Dices, Glasses, GraduationCap, Shirt, WandSparkles, X, type LucideIcon } from 'lucide-react'
+import { Dices, Glasses, GraduationCap, X, type LucideIcon } from 'lucide-react'
+import { KubaiShirt as Shirt, KubaiSparkles as WandSparkles } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   KUN_AVATAR_CATALOG, KUN_AVATAR_RARITY_LABELS, canonicalKunAvatarKey,
@@ -27,10 +28,11 @@ function StageComposition({ parts }: { parts: KunAvatarParts }) {
 }
 
 export function RoomAvatarStage({ id, label, user, avatar, parts, trying, active, preview, previewControls,
-  notice, disabled, language, onSlot, onRemove, onRandom }: {
+  notice, disabled, language, showRewards = true, onSlot, onRemove, onRandom }: {
   id: string; label: string; user: boolean; avatar?: RoomAvatarReference | null
   parts: KunAvatarParts; trying: KunAvatarParts | null; active: boolean
   preview?: ReactNode; previewControls?: ReactNode; notice: string; disabled: boolean; language: 'zh' | 'en'
+  showRewards?: boolean
   onSlot: (slot: KunAvatarAccessoryCategory) => void; onRemove: (slot: KunAvatarAccessoryCategory) => void; onRandom: () => void
 }): ReactElement {
   const { t } = useTranslation('common')
@@ -66,9 +68,9 @@ export function RoomAvatarStage({ id, label, user, avatar, parts, trying, active
       {AVATAR_SLOTS.map((slot) => {
         const item = active ? KUN_AVATAR_CATALOG[slot.id].find((entry) => entry.id === parts[slot.id]) : undefined
         const name = item?.label[language]
-        return <div key={slot.id} className="rooms-avatar-slot" data-filled={item ? true : undefined} data-rarity={item?.rarity}>
+        return <div key={slot.id} className="rooms-avatar-slot" data-filled={item ? true : undefined} data-rarity={showRewards ? item?.rarity : undefined}>
           <button type="button" className="rooms-avatar-slot-open" disabled={disabled} onClick={() => onSlot(slot.id)}
-            aria-description={item ? KUN_AVATAR_RARITY_LABELS[item.rarity][language] : undefined}
+            aria-description={showRewards && item ? KUN_AVATAR_RARITY_LABELS[item.rarity][language] : undefined}
             aria-label={item ? t('roomsAvatarSlotFilled', { slot: t(slot.label), item: name }) : t('roomsAvatarSlotEmpty', { slot: t(slot.label) })}>
             {item ? <RoomAvatarItemArt category={slot.id} id={item.id} size={38} /> : <slot.icon size={17} aria-hidden="true" />}
           </button>

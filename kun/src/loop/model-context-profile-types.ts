@@ -1,5 +1,5 @@
 import type { ModelMetadataEvidence } from '../contracts/model-metadata-evidence.js'
-import type { ModelCatalogPricing, ModelInputModality, ModelMessagePartSupport, ModelReasoningCapabilityMetadata } from '../contracts/capabilities.js'
+import type { ModelCatalogPricing, ModelInputModality, ModelMessagePartSupport, ModelReasoningCapabilityMetadata, ModelServiceTier } from '../contracts/capabilities.js'
 import type { ModelEndpointFormat } from '../contracts/model-endpoint-format.js'
 
 /**
@@ -40,7 +40,7 @@ export type ModelContextProfile = ModelContextThresholds & {
   messageParts: readonly ModelMessagePartSupport[]
   reasoning?: ModelReasoningCapabilityMetadata
   pricing?: ModelCatalogPricing
-  serviceTiers?: readonly ('priority' | 'flex')[]
+  serviceTiers?: readonly ModelServiceTier[]
   endpointFormat?: ModelEndpointFormat
   responsesMode?: 'lite'
 }
@@ -68,7 +68,7 @@ export type ModelContextProfileConfig = {
   messageParts?: readonly ModelMessagePartSupport[]
   reasoning?: ModelReasoningCapabilityMetadata
   pricing?: ModelCatalogPricing
-  serviceTiers?: readonly ('priority' | 'flex')[]
+  serviceTiers?: readonly ModelServiceTier[]
   endpointFormat?: ModelEndpointFormat
   responsesMode?: 'lite'
 }

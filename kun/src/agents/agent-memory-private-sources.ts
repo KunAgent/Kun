@@ -55,7 +55,7 @@ async function userMessage(deps: RoomRuntimeDeps, row: RoomStoredDocument<RoomRe
   const request = row.value
   if (row.roomId !== run.roomId || request.roomId !== run.roomId || request.id !== row.id ||
     request.roomSnapshot.conversationKind !== 'user_agent' || request.privateProtocol !== 'direct-v1' ||
-    request.privateContinuation || request.privateReminder || request.privateLookAround || request.handoffReturnId ||
+    request.privateContinuation || request.privateReminder || request.privateLookAround || request.privateInboundTrigger || request.handoffReturnId ||
     request.ruleAdoption || request.cancellationRequested || ['failed', 'cancelled', 'stopping'].includes(request.status) ||
     request.sourceMessageId !== run.triggerMessageId) return null
   const user = await deps.store.get<RoomMessage>('message', request.sourceMessageId)

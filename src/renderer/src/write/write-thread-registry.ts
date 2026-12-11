@@ -276,12 +276,7 @@ export function hydrateWriteThreadRegistry(
   writeWorkspaceRoots: string[],
   registry: WriteThreadRegistry = readWriteThreadRegistry()
 ): WriteThreadRegistry {
-  let normalized = normalizeWriteThreadRegistry(registry)
-  for (const thread of threads) {
-    if (thread.agentSurface === 'code' || thread.agentSurface === 'design') {
-      normalized = forgetWriteThread(thread.id, normalized)
-    }
-  }
+  const normalized = pruneWriteThreadRegistry(threads, registry)
   const writeWorkspaceKeys = [
     ...new Set(writeWorkspaceRoots.map((workspaceRoot) => writeWorkspaceKey(workspaceRoot)).filter(Boolean))
   ]
@@ -482,8 +477,10 @@ export function pruneWriteThreadRegistry(
   registry: WriteThreadRegistry = readWriteThreadRegistry()
 ): WriteThreadRegistry {
   let next = normalizeWriteThreadRegistry(registry)
+  const registeredIds = writeThreadIds(next)
   for (const thread of threads) {
-    if (thread.agentSurface === 'code' || thread.agentSurface === 'design') {
+    // Most Code threads were never in Work; don't rebuild its file mappings for them.
+    if ((thread.agentSurface === 'code' || thread.agentSurface === 'design') && registeredIds.delete(thread.id.trim())) {
       next = forgetWriteThread(thread.id, next)
     }
   }

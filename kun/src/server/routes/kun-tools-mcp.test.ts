@@ -526,3 +526,43 @@ it('rejects a prior-turn MCP grant even while another turn is running', async ()
   expect((await response.json()).result.isError).toBe(true)
   expect(execute).not.toHaveBeenCalled()
 })
+
+it('aborts only the matching scoped in-flight tool call on notifications/cancelled', async () => {
+  let observedSignal: AbortSignal | undefined
+  let started!: () => void
+  const ready = new Promise<void>((resolve) => { started = resolve })
+  const f = makeFixture({
+    catalog: [{
+      name: 'fast_context',
+      description: 'retrieve',
+      inputSchema: { type: 'object' },
+      providerId: 'fast_context',
+      providerKind: 'delegation',
+      toolKind: 'tool_call'
+    }],
+    execute: async (_call, context) => {
+      observedSignal = context.abortSignal
+      started()
+      await new Promise<void>((resolve) => {
+        if (context.abortSignal.aborted) resolve()
+        else context.abortSignal.addEventListener('abort', () => resolve(), { once: true })
+      })
+      return {
+        item: { kind: 'tool_result', id: 'item_aborted', toolName: 'fast_context', output: { status: 'aborted' }, isError: true, status: 'aborted' },
+        approved: true
+      } as never
+    }
+  })
+  const otherToken = f.tokens.issue({ threadId: 'other_thread', harnessId: 'antigravity', credentialIdentity: 'other', scopes: ['kun-tools'] })
+  const inFlight = post(f.runtime, JSON.stringify({ jsonrpc: '2.0', id: 42, method: 'tools/call', params: { name: 'fast_context', arguments: {} } }), f.token)
+  await ready
+
+  const wrongThread = await post(f.runtime, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 42 } }), otherToken)
+  expect(wrongThread.status).toBe(202)
+  expect(observedSignal?.aborted).toBe(false)
+
+  const cancel = await post(f.runtime, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 42 } }), f.token)
+  expect(cancel.status).toBe(202)
+  expect(observedSignal?.aborted).toBe(true)
+  expect((await (await inFlight).json()).result.isError).toBe(true)
+})

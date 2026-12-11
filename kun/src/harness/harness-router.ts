@@ -125,7 +125,9 @@ export class HarnessRouter {
         ok: false,
         error: new HarnessAdmissionError(
           'harness_unknown',
-          `Unknown harness: ${harnessId}`
+          harnessId === 'cursor'
+            ? 'Cursor SDK has been retired. Select Cursor CLI (ACP) to continue this conversation.'
+            : `Unknown harness: ${harnessId}`
         )
       }
     }

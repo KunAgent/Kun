@@ -76,6 +76,7 @@ export class AcpEventMapper {
   private toolReadyCount = 0
   private readonly fileContents = new Map<string, string>()
   private readonly terminalSnapshots = new Map<string, DelegatedTerminalPresentation>()
+  private lastUsageSnapshot?: { used: number; size: number }
   private readonly facts: AcpObservedFacts = {
     sawAvailableCommands: false,
     sawUsageTelemetry: false,
@@ -445,6 +446,11 @@ export class AcpEventMapper {
     const used = Math.max(0, Math.trunc(update.used ?? 0))
     if (size > 0) {
       this.facts.sawUsageTelemetry = true
+      // Devin and similar ACP agents emit identical `usage_update` pairs back to back for one model call.
+      if (this.lastUsageSnapshot?.used === used && this.lastUsageSnapshot?.size === size) {
+        return drafts
+      }
+      this.lastUsageSnapshot = { used, size }
       drafts.push({
         kind: 'context_snapshot',
         threadId: this.ctx.threadId,

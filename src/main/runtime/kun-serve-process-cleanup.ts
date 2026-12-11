@@ -220,7 +220,7 @@ export function looksLikeKunServeCommand(command: string, executable = ''): bool
   if (!trimmed) return false
   const normalizedTitle = trimmed.toLowerCase()
   if (normalizedTitle === 'kun-runtime' || normalizedTitle === 'kun-dv-runtime') return true
-  if (normalizedTitle === 'kun-service-manager') return false
+  if (normalizedTitle === 'kun-service-manager' || normalizedTitle.startsWith('kun-service-manager ')) return false
 
   const tokens = splitCommandLine(trimmed)
   if (tokens.length < 2) return false

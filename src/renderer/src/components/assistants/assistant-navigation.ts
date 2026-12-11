@@ -4,7 +4,7 @@
 import { create } from 'zustand'
 import { useChatStore } from '../../store/chat-store'
 import { readBrowserStorageItem, writeBrowserStorageItem } from '../../lib/browser-storage'
-import { useAgentChatNavigationStore } from '../rooms/agent-chat-navigation'
+import { leaveCodeEntry, useAgentChatNavigationStore } from '../rooms/agent-chat-navigation'
 
 export type AssistantSelection = { kind: 'assistant' | 'enrollment'; id: string }
 
@@ -31,6 +31,7 @@ export const useAssistantNavigationStore = create<Navigation>(() => ({ selection
 
 export function openAssistantConversation(selection: AssistantSelection): void {
   useAssistantNavigationStore.setState({ selection })
+  leaveCodeEntry()
   useChatStore.getState().setRoute('agent-chat')
 }
 

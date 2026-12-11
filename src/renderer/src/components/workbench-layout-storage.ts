@@ -8,14 +8,12 @@ import { workspaceRootScopeKey } from '../lib/workspace-path'
 import {
   BUILTIN_RIGHT_PANEL_IDS,
   isRightPanelContributionId,
-  normalizeStoredRightPanelId,
   type RightPanelMode
 } from '../extensions/contribution-ids'
 import {
   collapseCodeRightTabs,
-  emptyCodeRightTabsState,
+  migrateLegacyRightPanelMode,
   normalizeStoredCodeRightTabsRegistry,
-  openCodeRightTab,
   type CodeRightTabsState,
   type StoredCodeRightTabsRegistry
 } from './workbench/code-right-tabs-state'
@@ -112,9 +110,8 @@ export function captureResizePointer(
   }
 }
 
-export function readStoredRightPanelMode(): RightPanelMode {
-  const raw = readBrowserStorageItem(RIGHT_PANEL_MODE_KEY)
-  return normalizeStoredRightPanelId(raw)
+export function readStoredRightPanelMode(): string | null {
+  return readBrowserStorageItem(RIGHT_PANEL_MODE_KEY)
 }
 
 export function persistRightPanelMode(mode: RightPanelMode): void {
@@ -182,14 +179,9 @@ export function persistCodeRightWidthsRegistry(registry: StoredCodeRightWidthsRe
  */
 export function initialCodeRightTabsForLaunch(
   stored: CodeRightTabsState | undefined,
-  legacyMode: RightPanelMode
+  legacyMode: string | null
 ): CodeRightTabsState {
-  if (stored) return collapseCodeRightTabs(stored)
-  const legacy = legacyMode === BUILTIN_RIGHT_PANEL_IDS.sddAi ? null : legacyMode
-  const migrated = legacy
-    ? openCodeRightTab(emptyCodeRightTabsState(), legacy)
-    : emptyCodeRightTabsState()
-  return collapseCodeRightTabs(migrated)
+  return collapseCodeRightTabs(stored ?? migrateLegacyRightPanelMode(legacyMode))
 }
 
 export function transientRightPanelModeForWorkspaceChange(

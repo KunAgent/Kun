@@ -2,7 +2,6 @@ import { useCallback, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ChevronRight,
-  CloudCheck,
   Cpu,
   Download,
   ExternalLink,
@@ -11,7 +10,6 @@ import {
   MoreHorizontal,
   Save,
   Settings2,
-  Sparkles,
   Terminal,
   X
 } from 'lucide-react'
@@ -25,7 +23,7 @@ import { useColabNotebookStore } from './colab-notebook-store'
 import { useNotebookPullStore } from './notebook-pull-store'
 import type { ColabNotebookRuntime } from './use-colab-notebook-runtime'
 
-/** Topbar for the Notebook stage: breadcrumb, save chip, kernel picker, import, overflow, and Kun toggle. */
+/** Document and runtime controls for the Notebook stage. */
 export function NotebookTopbar({
   leftSidebarCollapsed,
   onToggleLeftSidebar,
@@ -46,9 +44,7 @@ export function NotebookTopbar({
   const activePath = useColabNotebookStore((s) => s.activePath)
   const dirty = useColabNotebookStore((s) => s.dirty)
   const saving = useColabNotebookStore((s) => s.saving)
-  const sidePanelOpen = useColabNotebookStore((s) => s.sidePanelOpen)
   const saveNotebook = useColabNotebookStore((s) => s.saveNotebook)
-  const setSidePanelOpen = useColabNotebookStore((s) => s.setSidePanelOpen)
   const setSidePanelTab = useColabNotebookStore((s) => s.setSidePanelTab)
   const setKernelPickerOpen = useColabNotebookStore((s) => s.setKernelPickerOpen)
   const driveState = useColabDriveStore((s) =>
@@ -82,7 +78,7 @@ export function NotebookTopbar({
             <>
               <ChevronRight className="h-3 w-3 shrink-0 text-ds-faint" aria-hidden="true" />
               <h1 className="min-w-0 truncate text-[14px] font-semibold text-ds-ink" title={activePath}>
-                {activePath}
+                {activePath.split('/').pop() || activePath}
               </h1>
               {saving ? (
                 <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-ds-faint">
@@ -99,12 +95,7 @@ export function NotebookTopbar({
                   <span className="h-[6px] w-[6px] rounded-full bg-amber-500" />
                   <span>{t('colabNb.unsaved')}</span>
                 </button>
-              ) : (
-                <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-ds-faint">
-                  <CloudCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t('colabNb.saved')}</span>
-                </span>
-              )}
+              ) : null}
             </>
           ) : null}
         </div>
@@ -273,25 +264,6 @@ export function NotebookTopbar({
               </div>
             ) : null}
           </div>
-
-          <span className="mx-0.5 h-4 w-px bg-ds-border" aria-hidden="true" />
-
-          <button
-            type="button"
-            data-colab-kun-toggle
-            aria-pressed={sidePanelOpen}
-            aria-label={t(sidePanelOpen ? 'colabNb.hideSidePanel' : 'colabNb.showSidePanel')}
-            title={t(sidePanelOpen ? 'colabNb.hideSidePanel' : 'colabNb.showSidePanel')}
-            onClick={() => setSidePanelOpen(!sidePanelOpen)}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[12.5px] font-medium transition ${
-              sidePanelOpen
-                ? 'bg-accent-tint/10 text-accent'
-                : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
-            <span>{t('colabNb.tabKun')}</span>
-          </button>
 
           <button
             type="button"

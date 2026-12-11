@@ -3,7 +3,6 @@ import { ANTIGRAVITY_MODULE } from './antigravity.js'
 import { APPLICATION_MODULES } from './applications.js'
 import { CLAUDE_CODE_MODULE } from './claude-code.js'
 import { CODEX_MODULE } from './codex.js'
-import { CURSOR_MODULE } from './cursor.js'
 import { DEEPSEEK_HARNESS_MODULE } from './deepseek-harness.js'
 import { DEVIN_MODULE } from './devin.js'
 import { EXPANDED_CLI_MODULES } from './expanded-cli.js'
@@ -18,7 +17,6 @@ export const PROVIDER_MODULES: readonly AgentProviderModule[] = [
   DEEPSEEK_HARNESS_MODULE,
   KUN_MODULE,
   CLAUDE_CODE_MODULE,
-  CURSOR_MODULE,
   ANTIGRAVITY_MODULE,
   CODEX_MODULE,
   PI_MODULE,

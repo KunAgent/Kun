@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { buildAcpPromptBlocks, type AcpPromptInput } from './acp-prompt.js'
+import {
+  buildAcpPromptBlocks,
+  hasAcpNativeCommand,
+  isAdvertisedAcpSlashCommand,
+  isBareAcpNativeSlashCommand,
+  normalizeAcpCommandName,
+  type AcpPromptInput
+} from './acp-prompt.js'
 
 function promptInput(overrides: Partial<AcpPromptInput> = {}): AcpPromptInput {
   return {
@@ -95,5 +102,42 @@ describe('ACP prompt document attachments', () => {
 
     expect(text).toContain('<attached_document name="a b c.txt">')
     expect(text).not.toContain('name="a"b')
+  })
+})
+
+describe('ACP native slash command detection', () => {
+  const commands = [{ name: 'compact' }, { name: '/context' }]
+
+  it('normalizes names and matches case-insensitively with optional arguments', () => {
+    expect(normalizeAcpCommandName(' /Compact ')).toBe('compact')
+    expect(hasAcpNativeCommand(commands, 'compact')).toBe(true)
+    expect(hasAcpNativeCommand(commands, '/context')).toBe(true)
+    expect(hasAcpNativeCommand(commands, 'unknown')).toBe(false)
+    expect(isAdvertisedAcpSlashCommand('/compact', commands)).toBe(true)
+    expect(isAdvertisedAcpSlashCommand('  /COMPACT now ', commands)).toBe(true)
+    expect(isAdvertisedAcpSlashCommand('/context', commands)).toBe(true)
+    expect(isAdvertisedAcpSlashCommand('/compactness', commands)).toBe(false)
+    expect(isAdvertisedAcpSlashCommand('please /compact', commands)).toBe(false)
+  })
+
+  it('treats a slash command as bare only when no handoff, pending message, or attachment accompanies it', () => {
+    const base = {
+      userText: '/compact',
+      availableCommands: commands,
+      hasHandoffOrTranscript: false,
+      hasPendingUserMessages: false,
+      images: [],
+      attachmentPaths: [],
+      documents: [],
+      unreadableDocuments: [],
+      fileReferences: []
+    }
+    expect(isBareAcpNativeSlashCommand(base)).toBe(true)
+    expect(isBareAcpNativeSlashCommand({ ...base, hasHandoffOrTranscript: true })).toBe(false)
+    expect(isBareAcpNativeSlashCommand({ ...base, hasPendingUserMessages: true })).toBe(false)
+    expect(isBareAcpNativeSlashCommand({ ...base, images: [{}] })).toBe(false)
+    expect(isBareAcpNativeSlashCommand({ ...base, attachmentPaths: ['/a.pdf'] })).toBe(false)
+    expect(isBareAcpNativeSlashCommand({ ...base, documents: [{}] })).toBe(false)
+    expect(isBareAcpNativeSlashCommand({ ...base, fileReferences: [{}] })).toBe(false)
   })
 })

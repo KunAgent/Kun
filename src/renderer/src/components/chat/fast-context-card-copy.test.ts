@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { ToolBlock } from '../../agent/types'
+import type { ChatBlock, ToolBlock } from '../../agent/types'
 import {
   isBareSubagentToolName,
   isFastContextToolBlock,
   isRedundantBridgedFastContextBlock,
+  readFastContextInputTasks,
+  reconcileBridgedFastContextBlocks,
   resolveFastContextTaskTitle
 } from './fast-context-card-copy'
 import { parseDelegateDetail } from './subagent-call-card-support'
@@ -148,5 +150,130 @@ describe('fast-context-card-copy', () => {
 
     // Unwraps MCP CallToolResult payloads in parseDelegateDetail.
     expect(parseDelegateDetail(codexWrapper.detail)).toMatchObject({ childId: 'child_1', status: 'completed' })
+  })
+
+  it('rejects acp:* and Run mcp* bare tool titles and recognizes bare-titled ACP kun-tools wrappers', () => {
+    expect(isBareSubagentToolName('acp:other')).toBe(true)
+    expect(isBareSubagentToolName('Run mcp_kun-tools_fast_context')).toBe(true)
+    const bareTitled: ToolBlock = {
+      kind: 'tool',
+      id: 'acp_bare',
+      createdAt: '2026-12-10T00:00:00.000Z',
+      summary: 'acp:other',
+      status: 'running',
+      toolKind: 'tool_call',
+      meta: {
+        toolName: 'acp:other',
+        toolPresentation: {
+          version: 1,
+          source: 'acp',
+          kind: 'other',
+          state: 'running',
+          canCancel: false,
+          name: 'acp:other',
+          title: 'mcp_kun-tools_fast_context',
+          input: { tasks: [{ title: 'Wrapper fields', query: 'Trace ToolPresentation' }] }
+        }
+      }
+    }
+    expect(isFastContextToolBlock(bareTitled)).toBe(true)
+    expect(readFastContextInputTasks(bareTitled)).toEqual([
+      { index: 0, title: 'Wrapper fields', query: 'Trace ToolPresentation' }
+    ])
+    expect(resolveFastContextTaskTitle({
+      blockSummary: 'acp:other',
+      title: 'Run mcp_kun-tools_fast_context',
+      fallback: ''
+    })).toBe('')
+  })
+
+  it('reconciles concurrent ACP fast_context calls 1-to-1, marks return handoff, and flags awaiting approval', () => {
+    const makeAcp = (id: string, status: ToolBlock['status'], title: string, createdAt: string): ToolBlock => ({
+      kind: 'tool',
+      id,
+      createdAt,
+      summary: 'acp:other',
+      status,
+      toolKind: 'tool_call',
+      meta: {
+        toolName: 'acp:other',
+        toolPresentation: {
+          version: 1,
+          source: 'acp',
+          kind: 'other',
+          state: status === 'success' ? 'completed' : status === 'error' ? 'failed' : 'running',
+          canCancel: false,
+          name: 'mcp_kun-tools_fast_context',
+          input: { tasks: [{ title, query: `Find ${title}` }] }
+        }
+      }
+    })
+    const makeCanonical = (id: string, status: ToolBlock['status'], childId: string, title: string, createdAt: string): ToolBlock => ({
+      kind: 'tool',
+      id,
+      createdAt,
+      summary: 'fast_context',
+      status,
+      toolKind: 'tool_call',
+      detail: JSON.stringify({
+        childId,
+        status: status === 'success' ? 'completed' : status === 'error' ? 'failed' : 'running',
+        launcher: 'fast_context',
+        evidencePack: { version: 1, tasks: [{ index: 0, title, query: `Find ${title}`, evidence: [], uncertainties: [] }], uncertainties: [] }
+      }),
+      meta: { toolName: 'fast_context', bridgedHarnessId: 'antigravity' }
+    })
+
+    const w1 = makeAcp('w1', 'running', 'Task A', '2026-12-10T00:00:00.000Z')
+    const w2 = makeAcp('w2', 'running', 'Task B', '2026-12-10T00:00:01.000Z')
+    const c1 = makeCanonical('c1', 'success', 'child_a', 'Task A', '2026-12-10T00:00:02.000Z')
+    const approval: ChatBlock = {
+      kind: 'approval',
+      id: 'app_2',
+      approvalId: 'app_2',
+      summary: 'Allow fast_context',
+      toolName: 'acp:other',
+      status: 'pending',
+      action: { toolName: 'acp:other', arguments: { title: 'Run mcp_kun-tools_fast_context', rawInput: { tasks: [{ title: 'Task B', query: 'Find Task B' }] } } } as never
+    }
+    const live = reconcileBridgedFastContextBlocks([w1, w2, c1, approval], true)
+    expect(live.map((block) => block.id)).toEqual(['c1', 'w2', 'app_2'])
+    expect((live[0] as ToolBlock).createdAt).toBe('2026-12-10T00:00:00.000Z')
+    expect((live[0] as ToolBlock).meta?.fastContextAcp).toMatchObject({ harnessId: 'antigravity', phase: 'returning' })
+    expect((live[1] as ToolBlock).meta?.fastContextAcp).toMatchObject({ awaitingApproval: true })
+
+    const settled = reconcileBridgedFastContextBlocks([w1, c1], false)
+    expect((settled[0] as ToolBlock).meta?.fastContextAcp).not.toMatchObject({ phase: 'returning' })
+
+    const we = makeAcp('we', 'error', 'Task E', '2026-12-10T00:00:03.000Z')
+    const ce = makeCanonical('ce', 'error', 'child_e', 'Task E', '2026-12-10T00:00:04.000Z')
+    expect(reconcileBridgedFastContextBlocks([we, ce], false).map((block) => block.id)).toEqual(['ce'])
+
+    // Legacy falsely rate_limited-wrapped canonical output unwraps childId + evidencePack and suppresses a matching failed/truncated ACP wrapper.
+    const originalOutput = {
+      status: 'completed',
+      childId: 'child_rate_fp',
+      launcher: 'fast_context',
+      evidencePack: { version: 1, tasks: [{ index: 0, title: 'Quota UI', query: 'Trace badge', evidence: [], uncertainties: [] }], uncertainties: [] }
+    }
+    const wrappedCanonical: ToolBlock = {
+      kind: 'tool',
+      id: 'c_fp',
+      createdAt: '2026-12-10T00:00:05.000Z',
+      summary: 'fast_context',
+      status: 'success',
+      toolKind: 'tool_call',
+      detail: JSON.stringify({ code: 'rate_limited', rate_limited: true, error: 'status: completed childId: child_rate_fp', original: originalOutput }),
+      meta: { toolName: 'fast_context', bridgedHarnessId: 'antigravity' }
+    }
+    const truncatedFailedWrapper: ToolBlock = {
+      ...makeAcp('w_fp', 'error', 'Quota UI', '2026-12-10T00:00:04.000Z'),
+      detail: '{"code":"rate_limited","rate_limited":true,"error":"status: completed childId: child_rate_fp ... [truncated]'
+    }
+    expect(parseDelegateDetail(wrappedCanonical.detail)).toMatchObject({ childId: 'child_rate_fp', status: 'completed' })
+    expect(readFastContextInputTasks(wrappedCanonical)).toEqual([{ index: 0, title: 'Quota UI', query: 'Trace badge' }])
+    const healed = reconcileBridgedFastContextBlocks([truncatedFailedWrapper, wrappedCanonical], false)
+    expect(healed.map((block) => block.id)).toEqual(['c_fp'])
+    expect((healed[0] as ToolBlock).meta?.fastContextAcp).toMatchObject({ harnessId: 'antigravity' })
   })
 })

@@ -31,6 +31,22 @@ function sourceItems(): TurnItem[] {
 }
 
 describe('buildFastContextEvidencePack', () => {
+  it('prioritizes shortlist lines without describing related code as a grep match', () => {
+    const items = sourceItems().slice(0, 2).map((item) => item.kind === 'tool_result'
+      ? { ...item, output: {
+        fast_context: true,
+        matches: [{ relative_path: 'src/auth/session.ts', line: 42, text: 'createSession' }],
+        evidence_shortlist: [
+          { relative_path: 'src/auth/token.ts', line: 9, text: 'validateToken()', source: 'related_file' },
+          { relative_path: 'src/auth/session.ts', line: 42, text: 'createSession', source: 'grep' }
+        ]
+      } } : item)
+    const pack = buildFastContextEvidencePack({ tasks: tasks.slice(0, 1), items, turnId: 'turn' })
+    expect(pack.tasks[0]?.evidence).toEqual([
+      expect.objectContaining({ path: 'src/auth/token.ts', ranges: [[9, 9]], reason: 'Related source line (not a grep match)' }),
+      expect.objectContaining({ path: 'src/auth/session.ts', ranges: [[42, 42]], reason: 'Ranked grep match' })
+    ])
+  })
   it('associates only positive task matches and retains incomplete-search uncertainty', () => {
     const pack = buildFastContextEvidencePack({ tasks, items: sourceItems(), turnId: 'turn' })
     expect(pack.tasks[0]?.evidence).toEqual([expect.objectContaining({ path: 'src/auth/session.ts', ranges: [[42, 42]] })])
@@ -48,6 +64,50 @@ describe('buildFastContextEvidencePack', () => {
       'Search covered only src/auth, where the identifier is defined; references elsewhere were not searched.',
       'Search stopped at its candidate-file limit; ranking may have missed files.'
     ]))
+  })
+
+  it('retains later task evidence after a broad grep fills the first task', () => {
+    const items = sourceItems().map((item) => {
+      if (item.kind === 'tool_call') return { ...item, arguments: { ...item.arguments, task_indexes: [item.toolName === 'grep' ? 1 : 2] } }
+      if (item.kind === 'tool_result' && item.toolName === 'grep') return {
+        ...item, output: { matches: Array.from({ length: 30 }, (_, i) => ({ relative_path: 'src/auth/session.ts', line: i + 1 })) }
+      }
+      return item
+    })
+    const pack = buildFastContextEvidencePack({ tasks, items, turnId: 'turn' })
+    expect(pack.tasks[0]?.evidence.map((e) => e.ranges)).toEqual([[[1, 1]], [[2, 2]], [[3, 3]], [[4, 4]]])
+    expect(pack.tasks[1]?.evidence).toEqual([expect.objectContaining({ ranges: [[10, 18]] })])
+  })
+
+  it('reserves a slot for a confirmed read without displacing the first three grep hits', () => {
+    const items = sourceItems().map((item) => item.kind === 'tool_result' && item.toolName === 'grep'
+      ? { ...item, output: { matches: Array.from({ length: 8 }, (_, i) => ({ relative_path: 'src/search.ts', line: i + 1 })) } }
+      : item)
+    const pack = buildFastContextEvidencePack({ tasks: tasks.slice(0, 1), items, turnId: 'turn' })
+    expect(pack.tasks[0]?.evidence.map((e) => e.ranges)).toEqual([[[1, 1]], [[2, 2]], [[3, 3]], [[10, 18]]])
+  })
+
+  it.each(['match 2', 'updated line'])('upgrades a grep citation in place when a read confirms the same location (%s)', (content) => {
+    const items = sourceItems().map((item) => {
+      if (item.kind !== 'tool_result') return item
+      if (item.toolName === 'grep') return {
+        ...item, output: { matches: Array.from({ length: 4 }, (_, i) => ({ relative_path: 'src/search.ts', line: i + 1, text: `match ${i + 1}` })) }
+      }
+      return { ...item, output: { relative_path: 'src/search.ts', start_line: 2, end_line: 2, content } }
+    })
+    const pack = buildFastContextEvidencePack({ tasks: tasks.slice(0, 1), items, turnId: 'turn' })
+    const evidence = pack.tasks[0]!.evidence
+    expect(evidence.map((entry) => entry.ranges)).toEqual([[[1, 1]], [[2, 2]], [[3, 3]], [[4, 4]]])
+    expect(evidence[1]).toMatchObject({ reason: 'local file read', excerpt: content })
+  })
+
+  it('deduplicates identical hits per assigned task, not across explicit owners', () => {
+    const items = [1, 1, 2].flatMap((owner, i) => sourceItems().slice(0, 2).map((item) => ({
+      ...item, id: `${item.id}_${i}`, callId: `lookup_${i}`,
+      ...(item.kind === 'tool_call' ? { arguments: { ...item.arguments, task_indexes: [owner] } } : {})
+    })))
+    const pack = buildFastContextEvidencePack({ tasks, items, turnId: 'turn' })
+    for (const task of pack.tasks) expect(task.evidence).toEqual([expect.objectContaining({ ranges: [[42, 42]] })])
   })
 
   it('does not assign unrelated evidence when no task term matches', () => {

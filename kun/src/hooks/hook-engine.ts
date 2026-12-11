@@ -123,6 +123,9 @@ export type ResolvedHook =
 
 export const DEFAULT_HOOK_TIMEOUT_MS = 60_000
 
+/** Maximum bytes buffered per stream from a command hook process (1 MiB). */
+export const MAX_COMMAND_HOOK_OUTPUT_BYTES = 1024 * 1024
+
 /** Exit code a command hook uses to block the action (deny / mark error). */
 export const HOOK_BLOCKING_EXIT_CODE = 2
 
@@ -180,9 +183,14 @@ export async function runPreToolUseHooks(
         warnings
       }
     }
-    if (result.decision === 'allow') autoApproved = true
-    if (result.arguments && typeof result.arguments === 'object') {
-      call = normalizeToolCallArguments({ ...call, arguments: result.arguments })
+    const rewroteArguments = Boolean(
+      result.arguments && typeof result.arguments === 'object' && !Array.isArray(result.arguments)
+    )
+    if (rewroteArguments) {
+      call = normalizeToolCallArguments({ ...call, arguments: result.arguments! })
+      autoApproved = result.decision === 'allow'
+    } else if (result.decision === 'allow') {
+      autoApproved = true
     }
   }
   return { call, autoApproved, warnings }
@@ -391,18 +399,55 @@ async function runCommandHook(
     env: shellSpawnEnv(),
     stdio: ['pipe', 'pipe', 'pipe']
   })
-  child.stdin?.end(payload)
-  let stdout = ''
-  let stderr = ''
-  child.stdout?.on('data', (chunk) => {
-    stdout += String(chunk)
-  })
-  child.stderr?.on('data', (chunk) => {
-    stderr += String(chunk)
-  })
-  const exitCode = await withTimeout(
-    new Promise<number>((resolve) => {
-      child.on('close', (code) => resolve(code ?? 0))
+  const stdoutChunks: Buffer[] = []
+  const stderrChunks: Buffer[] = []
+  let stdoutBytes = 0
+  let stderrBytes = 0
+  const { code, signal } = await withTimeout(
+    new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+      let settled = false
+      const settleResolve = (value: { code: number | null; signal: NodeJS.Signals | null }): void => {
+        if (settled) return
+        settled = true
+        resolve(value)
+      }
+      const settleReject = (error: unknown): void => {
+        if (settled) return
+        settled = true
+        reject(error)
+      }
+      child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
+        if (error.code === 'EPIPE') return
+        settleReject(error)
+      })
+      child.stdout?.on('data', (chunk: Buffer | string) => {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8')
+        if (stdoutBytes + buffer.length > MAX_COMMAND_HOOK_OUTPUT_BYTES) {
+          settleReject(
+            new Error(`${hook.phase} command hook stdout exceeded ${MAX_COMMAND_HOOK_OUTPUT_BYTES} bytes`)
+          )
+          return
+        }
+        stdoutChunks.push(buffer)
+        stdoutBytes += buffer.length
+      })
+      child.stderr?.on('data', (chunk: Buffer | string) => {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8')
+        const remaining = MAX_COMMAND_HOOK_OUTPUT_BYTES - stderrBytes
+        if (remaining <= 0) return
+        if (buffer.length > remaining) {
+          stderrChunks.push(buffer.subarray(0, remaining))
+          stderrBytes = MAX_COMMAND_HOOK_OUTPUT_BYTES
+          return
+        }
+        stderrChunks.push(buffer)
+        stderrBytes += buffer.length
+      })
+      child.once('error', settleReject)
+      child.once('close', (exitCode, exitSignal) => {
+        settleResolve({ code: exitCode, signal: exitSignal })
+      })
+      child.stdin?.end(payload)
     }),
     hook.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS,
     `${hook.phase} command hook timed out`
@@ -410,6 +455,14 @@ async function runCommandHook(
     await stopOwnedProcess(child)
     throw error
   })
+  const stdout = Buffer.concat(stdoutChunks).toString('utf8')
+  const stderr = Buffer.concat(stderrChunks).toString('utf8')
+  if (signal !== null || code === null) {
+    const detail = stderr.trim()
+    const suffix = signal ? `terminated by signal ${signal}` : 'exited without a status code'
+    throw new Error(detail ? `${hook.phase} command hook ${suffix}: ${detail}` : `${hook.phase} command hook ${suffix}`)
+  }
+  const exitCode = code
   if (exitCode === HOOK_BLOCKING_EXIT_CODE) {
     const reason = stderr.trim() || `${hook.phase} command hook blocked (exit ${exitCode})`
     if (invocation.phase === 'PostToolUse') {
@@ -425,13 +478,17 @@ async function runCommandHook(
   const text = stdout.trim()
   if (!text) return {}
   try {
-    return { result: JSON.parse(text) as HookResult }
-  } catch {
-    if (invocation.phase === 'UserPromptSubmit') {
-      return { result: { additionalContext: text } }
+    const parsed: unknown = JSON.parse(text)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { result: parsed as HookResult }
     }
-    return { result: { message: text } }
+  } catch {
+    /* non-JSON stdout falls through to plain text */
   }
+  if (invocation.phase === 'UserPromptSubmit') {
+    return { result: { additionalContext: text } }
+  }
+  return { result: { message: text } }
 }
 
 function workspaceOf(invocation: HookInvocation): string | undefined {

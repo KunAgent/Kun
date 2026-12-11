@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, FolderGit2, MessageSquare, Settings2, Trash2, Users } from 'lucide-react'
+import { ChevronRight, FolderGit2, Trash2, Users } from 'lucide-react'
+import { KubaiMessageCircle as MessageSquare, KubaiSliders as Settings2 } from '../icons/kubai-main-icons'
 import type { Room, RoomMember } from '@shared/rooms-api'
 import { RoomAvatar, RoomAvatarGroup } from './RoomAvatar'
 import { agentPath, useAgentResource } from './agent-client'

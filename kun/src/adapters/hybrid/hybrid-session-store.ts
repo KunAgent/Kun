@@ -116,6 +116,10 @@ export class HybridSessionStore implements SessionStore {
     return this.delegate.loadLatestContextSnapshot(threadId, maxSeq)
   }
 
+  async loadLatestHarnessSessionState(threadId: string, maxSeq: number) {
+    return this.delegate.loadLatestHarnessSessionState(threadId, maxSeq)
+  }
+
   async loadEventsSince(threadId: string, sinceSeq: number): Promise<RuntimeEvent[]> {
     return this.delegate.loadEventsSince(threadId, sinceSeq)
   }
@@ -196,9 +200,10 @@ export class HybridSessionStore implements SessionStore {
 
   async aggregateUsage(
     query: SessionUsageAggregateQuery,
-    liveRecords: SessionUsageRecord[] = []
+    liveRecords: SessionUsageRecord[] = [],
+    signal?: AbortSignal
   ): Promise<SessionUsageAggregateResponse> {
-    return this.index.aggregateUsage(query, liveRecords)
+    return this.index.aggregateUsage(query, liveRecords, signal)
   }
 
   async loadLatestUsageSnapshots(options?: { threadIds?: string[] }): Promise<SessionLatestUsageSnapshot[]> {
@@ -217,6 +222,14 @@ export class HybridSessionStore implements SessionStore {
 
   clearThreadMemory(threadId: string): void {
     this.delegate.clearThreadMemory(threadId)
+  }
+
+  evictIdleMemory(maxIdleMs: number, now = Date.now()): void {
+    this.delegate.evictIdleMemory(maxIdleMs, now)
+  }
+
+  memoryStats() {
+    return this.delegate.memoryStats()
   }
 
   close(): Promise<void> { return this.delegate.close() }

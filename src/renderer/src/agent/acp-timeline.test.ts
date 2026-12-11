@@ -130,6 +130,6 @@ describe('ACP chronological presentation', () => {
     )
     const deduped = dedupeAcpMediatedChanges(mapped)
     expect(deduped).toHaveLength(1)
-    expect(deduped[0]).toMatchObject({ kind: 'tool', id: 'tool_edit_big' })
+    expect(deduped[0]).toMatchObject({ kind: 'tool', turnId: 'turn_big', meta: { callId: 'edit_big' } })
   })
 })

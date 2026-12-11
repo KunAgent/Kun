@@ -1,6 +1,7 @@
 import { useEffect, useId, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Check, CircleAlert, Loader2, Minus } from 'lucide-react'
+import { Check, CircleAlert, Loader2, Minus } from 'lucide-react'
+import { KubaiAlertTriangle as AlertTriangle } from '../icons/kubai-main-icons'
 import type {
   GitTurnReapplyConflict,
   GitTurnUndoIgnoredFile,

@@ -71,6 +71,7 @@ export async function ensureWorkspaceDispatchSeq(
 
 export async function projectDispatchBoardCards(input: {
   workspaceRoot: string
+  threadId?: string
   threads: readonly ThreadSummary[]
   dispatchSeqs: Readonly<Record<string, number>>
   dispatchOverlays?: Readonly<Record<string, { archived: boolean }>>
@@ -81,7 +82,9 @@ export async function projectDispatchBoardCards(input: {
   const threadById = new Map(threads.map((thread) => [thread.id, thread]))
   if (threadById.size === 0) return []
 
-  const allIntents = await sources.dispatchIntents.list().catch(() => [] as AgentDispatchIntent[])
+  const allIntents = input.threadId
+    ? await sources.dispatchIntents.list(input.threadId)
+    : await sources.dispatchIntents.list().catch(() => [] as AgentDispatchIntent[])
   const matching = allIntents.filter((intent) =>
     intent.kind === 'worker' &&
     intent.state !== 'cancelled' &&
@@ -116,7 +119,8 @@ export async function projectDispatchBoardCards(input: {
     const saved = dispatchSeqs[intent.intentId]
     if (saved !== undefined) {
       resolvedSeqs.set(intent.intentId, saved)
-    } else {
+    } else if (!input.threadId) {
+      // Only a project-wide projection can assign the legacy chronological fallback.
       while (usedSeqs.has(fallbackCounter)) fallbackCounter += 1
       usedSeqs.add(fallbackCounter)
       resolvedSeqs.set(intent.intentId, fallbackCounter++)
@@ -132,7 +136,7 @@ export async function projectDispatchBoardCards(input: {
       (record) => dispatchIds.has(record.dispatchId) || workerSet.has(record.workerId)
     )
     const openQuestions = (openQuestionsByTeam.get(intent.source.threadId) ?? []).filter(
-      (question) => workerSet.has(question.workerId)
+      (question) => workerSet.has(question.workerId) && (!dispatchIds.size || dispatchIds.has(question.dispatchId))
     )
     const unmergedWorkspaces = (workspacesByTeam.get(intent.source.threadId) ?? []).filter(
       (ws) => Boolean(ws.unitId && workerSet.has(ws.unitId)) && UNMERGED_WORKSPACE_STATES.has(ws.state) && ws.changedFiles.length > 0
@@ -173,6 +177,11 @@ export async function projectDispatchBoardCards(input: {
         label: 'Dispatch',
         ...(seq !== undefined ? { seq } : {}),
         threadId: intent.source.threadId,
+        ...(input.threadId ? { sourceTurnId: intent.source.turnId } : {}),
+        ...(input.threadId && openQuestions[0] ? {
+          question: openQuestions[0].question,
+          questionWorkerId: openQuestions[0].workerId
+        } : {}),
         ...(thread?.title ? { threadTitle: thread.title } : {}),
         dispatchIntentId: intent.intentId,
         ...(workerIds.length ? { workerIds } : {}),

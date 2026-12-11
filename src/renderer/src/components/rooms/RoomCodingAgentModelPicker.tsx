@@ -39,7 +39,8 @@ export function RoomCodingAgentModelPicker({ agent, model, disabled = false, rea
   const catalog = useHarnessStore((state) => state.models[id])
   const providers = useHarnessStore((state) => state.providerGroups[id])
   const fingerprint = harnessModelFingerprint(row)
-  const accountId = namedClaudeAccountId(id, executor.credentialMode, executor.providerId)
+  const baseHarnessId = row?.definition.derivedFrom ?? id
+  const accountId = namedClaudeAccountId(baseHarnessId, executor.credentialMode, executor.providerId)
   const account = useClaudeAccountModels(accountId)
   const labels = useMemo(() => ({ nativeLogin: t('adeCredential.nativeLogin'), provider: t('adeCredential.provider'),
     kunGateway: t('adeCredential.kunGateway') }), [t])
@@ -73,7 +74,7 @@ export function RoomCodingAgentModelPicker({ agent, model, disabled = false, rea
       : error ? 'agent-failed' as const : 'agent-not-ready' as const
   return <div className="direct-composer-model-picker" data-coding-agent-model-picker={id} aria-busy={Boolean(loading) || disabled}>
     <FloatingComposerModelPicker compact mode="select" agentHarnessId={native ? id : undefined}
-      accountSettings={harnessAccountSettingsAction(id, executor.credentialMode, t)}
+      accountSettings={harnessAccountSettingsAction(baseHarnessId, executor.credentialMode, t)}
       composerModel={selectedModel} composerProviderId={groupId} composerModelGroups={groups}
       composerPickList={groups.flatMap((group) => group.modelIds)} emptyModelState={emptyModelState}
       emptyModelReason={native && !accountId ? catalog?.errorCode : undefined} canChangeModel={!disabled}

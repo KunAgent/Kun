@@ -63,14 +63,19 @@ import type {
 } from './shared-data-store-contracts.js'
 
 export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
-  static async create(dataDir: string): Promise<ManagerSharedDataStore> {
+  static async create(
+    dataDir: string,
+    options: { atomicJsonMaxBytes?: number; now?: () => number } = {}
+  ): Promise<ManagerSharedDataStore> {
     const fileAccess = new JsonlFileAccessCoordinator()
     const threadStore = new HybridThreadStore({ dataDir, fileAccess })
     await threadStore.ready()
     return new ManagerSharedDataStore({
       dataDir,
       threadStore,
-      sessionStore: new HybridSessionStore({ dataDir, index: threadStore, fileAccess })
+      sessionStore: new HybridSessionStore({ dataDir, index: threadStore, fileAccess }),
+      ...(options.atomicJsonMaxBytes === undefined ? {} : { atomicJsonMaxBytes: options.atomicJsonMaxBytes }),
+      ...(options.now === undefined ? {} : { now: options.now })
     })
   }
 
@@ -143,7 +148,8 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
   async executeSession(
     operation: ManagerSessionStoreOperation,
     value: unknown,
-    assertCurrent?: () => void
+    assertCurrent?: () => void,
+    signal?: AbortSignal
   ): Promise<unknown> {
     const threadId = mutationThreadId(value)
     if (threadId && isSessionMutation(operation)) {
@@ -152,7 +158,7 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
         return this.executeSessionNow(operation, value, assertCurrent)
       })
     }
-    return this.executeSessionNow(operation, value, assertCurrent)
+    return this.executeSessionNow(operation, value, assertCurrent, signal)
   }
 
   async executeArtifact(operation: ManagerArtifactStoreOperation, value: unknown): Promise<unknown> {
@@ -353,6 +359,37 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
     return run
   }
 
+  async createAttachmentBinary(input: {
+    config: z.infer<typeof AttachmentsCapabilityConfig>
+    metadata: unknown
+    data: Buffer
+  }): Promise<unknown> {
+    const config = AttachmentsCapabilityConfig.parse(input.config)
+    const metadata = AttachmentUploadRequest.omit({ dataBase64: true }).parse(input.metadata)
+    if (input.data.byteLength === 0) {
+      throw new z.ZodError([{ code: 'custom', path: ['data'], message: 'attachment payload must not be empty' }])
+    }
+    const store = this.attachmentStore(config)
+    const run = this.attachmentQueue.catch(() => undefined).then(() => store.create({
+      ...metadata,
+      data: input.data
+    }))
+    this.attachmentQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  async resolveAttachmentBinary(input: {
+    config: z.infer<typeof AttachmentsCapabilityConfig>
+    id: string
+    scope: { threadId?: string; workspace?: string }
+  }) {
+    const config = AttachmentsCapabilityConfig.parse(input.config)
+    const store = this.attachmentStore(config)
+    const run = this.attachmentQueue.catch(() => undefined).then(() => store.resolveContent(input.id, input.scope))
+    this.attachmentQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
   async executeAttachment(
     operation: ManagerAttachmentStoreOperation,
     value: unknown
@@ -429,28 +466,32 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
   protected async executeSessionNow(
     operation: ManagerSessionStoreOperation,
     value: unknown,
-    assertCurrent?: () => void
+    assertCurrent?: () => void,
+    signal?: AbortSignal
   ): Promise<unknown> {
     switch (operation) {
       case 'appendEvent': {
         const body = z.object({ threadId: ThreadIdSchema, event: RuntimeEvent }).strict().parse(value)
         if (body.event.threadId !== body.threadId) throw new Error('event threadId does not match request')
-        const reserved = this.reservedSeqs.get(body.threadId)
-        if (!reserved?.delete(body.event.seq)) {
-          const highest = Math.max(
-            this.seqFloors.get(body.threadId) ?? 0,
-            await this.sessionStore.highestSeq(body.threadId)
-          )
-          if (body.event.seq <= highest) {
-            throw new Error(
-              `event sequence ${body.event.seq} is not newer than manager high-water ${highest}`
-            )
+        return this.enqueueSeq(body.threadId, async () => {
+          const reserved = this.reservedSeqs.get(body.threadId)
+          if (!reserved?.has(body.event.seq)) {
+            const persisted = await this.sessionStore.highestSeq(body.threadId)
+            const highest = Math.max(persisted, this.seqFloors.get(body.threadId) ?? 0, this.reservedEventSeqFloor(body.threadId))
+            if (body.event.seq <= highest) {
+              throw new Error(
+                `event sequence ${body.event.seq} is not newer than manager high-water ${highest}`
+              )
+            }
           }
-        }
-        await this.sessionStore.appendEvent(body.threadId, body.event)
-        this.noteEventSeq(body.threadId, body.event.seq)
-        this.noteControlEvent(body.event)
-        return null
+          assertCurrent?.()
+          await this.sessionStore.appendEvent(body.threadId, body.event)
+          reserved?.delete(body.event.seq)
+          if (reserved?.size === 0) this.reservedSeqs.delete(body.threadId)
+          this.noteEventSeq(body.threadId, body.event.seq)
+          this.noteControlEvent(body.event)
+          return null
+        })
       }
       case 'appendItem': {
         const body = z.object({ threadId: ThreadIdSchema, item: TurnItem }).strict().parse(value)
@@ -532,6 +573,10 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
       case 'loadLatestContextSnapshot': {
         const body = z.object({ threadId: ThreadIdSchema, maxSeq: z.number().int().nonnegative() }).strict().parse(value)
         return this.sessionStore.loadLatestContextSnapshot?.(body.threadId, body.maxSeq) ?? null
+      }
+      case 'loadLatestHarnessSessionState': {
+        const body = z.object({ threadId: ThreadIdSchema, maxSeq: z.number().int().nonnegative() }).strict().parse(value)
+        return this.sessionStore.loadLatestHarnessSessionState?.(body.threadId, body.maxSeq) ?? null
       }
       case 'loadEventPage': {
         const body = z.object({
@@ -643,7 +688,7 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
         if (!this.sessionStore.aggregateUsage) {
           throw new Error('usage_index_unavailable: aggregate usage is unsupported')
         }
-        return this.sessionStore.aggregateUsage(request.query, request.liveRecords)
+        return this.sessionStore.aggregateUsage(request.query, request.liveRecords, signal)
       }
       case 'loadLatestUsageSnapshots': {
         const body = z.object({ threadIds: z.array(ThreadIdSchema).optional() }).strict().parse(value ?? {})
@@ -651,10 +696,14 @@ export class ManagerSharedDataStore extends ManagerSharedDataStoreCore {
       }
       case 'resetMemory':
         await this.sessionStore.resetMemory()
+        this.hybridThreadStore.clearMemory()
+        this.clearAtomicJsonCache()
+        this.shrinkSqliteMemory()
         return null
       case 'clearThreadMemory': {
         const { threadId } = parseThreadId(value)
         this.sessionStore.clearThreadMemory(threadId)
+        this.hybridThreadStore.clearThreadMemory(threadId)
         this.seqFloors.delete(threadId)
         this.reservedSeqs.delete(threadId)
         return null

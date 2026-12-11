@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
-import { BookOpenText, FileText, LibraryBig, Table2 } from 'lucide-react'
+import { BookOpenText, Table2 } from 'lucide-react'
+import { KubaiFileText as FileText, KubaiLibrary as LibraryBig } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { usePaperBatchInterpret } from '../../paper/paper-batch-interpret'
 import { usePaperImportJobs } from '../../paper/paper-import-job'

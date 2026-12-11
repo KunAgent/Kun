@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IpcMain } from 'electron'
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp/kun-test' } }))
+vi.mock('electron', () => ({ app: { getPath: () => '/tmp/kun-test', quit: vi.fn() }, dialog: { showSaveDialog: vi.fn() } }))
+vi.mock('./main-window', () => ({ trustedWorkbenchRendererUrl: () => 'http://127.0.0.1:5173/index.html' }))
 vi.mock('./runtime/kun-adapter', () => ({
   getRuntimeBaseUrlForSettings: () => 'http://localhost:18899',
   runtimeAuthHeaders: () => new Map([['authorization', 'Bearer test-token']])
@@ -26,10 +27,13 @@ describe('room run bridge scope', () => {
   it('reconnects selected-run SSE from its opaque cursor and releases on close', async () => {
     vi.useFakeTimers()
     const handlers = new Map<string, (event: unknown, payload: unknown) => Promise<unknown>>()
-    const owner = { isDestroyed: () => false, send: vi.fn(), once: vi.fn() }
+    const mainFrame = { processId: 10, routingId: 20, detached: false, url: 'http://127.0.0.1:5173/index.html' }
+    const owner = { id: 7, mainFrame, isDestroyed: () => false, send: vi.fn(), once: vi.fn() }
+    const mainWindow = { isDestroyed: () => false, webContents: owner }
     const settings = { agents: { kun: {} } }
     registerRuntimeSseIpc({
       ipcMain: { handle: (name: string, handle: (event: unknown, payload: unknown) => Promise<unknown>) => handlers.set(name, handle) } as unknown as IpcMain,
+      getMainWindow: () => mainWindow as never,
       store: { load: async () => settings } as never,
       ensureRuntime: async () => undefined, assertRendererRuntimeReady: () => undefined, logError: vi.fn()
     })
@@ -48,7 +52,7 @@ describe('room run bridge scope', () => {
       return new Promise((_resolve, reject) => secondSignal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
     })
     vi.stubGlobal('fetch', fetchMock)
-    const result = await handlers.get('runtime:sse:start')!({ sender: owner }, {
+    const result = await handlers.get('runtime:sse:start')!({ sender: owner, senderFrame: mainFrame }, {
       threadId: 'run-a', sinceSeq: 0, streamId: 'run-inspector-test', scope: 'room-run',
       roomId: 'r', runId: 'run-a', cursor: 'cursor_before'
     })
@@ -63,7 +67,7 @@ describe('room run bridge scope', () => {
     expect(owner.send).toHaveBeenCalledWith('runtime:sse-event', expect.objectContaining({
       streamId: 'run-inspector-test', events: [expect.objectContaining({ runId: 'run-a', cursor: 'cursor_after' })]
     }))
-    await handlers.get('runtime:sse:stop')!({ sender: owner }, 'run-inspector-test')
+    await handlers.get('runtime:sse:stop')!({ sender: owner, senderFrame: mainFrame }, 'run-inspector-test')
     expect(secondSignal?.aborted).toBe(true)
   })
 })

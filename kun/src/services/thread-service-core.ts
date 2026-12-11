@@ -296,8 +296,9 @@ export function cloneTurnForThread(
   const attachmentIds = turn.attachmentIds.length > 0
     ? turn.attachmentIds
     : attachmentIdsFromItems(items)
+  const { admissionPending: _admissionPending, ...rest } = turn
   return {
-    ...turn,
+    ...rest,
     threadId,
     status: turn.status === 'queued' || turn.status === 'running' ? 'completed' : turn.status,
     finishedAt: turn.finishedAt ?? now,
@@ -358,8 +359,9 @@ export function cloneTurnForFork(
     const userPromptItemCloned = userPromptItem
       ? cloneItemForThread(userPromptItem, threadId, now, options.designDocumentTarget)
       : undefined
+    const { admissionPending: _admissionPending, ...rest } = turn
     return {
-      ...turn,
+      ...rest,
       threadId,
       status: 'aborted',
       finishedAt: turn.finishedAt ?? now,

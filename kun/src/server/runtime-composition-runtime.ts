@@ -183,6 +183,7 @@ export function createServerRuntimeComposition(
   const roomComposition = createRuntimeRoomComposition({
     options: () => config.activeOptions,
     services: { threads: threadService, threadStore: stores.threadStore, eventBus,
+      githubPatrolRead: model.githubApp?.service.readPatrol,
       artifacts: artifactStore, modelCapabilities: core.modelCapabilities,
       memoryStore: services.memoryStore, memoryEnabled: () => config.activeOptions.capabilities?.memory?.enabled !== false,
       turns: turnService, sessions: sessionStore, approvals: approvalGate, inputs: userInputGate,

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, Search } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
+import { KubaiSearch as Search } from '../icons/kubai-main-icons'
 import { codingRouteKey, type CodingAgentRoute } from './coding-agent-client'
 import { CODING_ROUTE_SEARCH_THRESHOLD, CODING_ROUTE_SOURCE_LABELS, codingRouteGroups, splitCodingModel } from './coding-agent-route-select-logic'
 import { RoomPopover } from './RoomPopover'

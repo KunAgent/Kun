@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, GitBranch, Split, Unlink } from 'lucide-react'
+import { ArrowLeft, Split, Unlink } from 'lucide-react'
+import { KubaiGitBranch as GitBranch } from '../icons/kubai-main-icons'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { kunThreadPath } from '@shared/kun-endpoints'
 import { useChatStore } from '../../store/chat-store'

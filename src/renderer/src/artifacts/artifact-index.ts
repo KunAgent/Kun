@@ -10,6 +10,7 @@ import { parseWorkWhiteboardRegistry, WORK_WHITEBOARD_DIR, WORK_WHITEBOARD_INDEX
 import { KUN_GENERATED_IMAGE_DIR, LEGACY_GENERATED_IMAGE_DIR } from '@shared/generated-image-path'
 import { DATA_REPORT_DIR, isDataReportId } from '../../../../kun/src/contracts/data-report'
 import { parseDataReportFile } from './data-report-file'
+import { expandHomeForMatch, workspaceRootScopeKey } from '../lib/workspace-path'
 import { isImageExt, officeKindForExt, type LibraryArtifact } from './artifact-types'
 
 export type ArtifactScanApi = {
@@ -30,8 +31,8 @@ const MAX_REPORTS_PER_ROOT = 60
 const MAX_ARTIFACTS = 400
 
 export function projectNameForRoot(workspaceRoot: string): string {
-  const parts = workspaceRoot.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean)
-  return parts.at(-1) ?? workspaceRoot
+  const separators = usesWindowsSeparators(workspaceRoot) ? /[\\/]/ : '/'
+  return workspaceRoot.split(separators).filter(Boolean).at(-1) ?? workspaceRoot
 }
 
 export function artifactId(kind: LibraryArtifact['kind'], workspaceRoot: string, path: string): string {
@@ -183,13 +184,46 @@ export async function scanWorkspaceArtifacts(api: ArtifactScanApi, workspaceRoot
   return groups.flat()
 }
 
+function usesWindowsSeparators(root: string): boolean {
+  const platform = typeof window !== 'undefined' ? window.kunGui?.platform : undefined
+  return platform === 'win32' || (!platform && /^(?:[A-Za-z]:(?:[\\/]|$)|\\\\)/.test(root))
+}
+
+function trimTrailingSeparators(value: string, windows: boolean): string {
+  const trailingSeparator = windows ? /[\\/]$/ : /\/$/
+  while (value.length > 1 && trailingSeparator.test(value) && !(windows && /^[A-Za-z]:[\\/]$/.test(value))) {
+    value = value.slice(0, -1)
+  }
+  return value
+}
+
+/** Lexical root key for deduplicating aliases without merging distinct POSIX paths. */
+export function artifactRootKey(root: string): string {
+  const trimmed = root.trim()
+  if (!trimmed) return ''
+  if (usesWindowsSeparators(trimmed)) {
+    return workspaceRootScopeKey(expandHomeForMatch(trimmed)).toLowerCase()
+  }
+
+  const home = typeof window !== 'undefined' ? window.kunGui?.homeDir : undefined
+  if (home && trimmed === '~') return trimTrailingSeparators(home, false)
+  if (home && (trimmed.startsWith('~/') || trimmed.startsWith('~\\'))) {
+    // Match the main process's home expansion without rewriting a POSIX filename.
+    return trimTrailingSeparators(`${home.replace(/\/+$/, '')}/${trimmed.slice(2)}`, false)
+  }
+  return trimTrailingSeparators(trimmed, false)
+}
+
 export function normalizeLibraryRoots(roots: readonly (string | null | undefined)[]): string[] {
   const seen = new Set<string>()
   const result: string[] = []
   for (const root of roots) {
-    const value = root?.trim().replace(/[\\/]+$/, '')
-    if (!value || seen.has(value)) continue
-    seen.add(value)
+    const trimmed = root?.trim() ?? ''
+    if (!trimmed) continue
+    const value = trimTrailingSeparators(trimmed, usesWindowsSeparators(trimmed))
+    const key = artifactRootKey(value)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
     result.push(value)
     if (result.length >= MAX_ROOTS) break
   }
@@ -202,7 +236,10 @@ export async function scanArtifactLibrary(
 ): Promise<LibraryArtifact[]> {
   const groups = await Promise.all(normalizeLibraryRoots(roots).map((root) => scanWorkspaceArtifacts(api, root)))
   const byId = new Map<string, LibraryArtifact>()
-  for (const artifact of groups.flat()) byId.set(artifact.id, artifact)
+  for (const artifact of groups.flat()) {
+    const dedupeId = artifactId(artifact.kind, artifactRootKey(artifact.workspaceRoot) || artifact.workspaceRoot, artifact.path)
+    if (!byId.has(dedupeId)) byId.set(dedupeId, artifact)
+  }
   return [...byId.values()]
     .sort((left, right) => right.updatedAt - left.updatedAt || left.title.localeCompare(right.title))
     .slice(0, MAX_ARTIFACTS)

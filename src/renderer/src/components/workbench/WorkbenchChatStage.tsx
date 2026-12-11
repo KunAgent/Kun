@@ -37,7 +37,8 @@ import type { GuiPlanToolMeta } from '../../plan/plan-tool'
 import { useChatStore } from '../../store/chat-store'
 import { hasLivePendingUserInput } from '../../store/chat-store-runtime-helpers'
 import { isActiveThreadRefreshing, shouldUseEmptyTaskLayout } from './workbench-chat-layout'
-import { CircleHelp, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
+import { KubaiCircleHelp as CircleHelp } from '../icons/kubai-main-icons'
 import type {
   GeneratedDocumentArtifact,
   GeneratedDocumentCollection

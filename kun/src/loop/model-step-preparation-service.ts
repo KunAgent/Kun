@@ -90,17 +90,18 @@ export abstract class ModelStepPreparationService {
     threadId: string,
     turnId: string,
     signal: AbortSignal,
-    stepIndex: number
+    stepIndex: number,
+    options?: { reserveModelRequest?: boolean }
   ) {
     if (shouldVerifyImmutablePrefix()) {
       verifyImmutablePrefix(this.deps.prefix)
     }
-    const [thread, turn] = await Promise.all([
+    const thread = await (
       this.deps.threadStore.getMetadata
         ? this.deps.threadStore.getMetadata(threadId)
-        : this.deps.threadStore.get(threadId),
-      this.deps.turns.getTurn(threadId, turnId)
-    ])
+        : this.deps.threadStore.get(threadId)
+    )
+    const turn = thread?.turns.find((candidate) => candidate.id === turnId) ?? null
     // A delete/interrupt can win while a model step is waiting for its prior
     // I/O. Do not fall back to empty workspace/default settings: that would
     // let a stale continuation issue a new request or dispatch a tool after
@@ -114,7 +115,9 @@ export abstract class ModelStepPreparationService {
     })
     const { dedicatedSvgTurn, activePlanContext } = modeContext
     await this.deps.recordPipelineStage(threadId, turnId, 'input_received', { stepIndex })
-    const budgetGate = await this.deps.budgetGate.check(thread, threadId, turnId)
+    const budgetGate = options?.reserveModelRequest === false
+      ? await this.deps.budgetGate.check(thread, threadId, turnId, { reserveModelRequest: false })
+      : await this.deps.budgetGate.check(thread, threadId, turnId)
     // A deadline, lease loss, or explicit interruption can win while an
     // asynchronous budget check is settling. Do not materialize internal
     // history (or perform any further model preparation) for that aborted
@@ -150,11 +153,9 @@ export abstract class ModelStepPreparationService {
       await this.deps.turns.ensureGoalContext(threadId, turnId, signal)
     }
     if (signal.aborted) return 'aborted'
-    const loadedItems = await this.deps.sessionStore.loadItems(threadId)
-    // Heal (and possibly rewrite) on-disk history once per turn: within a
-    // turn the loop only appends well-formed items, and healing's deep
-    // change detection costs two full-history stringifies per call.
-    let historyItems: TurnItem[] = loadedItems
+    // Heal (and possibly rewrite) on-disk history once per turn via
+    // `loadItemSnapshot`, avoiding a discarded `loadItems` read on step 0.
+    let historyItems: TurnItem[]
     if (stepIndex === 0) {
       const healing = await rewriteItemHistoryWithRetry({
         sessionStore: this.deps.sessionStore,
@@ -177,6 +178,8 @@ export abstract class ModelStepPreparationService {
           await this.deps.sessionStore.loadItems(threadId)
         ).items
       }
+    } else {
+      historyItems = await this.deps.sessionStore.loadItems(threadId)
     }
     // Keep historical goal records durable without replaying an instruction
     // for a goal that has since paused, ended, been cleared, or been replaced.
@@ -274,11 +277,10 @@ export abstract class ModelStepPreparationService {
       : providerId
     const modelCapabilities =
       this.deps.modelCapabilities?.(model, capabilityProviderId) ?? modelCapabilitiesForModel(model)
-    const serviceTier =
-      turn?.serviceTier === 'priority' &&
-      modelCapabilities.serviceTiers?.includes('priority')
-        ? 'priority' as const
-        : undefined
+    const requestedTier = turn?.serviceTier === 'priority' || turn?.serviceTier === 'ultrafast'
+      ? turn.serviceTier : undefined
+    const serviceTier = requestedTier && modelCapabilities.serviceTiers?.includes(requestedTier)
+      ? requestedTier : undefined
     const prepared = await this.deps.turnContextResolver.resolve({
       threadId,
       turnId,
@@ -389,7 +391,7 @@ export abstract class ModelStepPreparationService {
       })
     }
     if (turn) {
-      await this.deps.turns.updateTurnMetadata(threadId, turnId, {
+      const metadataPatch = {
         activeSkillIds: skillResolution.activeSkillIds,
         skillInjectionBytes: skillResolution.injectedBytes,
         ...memoryInjectionMetadata({ memories, directives: memoryDirectives, relationContext: memoryRelationContext }),
@@ -398,7 +400,10 @@ export abstract class ModelStepPreparationService {
         toolCatalogFingerprint: toolCatalog.fingerprint,
         toolCatalogToolCount: toolCatalog.toolCount,
         toolCatalogDrift: toolCatalogDrift.kind !== 'none'
-      })
+      }
+      if (hasTurnMetadataChanges(turn as Record<string, unknown>, metadataPatch)) {
+        await this.deps.turns.updateTurnMetadata(threadId, turnId, metadataPatch)
+      }
     }
     const toolKinds = new Map(toolSpecs.map((tool) => [tool.name, tool.toolKind]))
     const createPlanSatisfied = planTurnActive
@@ -689,4 +694,24 @@ export abstract class ModelStepPreparationService {
     }
   }
 
+}
+
+function hasTurnMetadataChanges(
+  turn: Record<string, unknown>,
+  patch: Record<string, unknown>
+): boolean {
+  for (const [key, nextValue] of Object.entries(patch)) {
+    const currentValue = turn[key]
+    if (Object.is(currentValue, nextValue)) continue
+    if (
+      Array.isArray(currentValue) &&
+      Array.isArray(nextValue) &&
+      currentValue.length === 0 &&
+      nextValue.length === 0
+    ) {
+      continue
+    }
+    if (JSON.stringify(currentValue) !== JSON.stringify(nextValue)) return true
+  }
+  return false
 }

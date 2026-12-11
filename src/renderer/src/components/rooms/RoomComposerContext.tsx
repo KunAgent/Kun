@@ -1,6 +1,14 @@
 import { useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AtSign, File, FolderGit2, Image, ListTodo, Reply, X } from 'lucide-react'
+import {
+  AtSign,
+  File,
+  FolderGit2,
+  Image,
+  Reply,
+  X
+} from 'lucide-react'
+import { KubaiListTodo as ListTodo } from '../icons/kubai-main-icons'
 import type { Room, RoomMember, RoomTask } from '@shared/rooms-api'
 import { RoomAvatar } from './RoomAvatar'
 import { isRoomComposerImage } from './room-composer-image-preview'

@@ -343,6 +343,14 @@ describe('paper workspace filesystem safety', () => {
     await expect(fs.stat(defaultRoot)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('does not prepend a duplicate library entry when libraries already holds a separator or trailing-slash alias', async () => {
+    const chosen = join(userDataDir, 'chosen')
+    await fs.mkdir(chosen)
+    const aliasSpelling = `${chosen}/`
+    await store.patch({ write: { paperMode: { activeLibrary: chosen, libraries: [aliasSpelling] } } })
+    expect(await ensureWith()()).toMatchObject({ ok: true, workspaceRoot: chosen, libraries: [aliasSpelling] })
+  })
+
   it.each(['relative/path', '../escape', 'bad\0path'])('rejects unsafe configured root %s', async (activeLibrary) => {
     await store.patch({ write: { paperMode: { activeLibrary, libraries: [activeLibrary] } } })
     expect(await ensureWith()()).toMatchObject({ ok: false, code: 'invalid-root' })

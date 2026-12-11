@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Download } from 'lucide-react'
+import { KubaiDownload as Download } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { Room, RoomContentReference } from '@shared/rooms-api'
 import { agentPath } from './agent-client'

@@ -118,7 +118,7 @@ export function SidebarStandardFooter({
           <SidebarFocusModeControl enabled={focusModeEnabled} onChange={onFocusModeChange} />
           {account && !focusModeEnabled ? <KunAccountControl variant="compact" /> : null}
         </>
-      ) : !focusModeEnabled ? (
+      ) : !focusModeEnabled && window.kunGui?.isRemoteWeb ? (
         <div className="border-b border-[var(--ds-sidebar-divider)] pb-1">
           <SidebarKunStatus />
         </div>

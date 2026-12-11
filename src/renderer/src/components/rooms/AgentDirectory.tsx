@@ -1,7 +1,7 @@
 import { AgentFeatureControls } from './AgentFeatureControls'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plus, Search, SlidersHorizontal } from 'lucide-react'
+import { KubaiPlus as Plus, KubaiSearch as Search, KubaiSliders as SlidersHorizontal } from '../icons/kubai-main-icons'
 import { RoomAvatar } from './RoomAvatar'
 import { AgentDirectoryModelSummary } from './AgentDirectoryModelSummary'
 import './agent-model-management.css'

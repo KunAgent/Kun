@@ -62,6 +62,33 @@ export class PiEventMapper {
         return this.toolStarted(event)
       case PI_EVENTS.toolExecutionEnd:
         return this.toolEnded(event)
+      case PI_EVENTS.compactionStart:
+      case PI_EVENTS.autoCompactionStart:
+        return [{
+          kind: 'compaction_started',
+          threadId: this.ctx.threadId,
+          turnId: this.ctx.turnId,
+          auto: event.type === PI_EVENTS.autoCompactionStart,
+          ...(typeof event.reason === 'string' && event.reason.trim() ? { summary: event.reason.trim() } : {})
+        }]
+      case PI_EVENTS.compactionEnd:
+      case PI_EVENTS.autoCompactionEnd: {
+        const result = event.result as { summary?: unknown; tokensBefore?: unknown; tokensAfter?: unknown } | undefined
+        const summary = typeof result?.summary === 'string' && result.summary.trim()
+          ? result.summary.trim()
+          : typeof event.summary === 'string' && event.summary.trim() ? event.summary.trim() : undefined
+        const before = typeof result?.tokensBefore === 'number' && Number.isFinite(result.tokensBefore) ? Math.max(0, Math.trunc(result.tokensBefore)) : undefined
+        const after = typeof result?.tokensAfter === 'number' && Number.isFinite(result.tokensAfter) ? Math.max(0, Math.trunc(result.tokensAfter)) : undefined
+        return [{
+          kind: 'compaction_completed',
+          threadId: this.ctx.threadId,
+          turnId: this.ctx.turnId,
+          auto: event.type === PI_EVENTS.autoCompactionEnd,
+          ...(summary ? { summary } : {}),
+          ...(before !== undefined && after !== undefined && before > after ? { replacedTokens: before - after } : {}),
+          ...(after !== undefined ? { contextEstimate: after } : {})
+        }]
+      }
       default:
         return []
     }

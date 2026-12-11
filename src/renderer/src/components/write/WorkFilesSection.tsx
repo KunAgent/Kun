@@ -1,6 +1,9 @@
-import { useMemo, type CSSProperties, type ReactElement } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
+import type { WorkspaceFileCreateResult } from '@shared/workspace-file'
 import { useShallow } from 'zustand/react/shallow'
 import { FilePlus2, FolderPlus, RefreshCw } from 'lucide-react'
+import { isWriteCodeFilePath, isWriteTextFilePath } from '@shared/write-text-file'
+import { ChatFileTreeCreateRow, fileTreeCreateNameError, type FileTreeCreateKind } from '../chat/ChatFileTreeCreateRow'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
@@ -55,6 +58,86 @@ export function WorkFilesSection({ actions }: { actions: WorkDirectoryActions })
     return session ? `${session.project.rootPath}/${session.activeFile}` : null
   })
   const { root } = actions
+  const [draft, setDraft] = useState<{ root: string; parent: string; kind: FileTreeCreateKind; name: string; busy: boolean; error?: string } | null>(null)
+  const [selection, setSelection] = useState<{ root: string; path: string } | null>(null)
+  const request = useRef<object | null>(null)
+  useLayoutEffect(() => () => { request.current = null }, [root, workspaceRoot])
+  const pane = useRef<HTMLDivElement>(null)
+  const origin = useRef<HTMLElement | null>(null)
+  const activeDraft = draft?.root === root ? draft : null
+  useLayoutEffect(() => { setDraft(null); setSelection(null) }, [root, workspaceRoot])
+  const selectedDirectory = selection?.root === root ? selection.path : undefined
+  const canCreate = Boolean(root && workspaceRoot) &&
+    typeof window.kunGui?.createWorkspaceFile === 'function' && typeof window.kunGui?.createWorkspaceDirectory === 'function'
+  const toolbarParent = selectedDirectory ?? (activeFilePath
+    ? Object.entries(entriesByDir).find(([, entries]) => entries.some(({ path }) => path === activeFilePath))?.[0]
+    : undefined) ?? root
+  const selectFile = (path: string): void => {
+    setSelection(null)
+    useChatStore.getState().setRoute('write')
+    useWorkViewStore.getState().showDocument()
+    void openFile(workspaceRoot, path)
+  }
+  const startCreate = (kind: FileTreeCreateKind, parent: string): void => {
+    if (!canCreate || activeDraft) return
+    const store = useWriteWorkspaceStore.getState()
+    origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (parent !== root) {
+      const expanded = new Set(store.expandedDirs)
+      const normalizedParent = parent.replaceAll('\\', '/')
+      for (const path of Object.keys(entriesByDir)) {
+        if (normalizedParent.startsWith(`${path.replaceAll('\\', '/').replace(/\/$/, '')}/`)) expanded.add(path)
+      }
+      expanded.add(parent)
+      useWriteWorkspaceStore.setState({ expandedDirs: expanded })
+      if (!store.entriesByDir[parent]) void store.loadDirectory(workspaceRoot, parent)
+    }
+    setDraft({ root, parent, kind, name: '', busy: false })
+  }
+  const submitCreate = async (): Promise<void> => {
+    if (!activeDraft || request.current) return
+    const { parent, name, kind } = activeDraft
+    const validation = fileTreeCreateNameError(name)
+    if (validation || (kind === 'file' && !isWriteTextFilePath(name) && !isWriteCodeFilePath(name))) {
+      setDraft({ ...activeDraft, error: t(validation ?? 'fileTreeCreateWorkTextOnly') })
+      return
+    }
+    const path = `${parent.replace(/[\\/]+$/, '')}/${name}`
+    const operation = {}
+    request.current = operation
+    setDraft({ ...activeDraft, busy: true, error: undefined })
+    let result: WorkspaceFileCreateResult
+    try {
+      result = kind === 'file'
+        ? await window.kunGui.createWorkspaceFile({ workspaceRoot, path, requireExistingParent: true })
+        : await window.kunGui.createWorkspaceDirectory({ workspaceRoot, path })
+    } catch {
+      result = { ok: false, message: '' }
+    }
+    if (request.current !== operation) return
+    request.current = null
+    const store = useWriteWorkspaceStore.getState()
+    if (store.workspaceRoot !== workspaceRoot || (store.rootDirectory || store.workspaceRoot) !== root || !pane.current) return
+    if (!result.ok) {
+      setDraft({ ...activeDraft, error: t(result.code === 'already_exists' ? 'fileTreeCreateExists' : 'fileTreeCreateFailed') })
+      return
+    }
+    setDraft(null)
+    if (kind === 'directory') {
+      useWriteWorkspaceStore.setState({ expandedDirs: new Set([...store.expandedDirs, result.path]) })
+      setSelection({ root, path: result.path })
+    }
+    await store.refreshWorkspace(workspaceRoot)
+    if (useWriteWorkspaceStore.getState().workspaceRoot !== workspaceRoot || !pane.current) return
+    if (kind === 'file') selectFile(result.path)
+    else window.requestAnimationFrame(() => {
+      const row = Array.from(pane.current?.querySelectorAll<HTMLElement>('[data-work-tree-path]') ?? [])
+        .find((node) => node.dataset.workTreePath === result.path)
+      const button = row?.querySelector('button')
+      button?.focus()
+      button?.scrollIntoView?.({ block: 'nearest' })
+    })
+  }
   const { height, handleProps } = useFilesPaneResize(writeWorkspaceKey(workspaceRoot))
   const writeRegistry = readWriteThreadRegistry()
   const rootLoading = Boolean(loadingDirs.__root__ || loadingDirs[root] || (workspaceRoot.trim() && !entriesByDir[root]))
@@ -71,15 +154,17 @@ export function WorkFilesSection({ actions }: { actions: WorkDirectoryActions })
 
   const sectionActions = (
     <>
-      <SidebarIconButton onClick={() => void actions.openCreateFileDialog(root)} title={t('writeCreateFile')}
-        ariaLabel={t('writeCreateFile')} className="h-6 w-6">
-        <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-      </SidebarIconButton>
-      <SidebarIconButton onClick={() => void actions.openCreateDirectoryDialog(root)} title={t('writeCreateFolder')}
-        ariaLabel={t('writeCreateFolder')} className="h-6 w-6">
-        <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
-      </SidebarIconButton>
-      <SidebarIconButton onClick={() => void refreshWorkspace(workspaceRoot)} title={t('writeRefreshWorkspace')}
+      {(['file', 'directory'] as const).map((kind) => {
+        const Icon = kind === 'file' ? FilePlus2 : FolderPlus
+        const label = t(kind === 'file' ? 'fileTreeNewFile' : 'fileTreeNewDirectory')
+        return <button key={kind} type="button" className="ds-file-tree-create-tool" title={label} aria-label={label}
+          aria-disabled={!canCreate || Boolean(activeDraft)} onClick={(event) => {
+            if (!canCreate || activeDraft) return
+            event.currentTarget.focus()
+            startCreate(kind, toolbarParent)
+          }}><Icon size={14} strokeWidth={1.8} aria-hidden="true" /></button>
+      })}
+      <SidebarIconButton disabled={Boolean(activeDraft)} onClick={() => void refreshWorkspace(workspaceRoot)} title={t('writeRefreshWorkspace')}
         ariaLabel={t('writeRefreshWorkspace')} className="h-6 w-6">
         <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
       </SidebarIconButton>
@@ -87,7 +172,7 @@ export function WorkFilesSection({ actions }: { actions: WorkDirectoryActions })
   )
 
   return (
-    <div className="work-files-pane" data-work-files-pane style={{ '--work-files-basis': `${height}px` } as CSSProperties}>
+    <div ref={pane} className="work-files-pane" data-work-files-pane style={{ '--work-files-basis': `${height}px` } as CSSProperties}>
     <WorkSidebarSection id="files" label={t('workSidebarViewFiles')} actions={sectionActions}>
       <div className="work-files-grip" role="separator" aria-orientation="horizontal" tabIndex={0}
         aria-label={t('workFilesResize')} title={t('workFilesResize')} aria-valuenow={height} {...handleProps}>
@@ -109,12 +194,20 @@ export function WorkFilesSection({ actions }: { actions: WorkDirectoryActions })
           error={treeError}
           rootLoading={rootLoading}
           onToggleDir={(path) => void toggleDirectory(workspaceRoot, path)}
-          onSelectFile={(path) => {
-            useChatStore.getState().setRoute('write')
-            useWorkViewStore.getState().showDocument()
-            void openFile(workspaceRoot, path)
-          }}
+          onSelectFile={selectFile}
+          selectedDirectory={selectedDirectory}
+          onSelectDirectory={(path) => setSelection({ root, path })}
+          inlineCreate={activeDraft ? { parent: activeDraft.parent, render: (depth) => (
+            <ChatFileTreeCreateRow {...activeDraft} depth={depth} destination={`${activeDraft.parent.replace(/[\\/]+$/, '')}/`} t={t}
+              onChange={(name) => setDraft({ ...activeDraft, name, error: undefined })}
+              onSubmit={() => { void submitCreate() }} onCancel={() => {
+                setDraft(null)
+                if (origin.current?.isConnected) origin.current.focus()
+                else pane.current?.querySelector<HTMLButtonElement>('.ds-file-tree-create-tool')?.focus()
+              }} />
+          ) } : undefined}
           onOpenBeside={(path) => {
+            setSelection(null)
             // Beside: the session keeps the stage and the file joins it in the split.
             useChatStore.getState().setRoute('write')
             const view = useWorkViewStore.getState()
@@ -122,10 +215,10 @@ export function WorkFilesSection({ actions }: { actions: WorkDirectoryActions })
             if (!view.split) view.toggleSplit()
             void openFile(workspaceRoot, path)
           }}
-          onCreateFile={(directoryPath) => void actions.openCreateFileDialog(directoryPath)}
-          onCreateDirectory={(directoryPath) => void actions.openCreateDirectoryDialog(directoryPath)}
-          onRenameEntry={actions.openRenameEntryDialog}
-          onDeleteEntry={actions.openDeleteEntryDialog}
+          onCreateFile={canCreate ? (directoryPath) => startCreate('file', directoryPath ?? root) : undefined}
+          onCreateDirectory={canCreate ? (directoryPath) => startCreate('directory', directoryPath ?? root) : undefined}
+          onRenameEntry={activeDraft ? undefined : actions.openRenameEntryDialog}
+          onDeleteEntry={activeDraft ? undefined : actions.openDeleteEntryDialog}
           onRevealEntry={(entry) => void actions.revealWritePath(entry.path, workspaceRoot)}
           onOpenPdfAsPaper={(entry) => void addPdfToPaperLibrary({ pdfPath: entry.path, t })}
           openPdfAsPaperTitle={t('writePaperAddToLibrary')}

@@ -21,16 +21,9 @@ import type { TurnRunOutcome } from '../../loop/turn-execution-types.js'
 import { buildClientSurfaceInstruction } from '../../prompt/kun-prompt-context.js'
 import { resolveTurnHandoff } from '../../handoff/turn-handoff.js'
 import { recordAcpHandoff } from './acp-continuation.js'
-import type {
-  DelegatedRuntimeCapabilities,
-  DelegatedTurnRuntime
-} from '../delegated-turn-runtime.js'
+import type { DelegatedRuntimeCapabilities, DelegatedTurnRuntime } from '../delegated-turn-runtime.js'
 import { resolveSessionTurnContext, type SessionTurnContext } from '../../session/session-turn-context.js'
-
-import {
-  buildHistoryTranscript,
-  DEFAULT_SDK_HISTORY_TRANSCRIPT_MAX_BYTES
-} from '../agent-sdk/sdk-context-assembler.js'
+import { buildHistoryTranscript, DEFAULT_SDK_HISTORY_TRANSCRIPT_MAX_BYTES } from '../agent-sdk/sdk-context-assembler.js'
 import { AcpConnectionPool } from './acp-connection-pool.js'
 import { AcpClientHost, type AcpClientContext } from './acp-client-host.js'
 import { acpElicitForTurn } from './acp-elicitation.js'
@@ -39,16 +32,13 @@ import {
   type AcpSessionHandle
 } from './acp-session-manager.js'
 import { AcpEventMapper } from './acp-event-mapper.js'
-import { nativeAgentsFromAcpModes } from '../../contracts/harness-native-agents.js'
-import { acpSessionModeSelector } from './acp-session-modes.js'
 import { AcpDraftEmitter } from './acp-turn-emitter.js'
 import { maybeExternalSubagentRouting } from '../external-subagent-routing.js'
 import { acpSubagentSource } from './acp-subagent-source.js'
 import { openCodeDatabasePath, startOpenCodeChildSessions } from './opencode-child-sessions.js'
 import { devinSessionDatabasePath } from './devin-session-usage.js'
-import { buildAcpPromptBlocks } from './acp-prompt.js'
+import { buildAcpPromptBlocks, hasAcpNativeCommand, isBareAcpNativeSlashCommand, isPureCompactSlashCommand } from './acp-prompt.js'
 import { resolveAcpDocuments } from './acp-attachment-documents.js'
-import type { AcpSpawnFn } from './acp-process.js'
 import {
   acpLegacyCapabilities,
   acpStaticCapabilities,
@@ -63,22 +53,16 @@ import {
   type AcpTrace
 } from './acp-runtime-support.js'
 import {
-  acpCheckpointGate,
-  acpChildEnv,
-  acquireAcpConnection,
-  commitAcpSession,
-  delegatedPhase,
-  recordAcpDelegatedRuntime,
-  resolveAcpImages,
-  resolveAcpRoots
+  acpCheckpointGate, acpChildEnv, acquireAcpConnection, commitAcpSession, completeFreshAcpCompact, delegatedPhase,
+  initialAcpSessionStateDraft, observeAcpUsageWindow, recordAcpDelegatedRuntime,
+  resolveAcpImages, resolveAcpRoots
 } from './acp-runtime-lifecycle.js'
 import {
   ACP_AGENT_METHODS,
   AcpError,
   type SessionUpdate
 } from './acp-schema.js'
-import type { AcpDebugLog } from './acp-jsonrpc.js'
-import { buildKunToolsMcpInstruction, isFastContextAdvertisedForTurn, type AcpMcpCapabilities, type KunToolsMcpProvider } from './kun-tools-mcp.js'
+import { buildKunToolsMcpInstruction, isFastContextAdvertisedForTurn, type AcpMcpCapabilities } from './kun-tools-mcp.js'
 
 /** How long the runtime waits for prompt settlement after session/cancel. */
 export const ACP_CANCEL_SETTLE_MS = 5_000
@@ -87,7 +71,6 @@ export type { AcpCredentialEnvInput }
 
 export type { AcpRuntimeDeps } from './acp-runtime-deps.js'
 import type { AcpRuntimeDeps } from './acp-runtime-deps.js'
-import { acpSessionSettings } from './acp-session-settings.js'
 import { emitTolerantSessionState } from './acp-session-state-bounds.js'
 import { harnessTurnTiming } from '../harness-turn-timing.js'
 import { beginAcpSessionUsage, collectAcpSessionUsage } from './acp-session-usage.js'
@@ -206,8 +189,9 @@ export class AcpRuntime implements DelegatedTurnRuntime {
     const command = this.deps.readiness?.commandForTurn(threadId, turnId) ?? this.deps.binaryPath?.(definition.id) ?? definition.launch?.command
     // Single-session ACP servers can continue one thread, but must never host
     // another thread's active session on the same connection.
-    const scopedPoolKey = definition.poolScope === 'thread'
-      ? `${basePoolKey}:thread:${JSON.stringify([threadId, workspace])}` : basePoolKey
+    const threadSuffix = `:thread:${JSON.stringify([threadId, workspace])}`
+    const scopedPoolKey = definition.poolScope === 'thread' && !basePoolKey.endsWith(threadSuffix)
+      ? `${basePoolKey}${threadSuffix}` : basePoolKey
     const poolKey = `${scopedPoolKey}:executable:${acpLaunchIdentity(command, definition, permissionModeId)}`
     await this.pool.retireIdlePrefix?.(`${scopedPoolKey}:executable:`, poolKey)
     let items = ctx.items
@@ -271,8 +255,11 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       streamError = error instanceof AcpError ? error : new AcpError('harness_protocol_error', String(error))
       rejectStream(streamError)
     }
+    let activeSession: AcpSessionHandle | undefined
     const sink = (update: SessionUpdate | { sessionUpdate: string }): void => {
       if (streamError) return
+      // Record target model window only after ensureSession/applyConfigOptions confirms the model switch.
+      if (activeSession) observeAcpUsageWindow(this.sessions, definition.id, ctx.wireModel ?? model, update as { sessionUpdate: string; size?: number }, activeSession)
       let drafts
       try {
         drafts = mapper.apply(update)
@@ -320,6 +307,8 @@ export class AcpRuntime implements DelegatedTurnRuntime {
           sessionMcpServers,
           recordContinuationEvent: (event) => this.deps.events.record(event),
           items,
+          loadLatestContextSnapshot: () =>
+            this.deps.sessionStore.loadLatestContextSnapshot?.(threadId, Number.MAX_SAFE_INTEGER) ?? Promise.resolve(null),
           validateLaunch: async () => {
             await this.deps.readiness?.validateTurn(threadId, turnId, signal)
             signal.throwIfAborted()
@@ -338,6 +327,7 @@ export class AcpRuntime implements DelegatedTurnRuntime {
       await failAcpTurnFromError(this.deps.turns, threadId, turnId, error, true, definition.id)
       return 'failed'
     }
+    activeSession = session
     if (definition.id === 'antigravity' || definition.id === 'devin') {
       emitter.outputLocator = { harnessId: definition.id, sessionId: session.sessionId }
     }
@@ -384,23 +374,20 @@ export class AcpRuntime implements DelegatedTurnRuntime {
         configOptions: session.configOptions,
         modes: session.modes,
         sawAvailableCommands: session.sawAvailableCommands,
+        sawUsageTelemetry: session.sawUsageTelemetry,
+        hasNativeCompact: hasAcpNativeCommand(session.availableCommands, 'compact'),
         kunToolsDescriptor: kunToolsDescriptorOf(kunToolsServers)
       },
       sandbox: definition.capabilities.facts?.sandbox ?? 'native'
     })
-    // Workspace-local Agents and generic settings only appear in a real
+    // Workspace-local Agents, commands, and settings only appear in a real
     // session; refresh the composer controls and native model catalog.
-    if (credentialMode === 'native-login' && (!actingModelRoute.providerId || actingModelRoute.providerId === 'default')) {
+    const nativeDefaultCatalog = credentialMode === 'native-login' && (!actingModelRoute.providerId || actingModelRoute.providerId === 'default')
+    if (nativeDefaultCatalog) {
       try { this.deps.onNativeSession?.(definition, session) } catch { /* The catalog is advisory. */ }
     }
-    const modeSelector = acpSessionModeSelector(session)
-    const nativeAgents = definition.nativeAgents === 'session-modes' ? nativeAgentsFromAcpModes(modeSelector) : []
-    const settings = acpSessionSettings(session.configOptions, definition.acpPermission?.configOptionId)
-    if (nativeAgents.length || settings.length || (credentialMode === 'native-login' && (!actingModelRoute.providerId || actingModelRoute.providerId === 'default'))) {
-      await emitter.emitAll([{ kind: 'harness_session_state', threadId, turnId, harnessId: definition.id,
-        ...(nativeAgents.length ? { agents: nativeAgents } : {}), ...(settings.length ? { settings } : {}),
-        ...(nativeAgents.length && modeSelector?.currentModeId ? { currentModeId: modeSelector.currentModeId } : {}) }]).catch(() => undefined)
-    }
+    const initialSessionState = initialAcpSessionStateDraft({ threadId, turnId, definition, session, nativeDefaultCatalog })
+    if (initialSessionState) await emitter.emitAll([initialSessionState]).catch(() => undefined)
 
     const imageCapable =
       conn.initResult?.agentCapabilities?.promptCapabilities?.image === true
@@ -485,37 +472,41 @@ export class AcpRuntime implements DelegatedTurnRuntime {
     else signal.addEventListener('abort', onAbort, { once: true })
 
     try {
-      // The gate only applies to the main desktop Code surface; it reads the
-      // real per-turn MCP descriptor, never a static capability claim.
-      delivery = acpDesignDelivery(this.deps.designDelivery, thread, turn, kunToolsServers.length > 0, items, definition.id)
-      const designInstruction = await delivery?.instructions(userItem.text)
-      const clientSurface = resolveTurnClientSurface(turn)
-      const kunToolsInstruction = kunToolsServers.length > 0
-        ? buildKunToolsMcpInstruction(kunToolsServers[0]!.name, clientSurface, {
-            fastContext: await isFastContextAdvertisedForTurn(toolBridge, {
-              threadId, turnId, harnessId: definition.id, actingModelRoute
-            })
-          })
+      const historyTranscript = session.replayedHistory && !turnHandoff
+        ? buildHistoryTranscript(items, turnId, DEFAULT_SDK_HISTORY_TRANSCRIPT_MAX_BYTES)
         : undefined
-      const prompt = buildAcpPromptBlocks({
-        handoffBrief: turnHandoff?.brief.text,
-        historyTranscript:
-          session.replayedHistory && !turnHandoff
-            ? buildHistoryTranscript(
-                items,
-                turnId,
-                DEFAULT_SDK_HISTORY_TRANSCRIPT_MAX_BYTES
-              )
-            : undefined,
-        instructionBlocks: sessionInstructions(preparation, [
-          ...instructionBlocks, buildClientSurfaceInstruction(clientSurface),
-          ...(kunToolsInstruction ? [kunToolsInstruction] : []),
-          ...providerModuleFor(definition)?.acp?.turnInstructions ?? []
-        ], false, designInstruction ? [...turnDynamicContext.instructions, designInstruction] : turnDynamicContext.instructions),
-        ...userInput,
-        imageCapable,
-        workspacePath: workspace
+      const hasHandoffOrTranscript = Boolean(turnHandoff?.brief.text?.trim() || historyTranscript?.trim())
+      if (!preparation.resumed && hasHandoffOrTranscript && hasAcpNativeCommand(session.availableCommands, 'compact') &&
+        isPureCompactSlashCommand({ ...userInput, hasPendingUserMessages: Boolean(preparation.pendingUserMessages?.length) })) {
+        promptSettled = true
+        return await completeFreshAcpCompact({ threadId, turnId, itemId: this.deps.ids.next('item'), createdAt: this.deps.nowIso?.(), emitter, turns: this.deps.turns })
+      }
+      const bareNativeCommand = isBareAcpNativeSlashCommand({
+        ...userInput, availableCommands: session.availableCommands, hasHandoffOrTranscript,
+        hasPendingUserMessages: Boolean(preparation.pendingUserMessages?.length)
       })
+      delivery = bareNativeCommand ? undefined : acpDesignDelivery(this.deps.designDelivery, thread, turn, kunToolsServers.length > 0, items, definition.id)
+      // Preserve the synchronized digest on bare slash commands so pending Kun instruction updates still land on the next ordinary turn.
+      const prompt = bareNativeCommand
+        ? ((preparation.instructionDigest = preparation.synchronizedInstructionDigest), [{ type: 'text', text: userInput.userText.trim() }])
+        : await (async () => {
+            const designInstruction = await delivery?.instructions(userItem.text)
+            const clientSurface = resolveTurnClientSurface(turn)
+            const kunToolsInstruction = kunToolsServers.length > 0
+              ? buildKunToolsMcpInstruction(kunToolsServers[0]!.name, clientSurface, {
+                  fastContext: await isFastContextAdvertisedForTurn(toolBridge, { threadId, turnId, harnessId: definition.id, actingModelRoute })
+                })
+              : undefined
+            return buildAcpPromptBlocks({
+              handoffBrief: turnHandoff?.brief.text, historyTranscript,
+              instructionBlocks: sessionInstructions(preparation, [
+                ...instructionBlocks, buildClientSurfaceInstruction(clientSurface),
+                ...(kunToolsInstruction ? [kunToolsInstruction] : []),
+                ...providerModuleFor(definition)?.acp?.turnInstructions ?? []
+              ], false, designInstruction ? [...turnDynamicContext.instructions, designInstruction] : turnDynamicContext.instructions),
+              ...userInput, imageCapable, workspacePath: workspace
+            })
+          })()
       trace = await startAcpTrace(this.deps.debugSink, {
         threadId,
         turnId,

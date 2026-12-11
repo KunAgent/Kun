@@ -1,4 +1,4 @@
-import { app, ipcMain, Notification, session, shell } from 'electron'
+import { app, ipcMain, Notification, session, shell, type IpcMainInvokeEvent } from 'electron'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -8,7 +8,7 @@ import { displayNotification } from '../notification-display'
 import { formatBytes, StorageCleanupService } from '../services/storage-cleanup/service'
 import type { SlimPreviewCandidate, SlimRuntimeClient } from '../services/storage-cleanup/planner'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
-import { parseIpcPayload } from './app-ipc-handler-utils'
+import { assertTrustedWorkbenchSender, parseIpcPayload } from './app-ipc-handler-utils'
 
 export const STORAGE_CLEANUP_NOTICE_CLICKED_CHANNEL = 'storage-cleanup:notice-clicked'
 
@@ -73,28 +73,37 @@ export function registerAppStorageCleanupIpcHandlers(options: RegisterAppIpcHand
     }
   })
   const cleanup = service
+  const handleTrusted = <TArgs extends unknown[], TResult>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+  ): void => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedWorkbenchSender(event, options.getMainWindow)
+      return listener(event, ...(args as TArgs))
+    })
+  }
 
-  ipcMain.handle('storage-cleanup:status', () => cleanup.status())
-  ipcMain.handle('storage-cleanup:scan', () => cleanup.scan())
-  ipcMain.handle('storage-cleanup:enable', (_, payload: unknown) =>
+  handleTrusted('storage-cleanup:status', () => cleanup.status())
+  handleTrusted('storage-cleanup:scan', () => cleanup.scan())
+  handleTrusted('storage-cleanup:enable', (_, payload: unknown) =>
     cleanup.enable(parseIpcPayload('storage-cleanup:enable', enableSchema, payload).olderThanDays))
-  ipcMain.handle('storage-cleanup:disable', () => cleanup.disable())
-  ipcMain.handle('storage-cleanup:update-config', (_, payload: unknown) =>
+  handleTrusted('storage-cleanup:disable', () => cleanup.disable())
+  handleTrusted('storage-cleanup:update-config', (_, payload: unknown) =>
     cleanup.updateConfig(parseIpcPayload('storage-cleanup:update-config', configPatchSchema, payload)))
-  ipcMain.handle('storage-cleanup:preview', (_, payload: unknown) =>
+  handleTrusted('storage-cleanup:preview', (_, payload: unknown) =>
     cleanup.preview(parseIpcPayload('storage-cleanup:preview', previewSchema, payload)?.olderThanDays))
-  ipcMain.handle('storage-cleanup:run', (_, payload: unknown) => {
+  handleTrusted('storage-cleanup:run', (_, payload: unknown) => {
     const input = parseIpcPayload('storage-cleanup:run', runSchema, payload)
     return cleanup.run(input.olderThanDays, input.itemIds)
   })
-  ipcMain.handle('storage-cleanup:clear-caches', () => cleanup.clearCaches())
-  ipcMain.handle('storage-cleanup:remove-migration-backups', () => cleanup.removeMigrationBackups())
-  ipcMain.handle('storage-cleanup:skip-pending', () => cleanup.skipPendingRun())
-  ipcMain.handle('storage-cleanup:history', () => cleanup.history())
-  ipcMain.handle('storage-cleanup:restore-trash-run', (_, payload: unknown) =>
+  handleTrusted('storage-cleanup:clear-caches', () => cleanup.clearCaches())
+  handleTrusted('storage-cleanup:remove-migration-backups', () => cleanup.removeMigrationBackups())
+  handleTrusted('storage-cleanup:skip-pending', () => cleanup.skipPendingRun())
+  handleTrusted('storage-cleanup:history', () => cleanup.history())
+  handleTrusted('storage-cleanup:restore-trash-run', (_, payload: unknown) =>
     cleanup.restoreTrashRun(parseIpcPayload('storage-cleanup:restore-trash-run', runIdSchema, payload)))
-  ipcMain.handle('storage-cleanup:empty-trash', () => cleanup.emptyTrash())
-  ipcMain.handle('storage-cleanup:reveal', async (_, payload: unknown) => {
+  handleTrusted('storage-cleanup:empty-trash', () => cleanup.emptyTrash())
+  handleTrusted('storage-cleanup:reveal', async (_, payload: unknown) => {
     const target = parseIpcPayload('storage-cleanup:reveal', revealSchema, payload)
     const paths = await cleanup.dataPaths()
     const locations: Record<typeof target, string> = {

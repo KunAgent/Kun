@@ -62,6 +62,16 @@ describe('Manager mutation replay cache', () => {
     expect(run).toHaveBeenCalledTimes(2)
   })
 
+  it('reclaims expired settled entries at capacity even within one prune interval', async () => {
+    let now = 1
+    const dedup = cache(1, 1024, () => now)
+    const run = vi.fn(async () => jsonResponse({ result: 1 }))
+    await dedup.execute({ ...token(), expiresAt: 2 }, {}, run)
+    now = 3
+    expect((await dedup.execute(token(), {}, run)).status).toBe(200)
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
   it('never repeats partial failures or oversized responses', async () => {
     const dedup = cache(4, 10), replay = token()
     const failed = vi.fn(async () => { throw new Error('partial commit') })

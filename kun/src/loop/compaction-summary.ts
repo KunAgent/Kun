@@ -176,7 +176,7 @@ export async function summarizeCompactionWithModel(input: {
   providerId?: string
   /** Opaque account id paired with `providerId`; never credential material. */
   accountId?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   modelClient: ModelClient
   prefix: ImmutablePrefix
   contextCompaction?: ContextCompactionConfig

@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { Code, File, FileText, FolderGit2, Image, KanbanSquare, PackageCheck, ListTodo, ArrowUpRight, Music, Video } from 'lucide-react'
+import {
+  File,
+  FolderGit2,
+  Image,
+  KanbanSquare,
+  PackageCheck,
+  ArrowUpRight,
+  Music,
+  Video
+} from 'lucide-react'
+import { KubaiCode as Code, KubaiFileText as FileText, KubaiListTodo as ListTodo } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { Room, RoomContentReference, RoomPreviewImage } from '@shared/rooms-api'
 import { useRoomContent, useRoomContentVisibility, roomContentPath, roomContentStatusKey, roomContentKey } from './room-content-client'

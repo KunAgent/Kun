@@ -1,6 +1,6 @@
 import { canonicalMemoryHash } from '../../memory/memory-record-normalizer.js'
 import { agentOnboardingState, updateAgentOnboarding } from '../../agents/agent-onboarding.js'
-import { listAgentMemoryCandidates, decideAgentMemoryCandidate } from '../../agents/agent-memory-candidates.js'
+import { listAgentMemoryCandidates, decideAgentMemoryCandidate, decideAgentMemoryCandidatesBatch } from '../../agents/agent-memory-candidates.js'
 import { runAgentMemoryTidyUp } from '../../agents/agent-memory-tidy-up.js'
 import { exportAgentMarkdownBundle, importAgentMarkdownBundle } from '../../agents/agent-markdown-bundle.js'
 import { agentDirectoryPage } from '../../agents/agent-directory-query.js'
@@ -160,6 +160,10 @@ export function registerAgentIdentityRoutes(add: Add): void {
     const id = ParticipantAgentId.parse(params.agentId), candidateId = ParticipantAgentId.parse(params.candidateId), input = await body(request)
     return rooms.exclusive(() => decideAgentMemoryCandidate(rooms.agentMemory, id, candidateId, input))
   })
+  add('POST', '/v1/agents/:agentId/memory-candidates/batch-decision', async (rooms, request, { params }) => {
+    const id = ParticipantAgentId.parse(params.agentId), input = await body(request)
+    return rooms.exclusive(() => decideAgentMemoryCandidatesBatch(rooms.agentMemory, id, input))
+  })
   add('GET', '/v1/agents/:agentId/memory-work', async (rooms, _request, { params }) => {
     const id = ParticipantAgentId.parse(params.agentId)
     await rooms.agents.get(id)
@@ -175,8 +179,15 @@ export function registerAgentIdentityRoutes(add: Add): void {
       includeDeleted: z.enum(['true', 'false']).parse(query.get('include_deleted') ?? 'false') === 'true' }))
   })
   add('POST', '/v1/agents/:agentId/memories', async (rooms, request, { params }) => {
-    const id = ParticipantAgentId.parse(params.agentId), input = await body(request)
-    return rooms.exclusive(() => rooms.agentMemory.create(id, input))
+    const id = ParticipantAgentId.parse(params.agentId), raw = await body(request)
+    return rooms.exclusive(async () => {
+      let payload = raw
+      if (raw && typeof raw === 'object' && !Array.isArray(raw) && !('conversationId' in raw)) {
+        const { room } = await openAgentConversation(rooms.agents, rooms.service, id)
+        payload = { ...(raw as Record<string, unknown>), conversationId: room.id }
+      }
+      return rooms.agentMemory.create(id, payload)
+    })
   })
   add('POST', '/v1/agents/:agentId/memories/tidy-up', async (rooms, request, { params }) => {
     const id = ParticipantAgentId.parse(params.agentId)

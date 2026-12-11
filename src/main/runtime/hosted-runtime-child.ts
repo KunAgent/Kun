@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
+import { isNativeServiceManagerChild } from '../../../kun/src/manager/manager-launch.js'
 
 const KUN_READY_PREFIX = 'KUN_READY '
 
@@ -143,19 +144,19 @@ export function launchHostedRuntimeInManager(input: {
   const stop = (stopTimeoutMs = 10_000): Promise<void> => {
     if (settledExit) return Promise.resolve()
     stopPromise ??= (async () => {
-      try {
-        if (managerChild.connected && managerChild.exitCode === null && managerChild.signalCode === null) {
-          await sendManagerRpc(
-            managerChild,
-            { type: 'kun-hosted-runtime-stop', timeoutMs: stopTimeoutMs },
-            'kun-hosted-runtime-stopped',
-            Math.max(2_000, stopTimeoutMs + 2_000)
-          )
-        }
-      } finally {
-        markExited(0, null)
+      if (managerChild.exitCode !== null || managerChild.signalCode !== null) {
+        markExited(managerChild.exitCode, managerChild.signalCode)
+        return
       }
-    })()
+      if (!managerChild.connected) throw new Error('Service Manager IPC disconnected before Runtime stop was confirmed')
+      await sendManagerRpc(
+        managerChild,
+        { type: 'kun-hosted-runtime-stop', timeoutMs: stopTimeoutMs },
+        'kun-hosted-runtime-stopped',
+        Math.max(2_000, stopTimeoutMs + 2_000)
+      )
+      markExited(0, null)
+    })().finally(() => { stopPromise = null })
     return stopPromise
   }
 
@@ -214,6 +215,9 @@ export function tryLaunchHostedRuntimeInManager(input: {
   if (!managerChild || !managerChild.connected || managerChild.exitCode !== null || managerChild.signalCode !== null) {
     return null
   }
+  // The native gateway owns public discovery; its lazy Node backend has a
+  // private address. Keep the GUI Runtime bound to the gateway as a separate child.
+  if (isNativeServiceManagerChild(managerChild)) return null
   const serveArgs = extractServeCliArgs(input.launchArgs)
   if (!serveArgs) return null
   return launchHostedRuntimeInManager({

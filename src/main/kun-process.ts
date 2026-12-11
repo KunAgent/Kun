@@ -152,7 +152,7 @@ export async function ensureKunServiceManager(input: {
     ...(buildId ? { buildId } : {}),
     dataDir,
     settingsPath: input.settingsPath,
-    launch: {
+    nodeBackendLaunch: {
       command: resolveNodeScriptCommand(process.execPath),
       args: [...KUN_NODE_CHILD_V8_FLAGS, managerEntry],
       runAsNode: true
@@ -311,7 +311,7 @@ export async function startKunSharedRuntime(
     }),
     dataDir: launch.dataDir,
     ...(serviceManagerSettingsPath ? { settingsPath: serviceManagerSettingsPath } : {}),
-    launch: {
+    nodeBackendLaunch: {
       command: resolveNodeScriptCommand(process.execPath),
       args: [...KUN_NODE_CHILD_V8_FLAGS, managerEntry],
       runAsNode: true

@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useMemo, type ReactElement } from 'react'
+import { useCallback, useEffect, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ExternalLink, Loader2, RefreshCw, Square, Unplug } from 'lucide-react'
 import { useChatStore } from '../../store/chat-store'
 import type { WorkerRowData } from './worker-row-data'
 import {
+  workerEngineName,
   workerIsLive,
   workerMetaParts,
   workerStatus,
   workerTimeLabel
 } from './worker-presentation'
-import { WorkerAvatar } from './WorkerParts'
-import { workerSeatMap } from './worker-seat'
+import { WorkerAvatar, WorkerStatusIcon } from './WorkerParts'
+import { useWorkerSeats } from './use-worker-seats'
 import { WorkerMoreMenu } from './WorkerMoreMenu'
 import { WorkerTranscript } from './WorkerTranscript'
 import { WorkerComposer } from './WorkerComposer'
@@ -40,13 +41,7 @@ export function WorkerSessionPanel({
   const managerThreadId = useChatStore((s) => s.activeThreadId)
   const { rows, loaded, loadFailed, reload } = useTeamWorkers(managerThreadId, active)
   const row = rows.find((entry) => entry.workerId === workerId)
-  const seat = useMemo(
-    () => workerSeatMap(
-      rows.map((entry) => entry.workerId),
-      rows.filter((entry) => entry.activityRow).map((entry) => entry.workerId)
-    ).get(workerId) ?? 0,
-    [rows, workerId]
-  )
+  const seat = useWorkerSeats(rows, active).get(workerId) ?? 0
 
   useEffect(() => {
     if (row) rememberWorkerLabel(workerId, row.label)
@@ -90,6 +85,7 @@ function WorkerSession({
   const { detail, loading, error, loadingOlder, loadOlder, refresh } =
     useWorkerTranscript(threadId, row.activityRow?.updatedAt)
   const status = workerStatus(row)
+  const engine = workerEngineName(row)
   const live = workerIsLive(row)
   const now = useWorkerClock(live)
   const time = workerTimeLabel(row, now, t)
@@ -99,11 +95,19 @@ function WorkerSession({
   return (
     <section className={`ds-no-drag flex h-full min-h-0 flex-col ${className ?? ''}`} data-worker-inspector={workerId}>
       <div className="flex shrink-0 items-center gap-3 border-b border-ds-border-muted py-3 pl-4 pr-2.5">
-        <WorkerAvatar workerId={workerId} seat={seat} status={status.kind} harnessId={row.harnessId ?? row.activityRow?.harnessId} size={36} />
+        <WorkerAvatar seat={seat} size={36} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14.5px] font-semibold leading-5 text-ds-ink" title={row.label}>{row.label}</div>
+          <div className="flex min-w-0 items-baseline gap-2">
+            <div className="min-w-0 flex-1 truncate text-[14.5px] font-semibold leading-5 text-ds-ink" title={row.label}>{row.label}</div>
+            {engine ? (
+              <span className="max-w-[45%] shrink-0 truncate text-[11.5px] text-ds-muted" data-worker-engine title={engine}>
+                {engine}
+              </span>
+            ) : null}
+          </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-ds-muted">
-            <span className="ds-worker-tone ds-worker-tone-text shrink-0 font-semibold" data-tone={status.tone} data-worker-status={status.kind}>
+            <span className="ds-worker-tone inline-flex shrink-0 items-center gap-1 font-semibold" data-tone={status.tone} data-worker-status={status.kind}>
+              <WorkerStatusIcon kind={status.kind} />
               {t(`workersStatus.${status.kind}`)}
             </span>
             {time ? <span className="shrink-0 font-medium tabular-nums">· {time}</span> : null}

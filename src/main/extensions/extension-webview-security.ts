@@ -135,11 +135,14 @@ export function installWebviewSecurityGuards(options: WebviewSecurityOptions): v
       if (!options.isAllowedDevPreviewUrl(navigationUrl)) event.preventDefault()
     })
 
-    contents.setWindowOpenHandler(({ url }) => {
-      if (contents.getType() !== 'webview') return { action: 'allow' }
-      if (options.sessions.findByGuest(contents.id)) return { action: 'deny' }
-      return options.isAllowedDevPreviewUrl(url) ? { action: 'allow' } : { action: 'deny' }
-    })
+    if (contents.getType() === 'webview') {
+      contents.setWindowOpenHandler(({ url }) => {
+        if (options.sessions.findByGuest(contents.id)) return { action: 'deny' }
+        if (options.sessions.findExternalByGuest(contents.id)) return { action: 'deny' }
+        if (options.isAllowedDevPreviewUrl(url)) return { action: 'allow' }
+        return { action: 'deny' }
+      })
+    }
   }
 
   options.app.on('web-contents-created', (_event, contents) => {

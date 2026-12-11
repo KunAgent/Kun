@@ -127,6 +127,7 @@ export const defaultSecretCommandRunner: CommandRunner = (command, args, input) 
     timer.unref()
     child.on('error', () => finish({ code: -1, stdout: '', stderr: 'spawn error' }))
     child.on('close', (code) => finish({ code: code ?? -1, stdout, stderr }))
+    child.stdin?.on('error', () => undefined)
     if (input !== undefined) {
       child.stdin?.end(input)
     } else {
@@ -576,9 +577,31 @@ async function createSecretEncryptorWithoutManagerLease(
           reason: 'OS keychain and 0600 key file contain different credential generations; preserving both without replacing either key'
         }
       }
-      if (existing.status === 'missing' && await tryWriteOsKey(platform, run, legacyFileKey)) {
-        await rm(options.keyFilePath, { force: true }).catch(() => undefined)
-        return { encryptor: createAesEncryptor(legacyFileKey), osKeychain: true, reason: 'existing key migrated to OS keychain' }
+      if (existing.status === 'missing') {
+        if (await tryWriteOsKey(platform, run, legacyFileKey)) {
+          await rm(options.keyFilePath, { force: true }).catch(() => undefined)
+          return { encryptor: createAesEncryptor(legacyFileKey), osKeychain: true, reason: 'existing key migrated to OS keychain' }
+        }
+        const raced = await tryReadOsKey(platform, run)
+        if (raced.status === 'found') {
+          if (raced.key.equals(legacyFileKey)) {
+            await rm(options.keyFilePath, { force: true }).catch(() => undefined)
+            return {
+              encryptor: createAesEncryptor(raced.key),
+              osKeychain: true,
+              reason: 'matching key-file copy removed after concurrent OS keychain write'
+            }
+          }
+          await chmod(options.keyFilePath, 0o600).catch(() => undefined)
+          return {
+            encryptor: createCompatibleEncryptor(
+              createAesEncryptor(raced.key),
+              createAesEncryptor(legacyFileKey)
+            ),
+            osKeychain: false,
+            reason: 'OS keychain and 0600 key file contain different credential generations; preserving both without replacing either key'
+          }
+        }
       }
       const reason = existing.status === 'unavailable'
         ? existing.reason
@@ -605,6 +628,14 @@ async function createSecretEncryptorWithoutManagerLease(
     const fresh = randomBytes(32)
     if (await tryWriteOsKey(platform, run, fresh)) {
       return { encryptor: createAesEncryptor(fresh), osKeychain: true, reason: 'new key stored in OS keychain' }
+    }
+    const raced = await tryReadOsKey(platform, run)
+    if (raced.status === 'found') {
+      return {
+        encryptor: createAesEncryptor(raced.key),
+        osKeychain: true,
+        reason: 'key loaded from OS keychain after concurrent write'
+      }
     }
   }
 

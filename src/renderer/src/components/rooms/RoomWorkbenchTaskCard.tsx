@@ -1,6 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlarmClock, AlertCircle, Check, ChevronDown, CircleStop, Clock, Code, ExternalLink, Eye, FilePen, FilePlus, KanbanSquare, Loader2, Play, RotateCcw, ShieldAlert } from 'lucide-react'
+import {
+  AlarmClock,
+  AlertCircle,
+  Check,
+  ChevronDown,
+  CircleStop,
+  ExternalLink,
+  KanbanSquare,
+  Loader2,
+  Play,
+  RotateCcw,
+  ShieldAlert
+} from 'lucide-react'
+import {
+  KubaiClock as Clock,
+  KubaiCode as Code,
+  KubaiEye as Eye,
+  KubaiFileDiff as FilePen,
+  KubaiFilePlus as FilePlus
+} from '../icons/kubai-main-icons'
 import type { Room, RoomMessage, WorkbenchLinkEntry, WorkbenchLinkKind } from '@shared/rooms-api'
 import { workbenchClient } from './workbench-client'
 import { openWorkbenchLinkTarget, workbenchOpenTarget } from './workbench-navigation'
@@ -122,7 +141,8 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
     room.privateExecutionPolicy ? kunToolPermissionModeFromSettings(room.privateExecutionPolicy) : 'ask-for-approval'
   const codeTask = kind === 'code_task' || kind === 'schedule_series'
   const invalidDraft = editing && (!draft?.title.trim() || !workbenchModelComplete(draft?.execution.model))
-  const showsOptions = longRunning && ['awaiting_confirmation', 'scheduled', 'active', 'paused'].includes(status)
+  const patrol = link.origin.kind === 'user' && link.origin.action === 'github_patrol'
+  const showsOptions = !patrol && longRunning && ['awaiting_confirmation', 'scheduled', 'active', 'paused'].includes(status)
   const resultText = link.result?.finalExcerpt?.trim() || link.result?.summary || ''
   const resultCollapsible = resultText.length > 450 || resultText.split('\n').length > 5
   const goal = request.goal && kind !== 'work_document' && kind !== 'work_edit' ? plainText(request.goal) : ''
@@ -157,6 +177,7 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
     setDraft(null)
   })
   const confirm = () => act(async () => {
+    if (patrol) return workbenchClient.confirm(link)
     const chosen = draft ?? initialWorkbenchTaskDraft(request)
     const edits = { title: chosen.title.trim() || request.title, goal: chosen.goal.trim(),
       ...(kind === 'code_task' || kind === 'schedule_series' ? { isolation: chosen.isolation } : {}),

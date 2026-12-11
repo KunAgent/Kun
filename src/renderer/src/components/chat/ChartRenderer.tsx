@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react'
-import { Download, Expand, Table2, X } from 'lucide-react'
+import { Expand, Table2, X } from 'lucide-react'
+import { KubaiDownload as Download } from '../icons/kubai-main-icons'
 import { chartSpecToCsv } from '@kun/extension-api'
 import type { RendererChartSpec } from '../../agent/chart-spec-adapter'
 import {

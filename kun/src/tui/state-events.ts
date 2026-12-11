@@ -325,6 +325,22 @@ export function applyRuntimeEvent(
     case 'context_snapshot':
       next = { ...next, contextSnapshot: event }
       break
+    case 'harness_session_state': {
+      const prev = next.harnessSessionState
+      const sameHarness = prev?.harnessId === event.harnessId
+      next = {
+        ...next,
+        harnessSessionState: {
+          ...event,
+          ...(event.commands !== undefined ? { commands: event.commands } : sameHarness && prev?.commands !== undefined ? { commands: prev.commands } : {}),
+          ...(event.currentModeId !== undefined ? { currentModeId: event.currentModeId } : sameHarness && prev?.currentModeId !== undefined ? { currentModeId: prev.currentModeId } : {}),
+          ...(event.configOptions !== undefined ? { configOptions: event.configOptions } : sameHarness && prev?.configOptions !== undefined ? { configOptions: prev.configOptions } : {}),
+          ...(event.agents !== undefined ? { agents: event.agents } : sameHarness && prev?.agents !== undefined ? { agents: prev.agents } : {}),
+          ...(event.settings !== undefined ? { settings: event.settings } : sameHarness && prev?.settings !== undefined ? { settings: prev.settings } : {})
+        }
+      }
+      break
+    }
     case 'turn_steered':
       if (event.turnId && event.text) {
         const thread = ensureTurn(next.thread, event.turnId, 'running', event.timestamp)

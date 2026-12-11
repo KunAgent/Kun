@@ -19,9 +19,9 @@ import { appendRoomReplyChecks, attachRoomPublicationReply, prepareRoomReplyCont
 import { prepareRoomPollInvitation } from './room-poll-invitations.js'
 import { retryRoomInteraction } from './room-interaction-store.js'
 
+import { roomFingerprint } from './room-fingerprint.js'
 export const roomId = (): string => randomUUID()
-export const roomFingerprint = (value: unknown): string =>
-  createHash('sha256').update(JSON.stringify(value)).digest('hex')
+export { roomFingerprint }
 
 export async function putRoomDocument(
   store: RoomStore, kind: RoomDocumentKind, id: string, roomId: string,

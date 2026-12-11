@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import type { CoreTurnItemJson } from '../agent/kun-contract'
+import { chatBlockFromItem, mergeChatBlocks, runtimeProjectionActionsFromEvent } from '../agent/kun-mapper'
 import type { RuntimeProjectionAction } from '../agent/runtime-projection-actions'
+import { groupTurns } from '../components/chat/message-timeline-turns'
+import { prependOlderHistoryBlocks } from './chat-projection-history-merge'
 import type { ChatState } from './chat-store-types'
 import { reduceChatProjection } from './chat-projection-reducer'
 
@@ -106,6 +110,34 @@ describe('chat projection reducer concurrency guards', () => {
     expect(projected.blocks.map((block) => block.id)).toEqual(['user_active', 'assistant_active'])
     expect(projected.busy).toBe(true)
     expect(projected.currentTurnId).toBe('turn_active')
+  })
+
+  it('keeps a new prompt after the intervening turn when the harness reuses a tool call ID', () => {
+    const toolResult = (turnId: string): CoreTurnItemJson => ({
+      threadId: 'thread_1', turnId, id: `result_${turnId}`, kind: 'tool_result', role: 'tool',
+      callId: 'mcp_4', toolName: 'fast_context', status: 'completed', createdAt: new Date(NOW).toISOString(),
+      output: { childId: `child_${turnId}`, status: 'completed' }
+    })
+    const prompt = (turnId: string) => ({ kind: 'user' as const, turnId, id: `user_${turnId}`, text: turnId })
+    const oldResult = toolResult('old'), newResult = toolResult('new')
+    const history = [prompt('old'), chatBlockFromItem(oldResult)!, prompt('middle')]
+    const initial = { ...state(), blocks: [...history, prompt('new')], busy: true, currentTurnId: 'new' }
+    const completed = runtimeProjectionActionsFromEvent({ kind: 'item_completed', item: newResult })
+    const ready = runtimeProjectionActionsFromEvent({
+      kind: 'tool_call_ready', turnId: 'new', callId: 'mcp_4', toolName: 'fast_context'
+    })
+    const persisted = mergeChatBlocks([...initial.blocks, chatBlockFromItem(newResult)!])
+    // An old result may also replay after the new result. Both cards must keep their slots.
+    const live = project(initial, [...ready, ...completed, ...runtimeProjectionActionsFromEvent({
+      kind: 'item_completed', item: oldResult
+    })]).blocks
+    const paged = prependOlderHistoryBlocks(persisted.slice(history.length), history)
+    for (const blocks of [project(initial, completed).blocks, live, paged, persisted]) {
+      expect(groupTurns(blocks).map((turn) => turn.user?.id)).toEqual(['user_old', 'user_middle', 'user_new'])
+      expect(blocks.map((block) => [block.kind, block.turnId])).toEqual([
+        ['user', 'old'], ['tool', 'old'], ['user', 'middle'], ['user', 'new'], ['tool', 'new']
+      ])
+    }
   })
 
   it('inserts a delayed tool update inside its owning known turn, not after the active turn', () => {

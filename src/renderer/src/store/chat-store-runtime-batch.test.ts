@@ -191,9 +191,28 @@ describe('thread event batch integration', () => {
       getThreadDetail: async () => ({ blocks: [], latestSeq: 0 })
     })
     await sink.runEventBatch!(async () => {
+      sink.onDeltas([{
+        seq: 1,
+        threadId: 'thread-current',
+        turnId: 'turn-current',
+        itemId: 'item-a',
+        kind: 'agent_message',
+        text: 'from thread A'
+      }])
       sink.onTurnComplete({ status: 'completed', threadId: 'thread-current', turnId: 'turn-current' })
-      set({ activeThreadId: 'thread-other' })
+      set({
+        activeThreadId: 'thread-other',
+        busy: true,
+        currentTurnId: 'turn-other',
+        blocks: [{ kind: 'user', id: 'u-other', text: 'thread B' }],
+        liveAssistant: ''
+      })
     })
     expect(drainQueuedMessages).not.toHaveBeenCalled()
+    expect(get().activeThreadId).toBe('thread-other')
+    expect(get().busy).toBe(true)
+    expect(get().currentTurnId).toBe('turn-other')
+    expect(get().blocks).toEqual([{ kind: 'user', id: 'u-other', text: 'thread B' }])
+    expect(get().liveAssistant).toBe('')
   })
 })
