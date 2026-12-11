@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync
@@ -26,9 +27,20 @@ const windowsOnly = process.platform === 'win32' ? describe : describe.skip
 const tempRoots: string[] = []
 
 function makeTempRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), 'kun-installer-migration-'))
+  // os.tmpdir() is often an 8.3 path (RUNNER~1 / ADMINI~1). The installer
+  // stores GetFullPath, which expands that to the long path.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kun-installer-migration-')))
   tempRoots.push(root)
   return root
+}
+
+function canonicalInstallerPath(path: string): string {
+  const stripped = path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '')
+  try {
+    return realpathSync.native(stripped).replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '')
+  } catch {
+    return stripped
+  }
 }
 
 function runHelper(input: {
@@ -121,10 +133,41 @@ function readJournal(path: string): { Records: Array<{ Stash: string }> } {
   }
 }
 
+function releaseChild(child: ReturnType<typeof spawn>): Promise<void> {
+  return new Promise((resolve) => {
+    try { child.stdin?.write('\n') } catch { /* ignore */ }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve()
+      return
+    }
+    const timer = setTimeout(() => child.kill(), 5_000)
+    child.once('exit', () => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+}
+
+function removeTempRoot(root: string) {
+  const deadline = Date.now() + 5_000
+  let lastError: unknown
+  while (Date.now() <= deadline) {
+    try {
+      rmSync(root, { recursive: true, force: true })
+      return
+    } catch (error) {
+      lastError = error
+      if ((error as NodeJS.ErrnoException).code !== 'EBUSY' && (error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+    }
+  }
+  throw lastError
+}
+
 afterEach(() => {
   while (tempRoots.length > 0) {
     const root = tempRoots.pop()
-    if (root) rmSync(root, { recursive: true, force: true })
+    if (root) removeTempRoot(root)
   }
 })
 
@@ -270,7 +313,12 @@ windowsOnly('Windows installer migration helper', () => {
       expect(cleaned.status, processError(cleaned)).toBe(0)
       const restored = runHelper({ action: 'Restore', ...input })
       expect(restored.status, processError(restored)).toBe(0)
-      expect(readFileSync(diagnosticPath, 'utf8')).toContain(`CLEANUP_STAGING path=${source}\\.kun-cleanup-`)
+      const diagnostic = readFileSync(diagnosticPath, 'utf8')
+      const staged = diagnostic.match(/CLEANUP_STAGING path=(.+?) insideSource=True/u)
+      expect(staged, diagnostic).toBeTruthy()
+      const stagedPath = staged?.[1] ?? ''
+      expect(stagedPath).toMatch(/\\\.kun-cleanup-[0-9a-f]{12}$/iu)
+      expect(canonicalInstallerPath(stagedPath.slice(0, stagedPath.lastIndexOf('\\')))).toBe(canonicalInstallerPath(source))
       expect(readdirSync(source)).toEqual(['notes.txt'])
       expect(readFileSync(join(source, 'notes.txt'), 'utf8')).toBe('keep in the old location')
       expect(existsSync(journal)).toBe(false)
@@ -808,7 +856,6 @@ windowsOnly('Windows installer migration helper', () => {
       expect(readFileSync(join(source, 'Kun.exe'), 'utf8')).toBe('app binary')
       expect(readFileSync(join(source, 'ffmpeg.dll'), 'utf8')).toBe('ffmpeg binary')
       expect(readFileSync(join(source, 'personal.txt'), 'utf8')).toBe('keep user file')
-      expect(readFileSync(lockedAsar, 'utf8')).toBe('asar payload')
       expect(existsSync(journal)).toBe(false)
       expect(readdirSync(source).filter((name) => name.startsWith('.kun-cleanup-'))).toEqual([])
       expect(readdirSync(root).filter((name) => name.startsWith('.kun-cleanup-'))).toEqual([])
@@ -817,9 +864,10 @@ windowsOnly('Windows installer migration helper', () => {
       expect(diag).toContain('CLEANUP_ROLLBACK outcome=restored')
       if (locker.pid) expect(diag).toContain(`pid=${locker.pid}`)
     } finally {
-      try { locker.stdin.write('\n') } catch { /* ignore */ }
-      locker.kill()
+      await releaseChild(locker)
     }
+    // FileShare.None is still held until the locker exits. Reading earlier is EBUSY.
+    expect(readFileSync(lockedAsar, 'utf8')).toBe('asar payload')
   }, 60_000)
 
   it('keeps an in-place target directory open during FallbackCleanup and rolls back a busy legacy directory', async () => {
@@ -856,8 +904,7 @@ windowsOnly('Windows installer migration helper', () => {
       expect(existsSync(inPlaceSource)).toBe(true)
       expect(existsSync(join(inPlaceSource, 'Kun.exe'))).toBe(false)
     } finally {
-      try { inPlaceHolder.stdin.write('\n') } catch { /* ignore */ }
-      inPlaceHolder.kill()
+      await releaseChild(inPlaceHolder)
     }
 
     const legacyRoot = makeTempRoot()
@@ -875,8 +922,7 @@ windowsOnly('Windows installer migration helper', () => {
       expect(existsSync(legacyJournal)).toBe(false)
       expect(readdirSync(legacyRoot).filter((name) => name.startsWith('.kun-cleanup-'))).toEqual([])
     } finally {
-      try { legacyHolder.stdin.write('\n') } catch { /* ignore */ }
-      legacyHolder.kill()
+      await releaseChild(legacyHolder)
     }
   }, 90_000)
 
@@ -896,7 +942,7 @@ windowsOnly('Windows installer migration helper', () => {
     const retryDifferentTarget = runHelper({ action: 'Prepare', source: oldSource, target: newTarget, journal })
     expect(retryDifferentTarget.status, processError(retryDifferentTarget)).toBe(0)
     const updated = JSON.parse(readFileSync(journal, 'utf8').replace(/^\uFEFF/, '')) as { Target: string }
-    expect(updated.Target).toBe(newTarget)
+    expect(canonicalInstallerPath(updated.Target)).toBe(canonicalInstallerPath(newTarget))
 
     // Case 2: journal with preserved user file must fail closed on target mismatch.
     const rootWithFiles = makeTempRoot()
