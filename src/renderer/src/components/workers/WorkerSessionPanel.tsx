@@ -2,6 +2,9 @@ import { useCallback, useEffect, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ExternalLink, Loader2, RefreshCw, Square, Unplug } from 'lucide-react'
 import { useChatStore } from '../../store/chat-store'
+import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
+import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
+import { useTaskWorktreeRecord } from '../use-task-worktree-record'
 import type { WorkerRowData } from './worker-row-data'
 import {
   workerEngineName,
@@ -75,6 +78,8 @@ function WorkerSession({
   const { t } = useTranslation('common')
   const workerId = row.workerId
   const threadId = row.child?.threadId ?? workerId
+  const taskWorktree = useTaskWorktreeRecord(workerId, row.activityRow?.updatedAt)
+  const pathUnavailable = Boolean(taskWorktree && taskWorkspacePathUnavailable(taskWorktree))
   const selectThread = useChatStore((s) => s.selectThread)
   const draft = useWorkerViewStore((s) => s.drafts[workerId]) ?? EMPTY_WORKER_DRAFT
   const updateDraft = useCallback(
@@ -173,16 +178,19 @@ function WorkerSession({
       {actionError ? (
         <div className="shrink-0 px-3 pt-2"><WorkerActionError message={actionError} onDismiss={dismissError} /></div>
       ) : null}
+      {taskWorktree ? <div className="shrink-0 border-b border-ds-border-muted px-4 py-2">
+        <TaskWorkspaceRetention key={taskWorktree.workspaceId} record={taskWorktree} />
+      </div> : null}
       <WorkerTranscript
         threadId={threadId}
-        workspaceRoot={row.activityRow?.workspace.path ?? ''}
+        workspaceRoot={pathUnavailable ? '' : (row.activityRow?.workspace.path ?? '')}
         detail={detail}
         loading={loading}
         loadingOlder={loadingOlder}
         error={error}
         onLoadOlder={loadOlder}
       />
-      <WorkerComposer
+      {!pathUnavailable ? <WorkerComposer
         row={row}
         draft={draft}
         updateDraft={updateDraft}
@@ -190,7 +198,7 @@ function WorkerSession({
         onAnswer={answer}
         onRefreshTeam={reload}
         onSent={refresh}
-      />
+      /> : null}
     </section>
   )
 }

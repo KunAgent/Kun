@@ -32,6 +32,10 @@ import { WorkbenchSeriesRuns } from './WorkbenchSeriesRuns'
 import { RoomPopover } from './RoomPopover'
 import { AgentDispatchIntentControls } from '../chat/AgentDispatchIntentControls'
 import { agentDispatchClient, publishAgentDispatchIntent } from '../../agent/agent-dispatch-client'
+import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
+import { useTaskWorktreeRecord } from '../use-task-worktree-record'
+import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
+import { TaskWorkspaceHistory } from '../TaskWorkspaceHistory'
 import './rooms-workbench.css'
 
 const KIND_ICON: Record<WorkbenchLinkKind, typeof Code> = {
@@ -78,6 +82,9 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
   const [noteDone, setNoteDone] = useState(false)
   const [now, setNow] = useState(Date.now)
   const busyRef = useRef(false)
+  const threadId = link?.threadId
+  const taskWorkspace = useTaskWorktreeRecord(['code_task', 'schedule_series'].includes(link?.kind ?? '') ? threadId : undefined, link?.status)
+  const [historyFor, setHistoryFor] = useState<string>()
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     if (!linkId) return
@@ -135,7 +142,7 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
   const { request, status, kind } = link
   const Icon = KIND_ICON[kind]
   const project = basename(request.workspaceRoot)
-  const opens = workbenchOpenTarget(link)
+  const opens = taskWorkspace && taskWorkspacePathUnavailable(taskWorkspace) ? null : workbenchOpenTarget(link)
   const longRunning = kind === 'code_task' || kind === 'work_task' || kind === 'schedule_series'
   const permissionCeiling = link.dispatchAuthority ? kunToolPermissionModeFromSettings(link.dispatchAuthority) :
     room.privateExecutionPolicy ? kunToolPermissionModeFromSettings(room.privateExecutionPolicy) : 'ask-for-approval'
@@ -348,5 +355,13 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
         onClick={() => void openWorkbenchLinkTarget(link).catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))}>
         <ExternalLink size={14} />{t(opens === 'code' ? 'roomsWorkbenchOpenCode' : opens === 'board' ? 'roomsWorkbenchOpenBoard' : 'roomsWorkbenchOpenWork')}</button> : null}
     </div>
+    {taskWorkspace && threadId ? (
+      <>
+        <TaskWorkspaceRetention key={taskWorkspace.workspaceId} record={taskWorkspace}
+          onViewHistory={() => setHistoryFor(historyFor === taskWorkspace.workspaceId ? undefined : taskWorkspace.workspaceId)} />
+        {historyFor === taskWorkspace.workspaceId ? <TaskWorkspaceHistory key={historyFor}
+          projectPath={taskWorkspace.repositoryRoot || taskWorkspace.sourceRoot} readOnly /> : null}
+      </>
+    ) : null}
   </section>
 }

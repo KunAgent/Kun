@@ -491,10 +491,10 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   // ADE task workspaces, review comments, and team controls.
   compileEndpoint(KUN_TASK_WORKSPACES_TEMPLATE, ['GET', 'POST']),
   compileEndpoint(KUN_TASK_WORKSPACE_TEMPLATE, ['GET']),
-  ...['diff', 'diff/file', 'attribution', 'integrate-preview'].map(
+  ...['diff', 'diff/file', 'attribution', 'integrate-preview', 'reclaim-preview'].map(
     (suffix) => compileEndpoint(`${KUN_TASK_WORKSPACE_TEMPLATE}/${suffix}`, ['GET'])),
   compileEndpoint(`${KUN_TASK_WORKSPACE_TEMPLATE}/change-request`, ['GET', 'POST']),
-  ...['integrate', 'discard', 'cleanup', 'retry'].map((action) =>
+  ...['integrate', 'discard', 'cleanup', 'retry', 'reclaim', 'reclaim-keep'].map((action) =>
     compileEndpoint(`${KUN_TASK_WORKSPACE_TEMPLATE}/${action}`, ['POST'])),
   compileEndpoint(KUN_REVIEW_COMMENTS_TEMPLATE, ['GET', 'POST']),
   compileEndpoint(KUN_REVIEW_COMMENT_TEMPLATE, ['PATCH']),

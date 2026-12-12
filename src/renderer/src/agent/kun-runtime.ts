@@ -227,6 +227,10 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
   readonly createChangeRequest = this.taskWorkspaces.createChangeRequest
   readonly getTaskWorkspaceIntegratePreview = this.taskWorkspaces.getTaskWorkspaceIntegratePreview
   readonly integrateTaskWorkspace = this.taskWorkspaces.integrateTaskWorkspace
+  readonly getTaskWorkspace = this.taskWorkspaces.getTaskWorkspace
+  readonly previewTaskWorkspaceReclaim = this.taskWorkspaces.previewTaskWorkspaceReclaim
+  readonly reclaimTaskWorkspace = this.taskWorkspaces.reclaimTaskWorkspace
+  readonly keepTaskWorkspace = this.taskWorkspaces.keepTaskWorkspace
   readonly previewTaskWorkspaceDiscard = this.taskWorkspaces.previewTaskWorkspaceDiscard
   readonly discardTaskWorkspace = this.taskWorkspaces.discardTaskWorkspace
   readonly cleanupTaskWorkspace = this.taskWorkspaces.cleanupTaskWorkspace

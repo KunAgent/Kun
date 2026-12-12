@@ -6,7 +6,9 @@ import type { AgentDispatchAssignmentRoute, AgentDispatchAssignmentView, AgentDi
 import { AgentIcon } from '../agent-icon'
 import { agentIconId } from '../../lib/agent-icon-aliases'
 import { AgentDispatchRouteLabel, AgentDispatchRoutePicker } from './AgentDispatchRoutePicker'
-import { formatDispatchClock, workerElapsed, type WorkerProgress } from './agent-dispatch-card-model'
+import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
+import { useTaskWorktreeRecord } from '../use-task-worktree-record'
+import { formatDispatchClock, originalDispatch, workerElapsed, type WorkerProgress } from './agent-dispatch-card-model'
 
 function ProgressChip({ progress }: { progress: WorkerProgress }) {
   const { t } = useTranslation('common')
@@ -33,13 +35,14 @@ function ProgressChip({ progress }: { progress: WorkerProgress }) {
  * One row per worker. While the card waits, each row carries its own Agent and
  * model choice; once admitted, the row shows live progress and opens the worker.
  */
-export function AgentDispatchAssignmentList({ intent, assignments, editable, busy, onRouteChange, onInteract, onPendingChange, onOpenWorker, progresses, now }: {
+export function AgentDispatchAssignmentList({ intent, dispatches = [], assignments, editable, busy, onRouteChange, onInteract, onPendingChange, onOpenWorker, progresses, now, readOnly }: {
   intent: AgentDispatchIntentView
   dispatches?: readonly AdeDispatchRecord[]
   assignments: readonly AgentDispatchAssignmentView[]
   progresses: readonly WorkerProgress[]
   now: number
   editable: boolean
+  readOnly?: boolean
   busy: boolean
   onRouteChange: (index: number, route: AgentDispatchAssignmentRoute) => void
   onInteract?: () => void
@@ -51,6 +54,9 @@ export function AgentDispatchAssignmentList({ intent, assignments, editable, bus
   return <ol className="divide-y divide-ds-border-muted border-t border-ds-border-muted" data-dispatch-assignments>
     {assignments.map((assignment, index) => {
       const progress = progresses[index]
+      const original = originalDispatch(intent, index, dispatches)
+      const target = (original?.verdict?.revision ?? original?.revision)?.target
+      const workspaceId = target?.kind === 'task-workspace' ? target.workspaceId : undefined
       const elapsed = workerElapsed(progress, now)
       const preview = (['working', 'waiting'].includes(progress.executionState) ? progress.detail : progress.summary)?.replace(/\s+/g, ' ').trim()
       return <li key={index} className="flex min-w-0 items-start gap-3 px-4 py-3" data-dispatch-assignment={index}>
@@ -77,6 +83,8 @@ export function AgentDispatchAssignmentList({ intent, assignments, editable, bus
           {preview ? <p className="mt-1 truncate text-[12px] leading-5 text-ds-muted" title={progress.summary || progress.detail} data-dispatch-preview>{preview}</p> : null}
           {assignment.workspaceIsolation === 'worktree' ? <p className="mt-1 text-[11.5px] leading-4 text-ds-muted"
             data-dispatch-workspace-isolation="worktree">{t('dispatchIntent.isolatedWorkspaceHint')}</p> : null}
+          {progress.workerId ? <DispatchWorktreeStatus key={original?.dispatchId ?? progress.workerId}
+            progress={progress} workspaceId={workspaceId} readOnly={readOnly} /> : null}
         </div>
         <div className="flex shrink-0 items-center gap-1 pt-0.5">
           <span className="text-[12px] tabular-nums text-ds-muted" title={t(elapsed === null ? 'dispatchIntent.group.timingUnknown' : 'dispatchIntent.group.elapsed')} data-dispatch-elapsed>
@@ -91,4 +99,11 @@ export function AgentDispatchAssignmentList({ intent, assignments, editable, bus
       </li>
     })}
   </ol>
+}
+
+function DispatchWorktreeStatus({ progress, workspaceId, readOnly }: { progress: WorkerProgress; workspaceId?: string; readOnly?: boolean }) {
+  const record = useTaskWorktreeRecord(progress.workerId, `${progress.executionState}:${progress.finishedAt ?? ''}`, workspaceId)
+  // Legacy rows without a workspace ID must not act on a later assignment.
+  const matches = record && (workspaceId || !progress.finishedAt || record.createdAt <= progress.finishedAt)
+  return matches ? <div className="mt-1"><TaskWorkspaceRetention key={record.workspaceId} record={record} readOnly={readOnly} /></div> : null
 }

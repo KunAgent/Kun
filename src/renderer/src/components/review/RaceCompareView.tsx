@@ -8,7 +8,11 @@ import type {
 } from '@shared/ade-teams'
 import { getProvider } from '../../agent/registry'
 import { useChatStore } from '../../store/chat-store'
-import { ensureThreadBinding } from '../../store/review-store'
+import { ensureThreadBinding, isTaskWorkspacePathUnavailable, useReviewStore } from '../../store/review-store'
+import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
+import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
+import { useTaskWorktreeRecord } from '../use-task-worktree-record'
+import { ReviewPrimaryAction } from './ReviewPrimaryAction'
 
 const POLL_MS = 10_000
 
@@ -49,8 +53,7 @@ export function RaceCompareView({
   const { t } = useTranslation('common')
   const [comparison, setComparison] = useState<AdeRaceComparison | null>(null)
   const [error, setError] = useState<string | undefined>()
-  const [pending, setPending] = useState<'decide' | 'discard' | null>(null)
-  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [pending, setPending] = useState<'decide' | null>(null)
 
   const reload = useCallback(async () => {
     const provider = getProvider()
@@ -74,7 +77,13 @@ export function RaceCompareView({
     return () => clearInterval(timer)
   }, [comparison?.race.state, reload])
 
+  const lifecycle = useReviewStore((state) => state.lifecycleRecords)
+  const cannotOpen = (id?: string): boolean => {
+    const record = id ? lifecycle[id] : undefined
+    return Boolean(record && taskWorkspacePathUnavailable(record))
+  }
   const openWorkspace = (contender: AdeRaceCompareContender): void => {
+    if (contender.taskWorkspaceId && isTaskWorkspacePathUnavailable(contender.taskWorkspaceId)) return
     if (contender.workerId) {
       void useChatStore.getState().selectThread(contender.workerId)
       void ensureThreadBinding(contender.workerId)
@@ -95,24 +104,11 @@ export function RaceCompareView({
     }
   }
 
-  const discardOthers = async (): Promise<void> => {
-    const provider = getProvider()
-    if (!provider.discardRaceOthers) return
-    setPending('discard')
-    try {
-      await provider.discardRaceOthers(raceId)
-      setConfirmDiscard(false)
-      await reload()
-    } finally {
-      setPending(null)
-    }
-  }
-
   if (typeof document === 'undefined') return null
   const race = comparison?.race
   const contenders = comparison?.contenders ?? []
   const losers = race?.winnerDispatchId
-    ? contenders.filter((entry) => entry.dispatchId !== race.winnerDispatchId)
+    ? contenders.filter((entry) => entry.taskWorkspaceId && entry.dispatchId !== race.winnerDispatchId)
     : []
 
   return createPortal(
@@ -216,8 +212,9 @@ export function RaceCompareView({
                       {contender.capture ? (
                         <button
                           type="button"
+                          disabled={cannotOpen(contender.taskWorkspaceId)}
                           onClick={() => openWorkspace(contender)}
-                          className="text-[12px] text-accent hover:underline"
+                          className="text-[12px] text-accent enabled:hover:underline disabled:text-ds-muted"
                         >
                           {contender.capture.changedFiles} {t('raceFiles')} · +
                           {contender.capture.insertions} −{contender.capture.deletions}
@@ -306,48 +303,23 @@ export function RaceCompareView({
                     </button>
                   ))
               : null}
-            {race?.state === 'decided' && losers.length > 0 ? (
-              confirmDiscard ? (
-                <>
-                  <span className="text-[11px] text-ds-muted">
-                    {t('raceDiscardConfirm', { count: losers.length })}
-                  </span>
-                  <span className="w-full text-[11px] text-ds-faint">
-                    {losers
-                      .map((entry) => entry.taskWorkspaceId ?? entry.label)
-                      .join(' · ')}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={pending !== null}
-                    onClick={() => void discardOthers()}
-                    className="rounded-[8px] bg-ds-danger px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-                  >
-                    {pending === 'discard' ? '…' : t('raceDiscardConfirmButton')}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={pending !== null}
-                    onClick={() => setConfirmDiscard(false)}
-                    className="rounded-[8px] border border-ds-border px-3 py-1.5 text-[12px] text-ds-muted hover:text-ds-ink"
-                  >
-                    {t('raceDiscardCancel')}
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDiscard(true)}
-                  className="rounded-[8px] border border-ds-border px-3 py-1.5 text-[12px] text-ds-muted hover:text-ds-ink"
-                >
-                  {t('raceDiscardOthers')}
-                </button>
-              )
-            ) : null}
+            {race?.state === 'decided' ? losers.map((entry) => (
+              <RaceWorktreeActions key={entry.taskWorkspaceId} contender={entry} />
+            )) : null}
           </div>
         ) : null}
       </div>
     </div>,
     document.body
   )
+}
+
+function RaceWorktreeActions({ contender }: { contender: AdeRaceCompareContender }): ReactElement | null {
+  const record = useTaskWorktreeRecord(contender.workerId, contender.dispatchState, contender.taskWorkspaceId)
+  if (!record || record.isolation !== 'worktree') return null
+  return <div className="flex min-w-0 basis-full flex-wrap items-center gap-2">
+    <span className="text-[12px] font-medium text-ds-ink">{contender.label}</span>
+    <TaskWorkspaceRetention record={record} />
+    <ReviewPrimaryAction binding={record} discardOnly />
+  </div>
 }

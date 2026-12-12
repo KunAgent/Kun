@@ -1,7 +1,7 @@
-import { mkdir, rm, access } from 'node:fs/promises'
+import { mkdir, rm, access, lstat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { homedir } from 'node:os'
-import { runGit } from './git-service'
+import { assertGenericWorktreeRemovalAllowed, runGit, type TaskWorkspaceRegistryRequest } from './git-service'
 import {
   MAX_WORKTREE_POOL_SIZE,
   WORKTREE_BRANCH_PREFIX,
@@ -236,18 +236,24 @@ export async function removeWorktree(params: {
   projectPath: string
   poolIndex: number
   worktreeRoot?: string
+  runtimeRequest: TaskWorkspaceRegistryRequest
 }): Promise<void> {
   const { projectPath, poolIndex, worktreeRoot } = params
-  setTaskId(projectPath, poolIndex, null)
   const poolDir = resolvePoolDir(projectPath, worktreeRoot)
   const wtPath = worktreePath(poolDir, poolIndex)
+  const checkedPath = await assertGenericWorktreeRemovalAllowed(wtPath, params.runtimeRequest)
+  const entry = await lstat(wtPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (entry?.isSymbolicLink()) throw new Error('Cannot remove a pool entry that is a symbolic link.')
 
   try {
-    await runGit(projectPath, ['worktree', 'remove', '--force', wtPath])
+    await runGit(projectPath, ['worktree', 'remove', '--force', '--', checkedPath])
   } catch {
-    // Fallback: force-remove the directory.
-    await rm(wtPath, { recursive: true, force: true })
+    // Only remove the checked directory, not a path through a mutable alias.
+    await rm(checkedPath, { recursive: true, force: true })
   }
+  setTaskId(projectPath, poolIndex, null)
   // Best-effort branch deletion; ignore failure if branch doesn't exist.
   try {
     await runGit(projectPath, ['branch', '-D', poolBranch(poolIndex)])
@@ -498,22 +504,19 @@ export async function abortRebase(params: { worktreePath: string }): Promise<voi
 export async function cleanupWorktrees(params: {
   projectPath: string
   worktreeRoot?: string
+  runtimeRequest: TaskWorkspaceRegistryRequest
 }): Promise<void> {
   for (let i = 0; i < MAX_WORKTREE_POOL_SIZE; i++) {
     try {
       await removeWorktree({
         projectPath: params.projectPath,
         poolIndex: i,
-        worktreeRoot: params.worktreeRoot
+        worktreeRoot: params.worktreeRoot,
+        runtimeRequest: params.runtimeRequest
       })
     } catch {
       // best-effort
     }
-  }
-  const inner = taskMap.get(params.projectPath)
-  if (inner) {
-    inner.clear()
-    taskMap.delete(params.projectPath)
   }
 }
 

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { TaskWorkspaceRecord } from '@shared/task-workspace'
+import { taskWorkspacePathUnavailable, type TaskWorkspaceRecord } from '@shared/task-workspace'
 import { getProvider } from '../../agent/registry'
 import { useChatStore } from '../../store/chat-store'
+import { latestTaskWorkspaceRecord, publishTaskWorkspaceRecord, useReviewStore } from '../../store/review-store'
 import { useActivityStore } from '../../store/activity-store'
 import { ChangeInspector } from '../ChangeInspector'
 import { ReviewPanel } from './ReviewPanel'
@@ -47,8 +48,12 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
   const conversationCount = useMemo(() => conversationFileCount(blocks), [blocks])
   const turnBlocks = useMemo(() => lastTurnBlocks(blocks), [blocks])
   const turnCount = useMemo(() => conversationFileCount(turnBlocks), [turnBlocks])
-  const git = useGitWorkingState(workspaceRoot || null, active, `${activityStamp}#${conversationCount}`)
-  const gitState = git.state?.ok ? git.state : null
+  const lifecycle = useReviewStore((s) => s.lifecycleRecords)
+  const currentRecords = loadedThreadId === threadId ? records.map((record) => latestTaskWorkspaceRecord(record, lifecycle[record.workspaceId])) : []
+  const pathUnavailable = [...currentRecords, ...Object.values(lifecycle)].some((record) =>
+    record.path === workspaceRoot && taskWorkspacePathUnavailable(record))
+  const git = useGitWorkingState(pathUnavailable ? null : workspaceRoot || null, active, `${activityStamp}#${conversationCount}`)
+  const gitState = !pathUnavailable && git.state?.ok ? git.state : null
 
   useEffect(() => {
     generation.current += 1
@@ -71,14 +76,16 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
         if (request !== generation.current) return
         const byId = new Map<string, TaskWorkspaceRecord>()
         for (const record of [...owned.records, ...bound.records]) {
-          if (['removed', 'orphaned'].includes(record.state)) continue
-          byId.set(record.workspaceId, record)
+          if (record.state === 'orphaned' && !taskWorkspacePathUnavailable(record)) continue
+          publishTaskWorkspaceRecord(record)
+          byId.set(record.workspaceId, useReviewStore.getState().lifecycleRecords[record.workspaceId])
         }
         setRecords([...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))
         setLoadedThreadId(threadId)
         const ownBindings = bound.records.filter((record) => byId.has(record.workspaceId) &&
           (record.unitId === threadId || (!record.unitId && record.ownerThreadId === threadId)))
         setBoundId(ownBindings.sort((a, b) =>
+          Number(taskWorkspacePathUnavailable(byId.get(a.workspaceId) ?? a)) - Number(taskWorkspacePathUnavailable(byId.get(b.workspaceId) ?? b)) ||
           Number(b.unitId === threadId) - Number(a.unitId === threadId) ||
           b.updatedAt.localeCompare(a.updatedAt))[0]?.workspaceId ?? null)
         setError(null)
@@ -94,7 +101,6 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
     }
   }, [threadId, activityStamp, active])
 
-  const currentRecords = loadedThreadId === threadId ? records : []
   // A new task has no thread yet; its choice is kept under a draft key.
   const choiceKey = threadId ?? DRAFT_CHOICE
   const selectedId = choices[choiceKey] ??
@@ -103,8 +109,8 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
   const onWorkingTree = !selected && (isConversationSource(selectedId) || isGitSource(selectedId))
   const { refresh: refreshGit } = git
   useEffect(() => {
-    if (isGitSource(selectedId)) refreshGit()
-  }, [selectedId, refreshGit])
+    if (!pathUnavailable && isGitSource(selectedId)) refreshGit()
+  }, [selectedId, refreshGit, pathUnavailable])
   const files = (count: number): string => t('changesFileCount', { count })
 
   const groups: ChangeSourceGroup[] = [
@@ -116,14 +122,14 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
         { id: 'last-turn', label: t('changesSourceLastTurn'), hint: t('changesSourceLastTurnHint'), detail: files(turnCount) }
       ]
     },
-    ...(gitState ? [{
+    ...(gitState || (pathUnavailable && isGitSource(selectedId)) ? [{
       id: 'git',
-      label: gitState.branch ? `Git · ${gitState.branch}` : 'Git',
-      options: [
+      label: gitState?.branch ? `Git · ${gitState.branch}` : 'Git',
+      options: gitState ? [
         { id: 'git-unstaged', label: t('changesSourceUnstaged'), hint: t('changesSourceUnstagedHint'), detail: files(gitState.unstaged.length) },
         { id: 'git-staged', label: t('changesSourceStaged'), hint: t('changesSourceStagedHint'), detail: files(gitState.staged.length) },
         { id: 'git-branch', label: t('changesSourceBranch'), hint: t('changesSourceBranchHint') }
-      ]
+      ] : [{ id: selectedId, label: t('codeChangesUnavailable') }]
     }] : []),
     ...(currentRecords.length || (!onWorkingTree && !selected) ? [{
       id: 'workspaces',
@@ -145,6 +151,7 @@ export function CodeChangesPanel({ changes, className, active = true }: Props): 
     if (selected) {
       return <ReviewPanel key={selected.workspaceId} workspace={selected} threadId={selected.unitId ?? selected.ownerThreadId} className="h-full" />
     }
+    if (pathUnavailable) return <p className="px-4 py-6 text-[12px] text-ds-muted">{t('workspaceReclaimHistory')}</p>
     if (selectedId === 'conversation') return <ChangeInspector {...changes} className="h-full max-h-full w-full flex-col" />
     if (selectedId === 'last-turn') {
       return <ChangeInspector {...changes} blocks={turnBlocks} isolated className="h-full max-h-full w-full flex-col" />

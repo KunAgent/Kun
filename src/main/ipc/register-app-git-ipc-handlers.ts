@@ -183,7 +183,7 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
   })
   handleTrusted('git:remove-branch-worktree', async (_, payload: unknown) => {
     const request = parseIpcPayload('git:remove-branch-worktree', gitWorktreeRemoveSchema, payload)
-    return removeGitBranchWorktree(request)
+    return removeGitBranchWorktree({ ...request, runtimeRequest })
   })
 
   // Worktree pool management
@@ -210,7 +210,8 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
     return removeWorktree({
       projectPath: r.projectPath,
       poolIndex: r.poolIndex,
-      worktreeRoot: r.worktreeRoot
+      worktreeRoot: r.worktreeRoot,
+      runtimeRequest
     })
   })
   handleTrusted('worktree:changes', async (_, payload: unknown) => {
@@ -252,7 +253,7 @@ export function registerAppGitIpcHandlers(options: RegisterAppIpcHandlersOptions
   })
   handleTrusted('worktree:cleanup', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:cleanup', worktreePoolSchema, payload)
-    return cleanupWorktrees({ projectPath: r.projectPath, worktreeRoot: r.worktreeRoot })
+    return cleanupWorktrees({ projectPath: r.projectPath, worktreeRoot: r.worktreeRoot, runtimeRequest })
   })
   handleTrusted('worktree:find-available', async (_, payload: unknown) => {
     const r = parseIpcPayload('worktree:find-available', worktreePoolSchema, payload)

@@ -307,11 +307,16 @@ export interface AgentProvider {
     mode: import('@shared/task-workspace').TaskWorkspaceIntegrateMode,
     previewToken?: string
   ): Promise<import('@shared/task-workspace').TaskWorkspaceIntegrateResponse>
+  getTaskWorkspace?(workspaceId: string): Promise<import('@shared/task-workspace').TaskWorkspaceRecordResponse>
+  previewTaskWorkspaceReclaim?(workspaceId: string): Promise<import('@shared/task-workspace').TaskWorkspaceReclaimPreviewResponse>
+  reclaimTaskWorkspace?(workspaceId: string, version: string): Promise<import('@shared/task-workspace').TaskWorkspaceRecordResponse>
+  keepTaskWorkspace?(workspaceId: string, keep: boolean): Promise<import('@shared/task-workspace').TaskWorkspaceRecordResponse>
   previewTaskWorkspaceDiscard?(
     workspaceId: string
   ): Promise<import('@shared/task-workspace').TaskWorkspaceDiscardPreview>
   discardTaskWorkspace?(
-    workspaceId: string
+    workspaceId: string,
+    version: string
   ): Promise<import('@shared/task-workspace').TaskWorkspaceRecordResponse>
   cleanupTaskWorkspace?(
     workspaceId: string

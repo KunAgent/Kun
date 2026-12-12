@@ -24,6 +24,8 @@ import type { TaskSuggestionActionInput, TaskSuggestionActionName, TaskSuggestio
 import { useChatStore } from '../../store/chat-store'
 import { COMPOSER_PREFILL_EVENT, type ComposerPrefillDetail } from '../../artifacts/composer-prefill'
 import { AgentDispatchRouteLabel, AgentDispatchRoutePicker } from './AgentDispatchRoutePicker'
+import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
+import { useTaskWorktreeRecord } from '../use-task-worktree-record'
 import { TaskSuggestionRowDetail } from './TaskSuggestionRowDetail'
 import { minutesSince, taskBriefPlainText, taskRowEditable, type TaskRowPhase } from './task-suggestion-card-model'
 
@@ -116,6 +118,7 @@ export function TaskSuggestionRow({ card, task, index, phase, locked, busy, act 
   const { t } = useTranslation('common')
   const [open, setOpen] = useState(false)
   const [menu, setMenu] = useState(false)
+  const taskWorktree = useTaskWorktreeRecord(task.worktree ? task.threadId : undefined, task.state, task.taskWorkspaceId)
   const editable = !locked && taskRowEditable(task)
   const countdown = card.state === 'countdown'
   const subtitle = rowSubtitle(task, t)
@@ -166,6 +169,7 @@ export function TaskSuggestionRow({ card, task, index, phase, locked, busy, act 
         <ChevronRight size={13} aria-hidden />
       </button> : null}
     </div>
+    {taskWorktree ? <div className="px-4 pb-2.5"><TaskWorkspaceRetention key={taskWorktree.workspaceId} record={taskWorktree} readOnly={locked} /></div> : null}
     {menu ? <StartMenu task={task} act={act} onClose={() => setMenu(false)} /> : null}
     {open ? <TaskSuggestionRowDetail task={task} locked={locked} busy={busy} act={act} /> : null}
   </li>

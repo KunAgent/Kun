@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { GitMerge, GitPullRequestArrow, ListChecks, Loader2, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -9,17 +9,18 @@ import type {
   TaskWorkspaceIntegrateResponse,
   TaskWorkspaceRecord
 } from '@shared/task-workspace'
+import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
 import { reviewRevisionValidity } from '@shared/review-revision'
 import type { AdeRunWorkerChecksResult } from '@shared/ade-teams'
 import { getProvider } from '../../agent/registry'
 import {
   discardWorkspace,
   integrateWorkspace,
+  latestTaskWorkspaceRecord,
   loadIntegratePreview,
   loadWorkspaceDiff,
   useReviewStore
 } from '../../store/review-store'
-import { IntegrateResultDialog } from './IntegrateResultDialog'
 
 /** The single highlighted action: merge first, patch second. */
 export function reviewPrimaryMode(
@@ -36,13 +37,30 @@ export function reviewPrimaryMode(
  * with discard always available as an outline button that only turns
  * destructive inside its confirmation dialog.
  */
+function isActionable(record: TaskWorkspaceRecord): boolean {
+  return !taskWorkspacePathUnavailable(record) && ['ready', 'captured', 'conflict'].includes(record.state)
+}
+
 export function ReviewPrimaryAction({
-  binding
+  binding: initialBinding,
+  discardOnly = false,
+  onIntegrateResult
 }: {
   binding: TaskWorkspaceRecord
+  discardOnly?: boolean
+  onIntegrateResult?: (mode: TaskWorkspaceIntegrateMode, response: TaskWorkspaceIntegrateResponse) => void
 }): ReactElement | null {
   const { t } = useTranslation('common')
-  const workspaceId = binding.workspaceId
+  const workspaceId = initialBinding.workspaceId
+  const latest = useReviewStore((s) => s.lifecycleRecords[workspaceId])
+  const binding = latestTaskWorkspaceRecord(initialBinding, latest)
+  const actionable = isActionable(binding)
+  const canIntegrate = actionable && !discardOnly
+  const canDiscard = actionable && binding.isolation === 'worktree'
+  const currentBinding = (): TaskWorkspaceRecord => latestTaskWorkspaceRecord(
+    initialBinding, useReviewStore.getState().lifecycleRecords[workspaceId]
+  )
+  const isCurrentActionable = (): boolean => isActionable(currentBinding())
   const review = useReviewStore((s) => s.workspaces[workspaceId])
   const preview = review?.integratePreview
   const previewLoaded = review?.integratePreviewLoaded === true
@@ -51,38 +69,76 @@ export function ReviewPrimaryAction({
     revision?.target.kind === 'task-workspace' && revision.target.workspaceId === workspaceId)
   const previewStale = reviewRevisionValidity(previewArtifact, review?.revision) === 'stale'
   const previewUnverified = Boolean((preview?.sourceRevision || preview?.targetRevision) && !preview?.previewToken)
-  const [result, setResult] = useState<{
-    mode: TaskWorkspaceIntegrateMode
-    response: TaskWorkspaceIntegrateResponse
-  } | null>(null)
   const [discardPreview, setDiscardPreview] = useState<TaskWorkspaceDiscardPreview | null>(null)
   const [discardOpen, setDiscardOpen] = useState(false)
+  const [discardError, setDiscardError] = useState(false)
+  const [discardChanged, setDiscardChanged] = useState(false)
+  const [checkingDiscard, setCheckingDiscard] = useState(false)
+  const discardAttempt = useRef(0)
+  useEffect(() => {
+    setDiscardOpen(false)
+    setDiscardPreview(null)
+    setCheckingDiscard(false)
+    return () => { discardAttempt.current++ }
+  }, [workspaceId, canDiscard])
   const [checks, setChecks] = useState<AdeRunWorkerChecksResult | null>(null)
   const [checksPending, setChecksPending] = useState(false)
-  const canRunChecks = Boolean(binding.unitId)
+  const canRunChecks = canIntegrate && Boolean(binding.unitId)
     && typeof getProvider().runTeamWorkerChecks === 'function'
 
   useEffect(() => {
-    if (!previewLoaded) void loadIntegratePreview(workspaceId)
-  }, [workspaceId, previewLoaded])
+    if (canIntegrate && !previewLoaded) void loadIntegratePreview(workspaceId)
+  }, [workspaceId, previewLoaded, canIntegrate])
 
-  if (!['ready', 'captured', 'conflict'].includes(binding.state)) return null
+  if (!canIntegrate && !canDiscard) return null
 
   // an open change request makes "view PR" the single primary.
-  const openRequest = binding.changeRequest?.state === 'open' ? binding.changeRequest : null
+  const openRequest = canIntegrate && binding.changeRequest?.state === 'open' ? binding.changeRequest : null
   const primaryMode = openRequest ? null : reviewPrimaryMode(preview)
 
   const runIntegrate = (mode: TaskWorkspaceIntegrateMode): void => {
+    if (!canIntegrate || !isCurrentActionable()) return
     void integrateWorkspace(workspaceId, mode).then((response) => {
-      if (response) setResult({ mode, response })
+      if (response && !taskWorkspacePathUnavailable(currentBinding())) onIntegrateResult?.(mode, response)
     })
   }
 
-  const openDiscard = (): void => {
+  const closeDiscard = (): void => {
+    discardAttempt.current++
+    setCheckingDiscard(false)
+    setDiscardOpen(false)
+  }
+
+  const checkDiscard = async (confirmedVersion?: string): Promise<void> => {
+    if (!canDiscard || !isCurrentActionable()) return
+    const attempt = ++discardAttempt.current
     setDiscardOpen(true)
-    void getProvider().previewTaskWorkspaceDiscard?.(workspaceId)
-      .then(setDiscardPreview)
-      .catch(() => setDiscardPreview({ uncommittedFiles: 0, unpushedCommits: 0 }))
+    setDiscardPreview(null)
+    setDiscardError(false)
+    setDiscardChanged(false)
+    setCheckingDiscard(true)
+    try {
+      const provider = getProvider()
+      const fresh = await provider.previewTaskWorkspaceDiscard?.(workspaceId)
+      if (attempt !== discardAttempt.current || !isCurrentActionable()) return
+      if (typeof fresh?.version !== 'string' || !fresh.version.trim() ||
+        !Number.isSafeInteger(fresh.uncommittedFiles) || fresh.uncommittedFiles < 0 ||
+        !Number.isSafeInteger(fresh.unpushedCommits) || fresh.unpushedCommits < 0) throw new Error('Invalid discard preview')
+      if (!confirmedVersion || fresh.version !== confirmedVersion) {
+        setDiscardChanged(Boolean(confirmedVersion))
+        setDiscardPreview(fresh)
+        return
+      }
+      const record = await discardWorkspace(workspaceId, confirmedVersion)
+      if (!record) throw new Error('Discard failed')
+      if (attempt === discardAttempt.current) {
+        closeDiscard()
+      }
+    } catch {
+      if (attempt === discardAttempt.current) setDiscardError(true)
+    } finally {
+      if (attempt === discardAttempt.current) setCheckingDiscard(false)
+    }
   }
 
   const actionButton = (
@@ -116,6 +172,7 @@ export function ReviewPrimaryAction({
   }
 
   const runChecks = (): void => {
+    if (!isCurrentActionable()) return
     if (!binding.unitId) return
     setChecksPending(true)
     void getProvider().runTeamWorkerChecks?.(binding.unitId)
@@ -147,14 +204,14 @@ export function ReviewPrimaryAction({
           {t('reviewCrView')}
         </button>
       ) : null}
-      {actionButton(
+      {canIntegrate && actionButton(
         'merge-branch',
         t('reviewMergeBranch'),
         <GitMerge className="h-3.5 w-3.5" strokeWidth={1.8} />,
         preview?.canMergeBranch === true,
         preview?.mergeBlockReason
       )}
-      {actionButton(
+      {canIntegrate && actionButton(
         'apply-patch',
         t('reviewApplyPatch'),
         <GitPullRequestArrow className="h-3.5 w-3.5" strokeWidth={1.8} />,
@@ -175,20 +232,21 @@ export function ReviewPrimaryAction({
         </button>
       ) : null}
       <div className="min-w-0 flex-1" />
-      <button
+      {canDiscard ? <button
         type="button"
-        onClick={openDiscard}
-        disabled={pending === 'discard'}
+        data-testid="review-discard-open"
+        onClick={() => void checkDiscard()}
+        disabled={checkingDiscard || pending === 'discard'}
         className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] border border-ds-border-muted px-2.5 text-[11.5px] font-medium text-ds-muted hover:text-ds-ink disabled:opacity-50"
       >
         {pending === 'discard'
           ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
           : <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />}
         {t('reviewDiscard')}
-      </button>
+      </button> : null}
       </div>
 
-      {previewUnverified ? <p role="status" className="px-3 pb-2 text-[11px] text-ds-muted">{t('reviewVersionCheckRequired')}</p> : null}
+      {canIntegrate && previewUnverified ? <p role="status" className="px-3 pb-2 text-[11px] text-ds-muted">{t('reviewVersionCheckRequired')}</p> : null}
 
       {checks ? (
         <div
@@ -225,23 +283,15 @@ export function ReviewPrimaryAction({
         </div>
       ) : null}
 
-      {result ? (
-        <IntegrateResultDialog
-          binding={binding}
-          mode={result.mode}
-          response={result.response}
-          onClose={() => setResult(null)}
-        />
-      ) : null}
-
-      {discardOpen ? (
+      {canDiscard && discardOpen ? (
         <DiscardConfirmDialog
           preview={discardPreview}
-          pending={pending === 'discard'}
-          onConfirm={() => {
-            void discardWorkspace(workspaceId).then(() => setDiscardOpen(false))
-          }}
-          onClose={() => setDiscardOpen(false)}
+          pending={checkingDiscard || pending === 'discard'}
+          error={discardError}
+          changed={discardChanged}
+          onRetry={() => void checkDiscard()}
+          onConfirm={() => { if (!checkingDiscard && discardPreview?.version) void checkDiscard(discardPreview.version) }}
+          onClose={closeDiscard}
         />
       ) : null}
     </div>
@@ -251,11 +301,17 @@ export function ReviewPrimaryAction({
 function DiscardConfirmDialog({
   preview,
   pending,
+  error,
+  changed,
+  onRetry,
   onConfirm,
   onClose
 }: {
   preview: TaskWorkspaceDiscardPreview | null
   pending: boolean
+  error: boolean
+  changed: boolean
+  onRetry: () => void
   onConfirm: () => void
   onClose: () => void
 }): ReactElement | null {
@@ -276,18 +332,22 @@ function DiscardConfirmDialog({
             ) : null}
           </ul>
         ) : null}
+        {error ? <p role="alert" className="mt-2 text-[12px] text-red-600">{t('reviewDiscardPreviewFailed', { defaultValue: 'Could not verify what would be discarded.' })} <button type="button" onClick={onRetry} className="underline">{t('reviewDiscardRetry', { defaultValue: 'Check again' })}</button></p> : null}
+        {changed ? <p role="status" className="mt-2 text-[12px] text-ds-muted">{t('reviewDiscardPreviewChanged')}</p> : null}
         <div className="mt-3 flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
+            disabled={pending}
             className="h-7 rounded-[7px] border border-ds-border-muted px-3 text-[11.5px] text-ds-muted hover:text-ds-ink"
           >
             {t('reviewDiscardCancel')}
           </button>
           <button
             type="button"
+            data-testid="review-discard-confirm"
             onClick={onConfirm}
-            disabled={pending}
+            disabled={pending || !preview}
             className="inline-flex h-7 items-center gap-1.5 rounded-[7px] bg-red-600 px-3 text-[11.5px] font-medium text-white hover:bg-red-500 disabled:opacity-50"
           >
             {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} /> : null}

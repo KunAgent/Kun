@@ -11,7 +11,8 @@ import type {
   TaskWorkspaceIntegratePreviewResponse,
   TaskWorkspaceIntegrateResponse,
   TaskWorkspaceListResponse,
-  TaskWorkspaceRecordResponse
+  TaskWorkspaceRecordResponse,
+  TaskWorkspaceReclaimPreviewResponse
 } from '@shared/task-workspace'
 import { KUN_TASK_WORKSPACES_PATH, kunTaskWorkspacePath } from '@shared/kun-endpoints'
 import { runtimeErrorToError } from '@shared/runtime-error'
@@ -150,6 +151,22 @@ export function createKunTaskWorkspaceClient() {
       )
     },
 
+    getTaskWorkspace(workspaceId: string): Promise<TaskWorkspaceRecordResponse> {
+      return get(kunTaskWorkspacePath(workspaceId), 'failed to load task workspace')
+    },
+
+    previewTaskWorkspaceReclaim(workspaceId: string): Promise<TaskWorkspaceReclaimPreviewResponse> {
+      return get(kunTaskWorkspacePath(workspaceId, '/reclaim-preview'), 'failed to check task workspace reclamation')
+    },
+
+    reclaimTaskWorkspace(workspaceId: string, version: string): Promise<TaskWorkspaceRecordResponse> {
+      return post(kunTaskWorkspacePath(workspaceId, '/reclaim'), { version }, 'failed to reclaim task workspace')
+    },
+
+    keepTaskWorkspace(workspaceId: string, keep: boolean): Promise<TaskWorkspaceRecordResponse> {
+      return post(kunTaskWorkspacePath(workspaceId, '/reclaim-keep'), { keep }, 'failed to update workspace retention')
+    },
+
     /**
      * Damage preview for the discard confirmation dialog: POSTs without
      * `confirm`, reading the 409 `{ uncommittedFiles, unpushedCommits }`.
@@ -164,20 +181,20 @@ export function createKunTaskWorkspaceClient() {
         const body = readRuntimeJson<{ preview: TaskWorkspaceDiscardPreview }>(
           response.body, 'runtime returned an invalid discard preview'
         )
-        return body.preview
+        const preview = body?.preview
+        if (preview && typeof preview.version === 'string' && preview.version.trim() &&
+            Number.isSafeInteger(preview.uncommittedFiles) && preview.uncommittedFiles >= 0 &&
+            Number.isSafeInteger(preview.unpushedCommits) && preview.unpushedCommits >= 0) return preview
       }
-      if (!response.ok) {
-        throw runtimeErrorToError(readRuntimeError(response.body, 'failed to preview discard'))
-      }
-      // Already gone: nothing left to discard.
-      return { uncommittedFiles: 0, unpushedCommits: 0 }
+      throw runtimeErrorToError(readRuntimeError(response.body, 'failed to preview discard'))
     },
 
-    /** Force-remove the worktree + branch; requires `confirm: true`. */
-    discardTaskWorkspace(workspaceId: string): Promise<TaskWorkspaceRecordResponse> {
+    /** Force-remove the worktree + branch only for an explicitly reviewed version. */
+    async discardTaskWorkspace(workspaceId: string, version?: string): Promise<TaskWorkspaceRecordResponse> {
+      if (typeof version !== 'string' || !version.trim()) throw new Error('Discard preview version is required')
       return post(
         kunTaskWorkspacePath(workspaceId, '/discard'),
-        { confirm: true },
+        { confirm: true, version },
         'failed to discard task workspace'
       )
     },

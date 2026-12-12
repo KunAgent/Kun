@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../../i18n'
 import type {
   TaskWorkspaceIntegratePreview,
@@ -19,8 +19,22 @@ vi.mock('../../agent/registry', () => ({
   getProvider: () => provider
 }))
 
+vi.mock('react-dom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-dom')>()),
+  createPortal: (child: unknown) => child
+}))
+
+const mounted: ReactTestRenderer[] = []
+afterEach(() => {
+  act(() => { for (const renderer of mounted.splice(0)) renderer.unmount() })
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
 import { reviewPrimaryMode, ReviewPrimaryAction } from './ReviewPrimaryAction'
-import { useReviewStore } from '../../store/review-store'
+import { publishTaskWorkspaceRecord, useReviewStore } from '../../store/review-store'
+import { createKunTaskWorkspaceClient } from '../../agent/kun-task-workspace-client'
+import { rendererRuntimeClient } from '../../agent/runtime-client'
 
 function binding(state: TaskWorkspaceRecord['state'] = 'captured'): TaskWorkspaceRecord {
   return {
@@ -72,11 +86,14 @@ function seed(pv: TaskWorkspaceIntegratePreview): void {
   })
 }
 
-async function renderAction(state: TaskWorkspaceRecord['state'] = 'captured') {
+async function renderAction(record: TaskWorkspaceRecord | TaskWorkspaceRecord['state'] = 'captured', discardOnly = false) {
   let renderer!: ReactTestRenderer
   await act(async () => {
-    renderer = create(createElement(ReviewPrimaryAction, { binding: binding(state) }))
+    renderer = create(createElement('div', null, createElement(ReviewPrimaryAction, {
+      binding: typeof record === 'string' ? binding(record) : record, discardOnly
+    })))
   })
+  mounted.push(renderer)
   return renderer
 }
 
@@ -91,10 +108,11 @@ beforeEach(() => {
     record: { ...binding(), state: 'removed' }
   })
   provider.previewTaskWorkspaceDiscard.mockResolvedValue({
+    version: 'v1',
     uncommittedFiles: 2,
     unpushedCommits: 1
   })
-  useReviewStore.setState({ bindings: {}, workspaces: {} })
+  useReviewStore.setState({ bindings: {}, workspaces: {}, lifecycleRecords: {} })
 })
 
 describe('reviewPrimaryMode', () => {
@@ -146,6 +164,76 @@ describe('ReviewPrimaryAction', () => {
     expect(renderer.root.findAllByType('button' as never)).toHaveLength(0)
   })
 
+  it.each(['reclaiming', 'reclaimed'] as const)('exposes no actions or previews while %s, even for captured records', async (status) => {
+    for (const discardOnly of [false, true]) {
+      const renderer = await renderAction({ ...binding(), reclamation: { status } }, discardOnly)
+      expect(renderer.root.findAllByType('button')).toHaveLength(0)
+      act(() => renderer.unmount())
+    }
+    expect(provider.getTaskWorkspaceIntegratePreview).not.toHaveBeenCalled()
+    expect(provider.previewTaskWorkspaceDiscard).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('rejects an old discard button after reclamation (discardOnly=%s)', async (discardOnly) => {
+    const record = binding()
+    seed(preview())
+    const renderer = await renderAction(record, discardOnly)
+    const oldClick = renderer.root.findByProps({ 'data-testid': 'review-discard-open' }).props.onClick
+    await act(async () => {
+      publishTaskWorkspaceRecord({ ...record, reclamation: { status: 'reclaimed' } })
+      publishTaskWorkspaceRecord(record)
+      oldClick()
+    })
+    await act(async () => { useReviewStore.setState({ workspaces: {} }) })
+    expect(renderer.root.findAllByType('button')).toHaveLength(0)
+    expect(provider.getTaskWorkspaceIntegratePreview).not.toHaveBeenCalled()
+    expect(provider.previewTaskWorkspaceDiscard).not.toHaveBeenCalled()
+    expect(provider.discardTaskWorkspace).not.toHaveBeenCalled()
+    act(() => renderer.unmount())
+  })
+
+  it('ignores an integration preview that arrives after reclamation', async () => {
+    let finish!: (response: { preview: TaskWorkspaceIntegratePreview }) => void
+    provider.getTaskWorkspaceIntegratePreview.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const record = binding()
+    const renderer = await renderAction(record)
+    expect(provider.getTaskWorkspaceIntegratePreview).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      publishTaskWorkspaceRecord({ ...record, reclamation: { status: 'reclaimed' } })
+      finish({ preview: preview() })
+    })
+    expect(renderer.root.findAllByType('button')).toHaveLength(0)
+    expect(useReviewStore.getState().workspaces[record.workspaceId]?.integratePreview).toBeUndefined()
+    expect(provider.getTaskWorkspaceIntegratePreview).toHaveBeenCalledTimes(1)
+    act(() => renderer.unmount())
+  })
+
+  it('does not discard when a confirmation recheck arrives after reclamation', async () => {
+    vi.stubGlobal('document', { body: {} })
+    seed(preview())
+    const record = binding()
+    const renderer = await renderAction(record, true)
+    expect(renderer.root.findAllByType('button')).toHaveLength(1)
+    await act(async () => renderer.root.findByProps({ 'data-testid': 'review-discard-open' }).props.onClick())
+    let finish!: (preview: { version: string; uncommittedFiles: number; unpushedCommits: number }) => void
+    provider.previewTaskWorkspaceDiscard.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    await act(async () => renderer.root.findByProps({ 'data-testid': 'review-discard-confirm' }).props.onClick())
+    await act(async () => {
+      publishTaskWorkspaceRecord({ ...record, reclamation: { status: 'reclaimed' } })
+      finish({ version: 'v1', uncommittedFiles: 2, unpushedCommits: 1 })
+    })
+    expect(renderer.root.findAllByType('button')).toHaveLength(0)
+    expect(provider.discardTaskWorkspace).not.toHaveBeenCalled()
+    act(() => renderer.unmount())
+  })
+
+  it('does not restore destructive actions for an integrated race contender', async () => {
+    const renderer = await renderAction('integrated', true)
+    expect(renderer.root.findAllByType('button')).toHaveLength(0)
+    expect(provider.previewTaskWorkspaceDiscard).not.toHaveBeenCalled()
+    act(() => renderer.unmount())
+  })
+
   it('integrates through the provider and updates the bound record', async () => {
     seed(preview())
     const renderer = await renderAction()
@@ -193,12 +281,90 @@ describe('ReviewPrimaryAction', () => {
     expect(provider.integrateTaskWorkspace).not.toHaveBeenCalled()
   })
 
+  it('does not enable discard confirmation when the preview fails', async () => {
+    vi.stubGlobal('document', { body: {} })
+    seed(preview())
+    provider.previewTaskWorkspaceDiscard.mockRejectedValueOnce(new Error('git status failed'))
+    const renderer = await renderAction()
+    const discard = renderer.root.findByProps({ 'data-testid': 'review-discard-open' })
+    await act(async () => discard.props.onClick())
+    const dialog = renderer.root.findByProps({ role: 'dialog' })
+    const confirm = dialog.findByProps({ 'data-testid': 'review-discard-confirm' })
+    expect(confirm.props.disabled).toBe(true)
+    expect(dialog.findByProps({ role: 'alert' })).toBeDefined()
+    expect(provider.discardTaskWorkspace).not.toHaveBeenCalled()
+    act(() => renderer.unmount())
+  })
+
+  it('requires new confirmation for a different version even when the counts are unchanged', async () => {
+    vi.stubGlobal('document', { body: {} })
+    seed(preview())
+    const loss = { uncommittedFiles: 1, unpushedCommits: 0 }
+    provider.previewTaskWorkspaceDiscard.mockResolvedValueOnce({ ...loss, version: 'v1' })
+      .mockResolvedValue({ ...loss, version: 'v2' })
+    const renderer = await renderAction()
+    const click = (id: string) => act(async () => renderer.root.findByProps({ 'data-testid': id }).props.onClick())
+    await click('review-discard-open')
+    await click('review-discard-confirm')
+    expect(provider.discardTaskWorkspace).not.toHaveBeenCalled()
+    expect(renderer.root.findByProps({ role: 'dialog' }).findByProps({ role: 'status' })).toBeDefined()
+    await click('review-discard-confirm')
+    expect(provider.discardTaskWorkspace.mock.calls).toEqual([['tws_1', 'v2']])
+    act(() => renderer.unmount())
+  })
+
+  it.each(['initial preview', 'confirmation recheck'])('never submits a discard without a version in the %s', async (stage) => {
+    vi.stubGlobal('document', { body: {} })
+    seed(preview())
+    const loss = { uncommittedFiles: 1, unpushedCommits: 0 }
+    if (stage === 'confirmation recheck') provider.previewTaskWorkspaceDiscard.mockResolvedValueOnce({ ...loss, version: 'v1' })
+    provider.previewTaskWorkspaceDiscard.mockResolvedValue(loss)
+    const renderer = await renderAction()
+    const button = (id: string) => renderer.root.findByProps({ 'data-testid': id })
+    await act(async () => button('review-discard-open').props.onClick())
+    if (stage === 'confirmation recheck') await act(async () => button('review-discard-confirm').props.onClick())
+    expect(button('review-discard-confirm').props.disabled).toBe(true)
+    expect(provider.discardTaskWorkspace).not.toHaveBeenCalled()
+    act(() => renderer.unmount())
+  })
+
+  it('requires another preview if runtime rejects the confirmed version', async () => {
+    vi.stubGlobal('document', { body: {} })
+    seed(preview())
+    provider.discardTaskWorkspace.mockRejectedValueOnce(new Error('stale preview version'))
+    const renderer = await renderAction()
+    const button = (id: string) => renderer.root.findByProps({ 'data-testid': id })
+    await act(async () => button('review-discard-open').props.onClick())
+    await act(async () => button('review-discard-confirm').props.onClick())
+    expect(provider.discardTaskWorkspace.mock.calls).toEqual([['tws_1', 'v1']])
+    expect(button('review-discard-confirm').props.disabled).toBe(true)
+    expect(renderer.root.findByProps({ role: 'dialog' }).findByProps({ role: 'alert' })).toBeDefined()
+    act(() => renderer.unmount())
+  })
+
   it('fetches the discard damage preview when the confirm opens', async () => {
     seed(preview())
     const renderer = await renderAction()
-    const discard = renderer.root.findAllByType('button' as never)
-      .find((b) => b.children.join('').includes('Discard'))
-    await act(async () => discard!.props.onClick())
+    const discard = renderer.root.findByProps({ 'data-testid': 'review-discard-open' })
+    await act(async () => discard.props.onClick())
     expect(provider.previewTaskWorkspaceDiscard).toHaveBeenCalledWith('tws_1')
+  })
+})
+
+describe('discard runtime request', () => {
+  it('sends the exact reviewed version in the confirmation POST body', async () => {
+    const request = vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockResolvedValue({
+      ok: true, status: 200, body: JSON.stringify({ record: binding('removed') })
+    })
+    await createKunTaskWorkspaceClient().discardTaskWorkspace('tws_1', 'reviewed-version')
+    expect(request.mock.calls).toEqual([[
+      '/v1/task-workspaces/tws_1/discard', 'POST', JSON.stringify({ confirm: true, version: 'reviewed-version' })
+    ]])
+  })
+
+  it('makes no runtime request when called without a version', async () => {
+    const request = vi.spyOn(rendererRuntimeClient, 'runtimeRequest')
+    await expect(createKunTaskWorkspaceClient().discardTaskWorkspace('tws_1')).rejects.toThrow('version is required')
+    expect(request).not.toHaveBeenCalled()
   })
 })
