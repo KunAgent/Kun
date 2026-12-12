@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { access, mkdir, realpath, statfs } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join, normalize } from 'node:path'
+import { basename, dirname, join, normalize, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import type {
   GitBranchesResult,
@@ -334,10 +334,18 @@ export async function listGitBranchWorktrees(
 export async function removeGitBranchWorktree(params: {
   workspaceRoot: string
   worktreePath: string
-}): Promise<void> {
+}, worktreeRoot?: string): Promise<void> {
   const cwd = await resolveGitCwd(params.workspaceRoot)
   if (!cwd) throw new Error('No working directory selected.')
-  await runGit(cwd, ['worktree', 'remove', '--force', params.worktreePath], 30_000)
+  // This IPC owns only checkouts from allocateBranchWorktreePath, not ADE's
+  // tasks subtree. Compare canonical paths before allowing destructive Git IO.
+  const root = await realpath(resolveBranchWorktreeRoot(worktreeRoot))
+  const target = await realpath(params.worktreePath)
+  const parts = relative(root, target).split(sep)
+  if (parts.length !== 2 || !/^[0-9a-f]{4}$/.test(parts[0])) {
+    throw new Error('Not a desktop branch worktree. Use task workspace reclamation instead.')
+  }
+  await runGit(cwd, ['worktree', 'remove', '--force', '--', target], 30_000)
 }
 
 /** Free bytes on the volume holding `path` (nearest existing ancestor); null when unreadable. */

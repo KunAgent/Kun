@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, symlink, writeFile, rm } from 'node:fs/promises'
 import { readdirSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -286,7 +286,7 @@ describe('worktree branch checkout — integration with real git', () => {
     await removeGitBranchWorktree({
       workspaceRoot: repoRoot,
       worktreePath: result.worktreePath
-    })
+    }, worktreeRoot)
     const afterRemove = await listGitBranchWorktrees(repoRoot, worktreeRoot)
     expect(afterRemove.ok).toBe(true)
     if (!afterRemove.ok) throw new Error('unreachable')
@@ -326,4 +326,17 @@ describe('getGitBranches — worktree annotations', () => {
     expect(parkedRow?.worktreePrimary).toBe(true)
     expect(fromWorktree.branches.find((b) => b.name === 'main')?.worktreePath).toBeUndefined()
   })
+})
+
+it('rejects a registered task checkout even through a desktop-shaped alias', async () => {
+  const root = join(sandbox, 'managed')
+  const parent = join(root, 'tasks', 'project')
+  await mkdir(parent, { recursive: true })
+  const target = join(parent, 'task')
+  execFileSync('git', ['-C', repoRoot, 'worktree', 'add', '--detach', target])
+  await symlink(parent, join(root, 'abcd'), 'junction')
+  for (const worktreePath of [target, join(root, 'abcd', 'task')]) {
+    await expect(removeGitBranchWorktree({ workspaceRoot: repoRoot, worktreePath }, root)).rejects.toThrow('Not a desktop branch worktree')
+  }
+  expect(await realpath(target)).toBe(join(await realpath(parent), 'task'))
 })
