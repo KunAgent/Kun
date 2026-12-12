@@ -180,6 +180,211 @@ describe('preserving the first interrupted stream failure', () => {
   })
 })
 
+const overload = {
+  type: 'error', code: 'server_is_overloaded', message: 'Please try again later.'
+}
+const completed = { type: 'response.completed', response: { id: 'r1', status: 'completed' } }
+const output = { type: 'response.output_text.delta', delta: 'answer' }
+
+function responsesSse(events: unknown[], retryAfter?: string): Response {
+  return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+    headers: { 'content-type': 'text/event-stream', ...(retryAfter ? { 'retry-after': retryAfter } : {}) }
+  })
+}
+
+describe('in-band Responses HTTP overload', () => {
+  it.each([
+    overload,
+    { error: { code: overload.code, message: overload.message } },
+    { type: 'response.failed', response: { status: 'failed', output: [], error: {
+      code: overload.code, message: overload.message
+    } } }
+  ])('replays an explicit pre-output refusal and delivers only the successful attempt', async (refusal) => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(responsesSse([
+        { type: 'response.created', response: { id: 'r0', status: 'in_progress', output: [] } }, refusal
+      ]))
+      .mockResolvedValueOnce(responsesSse([output, completed]))
+    const chunks = await collect(recoveryClient(fetchImpl))
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(chunks).toEqual([
+      expect.objectContaining({ kind: 'retrying', attempt: 1, delayMs: 0 }),
+      { kind: 'assistant_text_delta', text: 'answer' },
+      { kind: 'completed', stopReason: 'stop' }
+    ])
+  })
+
+  it('caps repeated overloads at two retries and retains the final provider diagnostic', async () => {
+    let attempt = 0
+    const fetchImpl = vi.fn(async () => responsesSse([{ ...overload, message: `overloaded ${++attempt}` }]))
+    const chunks = await collect(recoveryClient(fetchImpl, 5))
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+    expect(chunks.filter(c => c.kind === 'retrying').map(c => c.attempt)).toEqual([1, 2])
+    expect(chunks.filter(c => c.kind === 'error')).toEqual([expect.objectContaining({
+      code: overload.code, message: 'overloaded 3', failure: expect.objectContaining({
+        reason: 'overloaded', providerCode: overload.code,
+        firstStreamFailure: { code: overload.code, message: 'overloaded 1' }
+      })
+    })])
+  })
+
+  it('shares the retry budget already spent on HTTP failures', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
+      .mockResolvedValueOnce(responsesSse([overload]))
+    const chunks = await collect(recoveryClient(fetchImpl, 1))
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(chunks.filter(c => c.kind === 'retrying')).toHaveLength(1)
+    expect(chunks.find(c => c.kind === 'error')).toMatchObject({ code: overload.code })
+  })
+
+  it.each([
+    ['text', [output]],
+    ['reasoning', [{ type: 'response.reasoning_summary_text.delta', delta: 'plan' }]],
+    ['server tool', [{ type: 'response.output_item.added', item: { type: 'web_search_call' } }]],
+    ['opaque reasoning', [{ type: 'response.output_item.done', item: { type: 'reasoning', encrypted_content: 'fixture' } }]],
+    ['generated media', [{ type: 'response.output_item.done', item: { type: 'image_generation_call', result: 'AA==' } }]],
+    ['already completed', [completed]],
+    ['unrecognized state', [{ type: 'response.future_event' }]],
+    ['nonempty failed-response snapshot', [{
+      type: 'response.failed', response: { status: 'failed', output: [{ type: 'web_search_call' }] }
+    }]],
+    ['an earlier provider error', [{ type: 'error', code: 'invalid_request', message: 'no' }]]
+  ] as const)('does not replay or permit route failover after %s', async (_name, before) => {
+    const fetchImpl = vi.fn(async () => responsesSse([...before, overload]))
+    const chunks = await collect(recoveryClient(fetchImpl), { ...request, failover: { alternatives: 1 } })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(chunks.some(c => c.kind === 'retrying')).toBe(false)
+    expect(chunks.find(c => c.kind === 'error' && c.code === overload.code)).toMatchObject({
+      failure: { failoverAllowed: false }
+    })
+  })
+
+  it('does not release a duplicate tool call after a terminal frame followed by overload', async () => {
+    const fetchImpl = vi.fn(async () => responsesSse([
+      { ...completed, response: { ...completed.response, output: [
+        { type: 'function_call', id: 'fc1', call_id: 'c1', name: 'read', arguments: '{}' }
+      ] } },
+      overload
+    ]))
+    const chunks = await collect(recoveryClient(fetchImpl))
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(chunks.filter(c => c.kind === 'tool_call_complete')).toEqual([
+      expect.objectContaining({ callId: 'c1', toolName: 'read' })
+    ])
+    expect(chunks.find(c => c.kind === 'error')).toMatchObject({ code: overload.code })
+  })
+
+  it.each([['gpt-6.2-sol', 2], ['gpt-5.4', 1]] as const)(
+    'on explicit Codex HTTP, only retries %s when no hosted tools are advertised', async (model, attempts) => {
+      const fetchImpl = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(responsesSse([overload]))
+        .mockResolvedValueOnce(responsesSse([output, completed]))
+      const client = new CompatModelClient({
+        baseUrl: 'https://chatgpt.com/backend-api/codex/responses', apiKey: 'fixture', model,
+        endpointFormat: 'custom_endpoint', codexTransport: 'http',
+        retry: { maxAttempts: 2, initialDelayMs: 0, httpStatusCodes: [503] }, fetchImpl
+      })
+      const chunks = await collect(client, { ...request, model })
+      const sent = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))
+      expect(fetchImpl).toHaveBeenCalledTimes(attempts)
+      if (attempts === 1) {
+        expect(sent.tools).toContainEqual({ type: 'image_generation' })
+        expect(chunks.find(c => c.kind === 'error')).toMatchObject({ code: overload.code })
+      } else {
+        expect(sent.tools).toBeUndefined()
+        expect(chunks.at(-1)).toEqual({ kind: 'completed', stopReason: 'stop' })
+      }
+    }
+  )
+
+  it('does not replay when the replacement stream ends ambiguously', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(responsesSse([overload]))
+      .mockResolvedValueOnce(responsesSse([]))
+    const chunks = await collect(recoveryClient(fetchImpl, 5))
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(chunks.find(c => c.kind === 'error')).toMatchObject({ code: 'stream_truncated', failure: {
+      failoverAllowed: false, firstStreamFailure: { code: overload.code }
+    } })
+  })
+
+  it('does not replay an error whose message merely mentions overload', async () => {
+    const fetchImpl = vi.fn(async () => responsesSse([{
+      type: 'response.failed', response: { error: { code: 'provider_rejected', message: 'server_is_overloaded' } }
+    }]))
+    const chunks = await collect(recoveryClient(fetchImpl))
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(chunks.find(c => c.kind === 'error')).toMatchObject({ code: 'provider_rejected' })
+  })
+
+  it.each([[0, undefined], [5, 0]] as const)('honors disabled retries (configured %s, request %s)', async (config, limit) => {
+    const fetchImpl = vi.fn(async () => responsesSse([overload]))
+    const chunks = await collect(recoveryClient(fetchImpl, config), {
+      ...request, maxRetryAttempts: limit, failover: { alternatives: 1 }
+    })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(chunks.find(c => c.kind === 'error')).toMatchObject({ code: overload.code,
+      failure: { failoverAllowed: false } })
+  })
+
+  it('cancels the refused stream before opening the replacement request', async () => {
+    const cancel = vi.fn()
+    const refused = new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(overload)}\n\n`))
+      },
+      cancel
+    }), { headers: { 'content-type': 'text/event-stream' } })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(refused)
+      .mockImplementationOnce(async () => {
+        expect(cancel).toHaveBeenCalledTimes(1)
+        return responsesSse([output, completed])
+      })
+    const chunks = await collect(recoveryClient(fetchImpl))
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(chunks.at(-1)).toEqual({ kind: 'completed', stopReason: 'stop' })
+  })
+
+  it('aborts during Retry-After without resubmitting', async () => {
+    const controller = new AbortController()
+    const fetchImpl = vi.fn(async () => responsesSse([overload], '2'))
+    const stream = recoveryClient(fetchImpl).stream({ ...request, abortSignal: controller.signal })[Symbol.asyncIterator]()
+    expect(await stream.next()).toMatchObject({ value: { kind: 'retrying', delayMs: 2_000 } })
+    const waiting = stream.next()
+    controller.abort()
+    expect(await waiting).toMatchObject({ done: true })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry when Retry-After exceeds the remaining request deadline', async () => {
+    const fetchImpl = vi.fn(async () => responsesSse([overload], '30'))
+    const chunks = await collect(recoveryClient(fetchImpl), { ...request, deadlineAt: Date.now() + 5_000 })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(chunks).toEqual([expect.objectContaining({ kind: 'error', code: overload.code })])
+  })
+
+  it('allows one same-target retry before yielding to an alternative', async () => {
+    const fetchImpl = vi.fn(async () => responsesSse([overload]))
+    const chunks = await collect(recoveryClient(fetchImpl, 5), { ...request, failover: { alternatives: 1 } })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(chunks.filter(c => c.kind === 'retrying')).toEqual([
+      expect.objectContaining({ attempt: 1, maxAttempts: 1 })
+    ])
+    expect(chunks.find(c => c.kind === 'error')).toMatchObject({ code: overload.code,
+      failure: { failoverAllowed: true, reason: 'overloaded' } })
+  })
+
+  it('prefers an alternative over violating a long Retry-After', async () => {
+    const fetchImpl = vi.fn(async () => responsesSse([overload], '30'))
+    const chunks = await collect(recoveryClient(fetchImpl), { ...request, failover: { alternatives: 1 } })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(chunks).toEqual([expect.objectContaining({ kind: 'error', code: overload.code,
+      failure: expect.objectContaining({ failoverAllowed: true, retryAfterMs: 30_000 }) })])
+  })
+})
+
 class AnomalousStreamClient extends CompatModelClient {
   constructor(private readonly scriptedChunks: ModelStreamChunk[], fetchImpl: typeof fetch) {
     super({

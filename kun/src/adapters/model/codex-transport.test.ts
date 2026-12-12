@@ -444,9 +444,8 @@ describe('Kun ChatGPT subscription transport', () => {
     expect(chunks.some(c => c.kind === 'retrying')).toBe(false)
   })
 
-  it.each([[false, false], [true, false], [true, true]])('never replays an ambiguous disconnect (partial %s, full capture %s)', async (partial, capture) => {
+  it.each([false, true])('never replays after emitting text (full capture %s)', async (capture) => {
     const ws = await server(s => {
-      if (!partial) { s.terminate(); return }
       for (const frame of frames(0).slice(0, 3)) s.send(JSON.stringify(frame))
       s.close()
     })
@@ -459,9 +458,11 @@ describe('Kun ChatGPT subscription transport', () => {
     expect(http).toHaveLength(0)
   })
 
-  it.each([false, true])('reconnects an interrupted stream before visible output (full capture %s)', async (capture) => {
+  it.each([[false, false], [false, true], [true, false], [true, true]])(
+    'recovers before visible output (received frames %s, full capture %s)', async (receivedFrames, capture) => {
     const ws = await server((s, n) => {
       if (n > 0) { respond(s, n); return }
+      if (!receivedFrames) { s.terminate(); return }
       for (const frame of frames(0, false).slice(0, 2)) s.send(JSON.stringify(frame))
       s.close()
     })
@@ -484,9 +485,9 @@ describe('Kun ChatGPT subscription transport', () => {
     expect(chunks.at(-1)).toMatchObject({ kind: 'completed' })
   })
 
-  it('shares the five reconnects across handshake failures and stream interruptions before using HTTP', async () => {
+  it.each([0, 1])('shares five reconnects before using HTTP (pre-frame failure at dispatch %i)', async (preFrameFailure) => {
     const ws = await server((s, n) => {
-      if (n === 1) { s.terminate(); return }
+      if (n === preFrameFailure) { s.terminate(); return }
       for (const frame of frames(n, false).slice(0, 2)) s.send(JSON.stringify(frame))
       s.close()
     })
@@ -523,9 +524,10 @@ describe('Kun ChatGPT subscription transport', () => {
     expect(chunks.at(-1)).toMatchObject({ kind: 'error', failure: { failoverAllowed: false } })
   })
 
-  it.each(['disabled', 'native-image', 'bad-frame', 'policy-close', 'reasoning'] as const)(
+  it.each(['disabled', 'native-image', 'disabled-before-frame', 'native-image-before-frame', 'bad-frame', 'policy-close', 'reasoning'] as const)(
     'does not recover when replay is unsafe or disabled (%s)', async (reason) => {
       const ws = await server(s => {
+        if (reason.endsWith('-before-frame')) { s.terminate(); return }
         s.send(JSON.stringify(frames(0)[0]))
         if (reason === 'bad-frame') s.send('{')
         else if (reason === 'reasoning') {
@@ -534,12 +536,13 @@ describe('Kun ChatGPT subscription transport', () => {
         } else s.close(reason === 'policy-close' ? 1008 : 1000)
       })
       const http = httpStub()
-      const client = new CompatModelClient({ ...config, model: reason === 'native-image' ? 'gpt-5.5' : config.model,
+      const nativeImage = reason.startsWith('native-image')
+      const client = new CompatModelClient({ ...config, model: nativeImage ? 'gpt-5.5' : config.model,
         retry: { maxAttempts: 3, initialDelayMs: 0 } })
       const chunks = await run(client, { ...request(), model: client.model,
-        ...(reason === 'disabled' ? { maxRetryAttempts: 0 } : {}) })
+        ...(reason.startsWith('disabled') ? { maxRetryAttempts: 0 } : {}) })
       expect(ws.frames).toHaveLength(1)
-      if (reason === 'native-image') expect(ws.frames[0].tools).toContainEqual({ type: 'image_generation' })
+      if (nativeImage) expect(ws.frames[0].tools).toContainEqual({ type: 'image_generation' })
       if (reason === 'reasoning') expect(chunks).toContainEqual({ kind: 'assistant_reasoning_delta', text: 'thinking' })
       expect(http).toHaveLength(0)
       expect(chunks.at(-1)).toMatchObject({ kind: 'error', failure: { failoverAllowed: false } })

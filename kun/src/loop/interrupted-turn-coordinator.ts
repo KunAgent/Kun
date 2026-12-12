@@ -194,7 +194,7 @@ export class InterruptedTurnCoordinator {
         prompt: INTERRUPTED_RESUME_PROMPT,
         ...(recoveryRequestId ? { clientRequestId: recoveryRequestId } : {}),
         interruptedResume: { sourceTurnId },
-        mode: 'agent',
+        mode: lastTurn?.mode ?? thread.mode,
         // Freeze the permission snapshot the interrupted turn was admitted
         // under. Without it, admission falls back to the thread record, which
         // an HTTP client can widen while the turn is running.

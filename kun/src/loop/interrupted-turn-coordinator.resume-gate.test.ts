@@ -7,7 +7,7 @@ import { InterruptedTurnCoordinator } from './interrupted-turn-coordinator.js'
 const NOW = '2026-10-29T01:00:00.000Z'
 
 async function resume(input: {
-  failedTurn?: { interruptedResume?: { sourceTurnId: string } }
+  failedTurn?: { mode?: 'plan' | 'agent'; interruptedResume?: { sourceTurnId: string } }
   items: Array<{ turnId: string; kind: string }>
 }) {
   const threadStore = new InMemoryThreadStore()
@@ -55,6 +55,15 @@ describe('InterruptedTurnCoordinator resume gate', () => {
     expect(resumed).toBe(1)
     const [started] = startTurn.mock.calls[0]! as unknown as [{ request: { interruptedResume?: unknown } }]
     expect(started.request.interruptedResume).toEqual({ sourceTurnId: 'turn_interrupted' })
+  })
+
+  it('keeps an interrupted plan in plan mode rather than granting agent tools', async () => {
+    const { resumed, startTurn } = await resume({
+      failedTurn: { mode: 'plan' },
+      items: [{ turnId: 'turn_interrupted', kind: 'assistant_text' }]
+    })
+    expect(resumed).toBe(1)
+    expect(startTurn.mock.calls[0]?.[0]).toMatchObject({ request: { mode: 'plan' } })
   })
 
   it('skips a turn killed before any assistant or tool output', async () => {

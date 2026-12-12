@@ -21,6 +21,7 @@ import { summarizeHttpErrorBody } from './compat-http-diagnostics.js'
 import {
   httpFailureRetryDecision,
   rateLimitRecoverySuffix,
+  retryAfterHeaderMs,
   retryDelayForBudget
 } from './failure-reason.js'
 import { createResponsesContentTracker } from './responses-stream-decoder.js'
@@ -62,6 +63,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     maxErrorBodyBytes: number
     streamLimits: ModelStreamLimits
     knownSecrets: readonly string[]
+    overloadReplayBody?: Record<string, unknown>
   }): AsyncIterable<ModelStreamChunk> {
     let response = input.response
     let usedRetryAttempts = input.usedRetryAttempts
@@ -70,6 +72,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     let deliveredText = false
     let committedOutput = false
     let attemptedStreamRecovery = false
+    let submittedOverloadReplay = false
     let codexHttpRecovery = input.codexHttpFallback === true
     let firstStreamFailure: { code: string; message: string } | undefined
     // maxAttempts counts retries after the initial request everywhere, and
@@ -80,6 +83,9 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     const maxRetryAttempts = input.request.maxRetryAttempts !== undefined
       ? Math.min(input.retry.maxAttempts, input.request.maxRetryAttempts)
       : input.retry.maxAttempts
+    const hasAlternatives = (input.request.failover?.alternatives ?? 0) > 0
+    const deadline = Math.min(input.request.deadlineAt ?? Infinity, input.request.routingBudget?.deadlineAt ?? Infinity)
+    const overloadRetryCap = Math.min(hasAlternatives ? 1 : 2, maxRetryAttempts)
     const exhaustedRetryMessage = maxRetryAttempts === 0
       ? 'automatic request retries were disabled'
       : `all ${maxRetryAttempts} configured request retries were exhausted`
@@ -100,12 +106,16 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
       let sawTerminalError = false
       const deferredOutput = new StreamOutputReplayBuffer()
       const suppressReasoning = emittedReasoning
+      let overloadDelayMs: number | undefined
+      const overloadProof = input.endpointFormat === 'responses' && !observer?.websocket && !codexHttpRecovery
+        ? { preOutput: true, refused: false } : undefined
       for await (const chunk of this.streamSse(
         response.body,
         input.request.abortSignal,
         input.endpointFormat,
         input.model,
-        codexHttpRecovery
+        codexHttpRecovery,
+        overloadProof
       )) {
         if (chunk.kind === 'error') {
           // A turn abort (user stop, tool cancellation, host shutdown) can
@@ -139,6 +149,41 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
             firstStreamFailure ??= { code: chunk.code ?? 'stream_disconnected', message }
             continue
           }
+          let terminalError = chunk
+          if (overloadProof && chunk.code === 'server_is_overloaded' &&
+              chunk.failure?.providerCode === chunk.code) {
+            const safe = overloadProof.refused && !sawTerminalError && !recoverableError &&
+              !deliveredText && !emittedReasoning && !committedOutput && !pendingCompletion &&
+              !input.request.paperReadOnly && canReplayResponsesBody(input.overloadReplayBody)
+            const retryAfterMs = retryAfterHeaderMs(response.headers.get('retry-after'))
+            const overloadError = {
+              ...chunk,
+              failure: { ...chunk.failure, category: 'unavailable' as const, reason: 'overloaded' as const,
+                failoverAllowed: safe && hasAlternatives && maxRetryAttempts > 0 && Date.now() < deadline,
+                ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+                ...(deliveredText ? { partialOutput: true } : {}) }
+            }
+            if (safe && usedRetryAttempts < overloadRetryCap) {
+              const backoffMs = exponentialRetryDelayMs(input.retry.initialDelayMs, usedRetryAttempts)
+              const delayMs = retryAfterMs ?? (hasAlternatives ? Math.min(3_000, backoffMs) : backoffMs)
+              // Give way to another route rather than cutting a provider's wait short.
+              if ((retryAfterMs === undefined || retryAfterMs <= (hasAlternatives ? 3_000 : 600_000)) &&
+                  Date.now() + delayMs < deadline) {
+                overloadDelayMs = delayMs
+                recoverableError = overloadError
+                firstStreamFailure ??= { code: chunk.code,
+                  message: summarizeModelRetryFailure(chunk.message, input.knownSecrets) ?? 'model server is overloaded' }
+                break
+              }
+            }
+            if (safe) {
+              yield withFirstStreamFailure(overloadError, firstStreamFailure)
+              return
+            }
+            // A provider error can have a failover-friendly classification
+            // even when the raw stream shows that replay is unsafe.
+            terminalError = overloadError
+          }
           sawTerminalError = true
           // Keep normal HTTP error handling, but a failed Codex recovery
           // must not release any tool calls from the replacement attempt.
@@ -150,13 +195,13 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           }
           if (codexHttpRecovery || (attemptedStreamRecovery && firstStreamFailure)) {
             yield {
-              ...chunk,
-              failure: { category: 'unknown', failoverAllowed: false, ...chunk.failure,
+              ...terminalError,
+              failure: { category: 'unknown', failoverAllowed: false, ...terminalError.failure,
                 ...(firstStreamFailure ? { firstStreamFailure } : {}),
                 ...(codexHttpRecovery ? { failoverAllowed: false } : {}) }
             }
           } else {
-            yield chunk
+            yield terminalError
           }
           continue
         }
@@ -210,8 +255,12 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         ...(attemptedStreamRecovery && firstStreamFailure ? { firstStreamFailure } : {}),
         ...(deliveredText || committedOutput || codexHttpRecovery ? { failoverAllowed: false } : {})
       }
-      if (deliveredText || committedOutput || codexHttpRecovery) {
-        yield { ...recoverableError, failure: interruptedFailure }
+      if (deliveredText || committedOutput || codexHttpRecovery ||
+          (submittedOverloadReplay && overloadDelayMs === undefined)) {
+        // An ambiguous disconnect on the replacement stream is not another
+        // explicit refusal; don't extend the overload recovery into a replay chain.
+        yield { ...recoverableError, failure: submittedOverloadReplay
+          ? { ...interruptedFailure, failoverAllowed: false } : interruptedFailure }
         return
       }
       const streamRetryCap = input.request.history.length >= 64
@@ -236,14 +285,25 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         codexResult = recovered.result
       } else {
         const nextAttempt = usedRetryAttempts + 1
-        const delayMs = retryDelayMs(response, input.retry.initialDelayMs, usedRetryAttempts)
+        const delayMs = overloadDelayMs ?? retryDelayMs(response, input.retry.initialDelayMs, usedRetryAttempts)
         const failureSummary = summarizeModelRetryFailure(recoverableError.message, input.knownSecrets)
         yield {
-          kind: 'retrying', status: response.status, attempt: nextAttempt, maxAttempts: maxRetryAttempts,
-          delayMs, reason: 'stream_transport', ...(failureSummary ? { failureSummary } : {})
+          kind: 'retrying', attempt: nextAttempt,
+          maxAttempts: overloadDelayMs === undefined ? maxRetryAttempts : overloadRetryCap,
+          delayMs, ...(overloadDelayMs === undefined ? { status: response.status, reason: 'stream_transport' as const } : {}),
+          ...(failureSummary ? { failureSummary } : {})
         }
         if (await sleepWithAbort(delayMs, input.request.abortSignal) || input.request.abortSignal.aborted) return
         usedRetryAttempts = nextAttempt
+        if (overloadDelayMs !== undefined) {
+          if (Date.now() >= deadline) {
+            yield withFirstStreamFailure({ ...recoverableError, failure: {
+              ...recoverableError.failure, category: 'unavailable', reason: 'overloaded', failoverAllowed: false
+            } }, firstStreamFailure)
+            return
+          }
+          submittedOverloadReplay = true
+        }
       }
       attemptedStreamRecovery = true
 
@@ -258,7 +318,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
             ? Math.min(1, maxRetryAttempts)
             : maxRetryAttempts
           if (
-            recoverCodex || retried.failure.failoverAllowed === false ||
+            recoverCodex || submittedOverloadReplay || retried.failure.failoverAllowed === false ||
             usedRetryAttempts >= failoverCap
           ) {
             yield {
@@ -269,7 +329,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
               ...(retried.code ? { code: retried.code } : {}),
               failure: {
                 ...retried.failure,
-                ...(recoverCodex ? { failoverAllowed: false } : {}),
+                ...(recoverCodex || submittedOverloadReplay ? { failoverAllowed: false } : {}),
                 ...(firstStreamFailure ? { firstStreamFailure } : {})
               }
             }
@@ -306,7 +366,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
         if (response.ok) break
 
         let errorBody: { text: string; exceeded: boolean } | undefined
-        if (!recoverCodex && input.retry.httpStatusCodes.includes(response.status)) {
+        if (!recoverCodex && !submittedOverloadReplay && input.retry.httpStatusCodes.includes(response.status)) {
           errorBody = await readLimitedResponseText(response, input.maxErrorBodyBytes, {
             signal: input.request.abortSignal,
             idleTimeoutMs: 30_000
@@ -440,12 +500,15 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     signal: AbortSignal,
     endpointFormat: ModelEndpointFormat,
     model: string,
-    requireCodexCompletion = false
+    requireCodexCompletion = false,
+    overloadProof?: ResponsesOverloadProof
   ): AsyncIterable<ModelStreamChunk> {
     const observer = codexObserver(body)
     let success = false
     try {
-      for await (const chunk of this.decodeSse(body, signal, endpointFormat, model, requireCodexCompletion)) {
+      for await (const chunk of this.decodeSse(
+        body, signal, endpointFormat, model, requireCodexCompletion, overloadProof
+      )) {
         if (chunk.kind === 'error') observer?.finish(false)
         if (chunk.kind === 'completed') {
           success = chunk.stopReason === 'stop' || chunk.stopReason === 'tool_calls'
@@ -463,7 +526,8 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     signal: AbortSignal,
     endpointFormat: ModelEndpointFormat,
     model: string,
-    requireCodexCompletion: boolean
+    requireCodexCompletion: boolean,
+    overloadProof?: ResponsesOverloadProof
   ): AsyncIterable<ModelStreamChunk> {
     const observer = codexObserver(body)
     let sawCodexCompletion = false
@@ -539,12 +603,17 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
           const consumedBytes = Buffer.byteLength(frame, 'utf8') + Buffer.byteLength(parsedFrame.delimiter, 'utf8')
           bufferBytes = Math.max(0, bufferBytes - consumedBytes)
           budget.addFrame(Buffer.byteLength(frame, 'utf8'))
-          const dataLines = frame
-            .split(/\r?\n/)
+          const lines = frame.split(/\r?\n/)
+          const dataLines = lines
             .filter((line) => line.startsWith('data:'))
             .map((line) => line.slice(5).trim())
             .join('')
-          if (!dataLines) continue
+          if (!dataLines) {
+            if (overloadProof && lines.some(line => line.startsWith('event:'))) {
+              overloadProof.preOutput = false
+            }
+            continue
+          }
           if (dataLines === '[DONE]') {
             finishReason = finishReason ?? 'stop'
             sawDone = true
@@ -557,6 +626,7 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
             yield { kind: 'error', message: 'model stream contained invalid SSE JSON', code: 'stream_invalid_frame' }
             return
           }
+          if (overloadProof) observeResponsesOverload(overloadProof, payload)
           if (payload && typeof payload === 'object') {
             const event = payload as Record<string, unknown>
             if (requireCodexCompletion && event.type === 'response.completed') {
@@ -686,6 +756,56 @@ export class CompatModelStreamingClient extends CompatModelClientBase {
     })()
     yield { kind: 'completed', stopReason }
   }
+}
+
+type ResponsesOverloadProof = { preOutput: boolean; refused: boolean }
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : undefined
+}
+
+function hasOnlyClientTools(tools: unknown): boolean {
+  return tools === undefined || (Array.isArray(tools) && tools.every(tool => asRecord(tool)?.type === 'function'))
+}
+
+function canReplayResponsesBody(body: Record<string, unknown> | undefined): boolean {
+  return !!body && body.previous_response_id === undefined && body.conversation === undefined &&
+    (body.background === undefined || body.background === false) && hasOnlyClientTools(body.tools) &&
+    (!Array.isArray(body.input) || body.input.every(item => {
+      const record = asRecord(item)
+      return record?.type !== 'additional_tools' || hasOnlyClientTools(record.tools)
+    }))
+}
+
+function observeResponsesOverload(proof: ResponsesOverloadProof, payload: unknown): void {
+  const event = asRecord(payload)
+  const response = asRecord(event?.response)
+  const eventError = asRecord(event?.error)
+  const responseError = asRecord(response?.error)
+  const error = eventError ?? responseError
+  const emptyOutput = response?.output === undefined ||
+    (Array.isArray(response.output) && response.output.length === 0)
+  const noResponseEffects = emptyOutput && hasOnlyClientTools(response?.tools) &&
+    (response?.background === undefined || response.background === false) &&
+    (event?.response === undefined || response !== undefined) &&
+    event?.item === undefined && event?.output_item === undefined && event?.output === undefined
+  // Check raw frames: hosted tool activity, opaque reasoning, unknown events,
+  // and terminal markers may not produce any decoded chunk at this point.
+  const isRefusal = !!event && noResponseEffects &&
+    ((event.type === 'error' && (response?.status === undefined || response.status === 'failed')) ||
+     (event.type === undefined && response === undefined && eventError !== undefined) ||
+     (event.type === 'response.failed' && response !== undefined &&
+       (response.status === undefined || response.status === 'failed'))) &&
+    (event.error == null || eventError !== undefined) &&
+    (response?.error == null || responseError !== undefined) &&
+    (error?.code ?? event.code) === 'server_is_overloaded'
+  proof.refused = proof.preOutput && isRefusal
+  proof.preOutput &&= noResponseEffects && response !== undefined &&
+    (response.error === undefined || response.error === null) &&
+    (event?.error === undefined || event.error === null) &&
+    (event?.type === 'response.created' || event?.type === 'response.queued' || event?.type === 'response.in_progress') &&
+    (response.status === undefined || response.status === 'queued' || response.status === 'in_progress')
 }
 
 function withFirstStreamFailure(

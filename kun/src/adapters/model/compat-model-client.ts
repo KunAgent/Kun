@@ -240,6 +240,12 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       onWireDispatch: request.onWireDispatch
     })
     const maxWebSocketRetries = Math.min(5, maxRetryAttempts)
+    // Only client-side functions are staged locally. A provider-hosted tool
+    // could have executed even if the socket dropped before the first frame.
+    const canReplayCodex = body.tools === undefined || (Array.isArray(body.tools) && body.tools.every(
+      tool => tool?.type === 'function'
+    ))
+    const codexInterruption = { code: 'stream_interrupted', retryWebSocket: true }
     let webSocketRetries = 0
     const retryCodex = async function* (
       refusal: { code: string; retryWebSocket: boolean }, afterStreamInterruption: boolean
@@ -267,9 +273,10 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
             refusal = nextRefusal
             continue
           }
-        } else if (afterStreamInterruption && result.codexTransportInterrupted) {
+        } else if (canReplayCodex && result.codexTransportInterrupted) {
           // This replacement socket died before exposing a response stream.
-          refusal = { code: 'stream_interrupted', retryWebSocket: true }
+          afterStreamInterruption = true
+          refusal = codexInterruption
           continue
         }
         return { result, viaHttp: false }
@@ -286,6 +293,11 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
         result = retried.result
         codexHttpFallback = retried.viaHttp
       }
+    } else if (canReplayCodex && maxWebSocketRetries > 0 && result.codexTransportInterrupted) {
+      const retried = yield* retryCodex(codexInterruption, true)
+      if (!retried) return
+      result = retried.result
+      codexHttpFallback = retried.viaHttp
     }
     let transportRetryAttempt = 0
     let credentialRefreshAttempted = false
@@ -621,15 +633,13 @@ export class CompatModelClient extends CompatModelStreamingClient implements Mod
       usedRetryAttempts: transportRetryAttempt,
       codexHttpFallback,
       post: () => post(body, 'transport_retry'),
-      // Only client-side functions can be safely replayed: their calls are
-      // staged locally. A provider-hosted tool could already have executed.
-      ...((body.tools === undefined || (Array.isArray(body.tools) && body.tools.every(
-        tool => tool?.type === 'function'
-      ))) ? { recoverCodexStream: () => retryCodex({ code: 'stream_interrupted', retryWebSocket: true }, true) } : {}),
+      ...(canReplayCodex ? { recoverCodexStream: () => retryCodex(codexInterruption, true) } : {}),
       url,
       maxErrorBodyBytes,
       streamLimits: modelStreamLimits,
-      knownSecrets: [credentials.apiKey]
+      knownSecrets: [credentials.apiKey],
+      // WebSocket mode accounts for reconnects separately from HTTP retries.
+      overloadReplayBody: isCodex && this.config.codexTransport === 'websocket' ? undefined : body
     })
   }
 
