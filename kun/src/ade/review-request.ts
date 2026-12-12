@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import { withAdeTeamMutex, withAdeCreationMutex } from './ade-file.js'
 import { workerCapacity, workerLimitReport } from './team-execution-policy.js'
 import { newManagerWorkRefusal } from './new-work-admission.js'
@@ -51,6 +52,7 @@ export type ReviewRequestRefusal =
   | 'same_harness'
   | 'no_reviewer'
   | 'worker_limit'
+  | 'workspace_unavailable'
   | 'admission'
   | 'invalid_agent'
 
@@ -161,7 +163,18 @@ export class ReviewRequests {
     const workspace = reviewedWorker.taskWorkspaceId && this.deps.taskWorkspaces
       ? this.deps.taskWorkspaces.get(reviewedWorker.taskWorkspaceId) ?? null
       : null
+    if (reviewedWorker.taskWorkspaceId && (!workspace || workspace.reclamation?.status === 'reclaimed' ||
+        workspace.reclamation?.status === 'reclaiming' || ['removed', 'preserved'].includes(workspace.state) ||
+        (workspace.isolation === 'worktree' && workspace.path === workspace.sourceRoot))) {
+      return this.refuse('workspace_unavailable', 'The reviewed checkout is unavailable; use its historical diff.')
+    }
+    let admitted = false
+    const prepareReview = async (): Promise<ReviewRequestResult | { dispatch: DispatchRecord; workerId: string; reviewerLabel: string }> => {
+    admitted = true
     const workspacePath = workspace?.path ?? ctx.workspace
+    if (workspace && !await stat(workspacePath).then((entry) => entry.isDirectory(), () => false)) {
+      return this.refuse('workspace_unavailable', 'The reviewed checkout is unavailable; use its historical diff.')
+    }
     const snapshot = workspace && this.deps.taskWorkspaces
       ? await this.deps.taskWorkspaces.reviewSnapshot(workspace.workspaceId).catch(() => undefined)
       : undefined
@@ -241,6 +254,17 @@ export class ReviewRequests {
       updatedAt: now
     }
     await this.deps.dispatches.create(dispatch)
+    return { dispatch, workerId, reviewerLabel: reviewer.label }
+    }
+    const service = this.deps.taskWorkspaces
+    const prepared = workspace && service?.withReclaimUse
+      ? await service.withReclaimUse(workspace.workspaceId, prepareReview).catch((error: unknown) => {
+          if (admitted) throw error
+          return this.refuse('workspace_unavailable', 'The reviewed checkout is unavailable; use its historical diff.')
+        })
+      : await prepareReview()
+    if (!('dispatch' in prepared)) return prepared
+    const { dispatch, workerId, reviewerLabel } = prepared
     const delivered = await this.deps.deliverer.tryDeliver(team.teamId, dispatch.dispatchId)
     const harness = definition.displayName
     return {
@@ -250,11 +274,11 @@ export class ReviewRequests {
       reviewedDispatchId: reviewed.dispatchId,
       userReport: language === 'zh'
         ? delivered.accepted
-          ? `已派「${reviewer.label}」（${harness}）交叉审查「${reviewedWorker.label}」，审查中。`
-          : `已创建审查者「${reviewer.label}」（${harness}），稍后自动开始。`
+          ? `已派「${reviewerLabel}」（${harness}）交叉审查「${reviewedWorker.label}」，审查中。`
+          : `已创建审查者「${reviewerLabel}」（${harness}），稍后自动开始。`
         : delivered.accepted
-          ? `Cross-review of "${reviewedWorker.label}" dispatched to "${reviewer.label}" (${harness}); it is running.`
-          : `Reviewer "${reviewer.label}" (${harness}) created; it starts shortly.`
+          ? `Cross-review of "${reviewedWorker.label}" dispatched to "${reviewerLabel}" (${harness}); it is running.`
+          : `Reviewer "${reviewerLabel}" (${harness}) created; it starts shortly.`
     }
   }
 

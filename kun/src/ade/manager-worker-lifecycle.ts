@@ -9,6 +9,8 @@ import type {
   WorkerNotice,
   WorkerRecord
 } from '../contracts/ade.js'
+import { noteAdeWorkspaceClosure, verifiedResearchDelivery } from './workspace-reclaim.js'
+import { withAdeTeamMutex } from './ade-file.js'
 import { syncResearchArtifact } from './research-artifact-sync.js'
 import type { ManagerRuntimeDeps } from './manager-runtime.js'
 import { reconcileRaces } from './race.js'
@@ -194,26 +196,39 @@ export class ManagerWorkerLifecycle {
     const workspace = worker.taskWorkspaceId && !worker.reviewOf
       ? this.deps.taskWorkspaces?.get(worker.taskWorkspaceId)
       : undefined
+    const withWorkspace = async <T>(operation: () => Promise<T>): Promise<T | undefined> => {
+      if (!worker.taskWorkspaceId) return operation()
+      if (!workspace) return undefined
+      const service = this.deps.taskWorkspaces
+      return service?.withReclaimUse
+        ? service.withReclaimUse(workspace.workspaceId, operation).catch(() => undefined)
+        : operation()
+    }
     const revision = workspace
-      ? await captureReviewRevision(workspace.workspaceId, workspace.path)
+      ? await withWorkspace(() => captureReviewRevision(workspace.workspaceId, workspace.path))
       : undefined
     const resultExcerpt = dispatch.workerReport
       ? undefined
       : await this.lastAssistantExcerpt(workerThreadId, turnId)
     const isResearch = dispatch.taskKind === 'research' || worker.taskKind === 'research'
+    const completedDispatch = dispatch
     const currentDispatchId = dispatch.dispatchId
     const researchSync = isResearch && outcome === 'completed'
-      ? await syncResearchArtifact({
-          worktreePath: workspace?.path,
-          sourceRoot: workspace?.sourceRoot ?? thread.workspace,
-          artifactPath: dispatch.artifactPath,
-          changedFiles: workspace?.changedFiles ?? [],
-          title: dispatch.title,
-          summary: dispatch.workerReport?.summary ?? resultExcerpt
+      ? await withWorkspace(() => withAdeTeamMutex(team.teamId, async () => {
+          const currentWorker = await this.deps.teams.worker(team.teamId, worker.workerId)
+          if (currentWorker?.control !== 'manager' || await this.intentUserOwned(currentWorker)) return undefined
+          return syncResearchArtifact({
+            worktreePath: workspace?.path,
+            sourceRoot: workspace?.sourceRoot ?? thread.workspace,
+            artifactPath: completedDispatch.artifactPath,
+            changedFiles: capture ? workspace?.changedFiles ?? [] : [],
+            title: completedDispatch.title,
+            summary: completedDispatch.workerReport?.summary ?? resultExcerpt
+          })
         }).catch((error) => {
           console.warn(`[kun] research artifact sync failed for ${currentDispatchId}:`, error)
           return undefined
-        })
+        }))
       : undefined
     const researchChecks: QualityCheck[] = []
     if (researchSync) {
@@ -239,12 +254,12 @@ export class ManagerWorkerLifecycle {
           source: 'host',
           detail: researchSync.artifactPath
         })
+        if (researchSync.verifiedOid && capture && researchSync.unexpectedSourceFiles.length === 0) {
+          researchChecks.push({ name: 'research-artifact-content-synced', status: 'passed', source: 'host',
+            detail: `${researchSync.artifactPath}\n${researchSync.verifiedOid}` })
+        }
       }
     }
-    const existingVerdict = dispatch.verdict ?? { status: 'pending' as const, checks: [] }
-    const updatedVerdict = researchChecks.length > 0
-      ? { ...existingVerdict, checks: [...existingVerdict.checks, ...researchChecks].slice(-64) }
-      : undefined
     // A step/time budget stop is otherwise reported only as the last sentence.
     const failureReason = outcome === 'failed' && !dispatch.failureReason
       ? await this.turnFailureCause(workerThreadId, turnId)
@@ -258,26 +273,29 @@ export class ManagerWorkerLifecycle {
         turnId
       }, { expect: ['delivering', 'uncertain'] })) ?? dispatch
     }
-    const updated = await this.deps.dispatches.update(
-      team.teamId,
-      dispatch.dispatchId,
-      {
+    let settled = false
+    const updated = await this.deps.dispatches.mutate(team.teamId, dispatch.dispatchId, (current) => {
+      if (current.state !== 'accepted' || (current.turnId && current.turnId !== turnId)) return null
+      settled = true
+      const verdict = current.verdict ?? { status: 'pending' as const, checks: [] }
+      return {
         state: outcome === 'completed' ? 'completed' : outcome === 'aborted' ? 'cancelled' : 'failed',
         outcome,
-        turnId: dispatch.turnId ?? turnId,
+        turnId,
         ...(capture ? { capture } : {}),
         ...(revision ? { revision } : {}),
-        ...(revision && dispatch.workerReport
-          ? { workerReport: { ...dispatch.workerReport, revision } }
+        ...(revision && current.workerReport
+          ? { workerReport: { ...current.workerReport, revision } }
           : {}),
         ...(researchSync?.artifactPath ? { artifactPath: researchSync.artifactPath } : {}),
-        ...(updatedVerdict ? { verdict: updatedVerdict } : {}),
+        ...(researchChecks.length ? {
+          verdict: { ...verdict, checks: [...verdict.checks, ...researchChecks].slice(-64) }
+        } : {}),
         ...(resultExcerpt ? { resultExcerpt } : {}),
         ...(failureReason ? { failureReason: failureReason.slice(0, 4_000) } : {})
-      },
-      { expect: ['accepted'] }
-    )
-    if (!updated) return
+      }
+    })
+    if (!updated || !settled) return
     if (!worker.reviewOf) {
       await refreshWorkerReviewActivity(
         this.deps.dispatches, this.deps.activity, team.teamId, worker.workerId, workspace
@@ -298,7 +316,8 @@ export class ManagerWorkerLifecycle {
         console.warn(`[kun] ade reviewer merge failed for ${worker.reviewOf}:`, error)
       })
     }
-    const userOwned = worker.control === 'user' || await this.intentUserOwned(worker)
+    const settledWorker = await this.deps.teams.worker(team.teamId, worker.workerId)
+    const userOwned = !settledWorker || settledWorker.control === 'user' || await this.intentUserOwned(settledWorker)
     if (!userOwned) {
       await this.deps.notices.enqueue(this.noticeForDispatch(updated, worker)).catch((error) => {
         console.warn(`[kun] ade worker notice enqueue failed for ${updated.dispatchId}:`, error)
@@ -324,6 +343,10 @@ export class ManagerWorkerLifecycle {
       })
     }
     if (userOwned) return
+    const report = verifiedResearchDelivery(updated)
+    if (workspace && report) {
+      await noteAdeWorkspaceClosure(this.deps.taskWorkspaces, workspace.workspaceId, worker.workerId, report)
+    }
     await this.deps.deliverer.tryDeliverNext(team.teamId, worker.workerId).catch((error) => {
       console.warn(`[kun] ade next-dispatch delivery failed for ${worker.workerId}:`, error)
     })

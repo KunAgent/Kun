@@ -178,8 +178,8 @@ export class TerminalAgentRegistry {
     return file.units.find((unit) => unit.unitId === unitId) ?? null
   }
 
-  async list(): Promise<TerminalAgentRecord[]> {
-    return (await this.read()).units
+  async list(strict = false): Promise<TerminalAgentRecord[]> {
+    return (await this.read(strict)).units
   }
 
   /**
@@ -248,11 +248,11 @@ export class TerminalAgentRegistry {
     return restored
   }
 
-  private async read(): Promise<{ version: 1; units: TerminalAgentRecord[] }> {
+  private async read(strict = false): Promise<{ version: 1; units: TerminalAgentRecord[] }> {
     return readAdeJson(filePath(this.deps.dataDir), TerminalAgentFileSchema, () => ({
       version: 1 as const,
       units: [] as TerminalAgentRecord[]
-    }))
+    }), strict)
   }
 
   private async mutate(

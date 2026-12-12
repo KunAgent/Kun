@@ -1,3 +1,4 @@
+import { withAdeTeamMutex } from './ade-file.js'
 import { newManagerWorkRefusal } from './new-work-admission.js'
 import type {
   DispatchRecord,
@@ -103,18 +104,24 @@ export class TeamControls {
     const { team, worker } = found
     if (worker.state !== 'active') return { ok: false, refusal: 'worker_not_active' }
     if (worker.control === 'user') return { ok: true, worker }
-    // Baseline for the hand-back interval diff; absent when the
-    // worker has no worktree (hand-back then falls back to cumulative stats).
-    const takeoverBaseline = worker.taskWorkspaceId && this.deps.taskWorkspaces
-      ? await this.deps.taskWorkspaces.snapshotBaseline(worker.taskWorkspaceId)
-      : undefined
-    const updated = await this.deps.teams.updateWorker(team.teamId, workerId, {
-      control: 'user',
-      ...(takeoverBaseline ? { takeoverBaseline } : {})
+    const takeover = () => withAdeTeamMutex(team.teamId, async () => {
+      const current = await this.deps.teams.worker(team.teamId, workerId)
+      if (current?.state !== 'active') return { ok: false, refusal: 'worker_not_active' }
+      if (current.control === 'user') return { ok: true, worker: current }
+      const takeoverBaseline = current.taskWorkspaceId && this.deps.taskWorkspaces
+        ? await this.deps.taskWorkspaces.snapshotBaseline(current.taskWorkspaceId)
+        : undefined
+      const updated = await this.deps.teams.updateWorker(team.teamId, workerId, {
+        control: 'user', ...(takeoverBaseline ? { takeoverBaseline } : {})
+      })
+      await this.controls.patchExecutionUnit(workerId, 'user')
+      await this.controls.enqueueNotice(team.teamId, current, 'worker_taken_over')
+      return { ok: true, ...(updated ? { worker: updated } : {}) }
     })
-    await this.controls.patchExecutionUnit(workerId, 'user')
-    await this.controls.enqueueNotice(team.teamId, worker, 'worker_taken_over')
-    return { ok: true, ...(updated ? { worker: updated } : {}) }
+    const service = this.deps.taskWorkspaces
+    return worker.taskWorkspaceId && service?.withReclaimUse
+      ? service.withReclaimUse(worker.taskWorkspaceId, takeover).catch(() => ({ ok: false, refusal: 'workspace_unavailable' }))
+      : takeover()
   }
 
   /**

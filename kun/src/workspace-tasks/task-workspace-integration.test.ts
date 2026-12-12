@@ -64,6 +64,7 @@ function harness(extra: Partial<TaskWorkspaceServiceOptions> = {}) {
     await store.load()
     stores.push(store)
     const service = new TaskWorkspaceService({ store, lifecycle, worktreeRoot, ...extra })
+    service.setReclaimOccupancyProbe(() => 'idle')
     return { service, store, worktreeRoot }
   }
   const lifecycle = createWorktreeLifecycle({
@@ -313,7 +314,7 @@ describe('task workspace merge-branch integration', () => {
 })
 
 describe('task workspace discard and cleanup', () => {
-  it('previews damage without confirm and force-removes with it', async () => {
+  it('keeps dirty and unique work even when discard is confirmed', async () => {
     const { service } = await harness().make()
     const repo = await makeRepo()
     const ws = await makeWorkspace(service, repo)
@@ -325,15 +326,12 @@ describe('task workspace discard and cleanup', () => {
     )
     expect(pending).toBeInstanceOf(TaskWorkspaceDiscardPending)
     const preview = (pending as TaskWorkspaceDiscardPending).preview
-    expect(preview.uncommittedFiles).toBeGreaterThan(0)
-    expect(preview.unpushedCommits).toBeGreaterThan(0)
+    expect(preview.version).toBeUndefined()
+    await expect(service.discard(ws.workspaceId, true, '0'.repeat(64))).rejects.toBeInstanceOf(TaskWorkspaceDiscardPending)
     expect(service.get(ws.workspaceId)?.state).toBe('ready')
-    const removed = await service.discard(ws.workspaceId, true)
-    expect(removed.state).toBe('removed')
-    await expect(stat(ws.path)).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(
-      gitOutput(repo, ['rev-parse', '--verify', ws.branch!])
-    ).rejects.toBeTruthy()
+    expect(await readFile(join(ws.path, 'dirty.txt'), 'utf8')).toBe('dirty\n')
+    expect(await readFile(join(ws.path, 'a.txt'), 'utf8')).toBe('a updated\n')
+    expect((await gitOutput(repo, ['rev-parse', '--verify', ws.branch!])).trim()).toBe((await gitOutput(ws.path, ['rev-parse', 'HEAD'])).trim())
   })
 
   it('cleanup preserves branches with unmerged commits', async () => {
@@ -343,26 +341,54 @@ describe('task workspace discard and cleanup', () => {
     await commitInWorktree(ws.path, 'a.txt', 'a updated\n')
     // apply-patch leaves the worktree branch unmerged relative to main.
     expect((await service.integrate(ws.workspaceId, 'apply-patch')).outcome).toBe('applied')
-    const cleaned = await service.cleanupIntegrated(ws.workspaceId)
-    expect(cleaned.state).toBe('preserved')
-    await expect(stat(ws.path)).rejects.toMatchObject({ code: 'ENOENT' })
-    const preserved = await service.preservedBranches(repo)
-    expect(preserved).toHaveLength(1)
-    expect(preserved[0]!.branch).toBe(ws.branch)
-    expect(preserved[0]!.aheadBy).toBeGreaterThan(0)
-    expect(preserved[0]!.lastCommit).toBeTruthy()
+    const preview = await service.previewReclaim(ws.workspaceId)
+    expect(preview.classification).toBe('attention')
+    await expect(service.cleanupIntegrated(ws.workspaceId, preview.version)).rejects.toThrow()
+    expect(service.get(ws.workspaceId)?.state).toBe('integrated')
+    expect(await readFile(join(ws.path, 'a.txt'), 'utf8')).toBe('a updated\n')
+    expect((await gitOutput(repo, ['rev-parse', '--verify', ws.branch!])).trim()).not.toBe(ws.baseRevision)
   })
 
-  it('preserves the workspace when non-force removal refuses a dirty tree', async () => {
+  it('rejects an expired cleanup confirmation and preserves data added after delivery', async () => {
     const { service } = await harness().make()
     const repo = await makeRepo()
     const ws = await makeWorkspace(service, repo)
     await writeFile(join(ws.path, 'dirty.txt'), 'uncommitted\n')
     expect((await service.integrate(ws.workspaceId, 'apply-patch')).outcome).toBe('applied')
-    const cleaned = await service.cleanupIntegrated(ws.workspaceId)
-    expect(cleaned.state).toBe('preserved')
-    expect(cleaned.lastError).toContain('cleanup failed')
-    expect(await stat(ws.path)).toBeTruthy()
+    const preview = await service.previewReclaim(ws.workspaceId)
+    expect(preview.classification, preview.reason).toBe('safe')
+    await writeFile(join(ws.path, 'after-delivery.txt'), 'only copy\n')
+    await expect(service.cleanupIntegrated(ws.workspaceId, preview.version)).rejects.toThrow(/preview expired/)
+    const fresh = await service.previewReclaim(ws.workspaceId)
+    expect(fresh.classification).toBe('attention')
+    await expect(service.cleanupIntegrated(ws.workspaceId, fresh.version)).rejects.toThrow()
+    expect(await readFile(join(ws.path, 'after-delivery.txt'), 'utf8')).toBe('only copy\n')
+    expect(await readFile(join(ws.path, 'dirty.txt'), 'utf8')).toBe('uncommitted\n')
+    expect(await readFile(join(repo, 'dirty.txt'), 'utf8')).toBe('uncommitted\n')
+  })
+
+  it('discards a clean checkout only with current confirmation and keeps its branch', async () => {
+    const { service } = await harness().make()
+    const repo = await makeRepo()
+    const ws = await makeWorkspace(service, repo)
+    const preview = async () => service.discard(ws.workspaceId, false).then((): never => { throw new Error('preview unexpectedly discarded workspace') }).catch((error: unknown) => {
+      if (!(error instanceof TaskWorkspaceDiscardPending)) throw error
+      return error.preview
+    })
+    const first = await preview()
+    expect(first.version).toMatch(/^[a-f0-9]{64}$/)
+    service.setReclaimOccupancyProbe(() => 'unknown')
+    await expect(service.discard(ws.workspaceId, true, first.version)).rejects.toBeInstanceOf(TaskWorkspaceDiscardPending)
+    expect(await readFile(join(ws.path, 'a.txt'), 'utf8')).toBe('a\n')
+    service.setReclaimOccupancyProbe(() => 'idle')
+    const fresh = await preview()
+    expect(fresh.version).toMatch(/^[a-f0-9]{64}$/)
+    expect(fresh.version).not.toBe(first.version)
+    expect(await service.discard(ws.workspaceId, true, fresh.version)).toMatchObject({
+      state: 'removed', reclamation: { status: 'reclaimed', branchKept: true }
+    })
+    await expect(stat(ws.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await gitOutput(repo, ['rev-parse', '--verify', ws.branch!])).trim()).toBe(ws.baseRevision)
   })
 
   it('cleanup removes merged branches and worktree cleanly', async () => {
@@ -371,8 +397,12 @@ describe('task workspace discard and cleanup', () => {
     const ws = await makeWorkspace(service, repo)
     await commitInWorktree(ws.path, 'a.txt', 'a updated\n')
     expect((await service.integrate(ws.workspaceId, 'merge-branch')).outcome).toBe('merged')
-    const cleaned = await service.cleanupIntegrated(ws.workspaceId)
-    expect(cleaned.state).toBe('removed')
+    const preview = await service.previewReclaim(ws.workspaceId)
+    expect(preview.classification).toBe('safe')
+    const cleaned = await service.cleanupIntegrated(ws.workspaceId, preview.version)
+    expect(cleaned.state).toBe('integrated')
+    expect(cleaned.reclamation?.status).toBe('reclaimed')
+    expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('a updated\n')
     await expect(stat(ws.path)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await service.preservedBranches(repo)).toHaveLength(0)
   })

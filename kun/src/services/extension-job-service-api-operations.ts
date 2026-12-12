@@ -35,7 +35,7 @@ async initialize(this: ExtensionJobService): Promise<ExtensionJobRecoverySummary
   },
 
 async createJob(this: ExtensionJobService, input: ExtensionJobCreateInput): Promise<ExtensionJobCreateResult> {
-    return this['serializeAdmission'](async () => {
+    const create = () => this['serializeAdmission'](async () => {
       validateCreateInput(input, this['maxCheckpointBytes'])
       this['assertCreationAllowed'](input.owner)
       await this['options'].authorizeCreate?.(structuredClone(input))
@@ -75,6 +75,7 @@ async createJob(this: ExtensionJobService, input: ExtensionJobCreateInput): Prom
       this['diagnostic'](created.snapshot, 'created')
       return created
     })
+    return this['options'].withWorkspaceUse?.(input.workspaceRoot, create) ?? create()
   },
 
 async createAndDispatch(this: ExtensionJobService, input: ExtensionJobCreateInput): Promise<ExtensionJobCreateResult> {

@@ -484,7 +484,7 @@ export class FileDelegationStore {
     })
   }
 
-  async list(parentThreadId?: string): Promise<ChildRunRecord[]> {
+  async list(parentThreadId?: string, strict = false): Promise<ChildRunRecord[]> {
     let rawEntries: string[]
     try {
       rawEntries = await readdir(this.rootDir)
@@ -524,8 +524,9 @@ export class FileDelegationStore {
           const parsed = ChildRunRecord.parse(JSON.parse(await readFile(path, 'utf8')))
           this.cache.set(entry, { mtimeMs: info.mtimeMs, size: info.size, record: parsed })
           return parsed
-        } catch {
+        } catch (error) {
           this.cache.delete(entry)
+          if (strict) throw error
           return null
         }
       }))

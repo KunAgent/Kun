@@ -604,6 +604,7 @@ export async function createRuntimeAgentComposition(
     agentDispatchToolProvider,
     activityHibernation,
     dispatchDeliverer,
+    childRunStore,
     workerNoticeCoordinator,
     raceDeps: managerRuntime.raceServiceDeps,
     extensionProfiles,

@@ -50,8 +50,8 @@ export class FileRaceStore {
     return (await this.readFile(teamId)).races.find((entry) => entry.raceId === raceId) ?? null
   }
 
-  async list(teamId: string): Promise<RaceRecord[]> {
-    return (await this.readFile(teamId)).races
+  async list(teamId: string, strict = false): Promise<RaceRecord[]> {
+    return (await this.readFile(teamId, strict)).races
   }
 
   /** Routes carry only the raceId — scan team directories to resolve it. */
@@ -86,15 +86,15 @@ export class FileRaceStore {
     })
   }
 
-  private async readFile(teamId: string) {
-    return this.readFilePath(adeRacesFile(this.dataDir, teamId))
+  private async readFile(teamId: string, strict = false) {
+    return this.readFilePath(adeRacesFile(this.dataDir, teamId), strict)
   }
 
-  private readFilePath(path: string) {
+  private readFilePath(path: string, strict = false) {
     return readAdeJson(path, RaceFileSchema, () => ({
       version: 1 as const,
       races: [] as RaceRecord[]
-    }))
+    }), strict)
   }
 
   private writeFile(teamId: string, races: RaceRecord[]): Promise<void> {
@@ -294,8 +294,8 @@ export async function decideRace(
 }
 
 /**
- * Discard every non-winner task workspace after decide;
- * each contender's discard runs under the record's task-workspace rules.
+ * A race decision cannot authorize permanent disposal of multiple checkouts.
+ * The caller must obtain a fresh, item-specific preview for each workspace.
  */
 export async function discardRaceOthers(
   deps: RaceServiceDeps,
@@ -326,13 +326,9 @@ export async function discardRaceOthers(
       discarded.push({ dispatchId: contender.dispatchId, ok: false })
       continue
     }
-    const result = await deps.taskWorkspaces
-      .discard(workspaceId, true)
-      .then(() => true)
-      .catch(() => false)
-    discarded.push({ dispatchId: contender.dispatchId, workspaceId, ok: result })
+    discarded.push({ dispatchId: contender.dispatchId, workspaceId, ok: false })
   }
-  return { ok: true, discarded }
+  return { ok: false, refusal: 'workspace_preview_required', discarded }
 }
 
 /** `race_recommend`: the only manager write on a race — notes. */

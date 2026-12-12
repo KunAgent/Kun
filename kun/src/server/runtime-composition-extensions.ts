@@ -1,3 +1,5 @@
+import { createAdeReclaimOccupancyProbe, withAdeWorkspacePathUse, workspaceMatchesPath } from '../ade/workspace-reclaim.js'
+import { isExtensionJobTerminal } from '../services/extension-job-types.js'
 import {
   basename,
   isAbsolute,
@@ -111,6 +113,7 @@ export async function createRuntimeExtensionComposition(
 	  })
 	  const extensionJobs = new ExtensionJobService({
 	    store: extensionJobStore,
+	    withWorkspaceUse: (workspaceRoot, operation) => withAdeWorkspacePathUse(core.taskWorkspaces, workspaceRoot, operation),
 	    reauthorize: async (snapshot, workspaceRoot) => {
 	      const entry = await extensionRegistry.get(snapshot.ownerExtensionId)
 	      if (!entry) return false
@@ -129,6 +132,27 @@ export async function createRuntimeExtensionComposition(
 	      if (extensionJobDiagnostics.length > 128) extensionJobDiagnostics.shift()
 	    }
 	  })
+	  core.taskWorkspaces.setReclaimOccupancyProbe(createAdeReclaimOccupancyProbe({
+	    ...services.adeStores,
+	    threads: core.threadStore,
+	    childRuns: agent.childRunStore,
+	    intents: services.agentDispatchService,
+	    terminals: services.terminalAgents,
+	    jobs: async (path) => {
+	      const stored = await extensionJobStore.listStored()
+	      const roots = new Set(extensionJobs.activeWorkspaceRoots())
+	      for (const shell of services.backgroundShellRuntime.listSessions()) {
+	        if (shell.status === 'running') roots.add(shell.cwd)
+	      }
+	      for (const job of stored) {
+	        if (!isExtensionJobTerminal(job.snapshot.state)) roots.add(job.workspaceRoot)
+	      }
+	      for (const root of roots) {
+	        if (await workspaceMatchesPath(path, root)) return 'in-use'
+	      }
+	      return 'idle'
+	    }
+	  }))
 	  const extensionFfmpeg = new ExtensionMediaFfmpegService({
 	    handleService: extensionMediaHandles,
 	    processService: extensionMediaProcesses

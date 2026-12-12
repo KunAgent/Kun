@@ -55,6 +55,7 @@ export type ExtensionJobServiceOptions = {
   maxSubscriberEvents?: number
   maxSubscriberBytes?: number
   authorizeCreate?(input: ExtensionJobCreateInput): void | Promise<void>
+  withWorkspaceUse?<T>(workspaceRoot: string, operation: () => Promise<T>): Promise<T>
   reauthorize?(snapshot: ExtensionJobSnapshot, workspaceRoot: string): boolean | Promise<boolean>
   onDiagnostic?(diagnostic: ExtensionJobDiagnostic): void
 }
@@ -317,6 +318,10 @@ export class ExtensionJobService {
         if (subscription.jobId === snapshot.id) subscription.offer(snapshot, event)
       }
     })
+  }
+
+  activeWorkspaceRoots(): string[] {
+    return [...this.active.values()].map((execution) => execution.workspaceRoot)
   }
 
   get activeCount(): number {

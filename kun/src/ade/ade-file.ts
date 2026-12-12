@@ -8,24 +8,28 @@ import { applyPosixMode } from '../security/posix-permissions.js'
 /**
  * Shared helpers for the per-team ADE JSON files. Reads are schema-validated;
  * a corrupt file is logged and treated as absent so a damaged control-plane
- * file can never wedge the manager thread itself (acceptance).
+ * file can never wedge the manager thread itself (acceptance). Destructive
+ * operations use strict reads: a failed read is not proof of an empty store.
  */
 export async function readAdeJson<S extends z.ZodType, F = null>(
   path: string,
   schema: S,
-  fallback: () => z.infer<S> | F
+  fallback: () => z.infer<S> | F,
+  strict = false
 ): Promise<z.infer<S> | F> {
   let contents: string
   try {
     contents = await readFile(path, 'utf8')
   } catch (error) {
     if (isMissingFile(error)) return fallback()
+    if (strict) throw error
     console.warn(`[kun] ade store read failed path=${path}:`, error)
     return fallback()
   }
   try {
     return schema.parse(JSON.parse(contents) as unknown)
   } catch (error) {
+    if (strict) throw error
     console.warn(`[kun] ade store discarded corrupt file path=${path}:`, error)
     return fallback()
   }

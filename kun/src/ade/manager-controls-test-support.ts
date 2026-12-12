@@ -209,6 +209,7 @@ export function childRun(overrides: Partial<ChildRunRecord> = {}): ChildRunRecor
 
 export function makeHarness(stores: AdeStores, opts: {
   workspaceStat?: { changedFiles: number; insertions: number; deletions: number }
+  workspace?: Partial<TaskWorkspaceRecord>
   mayApprove?: boolean
   /** Worker-selector inputs for review_request/worker_create tests. */
   selector?: ManagerRuntimeDeps['selector']
@@ -230,7 +231,7 @@ export function makeHarness(stores: AdeStores, opts: {
     abortChild: vi.fn(() => false)
   }
   const interruptTurn = vi.fn(async () => ({ status: 'aborted' as const }))
-  const workspace = workspaceRecord()
+  const workspace = { ...workspaceRecord(), ...opts.workspace }
   const taskWorkspaces = {
     get: vi.fn(() => workspace),
     list: vi.fn(() => [workspace]),
@@ -240,6 +241,10 @@ export function makeHarness(stores: AdeStores, opts: {
       stat: opts.workspaceStat ?? { changedFiles: 0, insertions: 0, deletions: 0 }
     })),
     discard: vi.fn(async () => workspace),
+    recordReclaimClosureEvidence: vi.fn(async (_id: string, _report?: { path: string; oid: string }) => undefined),
+    noteReclaimClosure: vi.fn(async (_id: string) => workspace),
+    reevaluateReclaim: vi.fn(async (_id: string) => workspace),
+    withReclaimUse: async <T>(_id: string, operation: () => T | Promise<T>) => operation(),
     snapshotBaseline: vi.fn(async () => 'tree_base1'),
     diffSinceBaseline: vi.fn(async () => INTERVAL_STAT),
     reviewSnapshot: vi.fn(async () => opts.reviewSnapshot)

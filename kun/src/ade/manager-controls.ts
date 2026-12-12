@@ -1,3 +1,5 @@
+import { noteAdeWorkspaceClosure } from './workspace-reclaim.js'
+import { withAdeTeamMutex } from './ade-file.js'
 import { newManagerWorkRefusal } from './new-work-admission.js'
 import { refreshTeamExecutionPolicy } from './team-execution-policy.js'
 import { isAbsolute, relative, resolve } from 'node:path'
@@ -256,8 +258,7 @@ export class ManagerControls {
 
   /**
    * `worker_release`: stop work, mark released, dorm the
-   * activity row. The task workspace is captured first; an empty diff is
-   * discarded, unmerged changes stay on disk and the report says so.
+   * activity row. Release only closes the worker's use of the checkout.
    */
   async workerRelease(ctx: ManagerToolContext, rawInput: unknown): Promise<ControlResult & {
     workspaceKept?: boolean
@@ -282,47 +283,46 @@ export class ManagerControls {
           : `"${worker.label}" is already released.`
       }
     }
-    await this.deps.deliverer.stopWorker(worker.workerId)
-    // Pending dispatches can never run on a released worker — cancel now
-    // instead of leaving them to fail on the next delivery attempt.
-    for (const pending of await this.deps.dispatches.listByWorker(team.teamId, worker.workerId)) {
-      if (pending.state !== 'pending') continue
-      await this.deps.dispatches.update(team.teamId, pending.dispatchId, {
-        state: 'cancelled',
-        failureReason: 'worker released'
-      }, { expect: MUTABLE_STATES }).catch(() => undefined)
-    }
-    await this.deps.teams.updateWorker(team.teamId, worker.workerId, {
-      state: 'released',
-      releasedAt: this.deps.nowIso()
-    })
-    this.deps.activity?.apply(worker.workerId, {
-      residency: 'dormant',
-      ...(input.archive ? { visibility: 'archived' } : {})
-    }, 'runtime')
-
-    let workspaceKept = false
-    let workspacePath: string | undefined
-    if (worker.taskWorkspaceId && this.deps.taskWorkspaces) {
-      const workspaceId = worker.taskWorkspaceId
-      workspacePath = this.deps.taskWorkspaces.get(workspaceId)?.path
-      const stat = await this.deps.taskWorkspaces
-        .captureForDispatch(workspaceId)
-        .then((result) => result.stat)
-        .catch(() => null)
-      // keep the worktree whenever it may still hold unmerged work
-      // (non-empty diff, or capture could not prove it clean).
-      if (stat && stat.changedFiles === 0) {
-        await this.deps.taskWorkspaces.discard(workspaceId, true).catch(() => undefined)
-      } else {
-        workspaceKept = true
+    const release = () => withAdeTeamMutex(team.teamId, async (): Promise<boolean> => {
+      const current = await this.deps.teams.worker(team.teamId, worker.workerId)
+      const intent = current?.dispatchIntentId
+        ? await this.deps.agentDispatchService?.get(current.dispatchIntentId)
+        : undefined
+      if (!current || current.control !== 'manager' || intent?.takenOver) return false
+      await this.deps.deliverer.stopWorker(worker.workerId)
+      // Pending rows can never run on a released worker; uncertain rows still need reconciliation.
+      for (const pending of await this.deps.dispatches.listByWorker(team.teamId, worker.workerId)) {
+        if (pending.state !== 'pending') continue
+        await this.deps.dispatches.update(team.teamId, pending.dispatchId, {
+          state: 'cancelled', failureReason: 'worker released'
+        }, { expect: ['pending'] }).catch(() => undefined)
       }
-    }
+      await this.deps.teams.updateWorker(team.teamId, worker.workerId, {
+        state: 'released', releasedAt: this.deps.nowIso()
+      })
+      this.deps.activity?.apply(worker.workerId, {
+        residency: 'dormant', ...(input.archive ? { visibility: 'archived' } : {})
+      }, 'runtime')
+      return true
+    })
+    const workspaces = this.deps.taskWorkspaces
+    const workspaceId = worker.taskWorkspaceId
+    const workspace = workspaceId ? workspaces?.get(workspaceId) : undefined
+    // A reclaimed workspace has no checkout to protect; the worker can still be released.
+    const released = workspaceId && workspace && workspace.reclamation?.status !== 'reclaimed' && workspaces?.withReclaimUse
+      ? await workspaces.withReclaimUse(workspaceId, release).catch(() => false)
+      : await release()
+    if (!released) return { ok: false, refusal: 'worker_control_or_workspace_unavailable',
+      userReport: language === 'zh' ? '当前无法安全释放该 worker。' : 'This worker cannot be released safely right now.' }
+    if (workspaceId) await noteAdeWorkspaceClosure(workspaces, workspaceId, worker.workerId, 'no-change')
+    const latest = workspaceId ? workspaces?.get(workspaceId) : undefined
+    const workspaceKept = Boolean(latest && latest.reclamation?.status !== 'reclaimed')
+    const workspacePath = latest?.path
     await this.enqueueNotice(team.teamId, worker, 'worker_released')
     const keptNote = workspaceKept
       ? language === 'zh'
-        ? `任务工作区有未合入的改动，已保留${workspacePath ? `（${workspacePath}）` : ''}。`
-        : ` The task workspace has unmerged changes; it was kept${workspacePath ? ` at ${workspacePath}` : ''}.`
+        ? `任务工作区已保留${workspacePath ? `（${workspacePath}）` : ''}。`
+        : ` The task workspace was kept${workspacePath ? ` at ${workspacePath}` : ''}.`
       : ''
     return {
       ok: true,

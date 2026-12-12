@@ -89,8 +89,8 @@ export class FileDispatchStore {
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
   }
 
-  async list(teamId: string): Promise<DispatchRecord[]> {
-    const file = await this.readFile(teamId)
+  async list(teamId: string, strict = false): Promise<DispatchRecord[]> {
+    const file = await this.readFile(teamId, strict)
     return [...file.dispatches].sort((left, right) => left.createdAt.localeCompare(right.createdAt))
   }
 
@@ -155,11 +155,12 @@ export class FileDispatchStore {
     })
   }
 
-  private async readFile(teamId: string): Promise<{ dispatches: DispatchRecord[] }> {
+  private async readFile(teamId: string, strict = false): Promise<{ dispatches: DispatchRecord[] }> {
     const file = await readAdeJson(
       adeDispatchesFile(this.dataDir, teamId),
       DispatchFileSchema,
-      () => ({ version: 1 as const, dispatches: [] as DispatchRecord[] })
+      () => ({ version: 1 as const, dispatches: [] as DispatchRecord[] }),
+      strict
     )
     return { dispatches: [...file.dispatches] }
   }

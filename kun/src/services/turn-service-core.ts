@@ -48,6 +48,8 @@ import { turnServiceItemPersistenceOperations } from './turn-service-item-persis
 import type { TurnServiceOperations } from './turn-service-operations-contract.js'
 
 export type TurnServiceDeps = {
+  /** Hold workspace admission until the queued or running turn is durable. */
+  withWorkspaceAdmission?: <T>(threadId: string, operation: () => Promise<T>) => Promise<T>
   /** Manager serializes this operation against stop/takeover, not just a preflight read. */
   withFollowUpAdmission?: <T>(input: { thread: ThreadRecord; admission: NativeFollowUpAdmission; stage: 'enqueue' | 'promote' }, operation: () => Promise<T>) => Promise<T>
   threadStore: ThreadStore

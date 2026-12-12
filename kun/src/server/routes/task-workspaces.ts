@@ -9,10 +9,13 @@ import {
   CreateChangeRequestSchema,
   CreateTaskWorkspaceRequestSchema,
   DiscardTaskWorkspaceRequestSchema,
-  IntegrateTaskWorkspaceRequestSchema
+  IntegrateTaskWorkspaceRequestSchema,
+  KeepTaskWorkspaceRequestSchema,
+  ReclaimTaskWorkspaceRequestSchema
 } from '../../contracts/task-workspace.js'
 import { TaskWorkspaceError, type TaskWorkspaceService } from '../../workspace-tasks/task-workspace-service.js'
 import {
+  isHistoricalTaskWorkspaceDiff,
   taskWorkspaceDiffFile,
   taskWorkspaceDiffList
 } from '../../workspace-tasks/task-workspace-diff.js'
@@ -142,9 +145,16 @@ export async function taskWorkspaceDiffResponse(
   workspaceId: string
 ): Promise<JsonResponse> {
   try {
-    const record = await service.capture(workspaceId)
-    const revision = await captureReviewRevision(workspaceId, record.path)
-    return jsonResponse(await taskWorkspaceDiffList(record, artifacts, revision))
+    const current = service.get(workspaceId)
+    if (!current) return ERRORS.notFound('task workspace not found')
+    if (isHistoricalTaskWorkspaceDiff(current)) {
+      return jsonResponse(await taskWorkspaceDiffList(current, artifacts))
+    }
+    return await service.withReclaimUse(workspaceId, async () => {
+      const record = await service.capture(workspaceId)
+      const revision = await captureReviewRevision(workspaceId, record.path)
+      return jsonResponse(await taskWorkspaceDiffList(record, artifacts, revision))
+    })
   } catch (error) {
     console.warn('[kun] task workspace diff capture failed', {
       workspaceId,
@@ -164,8 +174,12 @@ export async function taskWorkspaceDiffFileResponse(
   const path = new URL(request.url).searchParams.get('path')
   if (!path) return ERRORS.validation('missing path query parameter')
   try {
-    const record = await service.capture(workspaceId)
-    const file = await taskWorkspaceDiffFile(record, artifacts, path)
+    const current = service.get(workspaceId)
+    if (!current) return ERRORS.notFound('task workspace not found')
+    const file = isHistoricalTaskWorkspaceDiff(current)
+      ? await taskWorkspaceDiffFile(current, artifacts, path)
+      : await service.withReclaimUse(workspaceId, async () =>
+        taskWorkspaceDiffFile(await service.capture(workspaceId), artifacts, path))
     if (!file) return ERRORS.notFound('file not present in workspace diff')
     return jsonResponse(file)
   } catch (error) {
@@ -198,7 +212,7 @@ export async function taskWorkspaceAttributionResponse(
   const key = rel.split(/[\\/]+/).join('/')
   let content: string
   try {
-    const buffer = await readFile(resolve(record.path, rel))
+    const buffer = await service.withReclaimUse(workspaceId, () => readFile(resolve(record.path, rel)))
     if (buffer.byteLength > ATTRIBUTION_CONTENT_LIMIT) {
       return jsonResponse({ workspaceId, path: key, lines: [], tooLarge: true })
     }
@@ -233,7 +247,11 @@ export async function taskWorkspaceChangeRequestStatusResponse(
   workspaceId: string
 ): Promise<JsonResponse> {
   if (!service.get(workspaceId)) return ERRORS.notFound('task workspace not found')
-  return jsonResponse(await changeRequests.status(workspaceId))
+  try {
+    return jsonResponse(await service.withReclaimUse(workspaceId, () => changeRequests.status(workspaceId)))
+  } catch (error) {
+    return serviceError(error)
+  }
 }
 
 /**
@@ -252,11 +270,15 @@ export async function taskWorkspaceChangeRequestCreateResponse(
   if (!parsed.success) {
     return ERRORS.validation('invalid change-request create request', parsed.error.issues)
   }
-  const result = await changeRequests.create(workspaceId, parsed.data)
-  if (!result.ok) {
-    return jsonResponse({ error: result.userReport, reason: result.reason }, 409)
+  try {
+    const result = await service.withReclaimUse(workspaceId, () => changeRequests.create(workspaceId, parsed.data))
+    if (!result.ok) {
+      return jsonResponse({ error: result.userReport, reason: result.reason }, 409)
+    }
+    return jsonResponse({ request: result.request }, 201)
+  } catch (error) {
+    return serviceError(error)
   }
-  return jsonResponse({ request: result.request }, 201)
 }
 
 /** POST /v1/task-workspaces/:id/capture — snapshot worktree changes. */
@@ -277,7 +299,11 @@ export async function taskWorkspaceIntegratePreviewResponse(
   workspaceId: string
 ): Promise<JsonResponse> {
   if (!service.get(workspaceId)) return ERRORS.notFound('task workspace not found')
-  return jsonResponse({ preview: await service.integratePreview(workspaceId) })
+  try {
+    return jsonResponse({ preview: await service.integratePreview(workspaceId) })
+  } catch (error) {
+    return serviceError(error)
+  }
 }
 
 /** POST /v1/task-workspaces/:id/integrate — apply-patch or merge-branch. */
@@ -317,19 +343,50 @@ export async function discardTaskWorkspaceResponse(
     return ERRORS.validation('invalid task workspace discard request', parsed.error.issues)
   }
   try {
-    return jsonResponse({ record: await service.discard(workspaceId, parsed.data.confirm === true) })
+    return jsonResponse({ record: await service.discard(workspaceId, parsed.data.confirm === true, parsed.data.version) })
   } catch (error) {
     return serviceError(error)
   }
 }
 
-/** POST /v1/task-workspaces/:id/cleanup — non-force remove after integrate. */
-export async function cleanupTaskWorkspaceResponse(
+export async function taskWorkspaceReclaimPreviewResponse(
   service: TaskWorkspaceService,
   workspaceId: string
 ): Promise<JsonResponse> {
   try {
-    return jsonResponse({ record: await service.cleanupIntegrated(workspaceId) })
+    return jsonResponse({ preview: await service.previewReclaim(workspaceId) })
+  } catch (error) {
+    return serviceError(error)
+  }
+}
+
+export async function reclaimTaskWorkspaceResponse(
+  service: TaskWorkspaceService,
+  request: Request,
+  workspaceId: string,
+  legacyCleanup = false
+): Promise<JsonResponse> {
+  const parsed = ReclaimTaskWorkspaceRequestSchema.safeParse(await request.json().catch(() => undefined))
+  if (!parsed.success) return ERRORS.validation('reclaim requires a fresh preview version', parsed.error.issues)
+  try {
+    const record = legacyCleanup
+      ? await service.cleanupIntegrated(workspaceId, parsed.data.version)
+      : await service.reclaim(workspaceId, parsed.data.version)
+    return jsonResponse({ record })
+  } catch (error) {
+    return serviceError(error)
+  }
+}
+
+export async function keepTaskWorkspaceResponse(
+  service: TaskWorkspaceService,
+  request: Request,
+  workspaceId: string
+): Promise<JsonResponse> {
+  const parsed = KeepTaskWorkspaceRequestSchema.safeParse(await request.json().catch(() => undefined))
+  if (!parsed.success) return ERRORS.validation('invalid keep request', parsed.error.issues)
+  try {
+    return jsonResponse({ record: await service.setReclaimKeep(workspaceId, parsed.data.keep) })
   } catch (error) {
     return serviceError(error)
   }

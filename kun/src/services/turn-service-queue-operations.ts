@@ -338,7 +338,10 @@ export const turnServiceQueueOperations = {
       if (this['deps'].migrationMaintenance?.isLocked()) {
         throw new TurnConflictError('runtime migration maintenance is in progress')
       }
-      const response = await enqueueTurnDurably(this, input, options.attachmentAliases, options.nativeFollowUp)
+      const enqueue = () => enqueueTurnDurably(this, input, options.attachmentAliases, options.nativeFollowUp)
+      const response = this['deps'].withWorkspaceAdmission
+        ? await this['deps'].withWorkspaceAdmission(input.threadId, enqueue)
+        : await enqueue()
       this['notifyTurnQueued'](input.threadId)
       return response
     } finally {
@@ -358,9 +361,13 @@ export const turnServiceQueueOperations = {
     threadId: string
   }): Promise<{ turnId: string } | null> {
     const input = typeof threadIdOrInput === 'string' ? { threadId: threadIdOrInput } : threadIdOrInput
-    if (typeof threadIdOrInput !== 'object' || !(PRIVATE_QUEUE_LOCKED in threadIdOrInput))
-      return withPrivateQueueAdmission(this['deps'].threadStore, input.threadId, () =>
+    if (typeof threadIdOrInput !== 'object' || !(PRIVATE_QUEUE_LOCKED in threadIdOrInput)) {
+      const promote = () => withPrivateQueueAdmission(this['deps'].threadStore, input.threadId, () =>
         this.startNextQueuedTurn(Object.assign({ threadId: input.threadId }, { [PRIVATE_QUEUE_LOCKED]: true })))
+      return this['deps'].withWorkspaceAdmission
+        ? this['deps'].withWorkspaceAdmission(input.threadId, promote)
+        : promote()
+    }
     const finishAdmission = this['beginExecutionAdmission']()
     try {
       await reconcilePendingQueueAdmissions(this, input.threadId)

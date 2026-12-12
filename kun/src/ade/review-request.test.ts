@@ -1,4 +1,4 @@
-import { ManagerRuntime } from './manager-runtime.js'
+
 import { describe, expect, it } from 'vitest'
 import type { HarnessDefinition, HarnessStatus } from '../contracts/harness.js'
 import type { HarnessCapabilities } from '../contracts/harness-capabilities.js'
@@ -20,6 +20,7 @@ import {
   workerRecord,
   workerThread
 } from './manager-controls-test-support.js'
+import { ManagerRuntime } from './manager-runtime.js'
 import type { ManagerRuntimeDeps } from './manager-runtime.js'
 
 /** Cross-review: — ephemeral read-only reviewer, exclusion, merge. */

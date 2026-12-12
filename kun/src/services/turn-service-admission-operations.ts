@@ -78,6 +78,7 @@ async startTurn(this: TurnService, input: {
     ) {
       return this.enqueueTurn(input, { attachmentAliases })
     }
+    const admit = async (): Promise<StartTurnResponse> => {
     const finishAdmission = this['beginExecutionAdmission']()
     try {
     if (this['deps'].migrationMaintenance?.isLocked()) {
@@ -492,6 +493,10 @@ async startTurn(this: TurnService, input: {
     } finally {
       finishAdmission()
     }
+    }
+    return this['deps'].withWorkspaceAdmission
+      ? this['deps'].withWorkspaceAdmission(input.threadId, admit)
+      : admit()
     })
   },
 

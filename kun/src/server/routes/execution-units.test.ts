@@ -24,7 +24,7 @@ afterEach(async () => {
   while (dirs.length) await rm(dirs.pop()!, { recursive: true, force: true })
 })
 
-async function harness(enabled = true) {
+async function harness(enabled = true, reclaiming = false) {
   const dataDir = await tempDir()
   const store = new ActivityStore({ nowIso: () => NOW })
   const tokens = new HarnessTokenService()
@@ -57,6 +57,13 @@ async function harness(enabled = true) {
     runtimeToken: 'test-token',
     insecure: false,
     activityStore: store,
+    taskWorkspaces: {
+      list: () => [{ workspaceId: 'tw_1', isolation: 'worktree', path: '/ws/task', sourceRoot: '/ws' }],
+      withReclaimUse: async <T>(_id: string, operation: () => Promise<T>) => {
+        if (reclaiming) throw new Error('workspace reclaiming')
+        return operation()
+      }
+    },
     ade: { terminalAgents: registry, hookWriter },
     harnessTokens: tokens,
     harnesses: { catalog, readiness, gatewayEndpoint: { baseUrl: 'http://127.0.0.1:18899' } },
@@ -109,6 +116,16 @@ describe('execution-unit routes', () => {
     readiness.assertReady.mockRejectedValueOnce(new Error('Credential changed'))
     expect((await request('POST', '/v1/execution-units', CREATE_BODY)).status).toBe(409)
     expect(store.get('tu_1')).toBeUndefined()
+  })
+
+  it('does not register a terminal or issue tokens when workspace use is refused', async () => {
+    const { request, registry, readiness } = await harness(true, true)
+    const { status, body } = await request('POST', '/v1/execution-units', CREATE_BODY)
+    expect(status).toBe(409)
+    expect(body.code).toBe('workspace_unavailable')
+    expect(body.tokens).toBeUndefined()
+    expect(await registry.list()).toEqual([])
+    expect(readiness.releaseTurn).toHaveBeenCalled()
   })
 
   it('registers a terminal agent and mints scoped tokens', async () => {

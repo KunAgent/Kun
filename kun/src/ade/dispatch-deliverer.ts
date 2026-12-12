@@ -165,7 +165,23 @@ export class DispatchDeliverer {
   async tryDeliver(teamId: string, dispatchId: string): Promise<DeliverOutcome> {
     const dispatch = await this.deps.dispatches.get(teamId, dispatchId)
     if (!dispatch) return { accepted: false }
-    return withAdeDeliveryMutex(teamId, dispatch.workerId, () => this.tryDeliverLocked(teamId, dispatchId))
+    return withAdeDeliveryMutex(teamId, dispatch.workerId, async () => {
+      const worker = await this.deps.teams.worker(teamId, dispatch.workerId)
+      const reviewed = worker?.reviewOf ? await this.deps.dispatches.get(teamId, worker.reviewOf) : undefined
+      const reviewedWorker = reviewed ? await this.deps.teams.worker(teamId, reviewed.workerId) : undefined
+      if (worker?.reviewOf && (!reviewed || !reviewedWorker)) return this.fail(teamId, dispatch, 'reviewed workspace identity is unavailable')
+      const workspaceId = worker?.taskWorkspaceId ?? reviewedWorker?.taskWorkspaceId
+      const service = this.deps.taskWorkspaces
+      if (!workspaceId || !service?.withReclaimUse) return this.tryDeliverLocked(teamId, dispatchId)
+      let admitted = false
+      return service.withReclaimUse(workspaceId, () => {
+        admitted = true
+        return this.tryDeliverLocked(teamId, dispatchId)
+      }).catch((error: unknown) => {
+        if (admitted) throw error
+        return { accepted: false, pendingReason: 'workspace' }
+      })
+    })
   }
 
   /**
@@ -277,6 +293,9 @@ export class DispatchDeliverer {
       // Capture preserves the checkout; review/rework must reuse those changes.
       if (workspace.state !== 'ready' && workspace.state !== 'captured') {
         return this.fail(teamId, dispatch, `workspace ${workspace.state}: ${workspace.lastError ?? 'not executable'}`)
+      }
+      if (workspace.isolation === 'worktree' && workspace.path === workspace.sourceRoot) {
+        return this.fail(teamId, dispatch, 'task worktree path is not isolated')
       }
       const directory = await stat(workspace.path).catch(() => null)
       if (!directory?.isDirectory()) {
