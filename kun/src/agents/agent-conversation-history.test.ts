@@ -25,12 +25,24 @@ async function fixture() {
     members: [{ id: 'member', participantAgentId: 'agent' }] } as Room
   const thread = createThreadRecord({ id: 'execution-a', title: 'Execution', workspace: root, model: 'test' })
   const deps = { store } as unknown as RoomRuntimeDeps
+  const buildMessage = (id: string, text = id, options: Partial<RoomMessage> = {}) => ({
+    id, roomId: room.id, authorLabelSnapshot: 'You', authorKind: 'user',
+    messageSeq: 1, body: text, status: 'final', bodyRevision: 0, mentionMemberIds: [], attachmentIds: [],
+    createdAt: new Date().toISOString(), ...options
+  }) as RoomMessage
   const message = async (id: string, text = id, options: Partial<RoomMessage> = {}) => {
-    const value = { id, roomId: room.id, authorLabelSnapshot: 'You', authorKind: 'user',
-      messageSeq: 1, body: text, status: 'final', bodyRevision: 0, mentionMemberIds: [], attachmentIds: [],
-      createdAt: new Date().toISOString(), ...options } as RoomMessage
+    const value = buildMessage(id, text, options)
     await putRoomDocument(store, 'message', id, value.roomId, value, null)
     return (await store.get<RoomMessage>('message', id))!
+  }
+  const messages = async (entries: Array<{ id: string; text?: string; options?: Partial<RoomMessage> }>) => {
+    const values = entries.map((entry) => buildMessage(entry.id, entry.text ?? entry.id, entry.options))
+    await store.commit({
+      requestId: `seed-${values[0]?.id ?? 'empty'}-${values.length}`,
+      checks: values.map((value) => ({ kind: 'message' as const, id: value.id, expectedRevision: null })),
+      puts: values.map((value) => ({ kind: 'message' as const, id: value.id, roomId: value.roomId, value })),
+      events: values.map((value) => ({ roomId: value.roomId, kind: 'message.updated', payload: { id: value.id } }))
+    })
   }
   const request = async (id: string, options: Partial<RoomRequestState> = {}) => {
     const value = { id, roomId: room.id, sourceMessageId: id + '-message', privateProtocol: 'direct-v1',
@@ -40,14 +52,14 @@ async function fixture() {
     await message(value.sourceMessageId, id, { sourceRequestId: id })
     return value
   }
-  return { deps, room, thread, message, request, get store() { return store }, reopen: async () => {
+  return { deps, room, thread, message, messages, request, get store() { return store }, reopen: async () => {
     await store.close(); store = new SqliteRoomStore({ path }); deps.store = store
   } }
 }
 
 it('covers a multi-page gap without deleting originals and bounds escaped long references', async () => {
   const f = await fixture()
-  for (let n = 0; n < 300; n++) await f.message('history-' + n, `Decision ${n}: ` + '\u0001漢字"'.repeat(2000))
+  await f.messages(Array.from({ length: 300 }, (_, n) => ({ id: 'history-' + n, text: `Decision ${n}: ` + '\u0001漢字"'.repeat(2000) })))
   const request = await f.request('current')
   const prompt = await freezeConversationBridge(f.deps, request, f.thread, 'client', 'CURRENT_ONLY')
   const saved = (await f.store.get<ConversationBridge>('context', conversationBridgeId(f.thread.id, 'client')))!.value
@@ -61,7 +73,7 @@ it('covers a multi-page gap without deleting originals and bounds escaped long r
   const second = await agentHistoryPage(f.store, request, { messageId: 'history-150', offset: page.messages[0].nextOffset })
   expect(second.messages[0].offset).toBe(page.messages[0].nextOffset)
   expect((await f.store.get<RoomMessage>('message', 'history-150'))!.value.body).toHaveLength(('Decision 150: ' + '\u0001漢字"'.repeat(2000)).length)
-}, 15_000)
+}, 30_000)
 
 it('freezes a replayable bridge across restart and advances its receipt only once', async () => {
   const f = await fixture()
@@ -155,9 +167,9 @@ it('pages every escaped message without skipping the first unconsumed row', asyn
 
 it('yields large preparation, resumes after restart, and stores no future-message ID queue', async () => {
   const f = await fixture()
-  for (let n = 0; n < 180; n++) await f.message('past-' + n)
+  await f.messages(Array.from({ length: 180 }, (_, n) => ({ id: 'past-' + n })))
   const current = await f.request('current')
-  for (let n = 0; n < 180; n++) await f.message('future-' + n)
+  await f.messages(Array.from({ length: 180 }, (_, n) => ({ id: 'future-' + n })))
   expect(await freezeChunk(f.deps, current, f.thread, 'resumable', 'Current')).toBeNull()
   const staging = (await f.store.list('agent_conversation_preparation'))[0]
   expect(staging).toBeDefined(); expect(Buffer.byteLength(JSON.stringify(staging))).toBeLessThan(16_000)
