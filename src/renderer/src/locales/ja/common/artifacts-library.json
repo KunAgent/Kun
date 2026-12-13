@@ -3,7 +3,7 @@
   "artifactsTitle": "成果物",
   "turnArtifactsTitle": "今回の成果物",
   "turnArtifactsCount": "{{kind}} {{count}} 件",
-  "turnArtifactBoards": "ボード {{count}} 枚",
+  "turnArtifactBoards_other": "ボード {{count}} 枚",
   "artifactsSubtitle": "Kun がプロジェクトで作ったデザイン、ドキュメント、スライド、ホワイトボード。開いて確認・修正したり、会話を続けたりできます。",
   "artifactsClose": "成果物を閉じる",
   "artifactsRefresh": "更新",

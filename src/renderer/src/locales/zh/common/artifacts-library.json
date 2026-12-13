@@ -3,7 +3,7 @@
   "artifactsTitle": "产物",
   "turnArtifactsTitle": "本轮产物",
   "turnArtifactsCount": "{{count}} 份{{kind}}",
-  "turnArtifactBoards": "{{count}} 张画板",
+  "turnArtifactBoards_other": "{{count}} 张画板",
   "artifactsSubtitle": "Kun 在各个项目和会话里做出的设计稿、文档、幻灯片和白板，点开即可查看、修改或回到会话继续。",
   "artifactsClose": "关闭产物",
   "artifactsRefresh": "刷新",

@@ -283,7 +283,7 @@ export class SessionTurnRuntime implements DelegatedTurnRuntime {
         // (which may carry its own API key in the environment) reports its own usage.
         {
           gatewayMetered: ctx.credentialMode === 'kun-gateway', coalesceDeltas: true,
-          usageRoute: { providerId: ctx.actingModelRoute.providerId, accountId: ctx.accountId }
+          usageRoute: { providerId: ctx.actingModelRoute?.providerId, accountId: ctx.accountId }
         }
       )
       const approveCore = makeDelegatedAwaitApproval(

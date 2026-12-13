@@ -35,7 +35,7 @@ export function ComposerSourcePicker(props: ComposerSourcePickerProps) {
   const [fromDetails, setFromDetails] = useState(false)
   const [error, setError] = useState(false)
   const [tip, setTip] = useState(false)
-  const timer = useRef<number | undefined>(undefined)
+  const timer = useRef<ReturnType<typeof globalThis.setTimeout> | undefined>(undefined)
   const current = sources.find((s) => s.id === currentId)
   const selected = view === 'direct' || view === 'list' || !view ? current : sources.find((s) => s.id === target)
   const matches = view ? sourceMatches(sources, query ?? '') : []
@@ -57,11 +57,11 @@ export function ComposerSourcePicker(props: ComposerSourcePickerProps) {
   const callbacks = useRef(props)
   callbacks.current = props
 
-  function hideTip() { window.clearTimeout(timer.current); setTip(false) }
+  function hideTip() { globalThis.clearTimeout(timer.current); setTip(false) }
   function showTip(delay: number) {
     if (view || !current) return
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setTip(true), delay)
+    globalThis.clearTimeout(timer.current)
+    timer.current = globalThis.setTimeout(() => setTip(true), delay)
   }
   function navigate(next: View | null) {
     hideTip()
@@ -153,7 +153,7 @@ export function ComposerSourcePicker(props: ComposerSourcePickerProps) {
   }, [view, search])
 
   useEffect(() => () => {
-    window.clearTimeout(timer.current)
+    globalThis.clearTimeout(timer.current)
     callbacks.current.onConfirmingChange(false)
     callbacks.current.onOpenChange(false)
   }, [])

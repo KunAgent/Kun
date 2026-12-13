@@ -360,6 +360,7 @@ function UserMessageText({ text, blockId }: { text: string; blockId: string }): 
     if (!node) return
     // Observe the unclipped child so wrapping changes remain measurable.
     const measure = (): void => {
+      if (typeof getComputedStyle !== 'function') return
       const line = parseFloat(getComputedStyle(node).lineHeight)
       setLong(node.offsetHeight > line * PREVIEW_LINES + 1)
     }

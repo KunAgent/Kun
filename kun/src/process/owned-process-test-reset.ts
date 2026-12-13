@@ -1,9 +1,11 @@
 import { afterEach } from 'vitest'
-import { ownedProcessAdmissionClosed, resumeOwnedProcessAdmission } from './owned-process.js'
 
 // Shared Vitest workers keep this module alive across files. A test that
 // closes admission must not leak that into the next file.
-afterEach(() => {
+// Import lazily inside afterEach so test files can hoist vi.mock() calls for
+// transitive dependencies (e.g. windows-startup-native.js) before evaluation.
+afterEach(async () => {
+  const { ownedProcessAdmissionClosed, resumeOwnedProcessAdmission } = await import('./owned-process.js')
   if (!ownedProcessAdmissionClosed()) return
   try {
     resumeOwnedProcessAdmission()

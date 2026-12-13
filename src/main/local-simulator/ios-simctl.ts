@@ -54,7 +54,7 @@ export class IosSimctl {
       // Keep the payload out of argv and logs. simctl addresses the exact simulator pasteboard.
       // Never restore a lossy plain-text snapshot over the user's possibly rich clipboard.
       const bytes = Buffer.from(text, 'utf8')
-      if (!bytes.length || bytes.length > 800 || bytes.toString('utf8') !== text || /[\x00-\x1f\x7f-\x9f]/.test(text)) fail('SIMULATOR_INVALID_INPUT')
+      if (!bytes.length || bytes.length > 800 || bytes.toString('utf8') !== text || /\p{Cc}/u.test(text)) fail('SIMULATOR_INVALID_INPUT')
       const staged = await this.run('/usr/bin/xcrun', ['simctl', 'pbcopy', udid], current, { input: bytes, timeout: 5_000 }).done
       check(current)
       if (!staged.ok) fail('SIMULATOR_IOS_PASTE_FAILED')

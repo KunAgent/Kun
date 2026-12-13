@@ -60,14 +60,21 @@ afterEach(() => {
 
 function boardSender(threadId: string, documentId: string) {
     const ensure = vi.fn(async () => threadId)
-    const controller = useDesignPromptController({
-      route: 'chat', runtimeConnection: 'ready', busy: false, workspaceRoot: '/ws', expectedThreadId: threadId,
-      composerAttachments: [], attachmentUploadEnabled: true, composerReasoningEffort: 'auto', composerFastMode: false,
-      composerModelGroups: [], designContextSuppressedIds: new Set(), designHtmlElementContext: null,
-      setInput: vi.fn(), setAttachmentUploadError: vi.fn(), setError: vi.fn(), setDesignAssistantOpen: vi.fn(),
-      ensureDesignThreadForWorkspace: ensure, clearDesignHistory: vi.fn(), sendMessage: vi.fn(),
-      getAttachmentScope: () => 'chat', clearComposerAttachments: vi.fn(), clearHtmlElementContext: vi.fn()
-    })
+    let controller!: ReturnType<typeof useDesignPromptController>
+    function BoardSenderProbe() {
+      controller = useDesignPromptController({
+        route: 'chat', runtimeConnection: 'ready', busy: false, workspaceRoot: '/ws', expectedThreadId: threadId,
+        composerAttachments: [], attachmentUploadEnabled: true, composerReasoningEffort: 'auto', composerFastMode: false,
+        composerModelGroups: [], designContextSuppressedIds: new Set(), designHtmlElementContext: null,
+        setInput: vi.fn(), setAttachmentUploadError: vi.fn(), setError: vi.fn(), setDesignAssistantOpen: vi.fn(),
+        ensureDesignThreadForWorkspace: ensure, clearDesignHistory: vi.fn(), sendMessage: vi.fn(),
+        getAttachmentScope: () => 'chat', clearComposerAttachments: vi.fn(), clearHtmlElementContext: vi.fn()
+      })
+      return null
+    }
+    let probe: ReactTestRenderer
+    act(() => { probe = create(createElement(BoardSenderProbe)) })
+    act(() => probe.unmount())
     vi.mocked(submitDesignTurn).mockResolvedValue({ status: 'sent', target: 'html', clearAttachments: false })
     return async () => {
       expect(await controller.sendDesignPrompt(readComposerDraft(), { allowMultiPage: false })).toBe(true)

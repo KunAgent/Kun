@@ -3,7 +3,7 @@
   "artifactsTitle": "산출물",
   "turnArtifactsTitle": "이번 답변의 산출물",
   "turnArtifactsCount": "{{kind}} {{count}}개",
-  "turnArtifactBoards": "보드 {{count}}개",
+  "turnArtifactBoards_other": "보드 {{count}}개",
   "artifactsSubtitle": "Kun이 프로젝트에서 만든 디자인, 문서, 슬라이드, 화이트보드입니다. 열어서 보거나 수정하고 대화를 이어갈 수 있습니다.",
   "artifactsClose": "산출물 닫기",
   "artifactsRefresh": "새로 고침",

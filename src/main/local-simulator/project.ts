@@ -5,7 +5,7 @@ import type { MobileTarget } from './backend'
 import { AppleUsb, iosUdid } from './ios-usb'
 import { projectAdb, validTransport, type AndroidProjectCommand } from './project-adb'
 import { androidBuild, iosBuild, safeIosApp, xcrun, type FindTool, type Tool } from './project-build'
-import { detectLayout, executable, inside, locateControl, projectRoot, toolEnvironment, toolPaths } from './project-files'
+import { detectLayout, executable, hasAsciiControlChar, inside, locateControl, projectRoot, toolEnvironment, toolPaths } from './project-files'
 import { failedStage, requireCurrent, runProjectCommand, summarizeDiagnostics, type ProjectCommand } from './project-process'
 
 type Action = 'detect' | 'run' | 'logs' | 'locate'
@@ -107,7 +107,7 @@ export function createProjectAction(deps: Dependencies = defaults) {
         } else {
           const result = await run(xcrun, ['simctl', 'get_app_container', target.id, app.id, 'app'])
           const path = (result.stdout ?? result.text).trim()
-          if (!result.ok || (result.stdoutTruncated ?? result.truncated) || !isAbsolute(path) || path.length > 600 || !path.endsWith('.app') || /["\\\x00-\x1f\x7f]/.test(path) || !app.executable) {
+          if (!result.ok || (result.stdoutTruncated ?? result.truncated) || !isAbsolute(path) || path.length > 600 || !path.endsWith('.app') || hasAsciiControlChar(path) || /["\\]/.test(path) || !app.executable) {
             return '无法验证当前模拟器中的应用容器，未读取日志。'
           }
           const image = `${path}/${app.executable}`

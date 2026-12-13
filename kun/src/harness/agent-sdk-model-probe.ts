@@ -113,7 +113,19 @@ function loadAgentSdk(): Promise<SdkApi> {
 }
 
 // Keep the control channel open until the last request completes, without starting a turn.
-async function* emptyProbePrompt(done: Promise<void>): AsyncIterable<never> { await done }
+function emptyProbePrompt(done: Promise<void>): AsyncIterable<never> {
+  return {
+    [Symbol.asyncIterator]: () => ({
+      async next() {
+        await done
+        return { done: true, value: undefined }
+      },
+      async return() {
+        return { done: true, value: undefined }
+      }
+    })
+  }
+}
 
 async function probeUltracode(query: SdkQueryResult, catalog: HarnessModelCatalog, signal: AbortSignal): Promise<void> {
   const candidates = catalog.modelInfo.filter((model) => model.reasoningEfforts?.includes('xhigh'))

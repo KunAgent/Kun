@@ -329,8 +329,9 @@ it('maps Anthropic usage where input_tokens excludes cache reads and writes', as
     expect(usage!.cacheMissTokens).toBe(250)
     expect(usage!.totalTokens).toBe(1260)
     expect(usage!.cacheHitRate).toBeCloseTo(0.8)
-    expect(usage!.costCny).toBeCloseTo(0.000924)
+    expect(usage!.costCny).toBeUndefined()
     expect(usage!.costUsd).toBeUndefined()
+    expect(usage!.valueEstimateCny).toBeCloseTo(0.000924)
   })
 
 it('streams Responses API text and function calls', async () => {

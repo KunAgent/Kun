@@ -308,7 +308,7 @@ function safeLine(line: string): string | undefined {
   // Drop the complete line rather than exposing tails of spaced credentials or paths.
   if (line.length > 8_192 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(line) || redactSecretText(line) !== line ||
     /(?:["']?\b[\w-]*(?:authorization|api[-_]?key|secret|token|cookie|password|passphrase|private[-_ ]?key)["']?\s*[:=]|-----\s*(?:BEGIN|END)\b|\b(?:sk-[\w-]{12,}|gh[pousr]_[\w-]{12,}|github_pat_[\w-]{12,}|xox[baprs]-[\w-]{12,}|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b)/iu.test(line) ||
-    /(?:\b[a-z][a-z\d+.-]*:\/\/|\b[a-z]:[\\/]|\\\\|(?<![\p{L}\p{N}_.%+\/-])\/+[\p{L}\p{N}._~%+-]+)/iu.test(line)) return undefined
+    /(?:\b[a-z][a-z\d+.-]*:\/\/|\b[a-z]:[\\/]|\\\\|(?<![\p{L}\p{N}_.%+/-])\/+[\p{L}\p{N}._~%+-]+)/iu.test(line)) return undefined
   return line
 }
 

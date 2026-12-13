@@ -1,4 +1,5 @@
-import { createCanvas } from '@napi-rs/canvas'
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import type { LocalSimulatorFrame } from '../../shared/local-simulator'
 import type { MobileTarget } from './backend'
@@ -103,10 +104,12 @@ describe('mobile observations', () => {
   })
 
   it('recognizes a synthetic JPEG using the bundled offline OCR worker', async () => {
+    const fontPath = fileURLToPath(new URL('../../renderer/public/fonts/open-sans/open-sans-latin-wght-normal.woff2', import.meta.url))
+    GlobalFonts.registerFromPath(fontPath, 'Kun Observe Test Sans')
     const canvas = createCanvas(600, 200)
     const ctx = canvas.getContext('2d')
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 600, 200)
-    ctx.fillStyle = '#000'; ctx.font = '48px sans-serif'; ctx.fillText('OPEN MENU', 80, 120)
+    ctx.fillStyle = '#000'; ctx.font = '48px "Kun Observe Test Sans", sans-serif'; ctx.fillText('OPEN MENU', 80, 120)
     const image = `data:image/jpeg;base64,${canvas.toBuffer('image/jpeg').toString('base64')}`
     const nodes = await observe(simulator, { ...frame, width: 600, height: 200, image }, 'ocr', live)
     const label = nodes.find(n => n.label === 'OPEN MENU')

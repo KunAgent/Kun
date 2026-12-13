@@ -7,8 +7,16 @@ export const inside = (root: string, path: string) => {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }
 
+export const hasAsciiControlChar = (value: string) => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
 export async function projectRoot(selected: string) {
-  if (!isAbsolute(selected) || /[\x00-\x1f\x7f]/.test(selected)) return
+  if (!isAbsolute(selected) || hasAsciiControlChar(selected)) return
   try {
     if (!(await lstat(selected)).isDirectory()) return
     const canonical = await realpath(selected)
@@ -67,7 +75,7 @@ export async function boundedNames(path: string, limit = 256) {
 }
 
 export type Layout = { framework: 'Flutter' | 'React Native' | '原生' | '未知'; android: string[]; ios: string[] }
-const cleanName = (name: string) => name.length <= 140 && !name.startsWith('-') && !/[\x00-\x1f\x7f]/.test(name) && /^[\p{L}\p{N}_. ()@+-]+$/u.test(name)
+const cleanName = (name: string) => name.length <= 140 && !name.startsWith('-') && !hasAsciiControlChar(name) && /^[\p{L}\p{N}_. ()@+-]+$/u.test(name)
 
 export async function detectLayout(root: string): Promise<Layout> {
   const pub = await contained(root, 'pubspec.yaml')
@@ -101,7 +109,7 @@ const excluded = /^(?:node_modules|build|dist|vendor|pods|deriveddata|gradle|cov
 const extensions = new Set(['.kt', '.java', '.xml', '.swift', '.m', '.mm', '.storyboard', '.xib', '.dart', '.js', '.jsx', '.ts', '.tsx'])
 export async function locateControl(root: string, query: string, active: () => boolean) {
   const text = query.trim()
-  if (!text || text.length > 180 || /[\x00-\x1f\x7f]/.test(text)) return '请输入要查找的控件文本、资源 ID 或类名（最多 180 字符）。'
+  if (!text || text.length > 180 || hasAsciiControlChar(text)) return '请输入要查找的控件文本、资源 ID 或类名（最多 180 字符）。'
   const exact = text.toLowerCase()
   const tail = exact.split(/[/.:]/).at(-1) ?? ''
   const wanted = tail.length >= 3 && tail !== exact ? [exact, tail] : [exact]
@@ -155,7 +163,7 @@ export async function toolEnvironment(source: NodeJS.ProcessEnv, root: string, p
   const env: NodeJS.ProcessEnv = { PATH: path.join(delimiter), LANG: 'en_US.UTF-8' }
   for (const key of ['HOME', 'TMPDIR', 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'GRADLE_USER_HOME', 'FLUTTER_ROOT', 'PUB_CACHE', 'DEVELOPER_DIR']) {
     const value = source[key]
-    if (!value || !isAbsolute(value) || /[\x00-\x1f\x7f]/.test(value)) continue
+    if (!value || !isAbsolute(value) || hasAsciiControlChar(value)) continue
     try {
       const path = await realpath(value)
       if (path !== root && !inside(root, path) && (await lstat(path)).isDirectory()) env[key] = path
@@ -168,7 +176,7 @@ export async function toolPaths(source: NodeJS.ProcessEnv, root: string) {
   const candidates = [...(source.PATH ?? '').split(delimiter).slice(0, 80), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
   const trusted = new Set<string>()
   for (const entry of candidates) {
-    if (!isAbsolute(entry) || /[\x00-\x1f\x7f]/.test(entry)) continue
+    if (!isAbsolute(entry) || hasAsciiControlChar(entry)) continue
     try {
       const path = await realpath(entry)
       if (path !== root && !inside(root, path) && (await lstat(path)).isDirectory()) trusted.add(path)

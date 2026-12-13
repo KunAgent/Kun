@@ -19,11 +19,23 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function flushIoUntil(predicate: () => boolean, maxTicks = 200): Promise<void> {
+async function flushIoUntil(predicate: () => boolean, maxTicks = 200, maxWaitMs = 2_000): Promise<void> {
   for (let tick = 0; tick < maxTicks; tick += 1) {
     if (predicate()) return
     await new Promise<void>((resolve) => setImmediate(resolve))
   }
+  const deadline = Date.now() + maxWaitMs
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    // setInterval is not faked by vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }).
+    await new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        clearInterval(timer)
+        resolve()
+      }, 5)
+    })
+  }
+  if (predicate()) return
   throw new Error('timed out waiting for predicate')
 }
 

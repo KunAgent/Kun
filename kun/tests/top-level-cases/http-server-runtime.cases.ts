@@ -20,7 +20,7 @@ describe('HTTP server', () => {
     const response = await dispatchRequest(h.router, new Request('http://localhost/health'))
     expect(response.status).toBe(200)
     const body = await readJson(response)
-    expect(body).toEqual({ status: 'ok', service: 'kun', mode: 'serve' })
+    expect(body).toEqual({ status: 'ok', service: 'kun', mode: 'serve', designPatternVersion: 1 })
   })
 
   it('returns runtime info with accurate CLI and disabled provider capability defaults', async () => {

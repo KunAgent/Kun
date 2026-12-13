@@ -47,8 +47,10 @@ describe('Anthropic streaming usage merge (mergeUsageSnapshots & decoder)', () =
     expect(merged.totalTokens).toBe(8_500)
     expect(merged.cacheHitTokens).toBe(5_000)
     expect(merged.cacheWriteTokens).toBe(2_000)
-    expect(merged.costUsd).toBeCloseTo(0.0195, 10)
-    expect(merged.costCny).toBeCloseTo(0.0195 * 7.2, 10)
+    expect(merged.costUsd).toBeUndefined()
+    expect(merged.costCny).toBeUndefined()
+    expect(merged.valueEstimateUsd).toBeCloseTo(0.0195, 10)
+    expect(merged.valueEstimateCny).toBeCloseTo(0.0195 * 7.2, 10)
 
     // Subscription value estimates are also preserved and combined cleanly.
     const subStart = normalizeCompatUsage({
@@ -121,8 +123,10 @@ describe('Anthropic streaming usage merge (mergeUsageSnapshots & decoder)', () =
     expect(merged.completionTokens).toBe(500)
     expect(merged.cacheHitTokens).toBe(5_000)
     expect(merged.cacheWriteTokens).toBe(2_000)
-    expect(merged.costUsd).toBeCloseTo(0.0195, 10)
-    expect(merged.costCny).toBeCloseTo(0.0195 * 7.2, 10)
+    expect(merged.costUsd).toBeUndefined()
+    expect(merged.costCny).toBeUndefined()
+    expect(merged.valueEstimateUsd).toBeCloseTo(0.0195, 10)
+    expect(merged.valueEstimateCny).toBeCloseTo(0.0195 * 7.2, 10)
   })
 
   it('does not treat a delta carrying cache tokens as outputOnlyDelta', () => {

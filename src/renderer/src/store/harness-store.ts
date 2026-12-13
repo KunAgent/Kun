@@ -302,6 +302,7 @@ export function invalidateHarnessModels(id: string): void {
 
 let pendingClaudeAccounts: Promise<void> | undefined
 const pendingClaudeModelDetails = new Map<string, Promise<void>>()
+const attemptedClaudeModelDetails = new Set<string>()
 export function publishClaudeAccounts(snapshot: { accounts: HarnessAccount[]; revision: number }): void {
   useHarnessStore.setState((state) => snapshot.revision < (state.claudeAccountsRevision ?? -1) ? state : {
     claudeAccounts: snapshot.accounts.map((account) => {
@@ -335,10 +336,15 @@ export async function refreshClaudeAccountModels(accountId: string): Promise<voi
 export function loadClaudeAccountModelDetails(accountId: string): Promise<void> {
   const generation = generationFor('claude-code')
   const key = JSON.stringify([accountId, useHarnessStore.getState().claudeAccountsRevision, generation])
+  if (attemptedClaudeModelDetails.has(key)) return Promise.resolve()
   const pending = pendingClaudeModelDetails.get(key)
   if (pending) return pending
   const request = harnessAccountsClient('claude-code').modelDetails(accountId).then((snapshot) => {
+    attemptedClaudeModelDetails.add(key)
     if (generation === generationFor('claude-code')) publishClaudeAccounts(snapshot)
+  }, (error) => {
+    attemptedClaudeModelDetails.add(key)
+    throw error
   }).finally(() => pendingClaudeModelDetails.delete(key))
   pendingClaudeModelDetails.set(key, request)
   return request

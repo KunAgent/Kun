@@ -45,7 +45,9 @@ describe('runtime text utilities', () => {
     const direct = new MultiProviderModelClient({
       default: ambient, providers: new Map([['default', pinned], ['backup', ambient]])
     })
-    const routed = new RoutePoolModelClient(direct, [], () => undefined)
+    const routed = new RoutePoolModelClient(direct, [], () => ({
+      id: 'model', inputModalities: ['text'], outputModalities: ['text'], supportsToolCalling: false, messageParts: ['text']
+    }))
     routed.replaceFailoverGroups([{ providerId: 'default', strategy: 'order',
       members: [{ providerId: 'default', enabled: true, models: ['model'] }],
       fallbackTargets: [{ providerId: 'backup', modelId: 'model' }] }])

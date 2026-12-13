@@ -5,7 +5,7 @@ import { memoryLifecycleState } from '../memory/memory-ranking.js'
 import { canonicalMemoryHash } from '../memory/memory-record-normalizer.js'
 import type { AgentMemoryCandidate } from './agent-memory-capture-types.js'
 import type { AgentMemoryService } from './agent-memory-service.js'
-import { isProtectedDecisionMemory } from './agent-memory-salvage.js'
+import { evaluateDecisionSalvage, isProtectedDecisionMemory } from './agent-memory-salvage.js'
 
 const temporary = /这次|本次|这一轮|本轮|临时|暂时|仅此一次|\b(?:this time|for this (?:example|run|turn)|temporarily|just once)\b/iu
 const conditional = /如果|除非|分支|仅在|只在|\b(?:branch|unless|only (?:in|for)|if)\b/iu
@@ -84,7 +84,11 @@ export async function planAgentFact(service: AgentMemoryService, candidate: Agen
   }
   if (!target) return records.length ? plan('review', 'no_current_value') : plan('create', 'new_fact')
   if (memoryLifecycleState(target, now) !== 'active') return plan('review', 'inactive_fact', target)
-  if (target.agentContext?.locked && target.normalizedValue !== normalizedValue) return plan('review', 'user_locked', target)
+  if (target.agentContext?.locked && target.normalizedValue !== normalizedValue) {
+    const decisionProtected = (target.type === 'decision' || target.type === 'preference') &&
+      evaluateDecisionSalvage({ type: target.type, content: target.content, sources: target.sources }).protected
+    return plan('review', decisionProtected ? 'decision_protected' : 'user_locked', target)
+  }
   if (!target.normalizedValue || target.agentContext?.shared || target.agentContext?.sharedConversationIds.length ||
     target.agentContext?.sharedProjectRoots.length) return plan('review', 'protected_scope_or_value', target)
   const prior = records.flatMap((record) => [...record.sources, ...record.history.flatMap((entry) => entry.snapshot.sources)])

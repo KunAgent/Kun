@@ -164,8 +164,8 @@ export function LiveTurnProgressRow({
       return
     }
     if (reducedMotion) return
-    const id = window.setTimeout(() => setExited(true), REPLY_FADE_MS)
-    return () => window.clearTimeout(id)
+    const id = globalThis.setTimeout(() => setExited(true), REPLY_FADE_MS)
+    return () => globalThis.clearTimeout(id)
   }, [exiting, reducedMotion])
 
   const animateModel = Boolean(mark) && !awaitingUserInput && !reducedMotion && !exiting

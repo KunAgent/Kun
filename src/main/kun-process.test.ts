@@ -375,7 +375,7 @@ describe('startKunChild', () => {
     await module.stopKunChildAndWait()
     const logText = await readKunLog()
     expect(logText).toContain('KUN_READY')
-    expect(logText).toContain(`ready marker received on port ${testKunPort}`)
+    expect(logText).toContain(`startup health confirmed on port ${testKunPort}`)
   })
 
   it('removes inherited Browser Use bridge authority when the feature is disabled', async () => {

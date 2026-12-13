@@ -203,8 +203,16 @@ export async function readWorkspaceImage(
   }
 }
 
+function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
 export function isLocalImagePreviewPath(path: string): boolean {
-  if (isUncOrDevicePath(path) || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(path)) return false
+  if (isUncOrDevicePath(path) || hasAsciiControlChar(path) || /[\u202a-\u202e\u2066-\u2069]/.test(path)) return false
   if (!isAbsolute(path) || path.split(/[\\/]/).includes('..')) return false
   if (process.platform === 'win32' && !/^[a-z]:[\\/][^:]*$/i.test(path)) return false
   const ext = extensionFromName(path)

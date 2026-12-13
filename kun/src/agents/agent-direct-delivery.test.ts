@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { makeHarness } from '../../tests/loop-test-harness.js'
+import { ContextCompactor } from '../loop/context-compactor.js'
 import type { ModelClient } from '../ports/model-client.js'
 import { CapabilityRegistry } from '../adapters/tool/capability-registry.js'
 import { defaultLocalTools } from '../adapters/tool/local-tool-host.js'
@@ -20,7 +21,7 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 
 async function runRequest(model: ModelClient) {
   const root = await mkdtemp(join(tmpdir(), 'kun-direct-delivery-'))
-  const h = makeHarness(model)
+  const h = makeHarness(model, { compactor: new ContextCompactor() })
   h.toolHost.replaceRuntimeComponents({ registry: new CapabilityRegistry([
     { id: 'builtin', kind: 'built-in', enabled: true, available: true, tools: defaultLocalTools },
     roomResultProvider(h.threadStore)

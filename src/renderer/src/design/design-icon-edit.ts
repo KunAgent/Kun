@@ -77,7 +77,7 @@ function isBlocked(node: Element): boolean {
   return blockedTags.has(node.tagName) || attr(node, 'hidden') !== undefined || attr(node, 'inert') !== undefined ||
     attr(node, 'data-kun-sensitive') !== undefined || (editable !== undefined && editable.toLowerCase() !== 'false') ||
     /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|content-visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?)(?=\s*(?:!important\s*)?(?:;|$))/i.test((attr(node, 'style') ?? '').replace(/\/\*[\s\S]*?\*\//g, '')) ||
-    node.attrs.some(({ name, value }) => /^(?:v-|x-|ng-|[:@*\[]|on[a-z])/.test(name) || /\{\{|\$\{/.test(value))
+    node.attrs.some(({ name, value }) => /^(?:v-|x-|ng-|[:@*[]|on[a-z])/.test(name) || /\{\{|\$\{/.test(value))
 }
 
 function ancestry(node: Element): Element[] {

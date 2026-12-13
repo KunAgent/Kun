@@ -30,15 +30,15 @@ afterEach(async () => {
 })
 
 it('shows and refreshes the selected Claude account without reading the system model list', async () => {
-  const saved = { id: 'work', name: 'Work', models: ['work-model'], credentialStatus: 'ready' as const }
-  const home = { ...saved, id: 'home', models: ['home-model'] }
+  const saved = { id: 'work', name: 'Work', models: ['work-model'], modelInfo: [{ id: 'work-model' }], credentialStatus: 'ready' as const }
+  const home = { ...saved, id: 'home', models: ['home-model'], modelInfo: [{ id: 'home-model' }] }
   useHarnessStore.setState({ claudeAccounts: [home, saved], models: { 'claude-code': { loading: false, models: ['system-model'] } } })
   const request = vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path, method) => {
     const refresh = method === 'POST'
     if (refresh) expect(path).toBe('/v1/harnesses/claude-code/accounts/work/models?expected_revision=7')
     else expect(path).toBe('/v1/harnesses/claude-code/accounts')
     return { ok: true, status: 200, body: JSON.stringify({ revision: refresh ? 8 : 7,
-      accounts: [home, refresh ? { ...saved, models: ['new-work-model'] } : saved] }) }
+      accounts: [home, refresh ? { ...saved, models: ['new-work-model'], modelInfo: [{ id: 'new-work-model' }] } : saved] }) }
   })
   const props = { row: { ...row, definition: { ...row.definition, id: 'claude-code' } }, entry: {},
     profile: { harnessId: 'claude-code', credentialMode: 'native-login' as const, providerId: 'work' },

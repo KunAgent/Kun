@@ -365,18 +365,19 @@ describe('race routes', () => {
     expect(decided.status).toBe(200)
     expect(JSON.parse(decided.body).race?.state).toBe('decided')
 
-    // discard-others requires confirm + decided state.
+    // discard-others requires confirm + decided state, and refuses bulk discard without per-workspace previews.
     expect(
       (await request('POST', '/v1/teams/races/race_1/discard-others', {})).status
     ).toBe(409)
     const dropped = await request(
       'POST', '/v1/teams/races/race_1/discard-others', { confirm: true }
     )
-    expect(dropped.status).toBe(200)
-    expect(discarded).toEqual(['tws_lose'])
-    expect(JSON.parse(dropped.body).discarded).toEqual([
-      { dispatchId: 'dsp_2', workspaceId: 'tws_lose', ok: true }
-    ])
+    expect(dropped.status).toBe(409)
+    expect(discarded).toEqual([])
+    expect(JSON.parse(dropped.body)).toMatchObject({
+      code: 'conflict',
+      message: 'refused: workspace_preview_required'
+    })
   })
 
   it('reconciles unfinished contenders at the exact deadline before deciding', async () => {

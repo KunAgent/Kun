@@ -48,7 +48,14 @@ describe('editDesignIcon', () => {
         const replaced = editDesignIcon(result.content, pick(result.content, 'svg'), svg)
         if (!replaced.ok) throw new Error(replaced.reason)
         // Preserving aria-hidden can change the order of SVG attributes.
-        expect(JSDOM.fragment(replaced.content).isEqualNode(JSDOM.fragment(source.replace(oldIcon, svg)))).toBe(true)
+        const actual = new JSDOM(replaced.content)
+        const expected = new JSDOM(source.replace(oldIcon, svg))
+        try {
+          expect(actual.window.document.body.isEqualNode(expected.window.document.body)).toBe(true)
+        } finally {
+          actual.window.close()
+          expected.window.close()
+        }
       } finally { dom.window.close() }
     }
   )

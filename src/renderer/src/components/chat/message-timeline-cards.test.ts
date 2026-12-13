@@ -1,6 +1,11 @@
 import { createElement, createRef } from 'react'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('react-dom', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-dom')>()
+  return { ...actual, createPortal: (node: unknown) => node }
+})
 import type { ToolBlock } from '../../agent/types'
 import i18n from '../../i18n'
 import { PlanBuildActions } from '../plan/PlanBuildActions'
@@ -116,12 +121,17 @@ describe('plan build actions', () => {
     vi.stubGlobal('window', {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
+      innerWidth: 1280,
+      innerHeight: 800,
+      setTimeout,
+      clearTimeout,
       setInterval,
       clearInterval,
       kunGui: {}
     })
     vi.stubGlobal('document', {
       visibilityState: 'visible',
+      body: {},
       addEventListener: vi.fn(),
       removeEventListener: vi.fn()
     })
@@ -146,7 +156,7 @@ describe('plan build actions', () => {
     const card = renderer!.root.findByProps({ 'data-review-plan-card': true })
     const actions = renderer!.root.findByProps({ 'data-plan-build-actions-variant': 'card' })
     const start = renderer!.root.findByProps({ 'data-plan-build-start': true })
-    expect(card.props.className).toContain('rounded-[22px]')
+    expect(card.props.className).toContain('rounded-card')
     expect(card.props.className).toContain('flex-col')
     expect(actions.props.className).toContain('flex-wrap')
 
@@ -231,13 +241,15 @@ describe('plan build actions', () => {
       ))
     })
 
-    const selects = () => renderer!.root.findAllByProps({ 'data-plan-worktree-select': true })
-      .filter((item) => item.type === 'select')
-    expect(selects().map((item) => item.props.value)).toEqual(['worktree', 'worktree'])
-    await act(async () => selects()[1]!.props.onChange({ target: { value: 'workspace' } }))
-    expect(selects().map((item) => item.props.value)).toEqual(['workspace', 'workspace'])
-    await act(async () => selects()[0]!.props.onChange({ target: { value: 'worktree' } }))
-    expect(selects().map((item) => item.props.value)).toEqual(['worktree', 'worktree'])
+    const triggers = () => renderer!.root
+      .findAll((item) => item.type === 'button' && Boolean(item.props['data-plan-worktree-trigger']))
+    expect(triggers().map((item) => item.props['data-plan-worktree-trigger'])).toEqual(['worktree', 'worktree'])
+    await act(async () => triggers()[1]!.props.onClick())
+    await act(async () => renderer!.root.findByProps({ 'data-plan-worktree-option': 'workspace' }).props.onClick())
+    expect(triggers().map((item) => item.props['data-plan-worktree-trigger'])).toEqual(['workspace', 'workspace'])
+    await act(async () => triggers()[0]!.props.onClick())
+    await act(async () => renderer!.root.findByProps({ 'data-plan-worktree-option': 'worktree' }).props.onClick())
+    expect(triggers().map((item) => item.props['data-plan-worktree-trigger'])).toEqual(['worktree', 'worktree'])
 
     act(() => renderer!.unmount())
   })

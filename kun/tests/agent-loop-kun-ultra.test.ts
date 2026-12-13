@@ -25,7 +25,7 @@ it('uses the selected model, reviews real tool results and deactivates Ultra on 
   const h = makeHarness(model, {
     compactor: new ContextCompactor({ softThreshold: 32_000, hardThreshold: 64_000 }),
     modelCapabilities: () => capability,
-    tools: [{ name: 'verify_changes', description: 'Check the fixture.', inputSchema: { type: 'object' }, policy: 'auto',
+    tools: [{ name: 'verify_changes', description: 'Check the fixture.', inputSchema: { type: 'object' }, policy: 'auto', toolKind: 'tool_call',
       execute: async () => ({ output: { status: 'skipped', checks: [] } }) }]
   })
   await bootstrapThread(h, { request: { prompt: 'Check the result', model: 'model', harnessId: 'kun', reasoningEffort: 'kun-ultra' } })

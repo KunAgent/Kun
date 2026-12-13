@@ -283,8 +283,10 @@ it('parses a non-streaming JSON response into chunks', async () => {
     ).toEqual({ text: 'hi' })
     expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.cacheHitTokens : 0).toBe(30)
     expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.cacheMissTokens : 0).toBe(20)
-    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.costUsd : 0).toBeGreaterThan(0)
-    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.costCny : 0).toBeGreaterThan(0)
+    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.costUsd : undefined).toBeUndefined()
+    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.costCny : undefined).toBeUndefined()
+    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.valueEstimateUsd : 0).toBeGreaterThan(0)
+    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.valueEstimateCny : 0).toBeGreaterThan(0)
     expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.cacheSavingsUsd : undefined).toBeUndefined()
     expect(
       completionChunk && completionChunk.kind === 'completed' ? completionChunk.stopReason : ''
@@ -377,8 +379,10 @@ it('prefers DeepSeek native prompt cache hit and miss counters', async () => {
     expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.cacheHitTokens : 0).toBe(930)
     expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.cacheMissTokens : 0).toBe(70)
     expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.cacheHitRate : 0).toBeCloseTo(0.93)
-    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.costUsd : 0).toBeCloseTo(0.000015204)
-    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.costCny : 0).toBeCloseTo(0.0001086)
+    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.costUsd : undefined).toBeUndefined()
+    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.costCny : undefined).toBeUndefined()
+    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.valueEstimateUsd : 0).toBeCloseTo(0.000015204)
+    expect(usageChunk && usageChunk.kind === 'usage' ? usageChunk.usage.valueEstimateCny : 0).toBeCloseTo(0.0001086)
   })
 
 it('sends tools in a canonical order for a stable cache prefix', async () => {

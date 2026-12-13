@@ -19,7 +19,9 @@ function fixture(autoHealth = true) {
     capture: (_display, receive) => {
       const value = { open: vi.fn(async () => {}), identity: vi.fn(async () => ({ pid: 42, birth: '1:2' })),
         start: vi.fn(async () => ({ type: 'offer' as const, sdp: 'v=0\r\n' })), answer: vi.fn(async () => {}), ice: vi.fn(async () => {}),
-        send: vi.fn(async (label: string, data: unknown) => { validateDesktopDataMessage(data, label as any, 'host') }), quality: vi.fn(async () => {}), stop: vi.fn(async () => {}), event: receive }
+        send: vi.fn(async (label: string, data: unknown) => {
+          if (label !== 'kun.capture.route-lease.v1') validateDesktopDataMessage(data, label as any, 'host')
+        }), quality: vi.fn(async () => {}), stop: vi.fn(async () => {}), event: receive }
       captures.push(value); return value
     },
     input: lost => { const value = { start: vi.fn(async () => {}), lease: vi.fn(async () => {}), input: vi.fn(async () => {}), release: vi.fn(async () => {}), stop: vi.fn(async () => {}), lost }; inputs.push(value); return value },

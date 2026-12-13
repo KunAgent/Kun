@@ -48,7 +48,10 @@ it('keeps only files changed during the command and pins them across timeline pa
     const background = createBashLocalTool({ backgroundShellDataDir: root, backgroundShell: {
       onSessionSettled: (_record, changed) => resolve(changed)
     } })
-    const started = await background.execute({ command: 'echo late > late.txt', background: true }, context)
+    const started = await background.execute({
+      command: `node -e "setTimeout(() => require('node:fs').writeFileSync('late.txt', 'late'), 200)"`,
+      background: true
+    }, context)
     expect(started.output).toMatchObject({ status: "running" })
     expect(await settled).toEqual(['late.txt'])
   } finally { await rm(root, { recursive: true, force: true }) }
