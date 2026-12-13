@@ -6,7 +6,6 @@ import {
   Download,
   ExternalLink,
   Laptop,
-  RefreshCw,
   RotateCcw,
   Server,
   ShieldCheck
@@ -47,7 +46,6 @@ function OfflineState({ message }: { message: string }): ReactElement {
 export function ColabVariablesTab({ runtime }: { runtime: ColabNotebookRuntime }): ReactElement {
   const { t } = useTranslation('common')
   const variables = useColabNotebookStore((s) => s.variables)
-  const variablesLoading = useColabNotebookStore((s) => s.variablesLoading)
   const loadVariables = useColabNotebookStore((s) => s.loadVariables)
   const sessionId = runtime.activeSessionId
 
@@ -60,48 +58,36 @@ export function ColabVariablesTab({ runtime }: { runtime: ColabNotebookRuntime }
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-colab-tab-pane="variables">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-ds-border/70 px-3.5 text-[12px]">
-        <span className="font-medium text-ds-muted">
-          {t('colabNb.variablesTitle')}
-          {variables.length > 0 ? (
-            <span className="ml-1.5 rounded bg-ds-hover px-1.5 py-0.5 font-mono text-[10.5px] text-ds-ink">
-              {variables.length}
-            </span>
-          ) : null}
-        </span>
-        <button
-          type="button"
-          className={iconButton}
-          disabled={variablesLoading}
-          title={t('colabNb.refresh')}
-          aria-label={t('colabNb.refresh')}
-          onClick={() => void loadVariables(sessionId)}
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${variablesLoading ? 'animate-spin' : ''}`} />
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-2">
-        {variables.length === 0 ? (
-          <p className="py-6 text-center text-[12px] text-ds-faint">{t('colabNb.variablesEmpty')}</p>
-        ) : (
-          <div className="divide-y divide-ds-border/60">
-            {variables.map((item) => (
-              <div
-                key={item.name}
-                className="flex items-center justify-between gap-2 py-2 text-[12px]"
-              >
-                <span className="min-w-0 truncate font-mono font-medium text-ds-ink" title={item.name}>
-                  {item.name}
-                </span>
-                <span className="max-w-[58%] shrink-0 truncate font-mono text-[11px] text-ds-muted">
-                  {item.summary ? `${item.typeName} · ${item.summary}` : item.typeName}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+    <div className="min-h-0 flex-1 overflow-y-auto p-3.5" data-colab-tab-pane="variables">
+      <p className="mb-3 text-[12px] leading-relaxed text-ds-muted">
+        {t('colabNb.variablesDescription')}
+      </p>
+      {variables.length === 0 ? (
+        <p className="rounded-[10px] border border-ds-border px-3 py-6 text-center text-[12px] text-ds-muted">
+          {t('colabNb.variablesEmpty')}
+        </p>
+      ) : (
+        <div className="overflow-hidden rounded-[10px] border border-ds-border">
+          <table aria-label={t('colabNb.variablesTitle')} className="w-full table-fixed text-left text-[12px]">
+            <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11px] text-ds-muted">
+              <tr>
+                <th scope="col" className="w-[30%] break-words px-2.5 py-2 font-medium">{t('colabNb.colName')}</th>
+                <th scope="col" className="w-[30%] break-words px-2.5 py-2 font-medium">{t('colabNb.variableType')}</th>
+                <th scope="col" className="break-words px-2.5 py-2 font-medium">{t('colabNb.variableSummary')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ds-border-muted font-mono">
+              {variables.map(({ name, typeName, summary }) => (
+                <tr key={name}>
+                  <th scope="row" className="truncate px-2.5 py-2.5 font-medium text-ds-ink" title={name}>{name}</th>
+                  <td className="truncate px-2.5 py-2.5 text-[11px] text-ds-muted" title={typeName}>{typeName}</td>
+                  <td className="truncate px-2.5 py-2.5 text-[11px] text-ds-muted" title={summary || undefined}>{summary || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   )
 }

@@ -1,7 +1,3 @@
-import type { Rectangle } from 'electron'
-import type {
-  BrowserUseMode
-} from '../../shared/browser-use'
 import type { KunBrowserUseSettingsV1 } from '../../shared/app-settings'
 import {
   BrowserUseToolResult,
@@ -18,7 +14,17 @@ import {
   sanitizeBrowserUseUrl
 } from './network-policy'
 import { BrowserUseManagerFoundation } from './browser-use-manager-foundation'
-import { attachBrowserUseView, detachBrowserUseView } from './browser-use-mounted-view'
+import {
+  attachBrowserUseView,
+  detachBrowserUseView,
+  syncBrowserUseViewZoom
+} from './browser-use-mounted-view'
+import {
+  cancelBrowserUsePreviewEscape,
+  captureBrowserUsePreviewPage,
+  forwardBrowserUsePreviewMouse,
+  resetBrowserUsePreviewPointer
+} from './browser-use-preview-pointer'
 import {
   BACKGROUND_VIEW_BOUNDS,
   BrowserUseOperationAbortedError,
@@ -38,7 +44,6 @@ import {
   randomToken,
   resultError,
   resultOk,
-  roundRect,
   safeOrigin,
   sanitizePageTitle,
   withBrowserUseDeadline,
@@ -337,18 +342,26 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
         if (origin) void this.queueOriginNavigation(entry, url)
       }
     })
-    guest.on('before-input-event', (event) => {
+    guest.on('before-input-event', (event, input) => {
       if (entry.controlOwner === 'agent' && !entry.agentInputDispatchActive) {
         event.preventDefault()
+        if (input?.type === 'keyDown' && input.key === 'Escape') {
+          cancelBrowserUsePreviewEscape(entry, tab)
+        }
       }
     })
-    guest.on('before-mouse-event', (event) => {
+    guest.on('before-mouse-event', (event, input) => {
       if (entry.controlOwner === 'agent' && !entry.agentInputDispatchActive) {
         event.preventDefault()
+        if (ownsTab()) forwardBrowserUsePreviewMouse(entry, tab, input)
       }
     })
-    guest.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
-      if (isMainFrame && ownsTab()) this.invalidateDocument(entry, 'navigation')
+    guest.on('blur', () => resetBrowserUsePreviewPointer(entry, tab))
+    guest.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && ownsTab()) {
+        if (!isInPlace) resetBrowserUsePreviewPointer(entry, tab)
+        this.invalidateDocument(entry, 'navigation')
+      }
     })
     guest.on('did-start-loading', () => {
       if (!ownsTab()) return
@@ -368,7 +381,23 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
       this.publish(entry)
     })
     guest.on('did-navigate', () => {
-      if (ownsTab()) this.publish(entry)
+      if (!ownsTab()) return
+      // Electron drops setZoomFactor before the first navigation commits and
+      // restores Chromium's per-host HostZoomMap zoom on commit (including stale
+      // PiP zoom after docking). Force-push again on dom-ready because the
+      // initial renderer layout can still lag at 100% after getZoomFactor matches.
+      if (entry.activeTabId === tab.id) syncBrowserUseViewZoom(entry, tab, true)
+      this.publish(entry)
+    })
+    guest.on('dom-ready', () => {
+      if (ownsTab() && entry.activeTabId === tab.id) {
+        syncBrowserUseViewZoom(entry, tab, true)
+      }
+    })
+    guest.on('did-finish-load', () => {
+      if (ownsTab() && entry.activeTabId === tab.id) {
+        syncBrowserUseViewZoom(entry, tab)
+      }
     })
     guest.on('did-navigate-in-page', () => {
       if (ownsTab()) this.publish(entry)
@@ -386,6 +415,7 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
     })
     guest.on('render-process-gone', () => {
       if (!ownsTab()) return
+      resetBrowserUsePreviewPointer(entry, tab)
       tab.error = 'Browser page process exited.'
       entry.reason = tab.error
       entry.lifecycle = 'error'
@@ -400,6 +430,7 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
       this.publish(entry)
     })
     guest.once('destroyed', () => {
+      resetBrowserUsePreviewPointer(entry, tab)
       entry.tabs.delete(tab.id)
       if (entry.activeTabId === tab.id) entry.activeTabId = undefined
     })
@@ -461,7 +492,7 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
         }
       })
       this.assertOperationActive(entry, signal, tab, documentGeneration)
-      const image = await tab.view.webContents.capturePage()
+      const image = await this.capturePage(entry, tab, signal, documentGeneration)
       this.assertOperationActive(entry, signal, tab, documentGeneration)
       await tab.view.webContents.debugger.sendCommand('Overlay.hideHighlight')
       this.assertOperationActive(entry, signal, tab, documentGeneration)
@@ -655,6 +686,16 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
     }
   }
 
+  private capturePage(
+    entry: BrowserSessionEntry, tab: BrowserTab, signal: AbortSignal, documentGeneration: number
+  ) {
+    const contents = tab.view.webContents
+    return captureBrowserUsePreviewPage(entry, contents, () => {
+      this.assertOperationActive(entry, signal, tab, documentGeneration)
+      return contents.capturePage()
+    })
+  }
+
   protected async screenshot(
     entry: BrowserSessionEntry,
     signal: AbortSignal
@@ -662,8 +703,7 @@ export abstract class BrowserUseManagerNavigation extends BrowserUseManagerFound
     const tab = this.requireActiveTab(entry)
     const documentGeneration = entry.documentGeneration
     try {
-      this.assertOperationActive(entry, signal, tab, documentGeneration)
-      const image = await tab.view.webContents.capturePage()
+      const image = await this.capturePage(entry, tab, signal, documentGeneration)
       this.assertOperationActive(entry, signal, tab, documentGeneration)
       const size = image.getSize()
       const max = this.options.settings().maxImageDimension

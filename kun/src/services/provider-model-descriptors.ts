@@ -25,13 +25,15 @@ export type ModelDiscoveryResult = {
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
-const EFFORTS: Record<string, ModelReasoningEffort> = {
+const STANDARD_EFFORTS: Record<string, ModelReasoningEffort> = {
   auto: 'auto', none: 'off', off: 'off', minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'max', max: 'max'
 }
 
 /** Preserve wire values separately; choosing max must not turn Codex xhigh into low. */
 export function parseNativeReasoning(values: unknown, defaultValue: unknown,
-  protocol: ModelReasoningCapabilityMetadata['requestProtocol']): ModelReasoningCapabilityMetadata | undefined {
+  protocol: ModelReasoningCapabilityMetadata['requestProtocol'], allowPersistent = false): ModelReasoningCapabilityMetadata | undefined {
+  const EFFORTS: Record<string, ModelReasoningEffort> = allowPersistent && protocol === 'openai-responses'
+    ? { ...STANDARD_EFFORTS, persistent: 'persistent' } : STANDARD_EFFORTS
   if (!Array.isArray(values)) return undefined
   const native = [...new Set(values.slice(0, 32).flatMap((entry) => {
     const value = typeof entry === 'string' ? entry : record(entry).effort
@@ -48,7 +50,7 @@ export function parseNativeReasoning(values: unknown, defaultValue: unknown,
 }
 
 /** Only explicit provider fields become observations; absent capabilities remain absent. */
-export function parseProviderModelDescriptor(value: unknown, protocol: ModelReasoningCapabilityMetadata['requestProtocol'] = 'none'): DiscoveredModelProfile {
+export function parseProviderModelDescriptor(value: unknown, protocol: ModelReasoningCapabilityMetadata['requestProtocol'] = 'none', codexSubscription = false): DiscoveredModelProfile {
   const row = record(value), limits = record(row.limit), profile: DiscoveredModelProfile = {}
   const issues: NonNullable<DiscoveredModelProfile['metadataIssues']> = []
   if (typeof row.name === 'string' && row.name.trim() && row.name.length <= 256) profile.name = row.name.trim()
@@ -85,7 +87,8 @@ export function parseProviderModelDescriptor(value: unknown, protocol: ModelReas
   const parsedReasoning = parseNativeReasoning(
     row.supported_reasoning_levels ?? row.reasoning_efforts ?? effort.supported_levels,
     row.default_reasoning_level ?? row.default_reasoning_effort ?? effort.default_level,
-    reasoningProtocol
+    reasoningProtocol,
+    codexSubscription && profile.supportsReasoning !== false && Array.isArray(row.supported_reasoning_levels)
   )
   const reasoning = parsedReasoning && hasEffortLevels && parsedReasoning.requestProtocol === 'deepseek-chat-completions' &&
     !parsedReasoning.supportedEfforts.includes('off')
@@ -101,10 +104,8 @@ export function parseProviderModelDescriptor(value: unknown, protocol: ModelReas
       profile.supportsReasoning = reasoning.nativeEfforts.some((effort) => effort !== 'off' && effort !== 'none')
     }
   }
-  if (Array.isArray(row.service_tiers)) profile.serviceTiers = [...new Set<ModelServiceTier>(row.service_tiers.flatMap((value) => {
-    const id = typeof value === 'string' ? value : record(value).id
-    return id === 'priority' || id === 'flex' ? [id as ModelServiceTier] : []
-  }))]
+  const serviceTiers = discoveredServiceTiers(row)
+  if (serviceTiers) profile.serviceTiers = serviceTiers
   if (issues.length) profile.metadataIssues = issues
   profile.evidence = metadataEvidence(profile, 'provider', new Date().toISOString())
   for (const field of MODEL_METADATA_FIELDS) if (profile[field] !== undefined) {
@@ -124,6 +125,28 @@ export function parseProviderModelDescriptor(value: unknown, protocol: ModelReas
 }
 
 const CODEX_DEFAULT_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh']
+const DISCOVERED_SERVICE_TIERS = ['priority', 'flex', 'ultrafast'] as const
+
+/**
+ * Codex advertises speed on `service_tiers` (`priority` is Fast, `ultrafast`
+ * is Ultrafast). `additional_speed_tiers` is the older list and only applies
+ * when `service_tiers` itself is absent; an empty `service_tiers` array is an
+ * explicit "no tiers" answer. `fast` is the legacy alias of `priority`.
+ */
+function discoveredServiceTiers(row: Record<string, unknown>): ModelServiceTier[] | undefined {
+  const source = row.service_tiers
+  if (!Array.isArray(source)) {
+    // Codex uses the deprecated list for Fast only, never for Ultrafast.
+    if (!Array.isArray(row.additional_speed_tiers)) return undefined
+    return row.additional_speed_tiers.some((tier) => tier === 'fast' || tier === 'priority') ? ['priority'] : []
+  }
+  return [...new Set(source.flatMap((value) => {
+    const raw = typeof value === 'string' ? value : record(value).id
+    const id = typeof raw === 'string' ? raw.trim() : ''
+    const canonical = id === 'fast' ? 'priority' : id
+    return (DISCOVERED_SERVICE_TIERS as readonly string[]).includes(canonical) ? [canonical as ModelServiceTier] : []
+  }))]
+}
 
 export function parseCodexModelDescriptors(body: string): ModelDiscoveryResult {
   const root = record(JSON.parse(body))
@@ -134,8 +157,17 @@ export function parseCodexModelDescriptors(body: string): ModelDiscoveryResult {
     if (typeof row.slug !== 'string' || row.visibility !== 'list') continue
     const id = row.slug.trim()
     if (!id || id.length > 512 || profiles[id]) continue
-    const profile = parseProviderModelDescriptor(row, 'openai-responses')
+    const profile = parseProviderModelDescriptor(row, 'openai-responses', true)
     if (row.use_responses_lite === true) profile.responsesMode = 'lite'
+    // Keep numeric timing only. Catalog text is not trusted developer guidance.
+    if (profile.reasoning?.supportedEfforts.includes('persistent')) {
+      const budget = record(record(row.model_messages).persistent_turn_budget)
+      const valid = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 0xffffffff
+      if (valid(budget.budget_seconds)) profile.reasoning.persistentBudget = {
+        seconds: budget.budget_seconds,
+        ...(valid(budget.refresh_interval_seconds) ? { refreshSeconds: budget.refresh_interval_seconds } : {})
+      }
+    }
     // Newer catalog rows can omit the level list; Responses accepts these for every listed model, so don't leave the picker on Auto alone.
     if (!profile.reasoning && profile.supportsReasoning !== false) {
       profile.reasoning = parseNativeReasoning(CODEX_DEFAULT_REASONING_LEVELS, 'medium', 'openai-responses')

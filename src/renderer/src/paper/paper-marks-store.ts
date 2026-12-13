@@ -110,15 +110,6 @@ export function removePaperHighlight(id: string): void {
   }))
 }
 
-export function setPaperHighlightComment(id: string, comment: string): void {
-  usePaperMarksStore.setState((state) => ({
-    items: state.items.map((item) =>
-      item.id === id ? { ...item, comment: comment || undefined, updatedAt: new Date().toISOString() } : item
-    ),
-    dirty: true
-  }))
-}
-
 /**
  * R2.4 visual marks live in `cards` (per-id files), not annotations.json.
  * Upserts mark the store dirty so the debounced flush persists them; the

@@ -2,7 +2,7 @@ import type { ModelStreamChunk } from '../../ports/model-client.js'
 import type { UsageSnapshot } from '../../contracts/usage.js'
 import { resolveModelEndpointUrl, type ModelEndpointFormat } from '../../contracts/model-endpoint-format.js'
 import { DEFAULT_MODEL_STREAM_LIMITS, ModelStreamResourceBudget, ModelStreamResourceLimitError, type ModelStreamLimits } from './model-stream-resource-budget.js'
-import type { ChatCompletionResponse, ChatMessage, StreamReadResult } from './compat-model-types.js'
+import type { StreamReadResult } from './compat-model-types.js'
 import { modelFailureMetadata } from './failure-reason.js'
 
 export function mergeStreamFinishReason(current: string | null, next: string): string {
@@ -54,11 +54,6 @@ export function buildModelEndpointUrl(baseUrl: string, endpointFormat: ModelEndp
 
 export function exactModelEndpointUrl(baseUrl: string): string {
   return resolveModelEndpointUrl(baseUrl, 'custom_endpoint', 'generate')
-}
-
-
-export function buildChatCompletionsUrl(baseUrl: string): string {
-  return buildModelEndpointUrl(baseUrl, 'chat_completions')
 }
 
 export function modelPayloadError(payload: Record<string, unknown>): { message: string; code?: string } | null {
@@ -161,6 +156,23 @@ function recordString(value: unknown, key: string): string {
   return typeof target === 'string' ? target : ''
 }
 
+function mergeUsageCost(
+  currentCost: number | undefined,
+  nextCost: number | undefined,
+  outputOnlyDelta: boolean,
+  currentCompletion: number,
+  nextCompletion: number,
+  mergedCompletion: number
+): number | undefined {
+  if (!outputOnlyDelta) return nextCost ?? currentCost
+  if (currentCost === undefined) return nextCost
+  if (nextCost === undefined) return currentCost
+  if (nextCompletion <= 0 || mergedCompletion <= currentCompletion) return currentCost
+  const incrementalRatio = (mergedCompletion - currentCompletion) / nextCompletion
+  const combined = currentCost + nextCost * incrementalRatio
+  return Number.isFinite(combined) ? Math.max(currentCost, combined) : currentCost
+}
+
 export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSnapshot): UsageSnapshot {
   if (!current) return next
   const promptTokens = next.promptTokens || current.promptTokens
@@ -168,6 +180,29 @@ export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSn
   const totalTokens = next.totalTokens > 0 && next.promptTokens > 0
     ? next.totalTokens
     : promptTokens + completionTokens
+  const outputOnlyDelta =
+    current.promptTokens > 0 &&
+    next.promptTokens === 0 &&
+    (next.cacheHitTokens ?? 0) === 0 &&
+    (next.cacheMissTokens ?? 0) === 0 &&
+    (next.cacheWriteTokens ?? 0) === 0
+  const hasCacheWrite = current.cacheWriteTokens !== undefined || next.cacheWriteTokens !== undefined
+  const valueEstimateUsd = mergeUsageCost(
+    current.valueEstimateUsd,
+    next.valueEstimateUsd,
+    outputOnlyDelta,
+    current.completionTokens,
+    next.completionTokens,
+    completionTokens
+  )
+  const valueEstimateCny = mergeUsageCost(
+    current.valueEstimateCny,
+    next.valueEstimateCny,
+    outputOnlyDelta,
+    current.completionTokens,
+    next.completionTokens,
+    completionTokens
+  )
   return {
     ...current,
     ...next,
@@ -177,9 +212,28 @@ export function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSn
     cachedTokens: Math.max(current.cachedTokens ?? 0, next.cachedTokens ?? 0),
     cacheHitTokens: Math.max(current.cacheHitTokens ?? 0, next.cacheHitTokens ?? 0),
     cacheMissTokens: Math.max(current.cacheMissTokens ?? 0, next.cacheMissTokens ?? 0),
+    ...(hasCacheWrite
+      ? { cacheWriteTokens: Math.max(current.cacheWriteTokens ?? 0, next.cacheWriteTokens ?? 0) }
+      : {}),
     cacheHitRate: next.cacheHitRate ?? current.cacheHitRate,
-    costUsd: next.costUsd ?? current.costUsd,
-    costCny: next.costCny ?? current.costCny
+    costUsd: mergeUsageCost(
+      current.costUsd,
+      next.costUsd,
+      outputOnlyDelta,
+      current.completionTokens,
+      next.completionTokens,
+      completionTokens
+    ),
+    costCny: mergeUsageCost(
+      current.costCny,
+      next.costCny,
+      outputOnlyDelta,
+      current.completionTokens,
+      next.completionTokens,
+      completionTokens
+    ),
+    ...(valueEstimateUsd !== undefined ? { valueEstimateUsd } : {}),
+    ...(valueEstimateCny !== undefined ? { valueEstimateCny } : {})
   }
 }
 
@@ -264,13 +318,6 @@ export {
   shouldRetryWithoutSamplingParams,
   stripSamplingFromBody
 } from './fixed-sampling.js'
-
-export function reasoningFromMessage(message: ChatCompletionResponse['choices'][number]['message'] | undefined): string {
-  if (!message) return ''
-  const value = message.reasoning_content ??
-    (message as ChatMessage & { reasoning?: unknown }).reasoning
-  return typeof value === 'string' ? value : ''
-}
 
 export function normalizeStreamIdleTimeoutMs(value: number | undefined): number {
   if (value === undefined) return DEFAULT_STREAM_IDLE_TIMEOUT_MS

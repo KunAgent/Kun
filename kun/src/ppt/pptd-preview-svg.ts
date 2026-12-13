@@ -23,16 +23,6 @@ import {
 } from './pptd-preview-paint.js'
 import { escapeXml, mergePptdTextStyle, pptdRichTextToXhtml, pptdTextStyleCss } from './pptd-preview-text.js'
 
-/**
- * Built-in PPTD page renderer for review previews and direction samples.
- *
- * It draws every page straight from the editable PPTD project into a
- * self-contained SVG (fonts from the system, project images inlined), so the
- * PPT workflow needs neither an image-generation model nor an external
- * editor to show what the exported deck will look like.
- */
-export const PPTD_PREVIEW_RENDERER = 'kun-pptd-svg@1'
-
 export type PptdPreviewPage = {
   index: number
   /** Manifest page path, e.g. pages/1_cover.page. */

@@ -1,7 +1,8 @@
 import { useCallback, useId, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, SlidersHorizontal } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
+import { KubaiSliders as SlidersHorizontal } from '../icons/kubai-main-icons'
 import { useHarnessStore } from '../../store/harness-store'
 import {
   effectiveSettingValue,

@@ -1,6 +1,24 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { toLayoutPx } from '../../lib/body-zoom'
+import { useChatFindStore } from './chat-find'
+import './user-message-fold.css'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle2, ChevronDown, ChevronRight, CircleAlert, File, HelpCircle, Layers3, MessageSquareQuote, PencilLine, Sparkles, Users } from 'lucide-react'
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  CircleAlert,
+  File,
+  MessageSquareQuote,
+  Users
+} from 'lucide-react'
+import {
+  KubaiCircleHelp as HelpCircle,
+  KubaiLayers as Layers3,
+  KubaiSparkles as Sparkles,
+  KubaiSquarePen as PencilLine
+} from '../icons/kubai-main-icons'
 import type { ChatBlock, RuntimeDisclosureMetadata } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import { parseWritePromptForDisplay } from '../../write/quoted-selection'
@@ -324,6 +342,78 @@ export function WorkerUpdateNoticeBubble({
   )
 }
 
+const PREVIEW_LINES = 11
+
+function UserMessageText({ text, blockId }: { text: string; blockId: string }): ReactElement {
+  const { t } = useTranslation('common')
+  const contentId = useId()
+  const body = useRef<HTMLDivElement>(null)
+  const [long, setLong] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const threadId = useChatStore((state) => state.activeThreadId)
+  const findNonce = useChatFindStore(({ jump }) =>
+    jump?.blockId === blockId && jump.threadId === threadId ? jump.nonce : null
+  )
+
+  useLayoutEffect(() => {
+    const node = body.current
+    if (!node) return
+    // Observe the unclipped child so wrapping changes remain measurable.
+    const measure = (): void => {
+      if (typeof getComputedStyle !== 'function') return
+      const line = parseFloat(getComputedStyle(node).lineHeight)
+      setLong(node.offsetHeight > line * PREVIEW_LINES + 1)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [text])
+
+  function resize(open: boolean): void {
+    const node = body.current
+    if (!node) return
+    node.dispatchEvent(new CustomEvent('kun:timeline-manual-resize', { bubbles: true }))
+    if (!open) {
+      const viewport = node.closest<HTMLElement>('.ds-no-drag.overflow-y-auto')
+      if (viewport) {
+        const top = (node.closest('.ds-user-message-bubble') ?? node).getBoundingClientRect().top
+        const delta = toLayoutPx(top - viewport.getBoundingClientRect().top)
+        if (delta < 0) viewport.scrollTop += delta - 12
+      }
+    }
+    setExpanded(open)
+  }
+
+  useLayoutEffect(() => {
+    if (findNonce !== null && long) resize(true)
+  }, [findNonce, long])
+
+  const folded = long && !expanded
+  const Arrow = expanded ? ChevronUp : ChevronDown
+  return (
+    <div className="relative">
+      <div id={contentId} className={folded ? 'ds-user-text-preview' : undefined}
+        style={folded ? { maxHeight: `${PREVIEW_LINES}lh` } : undefined}>
+        <div ref={body} className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-left">
+          {text}
+        </div>
+      </div>
+      {long ? (
+        <button type="button" aria-controls={contentId} aria-expanded={expanded}
+          onClick={() => resize(!expanded)}
+          className={`ds-user-text-toggle flex select-none items-center justify-center gap-1 whitespace-nowrap rounded-full border border-ds-border bg-ds-card px-3 py-1 text-xs font-medium text-ds-ink shadow-sm transition-opacity focus-visible:outline-accent motion-reduce:transition-none ${
+            expanded ? 'mx-auto mt-2' : 'absolute bottom-0 left-1/2 -translate-x-1/2'
+          }`}>
+          {expanded ? t('writePaperDiscoverShowLess') : t('writePaperDiscoverShowMore')}
+          <Arrow aria-hidden="true" className="h-4 w-4" />
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
 /**
  * User message bubble with hover affordance to rewind/edit. Click the rewind
  * pill, the bubble flips into a textarea, and Resend submits an edited
@@ -450,9 +540,7 @@ export function UserMessageBubble({
         ) : (
           <>
           <SentMessageQuotes quotes={messageQuotes} />
-          <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-left">
-            {displayText}
-          </div>
+          <UserMessageText blockId={block.id} text={displayText} />
           {composerQuotes.length > 0 ? (
             <div className="mt-2.5 flex flex-col gap-2">
               <div className="flex items-center gap-1.5 text-[12px] font-medium text-ds-muted">

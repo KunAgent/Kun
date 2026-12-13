@@ -2,6 +2,7 @@ import type { ChatBlock, GeneratedFileReference } from '../../agent/types'
 import type { DesignImagePlacementTarget } from '../../agent/design-task-profile'
 import { isWorkspaceGeneratedImagePath } from '@shared/generated-image-path'
 import { isImplicitImageSlot, type CanvasDocument } from './canvas-types'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export type GeneratedImageFallbackTarget = { id: string; imageUrl: string }
 export type GeneratedImageResult = {
@@ -113,10 +114,6 @@ function latestGeneratedImageMarkdownPath(text: string): string | null {
     if (path && isGeneratedImagePath(path)) latest = path
   }
   return latest
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function generatedImageUrlAliasesForTurn(blocks: readonly ChatBlock[]): Map<string, string> {

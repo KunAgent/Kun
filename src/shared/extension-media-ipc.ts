@@ -1,12 +1,8 @@
 import {
   GeneratedArtifactIdSchema,
   MediaHandleIdSchema,
-  MediaLeaseIdSchema,
   MediaMetadataSchema,
   MediaPickFilesRequestSchema,
-  MediaPickFilesResultSchema,
-  MediaPickSaveTargetRequestSchema,
-  MediaPickSaveTargetResultSchema,
   MediaResourceLeaseSchema
 } from '@kun/extension-api'
 import { z } from 'zod'
@@ -59,23 +55,6 @@ export const ExtensionMediaPickFilesIpcRequestSchema = z.strictObject({
   sessionNonce: extensionSessionNonceSchema,
   request: MediaPickFilesRequestSchema
 })
-export type ExtensionMediaPickFilesIpcRequest = z.input<
-  typeof ExtensionMediaPickFilesIpcRequestSchema
->
-
-/** View -> Main request. It deliberately contains no destination path. */
-export const ExtensionMediaPickSaveTargetIpcRequestSchema = z.strictObject({
-  sessionId: extensionSessionIdSchema,
-  sessionNonce: extensionSessionNonceSchema,
-  request: MediaPickSaveTargetRequestSchema
-})
-export type ExtensionMediaPickSaveTargetIpcRequest = z.input<
-  typeof ExtensionMediaPickSaveTargetIpcRequestSchema
->
-
-export const ExtensionMediaPickFilesIpcResultSchema = MediaPickFilesResultSchema
-export const ExtensionMediaPickSaveTargetIpcResultSchema = MediaPickSaveTargetResultSchema
-
 /**
  * Main -> Kun only. Raw paths and the protected operation token MUST NOT be
  * returned to the workbench renderer or Extension View.
@@ -95,17 +74,9 @@ export const ExtensionMediaSelectionRegistrationRequestSchema = z.strictObject({
     .min(1)
     .max(128)
 })
-export type ExtensionMediaSelectionRegistrationRequest = z.infer<
-  typeof ExtensionMediaSelectionRegistrationRequestSchema
->
-
 export const ExtensionMediaSelectionRegistrationResultSchema = z.strictObject({
   selections: z.array(MediaMetadataSchema).min(1).max(128)
 })
-export type ExtensionMediaSelectionRegistrationResult = z.infer<
-  typeof ExtensionMediaSelectionRegistrationResultSchema
->
-
 export const ExtensionMediaFileIdentitySchema = z.strictObject({
   byteSize: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   modifiedAtMs: z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER),
@@ -113,16 +84,6 @@ export const ExtensionMediaFileIdentitySchema = z.strictObject({
   inode: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional()
 })
 export type ExtensionMediaFileIdentity = z.infer<typeof ExtensionMediaFileIdentitySchema>
-
-/** Main -> Kun request to resolve a handle for one authenticated View. */
-export const ExtensionMediaLeaseCreationRequestSchema = z.strictObject({
-  binding: ExtensionMediaViewBindingSchema,
-  handleId: MediaHandleIdSchema,
-  requestedTtlMs: z.number().int().min(1_000).max(60 * 60 * 1_000).optional()
-})
-export type ExtensionMediaLeaseCreationRequest = z.infer<
-  typeof ExtensionMediaLeaseCreationRequestSchema
->
 
 /**
  * Kun -> Main only. `absolutePath` is consumed by the Main lease resolver and
@@ -136,15 +97,7 @@ export const ExtensionMediaLeaseRegistrationSchema = z.strictObject({
   fileIdentity: ExtensionMediaFileIdentitySchema,
   expiresAt: z.string().datetime()
 })
-export type ExtensionMediaLeaseRegistration = z.infer<
-  typeof ExtensionMediaLeaseRegistrationSchema
->
-
 export const ExtensionMediaLeaseCreationResultSchema = MediaResourceLeaseSchema
-export type ExtensionMediaLeaseCreationResult = z.infer<
-  typeof ExtensionMediaLeaseCreationResultSchema
->
-
 /** Kun -> Main only. The absolute path is consumed by the desktop action. */
 export const ExtensionArtifactResolutionSchema = z.strictObject({
   artifactId: GeneratedArtifactIdSchema,
@@ -152,10 +105,6 @@ export const ExtensionArtifactResolutionSchema = z.strictObject({
   displayName: z.string().trim().min(1).max(256),
   mimeType: safeMimeTypeSchema
 })
-export type ExtensionArtifactResolution = z.infer<
-  typeof ExtensionArtifactResolutionSchema
->
-
 export const ExtensionMediaLeaseRevocationReasonSchema = z.enum([
   'released',
   'expired',
@@ -174,19 +123,6 @@ export const ExtensionMediaLeaseRevocationReasonSchema = z.enum([
 export type ExtensionMediaLeaseRevocationReason = z.infer<
   typeof ExtensionMediaLeaseRevocationReasonSchema
 >
-
-export const ExtensionMediaLeaseRevocationRequestSchema = z.strictObject({
-  leaseId: MediaLeaseIdSchema,
-  binding: ExtensionMediaViewBindingSchema.optional(),
-  reason: ExtensionMediaLeaseRevocationReasonSchema
-})
-export type ExtensionMediaLeaseRevocationRequest = z.infer<
-  typeof ExtensionMediaLeaseRevocationRequestSchema
->
-
-export const ExtensionMediaLeaseRevocationResultSchema = z.strictObject({
-  released: z.boolean()
-})
 
 export const ExtensionMediaDiagnosticsSchema = z.strictObject({
   scheme: z.literal('kun-media'),

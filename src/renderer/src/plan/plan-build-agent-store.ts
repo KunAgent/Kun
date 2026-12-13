@@ -1,7 +1,7 @@
 import { isAntigravityOrchestrator } from '@kun/provider-catalog'
 import { create } from 'zustand'
 import type { AgentDispatchAssignmentRoute } from '@shared/agent-dispatch'
-import { MODEL_REASONING_EFFORTS } from '@shared/app-settings-types-provider'
+import { TurnReasoningEffortSchema } from '@shared/app-settings-types-provider'
 
 /**
  * Agent + model the user picked to execute a plan, keyed by plan id. The
@@ -121,7 +121,7 @@ export function planBuildHandoffForThread(
 /** Normalize the persisted/composer string at the shared route contract boundary. */
 export function normalizePlanBuildReasoningEffort(value: string | undefined): PlanBuildRoute['reasoningEffort'] {
   const normalized = value?.trim().toLowerCase()
-  return MODEL_REASONING_EFFORTS.find((effort) => effort === normalized)
+  return TurnReasoningEffortSchema.safeParse(normalized).data
 }
 
 /** Effort the turn should request; `auto` and blanks leave it to the Agent. */

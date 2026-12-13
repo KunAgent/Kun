@@ -115,8 +115,26 @@ jobs:
       - name: Install root dependencies
         run: npm ci
 
+      - name: Set up Rust and Cargo for the native Service Manager
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
+
       - name: Build Linux AppImage
         run: npm run dist:linux
+
+      - name: Test opt-in native Service Manager (Linux x64)
+        working-directory: kun
+        env:
+          KUN_TEST_NATIVE_MANAGER_BIN: ${{ github.workspace }}/dist/linux-unpacked/resources/native/kun-service-manager
+          KUN_TEST_MANAGER_ELECTRON_BIN: ${{ github.workspace }}/dist/linux-unpacked/kun-gui.electron-bin
+        run: |
+          test -x "$KUN_TEST_NATIVE_MANAGER_BIN"
+          test -x "$KUN_TEST_MANAGER_ELECTRON_BIN"
+          test -f dist/manager/manager-entry.js
+          test -f dist/cli/serve-entry.js
+          node node_modules/vitest/vitest.mjs run src/manager/native-service-manager.test.ts
 
       - name: Verify Linux x64 package architecture
         run: >-
@@ -176,8 +194,26 @@ jobs:
       - name: Install root dependencies
         run: npm ci
 
+      - name: Set up Rust and Cargo for the native Service Manager
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
+
       - name: Build Linux ARM64 AppImage and deb
         run: npm run dist:linux:arm64
+
+      - name: Test opt-in native Service Manager (Linux ARM64)
+        working-directory: kun
+        env:
+          KUN_TEST_NATIVE_MANAGER_BIN: ${{ github.workspace }}/dist/linux-arm64-unpacked/resources/native/kun-service-manager
+          KUN_TEST_MANAGER_ELECTRON_BIN: ${{ github.workspace }}/dist/linux-arm64-unpacked/kun-gui.electron-bin
+        run: |
+          test -x "$KUN_TEST_NATIVE_MANAGER_BIN"
+          test -x "$KUN_TEST_MANAGER_ELECTRON_BIN"
+          test -f dist/manager/manager-entry.js
+          test -f dist/cli/serve-entry.js
+          node node_modules/vitest/vitest.mjs run src/manager/native-service-manager.test.ts
 
       - name: Verify Linux ARM64 package architecture
         run: >-
@@ -243,6 +279,9 @@ jobs:
 
       - name: Smoke desktop capture permissions (Electron)
         run: npm run smoke:desktop-capture-permissions
+
+      - name: Prepare Rust targets for Service Manager
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Build ad-hoc macOS packages (x64 and arm64)
         run: npm run dist:mac
@@ -343,8 +382,15 @@ jobs:
             artifacts/windows-installer-transaction/**/result-*.txt
             artifacts/windows-installer-transaction/**/fixture-summary.json
 
-      - name: Test Windows installer recovery safety
-        run: npx vitest run src/main/windows-installer-migration.recovery-safety.test.ts src/main/windows-installer-migration.payload-backup.test.ts
+      - name: Test Windows installer recovery safety and Runtime integrity
+        run: >-
+          npx vitest run --no-file-parallelism
+          src/main/windows-installer-migration.recovery-safety.test.ts
+          src/main/windows-installer-migration.payload-backup.test.ts
+          src/main/windows-installer-migration.runtime-integrity.test.ts
+
+      - name: Test Windows Colab OpenSSH paths
+        run: npx vitest run src/main/colab/colab-playground-guards.test.ts src/main/colab/colab-port-forward-manager.test.ts
 
   package-windows:
     name: Build Windows NSIS installer (PR)

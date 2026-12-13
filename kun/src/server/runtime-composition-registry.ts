@@ -3,9 +3,6 @@ import { acpSessionCatalog } from '../harness/acp-model-catalog.js'
 import {
   join,
   CapabilityRegistry,
-  createAgentSdkRuntime,
-  AntigravityCliRuntime,
-  createCursorSdkRuntime,
   composeDelegatedTurnRuntimes,
   buildGoalLocalTools,
   buildDelegationToolProviders,
@@ -32,6 +29,7 @@ import type { createRuntimeServices } from './runtime-composition-services.js'
 import { diffUsage, hasUsage } from '../domain/usage.js'
 import { roomResultProvider } from '../rooms/room-result-tools.js'
 import { buildHistoryReferenceToolProvider } from '../adapters/tool/history-reference-tool.js'
+import { buildXGrokToolProvider } from '../adapters/tool/x-grok-tool-provider.js'
 import { buildPaperSearchToolProvider, resolvePaperSearchCredentials } from '../adapters/tool/paper-search-tool-provider.js'
 import { buildColabToolProviders } from '../adapters/tool/colab-tool-provider.js'
 import { harnessCommandOverride } from '../config/kun-config-harness-providers.js'
@@ -67,7 +65,6 @@ export function createRuntimeRegistry(
   const {
     agentSdkProviderIds,
     antigravityProviderIds,
-    cursorSdkProviderIds,
     approvalReviewService,
     timedModelClient,
     subagentRouter,
@@ -77,8 +74,7 @@ export function createRuntimeRegistry(
     turnService,
     childToolHost,
     defaultIsAgentSdk,
-    defaultIsAntigravity,
-    defaultIsCursorSdk
+    defaultIsAntigravity
   } = services
   // Per-turn `kun-tools` grants for ACP child sessions; the bridge
   // host still narrows execution to each child's read/write boundary.
@@ -208,65 +204,6 @@ export function createRuntimeRegistry(
           deterministicHandoff: core.activeOptions.ade?.deterministicHandoff !== false,
           ...(core.taskWorkspaces ? { taskWorkspaces: core.taskWorkspaces } : {})
         }) : undefined),
-    cursor: (cursorSdkProviderIds.size > 0 || defaultIsCursorSdk
-      ? ({
-          registry: services.childRegistry,
-          toolHost: childToolHost,
-          readiness: services.harnesses.readiness,
-          providerConfigs: core.activeOptions.harnessAccounts ?? {},
-          providerIds: cursorSdkProviderIds,
-          resolveCredentialSource: model.resolveHarnessCredential,
-          defaultCredentialSourceId: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.credentialSourceId : undefined,
-          defaultIsCursor: defaultIsCursorSdk,
-          defaultApiKey: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.apiKey : undefined,
-          defaultModel: core.activeOptions.model,
-          defaultApprovalPolicy: core.activeOptions.approvalPolicy,
-          defaultSandboxMode: core.activeOptions.sandboxMode,
-          defaultApprovalReviewer: core.activeOptions.approvalReviewer ?? DEFAULT_APPROVAL_REVIEWER,
-          systemPrompt: child.prefix.systemPrompt,
-          threadStore: child.threadStore,
-          sessionStore: child.sessionStore,
-          turns: child.turns,
-          events: child.events,
-          ids: child.ids,
-          ...(llmDebug ? { debugSink: llmDebug } : {}),
-          ...(services.attachmentStore
-            ? { attachmentStore: services.attachmentStore }
-            : {}),
-          turnLimits: core.activeOptions.runtime?.turnLimits,
-          enforceReadOnly: child.toolPolicy === 'readOnly',
-          approvalGate,
-          approvalReview: approvalReviewService,
-          ...(child.instructionsEnabled
-            ? { instructionRuntime: services.instructionRuntime }
-            : {}),
-          toolContextBoundary: {
-            ...(child.allowedModelProviderIds
-              ? { allowedModelProviderIds: child.allowedModelProviderIds }
-              : {}),
-            ...(child.allowedModelIds ? { allowedModelIds: child.allowedModelIds } : {}),
-            ...(child.allowedProviderIds ? { allowedProviderIds: child.allowedProviderIds } : {}),
-            ...(child.allowedToolNames ? { allowedToolNames: child.allowedToolNames } : {}),
-            ...(child.allowedSkillIds ? { allowedSkillIds: child.allowedSkillIds } : {}),
-            ...(child.allowedReadPaths ? { allowedReadPaths: child.allowedReadPaths } : {}),
-            ...(child.allowHostReads ? { allowHostReads: true } : {}),
-            ...(child.allowedWritePaths ? { allowedWritePaths: child.allowedWritePaths } : {}),
-            ...(child.allowedArtifactIds ? { allowedArtifactIds: child.allowedArtifactIds } : {}),
-            ...(child.blockedProviderIds ? { blockedProviderIds: child.blockedProviderIds } : {}),
-            ...(child.blockedToolNames ? { blockedToolNames: child.blockedToolNames } : {}),
-            ...(child.blockedSkillIds ? { blockedSkillIds: child.blockedSkillIds } : {})
-          },
-          ...(child.skillsEnabled ? { skillRuntime: services.skillRuntime } : {}),
-          ...(child.memoryEnabled && services.memoryStore
-            ? { memoryStore: services.memoryStore }
-            : {}),
-          nowIso,
-          sessionCoordinator: delegatedSessions,
-          contextProfile: delegatedContextProfile,
-          deterministicHandoff: core.activeOptions.ade?.deterministicHandoff !== false,
-          ...(core.taskWorkspaces ? { taskWorkspaces: core.taskWorkspaces } : {})
-        })
-      : undefined),
     // ACP children share the process-scoped pool/host/manager; mediation roots
     // narrow to the child's declared read/write boundary.
     acp: {
@@ -478,6 +415,7 @@ export function createRuntimeRegistry(
     buildHistoryReferenceToolProvider(core.historyReferences),
     roomResultProvider(threadStore),
     ...services.baseToolProviders,
+    buildXGrokToolProvider(model.xGrok, threadStore),
     // Host control is available to the top-level agent only, never to
     // delegated subagents (which use childRegistry/baseToolProviders).
     ...services.computerUseProviders.providers,

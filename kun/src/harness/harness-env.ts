@@ -8,6 +8,8 @@
  * key must not bypass the boundary on any platform.
  */
 
+import { mergeProcessEnvironments } from '../process/process-environment.js'
+
 /**
  * Credentials and credential-adjacent configuration a harness child must not
  * inherit from the host environment:
@@ -44,17 +46,21 @@ export function buildHarnessEnv(input: {
   base: Record<string, string | undefined>
   strip?: readonly string[]
   add?: Record<string, string | undefined>
+  platform?: NodeJS.Platform
 }): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...input.base }
+  const platform = input.platform ?? process.platform
+  const base: Record<string, string | undefined> = platform === 'win32'
+    ? mergeProcessEnvironments(platform, input.base)
+    : { ...input.base }
   const denied = new Set<string>()
   for (const key of HARNESS_CREDENTIAL_ENV_DENYLIST) denied.add(key.toUpperCase())
   for (const key of input.strip ?? []) denied.add(key.toUpperCase())
-  for (const key of Object.keys(env)) {
-    if (denied.has(key.toUpperCase())) delete env[key]
+  for (const key of Object.keys(base)) {
+    if (denied.has(key.toUpperCase())) delete base[key]
   }
+  const definedAdd: Record<string, string> = {}
   for (const [key, value] of Object.entries(input.add ?? {})) {
-    if (value === undefined) continue
-    env[key] = value
+    if (value !== undefined) definedAdd[key] = value
   }
-  return env
+  return mergeProcessEnvironments(platform, base, definedAdd)
 }

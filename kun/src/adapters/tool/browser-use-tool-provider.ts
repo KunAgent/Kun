@@ -1,3 +1,4 @@
+import { mobileDeviceTool } from './mobile-device-tool.js'
 import {
   BrowserUseActionInput,
   BROWSER_USE_ACTIONS,
@@ -350,7 +351,7 @@ export function buildBrowserUseToolProviders(
       kind: 'gui',
       enabled: true,
       available: true,
-      tools: [tool]
+      tools: controller instanceof HostBridgeBrowserController ? [tool, mobileDeviceTool()] : [tool]
     }],
     diagnostics: [{
       id: 'browserUse',

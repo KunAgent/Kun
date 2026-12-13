@@ -1,18 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  auditDesignHtmlQuality,
-  buildDesignHtmlQualityRepairPrompt,
-  buildDesignRuntimeQualityAuditScript,
-  clearDesignRuntimeQualityFindings,
-  formatDesignHtmlQualityFindings,
-  getDesignRuntimeQualityFindings,
-  mergeDesignHtmlQualityFindings,
-  normalizeRuntimeQualityFindings,
-  setDesignRuntimeQualityFindings,
-  shouldAutoRepairDesignHtmlFinding,
-  summarizeDesignHtmlQualityDetails,
-  summarizeDesignHtmlQualityStatus
-} from './design-html-quality'
+import { buildDesignHtmlQualityRepairPrompt } from './design-html-quality'
 
 describe("buildDesignHtmlQualityRepairPrompt forms, prototype, and system guidance", () => {
     it('includes form-affordance guidance for multi-field forms', () => {

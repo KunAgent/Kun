@@ -1,13 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  signBrowserUseKunApprovalGrant,
-  type BrowserUseToolResult,
-  BrowserUseActionInput,
-  type BrowserUseKunApprovalGrant
+  type BrowserUseToolResult
 } from '../../../kun/src/contracts/browser-use'
 import { ToolOperationJournal } from '../../../kun/src/reliability/operation-journal'
 import type { KunBrowserUseSettingsV1 } from '../../shared/app-settings'
-import type { BrowserUseViewState } from '../../shared/browser-use'
+import type { BrowserUsePreviewPointer, BrowserUseViewState } from '../../shared/browser-use'
 import { BrowserUseManager } from './browser-use-manager'
 
 vi.mock('electron', () => ({
@@ -28,28 +25,7 @@ const settings: KunBrowserUseSettingsV1 = {
   idleTimeoutMs: 300_000
 }
 
-let nextGrantId = 0
 const APPROVAL_SIGNING_KEY = 's'.repeat(43)
-function kunApprovalGrant(
-  action: BrowserUseActionInput,
-  source: BrowserUseKunApprovalGrant['source'] = 'agent',
-  threadId = 'thread-1',
-  turnId = 'turn-1'
-): BrowserUseKunApprovalGrant {
-  nextGrantId += 1
-  const issuedAt = new Date()
-  return signBrowserUseKunApprovalGrant({
-    id: `${source === 'full-access' ? 'grant' : 'appr'}_${nextGrantId.toString(16).padStart(32, '0')}`,
-    source,
-    toolName: 'browser_use',
-    threadId,
-    turnId,
-    callId: `call-browser-${nextGrantId}`,
-    argumentsHash: ToolOperationJournal.argsHash(action),
-    issuedAt: issuedAt.toISOString(),
-    expiresAt: new Date(issuedAt.getTime() + 2 * 60 * 1_000).toISOString()
-  }, APPROVAL_SIGNING_KEY)
-}
 
 function expectedTarget(result: BrowserUseToolResult) {
   const snapshot = result.snapshot
@@ -238,7 +214,7 @@ function fakeHarness(settingsPatch: Partial<KunBrowserUseSettingsV1> = {}) {
     webContents: {
       getZoomFactor: () => 1,
       isDestroyed: () => false,
-      send: vi.fn()
+      send: vi.fn<(channel: string, payload: BrowserUseViewState | BrowserUsePreviewPointer) => void>()
     }
   }
   const proxy = {
@@ -360,6 +336,84 @@ describe('BrowserUseManager', () => {
     expect(docked.tabs[0].zoomPercent).toBe(125)
   })
 
+  it('re-applies fit and restored zoom across navigation commits, dom-ready, and view reveal', async () => {
+    const h = fakeHarness({ approvalMode: 'always-ask' })
+    let committed = false
+    let hostZoom = 1
+    let viewVisible = false
+    h.webContents.getZoomFactor = () => hostZoom
+    h.webContents.setZoomFactor.mockImplementation((factor: number) => {
+      if (committed) hostZoom = factor
+    })
+    ;(h.view as { getVisible?: () => boolean }).getVisible = () => viewVisible
+    h.view.setVisible.mockImplementation((visible: boolean) => {
+      viewVisible = visible
+    })
+
+    const pending = h.manager.execute('thread-1', 'turn-1', { action: 'open', url: 'https://github.com/getpaseo/paseo' })
+    await vi.waitFor(() => {
+      expect(h.states.at(-1)?.sessionId).toBeTruthy()
+    })
+    h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 320, height: 200 }, true, true, 'turn-1', 12, 1280)
+    await vi.waitFor(() => {
+      expect(h.manager.stateForThread('thread-1').pendingOriginConsent).toBeTruthy()
+    })
+    const consent = h.manager.stateForThread('thread-1').pendingOriginConsent!
+    h.manager.decideOrigin({ threadId: 'thread-1', requestId: consent.id, decision: 'allow-once' })
+    await expect(pending).resolves.toMatchObject({ ok: true, code: 'opened' })
+    // Pre-navigation setZoomFactor calls are ignored by Chromium before commit.
+    expect(hostZoom).toBe(1)
+
+    h.webContents.setZoomFactor.mockClear()
+    committed = true
+    hostZoom = 1
+    h.emitWebContents('did-navigate')
+    expect(hostZoom).toBe(0.25)
+    expect(h.webContents.setZoomFactor).toHaveBeenCalledTimes(1)
+
+    // dom-ready force-pushes the zoom factor even when getZoomFactor already matches.
+    h.emitWebContents('dom-ready')
+    expect(h.webContents.setZoomFactor).toHaveBeenCalledTimes(2)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.25)
+
+    // Cross-host navigation resets host zoom to 1; manager restores active fit zoom after resize.
+    h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 640, height: 400 }, true, true, 'turn-1', 12, 1280)
+    hostZoom = 1
+    h.emitWebContents('did-navigate')
+    expect(hostZoom).toBe(0.5)
+
+    // did-finish-load corrects host zoom drift without repeating an already-synced zoom call.
+    h.webContents.setZoomFactor.mockClear()
+    h.emitWebContents('did-finish-load')
+    expect(h.webContents.setZoomFactor).not.toHaveBeenCalled()
+    hostZoom = 1
+    h.emitWebContents('did-finish-load')
+    expect(hostZoom).toBe(0.5)
+
+    // Transient zero-width PiP mount must not overwrite zoom with 100%.
+    h.webContents.setZoomFactor.mockClear()
+    h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 0, height: 0 }, false, true, 'turn-1', 12, 1280)
+    expect(h.webContents.setZoomFactor).not.toHaveBeenCalled()
+
+    // Re-showing the hidden view force-syncs effective zoom once visible bounds return.
+    h.manager.mount('thread-1', h.window as never, { x: 10, y: 20, width: 640, height: 400 }, true, true, 'turn-1', 12, 1280)
+    expect(h.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.5)
+
+    // After docking back without fitWidth, navigating to an origin with stale PiP zoom restores 100%.
+    h.manager.mount('thread-1', h.window as never, { x: 0, y: 0, width: 700, height: 600 }, true, true, 'turn-1', 0)
+    expect(hostZoom).toBe(1)
+    hostZoom = 0.25
+    h.emitWebContents('did-navigate')
+    expect(hostZoom).toBe(1)
+
+    // Explicit user zoom also survives cross-host navigation while docked.
+    h.manager.setZoom('thread-1', 125, 'turn-1')
+    expect(hostZoom).toBe(1.25)
+    hostZoom = 1
+    h.emitWebContents('did-navigate')
+    expect(hostZoom).toBe(1.25)
+  })
+
   it('cancels a pending decision when the owning supervision surface is hidden', async () => {
     const harness = fakeHarness({ approvalMode: 'always-ask' })
     await openAuthorized(harness)
@@ -386,6 +440,45 @@ describe('BrowserUseManager', () => {
       'Input.dispatchMouseEvent',
       expect.anything()
     )
+  })
+
+  it('relays only blocked guest input from the mounted agent preview, stopping on Escape or docking', async () => {
+    const harness = fakeHarness()
+    await openAuthorized(harness)
+    const bounds = { x: 10, y: 10, width: 400, height: 300 }
+    const pointers = () => harness.window.webContents.send.mock.calls
+      .filter(([channel]) => channel === 'browser-use:preview-pointer')
+      .map(([, payload]) => payload as BrowserUsePreviewPointer)
+    const down = () => {
+      const event = { preventDefault: vi.fn() }
+      harness.emitWebContents('before-mouse-event', event, {
+        type: 'mouseDown', button: 'left', globalX: 30, globalY: 50
+      })
+      return event.preventDefault
+    }
+    expect(down()).toHaveBeenCalledOnce()
+    expect(pointers()).toEqual([])
+    harness.manager.mount('thread-1', harness.window as never, bounds, true, true, 'turn-1', 0, 1280)
+    expect(down()).toHaveBeenCalledOnce()
+    harness.emitWebContents('before-input-event', { preventDefault: vi.fn() }, { type: 'keyDown', key: 'Escape' })
+    expect(pointers().map(({ type }) => type)).toEqual(['enter', 'down', 'cancel'])
+    expect(pointers()[1]).toMatchObject({ threadId: 'thread-1', turnId: 'turn-1', x: 30, y: 50 })
+    harness.holdNextCommand('Input.dispatchMouseEvent')
+    const scroll = harness.manager.execute('thread-1', 'turn-1', { action: 'scroll', direction: 'down', amount: 240 })
+    await vi.waitFor(() => expect(harness.sendCommand).toHaveBeenCalledWith(
+      'Input.dispatchMouseEvent', expect.objectContaining({ type: 'mouseWheel' })
+    ))
+    try {
+      expect(down()).not.toHaveBeenCalled()
+      expect(pointers().map(({ type }) => type)).toEqual(['enter', 'down', 'cancel'])
+    } finally {
+      harness.finishCommand()
+      await scroll
+    }
+    harness.manager.mount('thread-1', harness.window as never, bounds, true)
+    expect(down()).toHaveBeenCalledOnce()
+    expect(pointers().map(({ type }) => type)).toEqual(['enter', 'down', 'cancel', 'leave'])
+    await harness.manager.clear('thread-1')
   })
 
   it('revokes refs during manual takeover and destroys temporary session state', async () => {

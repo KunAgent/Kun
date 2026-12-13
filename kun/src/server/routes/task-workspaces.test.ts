@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -160,6 +160,23 @@ async function waitTerminal(
 }
 
 describe('task workspace routes', () => {
+  it('authenticates all reclaim endpoints and validates their payloads', async () => {
+    const { service, request, repo } = await harness()
+    const workspace = service.create({ ownerThreadId: 'thread-a', sourceRoot: repo, isolation: 'directory',
+      startFrom: { kind: 'current-head' } })
+    await waitTerminal(service, workspace.workspaceId)
+    const route = `/v1/task-workspaces/${workspace.workspaceId}`
+    expect((await request('GET', `${route}/reclaim-preview`, undefined, false)).status).toBe(401)
+    expect((await request('POST', `${route}/reclaim`, { version: '0'.repeat(64) }, false)).status).toBe(401)
+    expect((await request('POST', `${route}/reclaim-keep`, { keep: true }, false)).status).toBe(401)
+    const preview = await request('GET', `${route}/reclaim-preview`)
+    expect(preview.status).toBe(200)
+    expect(JSON.parse(preview.body)).toMatchObject({ preview: { workspaceId: workspace.workspaceId, classification: 'attention' } })
+    expect((await request('POST', `${route}/reclaim`, {})).status).toBe(400)
+    expect((await request('POST', `${route}/reclaim-keep`, { keep: 'true' })).status).toBe(400)
+    expect((await request('POST', `${route}/reclaim-keep`, { keep: true })).status).toBe(409)
+    expect(service.get(workspace.workspaceId)?.reclamation).toBeUndefined()
+  })
   it('creates a workspace record and lists it by owner thread', async () => {
     const { service, request, repo } = await harness()
     const created = await request('POST', '/v1/task-workspaces', {
@@ -241,9 +258,11 @@ describe('task workspace routes', () => {
       isolation: 'worktree',
       startFrom: { kind: 'current-head' }
     })
+    expect(created.status, created.body).toBe(201)
     const record = (JSON.parse(created.body)).record
     await waitTerminal(service, record.workspaceId)
-    expect(service.get(record.workspaceId)?.state).toBe('ready')
+    expect(service.get(record.workspaceId)).toMatchObject({ state: 'ready', reclaimGitEnvironment: {},
+      reclaimGitIdentity: { workspaceId: record.workspaceId } })
     const worktree = service.get(record.workspaceId)!.path
     await writeFile(join(worktree, 'a.txt'), 'via worktree\n')
     const captured = await request(
@@ -254,15 +273,30 @@ describe('task workspace routes', () => {
     const integrated = await request(
       'POST', `/v1/task-workspaces/${record.workspaceId}/integrate`, {}
     )
-    expect(integrated.status).toBe(200)
-    expect((JSON.parse(integrated.body)).outcome).toBe('applied')
+    expect(integrated.status, integrated.body).toBe(200)
+    expect(JSON.parse(integrated.body)).toMatchObject({ outcome: 'applied',
+      record: { deliveryEvidence: { kind: 'apply-patch' } } })
     expect((JSON.parse(integrated.body)).previewTokenValidated).toBeUndefined()
-    const cleaned = await request(
-      'POST', `/v1/task-workspaces/${record.workspaceId}/cleanup`
-    )
-    expect(cleaned.status).toBe(200)
-    // Dirty-but-captured worktree cannot be non-force removed → preserved.
-    expect((JSON.parse(cleaned.body)).record.state).toBe('preserved')
+    const route = `/v1/task-workspaces/${record.workspaceId}`
+    expect((await request('POST', `${route}/cleanup`)).status).toBe(400)
+    const unknown = await request('GET', `${route}/reclaim-preview`)
+    const unknownPreview = JSON.parse(unknown.body).preview
+    expect(unknownPreview).toMatchObject({ classification: 'attention', reason: expect.stringMatching(/occupancy/) })
+    expect((await request('POST', `${route}/cleanup`, { version: unknownPreview.version })).status).toBe(409)
+    expect(await readFile(join(worktree, 'a.txt'), 'utf8')).toBe('via worktree\n')
+    expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('via worktree\n')
+    service.setReclaimOccupancyProbe(() => 'idle')
+    expect((await request('POST', `${route}/cleanup`, { version: unknownPreview.version })).status).toBe(409)
+    const preview = JSON.parse((await request('GET', `${route}/reclaim-preview`)).body).preview
+    expect(preview.classification, preview.reason).toBe('safe')
+    const cleaned = await request('POST', `${route}/cleanup`, { version: preview.version })
+    expect(cleaned.status, cleaned.body).toBe(200)
+    expect(JSON.parse(cleaned.body).record).toMatchObject({ state: 'integrated', reclamation: { status: 'reclaimed', branchKept: true } })
+    expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('via worktree\n')
+    await expect(stat(worktree)).rejects.toMatchObject({ code: 'ENOENT' })
+    const historical = await request('GET', `${route}/diff/file?path=a.txt`)
+    expect(historical.status, historical.body).toBe(200)
+    expect(JSON.parse(historical.body)).toMatchObject({ oldText: 'a\n', newText: 'via worktree\n' })
   })
 
   it('serves a read-only integrate preview with block reasons', async () => {
@@ -312,8 +346,9 @@ describe('task workspace routes', () => {
     expect(stale.status).toBe(409)
   })
 
-  it('returns 409 with a damage preview for unconfirmed discard', async () => {
+  it('rejects confirmed discard without a preview version', async () => {
     const { service, request, repo } = await harness()
+    service.setReclaimOccupancyProbe(() => 'idle')
     const created = await request('POST', '/v1/task-workspaces', {
       ownerThreadId: 'thread-a',
       sourceRoot: repo,
@@ -322,17 +357,19 @@ describe('task workspace routes', () => {
     })
     const record = (JSON.parse(created.body)).record
     await waitTerminal(service, record.workspaceId)
+    const worktree = service.get(record.workspaceId)!.path
+    await writeFile(join(worktree, 'unreviewed.txt'), 'keep this data\n')
     const preview = await request(
       'POST', `/v1/task-workspaces/${record.workspaceId}/discard`, {}
     )
     expect(preview.status).toBe(409)
-    const body = JSON.parse(preview.body)
-    expect(body.preview.uncommittedFiles).toBeGreaterThanOrEqual(0)
+    expect(JSON.parse(preview.body).preview.reason).toEqual(expect.any(String))
     const confirmed = await request(
       'POST', `/v1/task-workspaces/${record.workspaceId}/discard`, { confirm: true }
     )
-    expect(confirmed.status).toBe(200)
-    expect((JSON.parse(confirmed.body)).record.state).toBe('removed')
+    expect(confirmed.status).toBe(409)
+    expect(service.get(record.workspaceId)?.state).toBe('ready')
+    await expect(workspaceGit(worktree, ['status', '--porcelain=v1'])).resolves.toContain('?? unreviewed.txt\n')
   })
 
   it('serves the captured diff file list and per-file texts', async () => {
@@ -376,6 +413,34 @@ describe('task workspace routes', () => {
     const addedBody = JSON.parse(added.body)
     expect(addedBody.newText).toBe('export const b = 1\n')
     expect(addedBody.oldText).toBeUndefined()
+  })
+
+  it('does not stage checkout changes during reclaim preview or historical diff GETs', async () => {
+    const { service, request, repo } = await harness()
+    service.setReclaimOccupancyProbe(() => 'idle')
+    const created = await request('POST', '/v1/task-workspaces', {
+      ownerThreadId: 'thread-a', sourceRoot: repo, isolation: 'worktree', startFrom: { kind: 'current-head' }
+    })
+    const { workspaceId } = JSON.parse(created.body).record
+    await waitTerminal(service, workspaceId)
+    const worktree = service.get(workspaceId)!.path
+    const route = `/v1/task-workspaces/${workspaceId}`
+    await writeFile(join(worktree, 'a.txt'), 'delivered content\n')
+    const integrated = await request('POST', `${route}/integrate`, { mode: 'merge-branch' })
+    expect(integrated.status).toBe(200)
+    expect(JSON.parse(integrated.body).outcome).toBe('merged')
+
+    await writeFile(join(worktree, 'a.txt'), 'later local edit\n')
+    await writeFile(join(worktree, 'untracked.txt'), 'leave this unstaged\n')
+    expect((await request('GET', `${route}/reclaim-preview`)).status).toBe(200)
+    const diff = await request('GET', `${route}/diff`)
+    expect(diff.status).toBe(200)
+    expect(JSON.parse(diff.body).files.map((file: { path: string }) => file.path)).toEqual(['a.txt'])
+    const detail = await request('GET', `${route}/diff/file?path=a.txt`)
+    expect(detail.status).toBe(200)
+    expect(JSON.parse(detail.body).newText).toBe('delivered content\n')
+    await expect(workspaceGit(worktree, ['diff', '--cached', '--name-only'])).resolves.toBe('')
+    await expect(workspaceGit(worktree, ['status', '--porcelain=v1'])).resolves.toBe(' M a.txt\n?? untracked.txt\n')
   })
 
   it('diff/file validates the path and 404s for unknown files', async () => {

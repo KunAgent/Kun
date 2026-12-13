@@ -178,15 +178,10 @@ export class InterruptedTurnCoordinator {
     const lastTurn = latestExecutedTurn(thread)
     const recoveryContext = childRecoveryContext(this.childRecoveryByThread.get(threadId) ?? [])
     if (thread.roomContext) {
-      try {
-        await dispatchRoomContinuation(this.deps.threadStore, {
-          threadId, sourceTurnId, kind: 'restart', key: sourceTurnId,
-          prompt: [INTERRUPTED_RESUME_PROMPT, recoveryContext].filter(Boolean).join('\n\n')
-        })
-      } catch (error) {
-        this.resume.defer(threadId)
-        throw error
-      }
+      await dispatchRoomContinuation(this.deps.threadStore, {
+        threadId, sourceTurnId, kind: 'restart', key: sourceTurnId,
+        prompt: [INTERRUPTED_RESUME_PROMPT, recoveryContext].filter(Boolean).join('\n\n')
+      })
       this.recoverySourceTurnByThread.delete(threadId)
       return
     }
@@ -199,7 +194,7 @@ export class InterruptedTurnCoordinator {
         prompt: INTERRUPTED_RESUME_PROMPT,
         ...(recoveryRequestId ? { clientRequestId: recoveryRequestId } : {}),
         interruptedResume: { sourceTurnId },
-        mode: 'agent',
+        mode: lastTurn?.mode ?? thread.mode,
         // Freeze the permission snapshot the interrupted turn was admitted
         // under. Without it, admission falls back to the thread record, which
         // an HTTP client can widen while the turn is running.

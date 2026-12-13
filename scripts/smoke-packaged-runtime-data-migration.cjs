@@ -13,7 +13,12 @@ const {
   rm,
   writeFile
 } = require('node:fs/promises')
-const { createServer } = require('node:net')
+const {
+  argumentValue,
+  availablePort,
+  delay,
+  positiveIntegerArgument
+} = require('./lib/smoke-process-utils.cjs')
 const { DatabaseSync } = require('node:sqlite')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
@@ -520,46 +525,11 @@ function resolveResources(explicit) {
   )
 }
 
-async function availablePort() {
-  const server = createServer()
-  await new Promise((resolvePromise, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolvePromise)
-  })
-  const address = server.address()
-  const port = typeof address === 'object' && address ? address.port : 0
-  await new Promise((resolvePromise, reject) => {
-    server.close((error) => error ? reject(error) : resolvePromise())
-  })
-  if (!port) throw new Error('Could not allocate a packaged Runtime migration smoke port')
-  return port
-}
-
 function processState(child) {
   if (!child) return 'not-started'
   if (child.exitCode !== null) return `exit-${child.exitCode}`
   if (child.signalCode !== null) return `signal-${child.signalCode}`
   return 'running'
-}
-
-function argumentValue(name) {
-  const index = process.argv.indexOf(name)
-  if (index < 0) return undefined
-  const value = process.argv[index + 1]
-  if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`)
-  return value
-}
-
-function positiveIntegerArgument(name, fallback) {
-  const raw = argumentValue(name)
-  if (raw === undefined) return fallback
-  const value = Number(raw)
-  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`)
-  return value
-}
-
-function delay(milliseconds) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds))
 }
 
 module.exports = {

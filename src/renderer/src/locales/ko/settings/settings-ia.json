@@ -65,5 +65,5 @@
   "settingsIaLabsEnabledCount": "{{total}}개 중 {{count}}개 켜짐",
   "settingsIaLabsGroupConversation": "대화 및 컨텍스트",
   "settingsIaLabsGroupAutomation": "자동화",
-  "settingsIaLabsGroupControl": "컴퓨터 및 브라우저 제어"
+  "settingsIaLabsGroupControl": "컴퓨터 제어"
 }

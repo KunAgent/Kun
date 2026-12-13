@@ -47,6 +47,8 @@ export async function confirmWorkbenchLink(bridge: WorkbenchBridge, roomId: stri
   const replay = await replayDecision(bridge, roomId, linkId, 'confirm', input)
   if (replay) return replay
   const link = await readWorkbenchLink(bridge.store, roomId, linkId)
+  const patrol = link.origin.kind === 'user' && link.origin.action === 'github_patrol'
+  if (patrol && input.edits) throw new RoomStoreConflictError('GitHub patrol diagnostics are read-only and cannot be edited')
   let request = WorkbenchRequestSchema.parse({ ...link.request, ...input.edits })
   if (input.edits?.execution && !(LONG_RUNNING as readonly string[]).includes(link.kind)) {
     throw new RoomStoreConflictError('Execution options are only available for tasks')

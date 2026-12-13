@@ -48,6 +48,11 @@ export function createBackgroundShellTool(options: BackgroundShellToolOptions = 
       additionalProperties: false
     },
     policy: 'auto',
+    // Writing stdin to a live background shell executes arbitrary input, so
+    // require explicit approval whenever approvalPolicy is not canonical full
+    // access (including danger-full-access + on-request/suggest).
+    requiresExplicitApproval: (call) =>
+      typeof call.arguments.action === 'string' && call.arguments.action.trim() === 'write',
     // `write` sends arbitrary stdin to a live shell, which can execute a
     // command even if the shell was created before a sandbox-policy change.
     // Keep the whole multipurpose tool in the command-execution class until
@@ -63,9 +68,11 @@ export function createBackgroundShellTool(options: BackgroundShellToolOptions = 
       withToolBoundary(async () => {
         const action = typeof args.action === 'string' ? args.action.trim() : ''
         if (action === 'list') {
-          let sessions = options.listBackgroundSessions
-            ? [...options.listBackgroundSessions(context.threadId)]
-            : await listBashSessionRecords(context.threadId)
+          let sessions = !context.threadId.trim()
+            ? []
+            : options.listBackgroundSessions
+              ? [...options.listBackgroundSessions(context.threadId)]
+              : await listBashSessionRecords(context.threadId)
           if (args.include_finished !== true) {
             sessions = sessions.filter((session) => session.status === 'running')
           }

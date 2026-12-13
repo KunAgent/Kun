@@ -203,7 +203,8 @@ class TelegramChannel {
     if (isGroupChat(chat)) return
     if (!this.isChatAllowed(chat.id)) return
     const sender = message.from
-    const senderId = sender ? String(sender.id) : String(chat.id)
+    if (chat.type !== 'private' || !sender || !Number.isSafeInteger(sender.id) || sender.id !== chat.id) return
+    const senderId = String(sender.id)
     const senderName = senderDisplayName(sender) || String(chat.id)
     const text = (message.text ?? '').trim()
     const caption = (message.caption ?? '').trim()

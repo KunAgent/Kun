@@ -59,8 +59,6 @@ export const paperTranslateMarkSchema = z
     createdAt: z.string()
   })
   .strict()
-export type PaperTranslateMark = z.infer<typeof paperTranslateMarkSchema>
-
 export const paperAskMarkSchema = z
   .object({
     id: z.string().min(1).max(80),
@@ -73,8 +71,6 @@ export const paperAskMarkSchema = z
     createdAt: z.string()
   })
   .strict()
-export type PaperAskMark = z.infer<typeof paperAskMarkSchema>
-
 export const PAPER_MARKS_ASSETS_DIR = 'assets'
 
 /**

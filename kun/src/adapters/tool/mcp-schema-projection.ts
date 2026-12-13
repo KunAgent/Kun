@@ -1,3 +1,4 @@
+import { isRecord } from '../../shared/value-utils.js'
 const DEFAULT_MAX_SCHEMA_DEPTH = 16
 const DEFAULT_MAX_SCHEMA_NODES = 2_000
 const OMITTED_EXTERNAL_REF_DESCRIPTION = 'External schema reference omitted by Kun.'
@@ -73,6 +74,3 @@ function omittedSchema(description: string): Record<string, unknown> {
   return { description }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

@@ -13,6 +13,7 @@ export {
   buildFollowupMessageFromUserInput,
   readActiveWriteWorkspace,
   readWriteWorkspaceRoots,
+  readWriteWorkspaceSelection,
   runtimeErrorDetail,
   runtimeStreamRecoveringMessage,
   forkedMessageCount,

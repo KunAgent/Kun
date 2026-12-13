@@ -53,6 +53,7 @@ export function addManagerRoomRoutes(router: Router, input: {
   manualFollowUpEnabled?: () => boolean
   statePersistence?: () => { degraded: boolean }
   followUpWrites?: ManagerFollowUpWriteArbitration
+  blocksRoomReminderWrites?: () => boolean
 }): void {
   const followUpWrites = input.followUpWrites ?? new ManagerFollowUpWriteArbitration()
   router.add('POST', '/v1/data/room/:operation', (request, context) => authorizedAsync(
@@ -121,10 +122,13 @@ export function addManagerRoomRoutes(router: Router, input: {
               arbitration: FollowUpArbitrationFenceSchema.optional() })
               .strict().parse(body.value)
             if (!value.fence && value.input.puts.some((put) => (put.kind === 'agent_commitment' || CollaborationDocumentKindSchema.safeParse(put.kind).success || put.kind.startsWith('peer_') ||
-              ['agent_lifecycle', 'agent_import', 'shared_attachment', 'shared_block', 'shared_resource', 'shared_receipt', 'shared_actor', 'desktop_schedule_run', 'remote_history', 'remote_receipt', 'remote_attachment_admission', 'agent_identity', 'agent_mapping', 'agent_bootstrap', 'agent_features', 'agent_handoff', 'agent_memory_job', 'agent_budget', 'agent_budget_claim', 'room_run', 'room_poll', 'room_reactions', 'room_avatar', 'room_proposal', 'room_reminder', 'workbench_link'].includes(put.kind)))) {
+              ['agent_lifecycle', 'agent_import', 'shared_attachment', 'shared_block', 'shared_resource', 'shared_receipt', 'shared_actor', 'desktop_schedule_run', 'remote_history', 'remote_receipt', 'remote_attachment_admission', 'agent_identity', 'agent_mapping', 'agent_bootstrap', 'agent_features', 'agent_handoff', 'agent_memory_job', 'agent_budget', 'agent_budget_claim', 'room_run', 'room_poll', 'room_reactions', 'room_avatar', 'room_proposal', 'room_reminder', 'workbench_link', 'github_patrol', 'github_patrol_event'].includes(put.kind)))) {
               throw new ResourceFenceStaleError()
             }
             result = await followUpWrites.run(async () => {
+              if (input.blocksRoomReminderWrites?.() && value.input.puts.some((put) => put.kind === 'room_reminder' || put.kind === 'github_patrol')) {
+                throw new ResourceFenceStaleError()
+              }
               const requiresArbitration = await requiresFollowUpArbitration(input.roomStore, value.input)
               const assertWrite = () => {
                 if (value.fence) assertCurrent(value.fence)

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   constants,
   createReadStream
@@ -17,51 +17,24 @@ import {
   stat,
   symlink,
   unlink,
-  utimes,
-  writeFile
+  utimes
 } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
-  STORAGE_RELOCATION_SCHEMA_VERSION,
   STORAGE_RELOCATION_PROGRESS_MESSAGE_MAX_LENGTH,
-  StorageRelocationOperationJournalSchema,
-  StorageRelocationPreflightPlanSchema,
   StorageRelocationProgressSchema,
-  StorageRelocationStatusSchema,
-  isStorageRelocationPhaseTransitionAllowed,
-  storageRelocationRequiredBytes,
-  type StorageRelocationActiveWork,
   type StorageRelocationError,
   type StorageRelocationOperationJournal,
-  type StorageRelocationPhase,
-  type StorageRelocationPreflightPlan,
   type StorageRelocationProgress,
-  type StorageRelocationReport,
-  type StorageRelocationRoot,
-  type StorageRelocationRootName,
-  type StorageRelocationStatus
+  type StorageRelocationRootName
 } from '../../shared/storage-relocation'
 import {
   STORAGE_RELOCATION_OWNERSHIP_MARKER,
-  STORAGE_RELOCATION_ROOT_NAMES,
-  backupRootPath,
-  copyWindowsAcls,
   hardenStorageDestinationAcl,
-  inspectStorageRoot,
-  inspectWindowsVolume,
-  stagingRootPath,
-  storageLogicalRoot,
-  targetRootPath,
-  uniqueSourceBytes,
-  validateDestinationPath,
-  type StorageRelocationVolumeInfo,
   type StorageTreeInventory
 } from './paths'
-import {
-  StorageRelocationStore,
-  type StorageRelocationLocationRecord
-} from './store'
+import { type StorageRelocationLocationRecord } from './store'
 
 export const TRANSIENT_RELATIVE_PATHS = new Set([
   'control/manager.json',
@@ -125,10 +98,58 @@ export async function samePhysicalPath(left: string, right: string): Promise<boo
   return resolve(leftPath) === resolve(rightPath)
 }
 
+async function isDarwinSystemRootSymlink(path: string): Promise<boolean> {
+  if (process.platform !== 'darwin') return false
+  if (path !== '/var' && path !== '/tmp' && path !== '/etc') return false
+  const linkTarget = await readlink(path).catch(() => '')
+  return linkTarget === `private${path}`
+}
+
+async function assertNoReparseAncestors(destinationRoot: string): Promise<void> {
+  const target = resolve(destinationRoot)
+  let current = target
+  for (;;) {
+    try {
+      const metadata = await lstat(current)
+      if (metadata.isSymbolicLink()) {
+        if (current === target || !(await isDarwinSystemRootSymlink(current))) {
+          throw relocationError(
+            'unsafe_reparse_point',
+            current === target
+              ? 'The relocation destination is a reparse point.'
+              : 'An ancestor of the relocation destination is a reparse point.'
+          )
+        }
+      } else if (!metadata.isDirectory()) {
+        throw relocationError(
+          'invalid_destination',
+          current === target
+            ? 'The relocation destination is not a folder.'
+            : 'An ancestor of the relocation destination is not a folder.'
+        )
+      }
+    } catch (error) {
+      const code = String((error as NodeJS.ErrnoException).code)
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
+    }
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+}
+
 export async function ensureDestinationForOperation(journal: StorageRelocationOperationJournal): Promise<void> {
+  await assertNoReparseAncestors(journal.destinationRoot)
   await mkdir(journal.destinationRoot, { recursive: true, mode: 0o700 })
-  await hardenStorageDestinationAcl(journal.destinationRoot)
   if (journal.kind !== 'move') return
+  await assertNoReparseAncestors(journal.destinationRoot)
+  const metadata = await lstat(journal.destinationRoot)
+  if (metadata.isSymbolicLink()) {
+    throw relocationError('unsafe_reparse_point', 'The relocation destination is a reparse point.')
+  }
+  if (!metadata.isDirectory()) {
+    throw relocationError('invalid_destination', 'The relocation destination is not a folder.')
+  }
   const allowed = new Set([
     STORAGE_RELOCATION_OWNERSHIP_MARKER,
     ...journal.roots.flatMap((root) => [basename(root.stagingPath), basename(root.targetPath)])
@@ -140,6 +161,7 @@ export async function ensureDestinationForOperation(journal: StorageRelocationOp
       `The relocation destination now contains unexpected data: ${unexpected.slice(0, 3).join(', ')}`
     )
   }
+  await hardenStorageDestinationAcl(journal.destinationRoot)
 }
 
 export async function fingerprintTree(rootPath: string): Promise<FingerprintResult> {

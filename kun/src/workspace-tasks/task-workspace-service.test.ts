@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -110,6 +111,113 @@ function input(sourceRoot: string, extra: Partial<CreateTaskWorkspaceRequest> = 
 }
 
 describe('TaskWorkspaceService', () => {
+  it('does not backfill a legacy checkout or infer delivery from a clean worktree', async () => {
+    const { service, store } = await harness().make()
+    const root = await mkdtemp(join(tmpdir(), 'kun-tws-identity-'))
+    roots.push(root)
+    const repo = join(root, 'repo')
+    await initRepo(repo, { 'a.txt': 'preserve\n' })
+    const created = service.create(input(repo))
+    const ready = await waitState(service, created.workspaceId, ['ready'])
+    const id = ready.workspaceId
+    expect(ready.reclaimGitIdentity?.workspaceId).toBe(id)
+    expect(ready.reclaimGitEnvironment).toEqual({})
+    await service.registerAdeOwnership(id, { kind: 'worker', ownerId: 'unit-1' })
+    service.setReclaimOccupancyProbe(() => 'idle')
+    expect(await service.previewReclaim(id)).toMatchObject({ classification: 'attention', reason: expect.stringMatching(/no positive delivery/) })
+    store.update(id, { reclaimGitIdentity: undefined, reclaimGitEnvironment: undefined })
+    await store.flush()
+    service.recoverInterrupted()
+    await service.recordReclaimClosureEvidence(id)
+    expect(service.get(id)?.reclaimGitIdentity).toBeUndefined()
+    expect(service.get(id)?.deliveryEvidence).toBeUndefined()
+    const preview = await service.previewReclaim(id)
+    expect(preview.classification).toBe('attention')
+    await expect(service.reclaim(id, preview.version)).rejects.toThrow()
+    expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('preserve\n')
+  })
+
+  it('reclaims an explicitly closed zero-change checkout only after grace and known idle occupancy', async () => {
+    let now = '2026-01-01T00:00:00.000Z'
+    const { service } = await harness({ nowIso: () => now }).make()
+    const root = await mkdtemp(join(tmpdir(), 'kun-tws-grace-'))
+    roots.push(root)
+    const repo = join(root, 'repo')
+    await initRepo(repo, { 'a.txt': 'preserve\n' })
+    const created = service.create(input(repo))
+    const id = created.workspaceId
+    const ready = await waitState(service, id, ['ready'])
+    await service.registerAdeOwnership(id, { kind: 'worker', ownerId: 'unit-1' })
+    let occupancy: 'idle' | 'unknown' = 'idle'
+    service.setReclaimOccupancyProbe(() => occupancy)
+    await service.recordReclaimClosureEvidence(id)
+    const closed = await service.noteReclaimClosure(id)
+    expect(closed.reclamation?.eligibleAt).toBe('2026-01-01T00:10:00.000Z')
+    expect((await service.reevaluateReclaim(id)).reclamation?.status).toBe('pending')
+    now = closed.reclamation!.eligibleAt!
+    occupancy = 'unknown'
+    expect((await service.reevaluateReclaim(id)).reclamation?.status).toBe('pending')
+    expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('preserve\n')
+    occupancy = 'idle'
+    expect(await service.reevaluateReclaim(id)).toMatchObject({ state: 'ready',
+      reclamation: { status: 'reclaimed', branchKept: true } })
+    await expect(stat(ready.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(repo, 'a.txt'), 'utf8')).toBe('preserve\n')
+  })
+
+  it('binds research closure evidence to the verified external report bytes', async () => {
+    const { service } = await harness().make()
+    const root = await mkdtemp(join(tmpdir(), 'kun-tws-research-proof-'))
+    roots.push(root)
+    const repo = join(root, 'repo')
+    await initRepo(repo, { 'a.txt': 'preserve\n' })
+    const id = service.create(input(repo)).workspaceId
+    const ready = await waitState(service, id, ['ready'])
+    await service.registerAdeOwnership(id, { kind: 'worker', ownerId: 'unit-1' })
+    service.setReclaimOccupancyProbe(() => 'idle')
+    const path = '.kun/research/report.md'
+    const contents = Buffer.from('# Verified report\r\n')
+    await mkdir(join(repo, '.kun', 'research'), { recursive: true })
+    await writeFile(join(repo, path), contents)
+    await service.recordReclaimClosureEvidence(id, { path, oid: '0'.repeat(64) })
+    expect(service.get(id)?.deliveryEvidence).toBeUndefined()
+    const oid = createHash('sha256').update(`blob ${contents.length}\0`).update(contents).digest('hex')
+    await service.recordReclaimClosureEvidence(id, { path, oid })
+    expect(service.get(id)?.deliveryEvidence).toMatchObject({ kind: 'research', report: { oid } })
+    const preview = await service.previewReclaim(id)
+    expect(preview.classification, preview.reason).toBe('safe')
+    await writeFile(join(repo, path), '# Later user edit\n')
+    await expect(service.reclaim(id, preview.version)).rejects.toThrow(/preview expired/)
+    expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('preserve\n')
+    expect(await readFile(join(repo, path), 'utf8')).toBe('# Later user edit\n')
+  })
+
+  it('never starts Git reclamation if writing the intent journal fails', async () => {
+    const { service, store } = await harness().make()
+    const root = await mkdtemp(join(tmpdir(), 'kun-tws-journal-'))
+    roots.push(root)
+    const repo = join(root, 'repo')
+    await initRepo(repo, { 'a.txt': 'preserve\n' })
+    const created = service.create(input(repo))
+    const ready = await waitState(service, created.workspaceId, ['ready'])
+    const id = ready.workspaceId
+    await service.registerAdeOwnership(id, { kind: 'worker', ownerId: 'unit-1' })
+    service.setReclaimOccupancyProbe(() => 'idle')
+    await service.recordReclaimClosureEvidence(id)
+    expect(service.get(id)?.deliveryEvidence?.kind).toBe('no-change')
+    const preview = await service.previewReclaim(id)
+    expect(preview.classification, preview.reason).toBe('safe')
+    const flush = vi.spyOn(store, 'flush').mockRejectedValueOnce(new Error('journal is not durable'))
+    try {
+      await expect(service.reclaim(id, preview.version)).rejects.toThrow('journal is not durable')
+    } finally {
+      flush.mockRestore()
+    }
+    expect(service.get(id)?.reclamation?.status).toBe('pending')
+    expect(await readFile(join(ready.path, 'a.txt'), 'utf8')).toBe('preserve\n')
+    expect((await gitOutput(repo, ['rev-parse', '--verify', ready.branch!])).trim()).toBe(ready.baseRevision)
+  })
+
   it('creates a worktree from origin/HEAD when a remote default exists', async () => {
     const { make } = harness()
     const remote = await mkdtemp(join(tmpdir(), 'kun-tws-remote-'))
@@ -220,7 +328,7 @@ describe('TaskWorkspaceService', () => {
     expect(done.lastError).toBe('cancelled')
   })
 
-  it('cancels mid-setup, removes the worktree, and records cancelled', async () => {
+  it('records setup cancellation without deleting ignored or untracked data', async () => {
     const setupStarted = vi.fn()
     const { service } = await harness({
       projectConfig: async () => ({
@@ -234,10 +342,13 @@ describe('TaskWorkspaceService', () => {
         { name: 'wait', command: 'sleep', args: ['60'], timeoutMs: 60_000 }
       ],
       setupRunner: {
-        run: (_id, _cwd, _steps, signal) => {
-          setupStarted()
+        run: async (_id, cwd, _steps, signal) => {
+          await writeFile(join(cwd, 'setup.local'), 'ignored setup output\n')
+          await writeFile(join(cwd, 'scratch.txt'), 'untracked setup output\n')
+          signal.throwIfAborted()
           return new Promise((_resolve, reject) => {
             signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+            setupStarted()
           })
         }
       }
@@ -245,15 +356,20 @@ describe('TaskWorkspaceService', () => {
     const root = await mkdtemp(join(tmpdir(), 'kun-tws-cancel2-'))
     roots.push(root)
     const repo = join(root, 'repo')
-    await initRepo(repo, { 'a.txt': 'a\n' })
+    await initRepo(repo, { 'a.txt': 'a\n', '.gitignore': 'setup.local\n' })
     const record = service.create(input(repo))
-    await vi.waitFor(() => {
-      if (!setupStarted.mock.calls.length) throw new Error('setup not started')
-    }, { timeout: 15_000, interval: 10 })
+    await vi.waitFor(() => expect(setupStarted).toHaveBeenCalled(), { timeout: 15_000, interval: 10 })
     service.cancel(record.workspaceId)
     const done = await waitState(service, record.workspaceId, ['failed'])
     expect(done.lastError).toBe('cancelled')
-    await expect(stat(done.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(done.path).not.toBe(repo)
+    await expect(readFile(join(done.path, 'setup.local'), 'utf8')).resolves.toBe('ignored setup output\n')
+    await expect(readFile(join(done.path, 'scratch.txt'), 'utf8')).resolves.toBe('untracked setup output\n')
+    const status = await gitOutput(done.path, ['status', '--porcelain=v1', '--ignored'])
+    expect(status).toContain('!! setup.local\n')
+    expect(status).toContain('?? scratch.txt\n')
+    await expect(gitOutput(repo, ['worktree', 'list', '--porcelain'])).resolves.toContain(`branch refs/heads/${done.branch}\n`)
+    await expect(gitOutput(repo, ['status', '--porcelain=v1'])).resolves.toBe('')
   })
 
   it('marks in-flight records failed on restart and retries them', async () => {

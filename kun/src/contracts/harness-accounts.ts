@@ -49,7 +49,11 @@ export const HarnessAccountSchema = z.object({
   name,
   enabled: z.boolean().optional(),
   credentialStatus: ModelConnectionCredentialStatusSchema,
-  models: z.array(z.string())
+  models: z.array(z.string()),
+  modelInfo: z.array(z.object({
+    id: z.string(), displayName: z.string().optional(), isDefault: z.boolean().optional(),
+    reasoningEfforts: z.array(z.string()).optional()
+  })).optional()
 }).strict()
 
 export const HarnessAccountsSchema = z.object({

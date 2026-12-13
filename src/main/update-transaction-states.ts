@@ -129,12 +129,6 @@ export function isUpdateTransactionState(value: unknown): value is UpdateTransac
     (UPDATE_TRANSACTION_STATES as readonly string[]).includes(value)
 }
 
-export function updateTransactionFacts(
-  state: UpdateTransactionState
-): UpdateTransactionStateFacts {
-  return UPDATE_TRANSACTION_STATE_FACTS[state]
-}
-
 /** Unknown or absent states resolve to the most conservative interpretation. */
 export function resolveUpdateTransactionFacts(state: unknown): UpdateTransactionStateFacts {
   return isUpdateTransactionState(state)

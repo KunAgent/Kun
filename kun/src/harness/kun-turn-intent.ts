@@ -5,7 +5,7 @@ import type { ThreadRecord } from '../contracts/threads.js'
 type KunTurnIntent = Pick<StartTurnRequest,
   | 'agentSurface' | 'guiDesignMode' | 'guiDesignCanvas' | 'guiExcalidrawCanvas'
   | 'designProfile' | 'designDocumentTarget' | 'designImagePlacementTarget'
-  | 'guiDesignArtifact' | 'guiPlan' | 'planBuild' | 'orchestration' | 'mode'>
+  | 'guiDesignArtifact' | 'guiPlan' | 'planBuild' | 'orchestration' | 'mode' | 'reasoningEffort'>
 
 /** Old turns can omit fields that the execution context inherits from their thread. */
 export function effectiveKunTurnIntent(
@@ -32,6 +32,7 @@ export function unsupportedKunTurnIntent(
   options: { graphWorker?: boolean } = {}
 ): string | undefined {
   if (harnessId === 'kun') return undefined
+  if (intent.reasoningEffort === 'kun-ultra') return 'Kun Ultra requires Kun Agent. Select Kun to continue.'
   if (intent.agentSurface === 'design' || intent.guiDesignMode || intent.guiDesignCanvas ||
     intent.guiExcalidrawCanvas || intent.designProfile || intent.designDocumentTarget ||
     intent.designImagePlacementTarget || intent.guiDesignArtifact) {

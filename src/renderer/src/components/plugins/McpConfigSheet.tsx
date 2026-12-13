@@ -29,6 +29,8 @@ export type McpConfigSheetProps = {
   requiredKeys: readonly string[]
   requiredHeaders?: readonly string[]
   lockLaunch?: boolean
+  lockRemoteUrl?: boolean
+  headerHint?: string
   sourceBadge?: { tone: BadgeTone; label: string }
   statusPill?: { tone: PillTone; label: string }
   pinned?: { packageName: string; version: string }
@@ -62,35 +64,42 @@ function KeyValueRows({ t, rows, keyPlaceholder, onChange, secretValues, lockedK
 }): ReactElement {
   const update = (index: number, patch: Partial<McpKeyValue>): void =>
     onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
+  const locked = new Set(lockedKeys.map((key) => key.toLowerCase()))
   return (
     <div className="flex flex-col gap-2">
-      {rows.map((row, index) => (
-        <div key={index} className="grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)_32px] items-center gap-2">
-          <input aria-label={keyPlaceholder} placeholder={keyPlaceholder} value={row.key} readOnly={lockedKeys.includes(row.key)} spellCheck={false} onChange={(event) => update(index, { key: event.target.value })} className={`${inputBase} border-ds-border font-mono text-[12.5px]`} />
-          <input aria-label={t('pluginsEnvValuePlaceholder')} placeholder={t('pluginsEnvValuePlaceholder')} value={row.value} spellCheck={false} type={secretValues && (lockedKeys.includes(row.key) || isSecretField(row.key)) ? 'password' : 'text'} onChange={(event) => update(index, { value: event.target.value })} className={`${inputBase} border-ds-border`} />
-          <button type="button" aria-label={t('pluginsRemoveRow')} disabled={lockedKeys.includes(row.key)} onClick={() => onChange(rows.filter((_, i) => i !== index))} className="flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      ))}
+      {rows.map((row, index) => {
+        const isLocked = locked.has(row.key.toLowerCase())
+        return (
+          <div key={index} className="grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)_32px] items-center gap-2">
+            <input aria-label={keyPlaceholder} placeholder={keyPlaceholder} value={row.key} readOnly={isLocked} spellCheck={false} onChange={(event) => update(index, { key: event.target.value })} className={`${inputBase} border-ds-border font-mono text-[12.5px]`} />
+            <input aria-label={t('pluginsEnvValuePlaceholder')} placeholder={t('pluginsEnvValuePlaceholder')} value={row.value} spellCheck={false} type={secretValues && (isLocked || isSecretField(row.key)) ? 'password' : 'text'} onChange={(event) => update(index, { value: event.target.value })} className={`${inputBase} border-ds-border`} />
+            <button type="button" aria-label={t('pluginsRemoveRow')} disabled={isLocked} onClick={() => onChange(rows.filter((_, i) => i !== index))} className="flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )
+      })}
     </div>
   )
 }
 
 export function McpConfigSheet(props: McpConfigSheetProps): ReactElement {
-  const { t, mode, initial, requiredKeys } = props
+  const { t, mode, initial, requiredKeys, requiredHeaders = [] } = props
   const [form, setForm] = useState<McpServerForm>(() => ({
     ...initial,
     env: initial.transport === 'stdio' && requiredKeys.some((key) => !initial.env.some((row) => row.key === key))
       ? [...initial.env, ...requiredKeys.filter((key) => !initial.env.some((row) => row.key === key)).map((key) => ({ key, value: '' }))]
-      : initial.env
+      : initial.env,
+    headers: initial.transport === 'remote' ? [...initial.headers, ...requiredHeaders
+      .filter((key) => !initial.headers.some((row) => row.key.toLowerCase() === key.toLowerCase()))
+      .map((key) => ({ key, value: '' }))] : initial.headers
   }))
   const [revealed, setRevealed] = useState<Set<string>>(new Set())
   const [advancedOpen, setAdvancedOpen] = useState(mode === 'edit')
   const [showErrors, setShowErrors] = useState(false)
 
   const required = useMemo(() => new Set(requiredKeys), [requiredKeys])
-  const missing = missingMcpCredentials(form, requiredKeys, props.requiredHeaders ?? [])
+  const missing = missingMcpCredentials(form, requiredKeys, requiredHeaders)
   const errors = validateMcpServerForm(form)
   const otherEnv = form.env.filter((row) => !required.has(row.key))
 
@@ -242,11 +251,12 @@ export function McpConfigSheet(props: McpConfigSheetProps): ReactElement {
           <>
             <div className="flex flex-col gap-1.5">
               {label(t('pluginsUrl'), 'mcp-url')}
-              <input id="mcp-url" value={form.url} readOnly={props.lockLaunch} spellCheck={false} onChange={(event) => setForm((prev) => ({ ...prev, url: event.target.value }))} className={`${inputBase} border-ds-border font-mono`} />
+              <input id="mcp-url" value={form.url} readOnly={props.lockLaunch || props.lockRemoteUrl} spellCheck={false} onChange={(event) => setForm((prev) => ({ ...prev, url: event.target.value }))} className={`${inputBase} border-ds-border font-mono`} />
             </div>
             <section>
               <h3 className="mb-2.5 mt-0 text-[12px] font-semibold tracking-wide text-ds-muted">{t('pluginsHeaders')}</h3>
-              <KeyValueRows t={t} rows={form.headers} keyPlaceholder={t('pluginsHeaderPlaceholder')} secretValues lockedKeys={props.lockLaunch ? props.requiredHeaders : undefined} onChange={(headers) => setForm((prev) => ({ ...prev, headers }))} />
+              {props.headerHint ? <p className="mb-2.5 mt-0 text-[12px] text-ds-muted">{props.headerHint}</p> : null}
+              <KeyValueRows t={t} rows={form.headers} keyPlaceholder={t('pluginsHeaderPlaceholder')} secretValues lockedKeys={props.lockLaunch || props.lockRemoteUrl ? requiredHeaders : undefined} onChange={(headers) => setForm((prev) => ({ ...prev, headers }))} />
               <button type="button" onClick={() => setForm((prev) => ({ ...prev, headers: [...prev.headers, { key: '', value: '' }] }))} className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[12.5px] font-semibold text-[#3651cf] hover:bg-accent-soft dark:text-[#b7c4ff]">
                 <Plus className="h-3.5 w-3.5" strokeWidth={2.4} />
                 {t('pluginsAddHeader')}

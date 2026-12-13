@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Rectangle } from 'electron'
-import { DailyNoteFiles } from '../../../kun/src/adapters/file/daily-note-files'
+import { DailyNoteFiles, type DailyNoteEditRequest, type DailyNotePages } from '../../../kun/src/adapters/file/daily-note-files'
 import { rolloverIncompleteDailyNoteTasks } from '../../../kun/src/contracts/daily-notes-markdown'
 import type { DailyNoteRolloverResult, DailyNoteSaveResult, DailyNoteSnapshot } from '../../shared/daily-notes'
 import { atomicWriteFile } from '../atomic-json-file'
@@ -73,6 +73,11 @@ export class DailyNotesStore {
       await write(day, next)
       return true
     })
+  }
+
+  async edit<T>(request: DailyNoteEditRequest, days: string[], update: (pages: DailyNotePages) => T): Promise<T> {
+    await Promise.all(days.map(day => this.pending.get(day)))
+    return this.files.edit(request, days, update)
   }
 
   async rollover(fromDay: string, toDay: string): Promise<DailyNoteRolloverResult> {

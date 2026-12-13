@@ -1,7 +1,8 @@
 import { canonicalMemoryHash } from '../../memory/memory-record-normalizer.js'
 import { agentOnboardingState, updateAgentOnboarding } from '../../agents/agent-onboarding.js'
-import { listAgentMemoryCandidates, decideAgentMemoryCandidate } from '../../agents/agent-memory-candidates.js'
+import { listAgentMemoryCandidates, decideAgentMemoryCandidate, decideAgentMemoryCandidatesBatch } from '../../agents/agent-memory-candidates.js'
 import { runAgentMemoryTidyUp } from '../../agents/agent-memory-tidy-up.js'
+import { exportAgentMarkdownBundle, importAgentMarkdownBundle } from '../../agents/agent-markdown-bundle.js'
 import { agentDirectoryPage } from '../../agents/agent-directory-query.js'
 import { AgentMemoryPage } from '../../agents/agent-memory-service.js'
 import { MemoryNotFoundError } from '../../memory/memory-not-found-error.js'
@@ -18,7 +19,11 @@ import { cancelPendingAgentSetup, skipAgentSetup } from '../../agents/agent-setu
 import { readJsonBody } from '../read-json-body.js'
 import { DEFAULT_AGENT_TEMPLATES, DIAGNOSTICIAN_AGENT_TEMPLATE } from '../../agents/agent-defaults.js'
 
-type Add = (method: string, path: string, handle: (rooms: RoomRuntime, request: Request, context: RouteContext) => Promise<unknown> | unknown) => void
+import { importCodeMemory, listCodeMemoryImports, revokeCodeMemoryImport } from '../../agents/code-memory-import.js'
+import { registerMemoryMaintenanceRoutes } from './memory-maintenance-routes.js'
+import { registerMemoryImpactRoutes } from './memory-impact-routes.js'
+
+export type AgentRouteAdd = (method: string, path: string, handle: (rooms: RoomRuntime, request: Request, context: RouteContext) => Promise<unknown> | unknown) => void
 async function body(request: Request) {
   const parsed = await readJsonBody(request)
   if (!parsed.ok) throw new z.ZodError([{ code: 'custom', path: [], message: 'invalid request body' }])
@@ -66,7 +71,24 @@ const PrivateMemoryPatch = z.union([
   z.object({ clientRequestId: ParticipantAgentId, expectedFingerprint: z.string(), forget: z.literal(true) }).strict()
 ])
 
-export function registerAgentIdentityRoutes(add: Add): void {
+export function registerAgentIdentityRoutes(add: AgentRouteAdd): void {
+  registerMemoryMaintenanceRoutes(add)
+  registerMemoryImpactRoutes(add)
+  const imports = '/v1/agents/:agentId/memory-imports'
+  add('GET', imports, (rooms, request, { params }) => {
+    const query = new URL(request.url).searchParams
+    return listCodeMemoryImports(rooms, ParticipantAgentId.parse(params.agentId),
+      RoomIdSchema.parse(query.get('conversationId')), z.coerce.number().int().parse(query.get('days') ?? 7))
+  })
+  add('POST', imports, async (rooms, request, { params }) => {
+    const input = await body(request)
+    return rooms.exclusive(() => importCodeMemory(rooms, ParticipantAgentId.parse(params.agentId), input))
+  })
+  add('POST', imports + '/:id/revoke', async (rooms, request, { params }) => {
+    const input = await body(request)
+    return rooms.exclusive(() => revokeCodeMemoryImport(rooms, ParticipantAgentId.parse(params.agentId),
+      ParticipantAgentId.parse(params.id), input))
+  })
   const privateMemories = '/v1/rooms/:roomId/agents/:agentId/memories'
   add('GET', privateMemories, async (rooms, request, { params }) => {
     const query = new URL(request.url).searchParams
@@ -159,6 +181,10 @@ export function registerAgentIdentityRoutes(add: Add): void {
     const id = ParticipantAgentId.parse(params.agentId), candidateId = ParticipantAgentId.parse(params.candidateId), input = await body(request)
     return rooms.exclusive(() => decideAgentMemoryCandidate(rooms.agentMemory, id, candidateId, input))
   })
+  add('POST', '/v1/agents/:agentId/memory-candidates/batch-decision', async (rooms, request, { params }) => {
+    const id = ParticipantAgentId.parse(params.agentId), input = await body(request)
+    return rooms.exclusive(() => decideAgentMemoryCandidatesBatch(rooms.agentMemory, id, input))
+  })
   add('GET', '/v1/agents/:agentId/memory-work', async (rooms, _request, { params }) => {
     const id = ParticipantAgentId.parse(params.agentId)
     await rooms.agents.get(id)
@@ -174,8 +200,15 @@ export function registerAgentIdentityRoutes(add: Add): void {
       includeDeleted: z.enum(['true', 'false']).parse(query.get('include_deleted') ?? 'false') === 'true' }))
   })
   add('POST', '/v1/agents/:agentId/memories', async (rooms, request, { params }) => {
-    const id = ParticipantAgentId.parse(params.agentId), input = await body(request)
-    return rooms.exclusive(() => rooms.agentMemory.create(id, input))
+    const id = ParticipantAgentId.parse(params.agentId), raw = await body(request)
+    return rooms.exclusive(async () => {
+      let payload = raw
+      if (raw && typeof raw === 'object' && !Array.isArray(raw) && !('conversationId' in raw)) {
+        const { room } = await openAgentConversation(rooms.agents, rooms.service, id)
+        payload = { ...(raw as Record<string, unknown>), conversationId: room.id }
+      }
+      return rooms.agentMemory.create(id, payload)
+    })
   })
   add('POST', '/v1/agents/:agentId/memories/tidy-up', async (rooms, request, { params }) => {
     const id = ParticipantAgentId.parse(params.agentId)
@@ -198,6 +231,12 @@ export function registerAgentIdentityRoutes(add: Add): void {
   add('PATCH', '/v1/agents/:agentId/memories/:memoryId', async (rooms, request, { params }) => {
     const id = ParticipantAgentId.parse(params.agentId), memoryId = ParticipantAgentId.parse(params.memoryId), input = await body(request)
     return rooms.exclusive(() => rooms.agentMemory.edit(id, memoryId, input))
+  })
+  add('GET', '/v1/agents/:agentId/markdown', (rooms, _request, { params }) =>
+    exportAgentMarkdownBundle(rooms, ParticipantAgentId.parse(params.agentId)))
+  add('POST', '/v1/agents/:agentId/markdown/import', async (rooms, request, { params }) => {
+    const id = ParticipantAgentId.parse(params.agentId), input = await body(request)
+    return rooms.exclusive(() => importAgentMarkdownBundle(rooms, id, input))
   })
   add('POST', '/v1/agents/:agentId/conversation', async (rooms, _request, { params }) => {
     const id = ParticipantAgentId.parse(params.agentId)

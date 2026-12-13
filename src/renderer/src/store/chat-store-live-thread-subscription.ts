@@ -1,4 +1,5 @@
 import { restoredThreadContextSnapshot } from './thread-context-snapshot'
+import { hydrateHarnessSessionState } from './harness-store'
 import { getProvider } from '../agent/registry'
 import { formatRuntimeError } from '../lib/format-runtime-error'
 import type { ChatState } from './chat-store-types'
@@ -78,6 +79,7 @@ export function createLiveThreadSubscription(
     try {
       const {
         contextSnapshot,
+        harnessSessionState,
         activeTurn,
         blocks: rawBlocks,
         latestSeq,
@@ -96,6 +98,7 @@ export function createLiveThreadSubscription(
         additionalWorkspaces
       } = await p.getThreadDetail(targetThreadId)
       if (ac.signal.aborted || get().activeThreadId !== targetThreadId) return
+      hydrateHarnessSessionState(harnessSessionState)
       const loaded = hydrateBlockModelLabels(targetThreadId, rawBlocks)
       const busy = activeTurn !== undefined ? Boolean(activeTurn)
         : threadSnapshotLooksRunning(loaded, threadStatus, latestTurnStatus)

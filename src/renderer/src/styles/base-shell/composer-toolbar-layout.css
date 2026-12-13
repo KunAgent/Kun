@@ -36,6 +36,69 @@
   display: none;
 }
 
+.ds-topic-tools {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  color: var(--ds-text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ds-composer-toolbar-start > .ds-topic-tools:not(:first-child)::before {
+  content: '';
+  width: 1px;
+  height: 17px;
+  margin-inline: 4px 7px;
+  background: var(--ds-border);
+}
+
+.ds-topic-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  gap: 6px;
+  padding-inline: 9px;
+  border-radius: 9px;
+  outline-offset: -2px;
+}
+
+.ds-topic-tools button:is(:hover, [aria-expanded='true'], [aria-pressed='true']) {
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent-strong);
+}
+
+.ds-topic-tools button[data-waiting] {
+  color: var(--ds-warning);
+  background: var(--ds-warning-soft);
+  font-weight: 600;
+}
+
+.ds-topic-count {
+  min-width: 18px;
+  padding-inline: 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 11.5px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+@container (max-width: 600px) {
+  .ds-composer-toolbar .ds-topic-label {
+    display: none;
+  }
+}
+
+.ds-composer-toolbar[data-fit-5] .ds-topic-tools button {
+  padding-inline: 6px;
+  gap: 3px;
+}
+
 .ds-composer-toolbar > .ds-composer-toolbar-actions {
   flex: 1 1 0;
   min-width: 0;
@@ -129,6 +192,7 @@
  * is not chrome: when a plugin replaces OpenCode's build/plan, a picked Agent is
  * the only way to start a turn, so it stays in cramped composers such as Work.
  */
+.ds-composer-toolbar[data-fit-1] .ds-topic-label,
 .ds-composer-toolbar[data-fit-1] .ds-composer-context-control,
 .ds-composer-toolbar[data-fit-1] .ds-composer-agent-picker:not([data-native-agent-picker]) {
   display: none;

@@ -7,6 +7,14 @@
  */
 import { isPathInsideOrEqual } from '../../adapters/tool/workspace-path.js'
 import type { UserTurnItem } from '../../contracts/items.js'
+import {
+  hasNativeCommand,
+  isAdvertisedNativeSlashCommand,
+  isBareNativeSlashCommand,
+  isPureCompactSlashCommand,
+  normalizeNativeCommandName
+} from '../../session/native-slash-command.js'
+export { isPureCompactSlashCommand }
 
 export type AcpPromptContentBlock = { type: string } & Record<string, unknown>
 
@@ -142,6 +150,22 @@ export function buildAcpPromptBlocks(input: AcpPromptInput): AcpPromptContentBlo
   if (surface) blocks.push({ type: 'text', text: surface })
   return blocks
 }
+
+/** Normalize an ACP slash command name (strip leading `/` and lowercase). */
+export const normalizeAcpCommandName = normalizeNativeCommandName
+
+/** Whether the session advertised a native command matching `name`. */
+export const hasAcpNativeCommand = hasNativeCommand
+
+/** Whether `userText` invokes one of the session's advertised native slash commands. */
+export const isAdvertisedAcpSlashCommand = isAdvertisedNativeSlashCommand
+
+/**
+ * Pure native slash commands (e.g. `/compact`, `/context`) must be sent as a
+ * bare text block; prepending Kun's instruction block (`Current request:\n...`)
+ * breaks server-side command parsing on ACP agents such as Devin.
+ */
+export const isBareAcpNativeSlashCommand = isBareNativeSlashCommand
 
 /** Resolve user attachments: images when capable, else path fallback. */
 export function attachmentFallbackPaths(

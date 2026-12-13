@@ -65,5 +65,5 @@
   "settingsIaLabsEnabledCount": "{{total}} में से {{count}} चालू",
   "settingsIaLabsGroupConversation": "बातचीत और कॉन्टेक्स्ट",
   "settingsIaLabsGroupAutomation": "स्वचालन",
-  "settingsIaLabsGroupControl": "कंप्यूटर और ब्राउज़र नियंत्रण"
+  "settingsIaLabsGroupControl": "कंप्यूटर नियंत्रण"
 }

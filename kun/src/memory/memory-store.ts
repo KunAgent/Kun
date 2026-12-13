@@ -8,6 +8,7 @@ import { agentMemoryVisible, type AgentMemoryAccess } from './agent-memory-scope
 import type { PendingMemoryCandidate } from '../contracts/memory-distillation-runtime.js'
 import { commitMemoryDistillationCandidate } from './memory-distillation-apply.js'
 import { withMemoryMutation } from './memory-mutation-queue.js'
+import { rebuildCodeSummary, sameAgentFactScope } from './memory-facts.js'
 import { readFile } from 'node:fs/promises'
 import type { MemoryRelationCommand, MemoryRelationResult } from '../contracts/memory-relations.js'
 import { executeMemoryRelationCommand, projectMemoryRelations, removeMemoryRelations } from './memory-relation-store.js'
@@ -150,12 +151,23 @@ export class FileMemoryStore implements MemoryStore {
     if (existing) {
       await assertMemoryNotForgotten(this.options.rootDir, existing, id)
       if (existing.agentContext?.agentId !== input.agentContext?.agentId || existing.agentContext?.sourceConversationId !== input.agentContext?.sourceConversationId || existing.agentContext?.originFingerprint !== input.agentContext?.originFingerprint || existing.agentContext?.sourceTaskId !== input.agentContext?.sourceTaskId || existing.agentContext?.sourceHandoffId !== input.agentContext?.sourceHandoffId) throw new Error('memory identity belongs to another scope')
+      if (existing.agentContext?.codeProject !== input.agentContext?.codeProject ||
+        ((existing.factKey || input.factKey) && (existing.factKey !== input.factKey || existing.supersedes !== input.supersedes))) {
+        throw new MemoryRevisionConflictError('memory fact identity changed')
+      }
       if (input.supersedes && existing.supersedes === input.supersedes) {
         const older = await this.mustGet(input.supersedes, {
           workspace: existing.workspace,
           project: existing.project, ...(existing.agentContext ? { agent: { agentId: existing.agentContext.agentId, manage: true } } : {})
         })
         if (!older.supersededAt) {
+          assertMemoryRevision(older, input.supersedesExpectedRevision)
+          if (existing.factKey && (older.factKey !== existing.factKey || input.supersedesExpectedRevision === undefined ||
+            existing.content !== input.content || memoryLifecycleState(older, Date.parse(this.now())) !== 'active' ||
+            memoryLifecycleState(existing, Date.parse(this.now())) !== 'active' ||
+            existing.normalizedValue !== input.normalizedValue || existing.agentContext?.lastOperationId !== input.agentContext?.lastOperationId)) {
+            throw new MemoryRevisionConflictError('cannot verify interrupted fact supersession')
+          }
           const now = this.now()
           await this.write(reviseMemory(older, MemoryRecord.parse({ ...older, supersededAt: now, updatedAt: now }), 'supersede'))
         }
@@ -194,6 +206,7 @@ export class FileMemoryStore implements MemoryStore {
       id,
       ...(projectIdentity ? { projectIdentity } : {}),
       content: input.content,
+      factKey: input.factKey, normalizedValue: input.normalizedValue,
       scope,
       ...(scope !== 'user' && workspace ? { workspace } : {}),
       ...(scope === 'project' && project ? { project } : {}),
@@ -226,17 +239,37 @@ export class FileMemoryStore implements MemoryStore {
     assertDirectiveConstraints(parsed)
     if (older) {
       assertMemoryRevision(older, input.supersedesExpectedRevision)
-      if (older.agentContext?.sourceConversationId !== parsed.agentContext?.sourceConversationId ||
+      if (older.agentContext?.codeProject !== parsed.agentContext?.codeProject ||
+        older.agentContext?.sourceConversationId !== parsed.agentContext?.sourceConversationId ||
         older.agentContext?.sourceTaskId !== parsed.agentContext?.sourceTaskId || older.agentContext?.sourceHandoffId !== parsed.agentContext?.sourceHandoffId) throw new Error('memory supersession cannot change visibility scope')
       if (older.scope !== parsed.scope) {
         throw new Error('a memory can only supersede another memory in the same scope')
       }
+    }
+    if (older?.agentContext && older.factKey !== parsed.factKey) throw new MemoryRevisionConflictError('fact key changed')
+    if (parsed.agentContext && parsed.factKey) {
+      if (older && (older.agentContext?.locked || input.supersedesExpectedRevision === undefined ||
+        memoryLifecycleState(older, Date.parse(now)) !== 'active' || memoryLifecycleState(parsed, Date.parse(now)) !== 'active')) {
+        throw new MemoryRevisionConflictError('fact supersession requires two currently valid values')
+      }
+      await this.assertFactHead(parsed, older?.id)
     }
     await this.write(parsed)
     if (older) {
       await this.write(reviseMemory(older, MemoryRecord.parse({ ...older, supersededAt: now, updatedAt: now }), 'supersede'))
     }
     return parsed
+  }
+
+  // Run under the existing canonical mutation queue: a pre-approval list alone races two creates.
+  private async assertFactHead(record: MemoryRecord, replacing?: string): Promise<void> {
+    const owner = record.agentContext
+    if (!owner || !record.factKey) return
+    const { records } = await readCanonicalMemoryDirectory(this.options.rootDir)
+    if (records.some((other) => other.id !== replacing && !other.deletedAt && !other.supersededAt &&
+      other.factKey === record.factKey && sameAgentFactScope(other, owner))) {
+      throw new MemoryRevisionConflictError('current memory fact changed; review again')
+    }
   }
 
   async update(id: string, patch: MemoryUpdateRequest, access?: MemoryAccess): Promise<MemoryRecord> {
@@ -249,11 +282,31 @@ export class FileMemoryStore implements MemoryStore {
     if (current.deletedAt) throw new MemoryRevisionConflictError('forgotten memories cannot be edited')
     if (patch.agentContext && (!current.agentContext || patch.agentContext.agentId !== current.agentContext.agentId || patch.agentContext.sourceConversationId !== current.agentContext.sourceConversationId || !access?.agent?.manage)) throw new Error('memory ownership cannot change')
     const now = this.now()
+    if (patch.agentContext && (patch.agentContext.codeProject !== current.agentContext?.codeProject ||
+      patch.agentContext.sourceTaskId !== current.agentContext?.sourceTaskId ||
+      patch.agentContext.sourceHandoffId !== current.agentContext?.sourceHandoffId)) throw new Error('memory origin cannot change')
+    if (current.agentContext && patch.factKey !== undefined && current.factKey && current.factKey !== patch.factKey) {
+      throw new MemoryRevisionConflictError('fact key changed')
+    }
+    // Resolve all inputs under the same canonical mutation lock as the summary write.
+    if (access?.agent?.rebuildCodeSummary) {
+      const owner = current.agentContext
+      if (!access.agent.manage || !access.agent.expectedFingerprint || !owner?.codeProject || owner.locked ||
+        owner.sourceConversationId !== access.agent.conversationId || owner.sourceTaskId || owner.sourceHandoffId ||
+        current.factKey || current.supersedes || current.authority !== 'reference' || !current.consolidation?.sourceMemoryIds.length ||
+        memoryLifecycleState(current, Date.parse(now)) !== 'active') throw new MemoryRevisionConflictError()
+      const { records, malformedIds } = await readCanonicalMemoryDirectory(this.options.rootDir)
+      const ledger = await readMemoryForgetting(this.options.rootDir)
+      const available = records.filter(record => !memoryBlockedByForgetting(ledger, record, record.id))
+      patch = malformedIds.length ? { disabled: true } : rebuildCodeSummary(current, available, Date.parse(now))
+    }
     const corrected = patch.content !== undefined && patch.content !== current.content
     const next = MemoryRecord.parse({
       ...current,
       ...(patch.agentContext ? { agentContext: patch.agentContext } : {}),
       ...(patch.content !== undefined ? { content: patch.content } : {}),
+      factKey: patch.factKey ?? current.factKey,
+      normalizedValue: patch.normalizedValue ?? (corrected ? undefined : current.normalizedValue),
       ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
       ...(patch.confidence !== undefined ? { confidence: patch.confidence } : corrected ? { confidence: 1 } : {}),
       ...(patch.importance !== undefined ? { importance: patch.importance } : {}),
@@ -262,7 +315,9 @@ export class FileMemoryStore implements MemoryStore {
       ...(patch.observedAt !== undefined ? { observedAt: patch.observedAt } : {}),
       ...(patch.sources !== undefined ? { sources: normalizeUpdateSources(patch.sources) } : {}),
       ...(patch.consolidation !== undefined ? { consolidation: patch.consolidation } : {}),
-      ...(corrected ? {
+      ...(access?.agent?.rebuildCodeSummary && patch.content ? {
+        provenance: { kind: 'inference', origin: 'code_fact_summary' }
+      } : corrected ? {
         correctedFrom: current.correctedFrom ?? current.content,
         provenance: access?.mutationOrigin === 'inference' ? current.provenance : { ...(current.provenance ?? defaultLegacyProvenance(current)), kind: 'user' }
       } : {}),
@@ -275,6 +330,13 @@ export class FileMemoryStore implements MemoryStore {
     })
     assertValidInterval(next)
     assertDirectiveConstraints(next)
+    if (patch.factKey && current.agentContext) {
+      if (current.agentContext.locked && (corrected || current.normalizedValue !== next.normalizedValue)) {
+        throw new MemoryRevisionConflictError('memory fact is locked')
+      }
+      if (memoryLifecycleState(current, Date.parse(now)) !== 'active') throw new MemoryRevisionConflictError('fact is not active')
+      await this.assertFactHead(next, id)
+    }
     await assertMemoryNotForgotten(this.options.rootDir, next, id)
     const revised = reviseMemory(current, next, patch.disabled === true ? 'disable' : patch.disabled === false ? 'restore' : 'update')
     await this.write(revised)

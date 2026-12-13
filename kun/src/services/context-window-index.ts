@@ -173,6 +173,3 @@ export function itemHistoryText(item: TurnItem): string {
   }
 }
 
-export function isContextWindowItem(item: TurnItem): item is Extract<TurnItem, { kind: 'context_window' }> {
-  return item.kind === 'context_window'
-}

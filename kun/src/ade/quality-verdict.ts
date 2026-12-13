@@ -14,6 +14,7 @@ import { refreshWorkerReviewActivity } from './worker-review-activity.js'
 import type { TaskWorkspaceService } from '../workspace-tasks/task-workspace-service.js'
 import type { TopicBriefService } from '../services/topic-brief-service.js'
 import type { ReviewRevision } from '../contracts/review-revision.js'
+import { noteAdeWorkspaceClosure, verifiedResearchDelivery } from './workspace-reclaim.js'
 import { captureReviewRevision } from '../workspace-tasks/review-revision.js'
 
 /** `worker_verdict` input: the manager records a quality decision. */
@@ -39,7 +40,8 @@ export type QualityVerdictDeps = {
   teams: Pick<FileTeamStore, 'list' | 'get'>
   dispatches: Pick<FileDispatchStore, 'get' | 'mutate' | 'listByWorker'>
   activity?: Pick<ActivityStore, 'apply'>
-  taskWorkspaces?: Pick<TaskWorkspaceService, 'get'> & Partial<Pick<TaskWorkspaceService, 'discard'>>
+  taskWorkspaces?: Pick<TaskWorkspaceService, 'get'> & Partial<Pick<TaskWorkspaceService,
+    'withReclaimUse' | 'recordReclaimClosureEvidence' | 'noteReclaimClosure' | 'reevaluateReclaim'>>
   topicBriefs?: Pick<TopicBriefService, 'recordCompleted'>
   onVerdictChanged?: (workerId: string) => Promise<void> | void
   nowIso: () => string
@@ -123,8 +125,9 @@ export class QualityVerdicts {
     const workspace = worker?.taskWorkspaceId
       ? this.deps.taskWorkspaces?.get(worker.taskWorkspaceId)
       : undefined
-    const revision = workspace
-      ? await captureReviewRevision(workspace.workspaceId, workspace.path)
+    const revision = workspace && workspace.reclamation?.status !== 'reclaimed' && workspace.reclamation?.status !== 'reclaiming'
+      ? await this.deps.taskWorkspaces?.withReclaimUse?.(workspace.workspaceId, () =>
+          captureReviewRevision(workspace.workspaceId, workspace.path)).catch(() => undefined)
       : undefined
     let locked = false
     const updated = await this.deps.dispatches.mutate(
@@ -193,8 +196,12 @@ export class QualityVerdicts {
       }).catch((error) => {
         console.warn(`[kun] research verdict topic brief completion failed for ${updated.dispatchId}:`, error)
       })
-      if (worker?.taskWorkspaceId && this.deps.taskWorkspaces?.discard) {
-        await this.deps.taskWorkspaces.discard(worker.taskWorkspaceId, true).catch(() => undefined)
+      const report = verifiedResearchDelivery(updated)
+      if (worker?.taskWorkspaceId && report) {
+        const currentTeam = await this.deps.teams.get(teamId)
+        if (currentTeam?.workers.find((entry) => entry.workerId === worker.workerId)?.control === 'manager') {
+          await noteAdeWorkspaceClosure(this.deps.taskWorkspaces, worker.taskWorkspaceId, worker.workerId, report)
+        }
       }
     }
     await refreshWorkerReviewActivity(

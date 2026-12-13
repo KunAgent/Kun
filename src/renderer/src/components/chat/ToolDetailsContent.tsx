@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ExternalLink, FileText } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
+import { KubaiFileText as FileText } from '../icons/kubai-main-icons'
 import { createTwoFilesPatch } from 'diff'
 import type { ToolPresentation, ToolPresentationContent, ToolPresentationSearchResult } from '@shared/tool-presentation'
 import { hasToolOutput } from '@shared/tool-presentation'

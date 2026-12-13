@@ -32,6 +32,7 @@ import {
   publishRuntimeSettingsSyncStatus
 } from './main-runtime-settings'
 import {
+  desktopRuntimeIdleController,
   runtimeSupervisor,
   scheduleRuntimeMigrationHistoryVerification
 } from './main-runtime-health'
@@ -339,6 +340,13 @@ export function startMainApp(): Promise<void> {
         widgetAppRuntimeReady()
         startPreservedHistoryAudit()
         if (runtimeConnected) scheduleRuntimeMigrationHistoryVerification()
+        if (desktopRuntimeIdleController.isEnabled()) {
+          app.on('browser-window-created', () => desktopRuntimeIdleController.noteActivity())
+          app.on('browser-window-focus', () => {
+            void desktopRuntimeIdleController.wakeIfHibernated('window-focus')
+          })
+          desktopRuntimeIdleController.start()
+        }
       },
       reconcileBundledRuntimeAfterInstall,
       resolveManagedRuntimeStartupTarget,
@@ -368,6 +376,7 @@ export function startMainApp(): Promise<void> {
       }
       if (!mainState.mainWindow || mainState.mainWindow.isDestroyed()) createWorkbenchWindow()
       else revealMainWindow()
+      void desktopRuntimeIdleController.wakeIfHibernated('app-activate')
     })
   }).catch(handleStartupFailure)
 }

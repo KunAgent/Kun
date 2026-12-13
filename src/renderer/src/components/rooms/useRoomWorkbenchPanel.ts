@@ -18,6 +18,8 @@ import {
 export const ROOM_COLLABORATION_TAB = BUILTIN_RIGHT_PANEL_IDS.subagents
 /** The conversation info board: the Agent profile in a private chat, members in a group. */
 export const CONVERSATION_INFO_TAB = BUILTIN_RIGHT_PANEL_IDS.conversationInfo
+export const AGENT_MEMORY_TAB = BUILTIN_RIGHT_PANEL_IDS.agentMemory
+export const ROOM_AUTOMATIONS_TAB = BUILTIN_RIGHT_PANEL_IDS.roomAutomations
 
 type RoomPanelState = {
   roomId: string | null

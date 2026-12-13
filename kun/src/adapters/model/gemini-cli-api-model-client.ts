@@ -209,7 +209,7 @@ export class GeminiCliApiModelClient implements ModelClient {
     while (true) {
       if (result.error) {
         if (
-          request.abortSignal.aborted ||
+          request.abortSignal.aborted || request.privateModelUtility ||
           transportRetryAttempt >= this.retry.maxAttempts
         ) break
         const nextAttempt = transportRetryAttempt + 1
@@ -264,7 +264,7 @@ export class GeminiCliApiModelClient implements ModelClient {
         result = await post('credential_refresh')
         continue
       }
-      if (!retryStatuses.has(result.response.status)) break
+      if (request.privateModelUtility || !retryStatuses.has(result.response.status)) break
       const status = result.response.status
       const providerError = await readGeminiError(result.response)
       const classification = classifyModelFailure({
@@ -284,11 +284,18 @@ export class GeminiCliApiModelClient implements ModelClient {
         terminalProviderError = providerError
         break
       }
-      const delayMs = await geminiRetryDelayMs(
-        result.response,
-        this.retry.initialDelayMs,
-        transportRetryAttempt
-      )
+      let delayMs = budget.fixedDelayMs !== undefined
+        ? budget.fixedDelayMs
+        : await geminiRetryDelayMs(
+            result.response,
+            this.retry.initialDelayMs,
+            transportRetryAttempt,
+            classification.retryAfterMs ?? providerError.retryAfterMs
+          )
+      if (budget.fixedDelayMs === undefined) {
+        if (budget.minDelayMs !== undefined) delayMs = Math.max(delayMs, budget.minDelayMs)
+        if (budget.delayCapMs !== undefined) delayMs = Math.min(delayMs, budget.delayCapMs)
+      }
       const failureSummary = summarizeModelRetryFailure(providerError.message, [accessToken])
       yield {
         kind: 'retrying',
@@ -436,7 +443,7 @@ export class GeminiCliApiModelClient implements ModelClient {
   }
 
   private async startDebugRound(request: ModelRequest): Promise<LlmDebugRound | null> {
-    if (!this.debugSink || request.googleWorkspaceData) return null
+    if (!this.debugSink || request.googleWorkspaceData || request.privateModelUtility) return null
     return await startLlmDebugRoundIfEnabled(this.debugSink, {
       threadId: request.threadId,
       turnId: request.turnId,

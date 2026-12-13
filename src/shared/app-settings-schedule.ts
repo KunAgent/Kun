@@ -21,10 +21,7 @@ import {
   normalizeStatus,
   normalizeTimeOfDay
 } from './app-settings-normalizers'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+import { isRecord } from '../../kun/src/shared/value-utils'
 
 function normalizeScheduleInternalPort(value: unknown, fallback: number): number {
   if (value === 8788) return DEFAULT_SCHEDULE_INTERNAL_PORT

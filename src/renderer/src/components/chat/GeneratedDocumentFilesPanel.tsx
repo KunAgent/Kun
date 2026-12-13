@@ -3,13 +3,15 @@ import { useTranslation } from 'react-i18next'
 import {
   ChevronDown,
   ExternalLink,
-  FileText,
-  FolderOpen,
   Loader2,
   Presentation,
   Sheet,
   type LucideIcon
 } from 'lucide-react'
+import {
+  KubaiFileText as FileText,
+  KubaiFolderOpen as FolderOpen
+} from '../icons/kubai-main-icons'
 import {
   openWorkspaceFileWithSystemDefault,
   revealWorkspaceFileInFileManager
@@ -59,14 +61,17 @@ function iconTone(file: GeneratedDocumentArtifact): string {
 function GeneratedDocumentCard({
   file,
   workspaceRoot,
-  onPreview
+  onPreview,
+  onOpenCollection
 }: {
+  onOpenCollection?: () => void
   file: GeneratedDocumentArtifact
   workspaceRoot: string
   onPreview?: (file: GeneratedDocumentArtifact) => void
 }): ReactElement {
   const { t } = useTranslation('common')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [above, setAbove] = useState(false)
   const [busyAction, setBusyAction] = useState<DocumentAction | null>(null)
   const [failedAction, setFailedAction] = useState<DocumentAction | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -126,14 +131,14 @@ function GeneratedDocumentCard({
   return (
     <article
       data-generated-document-card
-      className="relative flex min-w-0 items-center gap-3 rounded-[18px] border border-ds-border-muted bg-ds-card/90 px-4 py-3 shadow-[0_12px_30px_rgba(54,74,116,0.08)]"
+      className="relative flex min-h-[63px] min-w-0 items-center gap-[11px] rounded-xl px-[15px] py-2 hover:bg-ds-hover/50"
       title={file.path}
     >
-      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] ${iconTone(file)}`}>
+      <span className={`grid size-[35px] shrink-0 place-items-center rounded-[10px] ${iconTone(file)}`}>
         <Icon className="h-5 w-5" strokeWidth={1.8} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[14px] font-semibold text-ds-ink">{file.name}</span>
+        <span className="block truncate text-[14px] font-medium text-ds-ink">{file.name}</span>
         <span className="mt-0.5 block truncate text-[12px] text-ds-muted">{details}</span>
         {failedAction ? (
           <span className="mt-1 block text-[11.5px] text-red-600 dark:text-red-300">
@@ -150,7 +155,7 @@ function GeneratedDocumentCard({
           disabled={!onPreview}
           aria-label={t('generatedDocumentPreviewNamed', { name: file.name })}
           onClick={() => onPreview?.(file)}
-          className="inline-flex h-9 items-center rounded-l-xl border border-r-0 border-ds-border bg-ds-card px-3 text-[12.5px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
+          className="inline-flex h-9 items-center rounded-lg px-1.5 text-[12.5px] font-medium text-ds-muted transition-colors hover:text-accent disabled:cursor-not-allowed disabled:opacity-55"
         >
           {t('generatedDocumentPreview')}
         </button>
@@ -160,8 +165,12 @@ function GeneratedDocumentCard({
           aria-label={t('generatedDocumentOpenOptions')}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((value) => !value)}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-r-xl border border-ds-border bg-ds-card text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-55"
+          onClick={() => {
+            const rect = menuRef.current?.getBoundingClientRect()
+            if (rect) setAbove(rect.top > 140 && window.innerHeight - rect.bottom < 180)
+            setMenuOpen(value => !value)
+          }}
+          className="inline-flex h-9 w-7 items-center justify-center rounded-lg text-ds-muted transition-colors hover:bg-ds-hover hover:text-ds-ink disabled:opacity-55"
         >
           {busyAction ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.9} />
@@ -173,7 +182,7 @@ function GeneratedDocumentCard({
         {menuOpen ? (
           <div
             role="menu"
-            className="absolute right-0 top-11 z-30 min-w-[220px] overflow-hidden rounded-xl border border-ds-border bg-ds-card p-1.5 shadow-[0_18px_45px_rgba(26,39,72,0.2)]"
+            className={`absolute right-0 z-30 w-[min(220px,90cqi)] rounded-xl border border-ds-border bg-ds-card p-1.5 shadow-[0_18px_45px_rgba(26,39,72,0.2)] ${above ? 'bottom-10' : 'top-10'}`}
           >
             <button
               type="button"
@@ -193,6 +202,13 @@ function GeneratedDocumentCard({
               <FolderOpen className="h-3.5 w-3.5 text-ds-muted" strokeWidth={1.9} />
               {t('fileTreeRevealInFileManager')}
             </button>
+            {onOpenCollection && (
+              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onOpenCollection() }}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12.5px] text-ds-ink hover:bg-ds-hover">
+                <FileText className="size-3.5 text-ds-muted" />
+                {t('generatedDocumentAllFilesHint')}
+              </button>
+            )}
           </div>
         ) : null}
       </div>
@@ -214,9 +230,9 @@ function AllGeneratedDocumentsCard({
       data-generated-document-all
       disabled={!onOpen}
       onClick={onOpen}
-      className="flex min-w-0 items-center gap-3 rounded-[18px] border border-ds-border-muted bg-ds-card/90 px-4 py-3 text-left shadow-[0_12px_30px_rgba(54,74,116,0.08)] transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
+      className="flex min-h-11 w-full items-center gap-2 px-[15px] py-2 text-left transition hover:bg-ds-hover"
     >
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-ds-card-muted text-ds-muted">
+      <span className="grid size-[35px] shrink-0 place-items-center text-ds-muted">
         <FolderOpen className="h-5 w-5" strokeWidth={1.8} />
       </span>
       <span className="min-w-0 flex-1">
@@ -247,25 +263,25 @@ export function GeneratedDocumentFilesPanel({
 }): ReactElement | null {
   const { t } = useTranslation('common')
   if (files.length === 0) return null
-  const inlineFiles = files.slice(0, MAX_INLINE_GENERATED_DOCUMENTS)
+  const openCollection = onOpenAll ? () => onOpenAll(files) : undefined
+  const inlineFiles = openCollection ? files.slice(0, MAX_INLINE_GENERATED_DOCUMENTS) : files
 
   return (
-    <section className="flex min-w-0 flex-col gap-2" aria-label={t('generatedDocumentFilesTitle')}>
-      <div className="text-[12px] font-semibold text-ds-faint">{t('generatedDocumentFilesTitle')}</div>
-      <div className="flex min-w-0 flex-col gap-2">
+    <div role="group" className="min-w-0" aria-label={t('generatedDocumentFilesTitle')}>
+      <div className="divide-y divide-ds-border-muted">
         {inlineFiles.map((file) => (
           <GeneratedDocumentCard
             key={file.path}
             file={file}
             workspaceRoot={workspaceRoot}
             onPreview={onPreview}
+            onOpenCollection={openCollection}
           />
         ))}
-        <AllGeneratedDocumentsCard
-          count={files.length}
-          onOpen={onOpenAll ? () => onOpenAll(files) : undefined}
-        />
+        {files.length > inlineFiles.length && (
+          <AllGeneratedDocumentsCard count={files.length} onOpen={openCollection} />
+        )}
       </div>
-    </section>
+    </div>
   )
 }

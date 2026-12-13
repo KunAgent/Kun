@@ -1,8 +1,8 @@
 import i18n from '../../i18n'
 import { useHarnessStore } from '../../store/harness-store'
 import { openAgentConversationRoom } from '../rooms/agent-chat-navigation'
-import { roomRequestId, roomsClient, roomsRequest } from '../rooms/rooms-client'
-import { appendRoomDraft, resolveBotRoomId } from '../rooms/workbench-bridge-actions'
+import { resolveKunRoomId } from '../rooms/kun-room'
+import { appendRoomDraft } from '../rooms/workbench-bridge-actions'
 
 /**
  * Hands a failed third-party Agent install or update to the default 小 Kun
@@ -94,25 +94,13 @@ export function agentUpdateRequestPrompt(request: AgentUpdateRequest, agentName:
   ].join('\n')
 }
 
-/** 小 Kun's private chat; if it was deleted or archived, the most recent other private chat. */
-async function defaultKunRoomId(): Promise<string> {
-  const entry = await roomsRequest<{ roomId?: string }>('/v1/agents/chat-entry', 'POST', { action: 'initialize', clientRequestId: roomRequestId() })
-  if (entry.roomId) {
-    const room = await roomsClient.get(entry.roomId).then((result) => result.room, () => null)
-    if (room && !room.deletedAt && !room.archivedAt) return room.id
-  }
-  const fallback = await resolveBotRoomId('agent-chat')
-  if (!fallback || fallback === entry.roomId) throw new Error(tr('agentIntegrations.askKunUnavailable'))
-  return fallback
-}
-
 function agentDisplayName(harnessId: string): string {
   return useHarnessStore.getState().rows.find((row) => row.definition.id === harnessId)?.definition.displayName ?? harnessId
 }
 
 /** Drafts into 小 Kun's chat and opens it; the user decides whether to send. */
 async function draftForKun(body: string): Promise<void> {
-  const roomId = await defaultKunRoomId()
+  const roomId = await resolveKunRoomId()
   appendRoomDraft(roomId, { body })
   openAgentConversationRoom(roomId)
 }

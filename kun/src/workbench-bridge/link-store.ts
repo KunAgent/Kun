@@ -57,13 +57,14 @@ export async function countRunLinks(store: RoomStore, roomId: string, runId: str
 
 export type CreateWorkbenchLinkInput = Pick<WorkbenchLink, 'roomId' | 'participantAgentId' | 'memberId' | 'kind' |
   'surface' | 'status' | 'origin' | 'request'> & Partial<Pick<WorkbenchLink, 'threadId' | 'turnId'>> &
-  Partial<Pick<WorkbenchLink, 'seriesId' | 'occurrence'>> & { memberLabel: string; clientRequestId?: string }
+  Partial<Pick<WorkbenchLink, 'seriesId' | 'occurrence' | 'dispatchAuthority' | 'dispatchCapabilities'>> & { memberLabel: string; clientRequestId?: string }
 
 /**
  * Stores the link and its timeline card in one transaction. A repeated call for
  * the same tool call (or user action) replays the first result.
  */
-export async function createWorkbenchLink(store: RoomStore, input: CreateWorkbenchLinkInput):
+export async function createWorkbenchLink(store: RoomStore, input: CreateWorkbenchLinkInput,
+  extendCommit?: (commit: RoomStoreCommit, link: WorkbenchLink) => void):
   Promise<{ link: WorkbenchLinkEntry; message: RoomMessage; duplicate: boolean }> {
   const { memberLabel, clientRequestId, ...fields } = input
   const id = workbenchLinkId(input.origin, input.roomId, clientRequestId)
@@ -94,6 +95,7 @@ export async function createWorkbenchLink(store: RoomStore, input: CreateWorkben
     events: [{ roomId: input.roomId, kind: 'message.created', payload: { id: messageId } },
       { roomId: input.roomId, kind: 'workbench.link.updated', payload: { linkId: id, messageId, status: link.status } }],
     result }
+  extendCommit?.(commit, link)
   await attachRoomRunPublication(store, commit, message, runId)
   await store.commit(commit)
   return { ...result, duplicate: false }

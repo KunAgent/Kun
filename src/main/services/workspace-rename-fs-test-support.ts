@@ -9,6 +9,7 @@ export type RenameFileInfo = {
 }
 export type RenameTestFileSystem = {
   access: (path: string) => Promise<unknown>
+  readlink: (path: string) => Promise<string>
   realpath: (path: string) => Promise<string>
   stat: (path: string) => Promise<RenameFileInfo>
   lstat: (path: string) => Promise<RenameFileInfo>
@@ -60,6 +61,13 @@ export class WorkspaceRenameFileSystem implements RenameTestFileSystem {
     return { path: current, entry }
   }
   async access(path: string): Promise<void> { this.lookup(path) }
+  async readlink(path: string): Promise<string> {
+    const { entry } = this.lookup(path, false)
+    if (entry.kind !== 'symlink' || entry.target === undefined) {
+      throw Object.assign(new Error(`Not a symlink: ${path}`), { code: 'EINVAL' })
+    }
+    return entry.target
+  }
   async realpath(path: string): Promise<string> { return this.lookup(path).path }
   private info(entry: Entry): RenameFileInfo {
     return {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import { Filter, Folder, FolderPlus, Search, X } from 'lucide-react'
+import { Filter, X } from 'lucide-react'
+import { KubaiFolder as Folder, KubaiFolderPlus as FolderPlus, KubaiSearch as Search } from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { readThreadWorktreeRegistry } from '../../lib/thread-worktree-registry'
 import { removedWorkspaceIdentityKeys } from '../../lib/removed-code-workspaces'

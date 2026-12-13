@@ -4,7 +4,6 @@ import type {
 } from '@shared/app-settings'
 import {
   DEFAULT_KUN_DATA_DIR,
-  DEFAULT_KUN_MODEL,
   DEFAULT_MODEL_PROVIDER_ID,
   DEFAULT_PROMPT_OPTIMIZATION_PROMPT,
   MIN_KUN_LOCAL_PORT
@@ -13,8 +12,10 @@ import { persistComposerModel } from '../store/chat-store-helpers'
 import { isKunRuntimeInsecure } from '@shared/app-settings-kun-migration'
 import { type ReactElement } from 'react'
 import { formatCompactNumber } from '../hooks/use-thread-usage'
+import { ComposerPredictionSettings } from './settings-section-assistant-composer-prediction'
 import { FastContextSettingsPanel } from './settings-section-assistant-fast-context'
 import { ComposerPersonaSettingsPanel } from './settings-section-assistant-persona'
+import { BrowserUseSettingsPanel } from './settings-section-agent-panels'
 import {
   ModelSelect,
   SecretInput,
@@ -23,11 +24,15 @@ import {
   SettingsReveal,
   Toggle
 } from './settings-controls'
+
+const EMERGENCY_RESET_MODEL = 'deepseek-flash'
+
 export function AgentsAssistantSettingsPanel({ view }: { view: Record<string, any> }): ReactElement {
   const {
-    t, openSettingsCategory, form, kun, update, updateKun, selectControlClass, agentsSectionRef,
+    t, openSettingsCategory, form, kun, update, updateKun, selectControlClass, agentsSectionRef, runtimeInfo,
     modelProviders, activeProvider, activeProviderModels, promptOptimization, promptOptimizationModels,
-    promptOptimizationDefaultModel, updatePromptOptimization, selectKunProvider, fastContext, updateFastContext
+    promptOptimizationDefaultModel, updatePromptOptimization, selectKunProvider, fastContext, updateFastContext,
+    browserUse, updateBrowserUse
   } = view
   return (
     <div id="agents-settings-panel-assistant" ref={agentsSectionRef} className="ds-settings-panel-stack">
@@ -71,16 +76,16 @@ export function AgentsAssistantSettingsPanel({ view }: { view: Record<string, an
         />
         <SettingRow
           title={t('kunResetDefaultModel')}
-          description={t('kunResetDefaultModelDesc', { model: DEFAULT_KUN_MODEL })}
+          description={t('kunResetDefaultModelDesc', { model: EMERGENCY_RESET_MODEL })}
           control={
             <button className={settingsButtonClass()}
               type="button"
               onClick={() => {
-                updateKun({ model: DEFAULT_KUN_MODEL })
-                persistComposerModel(DEFAULT_KUN_MODEL)
+                updateKun({ model: EMERGENCY_RESET_MODEL })
+                persistComposerModel(EMERGENCY_RESET_MODEL)
               }}
             >
-              {t('kunResetDefaultModelAction', { model: DEFAULT_KUN_MODEL })}
+              {t('kunResetDefaultModelAction', { model: EMERGENCY_RESET_MODEL })}
             </button>
           }
         />
@@ -182,6 +187,13 @@ export function AgentsAssistantSettingsPanel({ view }: { view: Record<string, an
             }
           />
         </SettingsReveal>
+        <ComposerPredictionSettings
+          t={t}
+          value={kun.composerPrediction ?? { enabled: false, providerId: '', model: '' }}
+          modelProviders={modelProviders}
+          selectControlClass={selectControlClass}
+          onChange={(composerPrediction) => updateKun({ composerPrediction })}
+        />
       </SettingsCard>
       <ComposerPersonaSettingsPanel
         t={t}
@@ -199,6 +211,15 @@ export function AgentsAssistantSettingsPanel({ view }: { view: Record<string, an
         selectControlClass={selectControlClass}
         onChange={updateFastContext}
       />
+      <div className="ds-settings-feature-list">
+        <BrowserUseSettingsPanel
+          t={t}
+          value={browserUse}
+          capability={runtimeInfo?.capabilities?.browserUse}
+          selectControlClass={selectControlClass}
+          onChange={updateBrowserUse}
+        />
+      </div>
       <SettingsCard>
         <SettingRow
           title={t('autoStart')}

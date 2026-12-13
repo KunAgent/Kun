@@ -1,4 +1,6 @@
 import { settingsButtonClass } from './settings-button'
+import { TaskWorkspaceHistory } from './TaskWorkspaceHistory'
+import { useReviewStore } from '../store/review-store'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
 import { GitBranch, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
@@ -94,10 +96,13 @@ export function WorktreeSettingsSection({ ctx }: { ctx: Record<string, any> }): 
     void refresh()
   }, [refresh])
 
+  const lifecycle = useReviewStore((state) => state.lifecycleRecords)
   const rows = useMemo<WorktreeDisplayRow[]>(() => {
     if (!result?.ok) return []
     const registry = readThreadWorktreeRegistry().worktrees
-    return result.worktrees.map((worktree) => {
+    const pathKey = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '')
+    const managed = new Set(Object.values(lifecycle).filter((record) => record.isolation === 'worktree').map((record) => pathKey(record.path)))
+    return result.worktrees.filter((worktree) => !managed.has(pathKey(worktree.path))).map((worktree) => {
       const record = Object.entries(registry).find(([, item]) => item.worktreePath === worktree.path)
       const thread = record ? threads.find((item) => item.id === record[0]) : null
       return {
@@ -106,7 +111,7 @@ export function WorktreeSettingsSection({ ctx }: { ctx: Record<string, any> }): 
         createdAt: record?.[1]?.createdAt || ''
       }
     })
-  }, [result, threads])
+  }, [result, threads, lifecycle])
 
   const formatCreatedAt = (value: string): string => {
     if (!value) return ''
@@ -340,7 +345,7 @@ export function WorktreeSettingsSection({ ctx }: { ctx: Record<string, any> }): 
                       <button aria-busy={Boolean(busyPath === row.path)}
                         type="button"
                         onClick={() => void removeWorktree(row.path)}
-                        disabled={busyPath === row.path}
+                        disabled={busyPath === row.path || /(?:^|[\\/])\.kun[\\/]worktrees[\\/]tasks(?:[\\/]|$)/i.test(row.path)}
                          className={settingsButtonClass({ variant: 'danger', className: 'shrink-0' })}
                       >
                         {busyPath === row.path ? (
@@ -358,6 +363,7 @@ export function WorktreeSettingsSection({ ctx }: { ctx: Record<string, any> }): 
           </div>
         }
       />
+      <TaskWorkspaceHistory key={projectPath} projectPath={projectPath} onReclaimed={() => { void refresh(); void loadPreserved() }} />
     </SettingsCard>
   )
 }

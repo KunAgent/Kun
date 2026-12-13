@@ -161,10 +161,6 @@ async function probeUpdateFeed(feedUrl: string, signal: AbortSignal): Promise<bo
   } catch { return false }
 }
 
-export async function isUpdateFeedAccessible(feedUrl: string): Promise<boolean> {
-  return probeUpdateFeed(feedUrl, AbortSignal.timeout(UPDATE_FEED_PROBE_TIMEOUT_MS))
-}
-
 export async function resolveUpdateFeedUrl(channel: GuiUpdateChannel): Promise<UpdateFeedResolution> {
   const configured = updateFeedUrlCandidates(channel)
   const cached = (await readFeedCache())[channel]

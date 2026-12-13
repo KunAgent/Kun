@@ -8,7 +8,8 @@ import {
   type ReactElement
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Copy, Download, Minus, Plus, X } from 'lucide-react'
+import { Check, Copy, Minus, X } from 'lucide-react'
+import { KubaiDownload as Download, KubaiPlus as Plus } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { copyImageToClipboard } from '../../lib/copy-image-to-clipboard'
 

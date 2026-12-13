@@ -122,3 +122,23 @@
   color: var(--ds-text);
   font-weight: 500;
 }
+.sidebar-kun-unread {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ds-accent);
+}
+.sidebar-kun-working {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--ds-border-strong);
+  border-top-color: var(--ds-text-muted);
+  border-radius: 50%;
+  animation: sidebar-kun-spin 0.9s linear infinite;
+}
+@keyframes sidebar-kun-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-kun-working { animation: none; }
+}

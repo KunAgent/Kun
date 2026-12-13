@@ -4,6 +4,7 @@ import { dirname, join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   assertExpectedFailure, assertSucceeded, captureDiagnostics, cleanupTransactionFixtures, fixture,
+  installerTempDir,
   payload, powershell, primeCutoverMetadata, run, windowsOnly, type Fixture
 } from './windows-installer-migration.transaction.fixture'
 
@@ -29,6 +30,12 @@ function restartedEnvironment(input: Fixture): NodeJS.ProcessEnv {
     KUN_PENDING_UPDATE_RESULT: input.health.slice(0, -'.health.json'.length)
   }
 }
+function canonicalInstallerPath(path: string): string {
+  const result = powershell(`[IO.Path]::GetFullPath(${JSON.stringify(path)})`)
+  const full = String(result.stdout ?? '').trim()
+  return full || path
+}
+
 function readTransaction(input: Fixture): Record<string, unknown> {
   return JSON.parse(readFileSync(input.transaction, 'utf8').replace(/^\uFEFF/, ''))
 }
@@ -83,6 +90,10 @@ describe('Installer restart recovery source contract', () => {
     const installer = readFileSync(join(process.cwd(), 'build/installer-automatic-update.nsh'), 'utf8').replace(/\r\n/g, '\n')
     const recover = installer.slice(installer.indexOf('Function KunRecoverInterruptedAutomaticUpdate'), installer.indexOf('Function KunRunAutomaticUpdateHealthCheck'))
     expect(recover.indexOf('Call KunSetMigrationEnvironment')).toBeLessThan(recover.indexOf('kunRunMigrationHelper RecoverInstallerUpdateTransaction'))
+    const transaction = readFileSync(join(process.cwd(), 'build/windows-installer-migration-transaction.ps1'), 'utf8').replace(/\r\n/g, '\n')
+    const initialize = transaction.slice(transaction.indexOf('function Initialize-UpdateTransaction'), transaction.indexOf('function Invoke-SwitchUpdatePayload'))
+    expect(initialize.indexOf('Read-TrustedUpdateTransaction')).toBeLessThan(initialize.indexOf('Recover-InstallerUpdateTransaction'))
+    expect(initialize.indexOf('Recover-InstallerUpdateTransaction')).toBeLessThan(initialize.indexOf('Read-UpdateTransaction'))
   })
 })
 
@@ -255,7 +266,7 @@ windowsOnly('Installer restart recovery bootstrap', () => {
       assertSucceeded(result, 'read isolated fixture registration')
       return String(result.stdout).trim()
     }
-    expect(registeredLocation()).toBe(input.stage)
+    expect(canonicalInstallerPath(registeredLocation())).toBe(canonicalInstallerPath(input.stage))
     const environment = {
       ...restartedEnvironment(input),
       KUN_INSTALLER_CURRENT_USER_SOURCE: registeredLocation(),
@@ -286,7 +297,7 @@ windowsOnly('Installer restart recovery bootstrap', () => {
     expect(readFileSync(input.transaction)).toEqual(before)
     assertSucceeded(run(input, 'RecoverInstallerUpdateTransaction', '', environment), 'recovery after staged scope selection')
     expect(existsSync(input.transaction)).toBe(false)
-    expect(registeredLocation()).toBe(input.target)
+    expect(canonicalInstallerPath(registeredLocation())).toBe(canonicalInstallerPath(input.target))
     expect(readFileSync(join(input.source, 'notes.txt'), 'utf8')).toBe('preserved user file')
   }, 120_000)
 
@@ -527,5 +538,39 @@ windowsOnly('native helper staging from a fixed short extraction directory', () 
     else { rmSync(file); mkdirSync(file) }
     assertExpectedFailure(compare(input, candidate), `inventory ${fault}`)
     expect(existsSync(candidate)).toBe(true)
+  }, 120_000)
+
+  it('retires a leftover rolled_back transaction from an earlier installer PID during direct Prepare', () => {
+    const input = installerFixture()
+    // A direct NSIS retry has no pending-result variable. The first installer
+    // records health beside the old PID in TEMP, which is the path a later
+    // Prepare is allowed to authorize.
+    input.health = join(installerTempDir(), `Kun-update-health-${originalPid}.json`)
+    const nextPid = process.pid + 20000
+    const nextHealth = join(installerTempDir(), `Kun-update-health-${nextPid}.json`)
+    try {
+      assertSucceeded(run(input, 'Prepare'), 'initial Prepare')
+      assertSucceeded(run(input, 'RollbackUpdateTransaction'), 'rollback to rolled_back terminal state')
+      const next = {
+        ...input,
+        stage: `${input.target}.kun-stage-${nextPid}`,
+        backup: join(dirname(input.journal), `update-backup-${nextPid}`),
+        health: nextHealth
+      }
+      assertSucceeded(
+        run(next, 'Prepare', '', { KUN_INSTALLER_SELF_PID: String(nextPid) }),
+        'Prepare after rolled_back transaction from earlier PID'
+      )
+      const active = JSON.parse(readFileSync(input.transaction, 'utf8').replace(/^\uFEFF/, '')) as {
+        Phase: string
+        StageRoot: string
+      }
+      expect(active.Phase).toBe('prepared')
+      expect(canonicalInstallerPath(active.StageRoot)).toBe(canonicalInstallerPath(next.stage))
+      expect(existsSync(input.backup)).toBe(false)
+    } finally {
+      rmSync(input.health, { force: true })
+      rmSync(nextHealth, { force: true })
+    }
   }, 120_000)
 })

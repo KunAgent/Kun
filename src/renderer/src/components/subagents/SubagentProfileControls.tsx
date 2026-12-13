@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Power, Trash2, X } from 'lucide-react'
-import type { KunSubagentProfileV1, ModelReasoningEffort } from '@shared/app-settings'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Power, Trash2, X } from 'lucide-react'
+import type { ModelReasoningEffort } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { AgentKun } from './AgentKun'
-import { PRESET_COLORS, type EditorVariant } from './subagent-settings-support'
+import { type EditorVariant } from './subagent-settings-support'
 
 export function SubagentPanelHeader({
   onCollapse

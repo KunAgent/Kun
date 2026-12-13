@@ -312,10 +312,6 @@ function parseJson(text: string, name: string): unknown {
   }
 }
 
-export function semanticMemoryV2Sha256(text: string): string {
-  return sha256(text)
-}
-
 function sha256(text: string): string {
   return createHash('sha256').update(canonicalText(text)).digest('hex')
 }

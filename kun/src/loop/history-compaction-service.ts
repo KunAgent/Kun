@@ -30,7 +30,7 @@ import { restoreUnexecutedHistory } from './preserve-unexecuted-history.js'
 
 export type HistoryCompactionServiceDeps = {
   sessionStore: SessionStore
-  threadStore?: Pick<ThreadStore, 'get'>
+  threadStore?: Pick<ThreadStore, 'get' | 'getMetadata'>
   compactor: ContextCompactor
   prefix: ImmutablePrefix
   model: ModelClient
@@ -69,7 +69,7 @@ export type CompactIfNeededInput = {
     model: string
     providerId?: string
     accountId?: string
-    serviceTier?: 'priority'
+    serviceTier?: 'priority' | 'ultrafast'
     signal: AbortSignal
     threadId: string
     turnId: string
@@ -95,7 +95,9 @@ export class HistoryCompactionService {
 
   private async projectExecutableHistory(threadId: string, items: TurnItem[]): Promise<TurnItem[]> {
     if (!this.deps.threadStore) return items
-    const thread = await this.deps.threadStore.get(threadId)
+    const thread = this.deps.threadStore.getMetadata
+      ? await this.deps.threadStore.getMetadata(threadId)
+      : await this.deps.threadStore.get(threadId)
     if (!thread) throw new Error(`thread not found during history compaction: ${threadId}`)
     return executableHistory(items, thread)
   }
@@ -181,9 +183,7 @@ export class HistoryCompactionService {
       maxAttempts: 2,
       build: async (snapshot, attempt) => {
         const executableItems = await this.projectExecutableHistory(input.threadId, snapshot.items)
-        const currentItems = repairModelHistoryItemsForModel(
-          effectiveHistoryAfterLatestCompaction(executableItems)
-        )
+        const currentItems = modelHistoryFromSnapshot(executableItems)
         const currentPlan = input.force
           ? {
               mode: 'force' as const,
@@ -359,7 +359,9 @@ export class HistoryCompactionService {
         return {
           changed: true,
           items: nextItems,
-          value: { history: result.next, result }
+          // Only the canonical projection includes the merged context baseline.
+          // Project before restoring queued inputs, just as on a later reload.
+          value: { history: modelHistoryFromSnapshot(compactedItems), result }
         }
       }
     })
@@ -410,14 +412,19 @@ export class HistoryCompactionService {
     // Do not fall back to the stale input after a lost CAS race. The next
     // loop step can retry compaction from this current safe history.
     return {
-      history: repairModelHistoryItemsForModel(
-        effectiveHistoryAfterLatestCompaction(await this.projectExecutableHistory(
-          input.threadId, await this.deps.sessionStore.loadItems(input.threadId)
-        ))
-      ),
+      history: modelHistoryFromSnapshot(await this.projectExecutableHistory(
+        input.threadId, await this.deps.sessionStore.loadItems(input.threadId)
+      )),
       triggered: true,
       compacted: false,
       replacedTokens: 0
     }
   }
+}
+
+function modelHistoryFromSnapshot(items: TurnItem[]): TurnItem[] {
+  // Host-control sources are private inputs to prompt assembly, not messages.
+  return repairModelHistoryItemsForModel(
+    effectiveHistoryAfterLatestCompaction(items).filter((item) => item.kind !== 'runtime_context_source')
+  )
 }

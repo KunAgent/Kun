@@ -1,13 +1,5 @@
 import { useCanvasShapeStore } from "../canvas-shape-store"
-import { useCanvasViewportStore } from "../canvas-viewport-store"
-import {
-  createDefaultShape,
-  shapeGeometry,
-  type CanvasShape,
-  type Rect,
-  type ShapeType
-} from "../canvas-types"
-import { placeRectInViewportAvoiding } from "../canvas-placement"
+import { createDefaultShape, type CanvasShape, type ShapeType } from "../canvas-types"
 import { useDesignSystemStore } from "../design-system-store"
 import { resolveTokenPatch, type ComponentDef, type DesignToken, type TokenProp } from "../design-system-types"
 import type { OpError } from "../shape-ops"

@@ -1,3 +1,4 @@
+import { allowWorkflowTool } from './im-workflow-policy.js'
 import type {
   McpSearchConfig,
   McpServerConfig
@@ -349,6 +350,7 @@ function availableRecords(
   const blocked = context.blockedProviderIds
   return view.list().flatMap((entry) => entry.value ? [entry.value] : []).filter((record) =>
     options.isServerAvailable(record.server, context.workspace)
+    && allowWorkflowTool(record.descriptor.name, context)
     && canUseMcpBrowserTool(record.descriptor.name, context)
     // Honor the per-turn provider deny-list (e.g. a subagent's blockedMcpServers).
     // In search mode the per-server `mcp:<id>` provider is never registered, so

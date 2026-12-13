@@ -1,16 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildCodeCanvasTurnPrompt,
-  buildDesignImageNodePrompt,
   buildDesignTurnPrompt,
   buildParallelDesignPagesPrompt,
   buildPrototypeHref
 } from './design-turn-prompt'
 import type { ScreenTurnOptions } from './design-turn-prompt'
 import { snapshotCanvas } from './canvas/canvas-snapshot'
-import { createDefaultShape, createEmptyDocument, createHtmlFrameShape } from './canvas/canvas-types'
+import { createDefaultShape, createEmptyDocument } from './canvas/canvas-types'
 import { setLastLintFindings } from './canvas/design-lint'
-import { useDesignSystemStore } from './canvas/design-system-store'
 
 describe("design turn prompt HTML, screen, and canvas guidance", () => {
     it('builds a parallel page fanout prompt with one delegate_task per artifact', () => {

@@ -1,4 +1,5 @@
 import { useContext, useMemo } from 'react'
+import { arxivIdFromDoi, stripArxivVersion } from '@shared/paper/paper-ids'
 import type { PaperLibraryEntry } from '@shared/paper/paper-library-types'
 import type { PaperReferenceItem } from '@shared/paper/paper-references-types'
 import { usePaperModeStore } from '../../../paper/paper-mode-store'
@@ -8,11 +9,15 @@ import { openLibraryEntry } from '../../../paper/paper-library-actions'
 import { PaperReaderHostContext } from './paper-reader-host'
 
 export function findPaperReferenceEntry(entries: readonly PaperLibraryEntry[], ref: PaperReferenceItem): PaperLibraryEntry | undefined {
-  const arxiv = (id: string): string => id.replace(/v\d+$/i, '').toLowerCase()
-  return entries.find((entry) =>
-    (ref.arxivId && entry.meta.arxivId && arxiv(entry.meta.arxivId) === arxiv(ref.arxivId))
-    || (ref.doi && entry.meta.doi?.toLowerCase() === ref.doi.toLowerCase())
-  )
+  const arxiv = (id: string | undefined, doi: string | undefined): string =>
+    id ? stripArxivVersion(id).toLowerCase() : (arxivIdFromDoi(doi)?.toLowerCase() ?? '')
+  const wantArxiv = arxiv(ref.arxivId, ref.doi)
+  const wantDoi = ref.doi?.toLowerCase()
+  return entries.find((entry) => {
+    const entryArxiv = arxiv(entry.meta.arxivId, entry.meta.doi)
+    return (Boolean(wantArxiv) && entryArxiv === wantArxiv)
+      || (Boolean(wantDoi) && entry.meta.doi?.toLowerCase() === wantDoi)
+  })
 }
 
 /** A reference opens its real source, preferring the current reader's source when copies exist. */

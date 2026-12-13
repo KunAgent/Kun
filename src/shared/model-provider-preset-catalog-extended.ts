@@ -9,28 +9,6 @@ import {
   xiaomiTextChatProfile,
   xiaomiVisionChatProfile
 } from './model-provider-preset-profile-builders'
-import type {
-  ImageGenerationProtocol,
-  MusicGenerationProtocol,
-  ModelEndpointFormat,
-  ModelProviderImageCapabilityV1,
-  ModelProviderMusicCapabilityV1,
-  ModelProviderModelProfileV1,
-  ModelProviderPresetMode,
-  ModelProviderProfileV1,
-  ModelProviderReasoningCapabilityV1,
-  ModelProviderSpeechCapabilityV1,
-  ModelProviderTextToSpeechCapabilityV1,
-  ModelProviderVideoCapabilityV1,
-  SpeechToTextProtocol,
-  TextToSpeechProtocol,
-  VideoGenerationProtocol
-} from './app-settings-types'
-import {
-  DEFAULT_MODEL_REQUEST_RETRY_HTTP_STATUS_CODES,
-  DEFAULT_MODEL_REQUEST_RETRY_INITIAL_DELAY_MS,
-  DEFAULT_MODEL_REQUEST_RETRY_MAX_ATTEMPTS
-} from './app-settings-types'
 
 import {
   CHATGPT_SUBSCRIPTION_MODEL_IDS,
@@ -117,6 +95,7 @@ export const MODEL_PROVIDER_PRESETS_EXTENDED: ModelProviderPreset[] = [
     baseUrl: 'https://api.minimaxi.com/anthropic',
     endpointFormat: 'messages',
     models: [
+      'MiniMax-M4',
       'MiniMax-M3.1-Flash',
       'MiniMax-M3',
       'MiniMax-M2.7',
@@ -128,6 +107,7 @@ export const MODEL_PROVIDER_PRESETS_EXTENDED: ModelProviderPreset[] = [
       'MiniMax-M2'
     ],
     modelProfiles: {
+      'MiniMax-M4': minimaxM31FlashChatProfile(),
       'MiniMax-M3.1-Flash': minimaxM31FlashChatProfile(),
       'MiniMax-M3': minimaxM3ChatProfile(),
       'MiniMax-M2.7': minimaxM2ChatProfile(),
@@ -167,6 +147,7 @@ export const MODEL_PROVIDER_PRESETS_EXTENDED: ModelProviderPreset[] = [
       ],
       endpointFormat: 'messages',
       models: [
+        'MiniMax-M4',
         'MiniMax-M3.1-Flash',
         'MiniMax-M3',
         'MiniMax-M2.7',
@@ -178,6 +159,7 @@ export const MODEL_PROVIDER_PRESETS_EXTENDED: ModelProviderPreset[] = [
         'MiniMax-M2'
       ],
       modelProfiles: {
+        'MiniMax-M4': minimaxM31FlashChatProfile(),
         'MiniMax-M3.1-Flash': minimaxM31FlashChatProfile(),
         'MiniMax-M3': minimaxM3ChatProfile(),
         'MiniMax-M2.7': minimaxM2ChatProfile(),

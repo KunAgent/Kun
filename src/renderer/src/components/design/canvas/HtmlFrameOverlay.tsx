@@ -155,7 +155,6 @@ export function HtmlFrameOverlay({
   onUseElementAsContext,
 }: Props): ReactElement {
   const document = useCanvasShapeStore((s) => s.document)
-  const objects = document.objects
   const vbox = useCanvasViewportStore((s) => s.vbox)
   const containerWidth = useCanvasViewportStore((s) => s.containerWidth)
   const containerHeight = useCanvasViewportStore((s) => s.containerHeight)

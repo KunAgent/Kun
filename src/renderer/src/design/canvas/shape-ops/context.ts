@@ -4,7 +4,6 @@ import {
   createHtmlFrameShape,
   createShapeId,
   isHtmlFrame,
-  shapeBounds,
   type DevicePreset
 } from '../canvas-types'
 import { collectDescendants, useCanvasShapeStore, withDescendants } from '../canvas-shape-store'
@@ -333,13 +332,6 @@ export function createScreenLikeShape(
     delete shape.embeddedArtifact
   }
   return shape
-}
-
-export function htmlFrameRects(): Rect[] {
-  const doc = useCanvasShapeStore.getState().document
-  return Object.values(doc.objects)
-    .filter((shape): shape is CanvasShape => Boolean(shape) && shape.visible !== false && isHtmlFrame(shape))
-    .map(shapeBounds)
 }
 
 /** Deep-clone a LIVE subtree (root + descendants) to a translated position under `parentId`. */

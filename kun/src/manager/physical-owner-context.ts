@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-const physicalManagerScope = new AsyncLocalStorage<boolean>()
+const PHYSICAL_MANAGER_SCOPE_KEY = Symbol.for('kun.physicalManagerScope')
+const scopeHost = globalThis as Record<symbol, AsyncLocalStorage<boolean> | undefined>
+const physicalManagerScope = scopeHost[PHYSICAL_MANAGER_SCOPE_KEY] ??= new AsyncLocalStorage<boolean>()
 
 /**
  * Marks execution running on behalf of the physical Service Manager data owner

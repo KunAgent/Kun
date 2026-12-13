@@ -4,6 +4,7 @@ import type { ToolCallLike, ToolHostContext, ToolHostResult } from '../ports/too
 import type { ToolDispatchInput } from './turn-execution-types.js'
 import { ToolStormBreaker } from './tool-storm-breaker.js'
 import { ToolCallDispatcher } from './tool-call-dispatcher.js'
+import type { ToolExecutionInput } from './tool-execution-service.js'
 import {
   FastContextSourceSemaphore,
   fastContextSourceToolSemaphoreSnapshot,
@@ -67,7 +68,7 @@ describe('ToolCallDispatcher', () => {
   it.each(['notes_read_file', 'read'])('bounds repeated failures in a large %s batch and pairs every result', async (toolName) => {
     const persisted: string[] = []
     const suppressed: string[] = []
-    const executeSafely = vi.fn(async ({ call: entry }: { call: ToolCallLike }) => {
+    const executeSafely = vi.fn(async ({ call: entry }: ToolExecutionInput) => {
       const result = resultFor(entry)
       if (result.item.kind === 'tool_result') result.item.isError = true
       return result
@@ -82,6 +83,7 @@ describe('ToolCallDispatcher', () => {
     expect(await dispatcher.dispatch({ dispatch: dispatchInput(calls), context, stormBreaker })).toBe('some_suppressed')
     expect(executeSafely).toHaveBeenCalledTimes(3)
     expect(suppressed).toHaveLength(17)
+    expect(executeSafely.mock.calls.every(([entry]) => !('parallelBatchId' in entry))).toBe(true)
     expect(new Set([...persisted, ...suppressed]).size).toBe(20)
     expect(await dispatcher.dispatch({ dispatch: dispatchInput([call(toolName, 'again')]), context, stormBreaker })).toBe('all_suppressed')
     expect(executeSafely).toHaveBeenCalledTimes(3)
@@ -121,21 +123,27 @@ describe('ToolCallDispatcher', () => {
     expect(observed).toEqual([50, 50])
   })
 
-  it('shares one Fast Context result budget across sequential parallel batches', async () => {
-    const observed: number[] = []
+  it('shares one Fast Context result budget but not batch identity across sequential parallel batches', async () => {
+    const executeSafely = vi.fn(async (input: ToolExecutionInput) => resultFor(input.call))
     const dispatcher = new ToolCallDispatcher({
-      executeSafely: vi.fn(async (input: { call: ToolCallLike; context: ToolHostContext }) => {
-        observed.push(input.context.sourceResultBudgetTokens ?? 0)
-        return resultFor(input.call)
-      }),
-      persistResult: vi.fn(async () => undefined), persistSuppressed: vi.fn(async () => undefined)
-    } as never)
+      executeSafely,
+      persistResult: async () => undefined,
+      persistSuppressed: async () => undefined
+    })
     await dispatcher.dispatch({
       dispatch: dispatchInput(Array.from({ length: 8 }, (_, index) => call('read', `read_${index}`))),
       context: { ...context, fastContext: true, sourceResultBudgetTokens: 80 }
     })
 
-    expect(observed).toEqual(Array.from({ length: 8 }, () => 10))
+    const inputs = executeSafely.mock.calls.map(([input]) => input)
+    expect(inputs.map((input) => input.context.sourceResultBudgetTokens)).toEqual(Array.from({ length: 8 }, () => 10))
+    const batchIds = inputs.map((input) => input.parallelBatchId)
+    expect(batchIds).toEqual([
+      ...Array.from({ length: 4 }, () => batchIds[0]), ...Array.from({ length: 4 }, () => batchIds[4])
+    ])
+    expect(batchIds[0]).toEqual(expect.any(String))
+    expect(batchIds[4]).toEqual(expect.any(String))
+    expect(batchIds[0]).not.toBe(batchIds[4])
   })
 
   it('fans out a read-only batch but persists results in model order', async () => {
@@ -164,6 +172,29 @@ describe('ToolCallDispatcher', () => {
     expect(started).toEqual(['read_1', 'grep_1'])
     expect(persisted).toEqual(['read_1', 'grep_1'])
     expect(executed).toEqual(['read', 'grep'])
+  })
+
+  it('marks only the admitted calls in each parallel batch, even within one model round', async () => {
+    const executeSafely = vi.fn(async (input: ToolExecutionInput) => resultFor(input.call))
+    const dispatcher = new ToolCallDispatcher({
+      executeSafely,
+      persistResult: async () => undefined,
+      persistSuppressed: async () => undefined
+    })
+    const calls = Array.from({ length: 5 }, (_, index) => call('read', `read_${index}`))
+    await expect(dispatcher.dispatch({
+      dispatch: dispatchInput(calls), context, maxParallelCalls: () => 2
+    })).resolves.toBe('continue')
+
+    const inputs = executeSafely.mock.calls.map(([input]) => input)
+    const firstId = inputs[0]?.parallelBatchId
+    const secondId = inputs[2]?.parallelBatchId
+    expect(inputs.map((input) => input.call)).toEqual(calls)
+    expect(firstId).toEqual(expect.any(String))
+    expect(secondId).toEqual(expect.any(String))
+    expect(firstId).not.toBe(secondId)
+    expect(inputs.map((input) => input.parallelBatchId)).toEqual([firstId, firstId, secondId, secondId, undefined])
+    expect(inputs[4]).not.toHaveProperty('parallelBatchId')
   })
 
   it('rejects a batch mixing new_context before any side effect', async () => {
@@ -413,5 +444,72 @@ describe('ToolCallDispatcher', () => {
     release()
     await expect(semaphore.run(new AbortController().signal, async () => 'released')).resolves.toBe('released')
     expect(semaphore.snapshot()).toEqual({ active: 0, waiting: 0, capacity: 1 })
+  })
+
+  it('invokes finalizeToolBatch before persisting parallel Fast Context results, and skips ordinary or aborted batches', async () => {
+    const order: string[] = []
+    const persistedOutputs: unknown[] = []
+    const observedOutputs: unknown[] = []
+    const finalizeToolBatch = vi.fn(async (
+      entries: ReadonlyArray<{ readonly call: ToolCallLike; readonly result: ToolHostResult }>,
+      _context: ToolHostContext
+    ): Promise<ReadonlyArray<ToolHostResult | undefined>> => {
+      order.push(`finalize:${entries.map((entry) => entry.call.callId).join(',')}`)
+      const first = entries[0]!.result
+      if (first.item.kind !== 'tool_result') throw new Error('Expected a tool result before finalization')
+      return [{ ...first, item: { ...first.item, output: { ok: true, finalized: true } } }, undefined]
+    })
+    const dispatcher = new ToolCallDispatcher({
+      executeSafely: vi.fn(async (input: { call: ToolCallLike }) => {
+        order.push(`exec:${input.call.callId}`)
+        return resultFor(input.call)
+      }),
+      finalizeToolBatch,
+      persistResult: vi.fn(async (_t: string, _u: string, entry: ToolCallLike, result: ToolHostResult) => {
+        order.push(`persist:${entry.callId}`)
+        persistedOutputs.push(result.item.kind === 'tool_result' ? result.item.output : null)
+      }),
+      persistSuppressed: vi.fn(async () => undefined)
+    })
+
+    await expect(dispatcher.dispatch({
+      dispatch: dispatchInput([call('grep', 'g1'), call('grep', 'g2')]),
+      context: { ...context, fastContext: true },
+      onToolExecuted: (_tool, result) => {
+        observedOutputs.push(result.item.kind === 'tool_result' ? result.item.output : null)
+      }
+    })).resolves.toBe('continue')
+    expect(finalizeToolBatch).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['exec:g1', 'exec:g2', 'finalize:g1,g2', 'persist:g1', 'persist:g2'])
+    expect(persistedOutputs).toEqual([{ ok: true, finalized: true }, { ok: true }])
+    expect(observedOutputs).toEqual([{ ok: true, finalized: true }, { ok: true }])
+
+    // Ordinary (non-Fast-Context) batches bypass finalization.
+    finalizeToolBatch.mockClear()
+    await dispatcher.dispatch({
+      dispatch: dispatchInput([call('grep', 'g3'), call('grep', 'g4')]),
+      context
+    })
+    expect(finalizeToolBatch).not.toHaveBeenCalled()
+
+    // Aborted batches bypass finalization and clear deferred presentation state.
+    const abortController = new AbortController()
+    const clearDeferredPresentation = vi.fn()
+    const abortedDispatcher = new ToolCallDispatcher({
+      executeSafely: vi.fn(async (input: { call: ToolCallLike }) => {
+        abortController.abort(new Error('stopped'))
+        return resultFor(input.call)
+      }),
+      finalizeToolBatch,
+      clearDeferredPresentation,
+      persistResult: vi.fn(async () => undefined),
+      persistSuppressed: vi.fn(async () => undefined)
+    })
+    await expect(abortedDispatcher.dispatch({
+      dispatch: dispatchInput([call('grep', 'g5'), call('grep', 'g6')]),
+      context: { ...context, fastContext: true, abortSignal: abortController.signal }
+    })).rejects.toThrow('stopped')
+    expect(finalizeToolBatch).not.toHaveBeenCalled()
+    expect(clearDeferredPresentation).toHaveBeenCalledTimes(2)
   })
 })

@@ -5,12 +5,13 @@ import { desktopProcessStack } from './runtime/desktop-process-stack'
 import { app } from 'electron'
 import { spawnOwnedProcess, stopOwnedProcess } from '../../kun/src/process/owned-process.js'
 import {
+  confirmHostedRuntimeStartup,
   isHostedRuntimeChild,
   stopHostedRuntimeChild,
   tryLaunchHostedRuntimeInManager
 } from './runtime/hosted-runtime-child'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
@@ -32,62 +33,14 @@ import {
 import { resolveCodexOAuthApiKey } from './codex-auth'
 import { ensureFreshGrokCredentials } from './grok-auth'
 import { fetchWithOptionalProxy } from './proxy-fetch'
-import {
-  KunConfigSchema,
-  type KunConfig,
-  KunServeConfigSchema,
-  ModelConfigSchema,
-  ContextCompactionConfigSchema,
-  QualityConfigSchema,
-  RuntimeTuningConfigSchema,
-  RolesConfigSchema
-} from '../../kun/src/config/kun-config.js'
-import { HooksConfigSchema } from '../../kun/src/hooks/hook-config.js'
-import {
-  AttachmentsCapabilityConfig,
-  ComputerUseCapabilityConfig,
-  ImageGenCapabilityConfig,
-  InstructionsCapabilityConfig,
-  McpCapabilityConfig,
-  McpServerConfig,
-  MemoryCapabilityConfig,
-  MusicGenCapabilityConfig,
-  SkillsCapabilityConfig,
-  SpeechGenCapabilityConfig,
-  SubagentsCapabilityConfig,
-  VideoGenCapabilityConfig,
-  WebCapabilityConfig
-} from '../../kun/src/contracts/capabilities.js'
-import {
-  resolveClawScheduleMcpCommand,
-  resolveKunMcpJsonPath,
-  type ClawScheduleMcpLaunchConfig
-} from './claw-schedule-mcp-config'
+import { resolveClawScheduleMcpCommand } from './claw-schedule-mcp-config'
 import { defaultKunDataDir } from './runtime/kun-adapter'
 import { resolveClaudeBinary } from './agent-sdk-installer'
 import type { KunUnexpectedExitInfo } from './runtime/kun-process-controller'
 import { KUN_NODE_CHILD_V8_FLAGS } from '../../kun/src/process/node-child-v8-flags.js'
-import {
-  waitForKunStartup
-} from './runtime/kun-runtime-health-monitor'
-import {
-  contextCompactionConfigForRuntime,
-  modelConfigForRuntime,
-  providersConfigForRuntime,
-  rolesConfigForRuntime,
-  storageConfigForRuntime,
-  tokenEconomyConfigForRuntime,
-  toolOutputLimitsConfigForRuntime
-} from './runtime/kun-runtime-model-config'
-import {
-  computerUseConfigForRuntime,
-  imageGenConfigForRuntime,
-  musicGenConfigForRuntime,
-  qualityConfigForRuntime,
-  runtimeTuningConfigForRuntime,
-  speechGenConfigForRuntime,
-  videoGenConfigForRuntime
-} from './runtime/kun-runtime-capability-config'
+import { probeKunHealth, waitForKunStartup } from './runtime/kun-runtime-health-monitor'
+import { readRuntimeDiscovery } from '../../kun/src/server/runtime-discovery.js'
+import { runtimeDiscoveryDirectory } from '../../kun/src/cli/shared-runtime-support.js'
 import {
   KUN_BROWSER_USE_APPROVAL_SIGNING_KEY_ENV,
   KUN_BROWSER_USE_BRIDGE_TOKEN_ENV,
@@ -99,13 +52,6 @@ import {
   KUN_COMPUTER_USE_BRIDGE_URL_ENV
 } from '../../kun/src/contracts/computer-use-bridge.js'
 import { prepareComputerUseHostForKunLaunch } from './computer-use/computer-use-host'
-import {
-  buildGuiScheduleKunMcpServer,
-  GUI_SCHEDULE_MCP_SERVER_NAME,
-  readGuiManagedMcpServers,
-  readJsonObjectIfExists,
-  skillCapabilityConfigForRuntime
-} from './runtime/kun-runtime-mcp-config'
 import { availableBundledExtensionsDirectory } from './bundled-extension-resources'
 import { bundledSkillsDirectory } from './bundled-skill-resources'
 import { resolveOfficeCliBinary } from './officecli-resources'
@@ -207,7 +153,7 @@ export async function ensureKunServiceManager(input: {
     ...(buildId ? { buildId } : {}),
     dataDir,
     settingsPath: input.settingsPath,
-    launch: {
+    nodeBackendLaunch: {
       command: resolveNodeScriptCommand(process.execPath),
       args: [...KUN_NODE_CHILD_V8_FLAGS, managerEntry],
       runAsNode: true
@@ -292,9 +238,6 @@ export function isKunChildRunning(): boolean {
 export function currentKunChild(): { readonly pid?: number } | null {
   return processController.isRunning() ? processController.child : null
 }
-function isCurrentKunChildPid(pid: number): boolean {
-  return processController.isCurrentPid(pid)
-}
 
 /**
  * Resolve once any in-flight kun launch has settled — whether it became
@@ -369,7 +312,7 @@ export async function startKunSharedRuntime(
     }),
     dataDir: launch.dataDir,
     ...(serviceManagerSettingsPath ? { settingsPath: serviceManagerSettingsPath } : {}),
-    launch: {
+    nodeBackendLaunch: {
       command: resolveNodeScriptCommand(process.execPath),
       args: [...KUN_NODE_CHILD_V8_FLAGS, managerEntry],
       runAsNode: true
@@ -578,15 +521,15 @@ async function startKunChildOnce(
     KUN_RUNTIME_LAUNCH_MODE: 'gui',
     [KUN_RUNTIME_CLIENT_OWNER_KIND_ENV]: 'gui'
   }
+  const runtimeFlavor = resolveCliRuntimeFlavor({ env: runtimeEnv })
+  const discoveryDir = runtimeEnv.KUN_RUNTIME_DISCOVERY_DIR?.trim() ||
+    runtimeDiscoveryDirectory(launch.dataDir, runtimeFlavor, runtimeEnv.KUN_MANAGER_CONTROL_DIR)
   const hostedChild = tryLaunchHostedRuntimeInManager({
     binaryPath: runtime.binaryPath,
     hasManagerBinding: Boolean(mainManagerBinding),
     managerChild: desktopProcessStack.managerChild(),
     launchArgs: launch.args,
-    env: runtimeEnv,
-    timeoutMs: desktopProcessStack.startupAttempt
-      ? Math.max(5_000, desktopProcessStack.startupAttempt.workDeadline - performance.now())
-      : 60_000
+    env: runtimeEnv
   })
   const startedChild = hostedChild ?? await spawnOwnedProcess(launch.command, launch.args, {
     env: runtimeEnv,
@@ -639,9 +582,13 @@ async function startKunChildOnce(
   })
   try {
     const attempt = desktopProcessStack.startupAttempt
-    await waitForKunStartup(startedChild, runtime.port, attempt ? {
-      timeoutMs: Math.max(1, attempt.workDeadline - performance.now()), signal: attempt.signal
-    } : {})
+    await waitForKunStartup(startedChild, runtime.port, {
+      ...(attempt && { timeoutMs: Math.max(1, attempt.workDeadline - performance.now()), signal: attempt.signal }),
+      ...(hostedChild && {
+        probeHealth: async (port) => await probeKunHealth(port) && confirmHostedRuntimeStartup(hostedChild, port,
+          () => readRuntimeDiscovery(discoveryDir, runtimeFlavor))
+      })
+    })
     desktopProcessStack.assertCanStart()
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -653,7 +600,7 @@ async function startKunChildOnce(
     throw error
   }
   processController.markReady(startedChild)
-  startedLogCapture.logLifecycle(`ready marker received on port ${runtime.port}`)
+  startedLogCapture.logLifecycle(`startup health confirmed on port ${runtime.port}`)
 }
 
 export async function stopKunChildAndWait(options: { deadline?: number } = {}): Promise<void> {

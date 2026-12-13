@@ -4,7 +4,7 @@ import type {
   WriteSettingsPatchV1,
   WriteSettingsV1
 } from '@shared/app-settings'
-import { compactWorkspaceRoots, normalizePath } from './write-workspace-store-helpers'
+import { compactWorkspaceRoots, normalizePath, pathsEqual, writeWorkspaceRootKey } from './write-workspace-store-helpers'
 
 /**
  * Work used to keep paper libraries on a separate surface. Spaces now carry
@@ -18,9 +18,11 @@ export function legacyPaperLibraryMigration(
   const paperMode = write?.paperMode
   if (!paperMode) return null
   const spaces = compactWorkspaceRoots(write?.workspaces ?? [])
-  const known = new Set(spaces)
+  const known = new Set(spaces.map(writeWorkspaceRootKey))
   const active = normalizePath(paperMode.activeLibrary ?? '')
-  const missing = compactWorkspaceRoots([active, ...(paperMode.libraries ?? [])]).filter((root) => !known.has(root))
+  const missing = compactWorkspaceRoots([active, ...(paperMode.libraries ?? [])]).filter(
+    (root) => !known.has(writeWorkspaceRootKey(root))
+  )
   if (!paperMode.enabled && missing.length === 0) return null
   return {
     ...(missing.length ? { workspaces: [...spaces, ...missing] } : {}),
@@ -34,9 +36,8 @@ export function withoutPaperLibrary(
   paperMode: Pick<WritePaperModeSettingsV1, 'libraries' | 'activeLibrary'>,
   root: string
 ): WritePaperModeSettingsPatchV1 | null {
-  const target = normalizePath(root)
-  const libraries = paperMode.libraries.filter((item) => normalizePath(item) !== target)
-  const wasActive = normalizePath(paperMode.activeLibrary) === target
+  const libraries = paperMode.libraries.filter((item) => !pathsEqual(item, root))
+  const wasActive = pathsEqual(paperMode.activeLibrary, root)
   if (libraries.length === paperMode.libraries.length && !wasActive) return null
   return { libraries, ...(wasActive ? { activeLibrary: '' } : {}) }
 }

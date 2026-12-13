@@ -42,4 +42,15 @@ describe('useAgentDispatchIntent', () => {
     await act(async () => { await hook!.act('resume') })
     expect(hook!.error).toBe('')
   })
+
+  it.each(['countdown', 'pending_confirmation', 'reviewing'])('confirms the saved revision only when allowed: %s', async state => {
+    client.get.mockResolvedValue(intent)
+    client.act.mockReset()
+    const saved = { ...intent, revision: 4, state }
+    client.act.mockResolvedValueOnce(saved).mockResolvedValueOnce({ ...saved, state: 'queued', revision: 5 })
+    await act(async () => { renderer = create(createElement(Probe)) })
+    await act(async () => { await hook!.act('update', { recommendation: { assignments: [] } }, true) })
+    expect(client.act).toHaveBeenCalledTimes(state === 'reviewing' ? 1 : 2)
+    if (state !== 'reviewing') expect(client.act).toHaveBeenLastCalledWith(saved, 'start_now')
+  })
 })

@@ -23,6 +23,7 @@ export class SteeringQueue {
   private readonly durablePending = new Set<string>()
   private readonly listeners = new Map<string, Set<() => void>>()
 
+  hasDurablePending(turnId: string): boolean { return this.durablePending.has(turnId) }
   markDurablePending(turnId: string): void { this.durablePending.add(turnId) }
   clearDurablePending(turnId: string): void { this.durablePending.delete(turnId) }
 

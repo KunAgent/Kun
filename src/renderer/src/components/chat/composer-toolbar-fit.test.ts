@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { COMPOSER_TOOLBAR_FIT_LEVELS, fitComposerToolbar } from './composer-toolbar-fit'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { COMPOSER_TOOLBAR_FIT_LEVELS, composerToolbarFitRef, fitComposerToolbar } from './composer-toolbar-fit'
+import { VoiceRecordingStrip } from './VoiceRecordingStrip'
 
 /**
  * jsdom has no layout, so each fake element reports the geometry it would have
@@ -58,6 +61,42 @@ describe('fitComposerToolbar', () => {
     wide.setAttribute('data-fit-4', '')
     expect(fitComposerToolbar(wide)).toBe(0)
     expect(wide.hasAttribute('data-fit-4')).toBe(false)
+  })
+
+  it('refits when recording starts or stops, but not on clock ticks', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1)
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    const toolbar = toolbarFor(3)
+    const slot = document.createElement('div')
+    toolbar.querySelector('.ds-composer-toolbar-actions')!.append(slot)
+    const root = createRoot(slot)
+    const refit = vi.spyOn(toolbar, 'getBoundingClientRect')
+    const dispose = composerToolbarFitRef(toolbar)
+
+    try {
+      refit.mockClear()
+      const startedAtMs = Date.now()
+      await act(async () => root.render(createElement(VoiceRecordingStrip, { startedAtMs, getLevel: () => 0 })))
+      expect(refit).toHaveBeenCalled()
+      expect(toolbar.hasAttribute('data-fit-3')).toBe(true)
+      expect(slot.textContent).toBe('0:00')
+
+      refit.mockClear()
+      await act(async () => vi.advanceTimersByTime(1000))
+      expect(slot.textContent).toBe('0:01')
+      expect(refit).not.toHaveBeenCalled()
+
+      await act(async () => root.render(null))
+      expect(refit).toHaveBeenCalled()
+    } finally {
+      dispose?.()
+      await act(async () => root.unmount())
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
   })
 
   it('leaves a hidden toolbar alone', () => {

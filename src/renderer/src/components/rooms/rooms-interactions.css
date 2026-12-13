@@ -1,6 +1,6 @@
 .rooms-rich-input-wrap { position: relative; min-width: 0; }
-.rooms-rich-input { min-height: 44px; max-height: 200px; overflow-y: auto; outline: none; padding: 8px 12px; font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-.rooms-rich-input p { margin: 0; min-height: 1.7em; }
+.rooms-rich-input, .rooms-rich-input-prediction { min-height: 44px; max-height: 200px; overflow-y: auto; outline: none; padding: 8px 12px; font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+:is(.rooms-rich-input, .rooms-rich-input-prediction) p { margin: 0; min-height: 1.7em; }
 .rooms-rich-input[contenteditable="false"] { opacity: .65; }
 .rooms-rich-input:has(>p:only-child>br.ProseMirror-trailingBreak:only-child)::before { content: attr(data-placeholder); color: var(--ds-text-muted); pointer-events: none; height: 0; float: left; }
 .rooms-inline-mention, .rooms-mention-body a[href^="#kun-room-member-"] { display: inline; border-radius: 5px; padding: 1px 4px; color: var(--ds-accent); background: color-mix(in srgb, var(--ds-accent) 12%, transparent); text-decoration: none; font-weight: 500; }

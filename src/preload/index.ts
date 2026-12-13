@@ -127,6 +127,10 @@ const api = {
   restartKunServe: () => ipcRenderer.invoke('runtime:restart-serve'),
   fetchUpstreamModels: () => ipcRenderer.invoke('upstream:models'),
   ...providerBridge,
+  composerPrediction: {
+    predict: (payload) => ipcRenderer.invoke('composer:predict', payload),
+    cancel: (payload) => ipcRenderer.invoke('composer:predict-cancel', payload)
+  },
   optimizePrompt: (payload) => ipcRenderer.invoke('prompt:optimize', payload),
   cancelPromptOptimization: (payload) => ipcRenderer.invoke('prompt:optimize-cancel', payload),
   getClawStatus: () => ipcRenderer.invoke('claw:status'),
@@ -273,6 +277,8 @@ const api = {
     ipcRenderer.invoke('design:lint-project-design-md', { content }),
   readWorkspaceImage: (options) =>
     ipcRenderer.invoke('file:read-workspace-image', options),
+  confirmLocalImagePreview: (options) =>
+    ipcRenderer.invoke('file:confirm-local-image-preview', options),
   readWorkspacePdf: (options) =>
     ipcRenderer.invoke('file:read-workspace-pdf', options),
   openWorkspacePreviewResource: (options) =>
@@ -464,6 +470,20 @@ const api = {
   requestComputerUsePermission: (kind) =>
     ipcRenderer.invoke('computer-use:request-permission', kind),
   ...browserUsePreloadApi,
+  localSimulator: {
+    inspect: (viewId, source) => ipcRenderer.invoke('local-simulator:inspect', { viewId, source }),
+    onStep: listener => {
+      const receive = (_: unknown, id: string, text: string) => listener(id, text)
+      ipcRenderer.on('local-simulator:step', receive)
+      return () => { ipcRenderer.removeListener('local-simulator:step', receive) }
+    },
+    tools: request => ipcRenderer.invoke('local-simulator:tools', request),
+    list: (platform) => ipcRenderer.invoke('local-simulator:list', platform),
+    start: (request) => ipcRenderer.invoke('local-simulator:start', request),
+    frame: (viewId) => ipcRenderer.invoke('local-simulator:frame', viewId),
+    input: (request) => ipcRenderer.invoke('local-simulator:input', request),
+    stop: (viewId) => ipcRenderer.invoke('local-simulator:stop', viewId)
+  },
   showTurnCompleteNotification: (payload) => ipcRenderer.invoke('notification:turn-complete', payload),
   setAppBadgeCount: (count) => ipcRenderer.invoke('app:badge-count', count),
   syncWorkboardCompletionAttention: (attention) =>

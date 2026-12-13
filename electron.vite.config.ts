@@ -79,6 +79,7 @@ export default defineConfig({
           'pet-overlay': resolve('src/preload/pet-overlay.ts'),
           'remote-desktop-capture': resolve('src/preload/remote-desktop-capture.ts'),
           'remote-desktop-viewer': resolve('src/preload/remote-desktop-viewer.ts'),
+          'remote-desktop-unlock': resolve('src/preload/remote-desktop-unlock.ts'),
           'control-viewer-probe': resolve('src/preload/control-viewer-probe.ts'),
           'remote-desktop-indicator': resolve('src/preload/remote-desktop-indicator.ts')
         },

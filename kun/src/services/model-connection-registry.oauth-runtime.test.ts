@@ -7,7 +7,6 @@ import { ExtensionCredentialStore } from './extension-credential-store.js'
 import { configureManagerAtomicJsonClient } from '../extensions/atomic-json.js'
 import {
   isModelConnectionCredentialSourceId,
-  ModelConnectionConflictError,
   ModelConnectionRegistry
 } from './model-connection-registry.js'
 import { CodexOAuthCredentialRefresher } from './codex-oauth-credential-refresher.js'
@@ -92,23 +91,6 @@ async function sharedManagerRegistryPair(input: {
   await a.initialize()
   await b.initialize()
   return { dataDir, manager, credentialsA, credentialsB, a, b }
-}
-
-function deepseekConnection(expectedRevision = 0) {
-  return {
-    expectedRevision,
-    id: 'deepseek',
-    name: 'DeepSeek',
-    kind: 'http' as const,
-    authType: 'api-key' as const,
-    baseUrl: 'https://api.deepseek.com',
-    endpointFormat: 'chat_completions' as const,
-    credential: 'original-secret',
-    models: ['deepseek-chat'],
-    selectedModel: 'deepseek-chat',
-    probe: false,
-    select: true
-  }
 }
 
 async function registry(

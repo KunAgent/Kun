@@ -9,6 +9,7 @@ import type { DelegatedTerminalPresentation } from '../../contracts/delegated-to
  * `outputByteLimit` bytes and `truncated` reports whether anything fell off.
  */
 import type { ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { spawnOwnedProcess, stopOwnedProcess } from '../../process/owned-process.js'
 import { ACP_RPC_ERROR, AcpError } from './acp-schema.js'
 import { resolveAcpTerminalCommand } from './acp-terminal-command.js'
@@ -62,7 +63,6 @@ export type AcpTerminalStop = (child: ChildProcess) => Promise<void>
 
 export class AcpTerminalRegistry {
   private readonly terminals = new Map<string, TerminalHandle>()
-  private counter = 0
   private readonly spawn: AcpTerminalSpawn
   private readonly stop: AcpTerminalStop
 
@@ -88,7 +88,7 @@ export class AcpTerminalRegistry {
   }
 
   async create(input: AcpTerminalCreateInput): Promise<{ terminalId: string }> {
-    const id = `acp_term_${++this.counter}`
+    const id = `acp_term_${randomUUID()}`
     const byteLimit = Math.min(
       Math.max(1, Math.trunc(input.outputByteLimit ?? ACP_TERMINAL_DEFAULT_BYTE_LIMIT)),
       ACP_TERMINAL_MAX_BYTE_LIMIT
@@ -154,12 +154,12 @@ export class AcpTerminalRegistry {
     return { terminalId: id }
   }
 
-  output(terminalId: string): {
+  output(terminalId: string, sessionId: string): {
     output: string
     truncated: boolean
     exitStatus?: AcpTerminalExitStatus
   } {
-    const handle = this.lookup(terminalId)
+    const handle = this.lookup(terminalId, sessionId)
     return {
       output: handle.buffer.toString('utf8'),
       truncated: handle.totalBytes > handle.buffer.byteLength,
@@ -169,74 +169,85 @@ export class AcpTerminalRegistry {
 
   async waitForExit(
     terminalId: string,
+    sessionId: string,
     signal?: AbortSignal
   ): Promise<AcpTerminalExitStatus> {
-    const handle = this.lookup(terminalId)
+    const handle = this.lookup(terminalId, sessionId)
     if (handle.exited) return handle.exited
     if (!signal) return handle.exitPromise
-    return Promise.race([
-      handle.exitPromise,
-      new Promise<AcpTerminalExitStatus>((_, reject) => {
-        if (signal.aborted) {
-          reject(new AcpError('request_aborted', 'terminal/wait_for_exit aborted'))
-          return
-        }
-        signal.addEventListener(
-          'abort',
-          () => reject(new AcpError('request_aborted', 'terminal/wait_for_exit aborted')),
-          { once: true }
-        )
-      })
-    ])
+    if (signal.aborted) {
+      throw new AcpError('request_aborted', 'terminal/wait_for_exit aborted')
+    }
+    let onAbort: (() => void) | undefined
+    const aborted = new Promise<AcpTerminalExitStatus>((_, reject) => {
+      onAbort = () => reject(new AcpError('request_aborted', 'terminal/wait_for_exit aborted'))
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+    try {
+      return await Promise.race([handle.exitPromise, aborted])
+    } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort)
+    }
   }
 
-  async kill(terminalId: string): Promise<Record<string, never>> {
-    const handle = this.lookup(terminalId)
+  async kill(terminalId: string, sessionId: string): Promise<Record<string, never>> {
+    const handle = this.lookup(terminalId, sessionId)
     if (!handle.exited) {
       await this.stop(handle.child).catch(() => undefined)
     }
     return {}
   }
 
-  async release(terminalId: string): Promise<Record<string, never>> {
+  async release(terminalId: string, sessionId: string): Promise<Record<string, never>> {
     const handle = this.terminals.get(terminalId)
     if (!handle) return {}
-    handle.publish()
-    handle.released = true
-    this.terminals.delete(terminalId)
-    if (!handle.exited) {
-      await this.stop(handle.child).catch(() => undefined)
+    if (handle.sessionId !== sessionId) {
+      throw new AcpError('policy_denied', `terminal does not belong to session: ${terminalId}`, {
+        rpcCode: ACP_RPC_ERROR.policyDenied
+      })
     }
-    handle.child.stdout?.removeAllListeners('data')
-    handle.child.stderr?.removeAllListeners('data')
+    await this.releaseHandle(handle)
     return {}
   }
 
   /** Reclaim every terminal a turn spawned — called on turn end/cancel. */
   async releaseForTurn(turnId: string): Promise<void> {
-    const ids = [...this.terminals.values()]
-      .filter((handle) => handle.turnId === turnId)
-      .map((handle) => handle.id)
-    for (const id of ids) {
-      await this.release(id)
+    const handles = [...this.terminals.values()].filter((handle) => handle.turnId === turnId)
+    for (const handle of handles) {
+      await this.releaseHandle(handle)
     }
   }
 
   /** Reclaim every terminal a session ever spawned (session teardown). */
   async releaseForSession(sessionId: string): Promise<void> {
-    const ids = [...this.terminals.values()]
-      .filter((handle) => handle.sessionId === sessionId)
-      .map((handle) => handle.id)
-    for (const id of ids) {
-      await this.release(id)
+    const handles = [...this.terminals.values()].filter((handle) => handle.sessionId === sessionId)
+    for (const handle of handles) {
+      await this.releaseHandle(handle)
     }
   }
 
-  private lookup(terminalId: string): TerminalHandle {
+  private async releaseHandle(handle: TerminalHandle): Promise<void> {
+    if (!this.terminals.has(handle.id)) return
+    handle.publish()
+    handle.released = true
+    this.terminals.delete(handle.id)
+    if (!handle.exited) {
+      await this.stop(handle.child).catch(() => undefined)
+    }
+    handle.child.stdout?.removeAllListeners('data')
+    handle.child.stderr?.removeAllListeners('data')
+  }
+
+  private lookup(terminalId: string, sessionId: string): TerminalHandle {
     const handle = this.terminals.get(terminalId)
     if (!handle) {
       throw new AcpError('policy_denied', `unknown terminal: ${terminalId}`, {
         rpcCode: ACP_RPC_ERROR.invalidParams
+      })
+    }
+    if (handle.sessionId !== sessionId) {
+      throw new AcpError('policy_denied', `terminal does not belong to session: ${terminalId}`, {
+        rpcCode: ACP_RPC_ERROR.policyDenied
       })
     }
     return handle

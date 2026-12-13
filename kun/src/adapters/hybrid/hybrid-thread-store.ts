@@ -17,7 +17,6 @@ import { HybridThreadDocumentRepository } from './hybrid-thread-documents.js'
 import { HybridFilesystemSummaryCache } from './hybrid-filesystem-summary-cache.js'
 import { HybridSqliteDegradedState } from './hybrid-sqlite-degraded-state.js'
 import { type ThreadIndexRecord, type ThreadRow } from './hybrid-thread-index-mapping.js'
-import { requiresLegacyWorkThreadHydration } from './hybrid-thread-legacy-surface.js'
 import { HybridThreadIndexRepository } from './hybrid-thread-index.js'
 import { HybridThreadIndexDirtyTracker } from './hybrid-thread-index-dirty.js'
 import { ThreadRowReadability } from './hybrid-thread-row-readability.js'
@@ -38,7 +37,7 @@ import {
   type UsageRow,
   type UsageRuntimeEvent
 } from './hybrid-thread-support.js'
-import { loadIndexedUsageRecords } from './hybrid-usage-query.js'
+import { iterateIndexedUsageRecords, loadLatestIndexedUsageSnapshots } from './hybrid-usage-query.js'
 import type {
   SessionUsageAggregateQuery,
   SessionUsageAggregateResponse
@@ -49,6 +48,9 @@ import { JsonlFileAccessCoordinator } from '../file/jsonl-file-access.js'
 import { renameFileWithRetry } from '../file/atomic-write.js'
 import { migrateHybridThreadStore } from './hybrid-thread-store-migrations.js'
 import { createEventHighWaterApply, EventHighWaterBuffer } from './hybrid-thread-high-water.js'
+import { setBoundedMap } from '../../shared/bounded-collection.js'
+
+const METADATA_COMPACT_FLOOR_MAX_THREADS = 1_024
 
 export { describeSqliteAbiMismatch } from './hybrid-thread-support.js'
 
@@ -123,6 +125,7 @@ export class HybridThreadStore implements ThreadStore {
 
   close(): void {
     this.backfill?.stop()
+    void this.usageQueries.close()
     try {
       this.highWaterBuffer.flush()
       this.db?.close()
@@ -136,6 +139,7 @@ export class HybridThreadStore implements ThreadStore {
     await this.ready()
     this.backfill?.stop()
     await this.backfill?.wait()
+    await this.usageQueries.close()
     this.close()
   }
   async waitForBackfill(): Promise<void> {
@@ -210,11 +214,16 @@ export class HybridThreadStore implements ThreadStore {
 
   async touch(threadId: string, updatedAt: string): Promise<boolean> {
     if (!isSafeThreadId(threadId)) return false
+    const validatedUpdatedAt = ThreadSchema.shape.updatedAt.parse(updatedAt)
     await this.ready()
     const current = await this.documents.readMetadata(threadId)
     if (!current) return false
-    const next = ThreadSchema.parse({ ...current, updatedAt })
-    await this.appendMetadata(next)
+    if (current.updatedAt === validatedUpdatedAt) return true
+    const next: ThreadRecord = { ...current, updatedAt: validatedUpdatedAt }
+    // `touch` only advances the activity timestamp after session item writes
+    // (which already rely on buffered appends). Structural metadata commits in
+    // `upsert` / `upsertIfRevision` retain full fsync durability.
+    await this.appendMetadata(next, { sync: false })
     this.invalidateFilesystemCache()
     if (this.db) {
       try {
@@ -331,7 +340,7 @@ export class HybridThreadStore implements ThreadStore {
     await this.ready()
     if (!this.db) throw new Error('hybrid sqlite unavailable')
     try {
-      return loadIndexedUsageRecords(this.db, options)
+      return Array.from(iterateIndexedUsageRecords(this.db, options))
     } catch (error) {
       warnSqlite('load usage records', error)
       throw error
@@ -339,9 +348,12 @@ export class HybridThreadStore implements ThreadStore {
   }
   async aggregateUsage(
     query: SessionUsageAggregateQuery,
-    liveRecords: SessionUsageRecord[] = []
+    liveRecords: SessionUsageRecord[] = [],
+    signal?: AbortSignal
   ): Promise<SessionUsageAggregateResponse> {
+    signal?.throwIfAborted()
     await this.ready()
+    signal?.throwIfAborted()
     if (!this.db) {
       throw new UsageIndexUnavailableError('usage_index_unavailable', 'Hybrid SQLite usage index is unavailable')
     }
@@ -353,7 +365,7 @@ export class HybridThreadStore implements ThreadStore {
         'Usage index backfill is still in progress'
       )
     }
-    return this.usageQueries.execute(query, liveRecords)
+    return this.usageQueries.execute(query, liveRecords, signal)
   }
   async loadLatestUsageSnapshots(options: { threadIds?: string[] } = {}): Promise<SessionLatestUsageSnapshot[]> {
     await this.ready()
@@ -364,25 +376,7 @@ export class HybridThreadStore implements ThreadStore {
         this.backfill.start()
         throw new Error('usage_index_unavailable: usage backfill is still in progress')
       }
-      if (threadIds.length > 0) {
-        const placeholders = threadIds.map((_id, index) => `@id${index}`).join(', ')
-        const params = Object.fromEntries(threadIds.map((id, index) => [`id${index}`, id]))
-        const rows = this.db
-          .prepare(`
-            SELECT u.*
-            FROM usage_events u
-            JOIN (
-              SELECT thread_id, MAX(seq) AS seq
-              FROM usage_events
-              WHERE thread_id IN (${placeholders})
-              GROUP BY thread_id
-            ) latest
-              ON latest.thread_id = u.thread_id AND latest.seq = u.seq
-            ORDER BY u.thread_id ASC
-          `)
-          .all(params) as UsageRow[]
-        return latestUsageSnapshotsFromRows(rows)
-      }
+      if (threadIds.length > 0) return loadLatestIndexedUsageSnapshots(this.db, threadIds)
       const rows = this.db
         .prepare(`
           SELECT u.*
@@ -413,6 +407,9 @@ export class HybridThreadStore implements ThreadStore {
       this.db.pragma('journal_mode = WAL')
       this.db.pragma('busy_timeout = 5000')
       this.db.pragma('foreign_keys = ON')
+      this.db.pragma('cache_size = -1024')
+      this.db.pragma('temp_store = FILE')
+      this.db.pragma('mmap_size = 0')
       migrateHybridThreadStore(this.db)
       this.index = new HybridThreadIndexRepository(this.db, (threadId) => ({
         metadataPath: this.metadataPath(threadId), messagesPath: this.messagesPath(threadId),
@@ -552,14 +549,14 @@ export class HybridThreadStore implements ThreadStore {
     this.highWaterBuffer.clearThread(threadId)
   }
 
-  private async appendMetadata(thread: ThreadRecord): Promise<void> {
-    await this.withMetadataMutation(thread.id, () => this.appendMetadataNow(thread))
+  private async appendMetadata(thread: ThreadRecord, options?: { sync?: boolean }): Promise<void> {
+    await this.withMetadataMutation(thread.id, () => this.appendMetadataNow(thread, options))
   }
 
-  private async appendMetadataNow(thread: ThreadRecord): Promise<void> {
-    await mkdir(this.threadDir(thread.id), { recursive: true }); await appendJsonlLine(this.metadataPath(thread.id), {
+  private async appendMetadataNow(thread: ThreadRecord, options?: { sync?: boolean }): Promise<void> {
+    await appendJsonlLine(this.metadataPath(thread.id), {
       kind: 'thread_metadata', version: 1, timestamp: this.nowIso(), thread: stripThreadItemBodies(thread)
-    }); await this.maybeCompactMetadata(thread.id)
+    }, options); await this.maybeCompactMetadata(thread.id)
   }
 
   private async withMetadataMutation<T>(threadId: string, operation: () => Promise<T>): Promise<T> {
@@ -595,9 +592,11 @@ export class HybridThreadStore implements ThreadStore {
       }
       await this.fileAccess.withReplacement(path, () => renameFileWithRetry(tmpPath, path))
       const compacted = await stat(path)
-      this.metadataCompactFloor.set(
+      setBoundedMap(
+        this.metadataCompactFloor,
         threadId,
-        Math.max(METADATA_COMPACT_MIN_BYTES, compacted.size * 4)
+        Math.max(METADATA_COMPACT_MIN_BYTES, compacted.size * 4),
+        METADATA_COMPACT_FLOOR_MAX_THREADS
       )
     } catch (error) {
       // On Windows the atomic rename can fail with EPERM while another
@@ -643,6 +642,34 @@ export class HybridThreadStore implements ThreadStore {
 
   private listFromFilesystem(): Promise<ThreadSummary[]> {
     return this.filesystemSummaries.list()
+  }
+
+  clearMemory(): void {
+    this.documents.clear()
+    this.filesystemSummaries.invalidate()
+  }
+
+  clearThreadMemory(threadId: string): void {
+    this.documents.invalidate(threadId)
+  }
+
+  evictIdleMemory(maxIdleMs: number, now = Date.now()): void {
+    this.documents.evictIdle(maxIdleMs, now)
+    if (maxIdleMs <= 0) this.filesystemSummaries.invalidate()
+  }
+
+  memoryStats() {
+    return this.documents.memoryStats()
+  }
+
+  shrinkMemory(options?: { checkpoint?: boolean }): void {
+    if (!this.db) return
+    try {
+      if (options?.checkpoint) this.db.pragma('wal_checkpoint(PASSIVE)')
+      this.db.pragma('shrink_memory')
+    } catch {
+      // Best-effort release of SQLite page cache must never mark the index degraded.
+    }
   }
 
   indexStatus(): ThreadIndexStatusInfo {

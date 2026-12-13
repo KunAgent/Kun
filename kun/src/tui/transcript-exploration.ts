@@ -1,10 +1,8 @@
 import type { TurnItem } from '../contracts/items.js'
-import { elapsedDuration, toolAction } from './render-utils.js'
+import { toolAction } from './render-utils.js'
 
 export const KUN_REPLY_GROUP_PREFIX = 'kun-reply:'
 export const EXPLORE_GROUP_PREFIX = 'explore-group:'
-export const EXPLORE_GROUP_COMPACT_LIMIT = 12
-
 export type ToolCallItem = Extract<TurnItem, { kind: 'tool_call' }>
 export type ToolResultItem = Extract<TurnItem, { kind: 'tool_result' }>
 
@@ -150,17 +148,3 @@ export function explorationEntryFailed(entry: ExplorationEntry): boolean {
   )
 }
 
-export function explorationStageDuration(stage: ExplorationStage): string {
-  const first = stage.timeline[0]
-  const start = first?.kind === 'reasoning' ? first.item.createdAt : first?.entry.call.createdAt
-  const last = stage.timeline.at(-1)
-  const end = stage.active
-    ? undefined
-    : last?.kind === 'reasoning'
-      ? last.item.finishedAt ?? last.item.createdAt
-      : last?.entry.result?.finishedAt ??
-        last?.entry.call.finishedAt ??
-        last?.entry.result?.createdAt ??
-        last?.entry.call.createdAt
-  return elapsedDuration(start, end, stage.active)
-}

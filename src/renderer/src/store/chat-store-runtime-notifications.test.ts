@@ -1,21 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatBlock, NormalizedThread } from '../agent/types'
-import { KunRuntimeProvider } from '../agent/kun-runtime'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { NormalizedThread } from '../agent/types'
 import {
-  armBusyWatchdog,
-  buildThreadEventSink,
   clearWatchedCompletionNotification,
   clearWatchedCompletionNotifications,
-  clearPendingClawFeishuMirrors,
   completionNotificationDedupeKeyForWatchedThread,
-  isCodeSidebarThread,
-  isCodeThread,
-  MAX_PENDING_CLAW_FEISHU_MIRRORS,
   MAX_WATCHED_COMPLETION_NOTIFICATIONS,
   notifyTurnComplete,
-  rememberPendingClawFeishuMirror,
-  takePendingClawFeishuMirror,
-  turnCompleteNotificationSource,
   watchTurnCompletionNotification
 } from './chat-store-runtime'
 import {
@@ -24,21 +14,9 @@ import {
   removeAutoPlanBuildIntent,
   saveAutoPlanBuildIntent
 } from '../plan/auto-plan-build-intents'
-import { clearBusyWatchdog, resetBusyRecoveryAttempts } from './chat-store-schedulers'
 import { resolveSendWorkspaceRoot } from './chat-store-runtime-notifications'
 import { useActivityStore } from './activity-store'
 import type { ChatState, ChatStoreSet, WriteAssistantMessageContext } from './chat-store-types'
-import { emptyDesignThreadRegistry, markDesignThread } from '../design/design-thread-registry'
-import {
-  WRITE_ASSISTANT_THREAD_TITLE,
-  emptyWriteThreadRegistry,
-  markWriteThread
-} from '../write/write-thread-registry'
-import { useWriteWorkspaceStore } from '../write/write-workspace-store'
-import {
-  markSddAssistantThread,
-  normalizeSddThreadRegistry
-} from '../sdd/sdd-thread-registry'
 
 function makeSinkHarness(overrides: Partial<ChatState> = {}): {
   getState: () => ChatState

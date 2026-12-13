@@ -1,9 +1,6 @@
-import type { WriteRightPanelId } from '../../write/write-right-panel-state'
+import { WRITE_DOCUMENT_PANEL_IDS, type WriteRightPanelId } from '../../write/write-right-panel-state'
 
 export type WriteRailBadge = { count: number; tone: 'accent' | 'neutral' }
-
-/** Rail tools that only make sense with a document open. */
-export const WRITE_DOCUMENT_PANEL_IDS: ReadonlySet<WriteRightPanelId> = new Set(['outline', 'review', 'references'])
 
 export type WriteRailItem = {
   id: WriteRightPanelId
@@ -12,45 +9,34 @@ export type WriteRailItem = {
   running?: boolean
 }
 
-/**
- * Work rail order (design: assistant, outline, review, references, the
- * session's papers, then shared MCP/usage tools under a divider). Work has no
- * 子代理 tool: delegated work already shows as cards in the conversation.
- * 论文 appears once a search in the session has surfaced papers. The sessions of
- * an open item are listed by the assistant's context chip, not a panel. Pending review
- * chunks get an accent badge; reference counts stay neutral.
- */
+/** Resource and daily tools are always available, even in an empty session. */
 export function resolveWriteRailItems({
   reviewCount,
   referenceCount,
   assistantRunning,
   paperCount = 0,
-  documentTools = true
+  todoCount = 0,
+  documentTools
 }: {
   reviewCount: number
   referenceCount: number
   assistantRunning: boolean
-  /** Papers the current session's searches surfaced. */
   paperCount?: number
-  /** False while the assistant fills the center with nothing open. */
-  documentTools?: boolean
+  todoCount?: number
+  documentTools: boolean
 }): WriteRailItem[] {
+  const primary = (id: WriteRightPanelId, count: number, tone: WriteRailBadge['tone']): WriteRailItem => ({
+    id, group: 'primary', ...(count > 0 ? { badge: { count, tone } } : {})
+  })
   const items: WriteRailItem[] = [
     { id: 'assistant', group: 'primary', ...(assistantRunning ? { running: true } : {}) },
+    primary('papers', paperCount, 'neutral'),
+    { id: 'artifacts', group: 'primary' },
+    primary('todos', todoCount, 'accent'),
+    { id: 'notes', group: 'primary' },
     { id: 'outline', group: 'primary' },
-    {
-      id: 'review',
-      group: 'primary',
-      ...(reviewCount > 0 ? { badge: { count: reviewCount, tone: 'accent' as const } } : {})
-    },
-    {
-      id: 'references',
-      group: 'primary',
-      ...(referenceCount > 0 ? { badge: { count: referenceCount, tone: 'neutral' as const } } : {})
-    },
-    ...(paperCount > 0
-      ? [{ id: 'papers' as const, group: 'primary' as const, badge: { count: paperCount, tone: 'neutral' as const } }]
-      : []),
+    primary('review', reviewCount, 'accent'),
+    primary('references', referenceCount, 'neutral'),
     { id: 'mcpSkills', group: 'secondary' },
     { id: 'usage', group: 'secondary' }
   ]

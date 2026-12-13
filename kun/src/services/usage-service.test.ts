@@ -286,7 +286,7 @@ describe('usage cache diagnostics', () => {
     }])
     expect(response.buckets[0]).toMatchObject({
       value_estimate_priced_requests: 0,
-      value_estimate_unpriced_requests: 0,
+      value_estimate_unpriced_requests: 1,
       value_estimate_coverage: 'unavailable'
     })
   })

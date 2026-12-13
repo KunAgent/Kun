@@ -1,18 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  auditDesignHtmlQuality,
-  buildDesignHtmlQualityRepairPrompt,
-  buildDesignRuntimeQualityAuditScript,
-  clearDesignRuntimeQualityFindings,
-  formatDesignHtmlQualityFindings,
-  getDesignRuntimeQualityFindings,
-  mergeDesignHtmlQualityFindings,
-  normalizeRuntimeQualityFindings,
-  setDesignRuntimeQualityFindings,
-  shouldAutoRepairDesignHtmlFinding,
-  summarizeDesignHtmlQualityDetails,
-  summarizeDesignHtmlQualityStatus
-} from './design-html-quality'
+import { formatDesignHtmlQualityFindings } from './design-html-quality'
 
 describe("formatDesignHtmlQualityFindings", () => {
     it('sorts critical findings first and renders a repair block', () => {

@@ -7,8 +7,7 @@ import type { MemoryRelationContextResult } from '../contracts/memory-working-co
 import type {
   ModelDocumentAttachment,
   ModelInputAttachment,
-  ModelTextAttachmentFallback,
-  ModelToolSpec
+  ModelTextAttachmentFallback
 } from '../ports/model-client.js'
 import type { InstructionTurnResolution } from '../instructions/instruction-runtime.js'
 import type { SkillTurnResolution } from '../skills/skill-runtime.js'
@@ -55,7 +54,7 @@ export type TurnExecutionFailure = {
 export type ModelRoundOutcome = 'continue' | 'stop' | 'failed' | 'aborted'
 
 /** Outcome returned after the ordered tool-dispatch stage. */
-export type ToolDispatchOutcome = 'continue' | 'aborted' | 'all_suppressed' | 'some_suppressed' | 'budget_exhausted'
+export type ToolDispatchOutcome = 'continue' | 'aborted' | 'all_suppressed' | 'some_suppressed' | 'budget_exhausted' | 'goal_stopped'
 
 export type ResolvedTurnAttachments = Readonly<{
   imageAttachments: readonly ModelInputAttachment[]
@@ -101,6 +100,7 @@ export type PreparedTurnContext = Readonly<{
   memoryReferenceBlocks?: readonly string[]
   memoryRelationContext?: MemoryRelationContextResult
   activeGoalInstruction: string | null
+  activeGoalRevision?: string
   goalRecoveryInstruction: string | null
   activeTodoInstruction: string | null
   planTurnActive: boolean
@@ -150,7 +150,7 @@ export type ToolTurnContextInput = {
   actingModelRoute?: ActingTurnModelRoute
   approvalIntent?: string
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   modelCapabilities: ModelCapabilityMetadata
   activeSkillIds: readonly string[]
   allowedToolNames?: readonly string[]
@@ -165,6 +165,7 @@ export type ToolTurnContextInput = {
 
 /** Internal boundary between the model round and ordered tool execution. */
 export type ToolDispatchInput = ToolTurnContextInput & {
+  activeGoalRevision?: string
   calls: ToolCallLike[]
   toolProviderKinds: ReadonlyMap<string, ToolProviderKind | undefined>
   /** Aggregate model-visible allowance for source results in this dispatch. */

@@ -1,6 +1,7 @@
 'use strict'
 
 const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
 const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { tmpdir } = require('node:os')
@@ -12,6 +13,7 @@ const {
   verifyPackagedRuntimeIntegrity,
   writePackagedRuntimeIntegrity
 } = require('./packaged-runtime-integrity.cjs')
+const { writeRuntimeIntegrityManifest } = require('./after-pack-runtime-integrity.cjs')
 
 function writeFile(root, relativePath, contents) {
   const path = join(root, ...relativePath.split('/'))
@@ -47,6 +49,35 @@ function createResourcesRoot() {
   return root
 }
 
+const DIST_PATH = 'app.asar.unpacked/kun/dist'
+const SPLIT_CHUNKS = {
+  'chunks/chunk-MANAGER.js':
+    'export const lazy=()=>import("./lazy-ENTRY.js");\n' +
+    'export const computed=(name)=>import("./"+name);\n',
+  'chunks/chunk-RUNTIME.js': 'export{value}from"./chunk-TRANSITIVE.js";\n',
+  'chunks/chunk-SHARED.js': 'export const shared=1;\n',
+  'chunks/chunk-TRANSITIVE.js': 'export const value=2;\n',
+  'chunks/lazy-ENTRY.js': 'export const lazy=3;\n'
+}
+
+function addSplitRuntime(root) {
+  writeFile(root, `${DIST_PATH}/cli/serve-entry.js`, 'await import("./serve-main.js");\n')
+  writeFile(
+    root,
+    `${DIST_PATH}/cli/serve-main.js`,
+    'import"../chunks/chunk-RUNTIME.js";import"../chunks/chunk-SHARED.js";export*from"./serve.js";\n'
+  )
+  writeFile(
+    root,
+    `${DIST_PATH}/manager/manager-entry.js`,
+    'import{lazy}from"../chunks/chunk-MANAGER.js";import"../chunks/chunk-SHARED.js";import"beta";\n'
+  )
+  for (const [path, contents] of Object.entries(SPLIT_CHUNKS)) {
+    writeFile(root, `${DIST_PATH}/${path}`, contents)
+  }
+  writeFile(root, `${DIST_PATH}/chunks/chunk-UNREACHABLE.js`, 'import"./unpackaged.js";\n')
+}
+
 function withResources(run) {
   const root = createResourcesRoot()
   try {
@@ -72,6 +103,51 @@ test('records bootstrap files and the reachable dependency closure', () => {
     assert.equal(verifyPackagedRuntimeIntegrity({ resourcesDir: root, manifest, mode: 'hash' }).ok, true)
   })
 })
+
+test('after-pack writes direct, transitive and dynamically imported chunks once in schema v1', () => {
+  withResources((root) => {
+    addSplitRuntime(root)
+    const context = { electronPlatformName: 'win32', arch: 'x64' }
+    writeRuntimeIntegrityManifest(context, root)
+    const manifest = readPackagedRuntimeIntegrity(root)
+
+    assert.equal(manifest.schemaVersion, 1)
+    assert.deepEqual(
+      manifest.files.filter((file) => file.path.startsWith(`${DIST_PATH}/chunks/`)),
+      Object.entries(SPLIT_CHUNKS).map(([path, contents]) => ({
+        path: `${DIST_PATH}/${path}`,
+        size: Buffer.byteLength(contents),
+        sha256: createHash('sha256').update(contents).digest('hex')
+      }))
+    )
+    const manifestPath = join(root, MANIFEST_FILE_NAME)
+    const original = readFileSync(manifestPath, 'utf8')
+    writeRuntimeIntegrityManifest(context, root)
+    assert.equal(readFileSync(manifestPath, 'utf8'), original)
+  })
+})
+
+for (const chunk of ['chunk-RUNTIME.js', 'chunk-TRANSITIVE.js', 'lazy-ENTRY.js']) {
+  test(`rejects a missing ${chunk} during manifest generation and installed verification`, () => {
+    withResources((root) => {
+      addSplitRuntime(root)
+      const context = { electronPlatformName: 'win32', arch: 'x64' }
+      writeRuntimeIntegrityManifest(context, root)
+      const missing = `${DIST_PATH}/chunks/${chunk}`
+      rmSync(join(root, missing))
+
+      assert.throws(
+        () => writeRuntimeIntegrityManifest(context, root),
+        (error) => error.message.includes('imports files that are not packaged') && error.message.includes(chunk)
+      )
+      const manifest = readPackagedRuntimeIntegrity(root)
+      assert.deepEqual(
+        verifyPackagedRuntimeIntegrity({ resourcesDir: root, manifest, mode: 'presence' }),
+        { ok: false, problems: [`missing ${missing}`], runtimeBuildId: 'build-one' }
+      )
+    })
+  })
+}
 
 test('rejects a payload whose runtime dependency is not packaged', () => {
   withResources((root) => {
@@ -189,13 +265,14 @@ test('rejects unsafe or ambiguous manifest paths', () => {
   })
 })
 
-test('round-trips the manifest through the resources directory', () => {
+test('round-trips a legacy runtime manifest without split chunks', () => {
   withResources((root) => {
     const manifest = buildPackagedRuntimeIntegrity({ resourcesDir: root, platform: 'win32', arch: 'x64' })
     writePackagedRuntimeIntegrity(root, manifest)
 
     const stored = readPackagedRuntimeIntegrity(root)
     assert.equal(stored.runtimeBuildId, manifest.runtimeBuildId)
+    assert.equal(stored.files.some((file) => file.path.startsWith(`${DIST_PATH}/chunks/`)), false)
     assert.equal(
       readFileSync(join(root, MANIFEST_FILE_NAME), 'utf8').includes('app.asar.unpacked/kun/dist/cli/serve.js'),
       true

@@ -1,4 +1,5 @@
 import { readBrowserStorageItem, writeBrowserStorageItem } from '../lib/browser-storage'
+import { isRecord } from '../../../../kun/src/shared/value-utils'
 
 export const SIDEBAR_ACTIVITY_CHECKPOINTS_KEY = 'kun.sidebarActivityCheckpoints.v2'
 const LEGACY_SIDEBAR_ACTIVITY_CHECKPOINTS_KEY = 'kun.sidebarActivityCheckpoints.v1'
@@ -30,10 +31,6 @@ const EMPTY: SidebarActivityCheckpoints = {
   initialized: false,
   threads: {},
   scheduleRuns: {}
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function isThreadCheckpoint(value: unknown): value is ThreadActivityCheckpoint {

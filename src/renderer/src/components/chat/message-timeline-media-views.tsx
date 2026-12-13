@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronLeft, ChevronRight, Download, File, ImageIcon, Loader2, Video } from 'lucide-react'
-import type { AttachmentReference, ChatBlock, GeneratedFileReference, RuntimeDisclosureMetadata, ToolBlock } from '../../agent/types'
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  File,
+  ImageIcon,
+  Loader2,
+  Video
+} from 'lucide-react'
+import { KubaiDownload as Download } from '../icons/kubai-main-icons'
+import type { AttachmentReference, GeneratedFileReference, RuntimeDisclosureMetadata, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import { openWorkspacePathInEditor } from '../../lib/open-workspace-path'
 import { ImagePreviewLightbox } from './ImagePreviewLightbox'
@@ -10,14 +19,12 @@ import { useTimelineFilePreviewWorkspaceRoot } from './timeline-file-preview-wor
 import { useDeferredRender } from '../../hooks/use-deferred-render'
 import { metaAttachmentReferences, metaStringArray } from './message-timeline-bubble-meta'
 import {
-  attachmentReferenceFromPreview,
   dataUrlPayload,
   formatByteSize,
   generatedMediaScrollAvailability,
   mediaIsImage,
   mediaIsVideo,
   mediaKey,
-  mediaMime,
   mediaName,
   mediaPath,
   mediaTileDisplaySize,
@@ -504,6 +511,18 @@ export function MediaAttachmentGallery({
   )
 }
 
+export function generatedMediaForTurn(blocks: readonly ToolBlock[]): TimelineMediaReference[] {
+  const attachments: AttachmentReference[] = []
+  const generatedFiles: GeneratedFileReference[] = []
+  for (const block of blocks) {
+    attachments.push(...metaAttachmentReferences(block.meta as RuntimeDisclosureMetadata | undefined))
+    generatedFiles.push(...metaGeneratedFileReferences(block.meta))
+  }
+  return mergeMediaReferences(attachments, generatedFiles).filter(
+    (file) => !isGeneratedDocumentArtifactPath(mediaPath(file))
+  )
+}
+
 export function GeneratedFilesPanel({
   blocks,
   placement = 'turn'
@@ -512,17 +531,7 @@ export function GeneratedFilesPanel({
   placement?: 'timeline' | 'turn'
 }): ReactElement | null {
   const { t } = useTranslation('common')
-  const media = useMemo(() => {
-    const attachments: AttachmentReference[] = []
-    const generatedFiles: GeneratedFileReference[] = []
-    for (const block of blocks) {
-      attachments.push(...metaAttachmentReferences(block.meta as RuntimeDisclosureMetadata | undefined))
-      generatedFiles.push(...metaGeneratedFileReferences(block.meta))
-    }
-    return mergeMediaReferences(attachments, generatedFiles).filter(
-      (file) => !isGeneratedDocumentArtifactPath(mediaPath(file))
-    )
-  }, [blocks])
+  const media = useMemo(() => generatedMediaForTurn(blocks), [blocks])
 
   if (media.length === 0) return null
 

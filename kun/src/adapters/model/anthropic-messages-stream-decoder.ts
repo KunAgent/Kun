@@ -16,6 +16,7 @@ export type AnthropicThinkingState = {
   blockByIndex: Map<number, number>
   metadataAttached: boolean
   invalid: boolean
+  startUsage?: Record<string, unknown>
 }
 
 export function createAnthropicThinkingState(): AnthropicThinkingState {
@@ -50,7 +51,10 @@ export function decodeAnthropicMessagesStreamPayload(input: {
   if (type === 'message_start') {
     const message = recordValue(input.payload, 'message')
     const usagePayload = message ? recordValue(message, 'usage') : null
-    if (usagePayload) usage = input.normalizeUsage(usagePayload)
+    if (usagePayload) {
+      input.thinkingState.startUsage = { ...usagePayload }
+      usage = input.normalizeUsage(usagePayload)
+    }
   } else if (type === 'content_block_start') {
     const block = recordValue(input.payload, 'content_block')
     const blockType = block ? recordString(block, 'type') : ''
@@ -125,7 +129,11 @@ export function decodeAnthropicMessagesStreamPayload(input: {
     const stopReason = delta ? anthropicStopReason(recordString(delta, 'stop_reason')) : null
     if (stopReason) finishReason = stopReason
     const usagePayload = recordValue(input.payload, 'usage')
-    if (usagePayload) usage = input.normalizeUsage(usagePayload)
+    if (usagePayload) {
+      const mergedRaw = mergeAnthropicRawUsage(input.thinkingState.startUsage, usagePayload)
+      input.thinkingState.startUsage = mergedRaw
+      usage = input.normalizeUsage(mergedRaw)
+    }
   } else if (type === 'message_stop') {
     // `message_delta` carries the semantic reason. The outer stream merger
     // preserves it when this generic terminal frame arrives.
@@ -253,6 +261,57 @@ function recordValue(record: Record<string, unknown>, key: string): Record<strin
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null
+}
+
+function finiteUsageNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
+}
+
+function mergeAnthropicRawUsage(
+  base: Record<string, unknown> | undefined,
+  delta: Record<string, unknown>
+): Record<string, unknown> {
+  if (!base) return { ...delta }
+  const merged: Record<string, unknown> = { ...base }
+  // Do not carry forward a partial input-only reported cost when recomputing merged usage.
+  delete merged.cost_usd
+  delete merged.costUsd
+  delete merged.cost_cny
+  delete merged.costCny
+  Object.assign(merged, delta)
+  for (const key of [
+    'input_tokens',
+    'prompt_tokens',
+    'cache_read_input_tokens',
+    'cache_creation_input_tokens',
+    'cache_write_input_tokens',
+    'cache_write_tokens'
+  ]) {
+    const deltaNum = finiteUsageNumber(delta[key])
+    const baseNum = finiteUsageNumber(base[key])
+    if (deltaNum === undefined || deltaNum <= 0) {
+      if (baseNum !== undefined && baseNum > 0) {
+        merged[key] = baseNum
+      } else if (key === 'prompt_tokens' && (finiteUsageNumber(merged.input_tokens) ?? 0) > 0) {
+        delete merged.prompt_tokens
+      }
+    }
+  }
+  const baseOut = finiteUsageNumber(base.output_tokens)
+  const deltaOut = finiteUsageNumber(delta.output_tokens)
+  if (baseOut !== undefined && deltaOut !== undefined) {
+    merged.output_tokens = Math.max(baseOut, deltaOut)
+  } else if (baseOut !== undefined) {
+    merged.output_tokens = baseOut
+  } else if (deltaOut === undefined && 'output_tokens' in delta) {
+    delete merged.output_tokens
+  }
+  return merged
 }
 
 function numericIndex(value: unknown): number | undefined {

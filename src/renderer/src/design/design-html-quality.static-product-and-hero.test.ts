@@ -1,18 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  auditDesignHtmlQuality,
-  buildDesignHtmlQualityRepairPrompt,
-  buildDesignRuntimeQualityAuditScript,
-  clearDesignRuntimeQualityFindings,
-  formatDesignHtmlQualityFindings,
-  getDesignRuntimeQualityFindings,
-  mergeDesignHtmlQualityFindings,
-  normalizeRuntimeQualityFindings,
-  setDesignRuntimeQualityFindings,
-  shouldAutoRepairDesignHtmlFinding,
-  summarizeDesignHtmlQualityDetails,
-  summarizeDesignHtmlQualityStatus
-} from './design-html-quality'
+import { auditDesignHtmlQuality } from './design-html-quality'
 
 describe("auditDesignHtmlQuality product shell and hero proof", () => {
     it('accepts pages with multiple meaningful product modules', () => {

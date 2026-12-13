@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 
 import { existsSync } from 'node:fs'
 
@@ -14,18 +14,8 @@ import { LocalToolHost } from '../../src/adapters/tool/local-tool-host.js'
 
 import {
   buildImageGenToolProviders,
-  CodexResponsesImageClient,
-  codexResponsesImageUrl,
-  createImageGenClient,
-  mapImageSize,
-  GrokImagineImageClient,
-  MiniMaxImageClient,
-  minimaxImageDimensionFields,
   OpenAiCompatImageClient,
-  openAiCompatImageUrl,
   protocolSupportsImageEdit,
-  VolcengineArkImageClient,
-  volcengineArkImageUrl,
   type ImageGenClient
 } from '../../src/adapters/tool/image-gen-tool-provider.js'
 

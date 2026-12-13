@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type {
   AppSettingsV1,
-  ClawImChannelV1,
-  ClawImConversationV1,
-  ClawImRemoteSessionV1
+  ClawImConversationV1
 } from '../shared/app-settings'
 import {
   asString,
@@ -15,14 +13,12 @@ import {
 import {
   bindClawConversationToThread,
   clearClawThreadBinding,
-  currentClawThreadId,
-  findClawConversation,
+  type ClawAccess,
+  recheckClawAccess,
   setClawConversationModelSelection
 } from './claw-conversation-registry'
 import {
-  isImThreadCandidate,
   parseGoalResponse,
-  parseListThreadsResponse,
   parseMcpResponse,
   parseSkillsResponse,
   parseThreadUsageResponse,
@@ -36,30 +32,11 @@ import { currentImModelResolution } from './claw-im-model-support'
 import { ClawRuntimePrompt } from './claw-runtime-prompt'
 
 export abstract class ClawRuntimeConversations extends ClawRuntimePrompt {
-  protected findChannelConversation(
-    channel: ClawImChannelV1,
-    session: Pick<ClawImRemoteSessionV1, 'chatId' | 'threadId'>
-  ): ClawImConversationV1 | undefined {
-    return findClawConversation(channel, session)
-  }
-
-  protected async resetIncomingImThread(
-    input: {
-      channel?: ClawImChannelV1
-      conversation?: ClawImConversationV1
-      remoteSession?: Pick<ClawImRemoteSessionV1, 'chatId' | 'messageId' | 'threadId' | 'senderId' | 'senderName'>
-    }
-  ): Promise<void> {
-    if (!input.channel) return
+  protected async resetIncomingImThread(access: ClawAccess): Promise<void> {
     const currentSettings = await this.deps.store.load()
-    const currentChannel = currentSettings.claw.channels.find((item) => item.id === input.channel?.id)
-    if (!currentChannel) return
-    const session = input.remoteSession
-    const currentConversation = session
-      ? this.findChannelConversation(currentChannel, session)
-      : input.conversation
-        ? currentChannel.conversations.find((item) => item.id === input.conversation?.id)
-        : undefined
+    const { channel: currentChannel, conversation: currentConversation, session } =
+      recheckClawAccess(currentSettings, access, '')
+    if (!currentConversation) return
     const now = new Date().toISOString()
     await this.deps.store.patch({
       claw: {
@@ -76,28 +53,14 @@ export abstract class ClawRuntimeConversations extends ClawRuntimePrompt {
     })
   }
 
-  protected async setIncomingImProvider(
-    channel: ClawImChannelV1 | undefined,
-    conversation: ClawImConversationV1 | undefined,
-    remoteSession: Pick<ClawImRemoteSessionV1, 'chatId' | 'messageId' | 'threadId' | 'senderId' | 'senderName'> | undefined,
-    providerId: string,
-    model: string
-  ): Promise<void> {
-    if (!channel) {
-      await this.deps.store.patch({ claw: { im: { providerId, model } } })
-      return
-    }
+  protected async setIncomingImProvider(access: ClawAccess, providerId: string, model: string): Promise<void> {
     const currentSettings = await this.deps.store.load()
+    const { channel, conversation: currentConversation, session: remoteSession } = recheckClawAccess(currentSettings, access)
     const now = new Date().toISOString()
     await this.deps.store.patch({
       claw: {
         channels: currentSettings.claw.channels.map((item) => {
           if (item.id !== channel.id) return item
-          const currentConversation = conversation
-            ? item.conversations.find((entry) => entry.id === conversation.id)
-            : remoteSession
-              ? this.findChannelConversation(item, remoteSession)
-              : undefined
           return setClawConversationModelSelection({
             channel: item,
             conversation: currentConversation,
@@ -115,51 +78,24 @@ export abstract class ClawRuntimeConversations extends ClawRuntimePrompt {
     })
   }
 
-  protected currentIncomingImThreadId(
-    channel: ClawImChannelV1 | undefined,
-    conversation: ClawImConversationV1 | undefined,
-    remoteSession?: Pick<ClawImRemoteSessionV1, 'chatId' | 'threadId'> | undefined
-  ): string {
-    return currentClawThreadId({ channel, conversation, remoteSession })
-  }
-
   protected async listIncomingImThreads(
     settings: AppSettingsV1,
-    limit: number
+    access: ClawAccess,
+    target?: string
   ): Promise<ThreadRecordJson[]> {
-    const response = await this.requestRuntime(
-      settings,
-      `/v1/threads?limit=${encodeURIComponent(String(limit))}`,
-      { method: 'GET' }
-    )
-    if (!response.ok) {
-      throw new Error(runtimeErrorMessage(response, 'Failed to list threads.'))
+    const ids = target ? (access.threads.has(target) ? [target] : []) : [...access.threads.keys()]
+    const threads: ThreadRecordJson[] = []
+    for (const id of ids) {
+      recheckClawAccess(await this.deps.store.load(), access, id)
+      const detail = await this.getIncomingImThreadDetail(settings, id)
+      const record = detail.thread ?? detail
+      if (record.id !== id) throw new Error('Cannot verify conversation identity.')
+      threads.push(record as ThreadRecordJson)
     }
-    return parseListThreadsResponse(response.body)
-      .sort((a, b) => imThreadTimestamp(b) - imThreadTimestamp(a))
-      .slice(0, limit)
-  }
-
-  protected async listIncomingImSwitchableThreads(
-    settings: AppSettingsV1,
-    channel: ClawImChannelV1 | undefined
-  ): Promise<ThreadRecordJson[]> {
-    const response = await this.requestRuntime(
-      settings,
-      '/v1/threads?limit=50',
-      { method: 'GET' }
-    )
-    if (!response.ok) {
-      throw new Error(runtimeErrorMessage(response, 'Failed to list threads.'))
-    }
-    const knownThreadIds = new Set<string>()
-    if (channel?.threadId.trim()) knownThreadIds.add(channel.threadId.trim())
-    for (const conversation of channel?.conversations ?? []) {
-      if (conversation.localThreadId.trim()) knownThreadIds.add(conversation.localThreadId.trim())
-    }
-    return parseListThreadsResponse(response.body)
-      .filter((thread) => isImThreadCandidate(thread, channel, knownThreadIds))
-      .sort((a, b) => imThreadTimestamp(b) - imThreadTimestamp(a))
+    const latest = await this.deps.store.load()
+    for (const id of ids) recheckClawAccess(latest, access, id)
+    return threads.sort((a, b) => imThreadTimestamp(b) - imThreadTimestamp(a))
+      .slice(0, settings.claw.im.recentThreadListLimit)
   }
 
   protected async listIncomingImSkills(settings: AppSettingsV1): Promise<{ enabled: boolean; skills: ImSkillSummary[] }> {
@@ -226,7 +162,9 @@ export abstract class ClawRuntimeConversations extends ClawRuntimePrompt {
     if (!response.ok) {
       throw new Error(runtimeErrorMessage(response, 'Failed to read thread.'))
     }
-    return JSON.parse(response.body) as ThreadDetailJson
+    const detail = JSON.parse(response.body) as ThreadDetailJson
+    if ((detail.thread?.id ?? detail.id) !== threadId) throw new Error('Cannot verify conversation identity.')
+    return detail
   }
 
   protected async getIncomingImThreadUsage(settings: AppSettingsV1, threadId: string): Promise<ImThreadUsageSummary> {
@@ -261,10 +199,12 @@ export abstract class ClawRuntimeConversations extends ClawRuntimePrompt {
     return ''
   }
 
-  protected async stopIncomingImTurn(settings: AppSettingsV1, threadId: string): Promise<string | null> {
+  protected async stopIncomingImTurn(settings: AppSettingsV1, access: ClawAccess): Promise<string | null> {
+    const threadId = access.current
     const detail = await this.getIncomingImThreadDetail(settings, threadId)
     const turnId = this.runningTurnId(detail)
     if (!turnId) return null
+    recheckClawAccess(await this.deps.store.load(), access)
     const response = await this.requestRuntime(
       settings,
       `/v1/threads/${encodeURIComponent(threadId)}/turns/${encodeURIComponent(turnId)}/interrupt`,
@@ -280,26 +220,16 @@ export abstract class ClawRuntimeConversations extends ClawRuntimePrompt {
   }
 
   protected async switchIncomingImThread(
-    settings: AppSettingsV1,
-    input: {
-      channel?: ClawImChannelV1
-      conversation?: ClawImConversationV1
-      remoteSession?: Pick<ClawImRemoteSessionV1, 'chatId' | 'messageId' | 'threadId' | 'senderId' | 'senderName'>
-      threadId: string
-    }
+    access: ClawAccess,
+    threadId: string
   ): Promise<boolean> {
-    if (!input.channel) return false
+    if (!access?.threads?.has(threadId)) return false
     const currentSettings = await this.deps.store.load()
-    const currentChannel = currentSettings.claw.channels.find((item) => item.id === input.channel?.id)
-    if (!currentChannel) return false
-    const session = input.remoteSession
-    const currentConversation = session
-      ? this.findChannelConversation(currentChannel, session)
-      : input.conversation
-        ? currentChannel.conversations.find((item) => item.id === input.conversation?.id)
-        : undefined
+    const { channel: currentChannel, conversation: currentConversation, session, home } =
+      recheckClawAccess(currentSettings, access, threadId)
+    if (!currentConversation) return false
     const now = new Date().toISOString()
-    const modelResolution = currentImModelResolution(settings, currentChannel, input.conversation)
+    const modelResolution = currentImModelResolution(currentSettings, currentChannel, currentConversation)
     await this.deps.store.patch({
       claw: {
         channels: currentSettings.claw.channels.map((item) => {
@@ -308,10 +238,9 @@ export abstract class ClawRuntimeConversations extends ClawRuntimePrompt {
             channel: item,
             conversation: currentConversation,
             remoteSession: session,
-            threadId: input.threadId,
-            workspaceRoot: session
-              ? this.resolveConversationWorkspaceRoot(settings, currentChannel, session)
-              : '',
+            threadId,
+            homeThreadId: threadId === home ? undefined : home,
+            workspaceRoot: currentConversation.workspaceRoot,
             providerId: modelResolution.provider.id,
             model: modelResolution.model,
             now,
@@ -320,7 +249,8 @@ export abstract class ClawRuntimeConversations extends ClawRuntimePrompt {
         })
       }
     })
-    this.deps.notifyChannelActivity?.({ channelId: currentChannel.id, threadId: input.threadId })
+    recheckClawAccess(await this.deps.store.load(), { ...access, current: threadId })
+    this.deps.notifyChannelActivity?.({ channelId: currentChannel.id, threadId })
     return true
   }
 

@@ -15,6 +15,7 @@ import { relay, startRouteTest } from './computer-route-recovery'
 import { exerciseAudioRecovery } from './computer-audio-recovery'
 import { exerciseViewerQuality } from './computer-viewer-quality'
 import { DesktopPerformance } from './computer-performance'
+import { createLockedMac } from './computer-mac-unlock'
 import { exerciseDisplayRecovery } from './computer-display-recovery'
 import { exerciseControlCenter } from './computer-control-center'
 import { exerciseViewerSession } from './computer-viewer-session'
@@ -42,6 +43,7 @@ const testViewer = process.env.KUN_FIXTURE_VIEWER === '1'
 const testQuality = process.env.KUN_FIXTURE_QUALITY === '1'
 const testRoutes = process.env.KUN_FIXTURE_ROUTES === '1'
 const testAudio = process.env.KUN_FIXTURE_AUDIO_FAILURE === '1'
+const lockedMac = process.env.KUN_FIXTURE_MAC_UNLOCK === '1' ? createLockedMac() : undefined
 const dropHello = process.env.KUN_FIXTURE_DROP_HELLO === '1'
 let droppedHello = false
 let routeTest: Awaited<ReturnType<typeof startRouteTest>> | undefined
@@ -204,7 +206,11 @@ app.whenReady().then(async()=>{
       return capture
     }
   }
-  if (privacy || windowsGuard || reconnect || testQuality || testRoutes || testAudio || benchmark) {
+  if (lockedMac) {
+    Object.assign(deps, lockedMac.dependencies)
+    authority.scopes.push('desktop.unlock')
+  }
+  if (privacy || windowsGuard || reconnect || testQuality || testRoutes || testAudio || benchmark || lockedMac) {
     const directory = join(app.getAppPath(), 'control')
     const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'))
     const host = new ControlDesktop(deps, async () => controlProcess!.rpc)
@@ -225,7 +231,7 @@ app.whenReady().then(async()=>{
   const testLocked = testFullscreen && !testRelay && readFileSync(join(app.getAppPath(), 'control/viewer/index.html'), 'utf8').includes('id="login-recovery"')
   let locked = testLocked
   const title = await viewerTitleBar(join(app.getAppPath(), 'control/viewer/index.html'))
-  receiver=new BrowserWindow({...(testViewer ? title.options : {}),width:1180,height:780,show:testFullscreen || !!benchmark,webPreferences:{partition:'computer-fixture-receiver',preload:join(app.getAppPath(),'receiver-preload.cjs'),sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}})
+  receiver=new BrowserWindow({...(testViewer ? title.options : {}),width:1180,height:780,show:testFullscreen || !!benchmark || !!lockedMac,webPreferences:{partition:'computer-fixture-receiver',preload:join(app.getAppPath(),'receiver-preload.cjs'),sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}})
   receiver.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false))
   receiver.webContents.session.setPermissionCheckHandler(()=>false)
   receiver.webContents.session.setDisplayMediaRequestHandler((_request,callback)=>callback({}))
@@ -275,6 +281,10 @@ app.whenReady().then(async()=>{
   if(testViewer){
     const config = {titleBar:title.frame, hostId:'fixture-host', name:'Studio-Mac.local', gameSupported:true, fullscreen:false, systemLogin:title.frame ? 'vnc' : 'rdp'}
     if (benchmark?.relay) Object.assign(config, { forceRelay: true })
+    if (lockedMac) {
+      config.systemLogin = 'vnc'
+      lockedMac.bind(receiver, (method, params) => service.invoke(method, params, authority))
+    }
     // Create the stand-in before the viewer starts its short foreground lease.
     const loginClient = testLocked && title.frame ? new BrowserWindow({ show: false, width: 320, height: 220, title: 'Sign-in fixture' }) : undefined
     ipcMain.handle(viewer.systemLogin, async (event, address) => {
@@ -307,8 +317,9 @@ app.whenReady().then(async()=>{
     })
     ipcMain.handle(viewer.restart,async()=>{assert.equal((await service.status()).active,undefined);return config})
     await receiver.loadFile(join(app.getAppPath(),'control/viewer/index.html'))
-    if (testQuality || routeTest || testAudio || benchmark) {
-      const result = benchmark ? await benchmark.measure(receiver)
+    if (testQuality || routeTest || testAudio || benchmark || lockedMac) {
+      const result = lockedMac ? await lockedMac.exercise(receiver, () => service.stopAll('host_inactive'))
+        : benchmark ? await benchmark.measure(receiver)
         : routeTest ? await routeTest.exercise(receiver, () => inputCount)
         : testAudio ? await exerciseAudioRecovery(receiver, () => loseAudio!())
         : await exerciseViewerQuality(receiver, () => captureWindow)

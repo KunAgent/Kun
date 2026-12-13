@@ -47,29 +47,11 @@ import {
   expandHomePath,
   resolveOpenTargetPath
 } from '../services/workspace-service'
-import { trustedRendererSenderIsCurrent } from '../renderer-trust-policy'
+import { trustedPetOverlaySenderIsCurrent, trustedRendererSenderIsCurrent } from '../renderer-trust-policy'
 import { trustedWorkbenchRendererUrl } from '../main-window'
-
-type DialogParentState = {
-  destroyed: boolean
-  visible?: boolean
-  minimized?: boolean
-  focused?: boolean
-}
 
 type OptionalDialogParentMethods = Partial<Pick<BrowserWindow,
   'isVisible' | 'isMinimized' | 'isFocused' | 'restore' | 'show' | 'focus'>>
-
-export function dialogParentState(parent: BrowserWindow): DialogParentState {
-  if (parent.isDestroyed()) return { destroyed: true }
-  const window = parent as BrowserWindow & OptionalDialogParentMethods
-  return {
-    destroyed: false,
-    ...(window.isVisible ? { visible: window.isVisible() } : {}),
-    ...(window.isMinimized ? { minimized: window.isMinimized() } : {}),
-    ...(window.isFocused ? { focused: window.isFocused() } : {})
-  }
-}
 
 export function revealDialogParent(parent: BrowserWindow): void {
   const window = parent as BrowserWindow & OptionalDialogParentMethods
@@ -133,6 +115,23 @@ export function trustedWorkbenchSenderIsCurrent(
     trustedRendererUrl: trustedWorkbenchRendererUrl(),
     surface: 'workbench'
   })
+}
+
+export function trustedPetOverlayRendererUrl(workbenchUrl = trustedWorkbenchRendererUrl()): string {
+  const url = new URL(workbenchUrl)
+  if (url.protocol === 'file:') {
+    return new URL('pet-overlay.html', url).href
+  }
+  url.pathname = '/pet-overlay.html'
+  url.search = ''
+  url.hash = ''
+  return url.href
+}
+
+export function trustedPetOverlaySenderIsActive(
+  event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>
+): boolean {
+  return trustedPetOverlaySenderIsCurrent(event, trustedPetOverlayRendererUrl())
 }
 
 export function assertTrustedWorkbenchSender(

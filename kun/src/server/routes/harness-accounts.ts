@@ -8,6 +8,7 @@ import {
   type ManagedHarnessAccountId
 } from '../../contracts/harness-accounts.js'
 import type { ModelConnectionSnapshot } from '../../contracts/model-connections.js'
+import type { HarnessModelInfo } from '../../contracts/harness-models.js'
 import { CLAUDE_CODE_DEFINITION } from '../../harness/providers/claude-code.js'
 import { normalizeClaudeOAuthToken } from '../../runtime/agent-sdk/sdk-options-builder.js'
 import { discoverHarnessAccountModels } from '../../services/harness-account-models.js'
@@ -19,12 +20,14 @@ import { authorize } from './route-auth.js'
 import { ERRORS } from './runtime-error.js'
 import type { ServerRuntime } from './server-runtime.js'
 
-function accountsFor(snapshot: ModelConnectionSnapshot, id: ManagedHarnessAccountId): HarnessAccounts {
+function accountsFor(snapshot: ModelConnectionSnapshot, id: ManagedHarnessAccountId, probed?: { accountId: string; modelInfo: HarnessModelInfo[] }): HarnessAccounts {
   return {
     revision: snapshot.revision,
     accounts: snapshot.providers.filter(({ kind }) => kind === HARNESS_ACCOUNT_SOURCES[id].kind)
       .map(({ id, name, enabled, configured, credentialStatus, models }) => ({
-        id, name, enabled, credentialStatus: credentialStatus ?? (configured ? 'ready' : 'missing'), models
+        id, name, enabled, credentialStatus: credentialStatus ?? (configured ? 'ready' : 'missing'), models,
+        ...(probed?.accountId === id ? { modelInfo: probed.modelInfo.filter((model) => models.includes(model.id))
+          .map(({ id, displayName, isDefault, reasoningEfforts }) => ({ id, displayName, isDefault, reasoningEfforts })) } : {})
       }))
   }
 }
@@ -115,11 +118,18 @@ export function registerHarnessAccountRoutes(router: Router, runtime: ServerRunt
     if (revision === undefined) return ERRORS.validation('A revision is required')
     return jsonResponse(accountsFor(await registry.delete(accountId!, revision), id))
   }))
+  router.add('GET', `${account}/models`, accountHandler(runtime, async ({ request, id, accountId, registry, snapshot }) => {
+    if (id !== 'claude-code') return ERRORS.notFound('Agent does not expose native model details')
+    const { modelInfo } = await discoverHarnessAccountModels(registry, id, accountId!, request.signal, runtime.harnesses?.agentSdkModels)
+    await registry.assertRevision(snapshot.revision)
+    return jsonResponse(accountsFor(snapshot, id, { accountId: accountId!, modelInfo }))
+  }))
   router.add('POST', `${account}/models`, accountHandler(runtime, async ({ request, id, accountId, registry }) => {
     const revision = expectedRevision(request)
     if (revision === undefined) return ERRORS.validation('A revision is required')
     await registry.assertRevision(revision)
-    const models = await discoverHarnessAccountModels(registry, id, accountId!, request.signal)
-    return jsonResponse(accountsFor(await registry.patch(accountId!, { expectedRevision: revision, models }), id))
+    const { models, modelInfo } = await discoverHarnessAccountModels(registry, id, accountId!, request.signal, runtime.harnesses?.agentSdkModels)
+    return jsonResponse(accountsFor(await registry.patch(accountId!, { expectedRevision: revision, models }), id,
+      id === 'claude-code' ? { accountId: accountId!, modelInfo } : undefined))
   }))
 }

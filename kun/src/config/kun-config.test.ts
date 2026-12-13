@@ -147,6 +147,20 @@ describe('readKunConfigFile provider compatibility', () => {
       expect(message).toContain('kind')
     })
   })
+
+  it('preserves capabilities.browserUse during forward-compatible config fallback', async () => {
+    await withConfigFile(JSON.stringify({
+      capabilities: {
+        browserUse: { enabled: true, mode: 'public', approvalMode: 'auto-safe' },
+        futureCapability: { enabled: true }
+      }
+    }), async (path) => {
+      const loaded = readKunConfigFile(path)
+      expect(loaded.config.capabilities.browserUse.enabled).toBe(true)
+      expect(loaded.config.capabilities.browserUse.mode).toBe('public')
+      expect(loaded.config.capabilities.browserUse.approvalMode).toBe('auto-safe')
+    })
+  })
 })
 
 describe('LabPptAgentConfigSchema', () => {

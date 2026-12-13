@@ -46,9 +46,23 @@ test('never flags Node builtins as unbundled files', () => {
   assert.deepEqual(unbundledImports({ imports: [{ path: 'node:sqlite' }] }), [])
 })
 
+test('accepts emitted shared split chunks only when explicitly allowlisted', () => {
+  const allowed = new Set(['dist/chunks/chunk-ABC123.js'])
+  assert.deepEqual(
+    unbundledImports({ imports: [{ path: 'dist/chunks/chunk-ABC123.js', external: false }] }, allowed),
+    []
+  )
+  assert.deepEqual(
+    unbundledImports({ imports: [{ path: 'dist/chunks/chunk-OTHER.js', external: false }] }, allowed)
+      .map((entry) => entry.path),
+    ['dist/chunks/chunk-OTHER.js']
+  )
+})
+
 test('keeps deliberately deferred modules external', () => {
   assert.equal(EXTERNAL_RUNTIME_MODULES.includes('../tui/*'), true)
   assert.equal(EXTERNAL_RUNTIME_MODULES.includes('./agent-cli.js'), true)
+  assert.equal(EXTERNAL_RUNTIME_MODULES.includes('./room-cli.js'), true)
 })
 
 test('keeps native addons and workspace packages external', () => {

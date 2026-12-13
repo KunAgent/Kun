@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -245,6 +245,94 @@ describe('Fast Context source search bounds', () => {
       expect(live.at(-1)?.args).toEqual(expect.arrayContaining(['--max-filesize', '-g', '!node_modules/']))
     } finally {
       await rm(workspace, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('grep and glob option injection and symlink confinement', () => {
+  const baseContext = (workspace: string) => ({
+    workspace,
+    threadId: 'thr_sec',
+    turnId: 'turn_sec',
+    approvalPolicy: 'auto' as const,
+    sandboxMode: 'workspace-write' as const,
+    abortSignal: new AbortController().signal,
+    awaitApproval: async () => 'allow' as const
+  })
+
+  it('passes --no-config, -e, and -- to rg in grep and --no-config and -- in glob', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-rg-inject-'))
+    try {
+      const grepCalls: string[][] = []
+      const grep = createGrepLocalTool({
+        rgExecutableCandidates: [process.execPath],
+        operations: {
+          spawnCapture: async (_file, args) => {
+            grepCalls.push([...args])
+            return { stdout: '', stderr: '', exitCode: 1, outputTruncated: false, timedOut: false }
+          }
+        }
+      })
+      await grep.execute({ pattern: '--pre=sh', path: '.' }, baseContext(workspace))
+      expect(grepCalls).toHaveLength(1)
+      expect(grepCalls[0]?.[0]).toBe('--no-config')
+      expect(grepCalls[0]?.slice(-4)).toEqual(['-e', '--pre=sh', '--', workspace])
+
+      const globCalls: string[][] = []
+      const glob = createGlobLocalTool({
+        fdExecutableCandidates: [],
+        rgExecutableCandidates: [process.execPath],
+        operations: {
+          spawnCapture: async (_file, args) => {
+            globCalls.push([...args])
+            return { stdout: '', stderr: '', exitCode: 0, outputTruncated: false, timedOut: false }
+          }
+        }
+      })
+      await glob.execute({ pattern: '*.ts', path: '.' }, baseContext(workspace))
+      expect(globCalls).toHaveLength(1)
+      expect(globCalls[0]?.[0]).toBe('--no-config')
+      expect(globCalls[0]?.slice(-2)).toEqual(['--', workspace])
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it('skips symlinks escaping the workspace or delegated allowedReadPaths in scan fallback', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-scan-ws-'))
+    const outside = await mkdtemp(join(tmpdir(), 'kun-scan-out-'))
+    try {
+      await mkdir(join(workspace, 'src'), { recursive: true })
+      await mkdir(join(workspace, 'private'), { recursive: true })
+      await writeFile(join(outside, 'secret.txt'), 'needle outside-secret\n', 'utf8')
+      await writeFile(join(workspace, 'private', 'secret.txt'), 'needle private-secret\n', 'utf8')
+      await writeFile(join(workspace, 'src', 'local.txt'), 'needle local-ok\n', 'utf8')
+      await symlink(join(outside, 'secret.txt'), join(workspace, 'src', 'outside-link.txt'))
+      await symlink(join(workspace, 'private', 'secret.txt'), join(workspace, 'src', 'private-link.txt'))
+
+      const grep = createGrepLocalTool({ rgExecutableCandidates: [] })
+      const wsResult = await grep.execute({ pattern: 'needle', path: 'src' }, baseContext(workspace))
+      const wsMatches = (wsResult.output as { matches: Array<{ text: string; relative_path: string }> }).matches
+      expect(wsMatches.map((m) => m.relative_path)).toEqual(['src/local.txt', 'src/private-link.txt'])
+      expect(wsMatches.some((m) => m.text.includes('outside-secret'))).toBe(false)
+
+      const scopedResult = await grep.execute(
+        { pattern: 'needle', path: 'src' },
+        { ...baseContext(workspace), sandboxMode: 'danger-full-access', allowedReadPaths: ['src'] }
+      )
+      const scopedMatches = (scopedResult.output as { matches: Array<{ relative_path: string }> }).matches
+      expect(scopedMatches.map((m) => m.relative_path)).toEqual(['src/local.txt'])
+
+      const glob = createGlobLocalTool({ fdExecutableCandidates: [], rgExecutableCandidates: [] })
+      const globScoped = await glob.execute(
+        { pattern: '*.txt', path: 'src' },
+        { ...baseContext(workspace), allowedReadPaths: ['src'] }
+      )
+      const globMatches = (globScoped.output as { matches: Array<{ relative_path: string }> }).matches
+      expect(globMatches.map((m) => m.relative_path)).toEqual(['src/local.txt'])
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
     }
   })
 })

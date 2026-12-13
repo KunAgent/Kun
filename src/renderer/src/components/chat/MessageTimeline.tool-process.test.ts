@@ -1,43 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ChatBlock, NormalizedThread, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
-import { ConversationTurn, MessageTimeline } from './MessageTimeline'
+import { ConversationTurn } from './MessageTimeline'
 import { MessageBubble } from './message-timeline-bubbles'
 import { ProcessSectionRow } from './message-timeline-process'
-
-const labels: Record<string, string> = {
-  toolActionCommand: 'Ran command',
-  toolBuiltinRead: 'Read',
-  toolBuiltinWrite: 'Write',
-  toolBuiltinEdit: 'Edit',
-  toolBuiltinGrep: 'Search',
-  toolBuiltinFind: 'Find',
-  toolBuiltinLs: 'List',
-  toolBuiltinBash: 'Bash',
-  toolBuiltinBackgroundShell: 'Background shell',
-  toolActionBackgroundShellRead: 'Read background shell',
-  toolActionBackgroundShellList: 'List background shells',
-  workingToolAction: 'Working {{action}}',
-  thinkingNow: 'Thinking…',
-  turnMetricsTtft: 'Avg TTFT {{value}}',
-  turnMetricsTps: 'Avg {{value}} tok/s',
-  groupReadFiles: 'Read {{count}} files',
-  groupReadFile: 'Read 1 file',
-  groupSearched: 'Searched {{count}} times',
-  groupSearchedOnce: 'Searched once',
-  groupEditedFiles: 'Edited {{count}} files',
-  groupEditedFile: 'Edited 1 file',
-  groupRanCommands: 'Ran {{count}} commands',
-  groupRanCommand: 'Ran 1 command'
-}
-
-const t = (key: string, opts?: Record<string, unknown>) =>
-  (labels[key] ?? (key === 'toolActionCommand' ? 'Ran command' : key)).replace(
-    /\{\{(\w+)\}\}/g,
-    (_match, name: string) => String(opts?.[name] ?? '')
-  )
 
 const activeThread: NormalizedThread = {
   id: 'thr_1',
@@ -74,6 +42,38 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
       clawChannels: [],
       activeClawChannelId: ''
     })
+  })
+
+  it.each([true, false])('keeps the design card below the answer (processing: %s)', (isProcessing) => {
+    const blocks: ChatBlock[] = [toolBlock({
+      summary: 'design_open',
+      meta: {
+        toolName: 'design_open',
+        designOpenRequest: {
+          status: 'ready', title: 'Footer', requestId: 'design_0123456789abcdef',
+          documentId: '0a1b2c3d', screenCount: 1,
+          screens: [{
+            artifactId: '9f8e7d6c', name: 'Footer', width: 1280, height: 800,
+            relativePath: '.kun-design/0a1b2c3d/9f8e7d6c/v1.html'
+          }]
+        }
+      }
+    })]
+    const answer = 'End of design summary'
+    if (!isProcessing) blocks.push({ kind: 'assistant', id: 'answer', text: answer })
+    const html = renderToStaticMarkup(createElement(ConversationTurn, {
+      turn: { user: { kind: 'user', id: 'user_design', text: 'Design a footer' }, blocks },
+      isProcessing,
+      live: isProcessing ? answer : '',
+      liveReasoning: '',
+      durationMs: 1000,
+      filePreviewWorkspaceRoot: '/tmp/project',
+      viewportRef: { current: null }
+    }))
+
+    expect(html).toContain(answer)
+    expect(html.match(/data-design-open-card/g)).toHaveLength(1)
+    expect(html.indexOf('data-design-open-card')).toBeGreaterThan(html.lastIndexOf(answer))
   })
 
   it('renders managed Claw prompts as the user-visible message', () => {

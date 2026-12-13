@@ -2,17 +2,13 @@
 
 const { createHash } = require('node:crypto')
 const { createServer: createHttpServer } = require('node:http')
-const { createServer: createNetServer } = require('node:net')
+const { availablePort, delay } = require('./lib/smoke-process-utils.cjs')
 const {
   EXTENSION_ID,
   EXTENSION_VERSION,
   MODEL_NAME,
   VIDEO_EDITOR_PERMISSIONS
 } = require('./smoke-packaged-video-editor-desktop-constants.cjs')
-
-function delay(milliseconds) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds))
-}
 
 function assertLocalizedFirstLaunchPermissionPrompt(prompt, { workspaceRoot }) {
   if (!prompt || typeof prompt !== 'object' || Array.isArray(prompt)) {
@@ -472,21 +468,6 @@ async function pollUntil(operation, { timeoutMs, description, intervalMs = 100 }
     `Timed out after ${timeoutMs}ms waiting for ${description}` +
     `${lastError ? `; last error: ${lastError instanceof Error ? lastError.message : String(lastError)}` : ''}`
   )
-}
-
-async function availablePort() {
-  const server = createNetServer()
-  await new Promise((resolvePromise, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolvePromise)
-  })
-  const address = server.address()
-  const port = typeof address === 'object' && address ? address.port : 0
-  await new Promise((resolvePromise, reject) => {
-    server.close((error) => error ? reject(error) : resolvePromise())
-  })
-  if (!port) throw new Error('Could not allocate a desktop E2E runtime port')
-  return port
 }
 
 function sha256FileBytes(bytes) {

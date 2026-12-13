@@ -5,16 +5,7 @@ import {
   type CacheRequestSignature
 } from '../cache/cache-diagnostics.js'
 import { analyzeCacheRegression, cacheRegressionSeverityRank } from '../cache/cache-regression.js'
-import type {
-  DailyUsageBucket,
-  DailyUsageCounters,
-  DailyUsageResponse,
-  ModelUsageBucket,
-  ModelUsageResponse,
-  ThreadUsageBucket,
-  ThreadUsageResponse,
-  UsageSnapshot
-} from '../contracts/usage.js'
+import type { UsageSnapshot } from '../contracts/usage.js'
 import type { TurnModelTiming } from '../contracts/turn-model-timing.js'
 
 /**
@@ -45,13 +36,14 @@ export class UsageService {
     threadId: string,
     usage: UsageSnapshot,
     signature?: CacheRequestSignature,
-    turnId?: string
+    turnId?: string,
+    countRequest = true
   ): UsageSnapshot {
     const responseUsage = usage
     if (usage.attemptAccounting) usage = { ...usage, ...usage.attemptAccounting.totals }
     const enriched = signature ? this.withCacheDiagnostics(threadId, usage, signature) : usage
     if (!responseUsage.attemptAccounting || responseUsage.attemptAccounting.responseUsageKnown) this.cache.ingest(threadId, responseUsage)
-    const cumulative = this.counter.record(threadId, enriched)
+    const cumulative = this.counter.record(threadId, enriched, countRequest)
     const withLastRequest = {
       ...cumulative,
       lastRequestCacheHitRate: responseUsage.cacheHitRate ?? null

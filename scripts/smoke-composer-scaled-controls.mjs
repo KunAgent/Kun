@@ -11,6 +11,7 @@ import { createServer } from 'vite'
 //   CHROME_PATH=/usr/bin/chromium node scripts/smoke-composer-scaled-controls.mjs
 //   node scripts/smoke-composer-scaled-controls.mjs --electron
 // Add --reasoning-only to check just the model menu and quick reasoning picker.
+// Add --prediction-only to check just next-message suggestions in the desktop composers.
 // KUN_COMPOSER_EVIDENCE retains screenshots and JSON measurements.
 // KUN_COMPOSER_BASELINE_CSS optionally names the entire pre-fix stylesheet. It is
 // served only with --expect-hidden to verify the old failure before the fixed run.
@@ -22,9 +23,11 @@ const evidence = process.env.KUN_COMPOSER_EVIDENCE
 const baselineCss = process.env.KUN_COMPOSER_BASELINE_CSS
 const electronMode = process.argv.includes('--electron')
 const reasoningOnly = process.argv.includes('--reasoning-only')
+const predictionOnly = process.argv.includes('--prediction-only')
 const expectHidden = process.argv.includes('--expect-hidden')
 assert.ok(!expectHidden || baselineCss, '--expect-hidden requires KUN_COMPOSER_BASELINE_CSS')
 assert.ok(!expectHidden || !reasoningOnly, '--reasoning-only exercises the current picker')
+assert.ok(!predictionOnly || (!reasoningOnly && !expectHidden), '--prediction-only exercises the current composer')
 if (evidence) await mkdir(evidence, { recursive: true })
 let server
 let browser
@@ -73,9 +76,31 @@ app.on('window-all-closed', () => app.quit())
       console.log(url)
       await new Promise(() => {})
     }
+    if (predictionOnly) {
+      await exercisePrediction(url)
+      await exerciseRoomPrediction(url)
+      break
+    }
     if (phase === 'fixed') {
-      await exerciseReasoningSegments(url, 'zh', ['默认', '低', '中', '高', '超高'])
-      await exerciseReasoningSegments(url, 'en', ['Default', 'Low', 'Med', 'High', 'Ultra'])
+      await exerciseReasoningSegments(url, 'zh', ['默认', '低', '中', '高', '极高', 'Max', 'Ultra'])
+      await exerciseReasoningSegments(url, 'en', ['Default', 'Low', 'Med', 'High', 'X-High', 'Max', 'Ultra'])
+      await exerciseReasoningSegments(url, 'zh', ['自动', '低', '中', '高', '极高', 'Max', 'Ultra'], 'kun')
+      await exerciseReasoningSegments(url, 'en', ['Auto', 'Low', 'Med', 'High', 'X-High', 'Max', 'Ultra'], 'kun')
+      await page.goto(`${url}?variant=reasoning&language=en&effort=persistent`)
+      await page.locator('[data-composer-effort-trigger][data-effort-look="persistent"]').click()
+      const picker = page.locator('[data-composer-effort-popover]')
+      const fill = picker.locator('.ds-composer-effort-fill')
+      await picker.locator('.ds-effort-glint').waitFor({ state: 'attached' })
+      const bounds = await fill.boundingBox()
+      const stop = await picker.locator('[data-effort-stop="persistent"]').boundingBox()
+      assert.ok(bounds && stop && Math.abs(bounds.x + bounds.width - stop.x - stop.width / 2) < 1,
+        'Persistent should fill to its own stop, not the end of the Ultra track')
+      assert.equal(await fill.evaluate(el => getComputedStyle(el).overflow), 'hidden')
+      await picker.getByRole('slider').press('End')
+      await picker.locator('.ds-effort-glint').waitFor({ state: 'detached' })
+      assert.equal(await picker.getAttribute('data-effort-look'), 'ultra')
+      assert.match(await fill.evaluate(el => getComputedStyle(el, '::before').backgroundImage), /radial-gradient/)
+      await page.keyboard.press('Escape')
     }
     if (reasoningOnly) break
     // Cold Windows Vite transforms need the same budget as renderer readiness.
@@ -107,12 +132,15 @@ app.on('window-all-closed', () => app.quit())
       await page.goto(url, { timeout: 90_000 })
       await page.locator('.ds-composer-voice-action').waitFor({ state: 'attached', timeout: 90_000 })
       await assertInteractions()
+      await exercisePrediction(url)
+      await exerciseRoomPrediction(url)
     }
     await server.close()
     server = undefined
   }
   assert.deepEqual(errors, [], 'the real composer must render without page errors')
-  console.log(reasoningOnly ? 'Codex reasoning picker layout and selection PASS' : expectHidden
+  console.log(predictionOnly ? 'Desktop textarea and Rooms rich composer predictions PASS'
+    : reasoningOnly ? 'Kun and Codex reasoning picker layout and selection PASS' : expectHidden
     ? `Baseline: ${measurements.length} real-renderer layouts reproduce the CSS visibility policy PASS`
     : `Composer scaled controls: ${measurements.length} real-renderer layouts and settings/optimize/send/recording PASS`)
 } catch (error) {
@@ -130,13 +158,114 @@ app.on('window-all-closed', () => app.quit())
   await rm(temporary, { recursive: true, force: true })
 }
 
+async function exercisePrediction(url) {
+  await resize(360, 720)
+  await page.goto(`${url}?variant=prediction&language=zh`, { waitUntil: 'commit' })
+  await page.bringToFront()
+  const field = page.locator('.ds-composer-textarea')
+  const preview = page.locator('[data-composer-prediction]')
+  const calls = () => page.evaluate(() => window.composerFixture.calls)
+  const complete = async (turn) => {
+    await field.focus()
+    await page.evaluate((id) => window.composerPredictionFixture.finish(id), turn)
+    await preview.waitFor({ state: 'visible' })
+  }
+
+  await field.waitFor({ state: 'visible', timeout: 180_000 })
+  await page.waitForFunction(() => document.hasFocus())
+  await complete('tab')
+  const text = await preview.locator('[role="status"]').textContent()
+  assert.ok(text?.startsWith('接下来请把 Windows'))
+  assert.equal(await field.inputValue(), '')
+  assert.ok(await page.locator('.ds-composer-primary-action').isDisabled())
+  const wrapped = await preview.locator('[role="status"]').evaluate((element) => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    return range.getClientRects().length > 1 && element.scrollWidth <= element.clientWidth + 1
+  })
+  assert.ok(wrapped, 'Chinese preview must wrap within the narrow composer')
+  await field.press('Tab')
+  await preview.waitFor({ state: 'detached' })
+  assert.equal(await field.inputValue(), text)
+  assert.deepEqual((await calls()).sent, [])
+  await field.fill('先验证手机的线路切换。')
+  await field.press('Enter')
+  await page.waitForFunction(() => window.composerFixture.calls.sent.length > 0)
+  assert.deepEqual((await calls()).sent, ['先验证手机的线路切换。'])
+  const clearDraft = () => page.evaluate(() => window.composerPredictionFixture.clear())
+  await clearDraft()
+  await complete('escape')
+  await field.press('Escape')
+  await preview.waitFor({ state: 'detached' })
+  assert.equal(await field.inputValue(), '')
+
+  await complete('ime')
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', { text: 'shouji', selectionStart: 6, selectionEnd: 6 })
+  await preview.waitFor({ state: 'detached' })
+  await field.dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })
+  await cdp.send('Input.insertText', { text: '手机' })
+  assert.equal(await field.inputValue(), '手机')
+  assert.deepEqual((await calls()).sent, ['先验证手机的线路切换。'])
+  await cdp.detach()
+
+  await clearDraft()
+  await complete('click')
+  await preview.getByRole('button', { name: '采纳建议' }).click()
+  assert.equal(await field.inputValue(), text)
+  assert.equal((await calls()).predictions, 4)
+  assert.deepEqual((await calls()).sent, ['先验证手机的线路切换。'])
+  console.log('Desktop textarea: IME, Tab, click, and explicit send PASS')
+}
+
+async function exerciseRoomPrediction(url) {
+  await resize(480, 720)
+  await page.goto(`${url}?variant=room-prediction&language=zh`, { waitUntil: 'commit' })
+  await page.bringToFront()
+  const field = page.locator('.rooms-rich-input[contenteditable="true"]')
+  const preview = page.locator('[data-composer-prediction]')
+  const calls = () => page.evaluate(() => window.roomVoiceFixture.calls)
+  const complete = async (turn) => {
+    await field.focus()
+    await page.evaluate((id) => window.roomPredictionFixture.finish(id), turn)
+    await preview.waitFor({ state: 'visible' })
+  }
+
+  await field.waitFor({ state: 'visible', timeout: 180_000 })
+  await page.waitForFunction(() => document.hasFocus())
+  await complete('room-ime')
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', { text: 'yanshou', selectionStart: 7, selectionEnd: 7 })
+  await preview.waitFor({ state: 'detached' })
+  await field.dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })
+  await cdp.send('Input.insertText', { text: '验收' })
+  await page.waitForFunction(() => document.querySelector('.rooms-rich-input[contenteditable]').textContent === '验收')
+  await cdp.detach()
+  assert.deepEqual((await calls()).sent, [])
+  await field.fill('')
+  await complete('room-tab')
+  assert.equal(await field.textContent(), '')
+  await field.press('Tab')
+  await preview.waitFor({ state: 'detached' })
+  assert.equal(await field.textContent(), '把验收结果发给我。')
+  assert.deepEqual((await calls()).sent, [])
+  await field.press('Enter')
+  await page.waitForFunction(() => window.roomVoiceFixture.calls.sent.length > 0)
+  assert.deepEqual((await calls()).sent.map((message) => message.body), ['把验收结果发给我。'])
+  assert.equal((await calls()).predictions, 2)
+  console.log('Rooms rich composer: IME, Tab, and explicit send PASS')
+}
+
 async function fixtureServer(phase) {
   return createServer({ configFile: false, root: repository,
     esbuild: { jsx: 'automatic' },
-    optimizeDeps: { entries: ['src/renderer/src/components/chat/FloatingComposerScaledControlsSmokeFixture.tsx'] },
+    optimizeDeps: {
+      entries: ['src/renderer/src/components/chat/FloatingComposerScaledControlsSmokeFixture.tsx'],
+      include: ['@tiptap/core', '@tiptap/react', '@tiptap/starter-kit']
+    },
     cacheDir: join(temporary, `vite-${phase}`),
     resolve: { alias: { '@renderer': resolve(repository, 'src/renderer/src'), '@shared': resolve(repository, 'src/shared') } },
-    server: { host: '127.0.0.1', port: 0 },
+    server: { host: '127.0.0.1', port: 0, ...(process.argv.includes('--serve') ? {} : { watch: null }) },
     plugins: [{ name: 'scaled-composer-fixture', enforce: 'pre',
       async transform(code, id) {
         if (phase !== 'baseline' || !id.endsWith('/styles/base-shell.css')) return
@@ -157,8 +286,10 @@ async function fixtureServer(phase) {
       configureServer(vite) {
         vite.middlewares.use(async (request, response, next) => {
           if (!request.url?.startsWith('/__composer')) return next()
+          const room = new URL(request.url, 'http://localhost').searchParams.get('variant') === 'room-prediction'
+          const fixture = room ? 'rooms/RoomVoiceInputSmokeFixture' : 'chat/FloatingComposerScaledControlsSmokeFixture'
           response.setHeader('Content-Type', 'text/html')
-          response.end(await vite.transformIndexHtml('/__composer', '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/src/renderer/src/components/chat/FloatingComposerScaledControlsSmokeFixture.tsx"></script></body></html>'))
+          response.end(await vite.transformIndexHtml('/__composer', `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/src/renderer/src/components/${fixture}.tsx"></script></body></html>`))
         })
       }
     }]
@@ -317,9 +448,10 @@ async function exerciseVariant(url, variant, widths) {
   }
 }
 
-async function exerciseReasoningSegments(url, language, labels) {
+async function exerciseReasoningSegments(url, language, labels, agent = 'codex') {
+  const ultraId = agent === 'kun' ? 'kun-ultra' : 'ultra'
   await resize(360, 720)
-  await page.goto(`${url}?variant=reasoning&language=${language}`, { timeout: 90_000 })
+  await page.goto(`${url}?variant=reasoning&language=${language}&agent=${agent}`, { timeout: 90_000 })
   await page.locator('[data-composer-model-trigger]').click({ timeout: 90_000 })
   const section = page.locator('[data-composer-model-panel] [data-composer-reasoning-section]')
   const radios = section.locator('.ds-composer-reasoning-segments').getByRole('radio')
@@ -355,18 +487,18 @@ async function exerciseReasoningSegments(url, language, labels) {
   assert.equal(await trigger.getAttribute('data-effort-level'), 'auto')
   assert.equal(await popover.locator('[data-effort-stop="auto"]').getAttribute('data-reached'), null)
   await slider.press('End')
-  assert.equal(await trigger.getAttribute('data-effort-level'), 'max')
-  assert.equal(await popover.locator('[data-effort-value]').textContent(), 'Max')
+  assert.equal(await trigger.getAttribute('data-effort-level'), ultraId)
+  assert.equal(await popover.locator('[data-effort-value]').textContent(), 'Ultra')
   assert.notEqual(await popover.locator('.ds-composer-effort-fill').getAttribute('data-at-end'), null)
   const panelBox = await popover.boundingBox()
   assert.ok(panelBox && panelBox.x >= 0 && panelBox.x + panelBox.width <= 360 && panelBox.y >= 0,
     `${language} quick slider must stay inside the viewport: ${JSON.stringify(panelBox)}`)
   if (evidence) await popover.screenshot({ path: join(evidence, `reasoning-${language}-slider.png`), animations: 'disabled' })
 
-  const max = await popover.locator('[data-effort-stop="max"]').boundingBox()
+  const ultra = await popover.locator(`[data-effort-stop="${ultraId}"]`).boundingBox()
   const high = await popover.locator('[data-effort-stop="high"]').boundingBox()
-  assert.ok(max && high)
-  await page.mouse.move(max.x + max.width / 2, max.y + max.height / 2)
+  assert.ok(ultra && high)
+  await page.mouse.move(ultra.x + ultra.width / 2, ultra.y + ultra.height / 2)
   await page.mouse.down()
   await page.mouse.move(high.x + high.width / 2, high.y + high.height / 2, { steps: 5 })
   await page.mouse.up()

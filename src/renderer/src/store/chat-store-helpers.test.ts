@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClawImChannelV1 } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
-import { CLAW_MANAGED_INSTRUCTIONS_HEADING, MODEL_REASONING_EFFORTS } from '@shared/app-settings'
+import { CLAW_MANAGED_INSTRUCTIONS_HEADING, TurnReasoningEffortSchema } from '@shared/app-settings'
 import {
   MAX_COMPOSER_REASONING_EFFORTS,
   MAX_TURN_MODEL_LABELS,
@@ -386,14 +386,16 @@ describe('chat-store Claw helpers', () => {
     expect(readThreadComposerMode('thread-b')).toBe('agent')
   })
 
-  it('persists every reasoning effort independently per provider and model', () => {
-    for (const effort of MODEL_REASONING_EFFORTS) {
+  it('persists model efforts independently and keeps Kun Ultra out of the default for new chats', () => {
+    const modelEfforts = TurnReasoningEffortSchema.options.filter((effort) => effort !== 'kun-ultra')
+    for (const effort of modelEfforts) {
       persistComposerReasoningEffort(`model-${effort}`, 'provider-a', effort)
     }
     persistComposerReasoningEffort('shared-model', 'provider-a', 'off')
     persistComposerReasoningEffort('shared-model', 'provider-b', 'high')
 
-    for (const effort of MODEL_REASONING_EFFORTS) {
+    persistComposerReasoningEffort('shared-model', 'provider-a', 'kun-ultra')
+    for (const effort of modelEfforts) {
       expect(readStoredComposerReasoningEffort(`MODEL-${effort}`, 'PROVIDER-A')).toBe(effort)
     }
     expect(readStoredComposerReasoningEffort('shared-model', 'provider-a')).toBe('off')

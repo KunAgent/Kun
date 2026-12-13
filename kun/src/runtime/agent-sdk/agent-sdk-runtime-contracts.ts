@@ -1,6 +1,5 @@
 import type { RuntimeEventDraft } from '../../services/runtime-event-recorder.js'
 import type { TurnItem } from '../../contracts/items.js'
-import type { ModelRequestTraceDelegated } from '../../contracts/model-request-trace.js'
 import type { ApprovalPolicy, ApprovalReviewer, SandboxMode } from '../../contracts/policy.js'
 import type { ActingTurnModelRoute } from '../../contracts/turns.js'
 import type { HarnessRoute } from '../../contracts/harness.js'

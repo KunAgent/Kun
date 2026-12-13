@@ -47,6 +47,7 @@ export const SessionUsageRecordSchema = z.object({
   turnId: z.string().min(1).optional(),
   model: z.string().optional(),
   providerId: z.string().optional(),
+  workspace: z.string().optional(),
   relation: z.enum(['primary', 'fork', 'side']).optional(),
   completedAt: IsoTimestampSchema,
   usage: UsageSnapshotSchema,

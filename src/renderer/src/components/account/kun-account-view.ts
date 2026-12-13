@@ -37,10 +37,10 @@ export function kunAccountCardCopy(state: KunAccountState): KunAccountCardCopy {
       ? { title: null, hint: 'kunAccountCardSyncHint', tone: 'warn' }
       : { title: null, hint: null, tone: 'plain' }
   }
-  if (state.error === 'expired') return { title: 'kunAccountCardExpired', hint: 'kunAccountCardExpiredHint', tone: 'bad' }
+  if (state.error === 'expired') return { title: 'kunAccountCardExpired', hint: 'kunAccountSignInAgain', tone: 'bad' }
   if (kunAccountBadge(state) === 'attention') return { title: 'kunAccountCardSignedOut', hint: 'kunAccountCardFailedHint', tone: 'bad' }
   // Signed out the card invites rather than reports: "Sign in to Kun", not "Not signed in".
-  return { title: 'kunAccountSignInLabel', hint: 'kunAccountCardSignedOutHint', tone: 'plain' }
+  return { title: 'kunAccountSignInLabel', hint: null, tone: 'plain' }
 }
 
 type ErrorCopy = { title: string; body: string; action: KunAccountErrorAction; art: KunAccountArt }

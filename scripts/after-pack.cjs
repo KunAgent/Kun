@@ -237,6 +237,12 @@ function prunePackedKunDependencies(context) {
     })
   })
 
+  // Test caches generated inside node_modules are not production dependencies,
+  // so npm prune leaves them behind unless they are removed explicitly.
+  for (const cacheName of ['.vite', '.vitest-cache-kun', '.vitest-tiers-kun.json']) {
+    rmSync(join(kunDir, 'node_modules', cacheName), { recursive: true, force: true })
+  }
+
   // Keep native SQLite on the app root dependency so electron-builder's
   // native-module rebuild owns the target arch and Electron ABI.
   assertExists(
@@ -636,9 +642,11 @@ async function afterPack(context) {
   await maybeSignBundledOfficeCli(context)
   prunePackedWhisperResources(context)
   ensureNodePtyHelpersExecutable(unpackedAppRoot(context))
-  const packedNativeGuard = join(packedResourcesDir(context), 'native', 'owned-process-guard')
-  if (process.platform !== 'win32' && existsSync(packedNativeGuard)) {
-    chmodSync(packedNativeGuard, 0o755)
+  if (process.platform !== 'win32') {
+    for (const name of ['owned-process-guard', 'kun-service-manager']) {
+      const helper = join(packedResourcesDir(context), 'native', name)
+      if (existsSync(helper)) chmodSync(helper, 0o755)
+    }
   }
   validateNoBundledControlPayload(packedResourcesDir(context))
   writeRuntimeIntegrityManifest(context, packedResourcesDir(context))

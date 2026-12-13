@@ -1,24 +1,13 @@
-import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { inheritGoogleDataBeforeThreadWrite } from '../gmail/thread-data-state.js'
-import { isAbsolute, relative } from 'node:path'
 import type { ThreadStoreListOptions, ThreadStoreListPage } from '../ports/thread-store.js'
-import type { SessionStore } from '../ports/session-store.js'
-import type { IdGenerator } from '../ports/id-generator.js'
 import type {
   CreateThreadRequest,
-  SetThreadGoalRequest,
-  SetThreadTodosRequest,
-  ThreadGoal,
   ThreadMode,
   ThreadRecord,
   ThreadRelation,
   ThreadStatus,
   ThreadUpdateStatus,
   KnowledgeBaseMount,
-  ThreadTodoItem,
-  ThreadTodoList,
-  ThreadTodoSource,
-  ThreadTodoStatus,
   ThreadSummary
 } from '../contracts/threads.js'
 import type { ExtensionThreadMetadata } from '../contracts/threads.js'
@@ -27,7 +16,6 @@ import type {
   ApprovalReviewer,
   SandboxMode
 } from '../contracts/policy.js'
-import type { Turn } from '../contracts/turns.js'
 import {
   applyThreadCursor,
   filterThreadSummaries,
@@ -35,31 +23,8 @@ import {
   isWorkWorkbenchThread,
   pageThreadSummaries
 } from '../domain/thread-list-query.js'
-import { isPublicTurnItem, type TurnItem } from '../contracts/items.js'
-import {
-  createThreadRecord,
-  normalizeKnowledgeBaseMounts,
-  resolveThreadAgentSurface,
-  toThreadSummary,
-  touchThread
-} from '../domain/thread.js'
-import type { AgentSession } from '../domain/session.js'
-import { repairModelHistoryItems } from '../domain/model-history-repair.js'
-import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
-import type { ThreadLifecycleFence } from './thread-lifecycle-fence.js'
-import { withFileMutationQueue } from '../adapters/tool/file-mutation-queue.js'
-import { withThreadStoreMutation } from './thread-mutation-coordinator.js'
-import { DEFAULT_KUN_MODEL } from '../config/kun-config.js'
-import { isGuiPlanRelativePath } from '../shared/gui-plan.js'
-import {
-  extractPlanTodos,
-  mergePlanTodos,
-  normalizePlanRelativePath,
-  normalizeTodoContent,
-  patchPlanTodoStatus,
-  todoContentHash
-} from '../shared/todos.js'
-import { type ThreadService, type ThreadServiceOptions, type ListThreadsOptions, type ForkThreadOptions, type ResumeSessionOptions, type ResumeSessionResult, type SyncPlanTodosOptions, cloneTurnForThread, normalizeTodoItems, preserveToolTodoSources, normalizeTodoStatus, normalizeTodoSource, findExistingTodoForRaw, sameTodoSource, uniqueTodoId, cloneTodoListForThread, resolveWorkspaceRelativePath, cloneTurnForFork, cloneItemForThread, cloneSessionItemsForThread, matchesThreadSearch, threadStatusFromTurns, rebuildTurnsFromItems, attachmentIdsFromItems, toSessionSnapshot } from './thread-service-core.js'
+import { createThreadRecord, normalizeKnowledgeBaseMounts, touchThread } from '../domain/thread.js'
+import { type ThreadService, type ListThreadsOptions, matchesThreadSearch, threadStatusFromTurns, toSessionSnapshot } from './thread-service-core.js'
 import { adeProjectDefaultsRevision, canonicalProjectIdentity } from '../shared/project-identity.js'
 import { ProjectDefaultsStaleError, resolveThreadExecutionConfig } from '../domain/thread-execution-config.js'
 import { stampThreadExecutionConfig } from '../domain/thread-execution-config.js'

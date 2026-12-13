@@ -5,7 +5,6 @@ import {
   type PaperListMeta,
   type PaperSearchCardHit,
   type PaperSearchResultMeta,
-  type PaperSearchSource,
   type PaperSearchSourceReport
 } from '@shared/paper/paper-search'
 import type { PaperImportHintMeta } from '@shared/paper/paper-types'
@@ -219,6 +218,3 @@ export function paperCardImportMeta(card: PaperSearchCardHit): PaperImportHintMe
   }
 }
 
-export function paperSourceLabel(source: PaperSearchSource, t: (key: string) => string): string {
-  return t(`writePaperSearchSource_${source}`)
-}

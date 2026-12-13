@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Loader2, RefreshCw, Sparkles } from 'lucide-react'
+import { AlertCircle, Loader2 } from 'lucide-react'
+import { KubaiRefresh as RefreshCw, KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { DailyUsageBucket } from '../../hooks/use-daily-usage'
 import { formatCompactNumber, formatCost, formatPercent } from '../../hooks/use-thread-usage'
@@ -13,6 +14,10 @@ import {
   usageHeatmapIntensityLevel,
   type UsageViewMode
 } from './initial-session-usage-support'
+
+const SKELETON_WEEKS = Array.from({ length: Math.ceil(USAGE_HEATMAP_GRID_DAYS / 7) }, (_, week) =>
+  Array.from({ length: 7 }, (_, day) => week * 7 + day)
+)
 
 export function HeatmapGrid({
   buckets,
@@ -33,29 +38,29 @@ export function HeatmapGrid({
     left: number
     top: number
   } | null>(null)
-  const weeks = useMemo(() => buildUsageCalendarWeeks(buckets), [buckets])
-  const useTurns = !buckets.some((bucket) => bucket.totalTokens > 0)
-  const positiveMetrics = useMemo(
-    () => buckets
-      .map((bucket) => useTurns ? bucket.turns : bucket.totalTokens)
-      .filter((value) => value > 0),
-    [buckets, useTurns]
-  )
-  const skeletonWeeks = Array.from({ length: Math.ceil(USAGE_HEATMAP_GRID_DAYS / 7) }, (_, week) =>
-    Array.from({ length: 7 }, (_, day) => week * 7 + day)
-  )
-  const weekCount = loading ? skeletonWeeks.length : Math.max(weeks.length, 1)
+  const weeks = useMemo(() => {
+    const useTurns = !buckets.some((bucket) => bucket.totalTokens > 0)
+    const metrics = buckets.map((bucket) => useTurns ? bucket.turns : bucket.totalTokens)
+      .filter((value) => value > 0)
+    const month = new Intl.DateTimeFormat(i18n.language, { month: 'short', timeZone: 'UTC' })
+    return buildUsageCalendarWeeks(buckets).map((week, index) => {
+      const first = week.cells.find((cell) => cell?.date.endsWith('-01'))
+        ?? (index === 0 ? week.cells.find((cell) => cell) : undefined)
+      const date = first ? Date.parse(`${first.date}T00:00:00.000Z`) : NaN
+      return {
+        key: week.key,
+        label: Number.isFinite(date) ? month.format(date) : '',
+        cells: week.cells.map((bucket) => bucket && ({
+          bucket,
+          summary: dailySummary(bucket, t, i18n.language),
+          color: USAGE_HEATMAP_INTENSITY_CLASSES[usageHeatmapIntensityLevel(bucket, metrics, useTurns)]
+        }))
+      }
+    })
+  }, [buckets, t, i18n.language])
+  const weekCount = loading ? SKELETON_WEEKS.length : Math.max(weeks.length, 1)
   const cellSize = Math.max(10, Math.min(14, Math.floor((containerWidth - 32 - (weekCount - 1) * 3) / weekCount)))
   const gridWidth = weekCount * cellSize + (weekCount - 1) * 3
-  const monthLabels = weeks.map((week, index) => {
-    const bucket = week.cells.find((cell) => cell?.date.endsWith('-01'))
-      ?? (index === 0 ? week.cells.find((cell) => cell) : undefined)
-    if (!bucket) return ''
-    const parsed = new Date(`${bucket.date}T00:00:00.000Z`)
-    return Number.isNaN(parsed.getTime())
-      ? ''
-      : new Intl.DateTimeFormat(i18n.language, { month: 'short', timeZone: 'UTC' }).format(parsed)
-  })
 
   useEffect(() => {
     const container = containerRef.current
@@ -84,7 +89,7 @@ export function HeatmapGrid({
             gridTemplateColumns: `repeat(${weekCount}, ${cellSize}px)`,
             gap: '3px'
           }}>
-            {(loading ? Array.from({ length: weekCount }, () => '') : monthLabels).map((label, index) => (
+            {(loading ? Array.from({ length: weekCount }, () => '') : weeks.map((week) => week.label)).map((label, index) => (
               <span key={`month-${index}`} className="h-4 whitespace-nowrap">{label}</span>
             ))}
           </div>
@@ -105,7 +110,7 @@ export function HeatmapGrid({
               aria-label={t('usageHeatmapGridLabel')}
             >
           {loading
-            ? skeletonWeeks.map((week) => (
+            ? SKELETON_WEEKS.map((week) => (
                 <span key={week[0]} className="grid grid-rows-7" style={{ rowGap: '3px' }}>
                   {week.map((cell) => (
                     <span
@@ -118,21 +123,21 @@ export function HeatmapGrid({
               ))
             : weeks.map((week) => (
                 <span key={week.key} className="grid grid-rows-7" style={{ rowGap: '3px' }} role="row">
-                  {week.cells.map((bucket, index) =>
-                    bucket ? (
+                  {week.cells.map((cell, index) =>
+                    cell ? (
                       <button
-                        key={bucket.date}
+                        key={cell.bucket.date}
                         type="button"
                         role="gridcell"
-                        title={dailySummary(bucket, t, i18n.language)}
-                        aria-label={dailySummary(bucket, t, i18n.language)}
-                        onMouseEnter={(event) => showTooltip(bucket, event.currentTarget)}
+                        title={cell.summary}
+                        aria-label={cell.summary}
+                        onMouseEnter={(event) => showTooltip(cell.bucket, event.currentTarget)}
                         onMouseLeave={() => setTooltip(null)}
-                        onFocus={(event) => showTooltip(bucket, event.currentTarget)}
+                        onFocus={(event) => showTooltip(cell.bucket, event.currentTarget)}
                         onBlur={() => setTooltip(null)}
-                        onClick={(event) => showTooltip(bucket, event.currentTarget)}
-                        className={`rounded-[3px] border transition focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-1 focus:ring-offset-ds-main ${USAGE_HEATMAP_INTENSITY_CLASSES[usageHeatmapIntensityLevel(bucket, positiveMetrics, useTurns)]} ${
-                          selected?.date === bucket.date ? 'ring-2 ring-accent ring-offset-2 ring-offset-ds-main' : ''
+                        onClick={(event) => showTooltip(cell.bucket, event.currentTarget)}
+                        className={`rounded-[3px] border transition focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-1 focus:ring-offset-ds-main ${cell.color} ${
+                          selected?.date === cell.bucket.date ? 'ring-2 ring-accent ring-offset-2 ring-offset-ds-main' : ''
                         }`}
                         style={{ width: cellSize, height: cellSize }}
                       />

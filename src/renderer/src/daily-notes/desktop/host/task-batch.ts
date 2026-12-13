@@ -16,6 +16,7 @@ export type ParsedNoteTaskLike = {
   done: boolean
   quadrant: Quadrant | null
   taskId?: string
+  attachmentIds?: string[]
 }
 
 export type NoteBatchTask = {
@@ -28,6 +29,7 @@ export type NoteBatchTask = {
   text: string
   done: boolean
   quadrant: Quadrant | null
+  attachmentIds?: string[]
   /** The Markdown task id, present only when the note already carries one. */
   taskId: string | null
 }
@@ -72,6 +74,7 @@ export function toBatchTask(day: string, task: ParsedNoteTaskLike): NoteBatchTas
     text: task.text,
     done: task.done,
     quadrant: task.quadrant,
+    ...(task.attachmentIds?.length ? { attachmentIds: task.attachmentIds } : {}),
     taskId
   }
 }

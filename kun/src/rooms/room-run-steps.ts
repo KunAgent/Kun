@@ -1,3 +1,4 @@
+import type { MemoryInjectionReceipt } from '../memory/memory-injection-receipt.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { RoomRunStep, RoomRunSteps } from '../contracts/room-run-query.js'
 import type { RoomRunStatus } from '../contracts/room-runs.js'
@@ -62,11 +63,27 @@ export async function roomRunSteps(deps: RoomRuntimeDeps, roomId: string, runId:
   const header = { id: run.id, status: run.status, ...(run.startedAt ? { startedAt: run.startedAt } : {}),
     ...(run.endedAt ? { endedAt: run.endedAt } : {}), ...(run.elapsedMs !== undefined ? { elapsedMs: run.elapsedMs } : {}),
     ...(run.error ? { error: run.error } : {}) }
+  let memoryReceipt: MemoryInjectionReceipt | undefined
+  if (!run.id.startsWith('legacy-')) {
+    const admittedContext = run.threadId
+      ? await deps.store.get<{ memoryReceipt?: MemoryInjectionReceipt }>('context', run.id + '-input')
+      : null
+    const context = admittedContext ?? (run.contextId
+      ? await deps.store.get<{ memoryReceipt?: MemoryInjectionReceipt }>('context', run.contextId)
+      : null)
+    if (context?.roomId === roomId && context.value.memoryReceipt) {
+      memoryReceipt = context.value.memoryReceipt
+    }
+  }
+  const extra = {
+    ...(run.participantAgentId ? { participantAgentId: run.participantAgentId } : {}),
+    ...(memoryReceipt ? { memoryReceipt } : {})
+  }
   if (current.availability.status !== 'available' || !run.threadId || !run.turnId || !deps.sessions.loadItemPage) {
-    return { run: header, steps: [], truncated: false, availability: current.availability }
+    return { run: header, ...extra, steps: [], truncated: false, availability: current.availability }
   }
   const page = await deps.sessions.loadItemPage(run.threadId, { turnId: run.turnId,
     maxItems: STEP_ITEM_LIMIT, maxBytes: STEP_READ_BYTES })
   const items = page.items.filter((item) => item.threadId === run.threadId && item.turnId === run.turnId)
-  return { run: header, steps: runSteps(items, run.status), truncated: page.hasMore, availability: current.availability }
+  return { run: header, ...extra, steps: runSteps(items, run.status), truncated: page.hasMore, availability: current.availability }
 }

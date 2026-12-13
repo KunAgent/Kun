@@ -234,6 +234,17 @@ export const modelsDevCatalogPayloadSchema = z
   })
   .strict()
 
+export const composerPredictionCancelPayloadSchema = z.object({ requestId: trimmedString(128) }).strict()
+export const composerPredictionPayloadSchema = composerPredictionCancelPayloadSchema.extend({
+  messages: z.array(z.object({
+    role: z.enum(['user', 'assistant']),
+    text: trimmedString(6000)
+  }).strict()).min(2).max(6)
+}).strict().refine(({ messages }) =>
+  messages.at(-1)?.role === 'assistant' && messages.some(({ role }) => role === 'user') &&
+  messages.reduce((length, message) => length + message.text.length, 0) <= 6000
+)
+
 export const promptOptimizationPayloadSchema = z
   .object({
     text: trimmedString(100_000),
@@ -337,8 +348,16 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint('/v1/agents/{agentId}/runs', ['GET']),
   compileEndpoint('/v1/agents/{agentId}/conversations', ['GET']),
   compileEndpoint('/v1/agents/{agentId}/memory-candidates', ['GET']),
+  compileEndpoint('/v1/agents/{agentId}/memory-candidates/batch-decision', ['POST']),
   compileEndpoint('/v1/agents/{agentId}/memory-candidates/{candidateId}/decision', ['POST']),
   compileEndpoint('/v1/agents/{agentId}/memory-work', ['GET']),
+  compileEndpoint('/v1/agents/{agentId}/memory-imports', ['GET', 'POST']),
+  compileEndpoint('/v1/agents/{agentId}/memory-imports/{importId}/revoke', ['POST']),
+  compileEndpoint('/v1/agents/{agentId}/memory-maintenance', ['GET', 'POST']),
+  compileEndpoint('/v1/agents/{agentId}/memories/{memoryId}/impact-preview', ['POST']),
+  compileEndpoint('/v1/agents/{agentId}/memory-operations/confirm', ['POST']),
+  compileEndpoint('/v1/agents/{agentId}/markdown', ['GET']),
+  compileEndpoint('/v1/agents/{agentId}/markdown/import', ['POST']),
   compileEndpoint('/v1/agents/{agentId}/memories', ['GET', 'POST']),
   compileEndpoint('/v1/agents/{agentId}/memories/{memoryId}', ['GET', 'PATCH']),
   compileEndpoint('/v1/agents/{agentId}/memories/{memoryId}/history', ['GET']),
@@ -365,6 +384,7 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint(ROOM_ENDPOINTS.rules, ['GET', 'POST']),
   compileEndpoint('/v1/rooms/{roomId}/messages/{messageId}', ['GET']),
   compileEndpoint('/v1/rooms/{roomId}/messages/{messageId}/context', ['GET']),
+  compileEndpoint('/v1/rooms/{roomId}/triggers', ['GET', 'POST']),
   compileEndpoint('/v1/rooms/{roomId}/result-inbox', ['GET']),
   compileEndpoint('/v1/rooms/{roomId}/replies/{messageId}', ['GET']),
   compileEndpoint('/v1/rooms/{roomId}/preferences', ['GET', 'PUT']),
@@ -381,12 +401,15 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   ...['close', 'invite', 'discuss'].map((action) => compileEndpoint('/v1/rooms/{roomId}/polls/{pollId}/' + action, ['POST'])),
   compileEndpoint('/v1/rooms/{roomId}/proposals/{proposalId}', ['GET']),
   compileEndpoint('/v1/rooms/{roomId}/proposals/{proposalId}/resolve', ['POST']),
-  compileEndpoint('/v1/rooms/{roomId}/reminders', ['GET']),
+  compileEndpoint('/v1/rooms/{roomId}/reminders', ['GET', 'POST']),
   compileEndpoint('/v1/rooms/{roomId}/agents/{agentId}/memories', ['GET']),
   compileEndpoint('/v1/rooms/{roomId}/agents/{agentId}/memories/{memoryId}', ['PATCH']),
   ...['cancel', 'pause', 'resume'].map((action) => compileEndpoint('/v1/rooms/{roomId}/reminders/{reminderId}/' + action, ['POST'])),
   compileEndpoint(ROOM_ENDPOINTS.appConnectionComplete, ['POST']),
   compileEndpoint(ROOM_ENDPOINTS.appConnectionSkip, ['POST']),
+  compileEndpoint('/v1/rooms/{roomId}/github-patrols', ['GET', 'POST']),
+  compileEndpoint('/v1/rooms/{roomId}/github-patrols/{id}', ['GET', 'POST']),
+  compileEndpoint('/v1/rooms/{roomId}/github-patrols/events/{id}', ['GET', 'POST']),
   compileEndpoint(ROOM_ENDPOINTS.workbenchLinks, ['GET']),
   compileEndpoint(ROOM_ENDPOINTS.workbenchWatch, ['POST']),
   compileEndpoint(ROOM_ENDPOINTS.workbenchLink, ['GET']),
@@ -396,9 +419,7 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint('/v1/rooms/{roomId}/messages/{messageId}/run', ['GET']),
   compileEndpoint('/v1/rooms/{roomId}/runs', ['GET']),
   compileEndpoint('/v1/rooms/{roomId}/runs/{runId}', ['GET']),
-  compileEndpoint('/v1/rooms/{roomId}/runs/{runId}/items', ['GET']),
-  compileEndpoint('/v1/rooms/{roomId}/runs/{runId}/steps', ['GET']),
-  compileEndpoint('/v1/rooms/{roomId}/runs/{runId}/events', ['GET']),
+  ...['items', 'steps', 'events'].map((sub) => compileEndpoint('/v1/rooms/{roomId}/runs/{runId}/' + sub, ['GET'])),
   compileEndpoint('/v1/rooms/{roomId}/read', ['GET', 'POST']),
   compileEndpoint('/v1/rooms/{roomId}/search', ['GET']),
   compileEndpoint('/v1/rooms/{roomId}/requests', ['GET']),
@@ -486,10 +507,10 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   // ADE task workspaces, review comments, and team controls.
   compileEndpoint(KUN_TASK_WORKSPACES_TEMPLATE, ['GET', 'POST']),
   compileEndpoint(KUN_TASK_WORKSPACE_TEMPLATE, ['GET']),
-  ...['diff', 'diff/file', 'attribution', 'integrate-preview'].map(
+  ...['diff', 'diff/file', 'attribution', 'integrate-preview', 'reclaim-preview'].map(
     (suffix) => compileEndpoint(`${KUN_TASK_WORKSPACE_TEMPLATE}/${suffix}`, ['GET'])),
   compileEndpoint(`${KUN_TASK_WORKSPACE_TEMPLATE}/change-request`, ['GET', 'POST']),
-  ...['integrate', 'discard', 'cleanup', 'retry'].map((action) =>
+  ...['integrate', 'discard', 'cleanup', 'retry', 'reclaim', 'reclaim-keep'].map((action) =>
     compileEndpoint(`${KUN_TASK_WORKSPACE_TEMPLATE}/${action}`, ['POST'])),
   compileEndpoint(KUN_REVIEW_COMMENTS_TEMPLATE, ['GET', 'POST']),
   compileEndpoint(KUN_REVIEW_COMMENT_TEMPLATE, ['PATCH']),

@@ -272,7 +272,11 @@ describe('frozen paper runtime policy', () => {
     const h = await harness()
     const runTurn = vi.fn()
     const loop = new AgentLoop({ ...h.options, harnessRouter: { resolve: () => ({ ok: true,
-      runtime: { runTurn }, resolved: { route: { harnessId: 'external', providerId: 'api' }, effective: {} }
+      runtime: { runTurn }, resolved: {
+        route: { harnessId: 'external', providerId: 'api' },
+        definition: { id: 'external' },
+        effective: {}
+      }
     }) } as never })
     const started = await h.turns.startTurn({ threadId: 'paper', request: request() })
     await expect(loop.runTurn('paper', started.turnId)).resolves.toBe('failed')

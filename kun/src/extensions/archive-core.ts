@@ -1,17 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  chmod,
   lstat,
   mkdir,
   mkdtemp,
-  open,
   readFile,
   readdir,
   rename,
   rm,
   stat
 } from 'node:fs/promises'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createWriteStream } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'

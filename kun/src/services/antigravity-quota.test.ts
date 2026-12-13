@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import { HarnessesConfigSchema } from '../config/kun-config-harnesses.js'
 import type { SpawnCaptured } from '../harness/harness-detector.js'
-import { parseAntigravityCliQuota, readAntigravityCliQuota } from './antigravity-cli-quota.js'
+import {
+  ANTIGRAVITY_COMPLETE_EXIT_GRACE_MS,
+  ANTIGRAVITY_QUOTA_TIMEOUT_MS,
+  ANTIGRAVITY_VERSION_TIMEOUT_MS,
+  parseAntigravityCliQuota,
+  readAntigravityCliQuota
+} from './antigravity-cli-quota.js'
 import { resolveAntigravityQuotaProfiles } from './antigravity-native-quota-profile.js'
 import { parseAntigravityQuotaSummary } from './antigravity-quota-pools.js'
 import { ProviderQuotaService } from './provider-quota-service.js'
@@ -61,6 +67,8 @@ describe('Antigravity CLI quota', () => {
     expect(antigravitySpawn.mock.calls.map(([command, args]) => [command, args])).toEqual([
       [process.execPath, ['--version']], [process.execPath, ['usage', '--json']]
     ])
+    expect(antigravitySpawn.mock.calls[0]?.[2].timeoutMs).toBe(ANTIGRAVITY_VERSION_TIMEOUT_MS)
+    expect(antigravitySpawn.mock.calls[1]?.[2].timeoutMs).toBe(ANTIGRAVITY_QUOTA_TIMEOUT_MS)
     expect(antigravitySpawn.mock.calls[1]?.[2].env).toMatchObject({ HOME: baseEnv.HOME, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' })
     expect(fetcher).not.toHaveBeenCalled()
   })
@@ -109,6 +117,171 @@ describe('Antigravity CLI quota', () => {
     const refreshed = (await service.list({ forceRefresh: true })).entries[0]
     expect(refreshed).toMatchObject({ status: 'missing_credentials', metrics: [], message: expect.stringContaining('Sign in with Google') })
     expect(refreshed?.message).not.toContain('Sensitive')
+  })
+
+  it('keeps a complete quota report when the CLI times out shutting down its language server', async () => {
+    const launch = { command: process.execPath, env: {}, executableIdentity: 'test' }
+    const spawn = vi.fn<SpawnCaptured>()
+      .mockResolvedValueOnce(captured('1.5.22\n'))
+      .mockResolvedValueOnce({ stdout: JSON.stringify(report), stderr: 'Starting language server', exitCode: null, timedOut: true })
+    const result = await readAntigravityCliQuota(launch, spawn)
+    expect(result.status).toBe('available')
+    expect(result.metrics).toHaveLength(3)
+  })
+
+  it('settles after the short exit grace when complete JSON is flushed but descendants keep the job open', async () => {
+    vi.useFakeTimers()
+    try {
+      const launch = { command: process.execPath, env: {}, executableIdentity: 'test' }
+      const spawn = vi.fn<SpawnCaptured>()
+        .mockResolvedValueOnce(captured('1.5.22\n'))
+        .mockImplementationOnce((_command, _args, options) => new Promise((_resolve, reject) => {
+          options.onStdout?.(JSON.stringify(report))
+          options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        }))
+      const pending = readAntigravityCliQuota(launch, spawn)
+      await vi.advanceTimersByTimeAsync(ANTIGRAVITY_COMPLETE_EXIT_GRACE_MS)
+      const result = await pending
+      expect(result.status).toBe('available')
+      expect(result.metrics).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports safe diagnostic reasons for timeouts, launcher failures, and network errors without leaking stderr or proxy URLs', async () => {
+    const timedOut = (stderr: string) => ({ stdout: '', stderr, exitCode: null, timedOut: true })
+    const failed = (stderr: string, exitCode: number | null = 1) => ({ stdout: '', stderr, exitCode, timedOut: false })
+    const withProxy = { command: process.execPath, env: { HTTPS_PROXY: 'http://user:secret@proxy.invalid:7890' }, executableIdentity: 'p' }
+    const withoutProxy = { command: process.execPath, env: { HTTPS_PROXY: '   ' }, executableIdentity: 'd' }
+    const run = async (launch: typeof withProxy, second: Awaited<ReturnType<SpawnCaptured>>) => {
+      const spawn = vi.fn<SpawnCaptured>().mockResolvedValueOnce(captured('1.5.22\n')).mockResolvedValueOnce(second)
+      return readAntigravityCliQuota(launch, spawn)
+    }
+
+    const noProxyTimeout = await run(withoutProxy, timedOut('I1208 server.go] Starting language server; login_state.go ssl_roots.go'))
+    expect(noProxyTimeout.status).toBe('error')
+    expect(noProxyTimeout.message).toContain('45s')
+    expect(noProxyTimeout.message).toContain('no proxy detected')
+
+    const proxyTimeout = await run(withProxy, timedOut('I1208 server.go] Starting language server'))
+    expect(proxyTimeout.message).toContain('proxy configured')
+    expect(proxyTimeout.message).not.toContain('proxy.invalid')
+    expect(proxyTimeout.message).not.toContain('secret')
+
+    const proxyErr = await run(withProxy, timedOut('proxyconnect tcp: dial tcp 127.0.0.1:7890: connectex: secret-host'))
+    expect(proxyErr.message).toContain('connecting through the proxy')
+    expect(proxyErr.message).not.toContain('secret-host')
+
+    const tlsErr = await run(withProxy, timedOut('x509: certificate signed by unknown authority for private.invalid'))
+    expect(tlsErr.message).toContain('TLS/certificate')
+    expect(tlsErr.message).not.toContain('private.invalid')
+
+    const netErr = await run(withoutProxy, timedOut('dial tcp 142.250.0.1:443: i/o timeout'))
+    expect(netErr.message).toContain('reaching Google services')
+    expect(netErr.message).toContain('no proxy detected')
+
+    const authTimeout = await run(withoutProxy, timedOut('Error: invalid_grant for secret-account@example.com'))
+    expect(authTimeout.status).toBe('missing_credentials')
+    expect(authTimeout.message).not.toContain('secret-account')
+
+    const launcherVersion = vi.fn<SpawnCaptured>().mockResolvedValueOnce(
+      failed('Error: Windows owned launcher timed out before readiness', null)
+    )
+    expect(await readAntigravityCliQuota(withoutProxy, launcherVersion)).toMatchObject({
+      status: 'error', message: expect.stringContaining('launcher timeout')
+    })
+
+    const benignCatalogExit = await run(withoutProxy, failed('catalog info unavailable'))
+    expect(benignCatalogExit.status).toBe('error')
+
+    const rateLimited = await run(withoutProxy, failed('rpc error: code = ResourceExhausted desc = 429 too many requests'))
+    expect(rateLimited.message).toContain('rate-limited')
+  })
+
+  it('inherits system and override proxy/TLS settings with case normalization and loopback bypass without leaking secrets', async () => {
+    const systemProxy = await resolveAntigravityQuotaProfiles([], {
+      ...enabled,
+      nativeAgentNetwork: { antigravity: { source: 'system', proxyUrl: 'http://127.0.0.1:7890/' } }
+    }, { ...baseEnv, KUN_RUNTIME_TOKEN: 'runtime-secret' })
+    expect(systemProxy.nativeAntigravityProfile?.antigravityCli?.env).toMatchObject({
+      HTTP_PROXY: 'http://127.0.0.1:7890/',
+      HTTPS_PROXY: 'http://127.0.0.1:7890/',
+      http_proxy: 'http://127.0.0.1:7890/',
+      https_proxy: 'http://127.0.0.1:7890/',
+      NO_PROXY: expect.stringContaining('127.0.0.1')
+    })
+    expect(systemProxy.nativeAntigravityProfile?.antigravityCli?.env).not.toHaveProperty('KUN_RUNTIME_TOKEN')
+
+    const overrideProxy = await resolveAntigravityQuotaProfiles([], {
+      dataDir: '/kun-data',
+      harnesses: HarnessesConfigSchema.parse({
+        enabledProfiles: [{ harnessId: 'antigravity', credentialMode: 'native-login' }],
+        providers: {
+          antigravity: {
+            command: process.execPath,
+            env: {
+              HTTPS_PROXY: 'http://127.0.0.1:8888',
+              SSL_CERT_FILE: '/certs/corp.pem',
+              GRPC_PROXY_EXP: 'http://127.0.0.1:8888'
+            }
+          }
+        }
+      })
+    }, {
+      ...baseEnv,
+      https_proxy: 'http://127.0.0.1:1111',
+      NODE_EXTRA_CA_CERTS: '/certs/extra.pem',
+      OPENAI_API_KEY: 'unrelated-secret'
+    })
+    const overrideEnv = overrideProxy.nativeAntigravityProfile?.antigravityCli?.env
+    expect(overrideEnv).toMatchObject({
+      HTTPS_PROXY: 'http://127.0.0.1:8888',
+      https_proxy: 'http://127.0.0.1:8888',
+      SSL_CERT_FILE: '/certs/corp.pem',
+      NODE_EXTRA_CA_CERTS: '/certs/extra.pem',
+      GRPC_PROXY_EXP: 'http://127.0.0.1:8888',
+      NO_PROXY: expect.stringContaining('localhost')
+    })
+    expect(overrideEnv).not.toHaveProperty('OPENAI_API_KEY')
+
+    const lowerFileLogin = await resolveAntigravityQuotaProfiles([], enabled, {
+      ...baseEnv,
+      agy_cli_force_file_token_storage: 'true'
+    })
+    expect(lowerFileLogin.nativeAntigravityProfile?.antigravityCli?.env?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('true')
+
+    const explicitRequired = await resolveAntigravityQuotaProfiles([], {
+      ...enabled,
+      nativeAgentNetwork: { antigravity: { source: 'explicit-required' } }
+    }, baseEnv)
+    const spawn = vi.fn<SpawnCaptured>()
+    const quota = await readAntigravityCliQuota(explicitRequired.nativeAntigravityProfile!.antigravityCli!, spawn)
+    expect(quota).toMatchObject({ status: 'error', metrics: [], message: expect.stringContaining('HTTP_PROXY/HTTPS_PROXY') })
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('deduplicates concurrent CLI quota probes shared between Usage panel and Composer', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const antigravitySpawn = vi.fn<SpawnCaptured>()
+      .mockResolvedValueOnce(captured('1.5.22\n'))
+      .mockImplementationOnce(async () => {
+        await gate
+        return captured(JSON.stringify(report))
+      })
+    const source = await resolveAntigravityQuotaProfiles([namedProfile], enabled, baseEnv)
+    const service = new ProviderQuotaService({ antigravitySpawn, loadSource: async () => source })
+    const listPromise = service.list({ forceRefresh: true })
+    const subPromise = service.subscription(
+      { harnessId: 'antigravity', credentialMode: 'native-login', forceRefresh: true },
+      async () => undefined
+    )
+    release()
+    const [listed, sub] = await Promise.all([listPromise, subPromise])
+    expect(listed.entries[0]?.status).toBe('available')
+    expect(sub.entry?.status).toBe('available')
+    expect(antigravitySpawn).toHaveBeenCalledTimes(2)
   })
 
   it('continues to parse grouped quota windows for the Google Code Assist parser', () => {

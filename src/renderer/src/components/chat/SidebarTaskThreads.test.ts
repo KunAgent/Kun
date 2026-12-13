@@ -107,6 +107,38 @@ afterEach(async () => {
   useActivityStore.setState({ rows: {} })
 })
 
+describe('sidebar worker expansion', () => {
+  it('shows recent running workers first, pages by five and collapses at either stage', async () => {
+    setWorker('kun')
+    const base = useActivityStore.getState().rows.worker
+    const rows: Record<string, ActivityRow> = {}
+    for (let i = 0; i < 12; i++) {
+      const state = i >= 10 ? 'failed' : 'working'
+      rows[i] = { ...base, unitId: String(i), threadId: `worker-${i}`, state, mainState: state,
+        updatedAt: new Date(Date.now() - (12 - i) * 1000).toISOString() }
+    }
+    useActivityStore.setState({ rows })
+    const { container } = await mountGroup()
+    const visible = () => Array.from(container.querySelectorAll('[data-worker-row]'), node => node.getAttribute('data-worker-row'))
+    const controls = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[data-task-thread-children] button:not([data-worker-row] button)'))
+    const click = async (index: number) => act(async () => controls()[index].click())
+    expect(visible()).toEqual(['9', '8', '7'])
+    expect(container.textContent).toContain('dispatchIntent.group.failed')
+    await click(0)
+    expect(visible()).toHaveLength(8)
+    expect(controls().map(button => button.textContent)).toEqual(['sidebarWorkspaceShowMore', 'sidebarWorkspaceShowLess'])
+    await click(1)
+    expect(visible()).toHaveLength(3)
+    await click(0)
+    await click(0)
+    expect(visible()).toHaveLength(12)
+    expect(container.textContent).not.toContain('dispatchIntent.group.failed')
+    expect(controls().map(button => button.textContent)).toEqual(['sidebarWorkspaceShowLess'])
+    await click(0)
+    expect(visible()).toHaveLength(3)
+  })
+})
+
 describe('sidebar worker agent logos', () => {
   it.each(['kun', 'codex', 'cursor'])('renders the %s logo from activity identity, not the task title', (harnessId) => {
     const html = renderWorker(harnessId)

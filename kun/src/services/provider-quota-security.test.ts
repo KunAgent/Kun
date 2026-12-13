@@ -41,6 +41,29 @@ describe('quota credential and account ownership', () => {
     current = { ...current, authProfile: { mode: 'adapter', prefix: 'Bearer ', scope: { hosts: ['api.deepseek.com'], purposes: ['inference'] } } }
     expect((await service.list()).entries[0].status).toBe('unsupported'); expect(requests).toBe(2)
   })
+  it('keeps a valid stale observation usable for routing only until its reset or age limit', async () => {
+    const start = 1_900_000_000_000
+    let clock = start + 60_000
+    const updatedAt = new Date(start).toISOString()
+    const resetAt = new Date(start + 120_000).toISOString()
+    const list = vi.fn<Pick<ProviderQuotaService, 'list'>['list']>(async () => ({ refreshedAt: updatedAt, entries: [{
+      providerId: 'supplier', providerName: 'Supplier', status: 'error', stale: true, updatedAt,
+      metrics: [{ id: 'window', label: 'Window', unit: 'percent', usedPercent: 100, resetsAt: resetAt },
+        { id: 'balance', label: 'Balance', unit: 'USD', remaining: 10 }]
+    }] }))
+    const lookup = createProviderQuotaRoutingLookup({ service: { list }, providerIds: () => ['supplier'], generation: () => 1, now: () => clock })
+    try {
+      await lookup.refresh()
+      expect(lookup.get('supplier')).toMatchObject({ status: 'available', updatedAt, metrics: [{ id: 'window' }, { id: 'balance' }] })
+      clock = start + 120_000
+      expect(lookup.get('supplier')?.metrics).toMatchObject([{ id: 'balance' }])
+      clock = start + 15 * 60_000
+      expect(lookup.get('supplier')).toBeUndefined()
+    } finally {
+      lookup.stop()
+    }
+  })
+
   it('does not use an old in-flight quota snapshot for a newly configured account', async () => {
     let generation = 1, complete: ((value: ProviderQuotaListResponse) => void) | undefined
     const list = vi.fn<Pick<ProviderQuotaService, 'list'>['list']>(() => new Promise<ProviderQuotaListResponse>((resolve) => { complete = resolve }))

@@ -24,14 +24,18 @@ export class ItemsCache {
   private readonly bytes = new Map<string, number>()
   private readonly versions = new Map<string, number>()
   private readonly canonicalCounts = new Map<string, number>()
+  private readonly lastAccessedAt = new Map<string, number>()
 
   constructor(
     private readonly maxThreads: number,
-    private readonly maxBytes: number
+    private readonly maxBytes: number,
+    private readonly now: () => number = Date.now
   ) {}
 
   get(threadId: string): TurnItem[] | undefined {
-    return this.items.get(threadId)
+    const value = this.items.get(threadId)
+    if (value !== undefined) this.lastAccessedAt.set(threadId, this.now())
+    return value
   }
 
   versionOf(threadId: string): number {
@@ -52,6 +56,7 @@ export class ItemsCache {
     this.items.set(threadId, items)
     this.bytes.set(threadId, bytes)
     this.canonicalCounts.set(threadId, Math.max(0, Math.min(count, items.length)))
+    this.lastAccessedAt.set(threadId, this.now())
     this.evictOverflow()
   }
 
@@ -157,6 +162,7 @@ export class ItemsCache {
     this.items.delete(threadId)
     this.bytes.delete(threadId)
     this.canonicalCounts.delete(threadId)
+    this.lastAccessedAt.delete(threadId)
   }
 
   removeAll(threadId: string): void {
@@ -164,11 +170,18 @@ export class ItemsCache {
     this.versions.delete(threadId)
   }
 
+  evictIdle(maxIdleMs: number, now = this.now()): void {
+    for (const [threadId, accessedAt] of [...this.lastAccessedAt]) {
+      if (maxIdleMs <= 0 || now - accessedAt >= maxIdleMs) this.remove(threadId)
+    }
+  }
+
   clear(): void {
     this.items.clear()
     this.bytes.clear()
     this.versions.clear()
     this.canonicalCounts.clear()
+    this.lastAccessedAt.clear()
   }
 
   stats(): { entries: number; bytes: number; maxBytes: number } {
@@ -200,6 +213,7 @@ export class ItemsCache {
     this.items.set(threadId, cached)
     this.bytes.delete(threadId)
     this.bytes.set(threadId, nextBytes)
+    this.lastAccessedAt.set(threadId, this.now())
     this.evictOverflow()
   }
 

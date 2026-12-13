@@ -13,14 +13,6 @@ import type { ServeProviderConfig } from '../config/kun-config.js'
 import type { ModelCapabilityMetadata } from '../contracts/capabilities.js'
 import { normalizeModelCapabilityMetadata, enforceProviderModelSafety } from './model-capability-limits.js'
 import {
-  ModelConnectionConnectRequestSchema,
-  ModelConnectionCredentialCommitRequestSchema,
-  ModelConnectionCredentialFenceRequestSchema,
-  ModelConnectionCredentialPrepareRequestSchema,
-  ModelConnectionCredentialRequestSchema,
-  ModelConnectionGlobalsRequestSchema,
-  ModelConnectionPatchRequestSchema,
-  ModelConnectionSelectRequestSchema,
   ModelConnectionSnapshotSchema,
   type ModelConnectionConnectRequest,
   type ModelConnectionCredentialErrorCode,
@@ -28,7 +20,6 @@ import {
   type ModelConnectionProfile,
   type ModelConnectionSnapshot
 } from '../contracts/model-connections.js'
-import { materializeLegacyProviderCredential } from './legacy-provider-credential-migration.js'
 import type { ExtensionCredentialStore } from './extension-credential-store.js'
 export { probeModels, modelsUrl } from './model-connection-probe.js'
 import { installServiceOperations } from './service-operation-install.js'
@@ -42,8 +33,7 @@ import type { ModelConnectionRegistryOperations } from './model-connection-regis
 import { RegistrySnapshotCache } from './model-connection-registry-snapshot-cache.js'
 import {
   isAnonymousHttpProfile,
-  isProfileUsable,
-  isRetiredOpenCodeFreeConnection
+  isProfileUsable
 } from './model-connection-registry-usability.js'
 export {
   configuredFallback,
@@ -312,7 +302,6 @@ installServiceOperations(
   providerConfigurationSecretOperations
 )
 
-
 export type ProjectedCredentialHealth = {
   credentialStatus: ModelConnectionCredentialStatus
   credentialErrorCode?: ModelConnectionCredentialErrorCode
@@ -438,7 +427,6 @@ export function emptyDocument(): RegistryDocument {
     localModelGateway: { enabled: false, exposeProviderModels: false }
   }
 }
-
 
 export function reconcileSeedProfile(
   existing: StoredProfile,

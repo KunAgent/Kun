@@ -157,7 +157,9 @@ function threadRememberedReasoning(
   model: string,
   providerId: string
 ): ChatState['composerReasoningEffort'] | undefined {
-  if (!stored?.reasoningEffort || !harnessId.trim() || harnessId === 'kun') return undefined
+  if (!stored?.reasoningEffort) return undefined
+  const kun = !harnessId.trim() || harnessId === 'kun'
+  if (kun !== (stored.reasoningEffort === 'kun-ultra')) return undefined
   const sameRoute = stored.model.trim().toLowerCase() === model.trim().toLowerCase() &&
     stored.providerId.trim().toLowerCase() === providerId.trim().toLowerCase()
   return sameRoute ? stored.reasoningEffort : undefined

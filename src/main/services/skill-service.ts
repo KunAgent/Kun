@@ -14,6 +14,7 @@ import {
 // unnecessarily requires the Electron binary during CI.
 import { expandHomePath } from './workspace-paths'
 import { readSkillProvenance } from './market/market-provenance'
+import { errorMessage } from '../../../kun/src/shared/value-utils'
 
 export type GuiSkillScope = 'project' | 'global'
 export type GuiSkillSource = 'project' | 'global' | 'builtin'
@@ -602,6 +603,3 @@ export function comparableSkillRootPath(path: string): string {
   return comparablePath(path)
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

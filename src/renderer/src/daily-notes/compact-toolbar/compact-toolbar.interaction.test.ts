@@ -102,7 +102,7 @@ describe('compact toolbar interaction', () => {
   })
 
   it('keeps a local saved label and offers a status read, not a permission recheck', async () => {
-    await render({ cloud: { error: 'todo_service_not_ready' }, localSave: 'saved' })
+    await render({ cloud: { error: 'todo_service_not_ready' }, originalOpen: true, localSave: 'saved' })
     await click('待确认，待办同步')
     expect(dialog()?.textContent).toContain('暂时无法确认同步权限')
     expect(host.textContent).toContain('已保存到本机')
@@ -111,16 +111,63 @@ describe('compact toolbar interaction', () => {
     expect(calls.cloud).toHaveBeenCalledWith(expect.objectContaining({ kind: 'retry-status' }))
   })
 
-  it('keeps day navigation, view, pin, docking, and original-note callbacks wired', async () => {
+  it('keeps day navigation, views, pin, and expand callbacks wired', async () => {
     await render({ selectedDay: '2026-11-29', pinned: true })
     expect(byLabel('取消置顶').getAttribute('aria-pressed')).toBe('true')
-    for (const label of ['前一天', '后一天', '回到今天', '四象限', '取消置顶', '停靠到工作台', '查看日记原文']) {
+    for (const label of ['前一天', '后一天', '回到今天', '四象限', '取消置顶', '展开桌面待办']) {
       await click(label)
     }
-    for (const fn of [calls.previous, calls.next, calls.today, calls.pin, calls.dock, calls.original]) {
+    for (const fn of [calls.previous, calls.next, calls.today, calls.pin, calls.desktop]) {
       expect(fn).toHaveBeenCalledTimes(1)
     }
     expect(calls.view).toHaveBeenCalledWith('quadrants')
+  })
+
+  it('opens notes through the note action and returns to to-dos through page', async () => {
+    await render({ viewMode: 'quadrants' })
+    expect(byLabel('待办').getAttribute('aria-pressed')).toBe('true')
+    await click('笔记')
+    expect(calls.original).toHaveBeenCalledTimes(1)
+    expect(calls.view).not.toHaveBeenCalled()
+    await render({ originalOpen: true })
+    expect(byLabel('笔记').getAttribute('aria-pressed')).toBe('true')
+    expect(byLabel('待办').getAttribute('aria-pressed')).toBe('false')
+    await click('待办')
+    expect(calls.view).toHaveBeenCalledExactlyOnceWith('page')
+  })
+
+  it('puts docking behind More and restores focus when Escape closes it', async () => {
+    await render({ viewMode: 'calendar' })
+    expect(host.querySelector('[aria-label="停靠到工作台"]')).toBeNull()
+    await click('更多操作')
+    const dock = byLabel('停靠到工作台')
+    expect(document.activeElement).toBe(dock)
+    await act(async () => {
+      dock.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.activeElement).toBe(byLabel('更多操作'))
+    expect(calls.dock).not.toHaveBeenCalled()
+    await click('更多操作')
+    await click('停靠到工作台')
+    expect(calls.dock).toHaveBeenCalledTimes(1)
+    expect(byLabel('更多操作').getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('dismisses More on an outside press without docking', async () => {
+    await render()
+    await click('更多操作')
+    await act(async () => { document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) })
+    expect(byLabel('更多操作').getAttribute('aria-expanded')).toBe('false')
+    expect(calls.dock).not.toHaveBeenCalled()
+  })
+
+  it('closes More when the toolbar becomes busy and does not dispatch docking', async () => {
+    await render()
+    await click('更多操作')
+    await render({ busy: true })
+    expect(byLabel('更多操作').disabled).toBe(true)
+    expect(host.querySelector('[aria-label="停靠到工作台"]')).toBeNull()
+    expect(calls.dock).not.toHaveBeenCalled()
   })
 
   it('reuses the actual date picker without opening the sync menu or changing cloud settings', async () => {

@@ -4,6 +4,7 @@ import { makeGoalContextItem, makeModelContextItem, makeToolCallItem, makeToolRe
 import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import { GRAPH_DEFINE_PLAN_INPUT_JSON_SCHEMA } from '../tool/graph-mode-tool-provider.js'
 import { GeminiCliOAuthSource, GEMINI_CLI_OAUTH_TOKEN_URL } from './gemini-cli-oauth.js'
+import { geminiRetryDelayMs } from './gemini-cli-api-codec.js'
 import {
   buildGeminiCliCodeAssistRequest,
   GeminiCliApiModelClient
@@ -605,5 +606,51 @@ describe('GeminiCliApiModelClient', () => {
     })
     // The failed model attempt itself is still captured with its HTTP 401.
     expect(page.records.some((item) => item.phase === undefined && item.response?.status === 401)).toBe(true)
+  })
+
+  it('retries HTTP 429 without a Retry-After header without throwing on response.clone()', async () => {
+    let streamAttempts = 0
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith(':loadCodeAssist')) {
+        return new Response(JSON.stringify({ cloudaicompanionProject: 'project' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      }
+      streamAttempts += 1
+      if (streamAttempts === 1) {
+        return new Response(JSON.stringify({
+          error: {
+            code: 429,
+            status: 'RESOURCE_EXHAUSTED',
+            message: 'You have exhausted your capacity. Your quota will reset after 5ms.'
+          }
+        }), { status: 429, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(
+        'data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"ok after 429"}]},"finishReason":"STOP"}]}}\n\n',
+        { status: 200, headers: { 'content-type': 'text/event-stream' } }
+      )
+    }) as unknown as typeof fetch
+    const client = new GeminiCliApiModelClient({
+      model: 'gemini-2.5-flash',
+      fetchImpl,
+      oauthSource: oauth(fetchImpl),
+      retry: { maxAttempts: 1, initialDelayMs: 0, httpStatusCodes: [429] }
+    })
+
+    const chunks = await drain(client.stream(request()))
+    expect(chunks).toEqual([
+      expect.objectContaining({ kind: 'retrying', status: 429, attempt: 1, delayMs: 5 }),
+      { kind: 'assistant_text_delta', text: 'ok after 429' },
+      { kind: 'completed', stopReason: 'stop' }
+    ])
+    expect(streamAttempts).toBe(2)
+
+    // Direct call on an already-consumed 429 Response does not throw TypeError.
+    const consumed = new Response('rate limited', { status: 429 })
+    await consumed.text()
+    await expect(geminiRetryDelayMs(consumed, 0, 0)).resolves.toBe(0)
+    await expect(geminiRetryDelayMs(consumed, 0, 0, 125)).resolves.toBe(125)
   })
 })

@@ -5,10 +5,7 @@ import type {
   ModelReasoningEffort,
   ModelProviderProfileV1
 } from '@shared/app-settings'
-import {
-  MODEL_REASONING_EFFORTS
-} from '@shared/app-settings'
-import { modelProviderModelProfile } from '@shared/app-settings-provider-core'
+import { compatibleReasoningEffort, reasoningEffortsForModel } from './settings-model-reasoning'
 import { Workflow } from 'lucide-react'
 import {
   ModelSelect,
@@ -26,29 +23,8 @@ const REASONING_EFFORT_LABEL_KEYS: Record<ModelReasoningEffort, string> = {
   medium: 'graphSettingsReasoningMedium',
   high: 'graphSettingsReasoningHigh',
   xhigh: 'graphSettingsReasoningXhigh',
-  max: 'graphSettingsReasoningMax'
-}
-
-function reasoningEffortsForWorkerModel(
-  provider: ModelProviderProfileV1 | undefined,
-  model: string
-): ModelReasoningEffort[] {
-  if (!provider) return [...MODEL_REASONING_EFFORTS]
-  const supported = modelProviderModelProfile(provider, model)?.reasoning?.supportedEfforts
-  return supported && supported.length > 0
-    ? supported
-    : [...MODEL_REASONING_EFFORTS]
-}
-
-function compatibleReasoningEffort(
-  provider: ModelProviderProfileV1 | undefined,
-  model: string,
-  current: ModelReasoningEffort | undefined
-): ModelReasoningEffort | undefined {
-  if (!current || !provider) return current
-  const reasoning = modelProviderModelProfile(provider, model)?.reasoning
-  if (!reasoning || reasoning.supportedEfforts.includes(current)) return current
-  return reasoning.defaultEffort
+  max: 'graphSettingsReasoningMax',
+  persistent: 'composerReasoningPersistent'
 }
 
 export function GraphModeSettingsPanel({
@@ -80,7 +56,7 @@ export function GraphModeSettingsPanel({
   const workerModel = value.workerModel.mode === 'fixed'
     ? value.workerModel.model
     : leadModel
-  const workerReasoningEfforts = reasoningEffortsForWorkerModel(workerProvider, workerModel)
+  const workerReasoningEfforts = reasoningEffortsForModel(workerProvider, workerModel)
   const workerReasoningEffort = value.workerModel.mode === 'fixed'
     ? value.workerModel.reasoningEffort
     : undefined

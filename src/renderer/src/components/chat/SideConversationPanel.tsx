@@ -10,13 +10,15 @@ import { useShallow } from 'zustand/react/shallow'
 import {
   ArrowDownToLine,
   ChevronDown,
-  MessageCircleMore,
   Minus,
   MoreHorizontal,
-  Plus,
   Trash2,
   X
 } from 'lucide-react'
+import {
+  KubaiMessageCircle as MessageCircleMore,
+  KubaiPlus as Plus
+} from '../icons/kubai-main-icons'
 import { useChatStore } from '../../store/chat-store'
 import type { KunToolPermissionMode } from '@shared/app-settings'
 import { useHarnessStore } from '../../store/harness-store'
@@ -497,6 +499,7 @@ export function SideConversationPanel({
       <footer className="ds-sidebar-surface-chrome shrink-0 px-3 pb-3 pt-2">
         <FloatingComposer
           variant="side"
+          predictionContext={activeSide ? { threadId: activeSide.threadId, blocks: activeSide.blocks } : undefined}
           workspaceRootOverride={sideData.workspaceRoot}
           activeThreadIdOverride={activeSide?.threadId ?? null}
           userInputBlocksOverride={activeSide?.blocks ?? []}

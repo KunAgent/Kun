@@ -2,9 +2,7 @@ import type {
   ChatBlock,
   RuntimeErrorEventPayload,
   RuntimeStatusEventPayload,
-  ThreadDeltaEvent,
-  ToolBlock,
-  ToolEventPayload
+  ToolBlock
 } from '../agent/types'
 import type { RuntimeProjectionAction } from '../agent/runtime-projection-actions'
 import { parseRendererChartSpec } from '../agent/chart-spec-adapter'
@@ -102,6 +100,12 @@ export function reduceChatProjection(
   switch (action.type) {
     case 'user_message_received': {
       const event = action.payload
+      if (event.meta?.turnChangedPaths) {
+        // A late shell completion must not promote a queued message or restart a settled turn.
+        return { blocks: state.blocks.map(block => block.kind === 'user' && block.id === event.itemId
+          ? { ...block, meta: { ...block.meta, turnChangedPaths: event.meta?.turnChangedPaths } }
+          : block) }
+      }
       const flushed = flushLiveProjection(state, context.now)
       const baseBlocks = flushed.blocks ?? state.blocks
       const optimisticUserId = state.currentTurnUserId

@@ -86,6 +86,7 @@ export const WriteLocalImage = Image.extend<WriteLocalImageOptions>({
       const applySrc = (src: unknown): void => {
         const raw = typeof src === 'string' ? src : ''
         const filePath = this.options.getFilePath() || null
+        const workspaceRoot = this.options.getWorkspaceRoot() || null
         const initialSrc = initialWriteMarkdownImageSrc(raw, filePath)
         if (initialSrc) {
           dom.src = initialSrc
@@ -96,7 +97,7 @@ export const WriteLocalImage = Image.extend<WriteLocalImageOptions>({
         dom.classList.remove('write-rich-image-error')
         dom.removeAttribute('title')
         dom.dataset.rawSrc = raw
-        void loadWriteMarkdownImage(raw, filePath)
+        void loadWriteMarkdownImage(raw, filePath, workspaceRoot)
           .then((result) => {
             if (dom.dataset.rawSrc !== raw) return
             if (result.ok) {

@@ -2,7 +2,13 @@
 
 const { spawnSync } = require('node:child_process')
 const { createServer: createHttpServer } = require('node:http')
-const { createConnection, createServer } = require('node:net')
+const {
+  argumentValue,
+  availablePort,
+  delay,
+  isPortOpen: isLoopbackPortOpen,
+  positiveIntegerArgument
+} = require('./lib/smoke-process-utils.cjs')
 const {
   MAX_CLEANUP_TIMEOUT_MS,
   MAX_REMOVE_RETRIES,
@@ -190,58 +196,6 @@ async function waitForPortsClosed(ports, timeoutMs) {
     }
     await delay(Math.min(100, Math.max(1, remainingMilliseconds(deadline))))
   }
-}
-
-function isLoopbackPortOpen(port) {
-  return new Promise((resolvePromise) => {
-    const socket = createConnection({ host: '127.0.0.1', port })
-    let settled = false
-    const finish = (open) => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      resolvePromise(open)
-    }
-    socket.setTimeout(250, () => finish(false))
-    socket.once('connect', () => finish(true))
-    socket.once('error', () => finish(false))
-    socket.unref()
-  })
-}
-
-async function availablePort() {
-  const server = createServer()
-  await new Promise((resolvePromise, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolvePromise)
-  })
-  const address = server.address()
-  const port = typeof address === 'object' && address ? address.port : 0
-  await new Promise((resolvePromise, reject) => {
-    server.close((error) => error ? reject(error) : resolvePromise())
-  })
-  if (!port) throw new Error('Could not allocate a desktop smoke CDP port')
-  return port
-}
-
-function argumentValue(name) {
-  const index = process.argv.indexOf(name)
-  if (index < 0) return undefined
-  const value = process.argv[index + 1]
-  if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`)
-  return value
-}
-
-function positiveIntegerArgument(name, fallback) {
-  const raw = argumentValue(name)
-  if (raw === undefined) return fallback
-  const value = Number(raw)
-  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`)
-  return value
-}
-
-function delay(milliseconds) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds))
 }
 
 module.exports = {

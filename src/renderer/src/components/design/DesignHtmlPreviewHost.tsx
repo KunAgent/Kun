@@ -18,8 +18,6 @@ import {
 const PREVIEW_FAST_POLL_MS = 6_000
 const PREVIEW_MAX_WAIT_MS = 300_000
 
-export type DesignHtmlPreviewSizingPolicy = 'fixedViewport' | 'autoHeight' | 'autoBoth'
-
 export type DesignHtmlPreviewWebviewElement = HTMLElement & {
   executeJavaScript?: (code: string) => Promise<unknown>
   loadURL?: (url: string) => Promise<void>

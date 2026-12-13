@@ -1,44 +1,43 @@
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactElement
 } from 'react'
 import {
-  BarChart3,
-  Bot,
-  FileText,
-  Folder,
   ImagePlus,
-  ListTodo,
   Loader2,
-  Mic,
   Monitor,
   Paperclip,
   PauseCircle,
-  Pencil,
-  Plus,
-  Puzzle,
   PlayCircle,
-  Send,
   Share2,
-  Sparkles,
   Square,
   Target,
   Trash2,
   Type as TypeIcon,
   X
 } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
-import type { AttachmentReference, ChatBlock, ReviewTarget } from '../../agent/types'
-import { useActiveThreadMayHaveUsage, useChatStore } from '../../store/chat-store'
-import type { AppRoute } from '../../store/chat-store-types'
-import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import {
-  isComposerDirectoryReference,
-  type ComposerFileReference
-} from '../../lib/composer-file-references'
+  KubaiBarChart as BarChart3,
+  KubaiBot as Bot,
+  KubaiFileText as FileText,
+  KubaiFolder as Folder,
+  KubaiListTodo as ListTodo,
+  KubaiMic as Mic,
+  KubaiPlus as Plus,
+  KubaiPuzzle as Puzzle,
+  KubaiSend as Send,
+  KubaiSparkles as Sparkles,
+  KubaiSquarePen as Pencil
+} from '../icons/kubai-main-icons'
+import { useTranslation } from 'react-i18next'
+import { useActiveThreadMayHaveUsage, useChatStore } from '../../store/chat-store'
+import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
+import { isComposerDirectoryReference } from '../../lib/composer-file-references'
 import {
   buildResearchPrompt,
   COMPOSER_FOCUS_REQUEST_EVENT,
@@ -49,8 +48,7 @@ import {
   parseGoalCommand,
   parseNewCommand,
   parseResearchCommand,
-  parseReviewCommand,
-  type SlashCommandId
+  parseReviewCommand
 } from './floating-composer-commands'
 import {
   formatCompactNumber,
@@ -66,27 +64,14 @@ import { FloatingComposerContextCapacity } from './FloatingComposerContextCapaci
 import { FloatingComposerUsageHistory } from './FloatingComposerUsageHistory'
 import { GitBranchPicker } from './GitBranchPicker'
 import { WorkspaceProjectPicker } from './WorkspaceProjectPicker'
-import {
-  FloatingComposerModelPicker,
-  type ComposerReasoningEffort
-} from './FloatingComposerModelPicker'
+import { FloatingComposerModelPicker } from './FloatingComposerModelPicker'
 import { FloatingComposerAgentPicker } from './FloatingComposerAgentPicker'
 import { FloatingComposerIsolationPicker } from './FloatingComposerIsolationPicker'
 import { FloatingComposerUserInputPanel } from './FloatingComposerUserInputPanel'
-import {
-  useComposerUserInput,
-  type PendingUserInputBlock,
-  type ResolveUserInput
-} from './use-composer-user-input'
+import { useComposerUserInput, type PendingUserInputBlock } from './use-composer-user-input'
 import { selectLivePendingUserInput } from './user-input-panel-logic'
-import {
-  FloatingComposerQueuedMessages,
-  type QueuedComposerMessage
-} from './FloatingComposerQueuedMessages'
-import {
-  FloatingComposerExecutionPicker,
-  type ComposerExecutionSettings
-} from './FloatingComposerExecutionPicker'
+import { FloatingComposerQueuedMessages } from './FloatingComposerQueuedMessages'
+import { FloatingComposerExecutionPicker } from './FloatingComposerExecutionPicker'
 import { FloatingComposerActionMenu } from './FloatingComposerActionMenu'
 import { resolveCodeAgentPreset } from './code-agent-presets'
 import {
@@ -94,24 +79,21 @@ import {
   handleComposerImagePaste
 } from './FloatingComposerAttachments'
 import { useComposerDraft } from './use-composer-draft'
+import { composerPredictionMessages, useComposerPrediction } from './composer-prediction'
+import { useComposerPredictionTurn } from '../../store/composer-prediction-turns'
 import { useComposerInputHistory } from './use-composer-input-history'
 import { useSpeechToTextSettings, useVoiceDictation } from './use-voice-dictation'
 import { useComposerPromptEnhance } from './use-composer-prompt-enhance'
 import { VoiceRecordingStrip } from './VoiceRecordingStrip'
-import type { DesignComposerContext } from '../../design/design-composer-context'
 import { useComposerFileMentions } from './use-composer-file-mentions'
 import { FloatingComposerFileMentionMenu } from './FloatingComposerFileMentionMenu'
-import { useComposerSlashCommandMenu } from './use-composer-slash-command-menu'
+import { findNativeCompactCommand, useComposerSlashCommandMenu } from './use-composer-slash-command-menu'
 import { useAdeComposerControls } from './use-ade-composer-controls'
 import { useCodeCollaboration } from './use-code-collaboration'
 import { useComposerAutopilot } from './use-composer-autopilot'
 import { FloatingComposerSlashCommandMenu } from './FloatingComposerSlashCommandMenu'
 import { FloatingComposerAboveInputStack } from './FloatingComposerAboveInputStack'
-import {
-  canAcceptComposerFileDrop,
-  routeComposerFileDrop,
-  type ComposerFileDropOptions
-} from './composer-file-drop'
+import { canAcceptComposerFileDrop, routeComposerFileDrop } from './composer-file-drop'
 import { useComposerSendKeySetting } from '../../lib/composer-send-key-settings'
 import { isComposerSendHotkey } from '@shared/app-settings'
 import { selectGraphPlanningCorrectionDraft, useGraphStore } from '../../graph/graph-store'
@@ -142,6 +124,7 @@ import { FloatingComposerTaskSurfacePicker } from './FloatingComposerTaskSurface
 export * from './floating-composer-public'
 
 export function FloatingComposer({
+  predictionContext,
   variant = 'default',
   workspaceRootOverride,
   activeThreadIdOverride,
@@ -173,12 +156,14 @@ export function FloatingComposer({
   composerModelGroups = EMPTY_MODEL_GROUPS,
   composerReasoningEffort,
   composerFastMode,
+  composerSpeedTier,
   composerPersonaId,
   codeAgentPresets,
   showProviderInModelLabel = false,
   onComposerModelChange,
   onComposerReasoningEffortChange,
   onComposerFastModeChange,
+  onComposerSpeedTierChange,
   onComposerPersonaChange,
   onConfigureProviders,
   hideModelPicker = false,
@@ -293,18 +278,43 @@ export function FloatingComposer({
     dictationInputRef.current = input
   }, [input])
   const dictationPrimaryActionRef = useRef<(() => void) | null>(null)
+  const sourceConfirmingRef = useRef(false)
+  const [sourceConfirming, setSourceConfirming] = useState(false)
+  const sourceConfirmationEpoch = useRef(0)
+  const voiceSendEpoch = useRef(-1)
+  const sourceSubmitRevision = useRef(0)
+  const [, renderSourceSubmitRevision] = useState(0)
+  const onSourceConfirmingChange = useCallback((confirming: boolean): void => {
+    if (confirming && !sourceConfirmingRef.current) sourceConfirmationEpoch.current += 1
+    sourceConfirmingRef.current = confirming
+    setSourceConfirming(confirming)
+  }, [])
+  const onComposerSubmit = useCallback((): void => {
+    sourceSubmitRevision.current += 1
+    renderSourceSubmitRevision(sourceSubmitRevision.current)
+  }, [])
   const dictation = useVoiceDictation({
     speechToText: speechToTextSettings,
     onText: (text, intent) => {
       const existing = dictationInputRef.current.replace(/\s+$/, '')
       setInput(existing ? `${existing} ${text}` : text)
-      if (intent === 'send') {
-        // 等 setInput 的重渲染落地后再走正常的发送路径,
-        // 这样语音直发和手动点发送行为完全一致。
-        window.setTimeout(() => dictationPrimaryActionRef.current?.(), 0)
+      const epoch = voiceSendEpoch.current
+      if (intent === 'send' && !sourceConfirmingRef.current && epoch === sourceConfirmationEpoch.current) {
+        // Submit after the transcript reaches the controlled draft, but never
+        // reuse a voice-send gesture interrupted by a source confirmation.
+        window.setTimeout(() => {
+          if (!sourceConfirmingRef.current && epoch === sourceConfirmationEpoch.current) {
+            dictationPrimaryActionRef.current?.()
+          }
+        }, 0)
       }
     }
   })
+  const onVoiceSend = (): void => {
+    if (sourceConfirmingRef.current) return
+    voiceSendEpoch.current = sourceConfirmationEpoch.current
+    dictation.stop('send')
+  }
   const showVoiceDictation = shouldShowVoiceDictation(speechToTextSettings, speechCredentialReady)
   const activeClawChannel = useMemo(
     () => clawChannels.find((channel) => channel.id === activeClawChannelId) ?? null,
@@ -466,6 +476,17 @@ export function FloatingComposer({
     agentLabel: adeComposer.harnessId !== 'kun' && (adeComposer.credentialMode === 'native-login' || adeComposer.harnessId === 'cursor')
       ? adeComposer.harnessLabel : undefined
   })
+  const advertisedNativeCompact = useMemo(
+    () => findNativeCompactCommand(adeComposer.harnessCommands?.commands),
+    [adeComposer.harnessCommands?.commands]
+  )
+  const nativeCompactCommand = useMemo(() => {
+    if (advertisedNativeCompact) return advertisedNativeCompact
+    if (!adeComposer.hasHarnessCommandCatalog && adeComposer.harnessId === 'devin') return { text: '/compact', acceptsArgs: false }
+    if (!adeComposer.hasHarnessCommandCatalog && adeComposer.harnessId === 'claude-code') return { text: '/compact', acceptsArgs: true }
+    if (adeComposer.harnessId === 'codex' || adeComposer.harnessId === 'pi') return { text: '/compact', acceptsArgs: false }
+    return null
+  }, [advertisedNativeCompact, adeComposer.harnessId, adeComposer.hasHarnessCommandCatalog])
   const slashCommandMenu = useComposerSlashCommandMenu({
     slashQuery,
     route,
@@ -480,6 +501,7 @@ export function FloatingComposer({
     hasBtwCommand: Boolean(onBtwCommand),
     hideBtwCommand,
     hasReviewCommand: adeComposer.harnessId === 'kun' && Boolean(onReviewCommand),
+    hasCompactCommand: adeComposer.harnessId === 'kun' || (!advertisedNativeCompact && nativeCompactCommand !== null),
     skillCommands,
     disabledSkillIds,
     harnessCommands: adeComposer.harnessCommands ?? undefined,
@@ -495,6 +517,32 @@ export function FloatingComposer({
   const goalPanelRef = useRef<HTMLDivElement | null>(null)
   // Approvals (while busy) or the live ask-user request take the shell's place.
   const composerInterrupt = useComposerInterrupt({ pendingApprovals, userInput, focusComposer, composerRootRef })
+  const predictionThreadId = predictionContext?.threadId === activeThreadId ? activeThreadId : null
+  const predictionTurnId = useComposerPredictionTurn(predictionThreadId)
+  const predictionBlocks = predictionContext?.blocks
+  const predictionCompletion = useMemo(() => predictionTurnId && predictionBlocks
+    ? { id: predictionTurnId, messages: busy ? [] : composerPredictionMessages(predictionBlocks, predictionTurnId) }
+    : null, [busy, predictionBlocks, predictionTurnId])
+  const prediction = useComposerPrediction({
+    target: predictionThreadId ? `thread:${predictionThreadId}` : null,
+    completion: predictionCompletion,
+    value: input,
+    available: canCompose && canEditComposer && !activeThreadArchived,
+    blocked: busy || draft.composing || Boolean(composerInterrupt) || composerMenuOpen || goalPanelOpen ||
+      goalInputMode || fileMentions.showMenu || slashQuery != null || promptEnhance.running ||
+      dictation.status !== 'idle' || attachments.length > 0 || attachmentUploadBusy ||
+      fileReferences.length > 0 || queuedMessages.length > 0 ||
+      contextChips.some((chip) => chip.kind === 'message-quote' || chip.kind === 'document-quote' ||
+        chip.kind === 'terminal-output' || chip.kind === 'tray-reference'),
+    onAccept: (text) => {
+      fileMentions.updateInput(text, text.length)
+      const field = draft.textareaRef.current
+      field?.focus()
+      window.requestAnimationFrame(() => {
+        if (field?.value === text && document.activeElement === field) field.setSelectionRange(text.length, text.length)
+      })
+    }
+  })
   const placeholder = disabled && disabledReason
     ? disabledReason
     : !runtimeReady
@@ -554,12 +602,12 @@ export function FloatingComposer({
     : busy
       ? t('composerDock.queueMessage')
       : t('send')
-  const primaryActionDisabled = highlightedSlashCommand
+  const primaryActionDisabled = sourceConfirming || (highlightedSlashCommand
     ? highlightedSlashCommand.disabled === true
     : canSetGoalPanelDraft
       ? false
     : !canSend || (side && (busy || sideAgentControls?.selectionReady === false)) || promptEnhance.running || (route === 'ade' && adeComposerEnabled && !activeThreadId &&
-      adeComposer.isolation === 'worktree' && !adeComposer.worktreeGit.worktreeGitReady)
+      adeComposer.isolation === 'worktree' && !adeComposer.worktreeGit.worktreeGitReady))
   const primaryActionLoading = !runtimeReady
   const primaryActionKind = resolveComposerPrimaryActionKind({
     busy,
@@ -615,6 +663,25 @@ export function FloatingComposer({
     }
   }, [composerMenuOpen, goalPanelOpen])
 
+  useLayoutEffect(() => {
+    const guardSendPointerDown = (event: PointerEvent): void => {
+      if (!sourceConfirmingRef.current) return
+      const send = event.target instanceof Element && event.target.closest('[data-composer-send]')
+      if (!send || !composerRootRef.current?.contains(send)) return
+      // Do not let outside-dismiss close the preview before this gesture clicks Send.
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    window.addEventListener('pointerdown', guardSendPointerDown, true)
+    return () => window.removeEventListener('pointerdown', guardSendPointerDown, true)
+  }, [composerRootRef])
+
+  const guideQueuedMessage = useMemo(() => onGuideQueuedMessage && ((id: string) => {
+    if (sourceConfirmingRef.current) return Promise.resolve(false)
+    onComposerSubmit()
+    return onGuideQueuedMessage(id)
+  }), [onGuideQueuedMessage, onComposerSubmit])
+  const resumeQueuedMessages = onResumeQueuedMessages ?? storeResumeQueuedMessages
   const actionContext: FloatingComposerRenderContext = {
     activeThreadId, archiveThread, attachments, buildResearchPrompt, busy,
     canAcceptComposerFileDrop,
@@ -626,7 +693,7 @@ export function FloatingComposer({
     fileReferences,
     forkActiveThread, goalInputMode, goalPanelDraftObjective, handleComposerImagePaste,
     hideBtwCommand, highlightedSlashCommand, input, inputHistory, isComposerSendHotkey,
-    mode, onAddFileReference, onBtwCommand, onGuideQueuedMessage, onNewCommand, onOpenDesignReferencePicker,
+    mode, nativeCompactCommand, onAddFileReference, onBtwCommand, onGuideQueuedMessage: guideQueuedMessage, onNewCommand, onOpenDesignReferencePicker,
     onOpenFileReferencePicker, onOrchestrationChange, onPasteClipboardImage, onPasteLongText,
     onPickAttachments, onPickFileReferences, onPlanCommand, onReviewCommand: canRunReview ? onReviewCommand : undefined, onSend,
     orchestration, parseBtwCommand, parseCompactCommand, parseGoalCommand, parseNewCommand,
@@ -634,7 +701,8 @@ export function FloatingComposer({
     queuedMessages,
     route, routeComposerFileDrop, runtimeReady, setActiveThreadGoal, setActiveThreadGoalStatus,
     setComposerMenuOpen, setGoalInputMode, setGoalPanelOpen, setInput, setMode,
-    promptEnhance, slashCommandMenu, slashCommands,
+    prediction, promptEnhance, slashCommandMenu, slashCommands,
+    sourceConfirmingRef, onComposerSubmit,
     t, userInput
   }
   const composerActions = useFloatingComposerActions(actionContext)
@@ -642,6 +710,11 @@ export function FloatingComposer({
   const renderContext: FloatingComposerRenderContext = {
     ...actionContext,
     ...composerActions,
+    kunProviderGroups: composerModelGroups, rawProviderId: composerProviderId,
+    // Scoped composer projections do not own ADE's shared routing controls.
+    showSourceControl: !side && activeThreadIdOverride === undefined && !hideModelPicker &&
+      runtimeReady && adeComposerEnabled && ['chat', 'ade', 'write'].includes(route),
+    sourceConfirming, onSourceConfirmingChange, sourceSubmitRevision, onVoiceSend,
     BarChart3, Bot, FileText, FloatingComposerAboveInputStack, FloatingComposerAgentPicker, FloatingComposerAttachments, FloatingComposerContextCapacity, FloatingComposerExecutionPicker,
     FloatingComposerApprovalPanel,
     FloatingComposerFileMentionMenu, FloatingComposerIsolationPicker, FloatingComposerModelPicker, FloatingComposerQueuedMessages, FloatingComposerSlashCommandMenu, FloatingComposerTaskProfile, FloatingComposerTaskSurfacePicker, FloatingComposerUsageHistory, FloatingComposerUserInputPanel,
@@ -651,7 +724,7 @@ export function FloatingComposer({
     Square, Target, Trash2, TypeIcon, VoiceRecordingStrip, WorkspaceProjectPicker, X, activeThread,
     activeThreadGoal, activeThreadId, activeThreadTodos, adeComposer, adeComposerEnabled, attachmentUploadBusy, attachmentUploadEnabled, attachmentUploadError, attachments, busy, canChangeModel,
     canCompose, canEditComposer, canOpenComposerMenu, canOpenGoalPanel, canPickAttachment, canPickDesignReference, canPickFileReference,
-    canPickLocalFileReference, canSetGoalPanelDraft, canToggleAutoPlanBuildMode, canToggleGraphMode, canTogglePlanMode, canToggleWorktreeMode, clearActiveThreadGoal, compact, composerFastMode,
+    canPickLocalFileReference, canSetGoalPanelDraft, canToggleAutoPlanBuildMode, canToggleGraphMode, canTogglePlanMode, canToggleWorktreeMode, clearActiveThreadGoal, compact, composerFastMode, composerSpeedTier,
     composerMenuButtonRef, composerMenuOpen, composerMenuPanelRef, composerShellRef, composerModel, composerModelGroups: adeComposer.modelGroups ?? composerModelGroups, composerPickList: adeComposer.pickList ?? composerPickList, composerProviderId: adeComposer.modelGroupId ?? composerProviderId, composerReasoningEffort,
     ...collaboration,
     ...autopilot,
@@ -660,11 +733,16 @@ export function FloatingComposer({
     fileInputRef, fileMentions, fileReferenceEnabled, fileReferences, filteredSlashCommands, footerHint, formatCompactNumber, formatCost,
     formatPercent, formatTps, formatTtftSeconds, goalBannerLabel, goalElapsedLabel, goalInputMode, goalMenuChecked, goalPanelOpen,
     goalPanelRef, graphEnabled, graphPlanningNeedsCorrection, hideModelPicker, highlightedSlashCommand, i18n, input, isComposerDirectoryReference,
-    imageGenerationEnabled, imageGenerationAvailable, imageGenerationReason, mode, modelControlVariant, modelPickerMode, onComposerFastModeChange, onComposerModelChange: adeComposer.onModelChange ?? onComposerModelChange, onComposerReasoningEffortChange, onConfigureImageGeneration, onConfigureProviders, onDesignTaskProfileChange, onExecutionSettingsChange,
+    imageGenerationEnabled, imageGenerationAvailable, imageGenerationReason, mode, modelControlVariant, modelPickerMode, onComposerFastModeChange, onComposerSpeedTierChange, onComposerModelChange: adeComposer.onModelChange ?? onComposerModelChange, onComposerReasoningEffortChange, onConfigureImageGeneration, onConfigureProviders, onDesignTaskProfileChange, onExecutionSettingsChange,
     onComposerPersonaChange, codeAgentPresets, composerPersonaId, resolvedCodeAgentPresets,
     onRestoreQueuedMessageToComposer,
-    onReorderQueuedMessage: onReorderQueuedMessage ?? storeReorderQueuedMessage, onResumeQueuedMessages: onResumeQueuedMessages ?? storeResumeQueuedMessages,
-    onGuideQueuedMessage, onInterrupt, onOpenGraph, onOpenGraphChild, onPickAttachments, onRemoveAttachment, onRemoveContextChip, onRemoveFileReference,
+    onReorderQueuedMessage: onReorderQueuedMessage ?? storeReorderQueuedMessage,
+    onResumeQueuedMessages: resumeQueuedMessages && (() => {
+      if (sourceConfirmingRef.current) return
+      onComposerSubmit()
+      return resumeQueuedMessages()
+    }),
+    onGuideQueuedMessage: guideQueuedMessage, onInterrupt, onOpenGraph, onOpenGraphChild, onPickAttachments, onRemoveAttachment, onRemoveContextChip, onRemoveFileReference,
     onRemoveQueuedMessage, onToggleWorktreeMode, onWorktreeBranchChange, openSettings, orchestration, pendingUserInputBlock, placeholder, primaryActionDisabled,
     primaryActionLabel, primaryActionLoading, promptEnhance, queuedMessages,
     pendingApprovals,

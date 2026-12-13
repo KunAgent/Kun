@@ -7,6 +7,7 @@ import type {
 import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
 import type { TurnService } from './turn-service.js'
 import { sessionEventExists } from '../adapters/session-event-query.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 /**
  * Bookkeeping slower than this is reported to kun logs. The HTTP route has
@@ -139,6 +140,3 @@ function aborted(signal: AbortSignal): Promise<void> {
   })
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

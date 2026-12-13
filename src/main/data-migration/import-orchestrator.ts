@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import {
   asRecord,
   conflictResolutions,
@@ -17,9 +17,6 @@ import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AppSettingsV1 } from '../../shared/app-settings'
 import {
-  DATA_MIGRATION_MAX_METADATA_BYTES,
-  DataMigrationThreadCatalogEntrySchema,
-  DataMigrationWorkspaceCatalogEntrySchema,
   type DataMigrationImportPlan,
   type DataMigrationManifestV1,
   type DataMigrationPackageEntry,
@@ -27,8 +24,7 @@ import {
   type DataMigrationReport,
   type DataMigrationThreadCatalogEntry,
   type DataMigrationWorkspaceCatalogEntry,
-  type PackageRelativePath,
-  parsePackageRelativePath
+  type PackageRelativePath
 } from '../../shared/data-migration'
 import { DataMigrationErrorSchema } from '../../shared/data-migration'
 import type { JsonSettingsStore } from '../settings-store'
@@ -55,12 +51,11 @@ import {
 import {
   DataMigrationImportTransactionCoordinator,
   type ImportApplicationMutationStep,
-  type RuntimeMigrationCommitResult,
   type RuntimeMigrationTransactionClient,
   type StagedWorkspaceCommit
 } from './import-transaction'
 import { verifyKunpackPackage } from './kunpack-container'
-import { extractZip64ArchiveEntries, readZip64Directory, readZip64EntryBuffer } from './kunpack-zip'
+import { extractZip64ArchiveEntries, readZip64Directory } from './kunpack-zip'
 import type { MigrationJournalStore } from './transaction-journal'
 import { stageWorkspaceImport } from './workspace-staging'
 

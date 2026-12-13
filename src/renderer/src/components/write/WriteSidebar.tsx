@@ -36,10 +36,8 @@ type Props = {
 }
 
 /**
- * Work sidebar, shaped like Code's: mode menu and primary actions, the
- * cross-space entries (产物、论文), then the space you are in and its map —
- * 会话 / 资料 / 文件, all visible at once. Spaces are folders; the global
- * paper library is not part of the current Work space.
+ * Work sidebar: primary actions, space, sessions and files. Library routes
+ * and phone layouts do not mount the Work rail, so keep their original links.
  */
 export function WriteSidebar({
   activeView,
@@ -58,9 +56,11 @@ export function WriteSidebar({
   const deleteClawChannel = useChatStore((s) => s.deleteClawChannel)
   const runtimeReady = useChatStore((s) => s.runtimeConnection === 'ready')
   const loadWriteSettings = useWriteWorkspaceStore((s) => s.loadWriteSettings)
-  const papersActive = useChatStore((s) => s.route === 'papers')
+  const route = useChatStore((s) => s.route)
+  const papersActive = route === 'papers'
   const workspaceRoot = useWriteWorkspaceStore((s) => s.workspaceRoot)
   const remoteMobile = useRemoteMobileLayout()
+  const hasWorkRail = route === 'write' && !remoteMobile
   const actions = useWorkDirectoryActions()
   const { whiteboardCreation, entryDialog, setEntryDialog } = actions
   const [newMenu, setNewMenu] = useState(false)
@@ -96,6 +96,7 @@ export function WriteSidebar({
     <>
       <SidebarFrame
         title={t('appName')}
+        showDailyNotes={!hasWorkRail}
         footer={
           <SidebarStandardFooter
             focusModeEnabled={focusModeEnabled}
@@ -121,11 +122,14 @@ export function WriteSidebar({
               <hr /><button type="button" role="menuitem" onClick={() => importLatex('folder')}><FolderOpen size={15} />{t('latexImportFolder')}</button>
               <button type="button" role="menuitem" onClick={() => importLatex('zip')}><FileArchive size={15} />{t('latexImportZip')}</button></> : null}
           </div> : null}
-          {/* Artifacts span spaces, so the entry sits above the space switcher. */}
-          <nav className="work-sidebar-nav" aria-label={t('artifactsNav')}>
-            <WorkArtifactsSection workspaceRoot={workspaceRoot} />
-          </nav>
-          {remoteMobile ? null : <WorkPapersSection />}
+          {!hasWorkRail ? (
+            <>
+              <nav className="work-sidebar-nav" aria-label={t('artifactsNav')}>
+                <WorkArtifactsSection workspaceRoot={workspaceRoot} />
+              </nav>
+              {remoteMobile ? null : <WorkPapersSection />}
+            </>
+          ) : null}
           <WorkSpaceSwitcher onAddSpace={() => void actions.pickWriteWorkspace()} />
         </div>
 

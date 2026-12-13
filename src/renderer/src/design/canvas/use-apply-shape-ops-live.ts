@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
 import { collectAssistantTextForTurn, threadHasPendingRuntimeWork } from '../../store/chat-store-runtime-helpers'
-import { applyCanvasOpBlocks, applyCanvasOpsSince, extractCanvasOpBlocksFromValue, setLastCanvasOpErrors } from './apply-shape-ops'
+import { setLastCanvasOpErrors } from './apply-shape-ops'
 import { useCanvasSelectionStore } from './canvas-selection-store'
 import { useCanvasShapeStore } from './canvas-shape-store'
 import type { ExecuteOpsOptions, OpError } from './shape-ops'
@@ -10,7 +10,6 @@ import { useDesignAssistantStore } from '../design-assistant-store'
 import { useDesignWorkspaceStore } from '../design-workspace-store'
 import { sendCanvasTurnReceipt } from './canvas-receipt-sender'
 import {
-  applySvgArtifactToolBlock,
   applySvgToolBlockWithQueue,
   type SvgArtifactRequestHandler
 } from './svg-artifact-tool-replay'
@@ -21,15 +20,13 @@ import {
   materializeActiveGeneratedImages as materializeCanvasGeneratedImages,
   type CanvasTurnStreamingContext
 } from './canvas-turn-streaming'
-import { dispatchCanvasExportToolBlock, type CanvasAgentExportRequestHandler } from './canvas-export-tool-replay'
-import { isDesignMotionRendererToolName } from './motion-ops'
+import { type CanvasAgentExportRequestHandler } from './canvas-export-tool-replay'
 import {
   applyCanvasToolBlock
 } from './apply-canvas-tool-block'
 import type { GeneratedImageFallbackTarget } from './canvas-generated-image-replay'
 import { imageGenerationPlaceholderShapeId } from './canvas-image-generation-progress'
 import type {
-  PptCanvasProjectionOpenRequest,
   PptCanvasProjectionOptions
 } from './ppt-canvas-projection'
 import {
@@ -45,13 +42,10 @@ import {
 import { applyDurableCanvasOpsSince, replayIdleCanvasToolBlocks, replayIdleCodeCanvas,
   replayIdleDesignCanvas } from './canvas-design-idle-replay'
 import {
-  commitReadyCanvasReplayBarriers,
   activeCanvasUserId,
   captureCanvasGeneratedImageFallback,
-  dispatchNextPendingScreen,
   enqueueCanvasTurnScreens,
   ensureCanvasReplayBarrier,
-  hasDispatchedScreenFollowup,
   placeLiveCanvasTurnImages,
   recordReadyCanvasReplayWatermarks,
   markFailedSvgForRetry,

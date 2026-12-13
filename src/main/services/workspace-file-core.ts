@@ -1,42 +1,28 @@
-import { BrowserWindow, clipboard, dialog } from 'electron'
 import {
   mkdir,
   open as openFile,
   readFile,
   readdir,
   rename,
-  rm,
   stat,
   unlink,
   writeFile
 } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type {
-  WorkspaceClipboardImageSavePayload,
-  WorkspaceClipboardImageSaveResult,
-  ClipboardImageReadResult,
   WorkspaceDirectoryCreatePayload,
   WorkspaceDirectoryCreateResult,
   WorkspaceDirectoryListResult,
   WorkspaceDirectoryTarget,
-  WorkspaceEntryDeletePayload,
-  WorkspaceEntryDeleteResult,
-  WorkspaceEntryRenamePayload,
-  WorkspaceEntryRenameResult,
   WorkspaceFileCreatePayload,
   WorkspaceFileCreateResult,
   WorkspaceFileReadPayload,
   WorkspaceFileReadResult,
-  WorkspaceFileResolveResult,
   WorkspaceFileTarget,
   WorkspaceFileWritePayload,
   WorkspaceFileWriteResult,
-  WorkspaceImageBytesSavePayload,
-  WorkspaceImageBytesSaveResult,
-  WorkspaceImagePickPayload,
-  WorkspaceImagePickResult,
   WorkspaceImageReadResult,
   WorkspacePdfReadResult
 } from '../../shared/workspace-file'
@@ -51,17 +37,13 @@ import {
 } from './workspace-image-conversion'
 import { decodeWorkspaceText } from './workspace-text-decoding'
 import {
-  canonicalPath,
   compareWorkspaceEntries,
   expandHomePath,
   extensionFromName,
-  normalizePathSeparators,
-  normalizeUserPath,
   pathExists,
   resolveOpenTargetPath,
   resolveTargetPathWithinWorkspace,
-  resolveWorkspaceDirectory,
-  validateEntryName
+  resolveWorkspaceDirectory
 } from './workspace-paths'
 
 export const MAX_FILE_PREVIEW_BYTES = WORKSPACE_TEXT_PREVIEW_HEAD_BYTES
@@ -185,17 +167,73 @@ export async function readWorkspaceFile(payload: WorkspaceFileReadPayload): Prom
   }
 }
 
+function isUncOrDevicePath(raw: string): boolean {
+  const cleaned = raw.trim().replace(/\0/g, '')
+  const unquoted =
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'")) ||
+    (cleaned.startsWith('`') && cleaned.endsWith('`'))
+      ? cleaned.slice(1, -1).trim()
+      : cleaned
+  return /^[\\/]{2}/.test(unquoted)
+}
+
 export async function readWorkspaceImage(
   payload: WorkspaceFileTarget
 ): Promise<WorkspaceImageReadResult> {
   try {
-    const targetPath = await resolveOpenTargetPath(payload.path, payload.workspaceRoot)
+    const workspaceRoot = payload.workspaceRoot?.trim()
+    if (!workspaceRoot) {
+      return { ok: false, message: 'Workspace root is required to read workspace images.' }
+    }
+    if (isUncOrDevicePath(payload.path) || isUncOrDevicePath(workspaceRoot)) {
+      return { ok: false, message: 'UNC network paths are not allowed for workspace images.' }
+    }
+    const targetPath = await resolveOpenTargetPath(payload.path, workspaceRoot)
+    return await readResolvedImage(targetPath)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code === 'OUTSIDE_WORKSPACE'
+      ? 'outside_workspace'
+      : readFailureCode(error)
+    return {
+      ok: false,
+      ...(code ? { code } : {}),
+      message: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+export function isLocalImagePreviewPath(path: string): boolean {
+  if (isUncOrDevicePath(path) || hasAsciiControlChar(path) || /[\u202a-\u202e\u2066-\u2069]/.test(path)) return false
+  if (!isAbsolute(path) || path.split(/[\\/]/).includes('..')) return false
+  if (process.platform === 'win32' && !/^[a-z]:[\\/][^:]*$/i.test(path)) return false
+  const ext = extensionFromName(path)
+  return ext !== '.svg' && (WORKSPACE_IMAGE_MIME_BY_EXT.has(ext) || CONVERTED_IMAGE_EXTENSIONS.has(ext))
+}
+
+export function expandLocalImagePreviewPath(path: string): string | null {
+  if (path.split(/[\\/]/).includes('..')) return null
+  const expanded = expandHomePath(path)
+  return isLocalImagePreviewPath(expanded) ? expanded : null
+}
+
+/** The caller must resolve the exact path and obtain consent before reading. */
+export async function readResolvedImage(targetPath: string): Promise<WorkspaceImageReadResult> {
+  try {
     const fileInfo = await stat(targetPath)
-    if (fileInfo.isDirectory()) {
-      return { ok: false, message: 'Cannot preview a directory.' }
+    if (!fileInfo.isFile()) {
+      return { ok: false, message: 'Path must point to a regular image file.' }
     }
 
-    const ext = extensionFromName(targetPath).toLowerCase()
+    const ext = extensionFromName(targetPath)
     if (CONVERTED_IMAGE_EXTENSIONS.has(ext)) {
       if (fileInfo.size > MAX_CONVERTED_IMAGE_SOURCE_BYTES) {
         return { ok: false, code: 'too_large', message: 'This image is too large to preview.' }
@@ -324,10 +362,8 @@ export async function createWorkspaceFile(
 ): Promise<WorkspaceFileCreateResult> {
   try {
     const targetPath = await resolveTargetPathWithinWorkspace(payload.path, payload.workspaceRoot)
-    await mkdir(dirname(targetPath), { recursive: true })
-    if (await pathExists(targetPath)) {
-      return { ok: false, message: 'File already exists.' }
-    }
+    if (!payload.requireExistingParent) await mkdir(dirname(targetPath), { recursive: true })
+    if (await pathExists(targetPath)) return { ok: false, code: 'already_exists', message: 'File already exists.' }
     await writeFile(targetPath, payload.content ?? '', { encoding: 'utf8', flag: 'wx' })
     return {
       ok: true,
@@ -335,10 +371,8 @@ export async function createWorkspaceFile(
       createdAt: new Date().toISOString()
     }
   } catch (error) {
-    return {
-      ok: false,
-      message: error instanceof Error ? error.message : String(error)
-    }
+    if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') return { ok: false, code: 'already_exists', message: 'File already exists.' }
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
 }
 
@@ -348,7 +382,7 @@ export async function createWorkspaceDirectory(
   try {
     const targetPath = await resolveTargetPathWithinWorkspace(payload.path, payload.workspaceRoot)
     if (await pathExists(targetPath)) {
-      return { ok: false, message: 'Directory already exists.' }
+      return { ok: false, code: 'already_exists', message: 'Directory already exists.' }
     }
     await mkdir(targetPath)
     return {
@@ -357,10 +391,8 @@ export async function createWorkspaceDirectory(
       createdAt: new Date().toISOString()
     }
   } catch (error) {
-    return {
-      ok: false,
-      message: error instanceof Error ? error.message : String(error)
-    }
+    if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') return { ok: false, code: 'already_exists', message: 'Directory already exists.' }
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
 }
 

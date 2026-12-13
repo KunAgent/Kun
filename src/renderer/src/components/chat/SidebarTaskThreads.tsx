@@ -1,6 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Archive, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleHelp, CornerUpLeft, Split, Square, Trash2 } from 'lucide-react'
+import {
+  Archive,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CornerUpLeft,
+  Split,
+  Square,
+  Trash2
+} from 'lucide-react'
+import { KubaiCircleHelp as CircleHelp } from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { useActivityStore } from '../../store/activity-store'
 import { SidebarActivityIndicator } from '../sidebar/SidebarActivityIndicator'
@@ -10,6 +21,7 @@ import type { ListExitController, ListExitEntry } from '../sidebar/use-list-exit
 import type { SidebarThreadActivity } from './sidebar-project-selectors'
 import { loadCollapsedTaskGroups, saveCollapsedTaskGroups, strongestTaskActivity, taskGroupCounts, taskGroupIsFinished } from './sidebar-task-threads'
 import { AgentIcon } from '../agent-icon'
+import { SidebarProjectExpansionControl } from './SidebarProjectExpansionControl'
 import { selectSidebarWorkerRows, type SidebarWorkerRow } from './sidebar-worker-rows'
 
 type SidebarTaskThreadsValue = {
@@ -182,7 +194,7 @@ export function TaskThreadChildren({ parentId, group }: { parentId: string; grou
         <TaskThreadRow thread={child} parentId={parentId} context={context} />
       </ListExitRow>
     ))}
-    {group.workers.length ? <WorkerRows workers={group.workers} labelled={group.children.length > 0} context={context} /> : null}
+    {group.workers.length ? <WorkerRows key={parentId} workers={group.workers} labelled={group.children.length > 0} context={context} /> : null}
   </div>
 }
 
@@ -190,13 +202,21 @@ const WORKER_END_LABEL: Partial<Record<SidebarThreadActivity, string>> = {
   failed: 'sidebarThreadFailed', 'awaiting-input': 'sidebarThreadAwaitingInput'
 }
 
+const INITIAL_WORKERS = 3
+const WORKER_BATCH = 5
+
 function WorkerRows({ workers, labelled, context }: { workers: SidebarWorkerRow[]; labelled: boolean; context: SidebarTaskThreadsValue }): ReactElement {
   const { t } = useTranslation('common')
+  const [limit, setLimit] = useState(INITIAL_WORKERS)
+  const hidden = workers.slice(limit)
+  const failed = hidden.filter(worker => worker.activity === 'failed').length
+  const nextCount = Math.min(WORKER_BATCH, hidden.length)
+  const showMore = () => setLimit(limit + nextCount)
   return <>
     {labelled || workers.length > 1 ? <div data-worker-group-label className="flex h-[22px] items-center gap-1.5 px-2 text-[11px] text-ds-faint">
       <Split className="h-3 w-3" strokeWidth={1.9} aria-hidden />{t('taskSuggestion.sidebar.workers', { count: workers.length })}
     </div> : null}
-    {workers.map((worker) => {
+    {workers.slice(0, limit).map((worker) => {
       const active = context.activeThreadId === worker.threadId
       const indicator = worker.activity === 'running' || worker.activity === 'failed' || worker.activity === 'awaiting-input' ? worker.activity : null
       const endLabel = WORKER_END_LABEL[worker.activity]
@@ -225,5 +245,11 @@ function WorkerRows({ workers, labelled, context }: { workers: SidebarWorkerRow[
         </span> : null}
       </div>
     })}
+    {workers.length > INITIAL_WORKERS ? <div className="flex flex-wrap items-center justify-between gap-x-1 pr-2">
+      <SidebarProjectExpansionControl nextThreadCount={nextCount} canLoadMore={false} loading={false}
+        canCollapse={limit > INITIAL_WORKERS} onShowMore={showMore} onLoadMore={showMore}
+        onCollapse={() => setLimit(INITIAL_WORKERS)} t={t} />
+      {failed > 0 ? <span className="text-[11.5px] text-ds-status-danger">{t('dispatchIntent.group.failed', { count: failed })}</span> : null}
+    </div> : null}
   </>
 }

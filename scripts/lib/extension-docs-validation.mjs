@@ -69,11 +69,13 @@ export async function validateExtensionDocumentation(root) {
   }
 
   for (const [readme, expected] of [
-    ['README.md', 'docs/extensions/README.md'],
-    ['README.en.md', 'docs/extensions/README.en.md']
+    ['README.md', 'docs/extensions/README.en.md'],
+    ['README.zh-CN.md', 'docs/extensions/README.md']
   ]) {
     const text = await readFile(join(root, readme), 'utf8')
-    if (!text.includes(expected)) problems.push(`${readme} does not link to ${expected}`)
+    if (!markdownLinkTargets(parseMarkdown(text).outside).some((target) => target === expected || target === `./${expected}`)) {
+      problems.push(`${readme} does not link to ${expected}`)
+    }
   }
 
   const sdkPackages = await inspectPublicSdkPackages(root)
@@ -422,14 +424,16 @@ function stripInlineHtmlTags(value) {
   return result
 }
 
+function markdownLinkTargets(markdownOutsideCode) {
+  return [
+    ...[...markdownOutsideCode.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/gu)].map((match) => match[1]),
+    ...[...markdownOutsideCode.matchAll(/^\[[^\]]+\]:\s*(\S+)/gmu)].map((match) => match[1])
+  ]
+}
+
 export async function validateMarkdownLinks(name, path, markdown, markdownByPath) {
   const problems = []
-  const { outside } = parseMarkdown(markdown)
-  const targets = [
-    ...[...outside.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/gu)].map((match) => match[1]),
-    ...[...outside.matchAll(/^\[[^\]]+\]:\s*(\S+)/gmu)].map((match) => match[1])
-  ]
-  for (const rawTarget of targets) {
+  for (const rawTarget of markdownLinkTargets(parseMarkdown(markdown).outside)) {
     let target = rawTarget.trim().replace(/^<|>$/gu, '')
     target = target.split(/\s+["']/u, 1)[0]
     if (!target || /^(?:https?:|mailto:|app:)/iu.test(target)) continue

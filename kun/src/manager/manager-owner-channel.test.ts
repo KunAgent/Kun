@@ -39,11 +39,11 @@ function registration(input: {
   }
 }
 
-function handle(slots: RuntimeRegistration[]) {
+function handle(slots: RuntimeRegistration[], discoveryPid?: number) {
   return {
     beginDrain: vi.fn(),
     close: vi.fn(async () => undefined),
-    discovery: { appOwner: owner },
+    discovery: { appOwner: owner, ...(discoveryPid !== undefined ? { pid: discoveryPid } : {}) },
     state: {
       snapshot: () => slots.map((item) => ({
         registration: item,
@@ -92,6 +92,28 @@ describe('manager owner-loss drain', () => {
       fetchImpl: (async () => new Response(null, { status: 204 })) as typeof fetch
     })
     expect(manager.close).toHaveBeenCalledOnce()
+  })
+
+  it.each(['owned', 'all'] as const)('does not self-wait on a co-hosted Runtime sharing Manager PID (wait: %s)', async (wait) => {
+    const coHostedRuntime = registration({ pid: process.pid, appOwner: owner, instanceId: 'cohosted' })
+    const fetchImpl = vi.fn(async () => { throw new Error('should not HTTP-shutdown co-hosted runtime') })
+    await expect(drainManagerAfterOwnerLoss(handle([coHostedRuntime], process.pid), {
+      deadlineMs: 2_000,
+      wait,
+      fetchImpl: fetchImpl as unknown as typeof fetch
+    })).resolves.toBeUndefined()
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('still waits on external live Runtimes even when a co-hosted Runtime is registered', async () => {
+    const coHostedRuntime = registration({ pid: 999_999, appOwner: owner, instanceId: 'cohosted' })
+    const externalRuntime = registration({ pid: process.pid, appOwner: owner, instanceId: 'external' })
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }))
+    await expect(drainManagerAfterOwnerLoss(handle([coHostedRuntime, externalRuntime], 999_999), {
+      deadlineMs: 40,
+      fetchImpl: fetchImpl as unknown as typeof fetch
+    })).rejects.toThrow(/Owned Runtime remained alive/)
+    expect(fetchImpl).toHaveBeenCalledOnce()
   })
 })
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
-import { LoaderCircle, Mic, Square, X } from 'lucide-react'
+import { LoaderCircle, Square, X } from 'lucide-react'
+import { KubaiMic as Mic } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { useSpeechToTextSettings, useVoiceDictation } from '../chat/use-voice-dictation'
 import { shouldShowVoiceDictation } from '../chat/floating-composer-policy'

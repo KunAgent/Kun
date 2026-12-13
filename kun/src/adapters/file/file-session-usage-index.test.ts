@@ -6,6 +6,13 @@ import { emptyUsageSnapshot, type UsageSnapshot } from '../../contracts/usage.js
 import type { UsageEvent } from '../../contracts/events.js'
 import type { SessionLatestUsageSnapshot, SessionUsageRecord } from '../../ports/session-store.js'
 import { FileSessionStore } from './file-session-store.js'
+import { compactUsageEventsJsonlFile } from './file-session-jsonl.js'
+import { RuntimeEventRecorder } from '../../services/runtime-event-recorder.js'
+import { InMemoryEventBus } from '../in-memory-event-bus.js'
+import { UsageService, buildModelUsageResponse, buildThreadUsageResponse, buildTurnUsageResponse } from '../../services/usage-service.js'
+import { withHarnessUsageLedger } from '../../runtime/harness-usage-ledger.js'
+import { CodexEventMapper } from '../../runtime/codex/codex-event-mapper.js'
+import { usageRecordsFromRows, usageRowFromEvent } from '../hybrid/hybrid-thread-support.js'
 import {
   loadLatestUsageSnapshotsFromIndex,
   loadUsageRecordsFromIndex
@@ -73,6 +80,67 @@ describe('FileSessionStore usage index', () => {
 
   afterEach(async () => {
     await rm(root, { recursive: true, force: true })
+  })
+
+  it('replays and reopens scoped Codex counters without double counting or rescanning a warm turn', async () => {
+    const now = '2026-08-21T10:00:00.000Z'
+    let seq = 0
+    const openLedger = () => {
+      const live = new UsageService()
+      const events = new RuntimeEventRecorder({ sessionStore: store, eventBus: new InMemoryEventBus(),
+        allocateSeq: () => ++seq, nowIso: () => now })
+      return { live, events: withHarnessUsageLedger(events, { usage: live, mode: 'increment', harnessId: 'codex', sessionStore: store }) }
+    }
+    let ledger = openLedger()
+    const send = async (threadId: string, session: string, accountId: string, total: number, last: number, providerId = 'provider-a') => {
+      const mapper = new CodexEventMapper({ threadId, turnId: 'turn-a', codexThreadId: session, model: 'synthetic' })
+      const counts = (n: number) => ({ inputTokens: n * 0.8, outputTokens: n * 0.2, cachedInputTokens: n * 0.4, totalTokens: n })
+      for (const draft of mapper.mapNotification('thread/tokenUsage/updated', {
+        threadId: session, tokenUsage: { last: counts(last), total: counts(total) }
+      })) if (draft.kind === 'usage') await ledger.events.record({ ...draft, providerId, accountId })
+    }
+    const replayReads = vi.spyOn(store, 'loadUsageCheckpoints')
+    await send('thread-a', 'epoch-a', 'account-a', 100, 100)
+    const coldReads = replayReads.mock.calls.length
+    expect(coldReads).toBeGreaterThan(0)
+    await send('thread-a', 'epoch-a', 'account-a', 160, 60)
+    await send('thread-a', 'epoch-a', 'account-a', 110, 10)
+    await send('thread-a', 'epoch-a', 'account-a', 160, 60)
+    expect(replayReads).toHaveBeenCalledTimes(coldReads)
+    expect(ledger.live.forThread('thread-a').totalTokens).toBe(160)
+    await send('thread-a', 'epoch-b', 'account-a', 20, 20)
+    await send('thread-a', 'epoch-b', 'account-b', 20, 20)
+    await send('thread-a', 'epoch-b', 'account-b', 20, 20, 'provider-b')
+    await send('thread-b', 'epoch-a', 'account-a', 100, 100)
+    const read = () => store.loadUsageRecords()
+    const before = await read()
+    expect(before.map((record) => [record.threadId, record.providerId, record.accountId, record.usage.totalTokens])).toEqual([
+      ['thread-a', 'provider-a', 'account-a', 100], ['thread-a', 'provider-a', 'account-a', 60],
+      ['thread-a', 'provider-a', 'account-a', 20], ['thread-a', 'provider-a', 'account-b', 20],
+      ['thread-a', 'provider-b', 'account-b', 20], ['thread-b', 'provider-a', 'account-a', 100]
+    ])
+    const path = join(root, 'threads', 'thread-a', 'events.jsonl')
+    await compactUsageEventsJsonlFile(path, { nowIso: '2026-10-21T10:00:00.000Z', retentionDays: 1, maxRecordBytes: 64_000 })
+    for (let replay = 0; replay < 2; replay += 1) {
+      const canonical = (await store.loadEventsSince('thread-a', 0)).flatMap((event) => event.kind === 'usage' ? [usageRowFromEvent(event)] : [])
+      expect(usageRecordsFromRows([...canonical, ...canonical]).map((record) => record.usage.totalTokens)).toEqual([100, 60, 20, 20, 20])
+    }
+    store = new FileSessionStore({ dataDir: root })
+    await read() // Validate the existing index once before simulating a live reconnect.
+    const coldEventReads = vi.spyOn(store, 'iterateEventsSince')
+    ledger = openLedger()
+    await send('thread-a', 'epoch-a', 'account-a', 160, 60)
+    expect(coldEventReads).not.toHaveBeenCalled()
+    expect(await read()).toEqual(before)
+    expect(ledger.live.forThread('thread-a').totalTokens).toBe(220)
+    const projected = before.map((record) => ({ ...record, workspace: record.threadId === 'thread-a' ? '/repo/a' : '/repo/b' }))
+    const projects = buildModelUsageResponse(projected, { groupBy: 'model', from: now.slice(0, 10), to: now.slice(0, 10), timezone: 'UTC', scope: 'all' })
+    const threads = buildThreadUsageResponse(projected)
+    expect(projects.projects?.map((project) => project.total_tokens)).toEqual([220, 100])
+    expect(threads.totals.total_tokens).toBe(projects.totals.total_tokens)
+    expect(threads.buckets[0]?.quota_account).toEqual({ provider_id: 'provider-b', account_id: 'account-b' })
+    expect(buildTurnUsageResponse(projected, { groupBy: 'turn', threadId: 'thread-a' }).totals)
+      .toMatchObject({ input_tokens: 176, output_tokens: 44, cached_tokens: 88, total_tokens: 220 })
   })
 
   it('answers a ranged query from the index without replaying the full event log', async () => {

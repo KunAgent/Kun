@@ -44,38 +44,3 @@ export function resolveWorkCalloutType(typeRaw: string): string {
   return CALLOUT_ALIAS_INDEX.get(typeRaw.toLowerCase()) ?? 'note'
 }
 
-/** Legal callout marker type (charset check only, not the alias table). */
-export const WORK_CALLOUT_TYPE_RE = /^[A-Za-z0-9_-]+$/
-
-/**
- * HTML allowlist shared by DOMPurify (editor NodeViews) and rehype-sanitize
- * (export pipeline). Everything else — script/style/form/iframe, all `on*`
- * attributes — is stripped.
- */
-export const WORK_HTML_ALLOWED_TAGS = [
-  'div', 'center', 'p', 'span', 'img', 'br', 'kbd', 'sub', 'sup', 'u', 'mark',
-  'details', 'summary', 'b', 'strong', 'i', 'em', 's', 'del', 'ins', 'table',
-  'thead', 'tbody', 'tr', 'th', 'td', 'caption', 'hr', 'a', 'font'
-] as const
-
-export const WORK_HTML_ALLOWED_ATTRS = [
-  'align', 'src', 'alt', 'title', 'width', 'height', 'colspan', 'rowspan',
-  'href', 'rel', 'target', 'color', 'face', 'size', 'open'
-] as const
-
-/** DOMPurify config used by editor NodeViews. */
-export const WORK_HTML_PURIFY_CONFIG = {
-  ALLOWED_TAGS: [...WORK_HTML_ALLOWED_TAGS],
-  ALLOWED_ATTR: [...WORK_HTML_ALLOWED_ATTRS],
-  FORBID_TAGS: ['script', 'style', 'form', 'iframe', 'object', 'embed', 'input', 'textarea'],
-  FORBID_ATTR: ['srcdoc', 'formaction'],
-  ALLOW_DATA_ATTR: false
-} as const
-
-/**
- * Pandoc-style inline-math rule: an opening `$` must be followed by a
- * non-space character; the closing `$` must be preceded by a non-space
- * character and must not be followed by a digit. `\$` never opens or closes.
- * Applied to mdast `text` nodes by `remarkInlineMathPandoc`.
- */
-export const WORK_INLINE_MATH_RE = /(?<![\\$])\$(?!\s)(?:[^\n$]|\\[\s\S])+?(?<!\s)\$(?!\d)/

@@ -1,8 +1,4 @@
 import type { HarnessGatewayBinding } from '../../kun/src/contracts/harness-gateway-binding.js'
-import type { AppLocale } from './app-locales'
-import type { GuiUpdateChannel } from './gui-update'
-import type { KeyboardShortcutsConfigV1 } from './keyboard-shortcuts'
-import type { LocalWhisperDownloadSourceId } from './local-whisper'
 import type {
   ApprovalPolicy,
   ApprovalReviewer,
@@ -11,7 +7,6 @@ import type {
 import type { ComputerUseMode } from '../../kun/src/contracts/capabilities.js'
 import type { BrowserUseMode } from './browser-use'
 import type { ModelEndpointFormat } from '../../kun/src/contracts/model-endpoint-format.js'
-import type { ToolOutputLimitsConfig } from '../../kun/src/contracts/tool-output-limits.js'
 import type {
   ApprovalReviewModelSelection
 } from '../../kun/src/contracts/approval-review-config.js'
@@ -26,6 +21,7 @@ import {
   KunMcpSearchSettingsV1,
   KunMusicGenerationSettingsV1,
   KunProjectConfigSettingsV1,
+  KunComposerPredictionSettingsV1,
   KunPromptOptimizationSettingsV1,
   KunRuntimeTuningSettingsV1,
   KunSpeakSettingsV1,
@@ -502,6 +498,7 @@ export type KunRuntimeSettingsV1 = {
   speak: KunSpeakSettingsV1
   /** Text-to-speech provider exposed to agents as generate_speech. */
   textToSpeech: KunTextToSpeechSettingsV1
+  composerPrediction: KunComposerPredictionSettingsV1
   /** Model + prompt used by the composer prompt optimization button. */
   promptOptimization: KunPromptOptimizationSettingsV1
   /** Music generation provider exposed to agents as generate_music. */

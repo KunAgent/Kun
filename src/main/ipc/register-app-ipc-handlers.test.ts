@@ -265,19 +265,21 @@ describe('registerAppIpcHandlers security and provider', () => {
   it('bypasses cache for development reload commands and keeps packaged reloads ordinary', async () => {
     const reload = vi.fn()
     const reloadIgnoringCache = vi.fn()
-    const contents = { reload, reloadIgnoringCache }
+    const mainFrame = { processId: 10, routingId: 20, url: 'http://127.0.0.1:5173/index.html' }
+    const contents = { id: 7, mainFrame, reload, reloadIgnoringCache }
     const mainWindow = { isDestroyed: () => false, webContents: contents }
+    const trustedEvent = { sender: contents, senderFrame: mainFrame }
     registerAppIpcHandlers(registerOptions({ getMainWindow: () => mainWindow as never }))
     const handler = handlers.get('desktop:command')
 
     vi.stubEnv('ELECTRON_RENDERER_URL', 'http://127.0.0.1:5173')
-    await handler?.({ sender: contents }, 'reload')
+    await handler?.(trustedEvent, 'reload')
     expect(reloadIgnoringCache).toHaveBeenCalledOnce()
     expect(reload).not.toHaveBeenCalled()
 
     reloadIgnoringCache.mockClear()
     vi.stubEnv('ELECTRON_RENDERER_URL', '')
-    await handler?.({ sender: contents }, 'reload')
+    await handler?.(trustedEvent, 'reload')
     expect(reload).toHaveBeenCalledOnce()
     expect(reloadIgnoringCache).not.toHaveBeenCalled()
   })
@@ -514,6 +516,80 @@ describe('registerAppIpcHandlers security and provider', () => {
     expect(electronMock.writeText).toHaveBeenCalledWith('kun_local_secret-value')
     expect(JSON.stringify(result)).not.toContain('kun_local_secret-value')
     expect(result).toEqual({ ok: true, status: 200, copied: true, credential: { configured: true } })
+  })
+
+  it('rejects untrusted senders across privileged IPC handler modules while keeping RemoteClientSender working', async () => {
+    const { RemoteClientSender, remoteInvokeEvent } = await import('../remote/remote-sender')
+    const { registerAppStorageCleanupIpcHandlers } = await import('./register-app-storage-cleanup-ipc-handlers')
+    const mainFrame = { processId: 10, routingId: 20, url: 'http://127.0.0.1:5173/index.html' }
+    const contents = { id: 7, mainFrame }
+    const mainWindow = { isDestroyed: () => false, webContents: contents }
+    const untrustedEvent = { sender: { id: 99 }, senderFrame: { processId: 90, routingId: 91, url: 'https://untrusted.example' } }
+    const applySettingsPatch = vi.fn(async () => settings())
+    const saveSettingsPatch = vi.fn(async () => settings())
+    const opts = registerOptions({
+      getMainWindow: () => mainWindow as never,
+      applySettingsPatch,
+      saveSettingsPatch
+    })
+    registerAppIpcHandlers(opts)
+    registerAppStorageCleanupIpcHandlers(opts)
+
+    const privilegedChannels: Array<[string, unknown[]]> = [
+      ['settings:set', [{ theme: 'dark' }]],
+      ['settings:save-silent', [{ locale: 'zh' }]],
+      ['settings:open-config-file', []],
+      ['claude-subscription:sdk-install', []],
+      ['kun:config:read', []],
+      ['kun:config:write', ['{}', '']],
+      ['kun:project-config:write', [{ workspaceRoot: '/tmp', content: '{}' }]],
+      ['kun:project-config:trust', [{ workspaceRoot: '/tmp', trusted: false }]],
+      ['storage-cleanup:status', []],
+      ['storage-cleanup:run', [{ olderThanDays: 30, itemIds: ['x'] }]],
+      ['colab:get-snapshot', []],
+      ['colab:session:start', [{}]],
+      ['colab:port-forward:start', [{ sessionId: 's1', remotePort: 7860 }]],
+      ['git:branches', ['/tmp']],
+      ['git:switch-branch', [{ workspaceRoot: '/tmp', branch: 'main' }]],
+      ['worktree:acquire', [{ projectPath: '/tmp' }]],
+      ['editor:open-path', [{ path: '/tmp', editorId: 'vscode' }]],
+      ['file:read-workspace', [{ path: 'a.txt', workspaceRoot: '/tmp' }]],
+      ['file:read-workspace-image', [{ path: 'a.png', workspaceRoot: '/tmp' }]],
+      ['file:write-workspace', [{ path: 'a.txt', workspaceRoot: '/tmp', content: 'x' }]],
+      ['clipboard:read-image', []],
+      ['shell:open-external', ['https://example.com']],
+      ['desktop:command', ['copy']],
+      ['write:authorize-prototype', [{ path: 'a.html', workspaceRoot: '/tmp' }]],
+      ['write:open-prototype', [{ path: 'a.html', workspaceRoot: '/tmp' }]],
+      ['gui:update-install', []],
+      ['workflow:run', ['wf-1']],
+      ['codex:auth:start', [{ providerId: 'codex', useProxy: false }]],
+      ['grok:auth:browser', [{ providerId: 'grok', useProxy: false }]]
+    ]
+
+    for (const [channel, args] of privilegedChannels) {
+      await expect(handlers.get(channel)?.(untrustedEvent, ...args), channel)
+        .rejects.toThrow(/trusted workbench frame/)
+    }
+    expect(() => handlers.get('runtime:settings-sync-status:get')?.(untrustedEvent))
+      .toThrow(/trusted workbench frame/)
+    expect(applySettingsPatch).not.toHaveBeenCalled()
+    expect(saveSettingsPatch).not.toHaveBeenCalled()
+
+    // Direct call to protectedExecutionSettings also rejects untrusted non-execution patches.
+    const { protectedExecutionSettings } = await import('./protected-execution-settings')
+    const { NativeDialogCoordinator } = await import('../native-dialog-coordinator')
+    const guard = protectedExecutionSettings(opts, new NativeDialogCoordinator())
+    const persist = vi.fn(async () => settings())
+    await expect(guard(untrustedEvent as never, { theme: 'dark' }, persist))
+      .rejects.toThrow(/trusted workbench frame/)
+    expect(persist).not.toHaveBeenCalled()
+
+    // Authenticated RemoteClientSender remains accepted as a workbench-equivalent sender.
+    const remoteSender = new RemoteClientSender('client-1', vi.fn())
+    const remoteEvent = remoteInvokeEvent(remoteSender)
+    await expect(handlers.get('settings:set')?.(remoteEvent, { theme: 'dark' })).resolves.toEqual(settings())
+    expect(applySettingsPatch).toHaveBeenCalledWith({ theme: 'dark' })
   })
 
 })

@@ -248,7 +248,9 @@ export class TurnBudgetGate {
    * preserving the main request's existing atomic reservation.
    */
   async recheckReservedMainModelRequest(threadId: string, turnId: string): Promise<'allow' | 'blocked'> {
-    const current = await this.deps.threadStore.get(threadId)
+    const current = this.deps.threadStore.getMetadata
+      ? await this.deps.threadStore.getMetadata(threadId)
+      : await this.deps.threadStore.get(threadId)
     if (!current) return 'blocked'
     return this.check(current, threadId, turnId, { reserveModelRequest: false })
   }

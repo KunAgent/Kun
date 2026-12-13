@@ -20,6 +20,7 @@ type Slot = {
 
 type Observer = {
   websocket: boolean
+  transportInterrupted: () => boolean
   frame: (event: Record<string, unknown>) => void
   finish: (success: boolean) => void
 }
@@ -86,7 +87,8 @@ export class CodexTransport {
   private retryAt = 0
 
   async prepare(config: CompatModelClientConfig, request: ModelRequest, url: string,
-    headers: Record<string, string>, body: Record<string, unknown>, fullBytes: number, initial: boolean) {
+    headers: Record<string, string>, body: Record<string, unknown>, fullBytes: number,
+    webSocketMode: 'initial' | 'reconnect' | 'disabled', fallbackReason?: string) {
     // Billing metadata can infer "subscription" from a URL alone. Transport
     // eligibility requires the actual ChatGPT preset AND subscription auth.
     if (config.codexTransport === 'http' || config.presetSource !== 'codex' ||
@@ -119,18 +121,21 @@ export class CodexTransport {
       metrics.strategy = 'http-fallback'
       // A custom fetch or proxy can carry its own egress/credential policy.
       // Always keep those requests on their configured transport.
-      if (!initial) metrics.reason = 'retry'
-      else if (!wsHeaders || config.fetchImpl || config.modelProxyUrl?.trim() ||
+      if (webSocketMode === 'disabled') {
+        metrics.reason = fallbackReason ?? 'retry'
+        if (fallbackReason && !request.abortSignal.aborted) cooldown()
+      } else if (!wsHeaders || config.fetchImpl || config.modelProxyUrl?.trim() ||
                process.env.NODE_USE_ENV_PROXY === '1' || process.execArgv.includes('--use-env-proxy') ||
                process.env.NODE_OPTIONS?.includes('--use-env-proxy')) {
         metrics.reason = 'custom_transport'
-      } else if (Date.now() < this.retryAt) metrics.reason = 'cooldown'
-      else if (old?.socket && old.socket.readyState !== 1) metrics.reason = 'disconnected'
+      } else if (webSocketMode === 'initial' && Date.now() < this.retryAt) metrics.reason = 'cooldown'
       // Kun can insert an empty assistant message before a tool call. When
       // the old input still matches, keep the socket but start a full chain
       // so the provider sees that exact message in its original position.
-      else if (!old?.previous || plan.delta || plan.reason === 'output_changed') {
-        socket = old?.socket
+      else if (webSocketMode === 'reconnect' || !old?.previous || plan.delta || plan.reason === 'output_changed') {
+        // A retry must open a new session and resend the full request, even
+        // if a concurrent request has populated this thread's idle slot.
+        socket = webSocketMode === 'initial' && old?.socket?.readyState === 1 ? old.socket : undefined
         // Serialize before the asynchronous handshake so the exact snapshot
         // used for comparison is also the one submitted.
         const smaller = metrics.incrementalBytes !== undefined && metrics.incrementalBytes < fullBytes
@@ -142,8 +147,9 @@ export class CodexTransport {
             socket = await openCodexSocket(socketUrl, wsHeaders,
               normalizeModelStreamLimits(config.streamLimits).maxFrameBytes, request.abortSignal)
           } catch {
+            // No inference was sent. Let the request loop retry the upgrade
+            // before it opts into HTTP and starts the cooldown.
             metrics.reason = 'handshake_failed'
-            if (!request.abortSignal.aborted) cooldown()
           }
           metrics.connectMs = Math.round(performance.now() - start)
         }
@@ -170,13 +176,19 @@ export class CodexTransport {
     }
     const connected = socket
     const payload = frame
+    let interrupted = false
     return {
       metrics, finish,
+      transportInterrupted: () => interrupted,
       socket: connected && payload && wsHeaders ? {
         url: socketUrl, headers: wsHeaders, text: payload,
         ready: () => connected.readyState === 1,
         send: () => sendCodexFrame(connected, payload, request.abortSignal,
-          normalizeModelStreamLimits(config.streamLimits), normalizeStreamIdleTimeoutMs(config.streamIdleTimeoutMs), cooldown)
+          normalizeModelStreamLimits(config.streamLimits), normalizeStreamIdleTimeoutMs(config.streamIdleTimeoutMs),
+          (transportInterrupted) => {
+            interrupted = transportInterrupted === true
+            cooldown()
+          })
       } : undefined,
       observe(response: Response) {
         if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
@@ -185,6 +197,7 @@ export class CodexTransport {
         }
         observers.set(response.body, {
           websocket: !!connected,
+          transportInterrupted: () => interrupted,
           frame(event) {
             if (finished || observationFailed) return
             try {

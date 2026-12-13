@@ -1,23 +1,15 @@
-import { WRITE_PROTOTYPE_DEFAULT_PROMPT, WRITE_PROTOTYPE_MAX_TEXT_CHARS } from '@shared/write-prototype'
 import { PROTOTYPE_NAVIGATION_MARKUP_LINES } from '../../../../../kun/src/prompt/design-authoring-rules'
 import {
-  DESIGN_CRAFT_LINES,
-  DESIGN_DELIVERY_LINES,
-  DESIGN_RESIZE_RESPONSIVE_LINES,
   defaultFrameSizeForDesignTarget,
-  formatDesignContextLines,
   normalizeDesignTarget,
   type DesignContext
 } from "../design-context"
 import type { CanvasSnapshot } from "../canvas/canvas-snapshot"
-import { snapshotToCompactJson } from "../canvas/canvas-snapshot"
 import type { OpError } from "../canvas/shape-ops"
-import { useDesignSystemStore } from "../canvas/design-system-store"
-import type { DesignSystem, DesignToken } from "../canvas/design-system-types"
-import { takeLastLintFindings } from "../canvas/design-lint"
+import type { DesignSystem } from "../canvas/design-system-types"
 import type { DerivedTokens } from "../design-token-extract"
 import type { DesignContextLocation, DesignHtmlElementContext } from "../design-composer-context"
-import { formatDesignHtmlQualityFindings, type DesignHtmlQualityFinding } from "../design-html-quality"
+import { type DesignHtmlQualityFinding } from "../design-html-quality"
 
 /**
  * Render the design tokens already extracted from the live design (palette +
@@ -79,6 +71,8 @@ export type DesignTurnOptions = {
   /** Annotation-flattened image used as the edit reference without replacing the visible source. */
   imageEditReferencePath?: string
   designContext?: DesignContext
+  /** Present only for a page whose state allocation was decided before fanout. */
+  patternStates?: string[]
   /** Canvas mode only: current snapshot of the shape document for AI reasoning. */
   canvasSnapshot?: CanvasSnapshot
   /** Canvas mode only: Excalidraw sketch instead of ShapeOps. */
@@ -273,6 +267,7 @@ export type ParallelDesignPageJob = {
   relativePath: string
   designMdPath: string
   brief: string
+  patternStates?: string[]
   screenManifest: ScreenManifestEntry[]
 }
 

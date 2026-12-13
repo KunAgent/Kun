@@ -9,6 +9,11 @@ on:
       - 'src/main/computer-access/fullscreen.ts'
       - 'src/main/windows-installer-migration.payload-backup.test.ts'
       - 'src/main/windows-installer-migration.recovery-safety.test.ts'
+      - 'src/main/windows-installer-migration.restart.test.ts'
+      - 'src/main/windows-installer-migration.transaction.test.ts'
+      - 'src/main/windows-installer-migration.transaction.fixture.ts'
+      - 'src/main/windows-installer-file-contention.test.ts'
+      - 'src/main/windows-installer-pending-lease.test.ts'
       - 'build/windows-installer-migration*.ps1'
 
 permissions:
@@ -17,7 +22,7 @@ permissions:
 jobs:
   windows-paths:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,3 +36,7 @@ jobs:
           src/main/computer-access/viewer-window.test.ts
           src/main/windows-installer-migration.recovery-safety.test.ts
           src/main/windows-installer-migration.payload-backup.test.ts
+          src/main/windows-installer-migration.transaction.test.ts
+          src/main/windows-installer-migration.restart.test.ts
+          src/main/windows-installer-file-contention.test.ts
+          src/main/windows-installer-pending-lease.test.ts

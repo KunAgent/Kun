@@ -33,8 +33,11 @@ import type { AcpElicitFn } from './acp-elicitation.js'
 import {
   AcpApprovalMemo,
   AcpPendingPermissions,
+  acpCommandMemoKey,
+  acpEnvDigest,
   acpPermissionTargets,
   approvalRequestFromAcp,
+  findDisallowedAcpTerminalEnvName,
   pickPermissionOutcome,
   acpDecision,
   type AcpApproveFn
@@ -188,7 +191,7 @@ export class AcpClientHost {
     const parsed = parseAcpParams(AcpWriteTextFileParamsSchema, params, ACP_CLIENT_METHODS.fsWriteTextFile)
     const ctx = this.contextFor(parsed.sessionId)
     const abs = await resolveInside(ctx.writeRoots, parsed.path)
-    if (!this.memo.has(ctx.turnId, 'file', abs)) {
+    if (!this.memo.consume(ctx.turnId, 'file_write', abs)) {
       const approval = approvalRequestFromAcp(
         {
           params: {
@@ -278,12 +281,21 @@ export class AcpClientHost {
       ])
       const outcome = pickPermissionOutcome(parsed.options, decision)
       if (decision !== 'cancelled' && acpDecision(decision) === 'allow' && outcome.outcome.outcome === 'selected') {
-        // Later mediated calls against these targets skip a second prompt.
-        const targets = await acpPermissionTargets(parsed, (path) =>
-          resolveInside(ctx.writeRoots, path)
+        const selectedOptionId = outcome.outcome.optionId
+        const selectedOption = parsed.options.find(
+          (option) => option.optionId === selectedOptionId
         )
-        for (const target of targets) {
-          this.memo.mark(ctx.turnId, target.kind, target.target)
+        if (selectedOption?.kind === 'allow_once' || selectedOption?.kind === 'allow_always') {
+          const scope = selectedOption.kind === 'allow_always' ? 'always' : 'once'
+          // Later mediated calls against these exact targets skip a second prompt.
+          const targets = await acpPermissionTargets(
+            parsed,
+            (path) => resolveInside(ctx.writeRoots, path),
+            { defaultCwd: ctx.writeRoots[0] }
+          )
+          for (const target of targets) {
+            this.memo.mark(ctx.turnId, target.kind, target.target, scope)
+          }
         }
       }
       return outcome
@@ -305,12 +317,30 @@ export class AcpClientHost {
         rpcCode: ACP_RPC_ERROR.policyDenied
       })
     }
+    const envEntries = parsed.env ?? []
+    const disallowedEnv = findDisallowedAcpTerminalEnvName(envEntries)
+    if (disallowedEnv !== undefined) {
+      throw new AcpError(
+        'policy_denied',
+        `terminal environment variable is not allowed: ${disallowedEnv}`,
+        { rpcCode: ACP_RPC_ERROR.policyDenied }
+      )
+    }
+    const nulValueEntry = envEntries.find((entry) => entry.value.includes('\0'))
+    if (nulValueEntry) {
+      throw new AcpError(
+        'policy_denied',
+        `terminal environment variable contains NUL byte: ${nulValueEntry.name}`,
+        { rpcCode: ACP_RPC_ERROR.policyDenied }
+      )
+    }
     const args = parsed.args ?? []
-    const commandLine = [parsed.command, ...args].join(' ')
-    if (
-      !this.memo.has(ctx.turnId, 'command', parsed.command) &&
-      !this.memo.has(ctx.turnId, 'command', commandLine)
-    ) {
+    const argv = [parsed.command, ...args]
+    const commandLine = argv.join(' ')
+    const envNames = [...new Set(envEntries.map((entry) => entry.name))].sort()
+    const envDigest = acpEnvDigest(envEntries)
+    const commandMemoKey = acpCommandMemoKey({ argv, cwd, env: envEntries })
+    if (!this.memo.consume(ctx.turnId, 'command', commandMemoKey)) {
       const approval = approvalRequestFromAcp(
         {
           params: {
@@ -319,7 +349,12 @@ export class AcpClientHost {
               toolCallId: `acp_term_${++this.counter}`,
               kind: 'execute',
               title: commandLine.slice(0, 256),
-              rawInput: { command: parsed.command, args }
+              rawInput: {
+                command: parsed.command,
+                args,
+                cwd,
+                ...(envNames.length > 0 ? { envNames, envDigest } : {})
+              }
             },
             options: []
           },
@@ -338,7 +373,7 @@ export class AcpClientHost {
     }
     await ctx.ensureCheckpoint?.()
     const env = { ...ctx.terminalEnv } as NodeJS.ProcessEnv
-    for (const entry of parsed.env ?? []) {
+    for (const entry of envEntries) {
       env[entry.name] = entry.value
     }
     return this.terminals.create({
@@ -360,7 +395,7 @@ export class AcpClientHost {
   } {
     const parsed = parseAcpParams(AcpTerminalIdParamsSchema, params, ACP_CLIENT_METHODS.terminalOutput)
     this.contextFor(parsed.sessionId)
-    return this.terminals.output(parsed.terminalId)
+    return this.terminals.output(parsed.terminalId, parsed.sessionId)
   }
 
   private async handleTerminalWait(params: unknown): Promise<{
@@ -369,19 +404,19 @@ export class AcpClientHost {
   }> {
     const parsed = parseAcpParams(AcpTerminalIdParamsSchema, params, ACP_CLIENT_METHODS.terminalWaitForExit)
     const ctx = this.contextFor(parsed.sessionId)
-    return this.terminals.waitForExit(parsed.terminalId, ctx.signal)
+    return this.terminals.waitForExit(parsed.terminalId, parsed.sessionId, ctx.signal)
   }
 
   private async handleTerminalKill(params: unknown): Promise<Record<string, never>> {
     const parsed = parseAcpParams(AcpTerminalIdParamsSchema, params, ACP_CLIENT_METHODS.terminalKill)
     this.contextFor(parsed.sessionId)
-    return this.terminals.kill(parsed.terminalId)
+    return this.terminals.kill(parsed.terminalId, parsed.sessionId)
   }
 
   private async handleTerminalRelease(params: unknown): Promise<Record<string, never>> {
     const parsed = parseAcpParams(AcpTerminalIdParamsSchema, params, ACP_CLIENT_METHODS.terminalRelease)
     this.contextFor(parsed.sessionId)
-    return this.terminals.release(parsed.terminalId)
+    return this.terminals.release(parsed.terminalId, parsed.sessionId)
   }
 
   // ---- elicitation -----------------------------------------------------------

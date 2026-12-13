@@ -6,10 +6,11 @@ import { DEFAULT_COMPOSER_MODEL_IDS } from '@shared/default-composer-models'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import {
   CLAW_MODEL_IDS,
-  MODEL_REASONING_EFFORTS,
+  TurnReasoningEffortSchema,
   isComposerChatModelId,
   modelProfileSupportsTextChat,
-  type ModelReasoningEffort
+  type ModelReasoningEffort,
+  type TurnReasoningEffort
 } from '@shared/app-settings'
 import type { WriteAssistantMessageContext } from './chat-store-types'
 import type { WriteTurnContext } from '../agent/write-turn-context'
@@ -87,7 +88,7 @@ export type ThreadComposerSelection = {
   credentialMode?: string
   source?: 'user' | 'default'
   /** Reasoning level picked for this thread's model; an external Agent restores it with the model. */
-  reasoningEffort?: ModelReasoningEffort
+  reasoningEffort?: TurnReasoningEffort
 }
 
 export const CLAW_COMPOSER_MODEL_IDS = [...CLAW_MODEL_IDS]
@@ -140,12 +141,12 @@ export function persistComposerProviderId(providerId: string): void {
 export function readStoredComposerReasoningEffort(
   modelId: string,
   providerId = ''
-): ModelReasoningEffort {
+): TurnReasoningEffort {
   return storedComposerReasoningEffort(modelId, providerId) ?? 'max'
 }
 
 /** The effort last picked for this model, if any. */
-export function storedComposerReasoningEffort(modelId: string, providerId = ''): ModelReasoningEffort | undefined {
+export function storedComposerReasoningEffort(modelId: string, providerId = ''): TurnReasoningEffort | undefined {
   const key = composerReasoningEffortStorageKey(modelId, providerId)
   return key ? loadComposerReasoningEffortMap()[key] : undefined
 }
@@ -158,10 +159,11 @@ export function isNativeAgentRoute(harnessId: string | undefined, credentialMode
 export function persistComposerReasoningEffort(
   modelId: string,
   providerId: string,
-  effort: ModelReasoningEffort
+  effort: TurnReasoningEffort
 ): void {
   const key = composerReasoningEffortStorageKey(modelId, providerId)
-  if (!key || !MODEL_REASONING_EFFORTS.includes(effort)) return
+  // Kun Ultra belongs to the conversation. Keep the model's ordinary preference for new chats.
+  if (!key || effort === 'kun-ultra' || !TurnReasoningEffortSchema.options.includes(effort)) return
   const map = loadComposerReasoningEffortMap()
   delete map[key]
   map[key] = effort
@@ -171,12 +173,28 @@ export function persistComposerReasoningEffort(
   )
 }
 
+export type StoredComposerSpeedTier = 'standard' | 'priority' | 'ultrafast'
+
+export function readStoredComposerSpeedTier(): StoredComposerSpeedTier {
+  const value = readBrowserStorageItem(COMPOSER_FAST_MODE_STORAGE_KEY)
+  if (value === 'true' || value === 'priority') return 'priority'
+  if (value === 'ultrafast') return 'ultrafast'
+  return 'standard'
+}
+
 export function readStoredComposerFastMode(): boolean {
-  return readBrowserStorageItem(COMPOSER_FAST_MODE_STORAGE_KEY) === 'true'
+  return readStoredComposerSpeedTier() === 'priority'
+}
+
+export function persistComposerSpeedTier(tier: StoredComposerSpeedTier): void {
+  writeBrowserStorageItem(
+    COMPOSER_FAST_MODE_STORAGE_KEY,
+    tier === 'priority' ? 'true' : tier === 'ultrafast' ? 'ultrafast' : 'false'
+  )
 }
 
 export function persistComposerFastMode(enabled: boolean): void {
-  writeBrowserStorageItem(COMPOSER_FAST_MODE_STORAGE_KEY, enabled ? 'true' : 'false')
+  persistComposerSpeedTier(enabled ? 'priority' : 'standard')
 }
 
 /**
@@ -193,38 +211,39 @@ export function persistComposerPersonaId(presetId: string): void {
 }
 
 export function composerReasoningEffortForSelection(
+  modelGroups: readonly ModelProviderModelGroup[], modelId: string, providerId?: string
+): ModelReasoningEffort
+export function composerReasoningEffortForSelection(
+  modelGroups: readonly ModelProviderModelGroup[], modelId: string, providerId: string, options: { nativeAgent?: boolean; persist?: boolean }
+): TurnReasoningEffort
+export function composerReasoningEffortForSelection(
   modelGroups: readonly ModelProviderModelGroup[],
   modelId: string,
   providerId = '',
-  options: { nativeAgent?: boolean } = {}
-): ModelReasoningEffort {
+  options: { nativeAgent?: boolean; persist?: boolean } = {}
+): TurnReasoningEffort {
   // An external Agent keeps its own configured level until the user picks one for that model.
   if (options.nativeAgent) return storedComposerReasoningEffort(modelId, providerId) ?? 'auto'
   const stored = readStoredComposerReasoningEffort(modelId, providerId)
   const picked = storedComposerReasoningEffort(modelId, providerId)
   const profile = modelProfileForComposerSelection(modelGroups, modelId, providerId)
   const resolved = profile?.reasoning
-    ? profile.reasoning.supportedEfforts.includes(stored)
-      ? stored
-      : profile.reasoning.defaultEffort
-    : picked && LEGACY_COMPOSER_REASONING_EFFORTS.includes(picked)
-      ? picked
-      // Nothing recorded for this model: the picker offers Auto alone (or Off), so default to what it shows.
-      : profile?.supportsReasoning === false ? 'off' : 'auto'
-  persistComposerReasoningEffort(modelId, providerId, resolved)
+    ? profile.reasoning.supportedEfforts.find((effort) => effort === stored) ?? profile.reasoning.defaultEffort
+    : LEGACY_COMPOSER_REASONING_EFFORTS.find((effort) => effort === picked) ?? (profile?.supportsReasoning === false ? 'off' : 'auto')
+  if (options.persist !== false) persistComposerReasoningEffort(modelId, providerId, resolved)
   return resolved
 }
 
 export function normalizeComposerReasoningEffortMap(
   raw: unknown
-): Record<string, ModelReasoningEffort> {
+): Record<string, TurnReasoningEffort> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-  const entries: Array<[string, ModelReasoningEffort]> = []
+  const entries: Array<[string, TurnReasoningEffort]> = []
   for (const [rawKey, rawValue] of Object.entries(raw as Record<string, unknown>)) {
     const key = rawKey.trim()
     if (!key || typeof rawValue !== 'string') continue
-    const effort = rawValue.trim().toLowerCase() as ModelReasoningEffort
-    if (!MODEL_REASONING_EFFORTS.includes(effort)) continue
+    const effort = TurnReasoningEffortSchema.safeParse(rawValue.trim().toLowerCase()).data
+    if (!effort || effort === 'kun-ultra') continue
     entries.push([key, effort])
   }
   return Object.fromEntries(entries.slice(-MAX_COMPOSER_REASONING_EFFORTS))
@@ -236,7 +255,7 @@ function composerReasoningEffortStorageKey(modelId: string, providerId: string):
   return JSON.stringify([providerId.trim().toLowerCase(), model])
 }
 
-function loadComposerReasoningEffortMap(): Record<string, ModelReasoningEffort> {
+function loadComposerReasoningEffortMap(): Record<string, TurnReasoningEffort> {
   try {
     const raw = readBrowserStorageItem(COMPOSER_REASONING_EFFORT_STORAGE_KEY)
     if (!raw) return {}
@@ -308,7 +327,7 @@ export function rememberThreadComposerSelection(
   providerId = '',
   source: NonNullable<ThreadComposerSelection['source']> = 'user',
   harness?: { harnessId?: string; credentialMode?: string; gatewayBinding?: HarnessGatewayBinding },
-  reasoningEffort?: ModelReasoningEffort
+  reasoningEffort?: TurnReasoningEffort
 ): void {
   const thread = threadId.trim()
   const nextModel = model.trim()
@@ -333,10 +352,10 @@ export function rememberThreadComposerSelection(
 }
 
 /** Remember the reasoning level picked for the thread's current model. */
-export function rememberThreadComposerReasoning(threadId: string, effort: ModelReasoningEffort): void {
+export function rememberThreadComposerReasoning(threadId: string, effort: TurnReasoningEffort): void {
   const thread = threadId.trim()
   const existing = thread ? loadThreadComposerSelectionMap()[thread] : undefined
-  if (!existing || !MODEL_REASONING_EFFORTS.includes(effort)) return
+  if (!existing || !TurnReasoningEffortSchema.options.includes(effort)) return
   const map = loadThreadComposerSelectionMap()
   delete map[thread]
   map[thread] = { ...existing, reasoningEffort: effort }
@@ -357,6 +376,7 @@ export function rememberThreadComposerHarness(
   map[thread] = {
     ...existing,
     harnessId: harnessId.trim(),
+    ...(harnessId.trim() && harnessId.trim() !== 'kun' && existing.reasoningEffort === 'kun-ultra' ? { reasoningEffort: undefined } : {}),
     credentialMode: credentialMode?.trim() ?? '',
     gatewayBinding: undefined
   }
@@ -378,7 +398,7 @@ export function normalizeThreadComposerSelectionMap(raw: unknown): Record<string
       ? value.source
       : undefined
     const rawEffort = typeof value.reasoningEffort === 'string' ? value.reasoningEffort.trim().toLowerCase() : ''
-    const reasoningEffort = MODEL_REASONING_EFFORTS.find((effort) => effort === rawEffort)
+    const reasoningEffort = TurnReasoningEffortSchema.safeParse(rawEffort).data
     // Harness-only entries are legal for ADE threads whose model rides the
     // harness's own catalog rather than the provider pick list.
     if (!model && !harnessId) continue
@@ -595,19 +615,6 @@ export function rememberCodeWorkspaceRoots(
   workspaceRoots: readonly (string | undefined | null)[]
 ): string[] {
   const next = compactCodeWorkspaceRoots([...workspaceRoots, ...currentRoots])
-  saveCodeWorkspaceRoots(next)
-  return next
-}
-
-export function forgetCodeWorkspaceRoot(
-  currentRoots: readonly string[],
-  workspaceRoot: string
-): string[] {
-  const normalized = normalizeWorkspaceRoot(workspaceRoot)
-  const key = workspaceRootIdentityKey(normalized)
-  const next = compactCodeWorkspaceRoots(
-    currentRoots.filter((root) => workspaceRootIdentityKey(normalizeWorkspaceRoot(root)) !== key)
-  )
   saveCodeWorkspaceRoots(next)
   return next
 }

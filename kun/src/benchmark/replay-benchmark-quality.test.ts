@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { RuntimeEvent } from '../contracts/events.js'
 import {
-  compareReplayReports,
   evaluateReplayBudget,
   evaluateReplayQuality,
   formatReplayReportMarkdown,
-  replaySuiteDefinitionHash,
   ReplaySuiteSchema,
   runReplaySuite,
-  SseMessageDecoder,
-  summarizeReplayEvents,
   summarizeReplayRuns,
   type ObservedReplayEvent,
   type ReplayReport,

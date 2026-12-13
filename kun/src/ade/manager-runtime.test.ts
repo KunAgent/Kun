@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DispatchRecord, WorkerRecord } from '../contracts/ade.js'
+import type { WorkerRecord } from '../contracts/ade.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { TaskWorkspaceRecord } from '../contracts/task-workspace.js'
 import type { Turn } from '../contracts/turns.js'
@@ -91,6 +91,9 @@ function makeRuntime(opts: {
     create: vi.fn(async (_input: { isolation?: string }) => workspace),
     get: vi.fn(() => workspace),
     onChange: vi.fn(() => () => {}),
+    registerAdeOwnership: vi.fn(async (_id: string, _owner: NonNullable<TaskWorkspaceRecord['adeOwnership']>) => workspace),
+    bindUnit: vi.fn((_id: string, _workerId: string) => workspace),
+    withReclaimUse: async <T>(_id: string, operation: () => T | Promise<T>) => operation(),
     captureForDispatch: vi.fn(async () => ({
       record: workspace,
       stat: { changedFiles: 1, insertions: 3, deletions: 2 }
@@ -189,6 +192,9 @@ describe('ManagerRuntime.createWorker', () => {
     // The worker write root is the task workspace, not the manager's checkout.
     expect(worker.securitySnapshot.allowedWritePaths).toEqual(['/repo/.worktrees/fix-login'])
     expect(taskWorkspaces.create).toHaveBeenCalledTimes(1)
+    expect(taskWorkspaces.registerAdeOwnership).toHaveBeenCalledWith(result.taskWorkspaceId, {
+      kind: 'worker', ownerId: result.workerId, reusable: false
+    })
     expect(activity.register).toHaveBeenCalledWith(
       expect.objectContaining({ unitId: result.workerId, kind: 'worker', teamId: 'thr_mgr' })
     )
@@ -197,6 +203,36 @@ describe('ManagerRuntime.createWorker', () => {
     expect(runInput.childId).toBe(result.workerId)
     expect(runInput.clientRequestId).toBe(result.dispatchId)
     expect(result.userReport).toContain('fixer')
+  })
+
+  it.each([true, false])('reuses a workspace without assigning new ADE ownership (registered: %s)', async (registered) => {
+    const { runtime, taskWorkspaces, workspace } = makeRuntime()
+    if (registered) workspace.adeOwnership = { kind: 'worker', ownerId: 'wrk_original', closedAt: NOW }
+    const result = await runtime.createWorker(managerCtx(), {
+      label: 'follow-up', task: 'continue', workspace: { reuseTaskWorkspaceId: workspace.workspaceId }
+    }, TOOL_CONTEXT)
+    expect(result.ok).toBe(true)
+    expect(taskWorkspaces.create).not.toHaveBeenCalled()
+    expect(taskWorkspaces.bindUnit).toHaveBeenCalledWith(workspace.workspaceId, result.workerId)
+    if (registered) {
+      expect(taskWorkspaces.registerAdeOwnership).toHaveBeenCalledWith(workspace.workspaceId, {
+        kind: 'worker', ownerId: 'wrk_original', reusable: true
+      })
+    } else {
+      expect(taskWorkspaces.registerAdeOwnership).not.toHaveBeenCalled()
+    }
+  })
+
+  it('does not create a worker if reclamation wins reuse admission', async () => {
+    const { runtime, taskWorkspaces, workspace, runChild } = makeRuntime()
+    taskWorkspaces.withReclaimUse = async () => { throw new Error('reclaiming') }
+    const result = await runtime.createWorker(managerCtx(), {
+      label: 'follow-up', task: 'continue', workspace: { reuseTaskWorkspaceId: workspace.workspaceId }
+    }, TOOL_CONTEXT)
+    expect(result).toMatchObject({ ok: false, refusal: 'workspace_unavailable' })
+    expect(taskWorkspaces.bindUnit).not.toHaveBeenCalled()
+    expect(await dispatches.list('thr_mgr')).toEqual([])
+    expect(runChild).not.toHaveBeenCalled()
   })
 
   it('scopes the snapshot to the settled worktree path, not the provisional source root', async () => {

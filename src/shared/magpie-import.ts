@@ -5,7 +5,6 @@
  */
 export const MAGPIE_TOKEN = 'magpie-kun'
 export const MAGPIE_PROVIDER_ID = 'magpie'
-export const MAGPIE_USER_AGENT = 'Kun'
 export const MAGPIE_IMPORT_MAX_LENGTH = 8192
 /**
  * Never end a main-bundle string with the word "import" before its quote:
@@ -164,12 +163,3 @@ export function magpieConnection(parsed: MagpieImport): MagpieConnection {
   }
 }
 
-/** Set only when this request's key is the public Magpie label and no User-Agent was chosen. */
-export function magpieAttributionUserAgent(
-  apiKey: string,
-  headers: Record<string, string>
-): string | undefined {
-  if (apiKey !== MAGPIE_TOKEN) return undefined
-  if (Object.keys(headers).some((name) => name.toLowerCase() === 'user-agent')) return undefined
-  return MAGPIE_USER_AGENT
-}

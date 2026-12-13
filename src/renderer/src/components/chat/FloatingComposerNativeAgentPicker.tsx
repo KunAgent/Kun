@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, Sparkles, UserRound } from 'lucide-react'
+import { Check, ChevronDown, UserRound } from 'lucide-react'
+import { KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
 import { loadHarnessModels, useHarnessStore } from '../../store/harness-store'
 import {
   harnessSupportsNativeAgents,

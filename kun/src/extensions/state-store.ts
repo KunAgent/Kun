@@ -5,6 +5,7 @@ import { AtomicJsonFile } from './atomic-json.js'
 import { extensionError } from './errors.js'
 import { ExtensionPaths, assertExtensionId } from './paths.js'
 import type { JsonValue } from './types.js'
+import { isRecord } from '../shared/value-utils.js'
 
 export const DEFAULT_EXTENSION_STATE_BYTES = 10 * 1024 * 1024
 export const DEFAULT_EXTENSION_STATE_MIGRATION_TIMEOUT_MS = 30_000
@@ -631,6 +632,3 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

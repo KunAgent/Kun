@@ -221,3 +221,14 @@ describe('private Agent IM consent and sender boundary', () => {
     expect(f.runtimeRequest).not.toHaveBeenCalled()
   })
 })
+
+it('keeps attention and final delivery when this connection disables progress', async () => {
+  const f = fixture(), id = await f.connect()
+  await f.service.handle({ ...f.request, action: 'progress', connectionId: id, progress: false })
+  f.runtimeRequest.mockResolvedValue({ ok: true, status: 200, body: JSON.stringify({ messages: [
+    { id: '1', phase: 'progress', text: 'skip' }, { id: '2', phase: 'final', text: 'done' }], cursor: 2, attention: ['approval'] }) })
+  await f.service.feishuInbound(id, f.message())
+  await vi.waitFor(() => expect(f.feishu.sendText).toHaveBeenCalledTimes(2))
+  expect(f.feishu.sendText).toHaveBeenCalledWith(id, 'chat', 'done')
+  expect(f.feishu.sendText).toHaveBeenCalledWith(id, 'chat', expect.stringContaining('approval'))
+})

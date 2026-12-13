@@ -12,18 +12,44 @@ export const ExtensionAccountStatusSchema = z.enum([
 ])
 export type ExtensionAccountStatus = z.infer<typeof ExtensionAccountStatusSchema>
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
+
+export const RESERVED_OAUTH_PKCE_AUTH_PARAMS = new Set([
+  'response_type',
+  'client_id',
+  'redirect_uri',
+  'state',
+  'code_challenge',
+  'code_challenge_method',
+  'scope'
+])
+
+export function isReservedOAuthPkceAuthParam(name: string): boolean {
+  return RESERVED_OAUTH_PKCE_AUTH_PARAMS.has(name.trim().toLowerCase())
+}
+
 const HttpsUrlSchema = z.string().url().refine((value) => {
   const url = new URL(value)
-  return url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '::1'].includes(url.hostname))
+  return url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname.toLowerCase()))
 }, { message: 'provider endpoint must use HTTPS (loopback HTTP is allowed for development)' })
+
+export const OAuthRedirectUriSchema = z.string().url().refine((value) => {
+  const url = new URL(value)
+  if (url.username || url.password || url.hash) return false
+  if (url.protocol === 'https:' || url.protocol === 'kun:') return true
+  return url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname.toLowerCase())
+}, { message: 'OAuth redirectUri must use HTTPS, loopback HTTP, or the kun:// callback scheme' })
 
 export const ExtensionOAuthPkceConfigSchema = z.object({
   authorizationUrl: HttpsUrlSchema,
   tokenUrl: HttpsUrlSchema,
   clientId: z.string().min(1),
   scopes: z.array(z.string().min(1)).default([]),
-  redirectUri: z.string().url(),
-  extraAuthorizationParams: z.record(z.string(), z.string()).optional()
+  redirectUri: OAuthRedirectUriSchema,
+  extraAuthorizationParams: z.record(z.string(), z.string()).refine(
+    (params) => Object.keys(params).every((key) => !isReservedOAuthPkceAuthParam(key)),
+    { message: 'extraAuthorizationParams cannot override reserved OAuth/PKCE parameters' }
+  ).optional()
 })
 
 export const ExtensionOAuthDeviceConfigSchema = z.object({

@@ -1,179 +1,143 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
-import {
-  defaultClawSettings,
-  defaultDesignSettings,
-  defaultKeyboardShortcuts,
-  defaultKunRuntimeSettings,
-  defaultModelProviderSettings,
-  defaultScheduleSettings,
-  defaultWorkflowSettings,
-  defaultWriteSettings,
-  defaultTerminalSettings, defaultRemoteAccessSettings,
-  type AppSettingsV1,
-  type ClawImChannelV1,
-  type ClawImConversationV1,
-  type ModelProviderProfileV1
-} from '../shared/app-settings'
+import { describe, expect, it, vi } from 'vitest'
+import { mergeClawSettings } from '../shared/app-settings'
+import type { AppSettingsV1, ClawImChannelV1, ClawImConversationV1 } from '../shared/app-settings'
 import { createClawRuntime } from './claw-runtime'
-import type { RuntimeRequestFn } from './claw-runtime-helpers'
+import {
+  buildChannel,
+  buildConversation,
+  buildModelProvider,
+  buildSettings,
+  mutableSettingsStore,
+  privateCommand
+} from './claw-runtime.test-support'
 
-function buildSettings(): AppSettingsV1 {
-  return {
-    version: 1,
-    locale: 'en',
-    theme: 'system',
-    uiFontScale: 0.82,
-    chatContentMaxWidthPx: 896,
-    composerSendKey: 'enter',
-    provider: defaultModelProviderSettings(),
-    agents: {
-      kun: defaultKunRuntimeSettings()
-    },
-    workspaceRoot: '/tmp/workspace',
-    conversationWorkspaceRoot: '~/Documents/Kun',
-    log: { enabled: true, retentionDays: 7 },
-    checkpointCleanup: { createEnabled: false, enabled: false, intervalDays: 3 },
-    notifications: { turnComplete: true },
-    appBehavior: { openAtLogin: false, startMinimized: false, closeToTray: false },
-    keyboardShortcuts: defaultKeyboardShortcuts(),
-    write: defaultWriteSettings(),
-    schedule: defaultScheduleSettings(),
-    workflow: defaultWorkflowSettings(),
-    design: defaultDesignSettings(),
-    claw: {
-      ...defaultClawSettings(),
-      enabled: true,
-      tasks: [
-        {
-          id: 'task_1',
-          title: 'Task 1',
-          enabled: true,
-          prompt: 'Summarize changes',
-          workspaceRoot: '/tmp/workspace',
-          clawChannelId: '',
-          model: 'auto',
-          reasoningEffort: 'medium',
-          mode: 'agent',
-          schedule: { kind: 'manual', everyMinutes: 60, timeOfDay: '09:00', atTime: '' },
-          createdAt: '2026-06-02T00:00:00.000Z',
-          updatedAt: '2026-06-02T00:00:00.000Z',
-          lastRunAt: '',
-          nextRunAt: '',
-          lastStatus: 'idle',
-          lastMessage: '',
-          lastThreadId: ''
-        }
-      ]
-    },
-    terminal: defaultTerminalSettings(),
-    remote: defaultRemoteAccessSettings(),
-    guiUpdate: { channel: 'stable' },
-    codePromptPrefix: '',
-    chatWelcomeMessage: '',
-    codeAgentPresets: [],
-    disabledSkillIds: []
+function feishuThreadAccessFixture() {
+  const settings = buildSettings()
+  settings.claw.im.enabled = true
+  const owner = buildConversation({
+    localThreadId: 'thr_owner',
+    workspaceRoot: '/tmp/owner-only-workspace',
+    model: 'deepseek-v4-flash'
+  })
+  settings.claw.channels = [buildChannel({ threadId: owner.localThreadId, conversations: [owner] })]
+  const { current, store } = mutableSettingsStore(settings)
+  const ownerThread = { id: 'thr_owner', title: 'Alice private context', workspace: owner.workspaceRoot }
+  const desktopThread = { id: 'thr_desktop', title: 'Desktop chat' }
+  const runtimeRequest = vi.fn(async (_settings: AppSettingsV1, path: string) => {
+    if (path.startsWith('/v1/threads?')) {
+      return { ok: true, status: 200, body: JSON.stringify({ threads: [desktopThread, ownerThread] }) }
+    }
+    if (path === '/v1/threads/thr_owner') {
+      return { ok: true, status: 200, body: JSON.stringify({ ...ownerThread, turns: [{ id: 'turn_owner', status: 'running' }] }) }
+    }
+    return { ok: true, status: 200, body: '{}' }
+  })
+  const send = vi.fn(async (_chat: string, _body: { markdown: string }) => ({ messageId: 'om_sent' }))
+  const runtime = createClawRuntime({
+    store: store as never,
+    runtimeRequest: runtimeRequest as never,
+    logError: () => undefined
+  })
+  const inbound = runtime as unknown as {
+    feishuChannels: Map<string, { send: typeof send }>
+    handleFeishuMessage: (channelId: string, message: Record<string, unknown>) => Promise<void>
   }
-}
-
-function expectImRuntimePrompt(prompt: string | undefined, userText: string): void {
-  expect(prompt).toContain('<kun_im_context>')
-  expect(prompt).toContain('<interactive_gui_input_available>false</interactive_gui_input_available>')
-  expect(prompt).toContain('<user_message><![CDATA[')
-  expect(prompt).toContain(userText)
-  expect(prompt).toContain(']]></user_message>')
-}
-
-function buildConversation(overrides: Partial<ClawImConversationV1> = {}): ClawImConversationV1 {
-  return {
-    id: 'conv_1',
-    chatId: 'oc_chat_a',
-    remoteThreadId: '',
-    latestMessageId: 'om_previous',
-    senderId: 'ou_1',
-    senderName: 'Alice',
-    localThreadId: 'thr_old',
-    workspaceRoot: '/tmp/workspace/conversations/oc_chat_a',
-    createdAt: '2026-06-02T00:00:00.000Z',
-    updatedAt: '2026-06-02T00:00:00.000Z',
-    ...overrides
-  }
-}
-
-function buildChannel(overrides: Partial<ClawImChannelV1> = {}): ClawImChannelV1 {
-  return {
-    id: 'channel_1',
-    provider: 'feishu' as const,
-    label: 'Phone',
-    enabled: true,
-    model: 'auto',
-    threadId: 'thr_old',
-    workspaceRoot: '/tmp/workspace',
-    agentProfile: {
-      name: 'kun',
-      description: '',
-      identity: '',
-      personality: '',
-      userContext: '',
-      replyRules: ''
-    },
-    conversations: [],
-    // Most tests model an already-greeted channel; welcome tests reset
-    // this to '' to exercise the first-contact intro.
-    welcomeSentAt: '2026-06-02T00:00:00.000Z',
-    createdAt: '2026-06-02T00:00:00.000Z',
-    updatedAt: '2026-06-02T00:00:00.000Z',
-    ...overrides
-  }
-}
-
-function buildModelProvider(overrides: Partial<ModelProviderProfileV1> = {}): ModelProviderProfileV1 {
-  return {
-    id: 'minimax',
-    name: 'MiniMax',
-    apiKey: 'sk-minimax',
-    baseUrl: 'https://api.minimaxi.com/anthropic',
-    endpointFormat: 'messages',
-    useProxy: false,
-    models: ['MiniMax-M3', 'MiniMax-M2.7'],
-    modelProfiles: {},
-    ...overrides
-  }
-}
-
-function mutableSettingsStore(initialSettings: AppSettingsV1): {
-  current: () => AppSettingsV1
-  store: {
-    load: ReturnType<typeof vi.fn>
-    patch: ReturnType<typeof vi.fn>
-  }
-} {
-  let currentSettings = initialSettings
-  const store = {
-    load: vi.fn(async () => currentSettings),
-    patch: vi.fn(async (partial: Partial<AppSettingsV1>) => {
-      currentSettings = {
-        ...currentSettings,
-        ...partial,
-        claw: partial.claw
-          ? {
-              ...currentSettings.claw,
-              ...partial.claw,
-              im: partial.claw.im
-                ? { ...currentSettings.claw.im, ...partial.claw.im }
-                : currentSettings.claw.im
-            }
-          : currentSettings.claw
-      }
-      return currentSettings
+  inbound.feishuChannels.set('channel_1', { send })
+  const command = async (content: string, senderId: string, chatType: 'p2p' | 'group' = 'group') => {
+    await inbound.handleFeishuMessage('channel_1', {
+      chatId: owner.chatId,
+      messageId: `om_${send.mock.calls.length + 1}`,
+      senderId,
+      senderName: 'Alice',
+      chatType,
+      mentionedBot: true,
+      mentionAll: false,
+      content,
+      rawContentType: 'text',
+      mentions: []
     })
+    return send.mock.lastCall?.[1].markdown
   }
-  return { current: () => currentSettings, store }
+  return { command, current, owner, runtimeRequest }
 }
 
 describe('ClawRuntime', () => {
+  it.each([
+    '/list-threads', '/current', '/pwd', '/usage', '/list-goal',
+    '/switch 1', '/switch thr_owner', '/switch thr_desktop', '/stop', '/goal Replace the goal'
+  ])('does not access another group member’s thread for %s', async (text) => {
+    const { command, current, owner, runtimeRequest } = feishuThreadAccessFixture()
+
+    const reply = await command(text, 'ou_other')
+
+    expect(reply).toBeDefined()
+    expect(reply).not.toContain('Desktop chat')
+    expect(reply).not.toContain('Alice private context')
+    expect(reply).not.toContain(owner.workspaceRoot)
+    expect(runtimeRequest).not.toHaveBeenCalled()
+    expect(current().claw.channels[0].conversations.find((item) => item.id === owner.id)).toEqual(owner)
+  })
+
+  it.each(['/new', '/model 2'])('does not change another group member’s binding or model for %s', async (text) => {
+    const { command, current, owner, runtimeRequest } = feishuThreadAccessFixture()
+
+    const reply = await command(text, 'ou_other')
+
+    expect(reply).toBeDefined()
+    expect(runtimeRequest).not.toHaveBeenCalled()
+    expect(current().claw.channels[0].conversations.find((item) => item.id === owner.id)).toEqual(owner)
+    expect(current().claw.channels[0].model).toBe('auto')
+  })
+
+  it('does not treat a missing sender ID as the owner even when the display name matches', async () => {
+    const { command, runtimeRequest } = feishuThreadAccessFixture()
+
+    const reply = await command('/pwd', '', 'p2p')
+
+    expect(reply).not.toContain('/tmp/owner-only-workspace')
+    expect(runtimeRequest).not.toHaveBeenCalled()
+  })
+
+  it('does not use a channel-only historical binding for a group or missing sender', async () => {
+    const { command, current, owner, runtimeRequest } = feishuThreadAccessFixture()
+    current().claw.channels[0].conversations = []
+
+    for (const [senderId, chatType] of [['ou_other', 'group'], ['', 'p2p']] as const) {
+      const reply = await command('/pwd', senderId, chatType)
+      expect(reply).not.toContain(owner.workspaceRoot)
+    }
+
+    expect(runtimeRequest).not.toHaveBeenCalled()
+    expect(current().claw.channels[0].threadId).toBe(owner.localThreadId)
+  })
+
+  it('preserves access to an existing IM binding for its verified private-chat owner', async () => {
+    const { command, owner, runtimeRequest } = feishuThreadAccessFixture()
+
+    const reply = await command('/pwd', owner.senderId, 'p2p')
+
+    expect(reply).toContain(owner.workspaceRoot)
+    expect(runtimeRequest).toHaveBeenCalledWith(
+      expect.anything(), '/v1/threads/thr_owner', expect.objectContaining({ method: 'GET' })
+    )
+  })
+
+  it('restores the private binding on revocation and rejects a previously granted ID', async () => {
+    const { command, current, owner, runtimeRequest } = feishuThreadAccessFixture()
+    const grant = { id: 'aabbccdd-aaaa-bbbb-cccc-001122334455', channelId: 'channel_1', provider: 'feishu' as const,
+      conversationId: owner.id, chatId: owner.chatId, senderId: owner.senderId, remoteThreadId: owner.remoteThreadId, threadId: 'thr_desktop' }
+    current().claw = mergeClawSettings(current().claw, { im: { desktopThreadGrants: [grant] } })
+    runtimeRequest.mockImplementation(async (_, path) => ({ ok: true, status: 200, body: JSON.stringify({
+      id: path.split('/').pop(), title: 'Desktop chat', turns: [] }) }))
+    await command('/switch thr_desktop', owner.senderId, 'p2p')
+    expect(current().claw.channels[0].conversations[0]).toMatchObject({ localThreadId: grant.threadId, homeThreadId: owner.localThreadId })
+    current().claw = mergeClawSettings(current().claw, { im: { desktopThreadGrants: [] } })
+    runtimeRequest.mockClear()
+    await command('/switch thr_desktop', owner.senderId, 'p2p')
+    expect(current().claw.channels[0].conversations[0].localThreadId).toBe(owner.localThreadId)
+    expect(runtimeRequest.mock.calls.some(([, path]) => path.includes('thr_desktop'))).toBe(false)
+  })
+
   it('sets a Kun thread goal when the current IM thread has none', async () => {
     const settings = buildSettings()
     settings.claw.channels = [
@@ -224,8 +188,7 @@ describe('ClawRuntime', () => {
       ) => Promise<string | null>
     }).handleIncomingImCommand(settings, {
       text: '/goal Finish document B',
-      channel: settings.claw.channels[0],
-      conversation: settings.claw.channels[0].conversations[0]
+      ...privateCommand(settings.claw.channels[0])
     })
 
     expect(changed).toContain('Finish document B')
@@ -289,8 +252,7 @@ describe('ClawRuntime', () => {
       ) => Promise<string | null>
     }).handleIncomingImCommand(settings, {
       text: '/stop',
-      channel: settings.claw.channels[0],
-      conversation: settings.claw.channels[0].conversations[0]
+      ...privateCommand(settings.claw.channels[0])
     })
 
     expect(reply).toContain('turn_running')
@@ -339,15 +301,14 @@ describe('ClawRuntime', () => {
       ) => Promise<string | null>
     }).handleIncomingImCommand(settings, {
       text: '/stop',
-      channel: settings.claw.channels[0],
-      conversation: settings.claw.channels[0].conversations[0]
+      ...privateCommand(settings.claw.channels[0])
     })
 
     expect(reply).toContain('[Kun]')
     expect(reply).toContain('no running task')
   })
 
-  it('lists recent Kun threads for an incoming WeChat command', async () => {
+  it('does not list desktop or other chat threads without a verified WeChat sender', async () => {
     const settings = buildSettings()
     settings.claw.im.provider = 'weixin'
     settings.claw.im.recentThreadListLimit = 3
@@ -410,17 +371,15 @@ describe('ClawRuntime', () => {
       conversation: settings.claw.channels[0].conversations[0]
     })
 
-    expect(runtimeRequest).toHaveBeenCalledWith(
-      settings,
-      '/v1/threads?limit=3',
-      expect.objectContaining({ method: 'GET', signal: expect.any(AbortSignal) })
+    expect(reply).not.toBeNull()
+    expect(reply).not.toContain('Desktop chat')
+    expect(reply).not.toContain('Document B')
+    expect(runtimeRequest).not.toHaveBeenCalledWith(
+      expect.anything(), expect.stringMatching(/^\/v1\/threads\?/), expect.anything()
     )
-    expect(reply).toContain('Desktop chat')
-    expect(reply).toContain('Document B')
-    expect(reply).toContain('Document A')
   })
 
-  it('switches the current WeChat conversation to a selected Kun thread', async () => {
+  it('does not switch an ungranted WeChat conversation to a thread held by another chat', async () => {
     const settings = buildSettings()
     settings.claw.im.provider = 'weixin'
     settings.claw.channels = [
@@ -477,7 +436,7 @@ describe('ClawRuntime', () => {
         }
       ) => Promise<string | null>
     }).handleIncomingImCommand(settings, {
-      text: '/switch 1',
+      text: '/switch thr_new',
       channel: settings.claw.channels[0],
       conversation: settings.claw.channels[0].conversations[0],
       remoteSession: {
@@ -489,15 +448,13 @@ describe('ClawRuntime', () => {
       }
     })
 
-    expect(reply).toContain('thr_new')
-    expect(reply).toContain('also held by another IM chat')
-    expect(current().claw.channels[0].threadId).toBe('thr_new')
-    expect(current().claw.channels[0].conversations[0].localThreadId).toBe('thr_new')
-    expect(current().claw.channels[0].conversations[0].latestMessageId).toBe('om_switch')
-    expect(notifyChannelActivity).toHaveBeenCalledWith({ channelId: 'channel_1', threadId: 'thr_new' })
+    expect(reply).not.toBeNull()
+    expect(current().claw.channels[0].threadId).toBe('thr_old')
+    expect(current().claw.channels[0].conversations[0].localThreadId).toBe('thr_old')
+    expect(notifyChannelActivity).not.toHaveBeenCalled()
   })
 
-  it('switches WeChat conversations by the number shown in the recent thread list', async () => {
+  it('does not resolve an ungranted desktop thread by its global list number', async () => {
     const settings = buildSettings()
     settings.claw.im.provider = 'weixin'
     settings.claw.im.recentThreadListLimit = 5
@@ -544,14 +501,10 @@ describe('ClawRuntime', () => {
       conversation: settings.claw.channels[0].conversations[0]
     })
 
-    expect(runtimeRequest).toHaveBeenCalledWith(
-      settings,
-      '/v1/threads?limit=5',
-      expect.objectContaining({ method: 'GET', signal: expect.any(AbortSignal) })
-    )
-    expect(reply).toContain('thr_four')
-    expect(current().claw.channels[0].threadId).toBe('thr_four')
-    expect(current().claw.channels[0].conversations[0].localThreadId).toBe('thr_four')
+    expect(reply).not.toBeNull()
+    expect(reply).not.toContain('thr_four')
+    expect(current().claw.channels[0].threadId).toBe('thr_current')
+    expect(current().claw.channels[0].conversations[0].localThreadId).toBe('thr_current')
   })
 
   it('does not switch WeChat conversations by thread title', async () => {
@@ -685,6 +638,476 @@ describe('ClawRuntime', () => {
     })
 
     expect(root).toBe('/tmp/claw-default/conversations/oc_chat_a')
+  })
+
+})
+
+describe('ClawRuntime', () => {
+  it('replaces a missing configured IM thread before starting a new inbound turn', async () => {
+    const settings = buildSettings()
+    const logError = vi.fn()
+    const onTurnStarted = vi.fn()
+    const runtimeRequest = vi.fn(async (_settings, path, init) => {
+      if (path === '/v1/threads/thr_missing/turns') {
+        return {
+          ok: false,
+          status: 404,
+          body: JSON.stringify({ code: 'not_found', message: 'thread not found: thr_missing' })
+        }
+      }
+      if (path === '/v1/threads') {
+        return { ok: true, status: 200, body: JSON.stringify({ id: 'thr_replacement' }) }
+      }
+      if (path === '/v1/threads/thr_replacement' && init?.method === 'PATCH') {
+        return { ok: true, status: 200, body: '{}' }
+      }
+      if (path === '/v1/threads/thr_replacement/turns') {
+        return {
+          ok: true,
+          status: 202,
+          body: JSON.stringify({ threadId: 'thr_replacement', turnId: 'turn_replacement' })
+        }
+      }
+      if (path === '/v1/threads/thr_replacement' && init?.method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            id: 'thr_replacement',
+            status: 'idle',
+            turns: [
+              {
+                id: 'turn_replacement',
+                status: 'completed',
+                items: [{ kind: 'assistant_text', text: 'recovered reply' }]
+              }
+            ]
+          })
+        }
+      }
+      throw new Error(`unexpected path ${path}`)
+    })
+    const runtime = createClawRuntime({
+      store: { load: vi.fn(async () => settings), patch: vi.fn(async () => settings) } as never,
+      runtimeRequest,
+      logError
+    })
+
+    const result = await (runtime as unknown as {
+      runPrompt: (
+        settingsArg: AppSettingsV1,
+        options: {
+          prompt: string
+          title: string
+          workspaceRoot: string
+          model: string
+          mode: 'agent' | 'plan'
+          waitForResult: boolean
+          responseTimeoutMs: number
+          source: 'task' | 'im'
+          threadId?: string
+          onTurnStarted?: (payload: { threadId: string; turnId: string }) => Promise<void> | void
+        }
+      ) => Promise<{ ok: boolean; threadId?: string; turnId?: string; text?: string }>
+    }).runPrompt(settings, {
+      prompt: 'hello',
+      title: 'demo',
+      workspaceRoot: '/tmp/workspace',
+      model: 'auto',
+      mode: 'agent',
+      waitForResult: true,
+      responseTimeoutMs: 2_000,
+      source: 'im',
+      threadId: 'thr_missing',
+      onTurnStarted
+    })
+
+    expect(result).toMatchObject({
+      ok: true,
+      threadId: 'thr_replacement',
+      turnId: 'turn_replacement',
+      text: 'recovered reply'
+    })
+    expect(onTurnStarted).toHaveBeenCalledWith({
+      threadId: 'thr_replacement',
+      turnId: 'turn_replacement'
+    })
+    expect(logError).toHaveBeenCalledWith(
+      'claw-runtime',
+      'Configured IM thread was missing; creating a replacement thread.',
+      expect.objectContaining({ threadId: 'thr_missing', source: 'im' })
+    )
+  })
+
+  it('handles Feishu /new locally by clearing the mapped IM thread', async () => {
+    const settings = buildSettings()
+    settings.claw.im.enabled = true
+    const conversation = buildConversation()
+    settings.claw.channels = [buildChannel({ conversations: [conversation] })]
+    const { current, store } = mutableSettingsStore(settings)
+    const runtimeRequest = vi.fn()
+    const send = vi.fn(async () => ({ messageId: 'om_sent' }))
+    const runtime = createClawRuntime({
+      store: store as never,
+      runtimeRequest: runtimeRequest as never,
+      logError: () => undefined
+    })
+    ;(runtime as unknown as { feishuChannels: Map<string, { send: typeof send }> })
+      .feishuChannels
+      .set('channel_1', { send })
+
+    await (runtime as unknown as {
+      handleFeishuMessage: (channelId: string, message: {
+        chatId: string
+        messageId: string
+        threadId?: string
+        senderId: string
+        senderName?: string
+        chatType: 'p2p' | 'group'
+        mentionedBot: boolean
+        mentionAll: boolean
+        content: string
+        rawContentType: string
+        mentions: unknown[]
+      }) => Promise<void>
+    }).handleFeishuMessage('channel_1', {
+      chatId: 'oc_chat_a',
+      messageId: 'om_inbound',
+      senderId: 'ou_1',
+      senderName: 'Alice',
+      chatType: 'p2p',
+      mentionedBot: false,
+      mentionAll: false,
+      content: '/new',
+      rawContentType: 'text',
+      mentions: []
+    })
+
+    expect(runtimeRequest).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledWith(
+      'oc_chat_a',
+      { markdown: '[Kun] Started a new topic. The next message will create a fresh local conversation.' },
+      { replyTo: 'om_inbound', replyInThread: false }
+    )
+    expect(current().claw.channels[0].threadId).toBe('')
+    expect(current().claw.channels[0].conversations[0].localThreadId).toBe('')
+    expect(current().claw.channels[0].remoteSession?.messageId).toBe('om_inbound')
+  })
+
+  it('handles Feishu model commands locally for the current IM conversation', async () => {
+    const settings = buildSettings()
+    settings.claw.im.enabled = true
+    settings.claw.channels = [buildChannel()]
+    const { current, store } = mutableSettingsStore(settings)
+    const runtimeRequest = vi.fn()
+    const send = vi.fn(async () => ({ messageId: 'om_sent' }))
+    const runtime = createClawRuntime({
+      store: store as never,
+      runtimeRequest: runtimeRequest as never,
+      logError: () => undefined
+    })
+    ;(runtime as unknown as { feishuChannels: Map<string, { send: typeof send }> })
+      .feishuChannels
+      .set('channel_1', { send })
+
+    await (runtime as unknown as {
+      handleFeishuMessage: (channelId: string, message: {
+        chatId: string
+        messageId: string
+        senderId: string
+        senderName?: string
+        chatType: 'p2p' | 'group'
+        mentionedBot: boolean
+        mentionAll: boolean
+        content: string
+        rawContentType: string
+        mentions: unknown[]
+      }) => Promise<void>
+    }).handleFeishuMessage('channel_1', {
+      chatId: 'oc_chat_a',
+      messageId: 'om_inbound',
+      senderId: 'ou_1',
+      senderName: 'Alice',
+      chatType: 'p2p',
+      mentionedBot: false,
+      mentionAll: false,
+      content: '-model 2',
+      rawContentType: 'text',
+      mentions: []
+    })
+
+    expect(runtimeRequest).not.toHaveBeenCalled()
+    expect(current().claw.channels[0].model).toBe('auto')
+    expect(current().claw.channels[0].conversations[0]).toMatchObject({
+      chatId: 'oc_chat_a',
+      providerId: 'deepseek',
+      model: 'deepseek-v4-pro'
+    })
+    expect(send).toHaveBeenCalledWith(
+      'oc_chat_a',
+      { markdown: '[Kun] Claw IM model switched to `deepseek-v4-pro` with provider `deepseek`.' },
+      { replyTo: 'om_inbound', replyInThread: false }
+    )
+  })
+
+  it('lists models with numbers and switches by model number', async () => {
+    const settings = buildSettings()
+    settings.claw.im.enabled = true
+    settings.provider.providers = [
+      buildModelProvider({ id: 'minimax-a', name: 'MiniMax A', models: ['MiniMax-M3'] }),
+      buildModelProvider({ id: 'minimax', name: 'MiniMax', models: ['MiniMax-M2.7', 'MiniMax-M3'] })
+    ]
+    settings.claw.channels = [buildChannel({ providerId: 'minimax', model: 'MiniMax-M2.7' })]
+    const { current, store } = mutableSettingsStore(settings)
+    const runtimeRequest = vi.fn()
+    const send = vi.fn(async () => ({ messageId: 'om_sent' }))
+    const runtime = createClawRuntime({
+      store: store as never,
+      runtimeRequest: runtimeRequest as never,
+      logError: () => undefined
+    })
+    ;(runtime as unknown as { feishuChannels: Map<string, { send: typeof send }> })
+      .feishuChannels
+      .set('channel_1', { send })
+    const handleFeishuMessage = (content: string, messageId: string): Promise<void> =>
+      (runtime as unknown as {
+        handleFeishuMessage: (channelId: string, message: {
+          chatId: string
+          messageId: string
+          senderId: string
+          senderName?: string
+          chatType: 'p2p' | 'group'
+          mentionedBot: boolean
+          mentionAll: boolean
+          content: string
+          rawContentType: string
+          mentions: unknown[]
+        }) => Promise<void>
+      }).handleFeishuMessage('channel_1', {
+        chatId: 'oc_chat_a',
+        messageId,
+        senderId: 'ou_1',
+        senderName: 'Alice',
+        chatType: 'p2p',
+        mentionedBot: false,
+        mentionAll: false,
+        content,
+        rawContentType: 'text',
+        mentions: []
+      })
+
+    await handleFeishuMessage('/list-model', 'om_model_list')
+    expect(send).toHaveBeenLastCalledWith(
+      'oc_chat_a',
+      { markdown: expect.stringContaining('Available models:') },
+      { replyTo: 'om_model_list', replyInThread: false }
+    )
+    const modelListCall = send.mock.calls[send.mock.calls.length - 1] as unknown as [
+      string,
+      { markdown?: string },
+      Record<string, unknown>
+    ]
+    const modelList = modelListCall[1].markdown ?? ''
+    expect(modelList).toContain('`MiniMax-M3` · provider `minimax-a`')
+    const minimaxEntry = modelList.match(/(\d+)\.\s+`MiniMax-M3`[^\n]*provider `minimax`/)
+    expect(minimaxEntry).not.toBeNull()
+
+    await handleFeishuMessage('/model MiniMax-M3', 'om_model_name_switch')
+    expect(current().claw.channels[0]).toMatchObject({
+      providerId: 'minimax',
+      model: 'MiniMax-M2.7'
+    })
+    expect(send).toHaveBeenLastCalledWith(
+      'oc_chat_a',
+      { markdown: expect.stringContaining('[Kun] Invalid model number `MiniMax-M3`.') },
+      { replyTo: 'om_model_name_switch', replyInThread: false }
+    )
+
+    await handleFeishuMessage(`/model ${minimaxEntry![1]}`, 'om_model_switch')
+    expect(current().claw.channels[0]).toMatchObject({
+      providerId: 'minimax',
+      model: 'MiniMax-M2.7'
+    })
+    expect(current().claw.channels[0].conversations[0]).toMatchObject({
+      chatId: 'oc_chat_a',
+      providerId: 'minimax',
+      model: 'MiniMax-M3'
+    })
+    expect(send).toHaveBeenLastCalledWith(
+      'oc_chat_a',
+      { markdown: '[Kun] Claw IM model switched to `MiniMax-M3` with provider `minimax`.' },
+      { replyTo: 'om_model_switch', replyInThread: false }
+    )
+  })
+
+  it('uses the current IM provider when starting an agent turn', async () => {
+    const settings = buildSettings()
+    settings.claw.im.enabled = true
+    settings.claw.im.responseTimeoutMs = 2_000
+    settings.provider.providers = [
+      ...settings.provider.providers,
+      buildModelProvider()
+    ]
+    settings.claw.channels = [buildChannel({
+      providerId: 'minimax',
+      model: 'MiniMax-M3',
+      threadId: 'thr_minimax',
+      conversations: [buildConversation({ localThreadId: 'thr_minimax' })]
+    })]
+    const { store } = mutableSettingsStore(settings)
+    const runtimeRequest = vi.fn(async (requestSettings: AppSettingsV1, path, init) => {
+      expect(requestSettings.agents.kun.providerId).toBe('minimax')
+      expect(requestSettings.agents.kun.model).toBe('MiniMax-M3')
+      if (path === '/v1/threads/thr_minimax/turns' && init?.method === 'POST') {
+        const body = JSON.parse(init?.body ?? '{}') as { model?: string }
+        expect(body.model).toBe('MiniMax-M3')
+        return { ok: true, status: 202, body: JSON.stringify({ threadId: 'thr_minimax', turnId: 'turn_minimax' }) }
+      }
+      if (path === '/v1/threads/thr_minimax' && init?.method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            id: 'thr_minimax',
+            status: 'idle',
+            turns: [
+              {
+                id: 'turn_minimax',
+                status: 'completed',
+                items: [{ kind: 'assistant_text', text: 'hello from minimax' }]
+              }
+            ]
+          })
+        }
+      }
+      throw new Error(`unexpected path ${path}`)
+    })
+    const send = vi.fn(async () => ({ messageId: 'om_sent' }))
+    const runtime = createClawRuntime({
+      store: store as never,
+      runtimeRequest: runtimeRequest as never,
+      logError: () => undefined
+    })
+    ;(runtime as unknown as { feishuChannels: Map<string, { send: typeof send }> })
+      .feishuChannels
+      .set('channel_1', { send })
+
+    await (runtime as unknown as {
+      handleFeishuMessage: (channelId: string, message: {
+        chatId: string
+        messageId: string
+        senderId: string
+        senderName?: string
+        chatType: 'p2p' | 'group'
+        mentionedBot: boolean
+        mentionAll: boolean
+        content: string
+        rawContentType: string
+        mentions: unknown[]
+      }) => Promise<void>
+    }).handleFeishuMessage('channel_1', {
+      chatId: 'oc_chat_a',
+      messageId: 'om_inbound',
+      senderId: 'ou_1',
+      senderName: 'Alice',
+      chatType: 'p2p',
+      mentionedBot: false,
+      mentionAll: false,
+      content: 'hello',
+      rawContentType: 'text',
+      mentions: []
+    })
+
+    expect(send).toHaveBeenCalledWith(
+      'oc_chat_a',
+      { markdown: 'hello from minimax' },
+      { replyTo: 'om_inbound', replyInThread: false }
+    )
+  })
+
+  it('falls back to the first provider model when the stored IM model was removed', async () => {
+    const settings = buildSettings()
+    settings.claw.im.enabled = true
+    settings.claw.im.responseTimeoutMs = 2_000
+    settings.provider.providers = [
+      ...settings.provider.providers,
+      buildModelProvider({ models: ['MiniMax-M2.7'] })
+    ]
+    settings.claw.channels = [buildChannel({
+      providerId: 'minimax',
+      model: 'MiniMax-M3',
+      threadId: 'thr_minimax',
+      conversations: [buildConversation({ localThreadId: 'thr_minimax' })]
+    })]
+    const { store } = mutableSettingsStore(settings)
+    const runtimeRequest = vi.fn(async (requestSettings: AppSettingsV1, path, init) => {
+      expect(requestSettings.agents.kun.providerId).toBe('minimax')
+      expect(requestSettings.agents.kun.model).toBe('MiniMax-M2.7')
+      if (path === '/v1/threads/thr_minimax/turns' && init?.method === 'POST') {
+        const body = JSON.parse(init?.body ?? '{}') as { model?: string }
+        expect(body.model).toBe('MiniMax-M2.7')
+        return { ok: true, status: 202, body: JSON.stringify({ threadId: 'thr_minimax', turnId: 'turn_minimax' }) }
+      }
+      if (path === '/v1/threads/thr_minimax' && init?.method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            id: 'thr_minimax',
+            status: 'idle',
+            turns: [
+              {
+                id: 'turn_minimax',
+                status: 'completed',
+                items: [{ kind: 'assistant_text', text: 'hello from fallback model' }]
+              }
+            ]
+          })
+        }
+      }
+      throw new Error(`unexpected path ${path}`)
+    })
+    const send = vi.fn(async () => ({ messageId: 'om_sent' }))
+    const runtime = createClawRuntime({
+      store: store as never,
+      runtimeRequest: runtimeRequest as never,
+      logError: () => undefined
+    })
+    ;(runtime as unknown as { feishuChannels: Map<string, { send: typeof send }> })
+      .feishuChannels
+      .set('channel_1', { send })
+
+    await (runtime as unknown as {
+      handleFeishuMessage: (channelId: string, message: {
+        chatId: string
+        messageId: string
+        senderId: string
+        senderName?: string
+        chatType: 'p2p' | 'group'
+        mentionedBot: boolean
+        mentionAll: boolean
+        content: string
+        rawContentType: string
+        mentions: unknown[]
+      }) => Promise<void>
+    }).handleFeishuMessage('channel_1', {
+      chatId: 'oc_chat_a',
+      messageId: 'om_inbound',
+      senderId: 'ou_1',
+      senderName: 'Alice',
+      chatType: 'p2p',
+      mentionedBot: false,
+      mentionAll: false,
+      content: 'hello',
+      rawContentType: 'text',
+      mentions: []
+    })
+
+    expect(send).toHaveBeenCalledWith(
+      'oc_chat_a',
+      { markdown: 'hello from fallback model' },
+      { replyTo: 'om_inbound', replyInThread: false }
+    )
   })
 
 })

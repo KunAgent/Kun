@@ -65,6 +65,10 @@ export type ToolExecutionInput = {
   call: ToolCallLike
   context: ToolHostContext
   cancellationRegistered?: boolean
+  /** Assigned only by the dispatcher to members of an actual concurrent batch. */
+  parallelBatchId?: string
+  /** Let callers that immediately persist the terminal result merge the final presentation patch into one `updateItem`. */
+  deferSettledPresentation?: boolean
 }
 
 /**
@@ -74,6 +78,7 @@ export type ToolExecutionInput = {
  */
 export class ToolExecutionService {
   private readonly checkpointGates = new Map<string, Promise<void>>()
+  private readonly deferredPresentations = new Map<string, ToolPresentation>()
   private readonly deps: ToolExecutionServiceDeps
   private readonly toolCancellation: ToolCancellationRegistry
   private readonly abortGraceMs: number
@@ -108,11 +113,13 @@ export class ToolExecutionService {
         ? { context: { ...input.context, abortSignal: registration.signal } }
         : {})
     }
+    const publishPresentation = Boolean(registration || input.parallelBatchId)
     let settledState: ToolPresentationState = 'completed'
+    let returnedNormally = false
     try {
-      if (registration) await this.deps.turns.updateItem(input.threadId, `item_tool_${input.turnId}_${input.call.callId}`, {
+      if (publishPresentation) await this.deps.turns.updateItem(input.threadId, `item_tool_${input.turnId}_${input.call.callId}`, {
         status: 'running',
-        meta: { toolPresentation: this.executionPresentation(input, !registration.signal.aborted, 'running') }
+        meta: { toolPresentation: this.executionPresentation(input, Boolean(registration && !registration.signal.aborted), 'running') }
       })
       const result = await this.execute(executionInput)
       if (input.context.abortSignal.aborted) {
@@ -121,11 +128,13 @@ export class ToolExecutionService {
       }
       if (registration?.wasCancelledByUser()) {
         settledState = 'canceled'
+        returnedNormally = true
         return this.cancelledResult(input)
       }
       if (result.item.kind === 'tool_result' && result.item.isError) {
         settledState = 'failed'
       }
+      returnedNormally = true
       return result
     } catch (error) {
       // Turn-level abort (e.g. user stop or owner_lease_expired) must propagate
@@ -138,10 +147,12 @@ export class ToolExecutionService {
       }
       if (error instanceof ToolAbortOutcomeUnknownError) {
         settledState = 'canceled'
+        returnedNormally = true
         return this.unknownOutcomeResult(input, error)
       }
       if (registration?.wasCancelledByUser()) {
         settledState = 'canceled'
+        returnedNormally = true
         return this.cancelledResult(input)
       }
       settledState = 'failed'
@@ -154,6 +165,7 @@ export class ToolExecutionService {
         code: 'tool_execution_failed',
         severity: 'warning'
       })
+      returnedNormally = true
       return {
         item: makeToolResultItem({
           id: `item_${input.call.callId}`,
@@ -174,13 +186,21 @@ export class ToolExecutionService {
       }
     } finally {
       registration?.dispose()
-      if (registration) {
-        const settled = this.deps.turns.updateItem(input.threadId, `item_tool_${input.turnId}_${input.call.callId}`, {
-          meta: { toolPresentation: this.executionPresentation(input, false, settledState) }
-        }).catch(() => undefined)
-        // The update only clears "can cancel". An aborted turn must not wait on it, or an interrupt
-        // would stall behind a persistence queue that is itself stuck.
-        if (!input.context.abortSignal.aborted) await settled
+      if (publishPresentation) {
+        const presentation = this.executionPresentation(input, false, settledState)
+        if (returnedNormally && input.deferSettledPresentation && !input.context.abortSignal.aborted) {
+          this.deferredPresentations.set(
+            deferredPresentationKey(input.threadId, input.turnId, input.call.callId),
+            presentation
+          )
+        } else {
+          const settled = this.deps.turns.updateItem(input.threadId, `item_tool_${input.turnId}_${input.call.callId}`, {
+            meta: { toolPresentation: presentation }
+          }).catch(() => undefined)
+          // This is only a presentation update. An aborted turn must not wait on it,
+          // or an interrupt would stall behind a persistence queue that is itself stuck.
+          if (!input.context.abortSignal.aborted) await settled
+        }
       }
     }
   }
@@ -192,6 +212,7 @@ export class ToolExecutionService {
   ): ToolPresentation {
     return { version: 1, source: 'native', kind: toolPresentationKind(input.call.toolName, input.call.toolKind),
       name: input.call.toolName, state, canCancel,
+      ...(input.parallelBatchId ? { parallelBatchId: input.parallelBatchId } : {}),
       ...(input.call.providerId?.startsWith('mcp:') ? { server: input.call.providerId.slice(4) } : {}) }
   }
 
@@ -239,15 +260,36 @@ export class ToolExecutionService {
     }
   }
 
+  finalizeToolBatch(
+    entries: ReadonlyArray<{ readonly call: ToolCallLike; readonly result: ToolHostResult }>,
+    context: ToolHostContext
+  ): Promise<ReadonlyArray<ToolHostResult | undefined>> {
+    return this.deps.toolHost.finalizeToolBatch?.(entries, context) ?? Promise.resolve([])
+  }
+
+  clearDeferredPresentation(threadId: string, turnId: string, callId: string): void {
+    const key = deferredPresentationKey(threadId, turnId, callId)
+    const presentation = this.deferredPresentations.get(key)
+    if (!presentation) return
+    this.deferredPresentations.delete(key)
+    void this.deps.turns.updateItem(threadId, `item_tool_${turnId}_${callId}`, {
+      meta: { toolPresentation: presentation }
+    }).catch(() => undefined)
+  }
+
   async persistResult(
     threadId: string,
     turnId: string,
     call: ToolCallLike,
     result: ToolHostResult
   ): Promise<void> {
+    const key = deferredPresentationKey(threadId, turnId, call.callId)
+    const toolPresentation = this.deferredPresentations.get(key)
+    if (toolPresentation) this.deferredPresentations.delete(key)
     await this.deps.turns.updateItem(threadId, `item_tool_${turnId}_${call.callId}`, {
       status: result.item.kind === 'tool_result' && result.item.isError ? 'failed' : 'completed',
-      finishedAt: this.deps.nowIso()
+      finishedAt: this.deps.nowIso(),
+      ...(toolPresentation ? { meta: { toolPresentation } } : {})
     } as Partial<TurnItem>)
     // Register before publishing the result. Otherwise the renderer can receive
     // the SSE item and POST its receipt before this process knows the key.
@@ -610,6 +652,10 @@ async function settleToolAfterAbort<T>(
   if (timer) clearTimeout(timer)
   if (afterAbort === 'timeout') throw new ToolAbortOutcomeUnknownError(graceMs)
   return unwrapSettled(afterAbort)
+}
+
+function deferredPresentationKey(threadId: string, turnId: string, callId: string): string {
+  return `${threadId}\u0000${turnId}\u0000${callId}`
 }
 
 function unwrapSettled<T>(settled: { status: 'fulfilled'; value: T } | { status: 'rejected'; reason: unknown }): T {

@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import type { ArtifactStore } from '../../artifacts/artifact-store.js'
 import {
   GRAPH_CONTRACT_VERSION,
   GraphBudgetV1InputSchema,

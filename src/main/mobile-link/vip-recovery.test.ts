@@ -90,3 +90,35 @@ it('metadata outages preserve the terminal VIP state and its explicit recovery a
     expect(tickets).toBe(1)
   } finally { service.dispose(true) }
 })
+
+it('stops a connected host without revoking its grants when the server rejects its machine quota', async () => {
+  const enableRequests: boolean[] = []
+  let transport: Parameters<NonNullable<LinkDependencies['createClient']>>[0] | undefined
+  const service = new MobileLinkService({
+    requireMembership: async () => {},
+    account: {
+      getState: async () => ({ status: 'authenticated', error: null, user: { id: 'owner', name: 'Owner', email: 'owner@test', avatarUrl: null } }),
+      accessToken: async () => 'token', expire: async () => {}, onState: () => () => {}
+    },
+    identity: async () => ({ id: '11111111-1111-1111-1111-111111111111', credential: 'a'.repeat(64) }),
+    origin: 'https://vip.test', name: 'Desktop', platform: 'macos',
+    socket: () => { throw Error('socket must not start') }, lease: async () => { throw Error('runtime must not run') },
+    createClient: deps => {
+      transport = deps
+      return { online: true, start() {}, stop() {}, reconnect() {}, resume() {}, send() {} }
+    },
+    fetch: async (input, init) => {
+      const path = new URL(String(input)).pathname
+      if (path.endsWith('/devices/enabled')) enableRequests.push(JSON.parse(String(init?.body)).enabled)
+      if (path.endsWith('/relay-lease')) return Response.json({ error: 'remote_machine_limit' }, { status: 409 })
+      return Response.json({ ok: true, pairings: [], grants: [], owned: [], joined: [] })
+    }
+  })
+  try {
+    await service.enable(true, true)
+    transport!.state?.(true)
+    await expect(transport!.renew?.()).rejects.toMatchObject({ code: 'remote_machine_limit' })
+    expect(await service.status()).toMatchObject({ enabled: false, online: false, error: 'remote_machine_limit' })
+    expect(enableRequests).toEqual([true])
+  } finally { service.dispose(true) }
+})

@@ -35,6 +35,7 @@ type ArtifactActions = Pick<
   | 'markImplemented'
   | 'removeArtifact'
   | 'renameArtifact'
+  | 'setVersionPattern'
   | 'setVersionSummary'
   | 'setArtifactPreviewStatus'
   | 'setDirectionStatus'
@@ -182,6 +183,17 @@ export function createDesignWorkspaceArtifactActions({
       const updated = get().artifacts.find((item) => item.id === artifactId)
       if (updated) persistArtifactMeta(get().workspaceRoot, updated)
       persistIndex()
+    },
+
+    setVersionPattern: (artifactId, relativePath, hash) => {
+      set((state) => applyToActiveDoc(state, artifacts => artifacts.map(item =>
+        item.id !== artifactId || item.relativePath !== relativePath ? item : {
+          ...item,
+          versions: item.versions.map(v => v.relativePath === relativePath ? { ...v, patternHash: hash } : v)
+        }
+      )))
+      const updated = get().artifacts.find(item => item.id === artifactId)
+      if (updated) persistArtifactMeta(get().workspaceRoot, updated)
     },
 
     setVersionSummary: (artifactId, versionId, summary) => {

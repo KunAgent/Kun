@@ -1,18 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatBlock, NormalizedThread, ThreadEventSink } from '../agent/types'
-import type { ChatState, ChatStoreGet, ChatStoreSet, GuiPlanMessageContext } from './chat-store-types'
+import type { NormalizedThread } from '../agent/types'
+import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
-import { graphRuntimeClient } from '../graph/graph-runtime-client'
 import { useGraphStore } from '../graph/graph-store'
-import type { GraphRun } from '../graph/graph-types'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import i18n from '../i18n'
 import type { BrowserStorageLike } from '../lib/browser-storage'
-import {
-  queuedMessagesForThread,
-  saveQueuedMessagesForThread
-} from './queued-message-persistence'
-import { clearThreadSnapshotCache, getThreadSnapshot } from './thread-snapshot-cache'
+import { clearThreadSnapshotCache } from './thread-snapshot-cache'
 
 const registryMock = vi.hoisted(() => ({
   getProvider: vi.fn()
@@ -23,8 +17,6 @@ vi.mock('../agent/registry', () => ({
 }))
 
 import { createThreadActions } from './chat-store-thread-actions'
-
-const THREAD_COMPOSER_SELECTION_STORAGE_KEY = 'kun.threadComposerSelection.v1'
 
 class MemoryStorage implements BrowserStorageLike {
   private readonly values = new Map<string, string>()
@@ -105,11 +97,6 @@ function buildHarness(): {
   })
   state.sendMessage = actions.sendMessage
   return { actions, state }
-}
-
-function expectSink(sink: ThreadEventSink | null): ThreadEventSink {
-  expect(sink).not.toBeNull()
-  return sink as ThreadEventSink
 }
 
 describe('chat-store-thread-actions queued messages', () => {

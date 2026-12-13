@@ -1,23 +1,7 @@
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { QRCodeSVG } from 'qrcode.react'
-import {
-  AlertCircle,
-  ArrowLeft,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  Eye,
-  EyeOff,
-  Loader2,
-  QrCode,
-  RadioTower,
-  Settings,
-  Trash2,
-  X
-} from 'lucide-react'
+import { QrCode, X } from 'lucide-react'
 import type {
   ClawImAgentProfileV1,
   ClawImChannelV1,
@@ -29,30 +13,18 @@ import type { ClawImInstallQrResult } from '@shared/kun-gui-api'
 import { confirmDialog } from '../../lib/confirm-dialog'
 import { clawModelSelectOptions, mergeClawModelOptions } from '../../lib/claw-model-options'
 import {
-  ClawProviderLogo,
-  clawProviderDisplayLabel
-} from './SidebarClaw'
-import {
   CLAW_ADD_PROVIDER_OPTIONS,
-  CLAW_AGENT_TABS,
   CLAW_DIALOG_STEPS,
-  clawConnectionHintKey,
-  clawConnectionModeLabelKey,
-  clawConnectionStatusKey,
-  clawCredentialLabelKey,
   clawDefaultAgentName,
   clawDefaultChannelWorkspacePreview,
   type ClawAddImDialogProps,
   type ClawDialogStep,
-  type ClawImDialogMode,
   type ClawInstallQrState,
   type ClawInstallTarget,
   type ClawManageStage,
   copyTextFallback,
   formatClawInstallError,
-  isOfficialInstallProvider,
-  clawInstallTargetLabel,
-  clawPayloadQrTitleKey
+  isOfficialInstallProvider
 } from './SidebarClawDialogHelpers'
 import { ClawConfigureOverview, ClawDialogFooter, ClawManageSelection } from './SidebarClawDialogSections'
 import { ClawStepContent } from './SidebarClawDialogStepContent'

@@ -193,10 +193,6 @@ export function projectHarnessCells(input: {
   return projected
 }
 
-export function cellSearchIndex(cells: readonly HarnessCell[]): Map<string, string> {
-  return new Map(cells.map((cell) => [cell.id, searchText(cell)]))
-}
-
 export function toolRecord(cell: HarnessCell): TrajectoryToolRecord | null {
   return cell.record.kind === 'tool' || cell.record.kind === 'subtool'
     ? cell.record

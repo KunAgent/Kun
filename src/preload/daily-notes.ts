@@ -38,6 +38,7 @@ const api: DailyNotesApi = {
   save: (day, markdown, expectedRevision, scope) => ipcRenderer.invoke(channels.save, day, markdown, expectedRevision, scope),
   setPinned: enabled => ipcRenderer.invoke(channels.pin, enabled),
   rollover: (fromDay, toDay, scope) => ipcRenderer.invoke(channels.rollover, fromDay, toDay, scope),
+  moveTask: (fromDay, toDay, task, revision, scope) => ipcRenderer.invoke(channels.moveTask, fromDay, toDay, task, revision, scope),
   sendToKun: request => ipcRenderer.invoke(channels.sendToKun, request),
   startThread: request => ipcRenderer.invoke(channels.startThread, request),
   listTargets: () => ipcRenderer.invoke(channels.listTargets),

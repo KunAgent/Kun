@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { Blocks, Bot, Compass, FileDiff, Gauge, ListTree, Quote } from 'lucide-react'
+import { Blocks, Bot, Compass, FileDiff, Gauge, ListTodo, ListTree, Quote, Shapes, StickyNote } from 'lucide-react'
 import type { WriteRightPanelId } from '../../write/write-right-panel-state'
 import { WriteAssistantSparkleIcon } from './WriteAssistantIcons'
 
@@ -9,6 +9,9 @@ const LABEL_KEYS: Record<WriteRightPanelId, string> = {
   review: 'workRailReview',
   references: 'workRailReferences',
   papers: 'workRailPapers',
+  artifacts: 'artifactsNav',
+  todos: 'workRailTodos',
+  notes: 'workRailNotes',
   subagents: 'rightPanelSubagents',
   mcpSkills: 'rightPanelMcpSkills',
   usage: 'rightPanelProviderQuotas'
@@ -38,6 +41,12 @@ export function WriteRightPanelIcon({
       return <Quote {...props} />
     case 'papers':
       return <Compass {...props} />
+    case 'artifacts':
+      return <Shapes {...props} />
+    case 'todos':
+      return <ListTodo {...props} />
+    case 'notes':
+      return <StickyNote {...props} />
     case 'subagents':
       return <Bot {...props} />
     case 'mcpSkills':

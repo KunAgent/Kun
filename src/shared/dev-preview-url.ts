@@ -1,5 +1,3 @@
-export const DEFAULT_DEV_PREVIEW_URL = 'http://127.0.0.1:5173/'
-
 export type DevPreviewUrlRejectionReason = 'invalid' | 'scheme' | 'metadata'
 
 /**
@@ -10,49 +8,6 @@ const BLOCKED_PUBLIC_METADATA_IPS = new Set(['169.254.169.254', '168.63.129.16']
 
 function stripIpv6Brackets(hostname: string): string {
   return hostname.trim().toLowerCase().replace(/^\[/, '').replace(/\]$/, '')
-}
-
-function parseIpv4(hostname: string): number[] | null {
-  const parts = hostname.split('.')
-  if (parts.length !== 4) return null
-  const octets = parts.map((part) => {
-    if (!/^\d{1,3}$/.test(part)) return Number.NaN
-    return Number(part)
-  })
-  if (octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
-    return null
-  }
-  return octets
-}
-
-/**
- * Local-network hostname predicate, kept for callers that only want to detect
- * or label local preview targets. The preview URL policy itself also accepts
- * public HTTP(S) hosts; see classifyDevPreviewUrlInput.
- */
-export function isAllowedDevPreviewHostname(hostname: string): boolean {
-  const host = stripIpv6Brackets(hostname)
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host === 'host.docker.internal' ||
-    host.endsWith('.local') ||
-    host === '::1'
-  ) {
-    return true
-  }
-
-  const octets = parseIpv4(host)
-  if (!octets) return false
-
-  const [a, b] = octets
-  return (
-    a === 10 ||
-    a === 127 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 169 && b === 254)
-  )
 }
 
 function isCloudMetadataHost(hostname: string): boolean {

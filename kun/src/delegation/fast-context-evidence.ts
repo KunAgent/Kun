@@ -37,12 +37,13 @@ export const FastContextEvidencePackSchema = z.object({
 }).strict()
 export type FastContextEvidencePack = z.infer<typeof FastContextEvidencePackSchema>
 
-const MAX_CANDIDATE_EVIDENCE = 16
+const MAX_LEXICAL_HINT_ENTRIES = 16
 const MAX_EVIDENCE_PER_TASK = 4
 
 type SourceCallEvidence = {
-  evidence: FastContextEvidence[]
-  hint: string
+  evidence: Iterable<FastContextEvidence>
+  toolName: 'grep' | 'glob' | 'read'
+  args: Record<string, unknown>
   uncertainties: string[]
   taskIndexes?: number[]
   taskIndexesProvided: boolean
@@ -105,28 +106,16 @@ function collectEvidence(items: readonly TurnItem[], turnId: string): {
       )
       .map((item) => [item.callId, item])
   )
-  const seen = new Set<string>()
   const calls: SourceCallEvidence[] = []
-  let evidenceCount = 0
   for (const call of items) {
     if (call.turnId !== turnId || call.kind !== 'tool_call' || !isSourceTool(call.toolName)) continue
     const result = results.get(call.callId)
     if (!result) continue
-    const evidence: FastContextEvidence[] = []
-    if (!result.isError) {
-      for (const entry of evidenceFromResult(call.toolName, call.arguments, result.output)) {
-        const key = `${entry.path}:${JSON.stringify(entry.ranges)}:${entry.excerpt ?? ''}`
-        if (seen.has(key)) continue
-        seen.add(key)
-        if (evidenceCount >= MAX_CANDIDATE_EVIDENCE) continue
-        evidence.push(entry)
-        evidenceCount += 1
-      }
-    }
     const indexes = taskIndexes(call.arguments)
     calls.push({
-      evidence,
-      hint: searchableCall(call.toolName, call.arguments, evidence),
+      evidence: result.isError ? [] : evidenceFromResult(call.toolName, call.arguments, result.output),
+      toolName: call.toolName,
+      args: call.arguments,
       uncertainties: [
         ...outputUncertainties(call.toolName, result.output),
         ...(result.isError ? [sourceErrorUncertainty(call.toolName, result.output)] : [])
@@ -143,35 +132,53 @@ function isSourceTool(name: string): name is 'grep' | 'glob' | 'read' {
   return name === 'grep' || name === 'glob' || name === 'read'
 }
 
-function evidenceFromResult(
+function* evidenceFromResult(
   toolName: 'grep' | 'glob' | 'read',
   args: Record<string, unknown>,
   output: unknown
-): FastContextEvidence[] {
+): Iterable<FastContextEvidence> {
   const value = record(output)
-  if (!value) return []
-  if (toolName === 'grep') return grepEvidence(value, args)
-  if (toolName === 'read') return readEvidence(value, args)
-  // Glob establishes candidates but has no defensible source line range, so
-  // it stays out of the renderer evidence contract until a later grep/read.
-  return []
+  if (!value) return
+  if (toolName === 'grep') yield* grepEvidence(value, args)
+  if (toolName === 'read') yield* readEvidence(value, args)
+  // Glob establishes candidates but has no defensible source line range.
 }
 
-function grepEvidence(value: Record<string, unknown>, args: Record<string, unknown>): FastContextEvidence[] {
+function* grepEvidence(value: Record<string, unknown>, args: Record<string, unknown>): Iterable<FastContextEvidence> {
   const pattern = text(args.pattern)
+  const shortlist = value.fast_context === true && Array.isArray(value.evidence_shortlist)
+    ? value.evidence_shortlist.slice(0, 5) : []
+  const anchors = new Set<string>()
+  for (const candidate of shortlist) {
+    const entry = record(candidate)
+    const path = pathFrom(entry)
+    const line = positive(entry?.line)
+    const excerpt = text(entry?.text)
+    const source = entry?.source
+    if (!path || !line || !excerpt || (source !== 'grep' && source !== 'related_line' && source !== 'related_file')) continue
+    const key = `${path}:${line}`
+    if (anchors.has(key)) continue
+    anchors.add(key)
+    yield {
+      path,
+      ranges: [[line, line]],
+      excerpt: compact(excerpt, 360),
+      reason: source === 'grep' ? 'Ranked grep match' : 'Related source line (not a grep match)'
+    }
+  }
   const matches = Array.isArray(value.matches) ? value.matches : []
-  return matches.flatMap((match) => {
+  for (const match of matches) {
     const entry = record(match)
     const path = pathFrom(entry, value) || pathFrom(args)
     const line = positive(entry?.line_number) ?? positive(entry?.line)
-    if (!entry || !path || !line) return []
-    return [{
+    if (!entry || !path || !line || anchors.has(`${path}:${line}`)) continue
+    yield {
       path,
       ranges: [[line, line]],
       ...(text(entry.text) ? { excerpt: compact(text(entry.text), 360) } : {}),
       ...(pattern ? { reason: `grep match for ${compact(pattern, 160)}` } : { reason: 'grep match' })
-    }]
-  })
+    }
+  }
 }
 
 function readEvidence(value: Record<string, unknown>, args: Record<string, unknown>): FastContextEvidence[] {
@@ -192,7 +199,9 @@ function assignEvidence(tasks: readonly FastContextTask[], calls: readonly Sourc
   tasks: Array<{ evidence: FastContextEvidence[]; uncertainties: string[] }>
   unattributedUncertainties: string[]
 } {
-  const assignments = tasks.map(() => ({ evidence: [] as FastContextEvidence[], uncertainties: [] as string[] }))
+  const assignments = tasks.map(() => ({
+    entries: new Map<string, FastContextEvidence>(), hasRead: false, uncertainties: [] as string[]
+  }))
   const unattributedUncertainties: string[] = []
   for (const call of calls) {
     const explicitTaskIndexes = validTaskIndexes(call.taskIndexes, tasks.length)
@@ -205,17 +214,38 @@ function assignEvidence(tasks: readonly FastContextTask[], calls: readonly Sourc
       )
       continue
     }
-    for (const evidence of call.evidence) {
-      const assignedTaskIndexes = explicitTaskIndexes ??
-        (tasks.length === 1 ? [0] : indices(bestTaskIndex(tasks, searchableEvidence(evidence))))
-      for (const assignedTaskIndex of assignedTaskIndexes) {
-        if (assignments[assignedTaskIndex]!.evidence.length >= MAX_EVIDENCE_PER_TASK) continue
-        assignments[assignedTaskIndex]!.evidence.push(evidence)
+    const bound = explicitTaskIndexes ?? (tasks.length === 1 ? [0] : undefined)
+    const hintEntries: FastContextEvidence[] = []
+    // Bound and deduplicate after attribution: an early broad grep must not
+    // spend another task's slots, even if both calls find the same line.
+    const boundRead = call.toolName === 'read' && bound !== undefined
+    const filled = (index: number) => {
+      const task = assignments[index]!
+      return task.entries.size >= MAX_EVIDENCE_PER_TASK && (!boundRead || task.hasRead)
+    }
+    if (!bound?.every(filled)) {
+      for (const evidence of call.evidence) {
+        if (!bound && call.uncertainties.length && hintEntries.length < MAX_LEXICAL_HINT_ENTRIES) hintEntries.push(evidence)
+        const owners = bound ?? indices(bestTaskIndex(tasks, searchableEvidence(evidence)))
+        const key = `${evidence.path}:${JSON.stringify(evidence.ranges)}`
+        for (const index of owners) {
+          const assignment = assignments[index]!
+          if (filled(index)) continue
+          if (assignment.entries.has(key)) {
+            // Upgrade the grep citation in place, even if its snippet differed.
+            if (!boundRead || assignment.hasRead) continue
+          } else if (assignment.entries.size === MAX_EVIDENCE_PER_TASK) {
+            // Only the first bound read may displace the last grep hit.
+            assignment.entries.delete([...assignment.entries.keys()].pop()!)
+          }
+          assignment.entries.set(key, evidence)
+          if (call.toolName === 'read') assignment.hasRead = true
+        }
+        if (bound?.every(filled)) break
       }
     }
     if (call.uncertainties.length === 0) continue
-    const assignedTaskIndexes = explicitTaskIndexes ??
-      (tasks.length === 1 ? [0] : indices(bestTaskIndex(tasks, call.hint)))
+    const assignedTaskIndexes = bound ?? indices(bestTaskIndex(tasks, searchableCall(call.toolName, call.args, hintEntries)))
     if (assignedTaskIndexes.length === 0) unattributedUncertainties.push(...call.uncertainties)
     else for (const assignedTaskIndex of assignedTaskIndexes) {
       assignments[assignedTaskIndex]!.uncertainties.push(...call.uncertainties)
@@ -223,7 +253,7 @@ function assignEvidence(tasks: readonly FastContextTask[], calls: readonly Sourc
   }
   return {
     tasks: assignments.map((assignment) => ({
-      evidence: assignment.evidence,
+      evidence: [...assignment.entries.values()],
       uncertainties: unique(assignment.uncertainties).slice(0, 4)
     })),
     unattributedUncertainties: unique(unattributedUncertainties)

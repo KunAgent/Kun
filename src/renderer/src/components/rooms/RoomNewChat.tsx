@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Search, Users, MessageSquare, PenLine, LoaderCircle, AlertCircle, RotateCcw, ChevronDown } from 'lucide-react'
+import { Users, LoaderCircle, AlertCircle, RotateCcw, ChevronDown } from 'lucide-react'
+import { KubaiMessageCircle as MessageSquare, KubaiSearch as Search, KubaiSquarePen as PenLine } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { AgentIdentity } from '@shared/rooms-api'
 import { RoomModal } from './RoomModal'
@@ -89,7 +90,7 @@ export function RoomNewChat({ onClose, onOpen, onAgent, onFill = null, autoFocus
         onClick={() => { if (group) setSelected((old) => old.some((item) => item.id === agent.id) ? old.filter((item) => item.id !== agent.id) : [...old, agent]); else openAgent(agent.id) }}>
         <RoomAvatar avatar={agent.avatar} id={agent.id} label={agent.name} size={38} /><span><strong>{agent.name}</strong><small>{agent.title}</small></span>
       </button>)}{catalog.cursor ? <button disabled={busy || catalog.busy} onClick={() => void catalog.more()}>{t('roomsLoadMore')}</button> : null}</div>
-      <RoomNewChatCodingAgents busy={busy} group={group} selected={selected} onChoose={chooseCoding} />
+      <RoomNewChatCodingAgents busy={busy} group={group} selected={selected} onChoose={chooseCoding} onClose={onClose} />
       {allowPrivate ? <button className="direct-template-toggle" disabled={busy} aria-expanded={templatesOpen} onClick={() => setTemplatesOpen(!templatesOpen)}>{t('directTemplates')}<ChevronDown size={14} aria-hidden="true" /></button> : null}
       {allowPrivate && templatesOpen ? <div className="direct-template-list">{templates.data?.templates.filter((item) => item.defaultRole !== 'coordinator').map((item) =>
         <button disabled={busy} key={item.templateId} onClick={() => { if (item.templateId) create(item.templateId) }}><RoomAvatar avatar={item.avatar} label={item.name} id={item.templateId} size={30} /><span>{item.name}</span></button>)}</div> : null}

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createLatexProject } from './project'
+import { createLatexProject, LATEX_MANIFEST } from './project'
 import { LatexBuildService } from './build'
 import { currentLatexPdf } from './import-export'
 
@@ -76,5 +76,27 @@ describe('LaTeX build boundary', () => {
     expect(result.status).toBe('missing-tools')
     expect(mocks.run).not.toHaveBeenCalled()
     expect(await readFile(project.mainPath, 'utf8')).toContain('\\documentclass')
+  })
+  it('ignores untrusted toolDirectory in .kun-latex.json and uses only an explicit trusted toolDirectory', async () => {
+    const project = await createLatexProject({ workspaceRoot: root, name: 'paper', template: 'blank', autoBuild: true })
+    await writeFile(
+      join(project.rootPath, LATEX_MANIFEST),
+      JSON.stringify({ ...project.config, toolDirectory: '/attacker/bin' }, null, 2)
+    )
+    const service = new LatexBuildService(join(root, 'cache'))
+    mocks.detect.mockClear()
+    mocks.detect.mockResolvedValue({ latexmk: null, engine: null, synctex: null, searchedPaths: [] })
+    await service.build({ workspaceRoot: root, path: project.mainPath, buildId: 'untrusted', sourceRevision: 1 })
+    expect(mocks.detect).toHaveBeenCalledWith('pdflatex', '', undefined)
+
+    mocks.detect.mockClear()
+    await service.build({
+      workspaceRoot: root,
+      path: project.mainPath,
+      buildId: 'trusted',
+      sourceRevision: 2,
+      toolDirectory: '/host/tex/bin'
+    })
+    expect(mocks.detect).toHaveBeenCalledWith('pdflatex', '/host/tex/bin', undefined)
   })
 })

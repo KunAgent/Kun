@@ -1,40 +1,14 @@
-export type BackgroundShellCompletionNotice = {
-  sessionId: string
-  command: string
-  exitCode: number
-  outputPreview: string
-  outputFile?: string
-  hint: string
-}
+import {
+  parseBackgroundShellCompletionNotice,
+  type BackgroundShellCompletionNotice
+} from '../../kun/src/services/background-shell-notice'
+import {
+  inferBackgroundSubagentUserMessageSource,
+  isBackgroundSubagentNoticeSource,
+  type BackgroundSubagentUserMessageSource
+} from './background-subagent-notice'
 
-function unescapeXml(text: string): string {
-  return text
-    .replace(/&quot;/g, '"')
-    .replace(/&gt;/g, '>')
-    .replace(/&lt;/g, '<')
-    .replace(/&amp;/g, '&')
-}
-
-function readXmlTag(xml: string, tag: string): string | null {
-  const match = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))
-  if (!match) return null
-  return unescapeXml(match[1].trim())
-}
-
-export function parseBackgroundShellCompletionNotice(text: string): BackgroundShellCompletionNotice | null {
-  const trimmed = text.trim()
-  if (!trimmed.includes('<background_shell_completed>')) return null
-  const sessionId = readXmlTag(trimmed, 'session_id')
-  const command = readXmlTag(trimmed, 'command')
-  const exitCodeRaw = readXmlTag(trimmed, 'exit_code')
-  const outputPreview = readXmlTag(trimmed, 'output_preview')
-  const outputFile = readXmlTag(trimmed, 'output_file') ?? undefined
-  const hint = readXmlTag(trimmed, 'hint')
-  if (!sessionId || !command || exitCodeRaw === null || outputPreview === null || !hint) return null
-  const exitCode = Number.parseInt(exitCodeRaw, 10)
-  if (!Number.isFinite(exitCode)) return null
-  return { sessionId, command, exitCode, outputPreview, ...(outputFile ? { outputFile } : {}), hint }
-}
+export { parseBackgroundShellCompletionNotice, type BackgroundShellCompletionNotice }
 
 export function isBackgroundShellNoticeSource(
   messageSource: unknown
@@ -67,8 +41,3 @@ export function isBackgroundShellNoticeUserMessage(input: {
   if (isBackgroundSubagentNoticeSource(input.meta?.messageSource)) return false
   return inferClientUserMessageSource(input.text) === 'background_shell'
 }
-import {
-  inferBackgroundSubagentUserMessageSource,
-  isBackgroundSubagentNoticeSource,
-  type BackgroundSubagentUserMessageSource
-} from './background-subagent-notice'

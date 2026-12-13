@@ -5,7 +5,6 @@ import {
   readFile,
   readdir,
   realpath,
-  rename,
   rm,
   stat,
   symlink,
@@ -13,13 +12,12 @@ import {
   utimes,
   writeFile
 } from 'node:fs/promises'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   canonicalKunRuntimeMigrationRequiresExclusiveAccess,
-  markCanonicalKunRuntimeMigrationRuntimeVerified,
   runCanonicalKunRuntimeDataMigration as runCanonicalKunRuntimeDataMigrationImpl
 } from './runtime-data-dir-migration'
 
@@ -121,28 +119,6 @@ async function writeLegacyExtensionRegistry(dataDir: string): Promise<string> {
   const raw = `${JSON.stringify(document, null, 2)}\n`
   await writeFile(join(dataDir, 'extensions', 'registry.json'), raw, 'utf8')
   return raw
-}
-
-function completedV2Journal(sourcePath: string, targetPath: string, threadIds: string[]) {
-  return {
-    schemaVersion: 2,
-    phase: 'completed',
-    sourcePath,
-    targetPath,
-    cutoverConflictBackupPaths: [],
-    settingsBackupPaths: [],
-    settingsBackedUp: true,
-    extensionRegistryBackupPaths: [],
-    sourceThreadIds: threadIds,
-    sourceInventory: { files: 1, directories: 2, symlinks: 0, bytes: 1 },
-    targetInventory: { files: 1, directories: 2, symlinks: 0, bytes: 1 },
-    sqliteQuickCheck: 'missing',
-    salvaged: 0,
-    conflicts: [],
-    startedAt: TEST_TIMESTAMP,
-    updatedAt: TEST_TIMESTAMP,
-    completedAt: TEST_TIMESTAMP
-  }
 }
 
 afterEach(async () => {

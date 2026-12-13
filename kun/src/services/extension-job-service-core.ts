@@ -7,14 +7,11 @@ import type { JsonValue } from '../extensions/types.js'
 import { ExtensionJobStore } from './extension-job-store.js'
 import { ExtensionJobSubscription } from './extension-job-subscription.js'
 import {
-  EXTENSION_JOB_SCHEMA_VERSION,
-  isExtensionJobTerminal,
   type ExtensionJobCaller,
   type ExtensionJobCheckpoint,
   type ExtensionJobErrorData,
   type ExtensionJobFilter,
   type ExtensionJobOwner,
-  type ExtensionJobPage,
   type ExtensionJobProgress,
   type ExtensionJobResult,
   type ExtensionJobSnapshot,
@@ -58,6 +55,7 @@ export type ExtensionJobServiceOptions = {
   maxSubscriberEvents?: number
   maxSubscriberBytes?: number
   authorizeCreate?(input: ExtensionJobCreateInput): void | Promise<void>
+  withWorkspaceUse?<T>(workspaceRoot: string, operation: () => Promise<T>): Promise<T>
   reauthorize?(snapshot: ExtensionJobSnapshot, workspaceRoot: string): boolean | Promise<boolean>
   onDiagnostic?(diagnostic: ExtensionJobDiagnostic): void
 }
@@ -320,6 +318,10 @@ export class ExtensionJobService {
         if (subscription.jobId === snapshot.id) subscription.offer(snapshot, event)
       }
     })
+  }
+
+  activeWorkspaceRoots(): string[] {
+    return [...this.active.values()].map((execution) => execution.workspaceRoot)
   }
 
   get activeCount(): number {

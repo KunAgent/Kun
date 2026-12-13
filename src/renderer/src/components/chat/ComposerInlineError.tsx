@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
-import { AlertTriangle, X } from 'lucide-react'
+import { X } from 'lucide-react'
+import { KubaiAlertTriangle as AlertTriangle } from '../icons/kubai-main-icons'
 
 /**
  * Dismissible inline error row for the composer (voice dictation, prompt

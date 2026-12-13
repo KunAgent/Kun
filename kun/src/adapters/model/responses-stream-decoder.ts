@@ -33,6 +33,8 @@ export type ResponsesContentTracker = {
    */
   pendingReasoningItems: Array<Record<string, unknown>>
   capturedReasoningIds: Set<string>
+  /** Maps Responses `item.id` / `item_id` aliases to their canonical `call_id`. */
+  callIdByItemId: Map<string, string>
 }
 
 export function createResponsesContentTracker(): ResponsesContentTracker {
@@ -40,7 +42,8 @@ export function createResponsesContentTracker(): ResponsesContentTracker {
     completedIdentities: new Set(),
     deltaTextByIdentity: new Map(),
     pendingReasoningItems: [],
-    capturedReasoningIds: new Set()
+    capturedReasoningIds: new Set(),
+    callIdByItemId: new Map()
   }
 }
 
@@ -73,13 +76,38 @@ export function decodeResponsesStreamPayload(input: {
       const result = recordString(item, 'result')
       if (result) chunks.push({ kind: 'image_generation_complete', imageBase64: result, mimeType: 'image/png' })
     } else if (itemType === 'function_call' || itemType === 'custom_tool_call') {
+      const rawCallId = recordString(item, 'call_id')
+      const rawItemId = recordString(item, 'id')
+      const explicitId = resolveResponsesToolCallId({
+        rawCallId,
+        rawItemId,
+        outputIndex,
+        pendingArguments: input.pendingArguments,
+        pendingByIndex: input.pendingByIndex,
+        tracker: input.contentTracker
+      })
+      const priorItemPending =
+        rawCallId &&
+        rawItemId &&
+        rawItemId !== rawCallId &&
+        !input.pendingArguments.has(rawCallId)
+          ? input.pendingArguments.get(rawItemId)
+          : undefined
+      const priorItemArgs = priorItemPending ? input.budget.pendingArguments(priorItemPending) : ''
       const { callId, pending } = resolvePendingToolCall({
-        explicitId: recordString(item, 'call_id') || recordString(item, 'id') || undefined,
+        explicitId,
         ...(outputIndex !== undefined ? { index: outputIndex } : {}),
         pending: input.pendingArguments,
         pendingByIndex: input.pendingByIndex,
         budget: input.budget
       })
+      if (priorItemPending && input.pendingArguments.has(rawItemId) && callId !== rawItemId) {
+        if (priorItemPending.name && !pending.name) pending.name = priorItemPending.name
+        if (priorItemArgs && pending.argumentBytes === 0) {
+          input.budget.replaceArguments(pending, priorItemArgs)
+        }
+        input.budget.removePendingCall(input.pendingArguments, rawItemId)
+      }
       const name = recordString(item, 'name')
       if (name) pending.name = name
       const initialArguments = recordString(item, 'arguments') || recordString(item, 'input')
@@ -96,8 +124,11 @@ export function decodeResponsesStreamPayload(input: {
           ...(providerMetadata ? { providerMetadata } : {})
         })
         input.completedToolCalls.add(callId)
-        input.budget.removePendingCall(input.pendingArguments, callId)
-        if (pending.index !== undefined) input.pendingByIndex.delete(pending.index)
+        clearPendingResponsesToolCall(input.pendingArguments, input.pendingByIndex, input.budget, {
+          callId,
+          itemId: rawItemId || undefined,
+          outputIndex: outputIndex ?? pending.index
+        })
       }
     } else if (type === 'response.output_item.done') {
       if (itemType === 'reasoning') {
@@ -131,8 +162,16 @@ export function decodeResponsesStreamPayload(input: {
       chunks.push({ kind: 'assistant_reasoning_delta', text: delta })
     }
   } else if (type === 'response.function_call_arguments.delta') {
+    const explicitId = resolveResponsesToolCallId({
+      rawCallId: recordString(input.payload, 'call_id'),
+      rawItemId: recordString(input.payload, 'item_id'),
+      outputIndex,
+      pendingArguments: input.pendingArguments,
+      pendingByIndex: input.pendingByIndex,
+      tracker: input.contentTracker
+    })
     const { callId, pending } = resolvePendingToolCall({
-      explicitId: recordString(input.payload, 'call_id') || recordString(input.payload, 'item_id') || undefined,
+      explicitId,
       ...(outputIndex !== undefined ? { index: outputIndex } : {}),
       pending: input.pendingArguments,
       pendingByIndex: input.pendingByIndex,
@@ -145,8 +184,16 @@ export function decodeResponsesStreamPayload(input: {
       chunks.push({ kind: 'tool_call_delta', callId, toolName: pending.name, argumentsDelta: delta })
     }
   } else if (type === 'response.function_call_arguments.done') {
+    const explicitId = resolveResponsesToolCallId({
+      rawCallId: recordString(input.payload, 'call_id'),
+      rawItemId: recordString(input.payload, 'item_id'),
+      outputIndex,
+      pendingArguments: input.pendingArguments,
+      pendingByIndex: input.pendingByIndex,
+      tracker: input.contentTracker
+    })
     const { pending } = resolvePendingToolCall({
-      explicitId: recordString(input.payload, 'call_id') || recordString(input.payload, 'item_id') || undefined,
+      explicitId,
       ...(outputIndex !== undefined ? { index: outputIndex } : {}),
       pending: input.pendingArguments,
       pendingByIndex: input.pendingByIndex,
@@ -160,6 +207,7 @@ export function decodeResponsesStreamPayload(input: {
       skipText: sawText,
       contentTracker: input.contentTracker,
       pendingArguments: input.pendingArguments,
+      pendingByIndex: input.pendingByIndex,
       completedToolCalls: input.completedToolCalls,
       budget: input.budget,
       parseToolArguments: input.parseToolArguments,
@@ -189,12 +237,69 @@ export function decodeResponsesStreamPayload(input: {
   return { chunks, sawTextDelta: sawText, finishReason, usage }
 }
 
+function resolveResponsesToolCallId(input: {
+  rawCallId: string
+  rawItemId: string
+  outputIndex: number | undefined
+  pendingArguments: Map<string, PendingToolCall>
+  pendingByIndex: Map<number, string>
+  tracker: ResponsesContentTracker
+}): string | undefined {
+  const { rawCallId, rawItemId, outputIndex, pendingArguments, pendingByIndex, tracker } = input
+  if (rawCallId) {
+    if (rawItemId && rawItemId !== rawCallId) {
+      tracker.callIdByItemId.set(rawItemId, rawCallId)
+    }
+    return rawCallId
+  }
+  if (rawItemId) {
+    const mapped = tracker.callIdByItemId.get(rawItemId)
+    if (mapped) return mapped
+    if (outputIndex !== undefined) {
+      const indexed = pendingByIndex.get(outputIndex)
+      if (indexed && pendingArguments.has(indexed) && indexed !== rawItemId) {
+        const hasOtherAlias = [...tracker.callIdByItemId.entries()]
+          .some(([itemId, callId]) => callId === indexed && itemId !== rawItemId)
+        if (!hasOtherAlias) {
+          tracker.callIdByItemId.set(rawItemId, indexed)
+          return indexed
+        }
+      }
+    }
+    return rawItemId
+  }
+  return undefined
+}
+
+function clearPendingResponsesToolCall(
+  pendingArguments: Map<string, PendingToolCall>,
+  pendingByIndex: Map<number, string>,
+  budget: ModelStreamResourceBudget,
+  keys: { callId?: string; itemId?: string; outputIndex?: number }
+): void {
+  const candidateIds = new Set<string>()
+  if (keys.callId) candidateIds.add(keys.callId)
+  if (keys.itemId) candidateIds.add(keys.itemId)
+  if (keys.outputIndex !== undefined) {
+    const indexed = pendingByIndex.get(keys.outputIndex)
+    if (indexed) candidateIds.add(indexed)
+    pendingByIndex.delete(keys.outputIndex)
+  }
+  for (const id of candidateIds) {
+    const entry = pendingArguments.get(id)
+    if (!entry) continue
+    if (entry.index !== undefined) pendingByIndex.delete(entry.index)
+    budget.removePendingCall(pendingArguments, id)
+  }
+}
+
 function materializeResponsesOutput(
   payload: Record<string, unknown>,
   options: {
     skipText: boolean
     contentTracker: ResponsesContentTracker
     pendingArguments: Map<string, PendingToolCall>
+    pendingByIndex: Map<number, string>
     completedToolCalls: Set<string>
     budget: ModelStreamResourceBudget
     parseToolArguments: (raw: string) => Record<string, unknown>
@@ -223,15 +328,33 @@ function materializeResponsesOutput(
     if (contentChunks.some((chunk) => chunk.kind === 'assistant_text_delta')) materializedText = true
     chunks.push(...contentChunks)
     if (itemType !== 'function_call' && itemType !== 'custom_tool_call') continue
-    const callId = recordString(item, 'call_id') || recordString(item, 'id')
+    const rawCallId = recordString(item, 'call_id')
+    const rawItemId = recordString(item, 'id')
+    if (rawCallId && rawItemId && rawItemId !== rawCallId) {
+      options.contentTracker.callIdByItemId.set(rawItemId, rawCallId)
+    }
+    const callId = rawCallId || (rawItemId ? (options.contentTracker.callIdByItemId.get(rawItemId) ?? rawItemId) : '')
     const toolName = recordString(item, 'name')
-    if (!callId || !toolName || options.completedToolCalls.has(callId)) continue
+    if (!callId || !toolName) continue
+    if (
+      options.completedToolCalls.has(callId) ||
+      (rawItemId && options.completedToolCalls.has(rawItemId))
+    ) {
+      clearPendingResponsesToolCall(options.pendingArguments, options.pendingByIndex, options.budget, {
+        callId,
+        itemId: rawItemId || undefined,
+        outputIndex
+      })
+      continue
+    }
     sawToolCall = true
     const argsRaw = recordString(item, 'arguments') || recordString(item, 'input') || '{}'
     options.budget.completeToolCall(argsRaw)
-    if (options.pendingArguments.has(callId)) {
-      options.budget.removePendingCall(options.pendingArguments, callId)
-    }
+    clearPendingResponsesToolCall(options.pendingArguments, options.pendingByIndex, options.budget, {
+      callId,
+      itemId: rawItemId || undefined,
+      outputIndex
+    })
     options.completedToolCalls.add(callId)
     const providerMetadata = takeResponsesReasoningProviderMetadata(options.contentTracker)
     chunks.push({

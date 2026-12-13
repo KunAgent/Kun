@@ -4,6 +4,7 @@ import {
   normalizeWriteRightPanelState,
   openWriteRightPanelState,
   parseStoredWriteRightPanelState,
+  resolveWriteRightPanelId,
   serializeWriteRightPanelState,
   toggleWriteRightPanelState,
   writeAssistantOpenFor
@@ -36,6 +37,20 @@ describe('write right panel state', () => {
     expect(parseStoredWriteRightPanelState(null, '0')).toEqual({ expanded: false, activeId: 'assistant' })
     expect(parseStoredWriteRightPanelState(null, null)).toEqual({ expanded: true, activeId: 'assistant' })
     expect(parseStoredWriteRightPanelState('{bad json', '0')).toEqual({ expanded: false, activeId: 'assistant' })
+  })
+
+  it.each(['papers', 'artifacts', 'todos', 'notes'] as const)('restores %s but never reopens a collapsed tool on stage', (activeId) => {
+    const state = { expanded: true, activeId }
+    expect(parseStoredWriteRightPanelState(serializeWriteRightPanelState(state), null)).toEqual(state)
+    expect(resolveWriteRightPanelId(state, false)).toBe(activeId)
+    expect(resolveWriteRightPanelId(collapseWriteRightPanelState(state), false)).toBe('assistant')
+  })
+
+  it('falls back to the assistant for unavailable tools without changing the stored choice', () => {
+    const state = { expanded: true, activeId: 'review' as const }
+    expect(resolveWriteRightPanelId(state, false)).toBe('assistant')
+    expect(resolveWriteRightPanelId(state, true)).toBe('review')
+    expect(resolveWriteRightPanelId({ expanded: true, activeId: 'subagents' }, true)).toBe('assistant')
   })
 
   it('rejects unknown tools and malformed records', () => {

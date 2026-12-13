@@ -111,10 +111,11 @@ async function readImageDataUrl(
   workspaceRoot: string,
   path: string
 ): Promise<string | null> {
-  if (typeof window.kunGui?.readWorkspaceImage !== 'function') return null
+  const trimmedRoot = workspaceRoot.trim()
+  if (!trimmedRoot || typeof window.kunGui?.readWorkspaceImage !== 'function') return null
   const result = await window.kunGui.readWorkspaceImage({
     path,
-    ...(workspaceRoot ? { workspaceRoot } : {})
+    workspaceRoot: trimmedRoot
   })
   return result.ok ? result.dataUrl : null
 }
@@ -127,12 +128,12 @@ async function resolveWorkspaceImage(
   const hit = cache.get(key)
   if (hit) return hit
   const trimmedPath = path.trim()
-  if (!trimmedPath || typeof window.kunGui?.readWorkspaceImage !== 'function') return null
+  if (!trimmedPath || !workspaceRoot.trim() || typeof window.kunGui?.readWorkspaceImage !== 'function') {
+    return null
+  }
   try {
-    const dataUrl = isAbsoluteLocalImagePath(trimmedPath)
-      ? await readImageDataUrl('', trimmedPath)
-      : await readImageDataUrl(workspaceRoot, trimmedPath)
-  if (dataUrl) {
+    const dataUrl = await readImageDataUrl(workspaceRoot, trimmedPath)
+    if (dataUrl) {
       cache.set(key, workspaceRoot, dataUrl)
       return dataUrl
     }

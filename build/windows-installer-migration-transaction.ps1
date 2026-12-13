@@ -339,6 +339,18 @@ function Set-UpdateTransactionPhase($Transaction, [string]$Phase) {
 function Initialize-UpdateTransaction {
   if (-not (Test-AutomaticUpdateRequested)) { return }
   Assert-UpdateTransactionStorage
+  $trustedExisting = Read-TrustedUpdateTransaction
+  if ($null -ne $trustedExisting) {
+    $existingStage = if ($null -eq $trustedExisting.PSObject.Properties['StageRoot']) {
+      ''
+    } else {
+      [string]$trustedExisting.StageRoot
+    }
+    if ([string]::IsNullOrWhiteSpace($existingStage) -or
+        -not (Test-PathEqual $existingStage (Get-UpdateStageRoot))) {
+      Recover-InstallerUpdateTransaction
+    }
+  }
   $existing = Read-UpdateTransaction
   if ($null -ne $existing -and @('committed', 'rolled_back', 'finalizing') -contains [string]$existing.Phase) {
     Finalize-TerminalUpdateTransaction

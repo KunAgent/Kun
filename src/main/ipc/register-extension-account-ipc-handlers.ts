@@ -23,8 +23,7 @@ import {
   assertTrustedWorkbenchSender,
   parsePayload,
   performProtectedRuntimeOperation,
-  runtimeFailure,
-  runtimeResultError
+  runtimeFailure
 } from './extension-ipc-common'
 import {
   presentProtectedAccountAuthorization,

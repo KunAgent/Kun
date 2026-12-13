@@ -196,10 +196,6 @@ function textOfSdkMessage(message: SdkApiMessage): string {
     .join('')
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
-}
-
 function finiteNonNegativeInt(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? Math.trunc(value)
@@ -212,3 +208,4 @@ function finiteNonNegativeNumber(value: unknown): number | undefined {
     : undefined
 }
 import { spawnOwnedSdkProcess } from './owned-sdk-process.js'
+import { isRecord } from '../../shared/value-utils.js'

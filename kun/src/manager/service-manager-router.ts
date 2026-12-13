@@ -10,6 +10,7 @@ import { jsonResponse } from '../server/response.js'
 import { Router } from '../server/router.js'
 import { GraphRunConflictError } from '../graph/graph-run-store.js'
 import { addManagerMemoryRoute } from './service-manager-router-memory.js'
+import { addManagerBinaryAttachmentRoutes, ATTACHMENT_BINARY_CAPABILITY } from './service-manager-router-attachments.js'
 import { KUN_VERSION } from '../version.js'
 import {
   KUN_MANAGER_PROTOCOL_VERSION
@@ -53,7 +54,6 @@ import { guardManagerDataTurnFence } from './service-manager-router-turn-fencing
 import {
   authorized,
   authorizedAsync,
-  tokenMatches,
   validation
 } from './service-manager-router-auth.js'
 import { addHostPowerRoute } from './service-manager-router-host-power.js'
@@ -109,14 +109,23 @@ export function buildServiceManagerRouter(input: {
     durableLag: number
     stats?: ManagerStateWriteQueueStats
   }
+  mutationReplay?: ManagerMutationReplayCache
+  followUpWrites?: ManagerFollowUpWriteArbitration
 }): Router {
   const router = new Router()
   const renewalBlocked = () => {
     const persistence = input.statePersistence?.()
     return persistence?.degraded && !persistence.stats?.recovering
   }
-  const mutationReplay = new ManagerMutationReplayCache(input.instanceId)
-  const followUpWrites = new ManagerFollowUpWriteArbitration()
+  const mutationReplay = input.mutationReplay ?? new ManagerMutationReplayCache(input.instanceId)
+  const followUpWrites = input.followUpWrites ?? new ManagerFollowUpWriteArbitration()
+  const idleStop = addIdleStopRoute(router, {
+    ...input,
+    serializeRoomWrite: (operation) => followUpWrites.run(operation),
+    hasScheduledRoomReminders: input.sharedData ? async () =>
+      (await input.sharedData!.roomStore.list('room_reminder', { status: 'scheduled', limit: 1 })).length !== 0 ||
+      (await input.sharedData!.roomStore.list('github_patrol', { status: 'active', limit: 1 })).length !== 0 : undefined
+  })
   if (input.sharedData) addManagerRoomRoutes(router, {
     managerToken: input.managerToken,
     state: input.state,
@@ -125,14 +134,17 @@ export function buildServiceManagerRouter(input: {
     sessionStore: input.sharedData.sessionStore,
     manualFollowUpEnabled: input.manualFollowUpEnabled,
     statePersistence: input.statePersistence,
-    followUpWrites
+    followUpWrites,
+    blocksRoomReminderWrites: idleStop.blocksRoomReminderWrites
   })
   const capabilities = input.sharedData
     ? KUN_MANAGER_CAPABILITIES
     : KUN_MANAGER_CAPABILITIES.filter((capability) =>
         capability !== 'shared-data-v1' && capability !== 'mutation-replay-v1' &&
+        capability !== ATTACHMENT_BINARY_CAPABILITY &&
         capability !== 'artifact-memory-data-v1' &&
         capability !== 'memory-lifecycle-v1' &&
+        capability !== 'memory-project-facts-v1' &&
         capability !== 'atomic-json-v1' &&
         capability !== 'history-reference-cleanup-v1' &&
         capability !== 'history-reference-recovery-v1' &&
@@ -167,6 +179,18 @@ export function buildServiceManagerRouter(input: {
   })
   router.add('GET', '/v1/manager/status', (request) => authorized(request, input.managerToken, () => {
     const persistence = input.statePersistence?.()
+    const durable = input.state.durableSnapshot()
+    const idleEligible = !input.isDraining?.() &&
+      durable.slots.length === 0 &&
+      durable.leases.length === 0 &&
+      durable.pendingExpiredLeases.length === 0 &&
+      durable.resourceLeases.length === 0 &&
+      !persistence?.degraded &&
+      (persistence?.durableLag ?? 0) === 0
+    const usage = process.memoryUsage()
+    const caches = typeof input.sharedData?.memoryStats === 'function'
+      ? input.sharedData.memoryStats()
+      : undefined
     return jsonResponse({
       protocolVersion: KUN_MANAGER_PROTOCOL_VERSION,
       instanceId: input.instanceId,
@@ -176,9 +200,19 @@ export function buildServiceManagerRouter(input: {
       ...(input.buildId ? { buildId: input.buildId } : {}),
       ...(input.appOwner ? { appOwner: input.appOwner } : {}),
       capabilities,
-      slots: input.state.snapshot(),
+      slots: durable.slots,
       activeThreadLeases: input.state.activeThreadLeases,
-      ...(persistence?.stats ? { statePersistence: persistence.stats } : {})
+      idleEligible,
+      ...(persistence?.stats ? { statePersistence: persistence.stats } : {}),
+      memory: {
+        rssBytes: usage.rss,
+        heapUsedBytes: usage.heapUsed,
+        heapTotalBytes: usage.heapTotal,
+        externalBytes: usage.external,
+        arrayBuffersBytes: usage.arrayBuffers,
+        mutationReplay: mutationReplay.stats(),
+        ...(caches ? { caches } : {})
+      }
     })
   }))
   router.add('GET', '/v1/runtimes/:flavor', (request, context) => authorized(request, input.managerToken, () => {
@@ -187,7 +221,6 @@ export function buildServiceManagerRouter(input: {
     return jsonResponse({ registration: input.state.registration(flavor.data) })
   }))
   addHostPowerRoute(router, input)
-  const idleStopReserved = addIdleStopRoute(router, input)
   router.add('GET', '/v1/leases/threads/:threadId', (request, context) => authorized(
     request,
     input.managerToken,
@@ -207,7 +240,7 @@ export function buildServiceManagerRouter(input: {
         ownerInstanceId: z.string().min(1).max(256)
       }).strict().safeParse(body.value)
       if (!parsed.success) return validation('invalid thread lease request', parsed.error.issues)
-      if (idleStopReserved(parsed.data.ownerInstanceId)) {
+      if (idleStop.isReserved(parsed.data.ownerInstanceId)) {
         return jsonResponse({ code: 'runtime_stopping', message: 'Runtime is stopping while idle' }, 409)
       }
       try {
@@ -434,7 +467,7 @@ export function buildServiceManagerRouter(input: {
     async () => {
       const operation = ThreadStoreOperationSchema.safeParse(context.params.operation)
       if (!operation.success) return validation('invalid thread-store operation')
-      const body = await readJsonBody(request, MAX_MANAGER_DATA_BODY_BYTES)
+      const body = await readJsonBody(request, MAX_MANAGER_DATA_BODY_BYTES, undefined, { hashRawBody: true })
       if (!body.ok) return body.response
       try {
         const envelope = ManagerDataRequestEnvelopeSchema.parse(body.value)
@@ -454,7 +487,8 @@ export function buildServiceManagerRouter(input: {
             const result = await withThreadDeletionGuard(deleteGuard, () => withThreadAdmissionWriteGuard(guard, () =>
               input.sharedData!.executeThread(operation.data, envelope.value, assertCurrent)))
             return jsonResponse({ result })
-          }, historyRejection('thread', operation.data))
+          }, historyRejection('thread', operation.data),
+          body.rawBodySha256 ? `thread:${operation.data}:${body.rawBodySha256}` : undefined)
       } catch (error) {
         if (error instanceof z.ZodError) return validation('invalid thread-store request', error.issues)
         if (error instanceof ResourceFenceStaleError) return resourceFenceStale()
@@ -476,7 +510,7 @@ export function buildServiceManagerRouter(input: {
     async () => {
       const operation = SessionStoreOperationSchema.safeParse(context.params.operation)
       if (!operation.success) return validation('invalid session-store operation')
-      const body = await readJsonBody(request, MAX_MANAGER_DATA_BODY_BYTES)
+      const body = await readJsonBody(request, MAX_MANAGER_DATA_BODY_BYTES, undefined, { hashRawBody: true })
       if (!body.ok) return body.response
       try {
         const envelope = ManagerDataRequestEnvelopeSchema.parse(body.value)
@@ -488,9 +522,10 @@ export function buildServiceManagerRouter(input: {
           ['session', operation.data, envelope.value, envelope.turnFence], async () => {
             assertCurrent?.()
             const result = await input.sharedData!.executeSession(
-              operation.data as ManagerSessionStoreOperation, envelope.value, assertCurrent)
+              operation.data as ManagerSessionStoreOperation, envelope.value, assertCurrent, request.signal)
             return jsonResponse({ result })
-          }, historyRejection('session', operation.data))
+          }, historyRejection('session', operation.data),
+          body.rawBodySha256 ? `session:${operation.data}:${body.rawBodySha256}` : undefined)
       } catch (error) {
         if (error instanceof z.ZodError) return validation('invalid session-store request', error.issues)
         if (error instanceof StaleTurnFenceError) {
@@ -565,6 +600,7 @@ export function buildServiceManagerRouter(input: {
       }
     }
   ))
+  if (input.sharedData) addManagerBinaryAttachmentRoutes(router, input.managerToken, input.sharedData)
   if (input.sharedData) router.add('POST', '/v1/data/history-reference-reservations', (request) => authorizedAsync(
     request, input.managerToken,
     async () => jsonResponse({ keys: await input.sharedData!.listHistoryReservationKeys() })

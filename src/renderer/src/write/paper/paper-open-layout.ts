@@ -1,7 +1,7 @@
 import type { PaperUnitMeta } from '@shared/paper/paper-meta-v2'
 import { useWriteWorkspaceStore, writeJoinPath } from '../write-workspace-store'
 import { normalizePath } from '../write-workspace-store-helpers'
-import { PAPER_INTERPRET_SUFFIX, PAPER_NOTES_FILE } from './paper-unit'
+import { PAPER_NOTES_FILE } from './paper-unit'
 
 /**
  * Open a paper unit as the reading layout: PDF in the left (primary)
@@ -69,10 +69,3 @@ export async function openPaperInterpretation(input: {
   })
 }
 
-/** List the `-解读*.md` files that exist in a unit dir's loaded entries. */
-export function interpretationFileNames(entries: ReadonlyArray<{ name: string; type: string }>): string[] {
-  return entries
-    .filter((entry) => entry.type === 'file' && entry.name.includes(PAPER_INTERPRET_SUFFIX) && entry.name.endsWith('.md'))
-    .map((entry) => entry.name)
-    .sort()
-}

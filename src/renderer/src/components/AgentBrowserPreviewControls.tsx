@@ -42,7 +42,7 @@ function displayHost(origin?: string): string {
 
 export function AgentBrowserPreviewControls({
   state, attention, gestures, expanded, onToggleExpanded, visible, placeBelow, alignLeft,
-  containerRef, onMoreChange, ...actions
+  containerRef, onMoreChange, hideImmediately, ...actions
 }: AgentBrowserPreviewActions & {
   state: BrowserUseViewState
   attention: boolean
@@ -50,6 +50,7 @@ export function AgentBrowserPreviewControls({
   expanded: boolean
   onToggleExpanded: () => void
   visible: boolean
+  hideImmediately?: boolean
   placeBelow?: boolean
   alignLeft?: boolean
   containerRef?: RefObject<HTMLDivElement | null>
@@ -101,7 +102,7 @@ export function AgentBrowserPreviewControls({
   return <div ref={containerRef}
     data-browser-preview-tools
     data-browser-preview-tools-visible={visible}
-    className={`absolute z-[95] flex w-max max-w-[min(560px,calc(100vw-24px))] gap-1.5 transition-opacity duration-150 ${verticalClass} ${horizontalClass} ${
+    className={`absolute z-[95] flex w-max max-w-[min(560px,calc(100vw-24px))] gap-1.5 ${hideImmediately ? 'invisible' : 'transition-opacity duration-150'} ${verticalClass} ${horizontalClass} ${
       visible ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
     }`}
     onKeyDown={(event) => {
@@ -113,8 +114,8 @@ export function AgentBrowserPreviewControls({
     }}>
     <div className="flex h-9 items-center gap-0.5 rounded-xl border border-ds-border-strong bg-ds-card/95 px-1.5 shadow-[0_10px_28px_rgba(15,23,42,0.18)] backdrop-blur-md">
       <button type="button" aria-label={t('browserUseMovePreview')} aria-describedby={hint}
-        title={`${t('browserUseMovePreviewHint')} · ${statusLabel}`} disabled={expanded}
-        className="flex h-7 max-w-[160px] touch-none items-center gap-1.5 rounded-lg px-1.5 text-left text-ds-muted cursor-grab active:cursor-grabbing hover:bg-ds-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default disabled:hover:bg-transparent"
+        title={`${t('browserUseMovePreviewHint')} · ${statusLabel}`}
+        className="flex h-7 max-w-[160px] touch-none items-center gap-1.5 rounded-lg px-1.5 text-left text-ds-muted cursor-grab active:cursor-grabbing hover:bg-ds-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
         onPointerDown={(event) => gestures.begin(event)} {...gestures.pointerEvents} onKeyDown={gestures.keyDown}>
         <GripVertical size={13} className="shrink-0 opacity-65" />
         <span className={`size-2 shrink-0 rounded-full ${dotClass}`} />

@@ -148,6 +148,89 @@ describe('captureResizePointer', () => {
   })
 })
 
+describe('conversation whiteboard tabs', () => {
+  it.each(['/ws', '/other-ws'])('restores only the destination whiteboard when switching via %s', (otherWorkspace) => {
+    vi.stubGlobal('window', newLayoutWindow())
+    const harness = renderWorkbenchLayoutHarness()
+    const canvas = BUILTIN_RIGHT_PANEL_IDS.canvas
+    try {
+      harness.rerender()
+      act(() => harness.lastRenderResult()?.openRightPanelTab(canvas))
+      expect(harness.lastRenderResult()?.rightPanelMode).toBe(canvas)
+
+      harness.rerender('thread-2', otherWorkspace)
+      expect(harness.lastRenderResult()?.codeRightTabs.tabs).not.toContain(canvas)
+      expect(harness.lastRenderResult()?.rightPanelVisible).toBe(false)
+
+      harness.rerender('thread-1', '/ws')
+      expect(harness.lastRenderResult()?.codeRightTabs.tabs).toContain(canvas)
+      expect(harness.lastRenderResult()?.rightPanelMode).toBe(canvas)
+    } finally {
+      harness.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps a background tab and a collapsed sidebar, but does not restore a closed tab', () => {
+    vi.stubGlobal('window', newLayoutWindow())
+    const harness = renderWorkbenchLayoutHarness()
+    const { canvas, files } = BUILTIN_RIGHT_PANEL_IDS
+    try {
+      harness.rerender()
+      act(() => {
+        harness.lastRenderResult()?.openRightPanelTab(canvas)
+        harness.lastRenderResult()?.openRightPanelTab(files)
+        harness.lastRenderResult()?.collapseRightPanel()
+      })
+      harness.rerender('thread-2')
+      harness.rerender('thread-1')
+      expect(harness.lastRenderResult()?.codeRightTabs).toMatchObject({
+        tabs: expect.arrayContaining([files, canvas]), activeId: files, expanded: false
+      })
+      expect(harness.lastRenderResult()?.rightPanelVisible).toBe(false)
+
+      act(() => harness.lastRenderResult()?.closeRightPanelTab(canvas))
+      harness.rerender('thread-2')
+      harness.rerender('thread-1')
+      expect(harness.lastRenderResult()?.codeRightTabs.tabs).toEqual([files])
+    } finally {
+      harness.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('restores a remembered whiteboard after remount and deferred selection', () => {
+    vi.stubGlobal('window', newLayoutWindow())
+    const canvas = BUILTIN_RIGHT_PANEL_IDS.canvas
+    let harness = renderWorkbenchLayoutHarness()
+    try {
+      harness.rerender()
+      act(() => harness.lastRenderResult()?.openRightPanelTab(canvas))
+      harness.unmount()
+
+      harness = renderWorkbenchLayoutHarness(null)
+      harness.rerender()
+      expect(harness.lastRenderResult()?.codeRightTabs.tabs).not.toContain(canvas)
+      harness.rerender('thread-1')
+      expect(harness.lastRenderResult()?.rightPanelMode).toBe(canvas)
+    } finally {
+      harness.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+function newLayoutWindow() {
+  const storage = new Map<string, string>()
+  return {
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), innerWidth: 1600, innerHeight: 900,
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value) }
+    }
+  }
+}
+
 describe('focused whiteboard presentation', () => {
   it('ignores canvas requests from a different conversation but preserves manual opens', () => {
     const listeners = new Map<string, Set<(event: Event) => void>>()
@@ -220,35 +303,36 @@ describe('focused whiteboard presentation', () => {
 
 type WorkbenchLayoutHarness = ReturnType<typeof useWorkbenchLayout>
 
-function renderWorkbenchLayoutHarness(): {
+function renderWorkbenchLayoutHarness(initialThreadId: string | null = 'thread-1'): {
   lastRenderResult: () => WorkbenchLayoutHarness | null
   rightSidebarWidth: () => number
   unmount: () => void
-  rerender: () => void
+  rerender: (threadId?: string | null, workspaceRoot?: string) => void
 } {
   let result: WorkbenchLayoutHarness | null = null
-  const Probe = (): null => {
+  type ProbeProps = { activeThreadId: string | null; workspaceRoot: string }
+  const Probe = ({ activeThreadId, workspaceRoot }: ProbeProps): null => {
     result = useWorkbenchLayout({
-      activeThreadId: 'thread-1',
+      activeThreadId,
       designAssistantOpen: false,
       designImplementOpen: false,
       latestAutoOpenDevPreviewSignal: null,
       route: 'chat',
       threadLoadingId: null,
-      workspaceRoot: '/ws',
+      workspaceRoot,
       writeAssistantOpen: false
     })
     return null
   }
-  const renderer = TestRenderer.create(createElement(Probe))
+  const renderer = TestRenderer.create(createElement(Probe, { activeThreadId: initialThreadId, workspaceRoot: '/ws' }))
   return {
     lastRenderResult: () => result,
     rightSidebarWidth: () => result?.rightSidebarWidth ?? -1,
     unmount: () => act(() => {
       renderer.unmount()
     }),
-    rerender: () => act(() => {
-      renderer.update(createElement(Probe))
+    rerender: (activeThreadId = initialThreadId, workspaceRoot = '/ws') => act(() => {
+      renderer.update(createElement(Probe, { activeThreadId, workspaceRoot }))
     })
   }
 }

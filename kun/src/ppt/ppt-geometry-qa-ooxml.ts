@@ -1,5 +1,5 @@
 import { posix } from 'node:path'
-import { DOMParser, type Document, type Element, type Node } from '@xmldom/xmldom'
+import { DOMParser, type Document, type Element } from '@xmldom/xmldom'
 import { detectPptImageDimensions, type PptGeometryImageDimensions } from './ppt-geometry-qa-image.js'
 
 export const EMUS_PER_POINT = 12_700

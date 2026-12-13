@@ -1,56 +1,27 @@
-import { BrowserWindow, clipboard, dialog } from 'electron'
 import {
   lstat,
-  mkdir,
-  open as openFile,
-  readFile,
   readdir,
+  realpath,
   rename,
   rm,
   stat,
-  unlink,
-  writeFile
+  unlink
 } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
-import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type {
-  WorkspaceClipboardImageSavePayload,
-  WorkspaceClipboardImageSaveResult,
-  ClipboardImageReadResult,
-  WorkspaceDirectoryCreatePayload,
-  WorkspaceDirectoryCreateResult,
-  WorkspaceDirectoryListResult,
-  WorkspaceDirectoryTarget,
   WorkspaceEntryDeletePayload,
   WorkspaceEntryDeleteResult,
   WorkspaceEntryRenamePayload,
   WorkspaceEntryRenameResult,
-  WorkspaceFileCreatePayload,
-  WorkspaceFileCreateResult,
-  WorkspaceFileReadResult,
   WorkspaceFileResolveResult,
-  WorkspaceFileTarget,
-  WorkspaceFileWritePayload,
-  WorkspaceFileWriteResult,
-  WorkspaceImageBytesSavePayload,
-  WorkspaceImageBytesSaveResult,
-  WorkspaceImagePickPayload,
-  WorkspaceImagePickResult,
-  WorkspaceImageReadResult,
-  WorkspacePdfReadResult
+  WorkspaceFileTarget
 } from '../../shared/workspace-file'
 import {
   canonicalPath,
-  compareWorkspaceEntries,
   expandHomePath,
-  extensionFromName,
-  normalizePathSeparators,
   normalizeUserPath,
-  pathExists,
   resolveOpenTargetPath,
   resolveTargetPathWithinWorkspace,
-  resolveWorkspaceDirectory,
   validateEntryName
 } from './workspace-paths'
 
@@ -104,19 +75,55 @@ export async function renameWorkspaceEntry(
   }
 }
 
+function isPathWithinRoot(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate)
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
 export async function deleteWorkspaceEntry(
   payload: WorkspaceEntryDeletePayload
 ): Promise<WorkspaceEntryDeleteResult> {
   try {
-    const targetPath = await resolveTargetPathWithinWorkspace(payload.path, payload.workspaceRoot)
-    const info = await stat(targetPath)
-    if (payload.workspaceRoot?.trim()) {
-      const workspacePath = await canonicalPath(resolve(expandHomePath(payload.workspaceRoot)))
+    const value = normalizeUserPath(payload.path)
+    if (!value) {
+      return { ok: false, message: 'File path is required.' }
+    }
+    const expanded = expandHomePath(value)
+    const rawWorkspace = payload.workspaceRoot?.trim()
+    let targetPath: string
+    if (rawWorkspace) {
+      const resolvedWorkspace = resolve(expandHomePath(rawWorkspace))
+      const workspacePath = await realpath(resolvedWorkspace)
+      const direct = isAbsolute(expanded) ? resolve(expanded) : resolve(workspacePath, expanded)
+      if (direct === resolvedWorkspace || direct === workspacePath) {
+        return { ok: false, message: 'Deleting the workspace root is not supported.' }
+      }
+      const parentDir = dirname(direct)
+      const realParent = await realpath(parentDir)
+      targetPath = parentDir === direct ? realParent : join(realParent, basename(direct))
       if (targetPath === workspacePath) {
         return { ok: false, message: 'Deleting the workspace root is not supported.' }
       }
+      if (!isPathWithinRoot(workspacePath, realParent)) {
+        if (realParent === dirname(workspacePath)) {
+          const leafInfo = await lstat(targetPath).catch(() => null)
+          if (leafInfo && !leafInfo.isSymbolicLink() && (await realpath(targetPath)) === workspacePath) {
+            return { ok: false, message: 'Deleting the workspace root is not supported.' }
+          }
+        }
+        return { ok: false, message: 'Path must stay within the selected workspace.' }
+      }
+    } else {
+      const direct = resolve(expanded)
+      const parentDir = dirname(direct)
+      const realParent = await realpath(parentDir)
+      targetPath = parentDir === direct ? realParent : join(realParent, basename(direct))
     }
-    if (info.isDirectory()) {
+
+    const info = await lstat(targetPath)
+    if (info.isSymbolicLink()) {
+      await unlink(targetPath)
+    } else if (info.isDirectory()) {
       await rm(targetPath, { recursive: true })
     } else {
       await unlink(targetPath)

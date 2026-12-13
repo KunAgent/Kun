@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ActivityStore } from './activity-store.js'
 import { TerminalAgentRegistry } from './terminal-agent-registry.js'
-import type { ActivityPatch, ActivityProvenance, RegisterUnit } from '../contracts/activity.js'
+import type { ActivityPatch, RegisterUnit } from '../contracts/activity.js'
 
 const NOW = '2026-09-10T10:00:00.000Z'
 const dirs: string[] = []

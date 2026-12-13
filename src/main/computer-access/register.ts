@@ -36,9 +36,14 @@ export function registerComputerAccess(options: RegisterAppIpcHandlersOptions, a
   handle(channels.confirmClosed, () => service.confirmClosed())
   handle(channels.host, value => { if (typeof value !== 'boolean') throw Error('INVALID_REQUEST'); return setHost(value) })
   app.once('will-quit', () => { unregister(); void viewer.dispose(); void service.dispose(); sockets.dispose() })
-  return { async resetIdentity(owner: string) {
-    await viewer.close('identity_reset'); await service.reset()
-    try { await resetIdentity(join(links, owner, 'computer-controller.enc')) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-  } }
+  return {
+    async stopRemovedComputer() {
+      await Promise.all([viewer.close('device_removed'), service.reset()])
+    },
+    async resetIdentity(owner: string) {
+      await viewer.close('identity_reset'); await service.reset()
+      try { await resetIdentity(join(links, owner, 'computer-controller.enc')) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    }
+  }
 }

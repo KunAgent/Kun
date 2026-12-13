@@ -1,32 +1,8 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  DEFAULT_CHECKPOINT_CLEANUP_ENABLED,
-  DEFAULT_CHECKPOINT_CLEANUP_INTERVAL_DAYS,
-  DEFAULT_GIT_CHECKPOINT_CREATE_ENABLED,
-  defaultKunRuntimeSettings,
-  defaultModelProviderSettings
-} from '../shared/app-settings'
-import { DEFAULT_GUI_UPDATE_CHANNEL } from '../shared/gui-update'
-import { devServerHintUrl, JsonSettingsStore } from './settings-store'
-
-type SettingsStoreModule = typeof import('./settings-store')
-
-async function withMockedHome<T>(
-  homeDir: string,
-  run: (settingsStore: SettingsStoreModule) => Promise<T>
-): Promise<T> {
-  vi.resetModules()
-  vi.doMock('node:os', () => ({ homedir: () => homeDir }))
-  try {
-    return await run(await import('./settings-store'))
-  } finally {
-    vi.doUnmock('node:os')
-    vi.resetModules()
-  }
-}
+import { JsonSettingsStore } from './settings-store'
 
 describe('JsonSettingsStore', () => {
   afterEach(() => {

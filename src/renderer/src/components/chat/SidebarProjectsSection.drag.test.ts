@@ -5,30 +5,9 @@ import { describe, expect, it, vi } from 'vitest'
 import type { NormalizedThread } from '../../agent/types'
 import type { SddDraftHistoryItem } from '../../sdd/sdd-draft-history'
 import { SidebarConversationsSection } from './SidebarConversationsSection'
-import {
-  buildSidebarThreadMoveTargets,
-  buildSidebarDraftWorkspacePaths,
-  buildSidebarWorkspaceGroups,
-  filterEmptySddAssistantThreadsFromSidebar,
-  filterSddDraftHistoryItems,
-  isSidebarThreadMoveBlocked,
-  mergeSidebarWorkspaceGroupsWithDraftHistory,
-  MoveThreadDialog,
-  prioritizeSidebarThreadActivity,
-  resolveThreadPreviewPosition,
-  sddDraftHistorySavedRevision,
-  sidebarThreadActivity,
-  sidebarOverlayPortalHost,
-  SidebarProjectsSection,
-  sortSidebarThreads,
-  SddDraftHistoryRows,
-  SidebarActionDialog,
-  ThreadRow,
-  ThreadRenameDialog
-} from './SidebarProjectsSection'
+import { SidebarProjectsSection, SddDraftHistoryRows } from './SidebarProjectsSection'
 import { SIDEBAR_ORDER_STORAGE_KEY } from './sidebar-order'
 import { SIDEBAR_FOLDERS_STORAGE_KEY } from './sidebar-folders'
-import { SIDEBAR_COLLAPSE_STORAGE_KEY } from './sidebar-collapse'
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
@@ -70,20 +49,6 @@ function draft(overrides: Partial<SddDraftHistoryItem> & Pick<SddDraftHistoryIte
   }
 }
 
-function createSidebarTestStorage(initial: Record<string, string> = {}): Storage {
-  const items = new Map(Object.entries(initial))
-  return {
-    get length() {
-      return items.size
-    },
-    clear: () => items.clear(),
-    getItem: (key) => items.get(key) ?? null,
-    key: (index) => [...items.keys()][index] ?? null,
-    removeItem: (key) => items.delete(key),
-    setItem: (key, value) => items.set(key, value)
-  }
-}
-
 function sidebarProjectProps(overrides: Record<string, unknown> = {}) {
   return {
     threads: [],
@@ -119,7 +84,6 @@ function sidebarProjectProps(overrides: Record<string, unknown> = {}) {
     ...overrides
   }
 }
-
 
 describe('SidebarProjectsSection drag ordering', () => {
   it('renders requirement drafts as ordinary sessions without a draft folder', () => {

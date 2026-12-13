@@ -13,17 +13,86 @@ import {
 import type { TurnItem } from '../../contracts/items.js'
 import type { RuntimeEventDraft } from '../../services/runtime-event-recorder.js'
 
-const mapper = (mirrorSteps = true) => {
+import { parseAcpSessionUpdate } from './acp-schema.js'
+import { acpSubagentSource } from './acp-subagent-source.js'
+
+const mapper = (mirrorSteps = true, source = 'opencode') => {
   let n = 0
   return new AcpEventMapper({
     threadId: 'thr_kun', turnId: 'turn_kun', nextId: (p) => `${p}_${++n}`,
-    subagents: { source: 'opencode', mirrorSteps }
+    subagents: { source: acpSubagentSource(source)!, mirrorSteps, projectedSteps: source === 'opencode2' }
   })
 }
 const presentationOf = (draft: RuntimeEventDraft | undefined) =>
   readExternalSubagent(((draft as { item?: TurnItem } | undefined)?.item as { meta?: unknown } | undefined)?.meta)
 const items = (drafts: RuntimeEventDraft[]) => drafts.filter((draft) => 'item' in draft && draft.item)
 const update = (toolCallId: string, fields: Record<string, unknown>) => ({ sessionUpdate: 'tool_call_update', toolCallId, kind: 'other', ...fields })
+
+test('Antigravity recognizes native launches but not MCP tools or swarm controls', () => {
+  const m = mapper(false, 'antigravity')
+  const launch = { title: 'Running invoke_subagent', status: 'in_progress', rawInput: { Role: 'Reviewer', Prompt: 'Check types' } }
+  const running = items(m.apply(update('a', launch)))
+  expect(presentationOf(running.at(-1))).toMatchObject({ source: 'antigravity', profile: 'Reviewer', label: 'Check types' })
+  const result = items(m.apply(update('a', { status: 'completed', rawOutput: 'OK' })))
+  expect(presentationOf(result.at(-1))).toMatchObject({ status: 'completed', summary: 'OK' })
+  expect(presentationOf(result.at(-1))?.childThreadId).toBeUndefined()
+  for (const fields of [{ _meta: { is_mcp_tool_call: true } }, { kind: 'execute' },
+    { title: 'Running swarm', rawInput: { action: 'status', all: true } }]) {
+    const ordinary = items(mapper(false, 'antigravity').apply(update('other', { ...launch, ...fields })))
+    expect(ordinary.length).toBeGreaterThan(0)
+    expect(ordinary.every((draft) => !presentationOf(draft))).toBe(true)
+  }
+  m.apply(update('b', { status: 'in_progress', title: 'Add worker', rawInput: { name: 'test' },
+    _meta: { antigravity: { swarm: { tool: 'swarm', action: 'add' } } } }))
+  const added = items(m.apply(update('b', { status: 'completed', rawOutput: { model: 'fast', conversation_id: 'native' } })))
+  expect(presentationOf(added.at(-1))).toMatchObject({ nativeId: 'native', model: 'fast', status: 'running', detached: true })
+})
+
+test.each(['antigravity', 'opencode2'])('%s distinguishes child outcomes from a successful wrapper call', (source) => {
+  const m = mapper(false, source)
+  for (const [status, expected] of [['failed', 'failed'], ['cancelled', 'aborted'], ['completed', 'completed']] as const) {
+    const fields = source === 'antigravity'
+      ? { title: 'Running start_subagent', rawOutput: { status }, rawInput: { Prompt: 'Check' } }
+      : { title: 'subagent', rawOutput: { metadata: { status } }, rawInput: { prompt: 'Check', background: true } }
+    const result = items(m.apply(update(status, { ...fields, status: 'completed' })))
+    const card = presentationOf(result.at(-1))
+    expect(card).toMatchObject({ status: expected, durationMs: expect.any(Number) })
+    expect(card?.endedWithTurn).toBeUndefined()
+    expect(card?.childThreadId).toBeUndefined()
+  }
+})
+
+test('OpenCode2 isolates parallel child steps until the exact result sessionID is known', () => {
+  const m = mapper(false, 'opencode2')
+  for (const id of ['a', 'b']) {
+    m.apply(parseAcpSessionUpdate({ sessionUpdate: 'tool_call', toolCallId: id, title: 'subagent', name: 'subagent',
+      kind: 'think', status: 'pending', rawInput: {} }))
+    m.apply(update(id, { status: 'in_progress', kind: 'think', rawInput: { prompt: 'Check', model: 'fast' } }))
+    const _meta = { 'opencode/child-session': { id: `ses_${id}`, parentID: 'root', depth: 1 } }
+    expect(m.apply(parseAcpSessionUpdate({ ...update(`${id}:read`, { title: 'read', status: 'completed' }), _meta }))).toEqual([])
+    expect(m.apply(parseAcpSessionUpdate({ sessionUpdate: 'agent_message_chunk', _meta,
+      content: { type: 'text', text: `only-${id}` } }))).toEqual([])
+  }
+  for (const id of ['b', 'a']) {
+    const drafts = items(m.apply(update(id, { status: 'completed', rawOutput: { metadata: { sessionID: `ses_${id}` } },
+      content: [{ type: 'content', content: { type: 'text', text: '<subagent>OK</subagent>' } }] })))
+    const childThreadId = externalSubagentThreadId('thr_kun', id)
+    expect(presentationOf(drafts.at(-1))).toMatchObject({ childThreadId, steps: 1, status: 'completed', summary: 'OK', model: 'fast' })
+    const steps = drafts.filter((draft) => draft.threadId === childThreadId)
+    expect(steps[0]).toMatchObject({ item: { callId: `${id}:read` } })
+    expect(steps.at(-1)).toMatchObject({ item: { text: `only-${id}` } })
+    expect(drafts.filter((draft) => draft.threadId === 'thr_kun').some((draft) => JSON.stringify(draft).includes('only-'))).toBe(false)
+  }
+})
+
+test('OpenCode2 launch acknowledgement stays live without inventing a side session', () => {
+  const m = mapper(false, 'opencode2')
+  const launch = m.apply(update('bg', { status: 'completed', title: 'subagent', rawInput: { prompt: 'check', background: true },
+    rawOutput: { metadata: { status: 'running', sessionID: 'ses_bg' } } }))
+  const card = presentationOf(items(launch).at(-1))
+  expect(card).toMatchObject({ detached: true, nativeId: 'ses_bg', status: 'running' })
+  expect(card?.childThreadId).toBeUndefined()
+})
 
 describe('ACP subagents (OpenCode family)', () => {
   test('an OpenCode task call becomes a card and completes with the task_result text', () => {

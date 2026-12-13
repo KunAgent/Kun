@@ -95,5 +95,3 @@ export type TaskSuggestionActionInput = {
 export const taskSuggestionPath = (intentId: string): string =>
   `/v1/task-suggestions/${encodeURIComponent(intentId)}`
 
-const FINAL: ReadonlySet<TaskSuggestionRowState> = new Set(['done', 'failed', 'cancelled', 'ignored', 'here'])
-export const isFinalTaskRow = (state: TaskSuggestionRowState): boolean => FINAL.has(state)

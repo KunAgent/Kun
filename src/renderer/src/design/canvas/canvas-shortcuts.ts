@@ -63,11 +63,6 @@ export async function pastePreferredCanvasClipboard(
   return pasteCanvasShapeClipboard({ workspaceRoot, documentKey }).length > 0 ? 'shapes' : 'none'
 }
 
-function editableSelection(): string[] {
-  const doc = useCanvasShapeStore.getState().document
-  return filterEditableShapeIds(doc, useCanvasSelectionStore.getState().selectedIds)
-}
-
 function editableSelectionRoots(): string[] {
   const doc = useCanvasShapeStore.getState().document
   return filterEditableRootShapeIds(doc, useCanvasSelectionStore.getState().selectedIds)

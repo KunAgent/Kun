@@ -13,6 +13,7 @@ export function assertMemoryRevision(record: MemoryRecord, expected?: number): v
 
 export function revisionSnapshot(record: MemoryRecord): MemoryRevision['snapshot'] {
   return MemoryRevisionSnapshot.parse({
+    factKey: record.factKey, normalizedValue: record.normalizedValue,
     content: record.content, tags: record.tags, type: record.type, authority: record.authority,
     confidence: record.confidence, importance: record.importance, sources: record.sources,
     observedAt: record.observedAt, expiresAt: record.expiresAt, validFrom: record.validFrom,
@@ -41,6 +42,7 @@ export function rollbackMemory(current: MemoryRecord, targetRevision: number, no
   }
   return reviseMemory(current, MemoryRecord.parse({
     ...current, ...entry.snapshot,
+    factKey: entry.snapshot.factKey, normalizedValue: entry.snapshot.normalizedValue,
     agentContext: current.agentContext ? { ...current.agentContext, locked: true } : undefined,
     updatedAt: now
   }), 'rollback')

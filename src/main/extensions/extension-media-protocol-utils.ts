@@ -1,20 +1,6 @@
-import { createHash, randomBytes } from 'node:crypto'
-import type { ReadStream } from 'node:fs'
-import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
-import { Readable } from 'node:stream'
-import type { Protocol } from 'electron'
-import type {
-  ExtensionMediaDiagnostics,
-  ExtensionMediaFileIdentity,
-  ExtensionMediaLeaseRevocationReason
-} from '../../shared/extension-media-ipc'
-import type {
-  ExtensionViewSessionRecord,
-  ExtensionViewSessionRegistry
-} from './extension-view-sessions'
-import { KUN_EXTENSION_PRIVILEGED_SCHEME } from './extension-resource-protocol'
-import { KUN_WORKSPACE_PREVIEW_PRIVILEGED_SCHEME } from '../services/workspace-preview-protocol'
+import type { ExtensionMediaFileIdentity } from '../../shared/extension-media-ipc'
 
 import {
   ActiveLease,

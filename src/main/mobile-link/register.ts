@@ -14,6 +14,7 @@ import type { ArtAccountAccess } from '../art-assets/account-access'
 import type { RegisterAppIpcHandlersOptions } from '../ipc/app-ipc-handler-options'
 import { assertTrustedWorkbenchSender, parseIpcPayload } from '../ipc/app-ipc-handler-utils'
 import { MOBILE_LINK_CHANNELS as channels } from '../../shared/mobile-link'
+import { ACCOUNT_COMPUTERS_CHANNELS as accountComputersChannels } from '../../shared/account-computers'
 import {
   WORKBOARD_COMPLETION_ATTENTION_CHANNEL,
   workboardCompletionAttentionSchema,
@@ -27,6 +28,7 @@ import { MobileLinkRecovery } from './recovery'
 import { createRuntimeOriginWorkspace } from './terminal-origin'
 import { createSimulatorEngine } from '../remote-simulator/engine'
 import { RelayPreference } from './relay-preference'
+import { ComputerGrantPreferences } from './computer-grant-preferences'
 import { MobileRelayResume } from './relay-resume'
 import { logInfo, logWarn } from '../logger'
 import { MobileLinkSockets } from './socket'
@@ -35,6 +37,7 @@ import { registerDesktopHtmlFileSync } from './html-file-sync'
 import { createDesktopEngine } from '../remote-desktop/engine'
 import { DesktopIceClient } from './desktop-ice'
 import { createTerminalEngine } from '../remote-terminal/engine'
+import { AccountComputers } from './account-computers'
 const networkKey = () => Object.entries(networkInterfaces()).flatMap(([name, addresses]) =>
   (addresses ?? []).filter((address) => !address.internal && !address.address.startsWith('fe80:'))
     .map((address) => name + ':' + address.family + ':' + address.address)).sort().join('|')
@@ -67,6 +70,7 @@ export function registerMobileLink(
   registerControlPackage(options, account)
   const sockets = new MobileLinkSockets(undefined, diagnostic)
   const links = join(app.getPath('userData'), 'mobile-link')
+  const computerPreferences = new ComputerGrantPreferences(links)
   const desktopSchedules = new MobileDesktopSchedules(options)
   const desktopIce = new DesktopIceClient({ account, origin: 'https://api-kun-server.com',
     identity: owner => loadIdentity(join(links, owner, 'identity.enc')),
@@ -80,7 +84,7 @@ export function registerMobileLink(
       deviceId: authority.deviceId, authorizationId: authority.authorizationId, scopes: authority.scopes,
       call: { method: `${resource.kind}.history`, params: resource.kind === 'code' ? { threadId: resource.id } : { agentId: resource.id }, requestId: crypto.randomUUID(), expiresAt: Date.now() + 15000 } }))
     if (!response.ok || !authority.current()) throw Error('DESKTOP_AUTHORITY_CHANGED')
-  })
+  }, computerPreferences.unlockPreference)
   const terminal = createTerminalEngine({
     invoke: async (call, authority) => {
       const lease = await options.acquireRuntimeRequestLease()
@@ -107,6 +111,7 @@ export function registerMobileLink(
     name: hostname(),
     appVersion: app.getVersion(),
     computerAccess: desktopHelperAvailable(),
+    computerPreferences,
     platform: desktopPlatform(),
     identity: (owner) => loadIdentity(join(links, owner, 'identity.enc')),
     fetch: (input, init) =>
@@ -146,10 +151,46 @@ export function registerMobileLink(
       setComputerAllowed: (owner, allowed) => preference.setComputerAllowed(owner, allowed),
       enable: (enabled, automatic) => service.enableComputerAccess(enabled, automatic)
     } : undefined })
-  const computers = registerComputerAccess(options, account, enabled => resume.manualComputer(enabled))
+  let changingIdentity = false
+  const computers = registerComputerAccess(options, account, enabled => {
+    if (enabled && changingIdentity) throw Error('OPERATION_IN_PROGRESS')
+    return resume.manualComputer(enabled)
+  })
+  const stopRemovedComputer = async (owner: string) => {
+    service.stopAccountHost(owner)
+    await Promise.all([resume.localComputerRemoved(owner), computers?.stopRemovedComputer()])
+  }
+  const accountComputers = new AccountComputers({
+    account, fetch: serviceDependencies.fetch, origin: serviceDependencies.origin,
+    name: serviceDependencies.name, platform: serviceDependencies.platform, identity: serviceDependencies.identity,
+    stopCurrent: stopRemovedComputer,
+    replaceIdentity: async (owner, current) => {
+      await stopRemovedComputer(owner)
+      await current()
+      await computers?.resetIdentity(owner)
+      await current()
+      return resetIdentity(join(links, owner, 'identity.enc'))
+    }
+  })
+  async function changeIdentity<T>(work: () => Promise<T>) {
+    if (changingIdentity) throw Error('OPERATION_IN_PROGRESS')
+    changingIdentity = true
+    try { return await work() } finally { changingIdentity = false }
+  }
+  ipcMain.handle(accountComputersChannels.list, event => {
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
+    return accountComputers.list()
+  })
+  ipcMain.handle(accountComputersChannels.addCurrent, event => {
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
+    return changeIdentity(() => accountComputers.addCurrent())
+  })
+  ipcMain.handle(accountComputersChannels.remove, (event, id: unknown) => {
+    assertTrustedWorkbenchSender(event, options.getMainWindow)
+    return changeIdentity(() => accountComputers.remove(id))
+  })
   const direct = registerDirectLink(options, serviceDependencies, links)
   registerDesktopHtmlFileSync(options, service, direct)
-  let resettingIdentity = false
   const recovery = new MobileLinkRecovery({
     online: () => net.isOnline(), network: networkKey,
     suspend: () => service.suspend(), reconnect: (reason) => {
@@ -168,6 +209,7 @@ export function registerMobileLink(
   })
   ipcMain.handle(channels.reconnect, (event) => {
     assertTrustedWorkbenchSender(event, options.getMainWindow)
+    if (changingIdentity) throw Error('OPERATION_IN_PROGRESS')
     return resume.manual(true)
   })
   ipcMain.handle(channels.entitlements, (event, mode?: unknown) => {
@@ -188,14 +230,12 @@ export function registerMobileLink(
   ipcMain.handle(channels.enable, (event, value) => {
     assertTrustedWorkbenchSender(event, options.getMainWindow)
     if (typeof value !== 'boolean') throw new Error('INVALID_VALUE')
-    if (resettingIdentity) throw new Error('OPERATION_IN_PROGRESS')
+    if (value && changingIdentity) throw new Error('OPERATION_IN_PROGRESS')
     return resume.manual(value)
   })
   ipcMain.handle(channels.resetIdentity, async (event) => {
     assertTrustedWorkbenchSender(event, options.getMainWindow)
-    if (resettingIdentity) throw new Error('OPERATION_IN_PROGRESS')
-    resettingIdentity = true
-    try {
+    return changeIdentity(async () => {
       const state = await account.getState()
       if (!hasKunAccountSession(state) || !state.user) throw new Error('LOGIN_REQUIRED')
       const status = await service.status()
@@ -209,9 +249,7 @@ export function registerMobileLink(
       const latest = await account.getState()
       if (!hasKunAccountSession(latest) || latest.user?.id !== state.user.id) throw new Error('ACCOUNT_CHANGED')
       return service.status()
-    } finally {
-      resettingIdentity = false
-    }
+    })
   })
   ipcMain.handle(channels.confirm, (event, id, scopes) => {
     assertTrustedWorkbenchSender(event, options.getMainWindow)

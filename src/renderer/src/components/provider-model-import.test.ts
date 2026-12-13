@@ -548,4 +548,61 @@ describe('models.dev profile enrichment', () => {
       baseUrl: 'https://api.deepseek.com'
     })
   })
+
+  it('matches models/-prefixed Gemini API ids against unprefixed Google models.dev entries', () => {
+    const gemini = provider({
+      id: 'gemini-api',
+      name: 'Google Gemini API',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      models: []
+    })
+    const entries = buildProviderModelImportEntries(
+      gemini,
+      ['models/gemini-4-hydrogen', 'models/gemini-2.5-flash-image'],
+      {
+        status: 'ok',
+        providerKey: 'google',
+        providerName: 'Google',
+        matchMode: 'catalog',
+        stale: false,
+        models: [
+          {
+            id: 'gemini-4-hydrogen',
+            inputModalities: ['text', 'image'],
+            outputModalities: ['text'],
+            contextWindowTokens: 1_048_576,
+            maxOutputTokens: 65_536,
+            reasoning: true,
+            toolCalling: true,
+            pricing: { inputUsdPerMillion: 0.5, outputUsdPerMillion: 3 },
+            matchSpecificity: 'exact'
+          },
+          {
+            id: 'gemini-2.5-flash-image',
+            inputModalities: ['text', 'image'],
+            outputModalities: ['image'],
+            matchSpecificity: 'exact'
+          }
+        ]
+      }
+    )
+    expect(entries.find((entry) => entry.modelId === 'models/gemini-4-hydrogen')).toMatchObject({
+      kind: 'chat',
+      sources: ['provider-api', 'models-dev']
+    })
+    expect(entries.find((entry) => entry.modelId === 'models/gemini-2.5-flash-image')).toMatchObject({
+      kind: 'image',
+      sources: ['provider-api', 'models-dev']
+    })
+    const picked = providerModelImportResult(entries, defaultSelectedProviderModelImportKeys(entries))
+    const profiles = enrichProviderModelProfiles(gemini, picked.chat, picked.catalogModels)
+    expect(profiles['models/gemini-4-hydrogen']).toMatchObject({
+      contextWindowTokens: 1_048_576,
+      maxOutputTokens: 65_536,
+      inputModalities: ['text', 'image'],
+      messageParts: ['text', 'image_url'],
+      supportsReasoning: true,
+      pricing: { inputUsdPerMillion: 0.5, outputUsdPerMillion: 3 }
+    })
+  })
 })

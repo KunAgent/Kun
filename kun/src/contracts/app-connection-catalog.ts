@@ -1,4 +1,5 @@
 import { AppPresetSchema, type AppPreset } from './app-connections.js'
+import { GROK_CLI_DOCS_URL, X_GROK_APP_ID, X_GROK_PROVIDER_ID } from './x-grok.js'
 
 const platforms = ['darwin', 'win32', 'linux'] as const
 
@@ -11,6 +12,9 @@ const definitions: AppPreset[] = [
   { id: 'github', appId: 'github', runtimeProviderId: 'github',
     name: 'GitHub', kind: 'native_github', availability: 'ready', platforms: [...platforms],
     docsUrl: 'https://docs.github.com/en/apps' },
+  { id: X_GROK_APP_ID, appId: X_GROK_APP_ID, runtimeProviderId: X_GROK_PROVIDER_ID,
+    name: 'X (Grok CLI)', kind: 'native_x_grok', availability: 'ready', platforms: [...platforms],
+    docsUrl: GROK_CLI_DOCS_URL },
   { id: 'notion', appId: 'notion', runtimeProviderId: 'mcp:notion',
     name: 'Notion', kind: 'mcp_oauth', availability: 'planned', platforms: [...platforms],
     endpoint: 'https://mcp.notion.com/mcp', registration: 'discover',

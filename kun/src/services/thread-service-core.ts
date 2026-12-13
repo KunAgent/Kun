@@ -1,4 +1,4 @@
-import { readFile, realpath, writeFile } from 'node:fs/promises'
+import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ThreadStore, ThreadStoreListOptions, ThreadStoreListPage } from '../ports/thread-store.js'
 import type { SessionStore } from '../ports/session-store.js'
@@ -14,9 +14,7 @@ import type {
   ThreadStatus,
   ThreadUpdateStatus,
   KnowledgeBaseMount,
-  ThreadTodoItem,
   ThreadTodoList,
-  ThreadTodoSource,
   ThreadTodoStatus,
   ThreadSummary,
   ResumeSessionMetadata
@@ -30,12 +28,6 @@ import type {
 import type { Turn } from '../contracts/turns.js'
 import type { DesignDocumentTarget } from '../contracts/design-task-profile.js'
 import { isPublicTurnItem, type TurnItem } from '../contracts/items.js'
-import {
-  createThreadRecord,
-  resolveThreadAgentSurface,
-  toThreadSummary,
-  touchThread
-} from '../domain/thread.js'
 import type { AgentSession } from '../domain/session.js'
 import { repairModelHistoryItems } from '../domain/model-history-repair.js'
 import {
@@ -43,20 +35,8 @@ import {
 } from '../domain/design-task-profile.js'
 import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
 import type { ThreadLifecycleFence } from './thread-lifecycle-fence.js'
-import { withFileMutationQueue } from '../adapters/tool/file-mutation-queue.js'
-import { withThreadStoreMutation } from './thread-mutation-coordinator.js'
 import { recoverWorkSessionTitle } from './work-session-title.js'
-import { DEFAULT_KUN_MODEL } from '../config/kun-config.js'
-import { isGuiPlanRelativePath } from '../shared/gui-plan.js'
-import {
-  extractPlanTodos,
-  mergePlanTodos,
-  normalizePlanRelativePath,
-  normalizeTodoContent,
-  type PlanTodoSyncMode,
-  patchPlanTodoStatus,
-  todoContentHash
-} from '../shared/todos.js'
+import { type PlanTodoSyncMode } from '../shared/todos.js'
 import { installServiceOperations } from './service-operation-install.js'
 import { threadServiceMetadataOperations } from './thread-service-metadata-operations.js'
 import { threadServiceGoalsOperations } from './thread-service-goals-operations.js'
@@ -316,8 +296,9 @@ export function cloneTurnForThread(
   const attachmentIds = turn.attachmentIds.length > 0
     ? turn.attachmentIds
     : attachmentIdsFromItems(items)
+  const { admissionPending: _admissionPending, ...rest } = turn
   return {
-    ...turn,
+    ...rest,
     threadId,
     status: turn.status === 'queued' || turn.status === 'running' ? 'completed' : turn.status,
     finishedAt: turn.finishedAt ?? now,
@@ -378,8 +359,9 @@ export function cloneTurnForFork(
     const userPromptItemCloned = userPromptItem
       ? cloneItemForThread(userPromptItem, threadId, now, options.designDocumentTarget)
       : undefined
+    const { admissionPending: _admissionPending, ...rest } = turn
     return {
-      ...turn,
+      ...rest,
       threadId,
       status: 'aborted',
       finishedAt: turn.finishedAt ?? now,

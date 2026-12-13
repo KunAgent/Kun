@@ -1,6 +1,5 @@
 import { useMemo, useState, type ReactElement } from 'react'
 import {
-  AlertTriangle,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -8,9 +7,12 @@ import {
   Circle,
   Copy,
   Info,
-  Workflow,
   XCircle
 } from 'lucide-react'
+import {
+  KubaiAlertTriangle as AlertTriangle,
+  KubaiWorkflow as Workflow
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { ToolBlock } from '../../agent/types'
 import {

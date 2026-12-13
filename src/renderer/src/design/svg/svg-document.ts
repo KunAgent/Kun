@@ -1,7 +1,5 @@
 /** Keep renderer admission aligned with the structured SVG tool's UTF-8 byte cap. */
 export const MAX_SVG_SOURCE_BYTES = 1_000_000
-/** @deprecated Use MAX_SVG_SOURCE_BYTES; retained for source compatibility. */
-export const MAX_SVG_SOURCE_CHARS = MAX_SVG_SOURCE_BYTES
 export const MAX_SVG_ELEMENTS = 5_000
 export const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
 

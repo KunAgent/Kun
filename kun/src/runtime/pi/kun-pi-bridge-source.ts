@@ -34,6 +34,7 @@ import * as path from 'node:path'
 const PERMISSION_TITLE = 'kun:approval'
 const READONLY_TOOLS = new Set(['read', 'grep', 'find', 'ls'])
 const WRITE_TOOLS = new Set(['edit', 'write'])
+const PATH_PARAM_KEYS = ['path', 'file_path', 'dir', 'directory', 'cwd', 'root', 'target']
 const BUILTIN_PI_TOOLS = new Set(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls'])
 const MAX_PERMISSION_FILE = 16 * 1024
 const MAX_TOOLS_FILE = 64 * 1024
@@ -76,11 +77,22 @@ function readToolsConfig() {
 function protectedRootsList() {
   const permissionFile = process.env.KUN_PI_PERMISSION_FILE
   const toolsFile = process.env.KUN_PI_TOOLS_FILE
-  return [
+  const raw = [
     process.env.PI_CODING_AGENT_DIR,
     permissionFile ? path.dirname(permissionFile) : undefined,
     toolsFile ? path.dirname(toolsFile) : undefined
   ].filter(Boolean)
+  const roots = new Set()
+  for (const entry of raw) {
+    const resolved = path.resolve(entry)
+    roots.add(resolved)
+    try {
+      roots.add(fs.realpathSync(resolved))
+    } catch {
+      // Directory may not exist yet; keep the normalized lexical root.
+    }
+  }
+  return [...roots]
 }
 
 function contentText(content) {
@@ -95,28 +107,77 @@ function contentText(content) {
 function isInsideRoot(target, root) {
   if (!target || !root) return false
   const rel = path.relative(path.resolve(root), path.resolve(target))
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel))
 }
 
-// Literal path is not enough: a symlinked parent inside the agent home could
-// still point outside. Resolve the target when it exists, otherwise resolve
-// the nearest existing ancestor and re-append the basename.
-function resolveTarget(target) {
+// Literal path is not enough: a symlinked parent or dangling symlink could
+// point into a protected root. Follow existing symlinks (including dangling
+// links) and preserve missing suffix segments.
+function resolveTarget(target, depth = 0) {
+  if (depth > 40) return null
+  const lexical = path.resolve(target)
   try {
-    return fs.realpathSync(target)
+    return fs.realpathSync(lexical)
   } catch {
-    let dir = path.dirname(target)
-    for (let i = 0; i < 64; i += 1) {
+    const missing = []
+    let current = lexical
+    for (let i = 0; i < 64 && current !== path.dirname(current); i += 1) {
       try {
-        return path.join(fs.realpathSync(dir), path.basename(target))
+        const real = fs.realpathSync(current)
+        return missing.length > 0 ? path.resolve(real, ...missing) : real
       } catch {
-        const parent = path.dirname(dir)
-        if (parent === dir) return null
-        dir = parent
+        let isLink = false
+        try {
+          isLink = fs.lstatSync(current).isSymbolicLink()
+        } catch {
+          isLink = false
+        }
+        if (isLink) {
+          try {
+            const linkTarget = fs.readlinkSync(current)
+            let parentReal = path.dirname(current)
+            try { parentReal = fs.realpathSync(parentReal) } catch {}
+            const followed = path.isAbsolute(linkTarget)
+              ? path.resolve(linkTarget)
+              : path.resolve(parentReal, linkTarget)
+            const rejoined = missing.length > 0 ? path.resolve(followed, ...missing) : followed
+            return resolveTarget(rejoined, depth + 1)
+          } catch {
+            return null
+          }
+        }
+        missing.unshift(path.basename(current))
+        current = path.dirname(current)
       }
     }
     return null
   }
+}
+
+function collectToolTargets(input, ctx) {
+  const candidates = []
+  const baseCwd = ctx && typeof ctx.cwd === 'string' && ctx.cwd.trim() ? ctx.cwd.trim() : ''
+  const add = (value) => {
+    const trimmed = typeof value === 'string' ? value.trim() : ''
+    if (!trimmed) return
+    candidates.push(path.resolve(trimmed))
+    if (baseCwd && !path.isAbsolute(trimmed)) {
+      candidates.push(path.resolve(baseCwd, trimmed))
+    }
+  }
+  for (const key of PATH_PARAM_KEYS) {
+    if (typeof input[key] === 'string') add(input[key])
+  }
+  if (Array.isArray(input.paths)) {
+    for (const item of input.paths) {
+      if (typeof item === 'string') add(item)
+    }
+  }
+  if (candidates.length === 0) {
+    candidates.push(path.resolve(process.cwd()))
+    if (baseCwd) candidates.push(path.resolve(baseCwd))
+  }
+  return [...new Set(candidates)]
 }
 
 function commandReadsEnviron(command) {
@@ -230,18 +291,20 @@ export default async function kunPiBridge(pi) {
     // agent home (models.json/auth.json/extension control plane) AND the
     // permission/tools files' own directory — otherwise a model could rewrite
     // the permission file to 'bypass' or read the per-turn bearer token.
-    if (WRITE_TOOLS.has(toolName) || toolName === 'read') {
-      const target = typeof input.path === 'string' ? input.path : ''
+    if (WRITE_TOOLS.has(toolName) || READONLY_TOOLS.has(toolName)) {
       const protectedRoots = protectedRootsList()
-      if (target) {
-        const resolved = resolveTarget(target)
-        const inside = protectedRoots.some((root) =>
-          isInsideRoot(target, root)
-          || (resolved && isInsideRoot(resolved, root)))
+      if (protectedRoots.length > 0) {
+        const targets = collectToolTargets(input, ctx)
+        const inside = targets.some((target) => {
+          const resolved = resolveTarget(target)
+          return protectedRoots.some((root) =>
+            isInsideRoot(target, root)
+            || (resolved && isInsideRoot(resolved, root)))
+        })
         if (inside) {
           return {
             block: true,
-            reason: toolName === 'read'
+            reason: READONLY_TOOLS.has(toolName)
               ? 'Kun agent control plane cannot be read directly.'
               : 'Kun agent control plane is read-only.'
           }

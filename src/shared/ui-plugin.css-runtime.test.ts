@@ -7,8 +7,7 @@ import {
   isSafeUiPluginBackgroundPath,
   isSafeUiPluginFigurePath,
   normalizeUiPluginManifest,
-  resolveUiPluginFigure,
-  UI_PLUGIN_LIMITS
+  resolveUiPluginFigure
 } from './ui-plugin'
 
 const validManifest = {
@@ -61,22 +60,6 @@ const sceneMotion = {
   speed: 'slow',
   phase: 'b'
 } as const
-
-const dedicatedCharacterChromeRecipes = [
-  'botanical',
-  'fortune-ledger',
-  'dream-gate',
-  'washi',
-  'scrapbook',
-  'aurora',
-  'synth',
-  'midnight-pass',
-  'nautical',
-  'grand-line',
-  'arc-reactor',
-  'dimension-lab',
-  'starlight'
-] as const
 
 const validSceneManifest = {
   ...validPresentationManifest,

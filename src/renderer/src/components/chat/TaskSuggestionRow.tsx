@@ -1,13 +1,31 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleSlash, Clock3, Copy, CornerDownRight,
-  Hand, Loader2, MoreHorizontal, Play, RotateCcw, Split, X
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleSlash,
+  Copy,
+  CornerDownRight,
+  Loader2,
+  MoreHorizontal,
+  Play,
+  RotateCcw,
+  Split,
+  X
 } from 'lucide-react'
+import {
+  KubaiClock as Clock3,
+  KubaiHand as Hand
+} from '../icons/kubai-main-icons'
 import type { TaskSuggestionActionInput, TaskSuggestionActionName, TaskSuggestionTaskView, TaskSuggestionView } from '@shared/task-suggestions'
 import { useChatStore } from '../../store/chat-store'
 import { COMPOSER_PREFILL_EVENT, type ComposerPrefillDetail } from '../../artifacts/composer-prefill'
 import { AgentDispatchRouteLabel, AgentDispatchRoutePicker } from './AgentDispatchRoutePicker'
+import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
+import { useTaskWorktreeRecord } from '../use-task-worktree-record'
 import { TaskSuggestionRowDetail } from './TaskSuggestionRowDetail'
 import { minutesSince, taskBriefPlainText, taskRowEditable, type TaskRowPhase } from './task-suggestion-card-model'
 
@@ -100,6 +118,7 @@ export function TaskSuggestionRow({ card, task, index, phase, locked, busy, act 
   const { t } = useTranslation('common')
   const [open, setOpen] = useState(false)
   const [menu, setMenu] = useState(false)
+  const taskWorktree = useTaskWorktreeRecord(task.worktree ? task.threadId : undefined, task.state, task.taskWorkspaceId)
   const editable = !locked && taskRowEditable(task)
   const countdown = card.state === 'countdown'
   const subtitle = rowSubtitle(task, t)
@@ -150,6 +169,7 @@ export function TaskSuggestionRow({ card, task, index, phase, locked, busy, act 
         <ChevronRight size={13} aria-hidden />
       </button> : null}
     </div>
+    {taskWorktree ? <div className="px-4 pb-2.5"><TaskWorkspaceRetention key={taskWorktree.workspaceId} record={taskWorktree} readOnly={locked} /></div> : null}
     {menu ? <StartMenu task={task} act={act} onClose={() => setMenu(false)} /> : null}
     {open ? <TaskSuggestionRowDetail task={task} locked={locked} busy={busy} act={act} /> : null}
   </li>

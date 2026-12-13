@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight, Download, Maximize, X, ZoomIn, ZoomOut } from 'lucide-react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Maximize,
+  X,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react'
+import { KubaiDownload as Download } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { RoomPreviewImage } from '@shared/rooms-api'
 import './rooms-content.css'

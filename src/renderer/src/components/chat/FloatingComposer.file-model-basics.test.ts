@@ -1,63 +1,26 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { act, create as createRenderer } from 'react-test-renderer'
 import {
-  FloatingComposer,
-  buildResearchPrompt,
-  calculateComposerMenuScrollTop,
   calculateContextCapacityPopoverPlacement,
-  formatGoalElapsedSeconds,
-  handleComposerImagePaste,
-  imageFilesFromTransfer,
-  imageTransferHasImages,
-  parseCompactCommand,
-  parseGoalCommand,
-  parseNewCommand,
-  parseResearchCommand,
-  parseReviewCommand,
-  returnQueuedMessageToComposer,
-  shouldCaptureFileMentionCommitKey,
-  shouldShowVoiceDictation,
-  shouldShowGoalFloater,
-  shouldShowUsageHistory,
-  shouldShowWorkspaceControls,
-  shouldSurfaceComposerUserInput
+  shouldCaptureFileMentionCommitKey
 } from './FloatingComposer'
-import { COMPOSER_INPUT_HISTORY_STORAGE_KEY } from './use-composer-input-history'
 import {
-  FloatingComposerModelPicker,
-  buildComposerModelMenuGroups,
   calculateFloatingReasoningPopoverPlacement,
   calculateFloatingMenuPlacement,
-  calculateFloatingSubmenuPlacement,
   composerReasoningEffortForRailKey,
   composerReasoningEffortHasEnergyMotion,
   composerReasoningEffortForRailPosition,
   composerReasoningRailPointerPosition,
   composerReasoningRailPosition,
-  composerModelMenuItemSelected,
-  composerMenuSupportsModel,
   composerReasoningEffortRequestValue,
-  buildComposerModelOptions,
-  filterComposerModelIds,
   normalizeComposerReasoningEffort,
   orderComposerReasoningRailEfforts
 } from './FloatingComposerModelPicker'
-import {
-  FloatingComposerExecutionPicker,
-  FloatingComposerPermissionMenuContent,
-  calculateExecutionMenuPlacement
-} from './FloatingComposerExecutionPicker'
-import {
-  FloatingComposerQueuedMessages,
-  calculateQueuedMessageMenuPlacement
-} from './FloatingComposerQueuedMessages'
+import { FloatingComposerExecutionPicker } from './FloatingComposerExecutionPicker'
+import { FloatingComposerQueuedMessages } from './FloatingComposerQueuedMessages'
 import { FloatingComposerAboveInputStack } from './FloatingComposerAboveInputStack'
 import { requestContextSnapshotMatchesSelection } from './FloatingComposerContextCapacity'
-import { getGoalPanelDraftObjective } from './floating-composer-commands'
-import { useChatStore } from '../../store/chat-store'
-import { useGraphStore } from '../../graph/graph-store'
 import i18n from '../../i18n'
 import {
   buildComposerFileContextPrompt,
@@ -76,34 +39,6 @@ import { FloatingComposerFileMentionMenu } from './FloatingComposerFileMentionMe
 import { filterKnowledgeBaseMentionSuggestions } from './use-composer-file-mentions'
 import { filesUnderDirectory } from '../../lib/workspace-file-index'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
-
-const DEEPSEEK_PROVIDER_GROUP = {
-  providerId: 'deepseek',
-  label: 'DeepSeek',
-  modelIds: ['deepseek-v4-pro', 'deepseek-v4-flash']
-}
-
-const CODEX_PROVIDER_GROUP: ModelProviderModelGroup = {
-  providerId: 'codex-2',
-  presetSource: 'codex',
-  label: 'ChatGPT subscription 2',
-  modelIds: ['gpt-5.4', 'gpt-5.4-mini'],
-  modelProfiles: {
-    'gpt-5.4': {
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      supportsToolCalling: true,
-      messageParts: ['text', 'image_url'],
-      serviceTiers: ['priority']
-    },
-    'gpt-5.4-mini': {
-      inputModalities: ['text', 'image'],
-      outputModalities: ['text'],
-      supportsToolCalling: true,
-      messageParts: ['text', 'image_url']
-    }
-  }
-}
 
 describe('FloatingComposer file references', () => {
   it('formats and inserts knowledge-base mentions without creating file paths', () => {

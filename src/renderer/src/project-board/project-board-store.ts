@@ -14,6 +14,7 @@ import {
   type ProjectBoardSummary,
   type ProjectBoardTab
 } from './project-board-types'
+import { errorMessage } from '../../../../kun/src/shared/value-utils'
 
 const SELECTED_WORKSPACE_KEY = 'kun:project-board:selected-workspace:v1'
 const FILTERS_KEY_PREFIX = 'kun:project-board:filters:v1:'
@@ -548,7 +549,4 @@ function readStorage(key: string): string {
 }
 function writeStorage(key: string, value: string): void {
   try { window.localStorage.setItem(key, value) } catch { /* storage is optional */ }
-}
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

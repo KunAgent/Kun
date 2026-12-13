@@ -1,4 +1,5 @@
 import type { DesignSettingsPatchV1, DesignSettingsV1, DesignSystemPreset } from './app-settings-types'
+import { isRecord } from '../../kun/src/shared/value-utils'
 
 export const DESIGN_SYSTEM_PRESETS: readonly DesignSystemPreset[] = [
   'none',
@@ -35,10 +36,6 @@ const MAX_MODEL_LENGTH = 128
 const MAX_EFFORT_LENGTH = 32
 const MAX_PATH_LENGTH = 1024
 const MAX_WORKSPACES = 80
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : fallback

@@ -15,12 +15,14 @@ const state = vi.hoisted(() => {
     constructor() { trays.push(this) }
   }
 
-  return { FakeTray, trays, getLocale: vi.fn(), buildFromTemplate: vi.fn((entries: MenuEntry[]) => entries) }
+  const powerSaveBlocker = { start: vi.fn(() => 0), stop: vi.fn() }
+  return { FakeTray, trays, powerSaveBlocker, getLocale: vi.fn(), buildFromTemplate: vi.fn((entries: MenuEntry[]) => entries) }
 })
 
 vi.mock('electron', () => ({
   app: { getLocale: state.getLocale },
   Menu: { buildFromTemplate: state.buildFromTemplate },
+  powerSaveBlocker: state.powerSaveBlocker,
   Tray: state.FakeTray
 }))
 
@@ -51,6 +53,20 @@ describe('DesktopShareIndicator', () => {
     expect(tray.entries[0].label).toBe('正在控制 · 内建视网膜显示器 · 23086712')
     tray.entries.find(entry => entry.label === '结束远控')?.click?.()
     expect(end).toHaveBeenCalledOnce()
+  })
+
+  it('holds exactly one suspension blocker per live tray and releases it on replacement or stop', () => {
+    const indicator = new DesktopShareIndicator()
+    const { start, stop } = state.powerSaveBlocker
+    start.mockClear().mockReturnValueOnce(0).mockReturnValueOnce(42)
+    stop.mockClear()
+    indicator.show({ ...display, mode: 'view' }, vi.fn())
+    indicator.update({ ...display, mode: 'control' })
+    expect(start).toHaveBeenCalledExactlyOnceWith('prevent-app-suspension')
+    indicator.show({ ...display, mode: 'view' }, vi.fn())
+    expect(stop).toHaveBeenCalledExactlyOnceWith(0)
+    indicator.hide(); indicator.hide()
+    expect(stop.mock.calls).toEqual([[0], [42]])
   })
 
   it('clears the tray on disconnect and ignores actions from the previous session', () => {

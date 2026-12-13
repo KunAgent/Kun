@@ -209,8 +209,22 @@ function Get-ExistingJournalPreservationRoots {
         -not ($blockingRoots | Where-Object { Test-PathEqual $_ $root })) {
       $blockingRoots += $root
     }
+    # Do not traverse an unsafe source when checking for manual recovery data.
+    if (-not (Test-AutomaticUpdateRequested) -and (Test-Path -LiteralPath $source -PathType Container)) {
+      Assert-SafeInstallRoot $source 'Manual journal source'
+      $manualRoot = Get-ManualPreservationRoot $source
+      if (Test-JournalPreservationRootBlocksRecovery $manualRoot) {
+        $blockingRoots += $manualRoot
+      }
+    }
   }
   return $blockingRoots
+}
+
+function Remove-EmptyManualPreservationRoot([string]$Root) {
+  . (Join-Path $PSScriptRoot 'windows-installer-migration-payload-copy.ps1')
+  [KunInstallerPayloadCopy]::RemoveEmptyDirectory((Join-Path $Root 'content'), 5000)
+  [KunInstallerPayloadCopy]::RemoveEmptyDirectory($Root, 5000)
 }
 
 function Remove-EmptyJournalPreservationRoots {
@@ -221,6 +235,13 @@ function Remove-EmptyJournalPreservationRoots {
       Assert-SafeInstallRoot $root 'Empty preservation directory'
       Remove-Item -LiteralPath $root -Recurse -Force
       Write-InstallerDiagnostic "Removed an empty preservation directory at: $root"
+    }
+    if (-not (Test-AutomaticUpdateRequested) -and (Test-Path -LiteralPath $source -PathType Container)) {
+      $manualRoot = Get-ManualPreservationRoot $source
+      if ((Test-Path -LiteralPath $manualRoot) -and -not (Test-JournalPreservationRootBlocksRecovery $manualRoot)) {
+        Remove-EmptyManualPreservationRoot $manualRoot
+        Write-InstallerDiagnostic "Checked an empty manual preservation directory at: $manualRoot"
+      }
     }
   }
 }
@@ -334,7 +355,7 @@ function Convert-LegacyJournal($Journal) {
     throw 'The legacy recovery journal contains no recovery records.'
   }
   foreach ($record in $records) {
-    $validated = Get-ValidatedJournalRecord $record
+    $validated = Get-ValidatedJournalRecord $record (-not (Test-AutomaticUpdateRequested))
     if (-not ($transactionPaths | Where-Object { Test-PathEqual $_ $validated.Source })) {
       throw "The legacy recovery journal source is outside this installer transaction: $($validated.Source)"
     }
@@ -406,7 +427,120 @@ function Remove-Journal {
   }
 }
 
+function Clear-StaleEmptyJournalForPrepare {
+  $journalPath = Get-JournalPath
+  if (-not (Test-Path -LiteralPath $journalPath -PathType Leaf)) {
+    return
+  }
+  Assert-JournalStorageTrusted
+  if (-not (Test-Path -LiteralPath $journalPath -PathType Leaf)) {
+    return
+  }
+  $raw = Get-Content -LiteralPath $journalPath -Raw
+  if ([string]::IsNullOrWhiteSpace($raw)) {
+    return
+  }
+  try {
+    $journal = $raw | ConvertFrom-Json
+  } catch {
+    return
+  }
+  if ($null -eq $journal) {
+    return
+  }
+  $schemaVersion = if ($null -eq $journal.PSObject.Properties['SchemaVersion']) { 0 } else { [int]$journal.SchemaVersion }
+  if ($schemaVersion -ne 3) {
+    return
+  }
+  if ($null -eq $journal.PSObject.Properties['AppGuid'] -or
+      -not [string]::Equals([string]$journal.AppGuid, (Get-JournalAppGuid), [StringComparison]::OrdinalIgnoreCase)) {
+    return
+  }
+  if ($null -eq $journal.PSObject.Properties['InstallMode'] -or
+      -not [string]::Equals([string]$journal.InstallMode, (Get-NormalizedInstallMode), [StringComparison]::Ordinal)) {
+    return
+  }
+  $phase = if ($null -eq $journal.PSObject.Properties['Phase']) { '' } else { [string]$journal.Phase }
+  if ([string]::Equals($phase, 'restore-conflict', [StringComparison]::OrdinalIgnoreCase)) {
+    return
+  }
+  if ($null -eq $journal.PSObject.Properties['Target'] -or
+      [string]::IsNullOrWhiteSpace([string]$journal.Target)) {
+    return
+  }
+  $expectedTarget = Get-JournalTarget
+  try {
+    $recordedTarget = Normalize-FullPath ([string]$journal.Target)
+  } catch {
+    return
+  }
+  # Matching-target journals are handled by Invoke-RestoreJournal directly.
+  if (Test-PathEqual $recordedTarget $expectedTarget) {
+    return
+  }
+  if (@(Get-ExistingJournalPreservationRoots).Count -gt 0) {
+    return
+  }
+  $records = @()
+  if ($null -ne $journal.PSObject.Properties['Records']) {
+    $records = @($journal.Records)
+  } elseif ($null -ne $journal.PSObject.Properties['Stash']) {
+    $records = @($journal)
+  } else {
+    return
+  }
+  $emptyStashes = @()
+  foreach ($record in $records) {
+    if ($null -eq $record -or
+        $null -eq $record.PSObject.Properties['Source'] -or
+        $null -eq $record.PSObject.Properties['Stash']) {
+      return
+    }
+    try {
+      $source = Normalize-FullPath ([string]$record.Source)
+      $stash = Normalize-FullPath ([string]$record.Stash)
+      if ([string]::IsNullOrWhiteSpace($source) -or [string]::IsNullOrWhiteSpace($stash)) {
+        return
+      }
+      Assert-SafeInstallRoot $source 'Journal source'
+      if (-not (Test-PathEqual $stash (Get-PreservationRoot $source))) {
+        return
+      }
+    } catch {
+      return
+    }
+    $entries = @()
+    if ($null -ne $record.PSObject.Properties['Entries'] -and $null -ne $record.Entries) {
+      $entries = @($record.Entries | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    }
+    if ($entries.Count -gt 0) {
+      return
+    }
+    if (Test-JournalPreservationRootBlocksRecovery $stash) {
+      return
+    }
+    if (Test-Path -LiteralPath $stash) {
+      $emptyStashes += $stash
+    }
+  }
+  foreach ($stashDir in @($emptyStashes | Select-Object -Unique)) {
+    Assert-SafeInstallRoot $stashDir 'Empty preservation directory'
+    Remove-Item -LiteralPath $stashDir -Recurse -Force
+  }
+  Remove-EmptyJournalPreservationRoots
+  Remove-Journal
+  Write-InstallerDiagnostic "Retired an empty preservation journal from previous target: $recordedTarget"
+}
+
 function Invoke-CleanupJournal {
+  $source = Normalize-FullPath (Get-EnvironmentValue 'KUN_INSTALLER_SOURCE')
+  Assert-NoManualCleanupStaging $source
+  if (-not [string]::IsNullOrWhiteSpace($source) -and (Test-Path -LiteralPath $source -PathType Container)) {
+    $manualRoot = Get-ManualPreservationRoot $source
+    if (Test-JournalPreservationRootBlocksRecovery $manualRoot) {
+      throw "Manual preservation data must be recovered before uninstalling: $manualRoot"
+    }
+  }
   $journalPath = Get-JournalPath
   if (-not (Test-Path -LiteralPath $journalPath)) {
     return

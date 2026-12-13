@@ -1,18 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import {
   CompatModelClient,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS
 } from '../../src/adapters/model/compat-model-client.js'
 
-import {
-  makeAssistantReasoningItem,
-  makeAssistantTextItem,
-  makeCompactionItem,
-  makeToolCallItem,
-  makeToolResultItem,
-  makeUserItem
-} from '../../src/domain/item.js'
+import { makeToolCallItem, makeToolResultItem } from '../../src/domain/item.js'
 
 import type { ModelRequest, ModelStreamChunk } from '../../src/ports/model-client.js'
 
@@ -83,22 +76,6 @@ function readImageToolRequest(model: string): ModelRequest {
     })
   ]
   return request
-}
-
-function collectKinds(chunks: ModelStreamChunk[]): string[] {
-  return chunks.map((chunk) => chunk.kind)
-}
-
-function sseStream(payloads: Array<Record<string, unknown> | '[DONE]'>): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder()
-  return new ReadableStream({
-    start(controller) {
-      for (const payload of payloads) {
-        controller.enqueue(encoder.encode(`data: ${payload === '[DONE]' ? payload : JSON.stringify(payload)}\n\n`))
-      }
-      controller.close()
-    }
-  })
 }
 
 describe('CompatModelClient', () => {

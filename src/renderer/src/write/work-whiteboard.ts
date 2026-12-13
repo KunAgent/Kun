@@ -545,12 +545,6 @@ export function createWorkWhiteboardActions(set: WriteWorkspaceSet, get: WriteWo
   }
 }
 
-export function whiteboardForFocusedGroup(state: Pick<WriteWorkspaceState, 'editorLayout' | 'whiteboards'>): WorkWhiteboard | null {
-  const group = state.editorLayout.groups.find((candidate) => candidate.id === state.editorLayout.focusedGroupId)
-  const boardId = boardIdFromWriteTabKey(group?.activePath)
-  return boardId ? state.whiteboards[boardId] ?? null : null
-}
-
 export function workWhiteboardGroupId(state: Pick<WriteWorkspaceState, 'editorLayout'>, boardId: string): WriteEditorGroupId | null {
   const group = state.editorLayout.groups.find((candidate) => candidate.tabs.some(
     (tab) => tab.kind === 'whiteboard' && tab.boardId === boardId

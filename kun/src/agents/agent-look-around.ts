@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DAILY_NOTES_READ_TOOLS } from '../contracts/workbench-policy.js'
 import { RoomMessageSchema, SendRoomMessageSchema, type Room } from '../contracts/rooms.js'
 import type { RoomRuntime } from '../rooms/room-runtime.js'
 import { RoomStoreConflictError } from '../rooms/room-store.js'
@@ -12,7 +13,7 @@ import { privateAdmissionChecks } from './agent-lifecycle-state.js'
  */
 export const LOOK_AROUND_ALLOWED_TOOLS = [
   'read', 'ls', 'glob', 'grep', 'repo_map',
-  'read_daily_notes',
+  ...DAILY_NOTES_READ_TOOLS,
   'list_code_projects', 'search_code_threads', 'read_code_thread', 'get_code_task',
   'list_work_spaces', 'search_work_documents', 'read_work_document',
   'list_agent_commitments', 'get_agent_commitment',
@@ -41,7 +42,7 @@ export function isLookAroundToolAllowed(toolName: string): boolean {
   return (LOOK_AROUND_ALLOWED_TOOLS as readonly string[]).includes(toolName)
 }
 
-export function lookAroundWakeInput(input: { focus?: string; triggeredBy: 'user' | 'reminder'; triggeredAt: string }): string {
+export function lookAroundWakeInput(input: { focus?: string; triggeredBy: 'user' | 'reminder' | 'trigger'; triggeredAt: string }): string {
   return [
     'Host-authored read-only patrol request (reference only; no write or execution authority is granted):',
     input.focus ? `Requested focus: ${input.focus}` : 'Focus: review today\'s Daily Notes, active/blocked Code or Work sessions, and open commitments.',

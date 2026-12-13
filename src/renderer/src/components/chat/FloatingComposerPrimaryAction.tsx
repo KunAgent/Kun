@@ -1,5 +1,9 @@
 import type { ReactElement } from 'react'
-import { ArrowUp, Loader2, Send, Square } from 'lucide-react'
+import { Loader2, Square } from 'lucide-react'
+import {
+  KubaiArrowUp as ArrowUp,
+  KubaiSend as Send
+} from '../icons/kubai-main-icons'
 import type { ComposerPrimaryActionKind } from './floating-composer-policy'
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
@@ -52,6 +56,7 @@ export function FloatingComposerPrimaryAction({
       type="button"
       disabled={disabled}
       onClick={onSubmit}
+      data-composer-send
       data-primary-action={kind}
       className={`${BASE_CLASS} bg-control text-control-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:bg-ds-card disabled:text-ds-faint`}
       aria-label={label}

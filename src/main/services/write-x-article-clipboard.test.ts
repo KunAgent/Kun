@@ -197,6 +197,25 @@ describe('buildWriteXArticleClipboardFragment', () => {
     expect(fragment.overLimit).toBe(true)
     expect(fragment.text.length).toBeGreaterThanOrEqual(X_ARTICLE_CHAR_LIMIT)
   })
+
+  it('renders disallowed link schemes as plain text instead of raw hrefs while keeping #anchors', () => {
+    const fragment = buildWriteXArticleClipboardFragment({
+      sourcePath: '/tmp/draft.md',
+      content: [
+        '# Title',
+        '',
+        '[bad js](javascript:alert(1)) [bad file](file:///etc/passwd) [bad unc](//evil.example/share) [sec](#intro)'
+      ].join('\n')
+    })
+
+    expect(fragment.html).not.toContain('javascript:')
+    expect(fragment.html).not.toContain('file:///etc/passwd')
+    expect(fragment.html).not.toContain('evil.example')
+    expect(fragment.html).toContain('bad js')
+    expect(fragment.html).toContain('bad file')
+    expect(fragment.html).toContain('bad unc')
+    expect(fragment.html).toContain('<a href="#intro">sec</a>')
+  })
 })
 
 describe('resolveXArticleImageClipboardWrite', () => {

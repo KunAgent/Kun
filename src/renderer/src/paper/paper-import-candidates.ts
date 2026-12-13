@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { arxivIdFromDoi, stripArxivVersion } from '@shared/paper/paper-ids'
 import type { PaperLibraryEntry } from '@shared/paper/paper-library-types'
 import { titleKey, type PaperSearchCardHit, type PaperSearchHit } from '@shared/paper/paper-search'
 import { paperCardImportInput, paperCardImportMeta, type RendererPaperListEntry } from '../agent/paper-list-adapter'
@@ -18,7 +19,10 @@ export function buildLibraryIndex(entries: readonly (PaperLibraryEntry & { works
   const index = new Map<string, PaperLibraryEntry & { workspaceRoot?: string }>()
   for (const entry of entries) {
     const meta = entry.meta
-    if (meta.arxivId) index.set(`arxiv:${meta.arxivId.replace(/v\d+$/i, '')}`, entry)
+    const arxiv = meta.arxivId
+      ? stripArxivVersion(meta.arxivId).toLowerCase()
+      : (arxivIdFromDoi(meta.doi)?.toLowerCase() ?? '')
+    if (arxiv) index.set(`arxiv:${arxiv}`, entry)
     if (meta.doi) index.set(`doi:${meta.doi.toLowerCase()}`, entry)
     if (meta.coolPapers?.id) index.set(`cool:${meta.coolPapers.id}`, entry)
     if (meta.title) index.set(`title:${titleKey(meta.title)}`, entry)
@@ -45,14 +49,17 @@ export function useLibraryIndex(): LibraryIndex {
   return useMemo(() => buildLibraryIndex(items.map((item) => ({ ...item.entry, workspaceRoot: item.libraryRoot }))), [items])
 }
 
-const ARXIV_ID = /^(\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?\/\d{7})(v\d+)?$/i
+const ARXIV_ID = /^(?:arxiv:\s*)?(\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?\/\d{7})(v\d+)?$/i
 
 /** Extra identity keys for a bare id (an arXiv id or DOI the Agent wrote down). */
 function keysOfBareId(id: string): string[] {
   const value = id.trim()
   if (!value) return []
-  if (ARXIV_ID.test(value)) return [`arxiv:${value.replace(/v\d+$/i, '')}`]
-  if (/^10\.\d{4,9}\//.test(value)) return [`doi:${value.toLowerCase()}`]
+  if (ARXIV_ID.test(value)) return [`arxiv:${stripArxivVersion(value).toLowerCase()}`]
+  if (/^10\.\d{4,9}\//.test(value)) {
+    const arxiv = arxivIdFromDoi(value)?.toLowerCase()
+    return [`doi:${value.toLowerCase()}`, ...(arxiv ? [`arxiv:${arxiv}`] : [])]
+  }
   return []
 }
 

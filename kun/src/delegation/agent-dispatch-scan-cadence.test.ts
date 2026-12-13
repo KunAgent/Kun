@@ -21,6 +21,45 @@ class MemoryIntentStore implements AgentDispatchIntentStore {
   }
 }
 
+it('polls 30 unchanged review cards with one shared read, no Manager transactions, and still applies a verdict', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const store = new MemoryIntentStore()
+  const service = new AgentDispatchService({ store, applicationSessionId: 'app-1' })
+  services.push(service)
+  let reviewed = ''
+  service.registerHandler('worker', {
+    validate: async () => undefined,
+    start: async () => { throw new Error('reviewing a result must not start another worker') },
+    reconcile: async (intent) => ({
+      state: intent.intentId === reviewed ? 'completed' : 'awaiting_parent',
+      target: { workerIds: [intent.intentId] }, resultSummary: 'done'
+    })
+  })
+  await service.start()
+  const template = await service.propose({
+    kind: 'worker', source: { threadId: 'parent', turnId: 'turn-1', toolCallId: 'call-1' },
+    policySnapshot: kunToolPermissionModeSettings('ask-for-approval'),
+    recommendation: { title: 'Task', task: 'Do the task', agentId: 'kun', permissionMode: 'ask-for-approval', agentSelection: 'auto' },
+    payload: {}
+  })
+  store.file.intents = Array.from({ length: 30 }, (_, index) => ({
+    ...template, intentId: `id-${index}`, state: 'awaiting_parent', resultSummary: 'done',
+    target: { threadId: 'parent', workerIds: [`id-${index}`] }
+  }))
+  await vi.advanceTimersByTimeAsync(AGENT_DISPATCH_SCAN_MS)
+  const get = vi.spyOn(store, 'get')
+  const transaction = vi.spyOn(store, 'transaction')
+  store.list.mockClear()
+  await vi.advanceTimersByTimeAsync(AGENT_DISPATCH_IDLE_SCAN_MS)
+  expect(store.list).toHaveBeenCalledOnce()
+  expect(get).not.toHaveBeenCalled()
+  expect(transaction).not.toHaveBeenCalled()
+  reviewed = 'id-5'
+  await service.reconcile()
+  expect(transaction).toHaveBeenCalledOnce()
+  expect(store.file.intents[5]).toMatchObject({ state: 'completed', revision: template.revision + 1 })
+})
+
 const services: AgentDispatchService[] = []
 afterEach(async () => {
   for (const service of services.splice(0)) await service.stop()

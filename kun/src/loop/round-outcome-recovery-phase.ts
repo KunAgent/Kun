@@ -10,11 +10,10 @@ import {
 } from '../adapters/tool/design-svg-tool.js'
 import {
   EMPTY_POST_TOOL_MAX_RECOVERY_STEPS,
-  GOAL_NO_TOOL_REPEAT_MAX_RECOVERY_STEPS,
+  GOAL_MAX_CONSECUTIVE_NO_TOOL_REPLIES,
   OUTPUT_TRUNCATION_MAX_RECOVERY_STEPS,
   POST_TOOL_FAILURE_MAX_RECOVERY_STEPS,
   TOOL_SUPPRESSION_FINAL_ANSWER_RECOVERY_STEP,
-  isRepeatedNoToolAssistantText,
   isUserDirectedNoToolText
 } from './continuation-instructions.js'
 import type { SvgArtifactCompletionState } from './svg-artifact-completion.js'
@@ -257,7 +256,7 @@ export abstract class RoundOutcomeRecoveryPhase extends RoundOutcomeRequiredTool
     const message =
       'Turn stopped because repeated tool calls were suppressed and the model still did not produce a final answer.'
     this.toolSuppressionRecoveryStepsByTurn.delete(turnId)
-    this.deps.suppressGoalResume(turnId)
+    this.deps.suppressGoalResume(turnId, 'stalled')
     this.deps.rememberFailure(turnId, {
       error: message,
       code: 'tool_loop_suppressed',
@@ -294,51 +293,34 @@ export abstract class RoundOutcomeRecoveryPhase extends RoundOutcomeRequiredTool
     // resume waits for the user's answer) so the question is never swallowed
     // by another forced continuation round.
     if (isUserDirectedNoToolText(assistantText)) {
-      this.lastNoToolTextByTurn.delete(input.turnId)
       this.goalNoToolRecoveryStepsByTurn.delete(input.turnId)
       this.deps.suppressGoalResume(input.turnId)
       return 'stop'
     }
-    const previousText = this.lastNoToolTextByTurn.get(input.turnId)
-    if (isRepeatedNoToolAssistantText(previousText, assistantText)) {
-      const recoverySteps = (this.goalNoToolRecoveryStepsByTurn.get(input.turnId) ?? 0) + 1
-      if (recoverySteps <= GOAL_NO_TOOL_REPEAT_MAX_RECOVERY_STEPS) {
-        this.goalNoToolRecoveryStepsByTurn.set(input.turnId, recoverySteps)
-        this.lastNoToolTextByTurn.set(input.turnId, assistantText)
-        return 'continue'
-      }
-      const message =
-        'Goal continuation stopped: the model kept repeating near-identical replies without calling tools or updating the goal. ' +
-        'The goal is still active; send a message to continue it, or ask to change or clear the goal.'
-      await this.deps.turns.applyItem(
-        input.threadId,
-        makeErrorItem({
-          id: this.deps.ids.next('item_error'),
-          turnId: input.turnId,
-          threadId: input.threadId,
-          message,
-          code: 'goal_repetition_stop',
-          severity: 'warning'
-        })
-      )
-      await this.deps.events.record({
-        kind: 'error',
-        threadId: input.threadId,
-        turnId: input.turnId,
-        message,
-        code: 'goal_repetition_stop',
-        severity: 'warning'
-      })
-      this.lastNoToolTextByTurn.delete(input.turnId)
-      this.goalNoToolRecoveryStepsByTurn.delete(input.turnId)
-      if (!this.deps.hasTurnMadeProgress(input.turnId)) {
-        this.deps.suppressGoalResume(input.turnId)
-      }
-      return 'stop'
+    // A paraphrase is not a new action. Bound the entire streak, including
+    // empty replies, rather than comparing only adjacent pairs of strings.
+    const replies = this.goalNoToolRecoverySteps(input.turnId) + 1
+    if (replies < GOAL_MAX_CONSECUTIVE_NO_TOOL_REPLIES) {
+      this.goalNoToolRecoveryStepsByTurn.set(input.turnId, replies)
+      return 'continue'
     }
     this.goalNoToolRecoveryStepsByTurn.delete(input.turnId)
-    this.lastNoToolTextByTurn.set(input.turnId, assistantText)
-    return 'continue'
+    const progressed = this.deps.hasTurnMadeProgress(input.turnId)
+    if (!progressed) this.deps.suppressGoalResume(input.turnId, 'stalled')
+    const warning = {
+      threadId: input.threadId,
+      turnId: input.turnId,
+      message: `Goal continuation stopped after ${replies} replies without a tool call or goal update. ` +
+        (progressed ? 'New work was recorded; the goal can continue in a fresh turn.'
+          : 'Review the last result and resume the goal when ready.'),
+      code: 'goal_repetition_stop',
+      severity: 'warning' as const
+    }
+    await this.deps.turns.applyItem(input.threadId, makeErrorItem({
+      id: this.deps.ids.next('item_error'), ...warning
+    }))
+    await this.deps.events.record({ kind: 'error', ...warning })
+    return 'stop'
   }
 
   /**
@@ -448,6 +430,7 @@ export abstract class RoundOutcomeRecoveryPhase extends RoundOutcomeRequiredTool
     const prepared = input.prepared
     const base: ToolDispatchInput = {
       calls,
+      ...(prepared.activeGoalRevision ? { activeGoalRevision: prepared.activeGoalRevision } : {}),
       threadId: input.threadId,
       turnId: input.turnId,
       workspace: prepared.workspace,
@@ -490,7 +473,8 @@ export abstract class RoundOutcomeRecoveryPhase extends RoundOutcomeRequiredTool
       actingModelRoute: prepared.actingModelRoute,
       approvalIntent: input.turn.prompt,
       reasoningEffort: input.modelReasoningEffort,
-      serviceTier: input.turn.serviceTier === 'priority' ? 'priority' : undefined,
+      serviceTier: input.turn.serviceTier === 'priority' || input.turn.serviceTier === 'ultrafast'
+        ? input.turn.serviceTier : undefined,
       modelCapabilities: prepared.modelCapabilities,
       ...(input.sourceResultBudgetTokens !== undefined
         ? { sourceResultBudgetTokens: input.sourceResultBudgetTokens }

@@ -1,25 +1,28 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useContext, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { ConversationBoardOpenContext } from '../../project-board/ConversationBoardOpenContext'
 import {
   AlertCircle,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Columns3,
-  FileText,
-  Send,
-  Sparkles,
-  X,
-  Zap
+  X
 } from 'lucide-react'
+import {
+  KubaiColumns as Columns3,
+  KubaiFileText as FileText,
+  KubaiSend as Send,
+  KubaiSparkles as Sparkles,
+  KubaiZap as Zap
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
-import { useProjectBoardStore } from '../../project-board/project-board-store'
+import { sameConversation, useConversationBoard } from '../../project-board/conversation-board-store'
 import { useChatStore } from '../../store/chat-store'
 import { useTopicBriefStore } from '../../topic-brief/topic-brief-store'
 import { requestOpenProjectBoardPanel } from '../../topic-brief/topic-brief-types'
 
-export function TopicBriefCapsule({
+export function useTopicBriefCapsule({
   activeThreadId,
   workspaceRoot,
   route,
@@ -29,17 +32,19 @@ export function TopicBriefCapsule({
   workspaceRoot: string
   route: string
   side?: boolean
-}): ReactElement | null {
+}): { sheet: ReactElement | null; controls: ReactElement } | null {
+  const boardOpen = useContext(ConversationBoardOpenContext)
   const { t } = useTranslation('common')
   const runtimeReady = useChatStore((s) => s.runtimeConnection === 'ready')
   const brief = useTopicBriefStore((s) => (activeThreadId ? s.briefByThreadId[activeThreadId] : undefined))
   const submitting = useTopicBriefStore((s) => (activeThreadId ? s.busyByThreadId[activeThreadId] === true : false))
-  const boardFilterThreadId = useTopicBriefStore((s) => s.boardFilterThreadId)
   const answerWaitingItems = useTopicBriefStore((s) => s.answerWaitingItems)
 
   const normalizedWorkspace = useMemo(() => normalizeWorkspaceRoot(workspaceRoot), [workspaceRoot])
-  const snapshot = useProjectBoardStore((s) => s.snapshotByWorkspace[normalizedWorkspace])
-  const loadBoard = useProjectBoardStore((s) => s.loadBoard)
+  const scope = useMemo(() => activeThreadId && normalizedWorkspace
+    ? { threadId: activeThreadId, workspace: normalizedWorkspace } : null, [activeThreadId, normalizedWorkspace])
+  const cardCount = useConversationBoard((s) => scope && sameConversation(s.scope, scope) ? s.snapshot?.cards.length ?? 0 : 0)
+  const loadBoard = useConversationBoard((s) => s.load)
 
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<'brief' | 'reply'>('brief')
@@ -54,18 +59,14 @@ export function TopicBriefCapsule({
   }, [activeThreadId])
 
   useEffect(() => {
-    if (!activeThreadId || !normalizedWorkspace || !runtimeReady || side) return
-    if (!snapshot) void loadBoard(normalizedWorkspace)
-  }, [activeThreadId, normalizedWorkspace, runtimeReady, side, snapshot, loadBoard])
+    if (scope && runtimeReady && !side && (route === 'chat' || route === 'ade')) void loadBoard(scope)
+  }, [scope, runtimeReady, side, route, loadBoard])
 
   if (side || !activeThreadId || (route !== 'chat' && route !== 'ade')) {
     return null
   }
 
   const pendingWaiting = (brief?.waitingOnYou ?? []).filter((item) => !item.answeredAt)
-  const topicCards = (snapshot?.cards ?? []).filter(
-    (card) => !card.archived && card.source.threadId === activeThreadId
-  )
   const hasBriefContent = Boolean(
     brief?.autopilot ||
     brief?.goal.trim() ||
@@ -75,7 +76,7 @@ export function TopicBriefCapsule({
     (brief?.recentCompleted.length ?? 0) > 0
   )
 
-  if (!hasBriefContent && topicCards.length === 0) {
+  if (!hasBriefContent && cardCount === 0) {
     return null
   }
 
@@ -148,11 +149,16 @@ export function TopicBriefCapsule({
     }
   }
 
-  const boardFilteredHere = boardFilterThreadId === activeThreadId
-
-  return (
-    <div className="ds-no-drag flex w-full flex-col items-end gap-2" data-topic-brief-host>
-      {open ? (
+  const boardLabel = t('rightPanelBoard', { defaultValue: 'Board' })
+  const briefLabel = pendingWaiting.length > 0
+    ? t('topicBriefWaitingCapsule', {
+        answered: answeredDraftEntries.length,
+        total: pendingWaiting.length,
+        defaultValue: `Answer ${answeredDraftEntries.length}/${pendingWaiting.length}`
+      })
+    : t('topicBriefCapsuleLabel', { defaultValue: 'Brief' })
+  return {
+    sheet: open ? (
         <section
           role="dialog"
           aria-label={t('topicBriefDialogTitle', { defaultValue: 'Topic brief' })}
@@ -240,7 +246,7 @@ export function TopicBriefCapsule({
                     {currentWaiting.taskSeq !== undefined ? (
                       <button
                         type="button"
-                        onClick={() => requestOpenProjectBoardPanel({ filterThreadId: activeThreadId, highlightSeq: currentWaiting.taskSeq })}
+                        onClick={() => requestOpenProjectBoardPanel({ threadId: activeThreadId, highlightSeq: currentWaiting.taskSeq })}
                         className="rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[11px] text-accent hover:bg-accent/25"
                       >
                         #{currentWaiting.taskSeq}
@@ -390,7 +396,7 @@ export function TopicBriefCapsule({
                         {item.taskSeq !== undefined ? (
                           <button
                             type="button"
-                            onClick={() => requestOpenProjectBoardPanel({ filterThreadId: activeThreadId, highlightSeq: item.taskSeq })}
+                            onClick={() => requestOpenProjectBoardPanel({ threadId: activeThreadId, highlightSeq: item.taskSeq })}
                             className="font-mono text-[11px] font-semibold text-accent hover:underline"
                           >
                             #{item.taskSeq}
@@ -412,29 +418,22 @@ export function TopicBriefCapsule({
             </div>
           )}
         </section>
-      ) : null}
-
-      <div className="inline-flex items-center overflow-hidden rounded-full border border-ds-border bg-ds-card text-[12px] shadow-sm">
+      ) : null,
+    controls: (
+      <div className="ds-topic-tools ds-no-drag" data-topic-brief-host>
         <button
           type="button"
           data-topic-brief-pill
           onClick={openCapsule}
-          className={`inline-flex h-7 items-center gap-1.5 px-3 font-medium transition hover:bg-ds-hover ${
-            pendingWaiting.length > 0
-              ? 'bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300'
-              : 'text-ds-ink'
-          }`}
+          aria-expanded={open}
+          aria-label={briefLabel}
+          title={briefLabel}
+          data-waiting={pendingWaiting.length > 0 || undefined}
         >
           {pendingWaiting.length > 0 ? (
             <>
               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {t('topicBriefWaitingCapsule', {
-                  answered: answeredDraftEntries.length,
-                  total: pendingWaiting.length,
-                  defaultValue: `Answer ${answeredDraftEntries.length}/${pendingWaiting.length}`
-                })}
-              </span>
+              <span>{briefLabel}</span>
             </>
           ) : (
             <>
@@ -443,7 +442,7 @@ export function TopicBriefCapsule({
               ) : (
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
               )}
-              <span>{t('topicBriefCapsuleLabel', { defaultValue: 'Brief' })}</span>
+              <span className="ds-topic-label">{briefLabel}</span>
             </>
           )}
         </button>
@@ -452,20 +451,18 @@ export function TopicBriefCapsule({
           type="button"
           data-topic-board-pill
           onClick={() => requestOpenProjectBoardPanel({
-            filterThreadId: activeThreadId,
-            toggleTopicFilter: true
+            threadId: activeThreadId,
+            toggle: true
           })}
           title={t('topicBriefToggleBoardHint', { defaultValue: "Show this topic's tasks on the right-side Kanban board" })}
-          className={`inline-flex h-7 items-center gap-1 border-l border-ds-border-muted px-2.5 font-mono text-[11.5px] font-medium transition hover:bg-ds-hover ${
-            boardFilteredHere
-              ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
-              : 'text-ds-muted hover:text-ds-ink'
-          }`}
+          aria-pressed={boardOpen}
+          aria-label={`${boardLabel} ${cardCount}`}
         >
-          <Columns3 className="h-3.5 w-3.5 shrink-0" />
-          <span>{topicCards.length}</span>
+          <Columns3 className="h-4 w-4 shrink-0" />
+          <span className="ds-topic-label">{boardLabel}</span>
+          <span className="ds-topic-count">{cardCount}</span>
         </button>
       </div>
-    </div>
-  )
+    )
+  }
 }

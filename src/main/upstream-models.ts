@@ -26,6 +26,8 @@ import type {
   ModelProviderModelSelection
 } from '../shared/kun-gui-api'
 import { assertManagedKunDataDirIsCurrent } from './kun-data-dir-paths'
+import { projectFailoverQuotaHints } from './upstream-model-failover'
+import { projectFailoverGroupsForRuntime } from '../shared/app-settings-provider-failover'
 
 export type FetchUpstreamModelsResult =
   | {
@@ -39,10 +41,6 @@ export type FetchUpstreamModelsResult =
   | { ok: false; message: string }
 
 const LOCAL_MODEL_GATEWAY_PROVIDER_ID = 'route-gateway:local'
-
-export function fallbackModelIds(): string[] {
-  return sortComposerModelIds(DEFAULT_COMPOSER_MODEL_IDS)
-}
 
 /**
  * Builds the model list the composer picker shows. Despite the historical name,
@@ -76,6 +74,7 @@ export async function fetchUpstreamModelIds(
     configuredModelIds,
     configuredGroups,
     defaultModel,
+    projectFailoverGroupsForRuntime(getModelProviderSettings(settings)),
     'Configured providers have no usable text models yet.'
   )
 }
@@ -171,6 +170,9 @@ export function modelListFromSharedConnections(
       ...(typeof profile.presetSource === 'string' && profile.presetSource.trim()
         ? { presetSource: profile.presetSource.trim() }
         : {}),
+      ...(profile.presetMode === 'api' || profile.presetMode === 'token-plan'
+        ? { presetMode: profile.presetMode as ModelProviderModelGroup['presetMode'] }
+        : {}),
       label: configuredLabel ||
         (typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : providerId),
       modelIds,
@@ -237,7 +239,7 @@ export function modelListFromSharedConnections(
     ...(defaultGroup
       ? { defaultModelId, defaultModel: { providerId: defaultGroup.providerId, modelId: defaultModelId } }
       : !defaultProviderId && modelIds.includes(defaultModelId) ? { defaultModelId } : {}),
-    modelGroups: mergeModelGroups(groups)
+    modelGroups: projectFailoverQuotaHints(mergeModelGroups(groups), root.failover)
   }
 }
 
@@ -271,6 +273,7 @@ function modelListOrError(
   ids: readonly string[],
   groups: readonly ModelProviderModelGroup[],
   defaultModel: ModelProviderModelSelection | undefined,
+  failover: ReturnType<typeof projectFailoverGroupsForRuntime>,
   message: string
 ): FetchUpstreamModelsResult {
   return hasCustomModelId(ids)
@@ -280,7 +283,7 @@ function modelListOrError(
         ...(defaultModel
           ? { defaultModelId: defaultModel.modelId, defaultModel }
           : {}),
-        modelGroups: mergeModelGroups(groups)
+        modelGroups: projectFailoverQuotaHints(mergeModelGroups(groups), failover)
       }
     : { ok: false, message }
 }
@@ -290,10 +293,11 @@ async function readConfiguredModelGroups(settings: AppSettingsV1): Promise<Model
   for (const provider of getModelProviderSettings(settings).providers) {
     const modelIds = provider.models.filter((id) => isProviderComposerChatModelId(provider, id))
     if (modelIds.length === 0) continue
-    const presetSource = resolveModelProviderPresetSource(provider)?.preset.id
+    const presetSource = resolveModelProviderPresetSource(provider)
     groups.push({
       providerId: provider.id,
-      ...(provider.kind ? { kind: provider.kind } : {}),      ...(presetSource ? { presetSource } : {}),
+      ...(provider.kind ? { kind: provider.kind } : {}),
+      ...(presetSource ? { presetSource: presetSource.preset.id, presetMode: presetSource.mode } : {}),
       label: provider.name,
       modelIds,
       modelProfiles: provider.modelProfiles
@@ -364,6 +368,9 @@ function mergeModelGroups(groups: readonly ModelProviderModelGroup[]): ModelProv
       ...(group.kind ?? existing?.kind ? { kind: group.kind ?? existing?.kind } : {}),
       ...(group.presetSource ?? existing?.presetSource
         ? { presetSource: group.presetSource ?? existing?.presetSource }
+        : {}),
+      ...(group.presetMode ?? existing?.presetMode
+        ? { presetMode: group.presetMode ?? existing?.presetMode }
         : {}),
       label: group.label.trim() || providerId,
       modelIds,
@@ -442,7 +449,7 @@ function sharedServiceTiers(
 ): NonNullable<ModelProviderModelProfileV1['serviceTiers']> {
   return [...new Set(stringValues(value).filter(
     (tier): tier is NonNullable<ModelProviderModelProfileV1['serviceTiers']>[number] =>
-      tier === 'priority' || tier === 'flex'
+      tier === 'priority' || tier === 'flex' || tier === 'ultrafast'
   ))]
 }
 

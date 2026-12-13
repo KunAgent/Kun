@@ -14,6 +14,7 @@ import { TrajectoryMessageSource } from './TrajectoryMessageSource'
 import { TrajectoryRawBlocks } from './TrajectoryRawBlocks'
 import { TrajectoryInspectorSummary } from './TrajectoryInspectorSummary'
 import styles from './TrajectoryInspector.module.css'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 type Tab = { id: TrajectoryDetailSection; label: string }
 
@@ -254,4 +255,3 @@ function cacheDetail(current: Map<string, TrajectoryDetail>, key: string, value:
   return next
 }
 function clampWidth(width: number, splitWidth: number): number { return Math.round(Math.min(720, Math.max(320, Math.min(width, splitWidth - 280)))) }
-function isRecord(value: unknown): value is Record<string, unknown> { return Boolean(value) && typeof value === 'object' && !Array.isArray(value) }

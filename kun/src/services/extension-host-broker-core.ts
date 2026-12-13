@@ -1,76 +1,13 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
 import { z } from 'zod'
 import type { ExtensionRoomsService } from './extension-rooms-service.js'
 import {
-  AccountSchema,
-  ArtifactHostActionRequestSchema,
-  ArtifactHostActionResultSchema,
-  AgentCancelRequestSchema,
-  AgentCreateRunRequestSchema,
-  AgentRunEventSchema,
-  AgentRunSchema,
-  AgentSteerRequestSchema,
-  AgentSubscribeRequestSchema,
-  AuthenticatedFetchRequestSchema,
-  CreateAccountSessionRequestSchema,
-  ExtensionToolDeclarationSchema,
-  JsonObjectSchema,
   JsonValueSchema,
-  ListAccountsRequestSchema,
-  ListOwnThreadsRequestSchema,
-  JobCancelRequestSchema,
-  JobGetRequestSchema,
-  JobListRequestSchema,
-  JobSnapshotSchema,
-  MediaAudioAnalysisCapabilitiesSchema,
-  MediaAnalyzeVisualFramesRequestSchema,
-  MediaAnalyzeVisualFramesResultSchema,
-  MediaEmbedVisualQueryRequestSchema,
-  MediaEmbedVisualQueryResultSchema,
-  MediaInstallVisualModelRequestSchema,
-  MediaMetadataSchema,
-  MediaCapabilitiesSchema,
-  MediaCreateCacheTargetRequestSchema,
-  MediaCreateCacheTargetResultSchema,
-  MediaOpenViewResourceRequestSchema,
-  MediaPickFilesRequestSchema,
-  MediaPickFilesResultSchema,
-  MediaPickSaveTargetRequestSchema,
-  MediaPickSaveTargetResultSchema,
-  MediaProbeRequestSchema,
-  MediaProbeResultSchema,
-  MediaReadTextRequestSchema,
-  MediaReadTextResultSchema,
-  MediaReleaseRequestSchema,
-  MediaResourceLeaseSchema,
-  MediaStartFfmpegJobRequestSchema,
-  MediaStartAudioAnalysisJobRequestSchema,
-  MediaStartAudioAnalysisJobResultSchema,
-  MediaStartArchiveJobRequestSchema,
-  MediaStartArchiveJobResultSchema,
-  MediaVisualModelStatusSchema,
-  ModelProviderDeclarationSchema,
   ModelProviderStreamEventSchema,
-  NetworkRequestSchema,
-  ProviderBindingSchema,
-  RevealSecretRequestSchema,
   ToolProgressSchema,
-  ToolResultSchema,
-  WorkspaceFileSchema,
-  type Account,
   type AccountSession,
-  type AgentRun,
-  type AgentRunEvent,
-  type AuthenticationProviderDeclaration,
   type CommandContribution,
   type ExtensionManifest,
-  type JsonValue as PublicJsonValue,
-  type ModelProviderAdapter,
-  type ModelProviderRequest,
-  type ModelProviderStreamEvent,
-  type ProviderBinding
+  type ModelProviderStreamEvent
 } from '@kun/extension-api'
 import type { ExtensionModelProviderRegistry } from '../adapters/model/extension-model-provider.js'
 import type { ExtensionToolRegistry } from '../adapters/tool/extension-tool-provider.js'
@@ -79,24 +16,15 @@ import type {
   ExtensionBrokerRequest,
   ExtensionPrincipal as HostExtensionPrincipal
 } from '../extensions/host-process.js'
-import { extensionWorkspaceKey } from '../extensions/paths.js'
 import type { JsonValue } from '../extensions/types.js'
 import type { ExtensionStateStore } from '../extensions/state-store.js'
-import {
-  assertBrokeredNetworkUrl,
-  createSafeNetworkFetch,
-  normalizedBrokerHostname
-} from '../extensions/safe-network-fetch.js'
-import {
-  extensionProviderBindingScope,
-  extensionProviderId,
-  type ExtensionProviderAccountStore
-} from './extension-provider-account-store.js'
+import { createSafeNetworkFetch } from '../extensions/safe-network-fetch.js'
+import { type ExtensionProviderAccountStore } from './extension-provider-account-store.js'
 import type { ExtensionAccountBroker } from './extension-account-broker.js'
 import type { ExtensionCredentialStore } from './extension-credential-store.js'
 import type { ExtensionConfigurationService } from './extension-configuration-service.js'
 import type { ExtensionArtifactService } from './extension-artifact-service.js'
-import type { ExtensionMediaHandleService, MediaHandleProjection } from './extension-media-handle-service.js'
+import type { ExtensionMediaHandleService } from './extension-media-handle-service.js'
 import type { ExtensionMediaProcessService } from './extension-media-process-service.js'
 import type { ExtensionMediaJobService } from './extension-media-job-service.js'
 import type { ExtensionAudioAnalysisJobService } from './extension-audio-analysis-job-service.js'
@@ -105,19 +33,12 @@ import type { ExtensionVisualAnalysisService } from './extension-visual-analysis
 import type { ExtensionJobService } from './extension-job-service.js'
 import type { ExtensionJobSubscription } from './extension-job-subscription.js'
 import type {
-  ExtensionAgentEvent,
-  ExtensionAgentRun,
   ExtensionAgentService,
   ExtensionAgentSubscription,
-  ExtensionOwnedThread,
   ExtensionPrincipal
 } from './extension-agent-service.js'
 import type { ExtensionAgentProfileRegistry } from './extension-agent-profile-registry.js'
-import {
-  compileExtensionJsonSchema,
-  type ExtensionJsonSchemaValidator
-} from '../extensions/json-schema-validator.js'
-import { extensionError } from '../extensions/errors.js'
+import { type ExtensionJsonSchemaValidator } from '../extensions/json-schema-validator.js'
 import { installServiceOperations } from './service-operation-install.js'
 import { extensionHostBrokerDispatchLifecycleOperations } from './extension-host-broker-dispatch-lifecycle-operations.js'
 import { extensionHostBrokerMediaOperations } from './extension-host-broker-media-operations.js'

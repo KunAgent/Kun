@@ -16,6 +16,7 @@ import { MobilePendingActions } from '../chat/MobilePendingActions'
 import { mergeRestoredDraft } from '../chat/mobile-draft-restore'
 import { readMobilePage } from '../navigation/mobile-page'
 import { paperResourceKey } from './paper-resource-key'
+import { matchMobilePaperLibrary } from './mobile-paper-library-root'
 import { buildMobilePaperQuestion } from './mobile-paper-turn'
 import { forgetPendingResearchSession } from './mobile-paper-research-pending'
 import '../work/mobile-work-assistant.css'
@@ -78,7 +79,7 @@ export function MobilePaperAssistant({ root, unitDir, page, quote, researchSessi
     const pageAtSend = page
     const quoteAtSend = quote
     const stillCurrent = (): boolean => {
-      if (generation.current !== started || !useWriteWorkspaceStore.getState().paperMode.libraries.includes(root)) return false
+      if (generation.current !== started || !matchMobilePaperLibrary(useWriteWorkspaceStore.getState().paperMode.libraries, root)) return false
       const route = readMobilePage(new URL(window.location.href))
       return researchSessionId ? route.kind === 'discover' && readLastResearchSession(root) === researchSessionId
         : route.kind === 'paper' && route.paperKey === paperResourceKey(root, unitDir) && latestPage.current === pageAtSend

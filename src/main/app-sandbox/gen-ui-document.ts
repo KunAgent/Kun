@@ -154,10 +154,3 @@ export function buildShellDocument(input: { guestUrl: string; csp: string; title
   ].join('\n')
 }
 
-/** Insert a CSP meta tag into an MCP App document without rewriting its markup. */
-export function withCspMeta(html: string, csp: string): string {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${csp.replace(/"/g, '&quot;')}">`
-  const head = /<head[^>]*>/i.exec(html)
-  if (head) return html.slice(0, head.index + head[0].length) + meta + html.slice(head.index + head[0].length)
-  return meta + html
-}

@@ -1,3 +1,4 @@
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 // Structured model + (de)serialization for the MCP server config edited in
 // settings. The on-disk file (`~/.kun/mcp.json`) is the single source of
 // truth; this module is the lossless-ish bridge between that JSON text and a
@@ -60,10 +61,6 @@ let rowIdCounter = 0
 function nextRowId(): string {
   rowIdCounter += 1
   return `mcp-row-${rowIdCounter}`
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function asString(value: unknown): string {

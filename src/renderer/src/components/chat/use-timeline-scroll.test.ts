@@ -7,7 +7,7 @@ import {
 } from './use-timeline-scroll'
 
 describe('isTimelineNearBottom', () => {
-  it('keeps automatic bottom following while the reader remains near the latest content', () => {
+  it('allows for fractional rounding at the actual bottom edge', () => {
     expect(isTimelineNearBottom({
       scrollHeight: 2_000,
       scrollTop: 1_500,
@@ -15,7 +15,7 @@ describe('isTimelineNearBottom', () => {
     })).toBe(true)
     expect(isTimelineNearBottom({
       scrollHeight: 2_000,
-      scrollTop: 1_405,
+      scrollTop: 1_498.5,
       clientHeight: 500
     })).toBe(true)
   })
@@ -23,7 +23,7 @@ describe('isTimelineNearBottom', () => {
   it('stops automatic bottom following after the reader scrolls up', () => {
     expect(isTimelineNearBottom({
       scrollHeight: 2_000,
-      scrollTop: 1_404,
+      scrollTop: 1_497,
       clientHeight: 500
     })).toBe(false)
     expect(isTimelineNearBottom({

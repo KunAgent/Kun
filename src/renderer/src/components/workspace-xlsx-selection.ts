@@ -1,4 +1,5 @@
 import type { XlsxCellRange, XlsxViewerController } from '@extend-ai/react-xlsx'
+import { isRecord } from '../../../../kun/src/shared/value-utils'
 
 /** Cells read for one quoted selection; a larger range is cut off at whole rows. */
 export const MAX_XLSX_SELECTION_CELLS = 20_000
@@ -51,10 +52,6 @@ export function xlsxCellAddress(row: number, column: number): string {
 export function xlsxRangeLabel(range: XlsxCellRange): string {
   const normalized = normalizeXlsxRange(range)
   return `${xlsxCellAddress(normalized.rowStart, normalized.columnStart)}:${xlsxCellAddress(normalized.rowEnd, normalized.columnEnd)}`
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 function displayText(value: unknown): string {

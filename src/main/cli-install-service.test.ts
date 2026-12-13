@@ -26,12 +26,17 @@ vi.mock('node:child_process', () => ({
 }))
 
 vi.mock('electron', () => ({
-  app: { isPackaged: false, getPath: () => '' },
-  dialog: { showMessageBox: vi.fn() }
+  app: { isPackaged: false, getPath: () => '', quit: vi.fn() },
+  dialog: { showMessageBox: vi.fn(), showSaveDialog: vi.fn() }
+}))
+
+vi.mock('./main-window', () => ({
+  trustedWorkbenchRendererUrl: () => 'http://127.0.0.1:5173/index.html'
 }))
 
 import {
   cliInstallStatus,
+  registerCliInstallIpc,
   runCliInstallAction,
   terminalCommandPromptOptions
 } from './cli-install-service'
@@ -253,6 +258,30 @@ describe('terminal command prompt copy', () => {
       detail: expect.stringContaining('TUI is already included'),
       buttons: ['Enable', 'Later']
     })
+  })
+})
+
+describe('registerCliInstallIpc sender trust', () => {
+  it('rejects untrusted senders on cli-install:status and cli-install:action', async () => {
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>()
+    const mainFrame = { processId: 10, routingId: 20, detached: false, url: 'http://127.0.0.1:5173/index.html' }
+    const mainWindow = { isDestroyed: () => false, webContents: { id: 7, mainFrame } }
+    registerCliInstallIpc(
+      { handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => Promise<unknown>) => handlers.set(channel, handler) } as never,
+      () => mainWindow as never
+    )
+    const untrusted = { sender: { id: 99 }, senderFrame: mainFrame }
+    const trusted = { sender: mainWindow.webContents, senderFrame: mainFrame }
+    await expect(handlers.get('cli-install:status')!(untrusted)).rejects.toThrow(/trusted workbench frame/)
+    await expect(handlers.get('cli-install:action')!(untrusted, 'install')).rejects.toThrow(/trusted workbench frame/)
+    const prevResources = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
+    Object.defineProperty(process, 'resourcesPath', { configurable: true, value: '/tmp/kun-resources' })
+    try {
+      await expect(handlers.get('cli-install:action')!(trusted, 'invalid' as never)).resolves.toMatchObject({ ok: false })
+    } finally {
+      if (prevResources) Object.defineProperty(process, 'resourcesPath', prevResources)
+      else delete (process as { resourcesPath?: string }).resourcesPath
+    }
   })
 })
 

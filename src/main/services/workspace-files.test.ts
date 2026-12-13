@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
+  createWorkspaceDirectory,
+  createWorkspaceFile,
   decodeWorkspaceTextPreview,
   listWorkspaceDirectory,
   readWorkspaceFile,
@@ -20,6 +22,31 @@ async function createWorkspace(): Promise<string> {
   temporaryDirectories.push(path)
   return path
 }
+
+describe('workspace tree creation', () => {
+  it('creates an empty file and a directory without overwriting either kind', async () => {
+    const workspaceRoot = await createWorkspace()
+    const file = { workspaceRoot, path: '.env', requireExistingParent: true }
+    expect(await createWorkspaceFile(file)).toMatchObject({ ok: true })
+    expect(await readFile(join(workspaceRoot, '.env'), 'utf8')).toBe('')
+    await writeFile(join(workspaceRoot, '.env'), 'keep this')
+    expect(await createWorkspaceFile({ ...file, content: 'replacement' })).toMatchObject({ ok: false, code: 'already_exists' })
+    expect(await createWorkspaceDirectory(file)).toMatchObject({ ok: false, code: 'already_exists' })
+    expect(await readFile(join(workspaceRoot, '.env'), 'utf8')).toBe('keep this')
+    const folder = { workspaceRoot, path: 'config' }
+    expect(await createWorkspaceDirectory(folder)).toMatchObject({ ok: true })
+    expect((await stat(join(workspaceRoot, 'config'))).isDirectory()).toBe(true)
+    expect(await createWorkspaceFile(folder)).toMatchObject({ ok: false, code: 'already_exists' })
+  })
+
+  it('does not recreate a deleted destination directory in strict mode', async () => {
+    const workspaceRoot = await createWorkspace()
+    const payload = { workspaceRoot, path: 'missing/settings.json' }
+    expect(await createWorkspaceFile({ ...payload, requireExistingParent: true })).toMatchObject({ ok: false })
+    await expect(stat(join(workspaceRoot, 'missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await createWorkspaceFile(payload)).toMatchObject({ ok: true })
+  })
+})
 
 describe('workspace text preview decoding', () => {
   it('decodes UTF-8 and strips its BOM', () => {

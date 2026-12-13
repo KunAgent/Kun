@@ -1,15 +1,9 @@
 import { checkEnablement, enablementProof, enablementBusiness, pluginRevision, type EnablementControl } from './enablement-control.js'
-import { isAbsolute } from 'node:path'
-import {
-  ExtensionRegistrySchema as PublicExtensionRegistrySchema,
-  type ExtensionRegistry as PublicExtensionRegistry
-} from '@kun/extension-api'
+import { type ExtensionRegistry as PublicExtensionRegistry } from '@kun/extension-api'
 import { AtomicJsonFile } from './atomic-json.js'
 import { extensionError } from './errors.js'
-import { assertCanonicalPackagePath, parseExtensionManifest, manifestId } from './manifest.js'
 import { assertExtensionId, ExtensionPaths } from './paths.js'
 import {
-  EXTENSION_REGISTRY_SCHEMA_VERSION,
   type DevelopmentExtensionRecord,
   type ExtensionRegistryDocument,
   type ExtensionRegistryEntry,

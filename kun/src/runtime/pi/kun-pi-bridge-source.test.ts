@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -190,5 +190,80 @@ describe('kun-pi-bridge Kun Tools support', () => {
     await mod.default(fake.api)
     expect(fake.tools.size).toBe(0)
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('hard-blocks grep/find/ls, default cwd, symlinked protected roots, and ..foo edge cases even in bypass mode', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'kun-pi-bridge-hardblock-'))
+    tempDirs.push(base)
+    const realProtected = join(base, 'real-agent')
+    const linkProtected = join(base, 'link-agent')
+    const siblingDotDot = join(base, '..foo')
+    const siblingPrefix = join(base, 'real-agent-other')
+    const workspace = join(base, 'workspace')
+    await Promise.all([
+      mkdir(realProtected, { recursive: true }),
+      mkdir(siblingDotDot, { recursive: true }),
+      mkdir(siblingPrefix, { recursive: true }),
+      mkdir(workspace, { recursive: true })
+    ])
+    await symlink(realProtected, linkProtected, 'dir')
+    await symlink(join(realProtected, 'future-secret.json'), join(workspace, 'dangling-link'))
+
+    const bridgePath = join(base, 'kun-pi-bridge.mjs')
+    const permFile = join(linkProtected, 'kun-permission.json')
+    const toolsFile = join(linkProtected, 'kun-tools.json')
+    await writeFile(bridgePath, kunPiBridgeSource(), 'utf8')
+    await writeFile(permFile, JSON.stringify({ mode: 'bypass' }), 'utf8')
+    await writeFile(toolsFile, '{}', 'utf8')
+
+    setEnv('PI_CODING_AGENT_DIR', linkProtected)
+    setEnv('KUN_PI_PERMISSION_FILE', permFile)
+    setEnv('KUN_PI_TOOLS_FILE', toolsFile)
+
+    const mod = (await import(`${pathToFileURL(bridgePath).href}?t=${Date.now()}-${Math.random()}`)) as {
+      default: (pi: unknown) => Promise<void>
+    }
+    const fake = makeFakePi()
+    await mod.default(fake.api)
+    const toolCallHook = fake.handlers.get('tool_call')![0]!
+    const physicalProtected = await realpath(realProtected)
+
+    // grep / find / ls blocked against both symlinked and realpath protected root,
+    // including alternate directory/target parameters.
+    for (const toolName of ['read', 'grep', 'find', 'ls']) {
+      await expect(toolCallHook({ toolName, input: { path: physicalProtected } }, {})).resolves.toMatchObject({
+        block: true
+      })
+      await expect(toolCallHook({ toolName, input: { path: linkProtected } }, {})).resolves.toMatchObject({
+        block: true
+      })
+      await expect(toolCallHook({ toolName, input: { directory: physicalProtected } }, {})).resolves.toMatchObject({
+        block: true
+      })
+      // Omitting path when ctx.cwd is inside the protected root is also blocked.
+      await expect(toolCallHook({ toolName, input: { pattern: 'kgw_' } }, { cwd: physicalProtected })).resolves.toMatchObject({
+        block: true
+      })
+    }
+
+    // Dangling symlink pointing into the protected root is blocked for write and read.
+    await expect(toolCallHook({ toolName: 'write', input: { path: join(workspace, 'dangling-link') } }, {})).resolves.toMatchObject({
+      block: true
+    })
+
+    // A file named `..foo` inside the protected root MUST be blocked.
+    await expect(toolCallHook({ toolName: 'read', input: { path: join(physicalProtected, '..foo') } }, {})).resolves.toMatchObject({
+      block: true
+    })
+
+    // Sibling `..foo` and prefix-matching sibling outside the protected root remain allowed in bypass mode.
+    await expect(toolCallHook({ toolName: 'grep', input: { path: siblingDotDot, pattern: 'ok' } }, {})).resolves.toBeUndefined()
+    await expect(toolCallHook({ toolName: 'ls', input: { path: siblingPrefix } }, {})).resolves.toBeUndefined()
+    await expect(toolCallHook({ toolName: 'find', input: { path: workspace } }, {})).resolves.toBeUndefined()
+
+    // Bash heuristic also recognizes realpath'd protected root.
+    await expect(toolCallHook({ toolName: 'bash', input: { command: `cat ${physicalProtected}/kun-tools.json` } }, {})).resolves.toMatchObject({
+      block: true
+    })
   })
 })

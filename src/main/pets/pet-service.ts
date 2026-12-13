@@ -16,6 +16,7 @@ import path from 'node:path'
 import { PET_IPC, petAssetUrl, type PetActionRequest, type PetActionResult, type PetActivitySnapshot, type PetOverlayBootstrap, type PetOverlayPlacement } from '../../shared/pets'
 import { developmentRendererUrl, mainState } from '../main-app-context'
 import { resolveNamedPreloadPath } from '../main-paths'
+import { registerPetOverlayWindow } from '../renderer-trust-policy'
 import { runtimeRequest } from '../main-runtime-settings'
 import { petStopConflict, validatePetStop } from './pet-actions'
 import { askPetChat, askPetFollowUp, settlePetFollowUp } from './pet-follow-up'
@@ -504,7 +505,8 @@ class DesktopPetRuntime implements DesktopPets {
     })
     const contentsId = window.webContents.id
     this.allowed.add(contentsId)
-    window.on('closed', () => { this.allowed.delete(contentsId); this.syncGlobalActivity() })
+    const unregisterOverlay = registerPetOverlayWindow(window)
+    window.on('closed', () => { unregisterOverlay(); this.allowed.delete(contentsId); this.syncGlobalActivity() })
     return window as unknown as PetWindowLike
   }
 

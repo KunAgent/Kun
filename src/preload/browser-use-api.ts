@@ -27,5 +27,13 @@ export const browserUsePreloadApi: KunGuiBrowserUseApi = {
     ) => handler(payload)
     ipcRenderer.on('browser-use:state', wrapped)
     return () => ipcRenderer.removeListener('browser-use:state', wrapped)
+  },
+  onBrowserUsePreviewPointer: (handler) => {
+    const wrapped = (
+      _: Electron.IpcRendererEvent,
+      payload: Parameters<typeof handler>[0]
+    ) => handler(payload)
+    ipcRenderer.on('browser-use:preview-pointer', wrapped)
+    return () => ipcRenderer.removeListener('browser-use:preview-pointer', wrapped)
   }
 }

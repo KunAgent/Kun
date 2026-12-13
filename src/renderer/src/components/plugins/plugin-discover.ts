@@ -1,5 +1,5 @@
 import { itemDescription, itemTitle } from '../plugin-marketplace-catalog'
-import { isJsonRecord, mcpServersFromConfig, type MarketplaceItem, type SupplyChainPermission } from '../plugin-marketplace-config'
+import { isJsonRecord, mcpServersFromConfig, type JsonRecord, type MarketplaceItem, type SupplyChainPermission } from '../plugin-marketplace-config'
 import { matchesMarketSource } from '../plugin-marketplace-market'
 import type { CardActionTone, DiscoverCardModel } from './PluginDiscover'
 import type { PluginDetail } from './PluginDetailDrawer'
@@ -18,11 +18,21 @@ function configServer(item: MarketplaceItem): Record<string, unknown> | undefine
   }
 }
 
+function emptyConfigKeys(values: unknown): string[] {
+  return isJsonRecord(values) ? Object.entries(values).filter(([, value]) => value === '').map(([key]) => key) : []
+}
+
 /** Env keys a card's server needs: the market's list, or Kun's empty placeholders. */
 export function requiredKeysOf(item: MarketplaceItem): string[] {
-  if (item.market?.requiredEnvKeys) return item.market.requiredEnvKeys
-  const env = configServer(item)?.env
-  return isJsonRecord(env) ? Object.entries(env).filter(([, value]) => value === '').map(([key]) => key) : []
+  return item.market?.requiredEnvKeys ?? emptyConfigKeys(configServer(item)?.env)
+}
+
+export function requiredHeadersOf(item: MarketplaceItem, installed?: JsonRecord): string[] {
+  if (item.market?.requiredHeaderNames) return item.market.requiredHeaderNames
+  const preset = configServer(item)
+  // A custom server can reuse a catalog ID. Apply the preset headers only to its endpoint.
+  if (installed && installed.url !== preset?.url) return []
+  return emptyConfigKeys(preset?.headers)
 }
 
 export function launchOf(item: MarketplaceItem): string {
@@ -40,7 +50,7 @@ function isRemote(item: MarketplaceItem): boolean {
 
 export function permissionsOf(item: MarketplaceItem): SupplyChainPermission[] {
   const permissions = new Set<SupplyChainPermission>(item.supplyChain?.permissions ?? [])
-  if (item.kind === 'mcp' && requiredKeysOf(item).length > 0) permissions.add('secret')
+  if (item.kind === 'mcp' && (requiredKeysOf(item).length > 0 || requiredHeadersOf(item).length > 0)) permissions.add('secret')
   const order: SupplyChainPermission[] = ['command', 'network', 'secret', 'file']
   return order.filter((permission) => permissions.has(permission))
 }
@@ -99,7 +109,7 @@ export function buildDiscoverCard(item: MarketplaceItem, input: {
     description: itemDescription(item, t),
     sourceBadge: item.market ? { tone: 'market', label: item.market.sourceLabel } : { tone: 'kun', label: t('pluginsSourceKun') },
     meta,
-    keyCount: item.kind === 'mcp' ? (requiredKeysOf(item).length + (item.market?.requiredHeaderNames?.length ?? 0)) : 0,
+    keyCount: item.kind === 'mcp' ? requiredKeysOf(item).length + requiredHeadersOf(item).length : 0,
     footer: item.kind === 'skill' ? [tags.join(' · '), permissionLine(t, item)].filter(Boolean).join(' · ') : permissionLine(t, item),
     action: {
       label: item.kind === 'skill' && input.state === 'new' ? t('pluginsActionInstall') : t(action.key),
@@ -114,7 +124,7 @@ export function buildPluginDetail(item: MarketplaceItem, input: {
   categoryLabels: ReadonlyMap<string, string>
 }): PluginDetail {
   const { t, state } = input
-  const required = item.kind === 'mcp' ? [...requiredKeysOf(item), ...(item.market?.requiredHeaderNames ?? [])] : []
+  const required = item.kind === 'mcp' ? [...requiredKeysOf(item), ...requiredHeadersOf(item)] : []
   const optional = item.kind === 'mcp' ? (item.market?.optionalEnvKeys ?? []).filter((key) => !required.includes(key)) : []
   const statusKey = state === 'new' ? 'pluginsStateNotAdded'
     : state === 'needs-config' ? 'pluginsStatusNeedsConfig'

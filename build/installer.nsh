@@ -267,11 +267,6 @@ Var /GLOBAL KunInstallerStopDiagnosticPath
 !macroend
 
 !macro customUnInstall
-  DetailPrint "Removing $INSTDIR\bin from PATH."
-  System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("KUN_CLI_BIN", "$INSTDIR\bin").r0'
-  nsExec::ExecToLog `"$PowerShellPath" -NoProfile -ExecutionPolicy Bypass -Command "$$p=[Environment]::GetEnvironmentVariable('Path','User');$$parts=@($$p -split ';' | ? { $$_.Trim() -ne '' -and -not $$_.TrimEnd('\').Equals($$env:KUN_CLI_BIN.TrimEnd('\'),'OrdinalIgnoreCase') });[Environment]::SetEnvironmentVariable('Path',($$parts -join ';'),'User')"`
-  Pop $0
-  System::Call 'user32::SendMessageTimeout(i 0xffff, i 0x001A, i 0, t "Environment", i 2, i 5000, *i .r0)'
   ${ifNot} ${isUpdated}
     StrCpy $KunInstallerJournalPath "$APPDATA\KunInstallerRecovery\${APP_GUID}.json"
     System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("KUN_INSTALLER_SOURCE", "$INSTDIR").r0'
@@ -280,11 +275,21 @@ Var /GLOBAL KunInstallerStopDiagnosticPath
     System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("KUN_INSTALLER_JOURNAL", "$KunInstallerJournalPath").r0'
     System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("KUN_INSTALLER_INSTALL_MODE", "$installMode").r0'
     System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("KUN_INSTALLER_APP_GUID", "${APP_GUID}").r0'
+    System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("KUN_INSTALLER_AUTOMATIC_UPDATE", "0").r0'
     !insertmacro kunRunMigrationHelper CleanupJournal
     ${if} $KunInstallerHelperExitCode != 0
-      DetailPrint "Kun preserved installer recovery state during uninstall: $KunInstallerHelperOutput"
+      # Builder's next step recursively removes $INSTDIR, including a manual
+      # recovery stash. Stop before changing PATH or deleting any files.
+      MessageBox MB_OK|MB_ICONSTOP "Kun could not safely uninstall with installer recovery state present.$\r$\n$KunInstallerHelperOutput" /SD IDOK
+      SetErrorLevel 1
+      Quit
     ${endif}
   ${endif}
+  DetailPrint "Removing $INSTDIR\bin from PATH."
+  System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("KUN_CLI_BIN", "$INSTDIR\bin").r0'
+  nsExec::ExecToLog `"$PowerShellPath" -NoProfile -ExecutionPolicy Bypass -Command "$$p=[Environment]::GetEnvironmentVariable('Path','User');$$parts=@($$p -split ';' | ? { $$_.Trim() -ne '' -and -not $$_.TrimEnd('\').Equals($$env:KUN_CLI_BIN.TrimEnd('\'),'OrdinalIgnoreCase') });[Environment]::SetEnvironmentVariable('Path',($$parts -join ';'),'User')"`
+  Pop $0
+  System::Call 'user32::SendMessageTimeout(i 0xffff, i 0x001A, i 0, t "Environment", i 2, i 5000, *i .r0)'
 !macroend
 
 !macro customHeader

@@ -616,10 +616,6 @@ export class PermissionExtensionToolAuthorizer implements ExtensionToolAuthorize
   }
 }
 
-export class ExtensionToolKnownFailure extends Error {
-  readonly knownFailure = true
-}
-
 export class ExtensionToolUnknownOutcomeError extends Error {
   readonly unknownOutcome = true
 

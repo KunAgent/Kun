@@ -5,7 +5,7 @@ import type { FollowUpErrorCode } from '../../contracts/collaboration-followup-a
 import type { Room, RoomMessage } from '../../contracts/rooms.js'
 import type { RoomRuntimeDeps } from '../../rooms/room-runtime-types.js'
 import { RoomStoreConflictError, type RoomStoreCommit, type RoomStoredDocument } from '../../rooms/room-store.js'
-import { roomFingerprint } from '../../rooms/room-service.js'
+import { roomFingerprint } from '../../rooms/room-fingerprint.js'
 import { agentStableId } from '../agent-identity-service.js'
 
 export class FollowUpError extends RoomStoreConflictError {

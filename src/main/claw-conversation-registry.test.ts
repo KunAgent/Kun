@@ -63,8 +63,8 @@ describe('Claw conversation registry', () => {
       .toBe('thread_old')
   })
 
-  it('preserves the legacy channel thread only before conversation backfill', () => {
-    expect(currentClawThreadId({ channel: channel(), remoteSession: session })).toBe('legacy_thread')
+  it('never infers ownership from a legacy channel thread', () => {
+    expect(currentClawThreadId({ channel: channel(), remoteSession: session })).toBe('')
     expect(currentClawThreadId({ channel: channel([conversation()]), remoteSession: session })).toBe('')
   })
 

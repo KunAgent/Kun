@@ -23,6 +23,30 @@ const entry: WorkspaceEntry = {
 }
 const noop = (): void => undefined
 
+it('inserts the inline creation row under its expanded parent and keeps folder selection', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('window', { kunGui: { platform: 'linux' } })
+  const folder: WorkspaceEntry = { name: 'src', path: '/repo/src', type: 'directory', ext: '' }
+  let renderer!: ReactTestRenderer
+  try {
+    await act(async () => {
+      renderer = create(createElement(WriteFileTree, {
+        rootDirectory: '/repo', entriesByDir: { '/repo': [folder], '/repo/src': [] },
+        expandedDirs: new Set([folder.path]), loadingDirs: {}, selectedFilePath: null, error: null,
+        selectedDirectory: folder.path,
+        inlineCreate: { parent: folder.path, render: (depth) => createElement('form', { 'data-depth': depth }) },
+        onToggleDir: noop, onSelectFile: noop, onRevealEntry: noop, onRefresh: noop
+      }))
+    })
+    const row = renderer.root.findByProps({ 'data-work-tree-path': folder.path })
+    expect(row.findByType('form').props['data-depth']).toBe(1)
+    expect(row.findByProps({ 'data-active': 'true' }).type).toBe('div')
+  } finally {
+    if (renderer) await act(async () => renderer.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 describe('WriteFileTree reveal action', () => {
   let renderer: ReactTestRenderer
   const onRevealEntry = vi.fn()

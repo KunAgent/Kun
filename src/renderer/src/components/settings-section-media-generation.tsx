@@ -36,7 +36,6 @@ import {
 } from './settings-section-media-generation-rows'
 import { LocalSpeechProviderSettings } from './settings-section-speak'
 
-const AUDIO_FORMATS = ['mp3', 'wav', 'flac'] as const
 const VIDEO_RESOLUTIONS = ['768P', '1080P'] as const
 const GROK_VIDEO_RESOLUTIONS = ['480P', '720P'] as const
 const GROK_VIDEO_DURATIONS = [6, 10] as const

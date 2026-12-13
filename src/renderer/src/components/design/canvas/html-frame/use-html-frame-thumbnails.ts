@@ -7,8 +7,9 @@ import { inferDesignArtifactFoundationRole } from '../../../../design/design-typ
 import { useChatStore } from '../../../../store/chat-store'
 import { htmlFrameDrawingActive } from './html-frame-helpers'
 import { HtmlFrameThumbnailCache } from './html-frame-preview-budget'
+import { invalidateSharedHtmlFrameThumbnail, shareHtmlFrameThumbnail } from './shared-html-frame-thumbnails'
 
-type SourceState = { revision: number; renderable: boolean }
+type SourceState = { workspaceRoot: string; revision: number; renderable: boolean }
 export type HtmlFrameThumbnail = { key: string; image?: string; pending: boolean; failed: boolean }
 
 export function useHtmlFrameThumbnails(frames: CanvasShape[], workspaceRoot: string): {
@@ -37,6 +38,8 @@ export function useHtmlFrameThumbnails(frames: CanvasShape[], workspaceRoot: str
   const pathsKey = JSON.stringify([...new Set(sources.map((source) => source.path))].sort())
   const [sourceStates, setSourceStates] = useState<Map<string, SourceState>>(new Map())
   const watches = useRef(new Map<string, () => void>())
+  const fileRevision = useRef(0)
+  const currentCaptures = useRef(new Map<string, { key: string; path: string; workspaceRoot: string }>())
   // Keys include the workspace; obsolete keys are pruned when visible sources change.
   const cache = useMemo(() => new HtmlFrameThumbnailCache(), [])
   const attempted = useMemo(() => new Set<string>(), [])
@@ -46,6 +49,9 @@ export function useHtmlFrameThumbnails(frames: CanvasShape[], workspaceRoot: str
     const activeWatches = watches.current
     setSourceStates(new Map())
     return () => {
+      for (const [id, capture] of currentCaptures.current) {
+        if (capture.workspaceRoot === workspaceRoot) currentCaptures.current.delete(id)
+      }
       for (const stop of activeWatches.values()) stop()
       activeWatches.clear()
     }
@@ -53,21 +59,35 @@ export function useHtmlFrameThumbnails(frames: CanvasShape[], workspaceRoot: str
 
   useEffect(() => {
     const paths = new Set<string>(JSON.parse(pathsKey))
+    const removedPaths = new Set<string>()
     for (const [path, stop] of watches.current) {
       if (paths.has(path)) continue
       stop()
       watches.current.delete(path)
+      removedPaths.add(path)
+    }
+    if (removedPaths.size) {
+      setSourceStates((current) => new Map([...current].filter(([path]) => !removedPaths.has(path))))
     }
     for (const path of paths) {
       if (watches.current.has(path)) continue
       let active = true
       const update = (renderable?: boolean): void => {
         if (!active) return
+        const revision = renderable === undefined ? ++fileRevision.current : undefined
+        if (revision !== undefined || renderable === false) {
+          // Reject an in-flight capture immediately, even before React commits the new revision.
+          for (const [id, capture] of currentCaptures.current) {
+            if (capture.path === path && capture.workspaceRoot === workspaceRoot) currentCaptures.current.delete(id)
+          }
+          invalidateSharedHtmlFrameThumbnail(workspaceRoot, path)
+        }
         setSourceStates((current) => {
           const next = new Map(current)
           const previous = current.get(path)
           next.set(path, {
-            revision: (previous?.revision ?? 0) + (renderable === undefined ? 1 : 0),
+            workspaceRoot,
+            revision: revision ?? previous?.revision ?? 0,
             renderable: renderable ?? previous?.renderable ?? false
           })
           return next
@@ -85,7 +105,8 @@ export function useHtmlFrameThumbnails(frames: CanvasShape[], workspaceRoot: str
   }, [pathsKey, workspaceRoot])
 
   const thumbnails = new Map(sources.map((source) => {
-    const state = sourceStates.get(source.path)
+    const watched = sourceStates.get(source.path)
+    const state = watched?.workspaceRoot === workspaceRoot ? watched : undefined
     const drawing = !source.historical && htmlFrameDrawingActive({
       foundationRole: inferDesignArtifactFoundationRole(source.artifact),
       previewStatus: source.artifact.previewStatus,
@@ -108,14 +129,21 @@ export function useHtmlFrameThumbnails(frames: CanvasShape[], workspaceRoot: str
     cache.retain(keys)
     for (const key of attempted) if (!keys.has(key)) attempted.delete(key)
   }, [attempted, cache, keysSignature])
-  const currentKeys = useRef(new Map<string, string>())
-  currentKeys.current = new Map([...thumbnails].map(([id, thumbnail]) => [id, thumbnail.key]))
+  currentCaptures.current = new Map(sources.flatMap(({ id, path }) => {
+    const thumbnail = thumbnails.get(id)
+    return thumbnail?.pending ? [[id, { key: thumbnail.key, path, workspaceRoot }] as const] : []
+  }))
   const onCapture = useCallback((shapeId: string, key: string, image: string | null): void => {
-    if (currentKeys.current.get(shapeId) !== key) return
+    const capture = currentCaptures.current.get(shapeId)
+    if (capture?.key !== key) return
+    currentCaptures.current.delete(shapeId)
     attempted.add(key)
     // An evicted visible image is not immediately retried (avoids capture thrashing).
     // Leaving/re-entering the viewport restarts its watch and creates a fresh revision.
-    if (image) cache.set(key, image)
+    if (image) {
+      cache.set(key, image)
+      shareHtmlFrameThumbnail(capture.workspaceRoot, capture.path, image)
+    }
     refresh((revision) => revision + 1)
   }, [attempted, cache])
   return { thumbnails, onCapture }

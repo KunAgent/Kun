@@ -73,7 +73,10 @@ export function startDesktopMainEntry(): void {
     console.info('[kun-gui] application quit: cleanup starting')
     quitBarrierPromise = (async () => {
       try {
-        await import('./remote-simulator/engine').then((m) => m.stopBuiltinSimulatorEngines())
+        await Promise.all([
+          mainState.stopLocalSimulator?.(),
+          import('./remote-simulator/engine').then((m) => m.stopBuiltinSimulatorEngines())
+        ])
           .catch(() => console.warn('[kun-gui] simulator cleanup was not confirmed'))
         await import('./remote-terminal/engine').then((m) => m.stopBuiltinTerminalEngines())
           .catch(error => console.warn('[kun-gui] terminal cleanup was not confirmed; process guard will retry:', error))

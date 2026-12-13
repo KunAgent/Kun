@@ -20,6 +20,7 @@ export function harnessAccountsClient(harnessId: ManagedHarnessAccountId) {
   }
   return {
     list: () => send(collection, 'GET'),
+    modelDetails: (id: string) => send(`${entry(id)}/models`, 'GET'),
     create: (input: CreateHarnessAccount) => send(collection, 'POST', input),
     update: (id: string, input: EditHarnessAccount) => send(entry(id), 'PATCH', input),
     remove: (id: string, revision: number) => send(`${entry(id)}?expected_revision=${revision}`, 'DELETE'),

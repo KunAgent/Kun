@@ -14,6 +14,7 @@ import { CodeChangesPanel } from './CodeChangesPanel'
 import { ChangeSourcePicker } from './commit/ChangeSourcePicker'
 import { useChatStore } from '../../store/chat-store'
 import { useActivityStore } from '../../store/activity-store'
+import { publishTaskWorkspaceRecord, useReviewStore } from '../../store/review-store'
 
 function workspace(id: string, workerId?: string): TaskWorkspaceRecord {
   return {
@@ -28,6 +29,7 @@ beforeEach(() => {
   provider.listTaskWorkspaces.mockReset()
   useChatStore.setState({ activeThreadId: 'manager' })
   useActivityStore.setState({ rows: {} })
+  useReviewStore.setState({ lifecycleRecords: {} })
 })
 afterEach(async () => {
   await act(async () => renderer?.unmount())
@@ -84,6 +86,20 @@ describe('Code changes target', () => {
     expect(renderer.root.findByProps({ 'data-git-side': 'unstaged' })).toBeTruthy()
     await choose('git-staged')
     expect(renderer.root.findByProps({ 'data-git-side': 'staged' })).toBeTruthy()
+  })
+
+  it('keeps the reclaimed workspace selectable as history without inspecting its old path', async () => {
+    const live = workspace('archived', 'manager')
+    const getGitWorkingState = vi.fn()
+    vi.stubGlobal('window', { kunGui: { getGitWorkingState }, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+    useChatStore.setState({ workspaceRoot: live.path })
+    publishTaskWorkspaceRecord({ ...live, reclamation: { status: 'reclaimed' } })
+    provider.listTaskWorkspaces.mockResolvedValue({ records: [live] })
+    await mount()
+    expect(picker().props.value).toBe('archived')
+    expect(renderer.root.findByProps({ 'data-workspace': 'archived' })).toBeDefined()
+    expect(getGitWorkingState).not.toHaveBeenCalled()
+    expect(renderer.root.findAllByProps({ 'data-commit-box': true })).toHaveLength(0)
   })
 
   it('previews the chosen worker workspace without changing the main conversation', async () => {

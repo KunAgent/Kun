@@ -1,7 +1,11 @@
+import './terminal-header.css'
 import { selectTabByKey } from '../../lib/tab-list-navigation'
 import { useEffect, useRef, useState, type MouseEvent, type ReactElement } from 'react'
 import {
   ChevronDown,
+  ChevronRight,
+  PanelBottom,
+  PanelRight,
   Columns2,
   Ellipsis,
   List,
@@ -22,6 +26,7 @@ import {
   type WorkspaceTerminals
 } from './terminal-dock-model'
 import { ptySessionIdFor, type DockScope } from './terminal-dock-actions'
+import { setDockLayout } from './terminal-dock-store'
 import { TerminalTargetIcon } from './TerminalIcon'
 import { dockShortcut, toggleTerminalShortcut, withShortcut } from './terminal-shortcuts'
 
@@ -94,9 +99,7 @@ export function TerminalDockHeader(props: TerminalDockHeaderProps): ReactElement
       ) : compact ? (
         <div className="kun-terminal-header-title">
           <SessionPicker {...props} />
-          <button type="button" className="kun-terminal-icon-button" aria-label={t('termDockNewShell')} title={t('termDockNewShell')} onClick={props.onNewShell}>
-            <Plus className="h-4 w-4" strokeWidth={1.8} />
-          </button>
+          <NewButtons {...props} />
         </div>
       ) : (
         <div className="kun-terminal-tabs" role="tablist" onKeyDown={selectTabByKey} aria-label={t('termDockSessions')}>
@@ -105,6 +108,22 @@ export function TerminalDockHeader(props: TerminalDockHeaderProps): ReactElement
           ))}
           {workspace.tabs.length ? <span className="kun-terminal-sep" /> : null}
           <NewButtons {...props} />
+        </div>
+      )}
+      {placement !== 'ade' && (
+        <div className="kun-terminal-position">
+          {(['right', 'bottom'] as const).map((position) => {
+            const right = position === 'right'
+            const Icon = right ? PanelRight : PanelBottom
+            const label = t(right ? 'termDockDockRight' : 'termDockDockBottom')
+            return (
+              <button key={position} type="button" aria-pressed={placement === position} title={label} aria-label={label}
+                onClick={() => setDockLayout({ position, maximized: false })}>
+                <Icon size={15} strokeWidth={1.7} aria-hidden />
+                <span>{t(right ? 'termDockRightShort' : 'termDockBottomShort')}</span>
+              </button>
+            )
+          })}
         </div>
       )}
       <div className="kun-terminal-actions">
@@ -129,8 +148,9 @@ export function TerminalDockHeader(props: TerminalDockHeaderProps): ReactElement
             {layout.maximized ? <Minimize2 className="h-4 w-4" strokeWidth={1.8} /> : <Maximize2 className="h-4 w-4" strokeWidth={1.8} />}
           </button>
         ) : null}
-        <button type="button" className="kun-terminal-icon-button" aria-label={t('termDockCollapse')} title={withShortcut(t('termDockCollapse'), toggleTerminalShortcut())} onClick={props.onCollapse}>
-          {placement === 'right' ? <X className="h-4 w-4" strokeWidth={1.8} /> : <ChevronDown className="h-4 w-4" strokeWidth={1.8} />}
+        <button type="button" className="kun-terminal-icon-button kun-terminal-hide" aria-label={t('termDockHideHint')} title={withShortcut(t('termDockHideHint'), toggleTerminalShortcut())} onClick={props.onCollapse}>
+          {compact ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+          <span>{t('termDockHideShort')}</span>
         </button>
       </div>
     </div>
@@ -210,7 +230,7 @@ function TabButton({
         </button>
       )}
       {!renaming ? (
-        <button type="button" className="kun-terminal-tab-close" aria-label={t('termDockCloseTab')} title={t('termDockCloseTab')} onClick={() => onCloseTab(tab)}>
+        <button type="button" className="kun-terminal-tab-close" aria-label={t('termDockCloseNamed', { title })} title={t('termDockCloseNamed', { title })} onClick={() => onCloseTab(tab)}>
           <X className="h-3 w-3" strokeWidth={1.9} />
         </button>
       ) : null}
@@ -218,7 +238,7 @@ function TabButton({
   )
 }
 
-function SessionPicker({ scope, workspace, status, onSelectTab, t }: TerminalDockHeaderProps): ReactElement {
+function SessionPicker({ scope, workspace, status, onSelectTab, onCloseTab, t }: TerminalDockHeaderProps): ReactElement {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const index = workspace.tabs.findIndex((tab) => tab.id === workspace.activeTabId)
@@ -233,8 +253,27 @@ function SessionPicker({ scope, workspace, status, onSelectTab, t }: TerminalDoc
     return () => window.removeEventListener('pointerdown', close)
   }, [open])
   return (
-    <div ref={rootRef} style={{ position: 'relative', minWidth: 0 }}>
-      <button type="button" className="kun-terminal-session-select" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+    <div ref={rootRef} className="kun-terminal-picker"
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}
+      onKeyDown={(event) => {
+        const root = event.currentTarget
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation()
+          setOpen(false)
+          root.querySelector('button')?.focus()
+        }
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        event.preventDefault()
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        setOpen(true)
+        requestAnimationFrame(() => {
+          const items = Array.from(root.querySelectorAll<HTMLButtonElement>('.kun-terminal-choice'))
+          const current = items.indexOf(document.activeElement as HTMLButtonElement)
+          const next = current < 0 ? (step > 0 ? 0 : items.length - 1) : (current + step + items.length) % items.length
+          items[next]?.focus()
+        })
+      }}>
+      <button type="button" className="kun-terminal-session-select" aria-expanded={open} disabled={!active} onClick={() => setOpen((value) => !value)}>
         {active ? <TerminalTargetIcon target={active.panes[0]!.target} dot={tabDot(scope, active, status)} size={14} /> : null}
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{active ? tabTitle(scope, active, status, t) : t('termDockTitle')}</span>
         {workspace.tabs.length > 1 ? <span style={{ color: 'var(--ds-text-muted)', fontWeight: 400 }}>{index + 1} / {workspace.tabs.length}</span> : null}
@@ -242,13 +281,31 @@ function SessionPicker({ scope, workspace, status, onSelectTab, t }: TerminalDoc
         <ChevronDown className="h-3 w-3 shrink-0" strokeWidth={1.9} />
       </button>
       {open ? (
-        <div className="kun-terminal-popover kun-terminal-menu" role="listbox" style={{ position: 'absolute', top: 32, left: 0 }}>
-          {workspace.tabs.map((tab) => (
-            <button key={tab.id} type="button" role="option" aria-selected={tab.id === workspace.activeTabId} className="kun-terminal-menu-item" data-active={tab.id === workspace.activeTabId ? 'true' : undefined} onClick={() => { onSelectTab(tab.id); setOpen(false) }}>
-              <TerminalTargetIcon target={tab.panes[0]!.target} dot={tabDot(scope, tab, status)} />
-              <span className="kun-terminal-menu-label">{tabTitle(scope, tab, status, t)}</span>
-            </button>
-          ))}
+        <div className="kun-terminal-popover kun-terminal-menu kun-terminal-choices" role="group" aria-label={t('termDockSessions')}>
+          <div className="kun-terminal-choice-heading">{t('termDockSessions')}<span>{t('termDockCloseShort')}</span></div>
+          {workspace.tabs.map((tab) => {
+            const pane = tab.panes.find((p) => p.id === tab.focusedPaneId) ?? tab.panes[0]!
+            const session = status[ptySessionIdFor(scope.workspaceRoot, pane)]
+            const cwd = session?.cwd || scope.workspaceRoot
+            const title = tabTitle(scope, tab, status, t)
+            const close = t('termDockCloseNamed', { title })
+            const dot = tabDot(scope, tab, status)
+            const state = dot ? t({ running: 'termDockRunningShort', done: 'termDockDoneShort', failed: 'termDockFailed', waiting: 'termDockWaiting' }[dot])
+              : t(session?.phase === 'exited' ? 'termDockStopped' : session?.phase === 'ready' ? 'termDockReady' : 'termDockStarting')
+            return (
+              <div key={tab.id} className="kun-terminal-choice-row" data-active={tab.id === active?.id}>
+                <button type="button" className="kun-terminal-choice" aria-current={tab.id === active?.id} title={`${title}\n${cwd}`}
+                  onClick={() => { onSelectTab(tab.id); setOpen(false) }}>
+                  <TerminalTargetIcon target={pane.target} dot={dot} />
+                  <span>{title}<small>{[cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd, state].filter(Boolean).join(' · ')}</small></span>
+                </button>
+                <button type="button" className="kun-terminal-tab-close" aria-label={close} title={close}
+                  onClick={() => { setOpen(false); rootRef.current?.querySelector('button')?.focus(); onCloseTab(tab) }}>
+                  <X size={15} aria-hidden />
+                </button>
+              </div>
+            )
+          })}
         </div>
       ) : null}
     </div>

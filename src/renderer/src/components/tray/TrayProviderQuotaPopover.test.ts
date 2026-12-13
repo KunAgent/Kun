@@ -129,22 +129,62 @@ describe('TrayProviderQuotaPopover', () => {
     expect(renderer.root.findAllByProps({ role: 'tab' })).toHaveLength(0)
     expect((document.documentElement.dataset as Record<string, string>).platform).toBe('win32')
     expect(renderer.root.findByType('main').props['data-context-ready']).toBe('true')
-    const ring = renderer.root
+    const figure = renderer.root
       .findByProps({ className: 'kq-meter', 'data-quota-metric': 'weekly' })
       .findByProps({ className: 'kq-meter-value' })
-    expect(ring.props.title).toContain('23 / 100 requests')
+    expect(figure.props.title).toContain('77 / 100 requests')
+    expect(figure.children).toEqual(['77%'])
+    expect(renderer.root.findByProps({ role: 'progressbar' }).props['aria-valuenow']).toBe(77)
     const html = JSON.stringify(renderer.toJSON())
-    expect(html).toContain('23%')
+    expect(html).toContain('Remaining')
     expect(html).toContain('API reference: today ≈$0.0250')
     expect(html).toContain('1 more without a quota to read: Claude subscription')
     expect(renderer.root.findAllByProps({ 'data-provider-icon': 'codex' }).length).toBeGreaterThan(0)
 
-    // A meter's figure turns every meter to what is left.
-    await act(async () => ring.props.onClick())
-    expect(JSON.stringify(renderer.toJSON())).toContain('77%')
+    const cost = renderer.root.findByProps({ className: 'kq-summary-cost' })
+    expect(cost.props['aria-expanded']).toBe(false)
+    await act(async () => cost.props.onClick())
+    expect(cost.props['aria-expanded']).toBe(true)
+    await act(async () => figure.props.onClick())
+    expect(figure.children).toEqual(['23%'])
+    expect(figure.props.title).toContain('23 / 100 requests')
+    expect(renderer.root.findByProps({ role: 'progressbar' }).props['aria-valuenow']).toBe(23)
 
     await act(async () => renderer.root.findByProps({ 'aria-label': 'Open Codex dashboard' }).props.onClick())
     expect(api.openExternal).toHaveBeenCalledWith('https://chatgpt.com/codex/settings/usage')
+    await act(async () => renderer.unmount())
+  })
+
+  it('aligns grouped windows, low allowances, counts and money without inventing reset times', async () => {
+    const data: ProviderQuotaListResult = {
+      refreshedAt: new Date().toISOString(),
+      entries: [{
+        providerId: 'ag', providerName: 'Antigravity', summary: 'AI Ultra', status: 'available',
+        metrics: [
+          { id: 'gemini-5h', label: 'Gemini Models · 5h limit', unit: 'percent', usedPercent: 98,
+            resetsAt: new Date(Date.now() + 4_080_000).toISOString() },
+          { id: 'weekly', label: 'Claude and GPT models · Weekly limit', unit: 'percent', usedPercent: 80 },
+          { id: 'premium', label: 'Premium', unit: 'requests', remaining: 50, limit: 100 }
+        ]
+      }, {
+        providerId: 'deepseek', providerName: 'DeepSeek', status: 'available',
+        metrics: [{ id: 'balance', label: 'Balance', unit: 'CNY', remaining: 36.73 }]
+      }]
+    }
+    const api = createApi({ list: vi.fn(async () => data) })
+    let renderer!: ReactTestRenderer
+    await act(async () => { renderer = create(createElement(TrayProviderQuotaPopover, { api })) })
+    const rows = renderer.root.findAllByProps({ className: 'kq-meter' })
+    expect(rows.map((row) => row.props['data-severity'])).toEqual(['danger', 'warn', 'ok'])
+    expect(rows.map((row) => row.findByProps({ className: 'kq-fill' }).props.style.width))
+      .toEqual(['2%', '20%', '50%'])
+    expect(rows.map((row) => row.findByProps({ className: 'kq-summary-reset' }).children[0]))
+      .toEqual(['1h 8m', '—', '50 / 100'])
+    expect(rows[0].findByProps({ role: 'progressbar' }).props['aria-label']).toBe('Gemini · 5h')
+    expect(rows[1].findByProps({ role: 'progressbar' }).props['aria-label']).toBe('Claude/GPT · 7d')
+    expect(JSON.stringify(renderer.toJSON())).toContain('AI Ultra')
+    const balance = renderer.root.findByProps({ className: 'kq-summary-balance' })
+    expect(balance.findByType('strong').children).toEqual(['¥36.73'])
     await act(async () => renderer.unmount())
   })
 
@@ -244,6 +284,11 @@ describe('TrayProviderQuotaPopover', () => {
       renderer = create(createElement(TrayProviderQuotaPopover, { api }))
     })
 
+    const footer = renderer.root.findByType('footer')
+    await act(async () => footer.findByProps({ className: 'tray-icon-button' }).props.onClick())
+    expect(api.list).toHaveBeenCalledTimes(2)
+    await act(async () => footer.findAllByType('button')[0].props.onClick())
+    expect(api.action).toHaveBeenCalledWith('open-app')
     await act(async () => keydown?.({ key: 'Escape' } as KeyboardEvent))
     const newChat = renderer.root.findAllByType('button').find(
       (button) => button.children.includes('New chat')
@@ -270,24 +315,28 @@ describe('TrayProviderQuotaPopover', () => {
   it('uses the shared neutral visual language without glass or undersized copy', async () => {
     const css = await readStylesheetBundle(new URL('../../styles/tray-provider-quota.css', import.meta.url))
 
-    expect(css).toContain('--tray-bg: #ededed')
-    expect(css).toContain('--tray-panel: #f8f8f8')
-    expect(css).toContain('--tray-text: #3c3f43')
-    expect(css).toContain('--tray-bg: var(--kun-dark-ui-background, #181818)')
-    expect(css).toContain('--tray-panel: var(--kun-dark-ui-panel, #2c2c2c)')
-    expect(css).toContain('--tray-border: var(--kun-dark-ui-border, #272727)')
-    expect(css).toContain('--tray-text: #d4d4d4')
+    expect(css).toContain('--tray-bg: #fcfbf8')
+    expect(css).toContain('--tray-panel: #f1f0ec')
+    expect(css).toContain('--tray-progress: #678d91')
+    expect(css).toContain('--tray-bg: var(--kun-dark-ui-background, #212326)')
+    expect(css).toContain('--tray-panel: var(--kun-dark-ui-panel, #2e3034)')
+    expect(css).toContain('--tray-border: var(--kun-dark-ui-border, #393c40)')
+    expect(css).toContain('--tray-progress: #89babd')
     expect(css).toContain('--tray-radius-control: 8px')
-    expect(css).toContain('--tray-radius-card: 12px')
-    expect(css).toContain('--tray-radius-pill: 9999px')
+    expect(css).toContain('--tray-radius-card: 11px')
+    expect(css).toMatch(/\.kq-summary-columns,\s*\.kq-summary-rows \.kq-meter \{[^}]*grid-template-columns:/)
+    expect(css).toMatch(/\.kq-summary-rows \.kq-track \{\s*height: 5px/)
     expect(css).toMatch(
       /\.tray-quota-footer button\.is-primary \{[\s\S]*background: var\(--tray-control\)/
     )
     expect(css).not.toContain('linear-gradient')
     expect(css).not.toContain('backdrop-filter')
     expect(css).not.toMatch(/font-size:\s*(?:8(?:\.5)?|9(?:\.5)?|10(?:\.5)?)px/)
-    expect(css).not.toMatch(/font-weight:\s*(?:5[1-9]\d|6\d{2}|7\d{2})/)
-    expect(contrastRatio('#686b72', '#f8f8f8')).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio('#999ba0', '#2c2c2c')).toBeGreaterThanOrEqual(4.5)
+    for (const color of ['#696b68', '#935907', '#ad4938']) {
+      expect(contrastRatio(color, '#f1f0ec')).toBeGreaterThanOrEqual(4.5)
+    }
+    for (const color of ['#acafb3', '#f6bd72', '#ff9989']) {
+      expect(contrastRatio(color, '#2e3034')).toBeGreaterThanOrEqual(4.5)
+    }
   })
 })

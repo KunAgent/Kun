@@ -11,7 +11,6 @@ import {
   type CapabilityRegistry,
   type AgentSdkRuntimeFactoryDeps,
   type AntigravityCliRuntimeDeps,
-  type CursorSdkRuntimeFactoryDeps,
   type AcpRuntimeDeps,
   DEFAULT_APPROVAL_REVIEWER,
   type InstructionRuntime,
@@ -27,8 +26,7 @@ import type { createRuntimeRegistry } from './runtime-composition-registry.js'
 import type { createProviderPoolAccess } from './runtime-composition-manager.js'
 import {
   agentSdkProviderIdsForOptions,
-  antigravityProviderIdsForOptions,
-  cursorSdkProviderIdsForOptions
+  antigravityProviderIdsForOptions
 } from './runtime-factory-model.js'
 import { CanvasReceiptRegistry } from '../services/canvas-receipt-registry.js'
 import type { TaskWorkspaceService } from '../workspace-tasks/task-workspace-service.js'
@@ -84,7 +82,7 @@ export function buildMainDelegatedRuntime(
     threadService
   } = core
   const { resolveLegacyRequestCredentials, approvalReviewService, modelConnections } = model
-  const { turnService, defaultIsAgentSdk, defaultIsAntigravity, defaultIsCursorSdk } = services
+  const { turnService, defaultIsAgentSdk, defaultIsAntigravity } = services
   const providerConfigs = Object.fromEntries(
     Object.entries(input.options.providers ?? {}).map(([id, provider]) => [id, { ...provider }])
   )
@@ -164,44 +162,6 @@ export function buildMainDelegatedRuntime(
     deterministicHandoff: input.options.ade?.deterministicHandoff !== false,
     ...(input.taskWorkspaces ? { taskWorkspaces: input.taskWorkspaces } : {})
   }
-  const cursorRuntimeDeps: CursorSdkRuntimeFactoryDeps = {
-    readiness: services.harnesses.readiness,
-    registry: input.registry,
-    toolHost,
-    receipts: canvasReceipts,
-    providerConfigs: input.options.harnessAccounts ?? providerConfigs,
-    providerIds: new Set(cursorSdkProviderIdsForOptions(input.options)),
-    defaultIsCursor: defaultIsCursorSdk,
-    defaultApiKey: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.apiKey : undefined,
-    defaultCredentialSourceId: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.credentialSourceId : undefined,
-    resolveCredentialSource: model.resolveHarnessCredential,
-    defaultModel: legacyAccount?.kind === 'cursor-sdk' ? legacyAccount.selectedModel : undefined,
-    defaultApprovalPolicy: input.options.approvalPolicy,
-    defaultSandboxMode: input.options.sandboxMode,
-    defaultApprovalReviewer: input.options.approvalReviewer ?? DEFAULT_APPROVAL_REVIEWER,
-    systemPrompt: prefix.systemPrompt,
-    threadStore,
-    sessionStore,
-    turns: turnService,
-    events,
-    ids,
-    ...(llmDebug ? { debugSink: llmDebug } : {}),
-    approvalGate,
-    approvalReview: approvalReviewService,
-    userInputGate,
-    skillRuntime: input.skillRuntime,
-    instructionRuntime: input.instructionRuntime,
-    graphHarnessSummary,
-    nowIso,
-    ...(input.memoryStore ? { memoryStore: input.memoryStore } : {}),
-    ...(input.memoryFeedback ? { memoryFeedback: input.memoryFeedback } : {}),
-    ...(input.attachmentStore ? { attachmentStore: input.attachmentStore } : {}),
-    turnLimits: input.options.runtime?.turnLimits,
-    sessionCoordinator: delegatedSessions,
-    contextProfile: delegatedContextProfile,
-    deterministicHandoff: input.options.ade?.deterministicHandoff !== false,
-    ...(input.taskWorkspaces ? { taskWorkspaces: input.taskWorkspaces } : {})
-  }
   const acpRuntimeDeps: AcpRuntimeDeps = {
     readiness: services.harnesses.readiness,
     catalog: services.harnesses.catalog,
@@ -237,7 +197,6 @@ export function buildMainDelegatedRuntime(
   return {
     agentSdk: sdkRuntimeDeps,
     antigravity: antigravityRuntimeDeps,
-    cursor: cursorRuntimeDeps,
     acp: acpRuntimeDeps,
     // native `codex app-server` transport on the shared session layer;
     // dep assembly lives in runtime-composition-codex.ts.

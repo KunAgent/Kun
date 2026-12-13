@@ -65,5 +65,5 @@
   "settingsIaLabsEnabledCount": "Включено {{count}} из {{total}}",
   "settingsIaLabsGroupConversation": "Разговор и контекст",
   "settingsIaLabsGroupAutomation": "Автоматизация",
-  "settingsIaLabsGroupControl": "Управление компьютером и браузером"
+  "settingsIaLabsGroupControl": "Управление компьютером"
 }

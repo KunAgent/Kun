@@ -244,7 +244,13 @@ export interface AssembleSdkOptionsParams {
 }
 
 export function assembleSdkOptions(params: AssembleSdkOptionsParams): SdkQueryOptions {
-  const builtins = params.allowSdkBuiltins === false ? [] : DEFAULT_SDK_BUILTIN_TOOLS
+  if (params.reasoningEffort === 'ultra') throw new Error('Ultra requires the native Codex runtime.')
+  const ultracode = params.reasoningEffort === 'ultracode'
+  if (ultracode && (params.gateway || params.allowSdkBuiltins === false || params.planMode)) {
+    throw new Error('Ultracode requires a native Claude Code turn with the Workflow tool available.')
+  }
+  const builtins = params.allowSdkBuiltins === false ? [] :
+    ultracode ? [...DEFAULT_SDK_BUILTIN_TOOLS, 'Workflow'] : DEFAULT_SDK_BUILTIN_TOOLS
   const fullAccess =
     params.approvalPolicy === 'auto' &&
     params.sandboxMode === 'danger-full-access'
@@ -283,7 +289,8 @@ export function assembleSdkOptions(params: AssembleSdkOptionsParams): SdkQueryOp
     // provider's own signatures server-side, so gateway turns keep reasoning.
     ...(params.gateway && params.reasoningEffort?.trim().toLowerCase() === 'off'
       ? { thinking: { type: 'disabled' as const } }
-      : sdkReasoningOptions(params.reasoningEffort)),
+      : sdkReasoningOptions(ultracode ? 'xhigh' : params.reasoningEffort)),
+    ...(ultracode ? { settings: { ultracode: true } } : {}),
     ...(params.mcpServers ? { mcpServers: params.mcpServers } : {}),
     ...(params.canUseTool ? { canUseTool: params.canUseTool } : {}),
     ...(params.hooks ? { hooks: params.hooks } : {}),
@@ -305,12 +312,14 @@ export function assembleSdkOptions(params: AssembleSdkOptionsParams): SdkQueryOp
 function sdkReasoningOptions(
   effort: string | undefined
 ): Pick<SdkQueryOptions, 'effort' | 'thinking'> {
-  switch (effort?.trim().toLowerCase()) {
+  const value = effort?.trim().toLowerCase()
+  switch (value) {
     case 'low':
     case 'medium':
     case 'high':
+    case 'xhigh':
     case 'max':
-      return { effort: effort.trim().toLowerCase() as 'low' | 'medium' | 'high' | 'max', thinking: { type: 'adaptive' } }
+      return { effort: value, thinking: { type: 'adaptive' } }
     case 'auto':
     case 'adaptive':
       return { thinking: { type: 'adaptive' } }

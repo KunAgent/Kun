@@ -29,7 +29,6 @@ import { StatusPill } from './settings-section-providers-controls'
 
 export { sharedModelConnectionHasUsableCredential } from '../lib/provider-credential-readiness'
 
-
 export type SharedModelConnection = {
   id: string
   accountId: string
@@ -406,10 +405,6 @@ export type SharedModelProbeDetails = {
   modelProfiles: Record<string, ModelProviderModelProfileV1>
   source?: 'provider' | 'manual' | 'preset'
   lastAttemptStatus?: 'success' | 'fallback'
-}
-
-export async function requestSharedModelConnectionProbe(providerId: string): Promise<string[]> {
-  return (await requestSharedModelConnectionProbeDetails(providerId)).models
 }
 
 export async function requestSharedModelConnectionProbeDetails(providerId: string): Promise<SharedModelProbeDetails> {

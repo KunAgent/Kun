@@ -1,19 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import {
-  chatBlockFromItem,
-  dispatchKunRuntimeEvent,
-  dispatchKunRuntimeEvents,
-  mergeChatBlocks,
-  runtimeProjectionActionsFromEvent,
-  threadFromCore
-} from './kun-mapper'
-import type { CoreRuntimeEventJson, CoreTurnItemJson } from './kun-contract'
-import type { ThreadErrorOptions, ThreadEventSink } from './types'
-import {
-  PRESENTATION_STUDIO_EXTENSION_ID,
-  presentationStudioCanonicalToolId,
-  presentationStudioModelAlias
-} from '@shared/presentation-artifact'
+import { chatBlockFromItem, dispatchKunRuntimeEvent } from './kun-mapper'
+import type { ThreadEventSink } from './types'
 
 function makeSink(): ThreadEventSink {
   return {

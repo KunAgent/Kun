@@ -48,19 +48,6 @@ export function RemoteRow({
   return <div className={`flex min-h-[44px] items-center gap-2.5 px-3 py-2 ${className}`}>{children}</div>
 }
 
-export function RemoteIconTile({ active, children }: { active: boolean; children: ReactNode }): ReactElement {
-  return (
-    <span
-      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
-        active ? 'bg-accent-soft text-accent' : 'bg-ds-subtle text-ds-muted'
-      }`}
-      aria-hidden="true"
-    >
-      {children}
-    </span>
-  )
-}
-
 export function RemoteRowText({
   title,
   subtitle,
@@ -108,15 +95,6 @@ export function RemoteSwitch({
         }`}
       />
     </button>
-  )
-}
-
-export function RemoteStatusDot({ on }: { on: boolean }): ReactElement {
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${on ? 'bg-emerald-500' : 'bg-[var(--ds-border-strong)]'}`}
-    />
   )
 }
 

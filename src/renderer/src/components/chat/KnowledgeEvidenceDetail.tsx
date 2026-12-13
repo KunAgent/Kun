@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { FileText, FolderOpen } from 'lucide-react'
+import { KubaiFileText as FileText, KubaiFolderOpen as FolderOpen } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { ToolBlock } from '../../agent/types'
 import { formatRuntimeError } from '../../lib/format-runtime-error'

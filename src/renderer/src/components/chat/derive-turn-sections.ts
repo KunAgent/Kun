@@ -1,17 +1,13 @@
 import { dedupeAcpMediatedChanges } from '../../agent/acp-mediated-changes'
 import type { ChatBlock, ToolBlock } from '../../agent/types'
 import { dedupeTimelineTextBlocks } from '../../agent/timeline-text-blocks'
-import {
-  extractDiffFilePath,
-  extractUnifiedDiffText,
-  formatFilePathForDisplay,
-} from '../../lib/diff-stats'
+import { conversationFileChanges } from '../../lib/conversation-file-changes'
 import { isAppSurfaceBlock } from '../../app-surfaces/app-surface-tool-meta'
 import { isDesignOpenBlock } from '../../agent/design-open-request'
 import { isReportOpenBlock } from '../../agent/report-open-request'
 import { isPendingRenderChartTool } from '../../agent/chart-spec-adapter'
 import { isPendingPaperReportTool } from '../../agent/paper-list-adapter'
-import { isRedundantBridgedFastContextBlock } from './fast-context-card-copy'
+import { reconcileBridgedFastContextBlocks } from './fast-context-card-copy'
 import { latestComponentPrototypeBlocks } from './component-prototype-blocks'
 import {
   isAppendedUserBlock,
@@ -79,11 +75,6 @@ export type TurnSections = {
   timelineEntries: TurnTimelineEntry[]
 }
 
-type ResolvedFileChangeBlock = ToolBlock & {
-  detail: string
-  filePath: string
-}
-
 type DeriveTurnSectionsInput = {
   turn: Turn
   isProcessing: boolean
@@ -92,33 +83,6 @@ type DeriveTurnSectionsInput = {
   /** Current assistant stream, appended to the active chronological timeline. */
   liveContent: string
   workspaceRoot: string
-}
-
-function fileChangeGroupKey(filePath: string): string {
-  return filePath.trim().replace(/\\/g, '/').replace(/\/+$/, '')
-}
-
-function mergeFileChangeBlocks(changes: ResolvedFileChangeBlock[]): ToolBlock[] {
-  const merged: ResolvedFileChangeBlock[] = []
-  const indexByPath = new Map<string, number>()
-
-  for (const change of changes) {
-    const key = fileChangeGroupKey(change.filePath)
-    const existingIndex = indexByPath.get(key)
-    if (existingIndex === undefined) {
-      indexByPath.set(key, merged.length)
-      merged.push(change)
-      continue
-    }
-
-    const existing = merged[existingIndex]
-    merged[existingIndex] = {
-      ...existing,
-      detail: [existing.detail, change.detail].filter(Boolean).join('\n\n')
-    }
-  }
-
-  return merged
 }
 
 function metaArrayLength(meta: Record<string, unknown> | undefined, key: string): number {
@@ -186,8 +150,7 @@ export function groupTurnProcessTimeline(
  *    all intermediate output after the turn settles.
  *  - `assistantContentBlocks`: the single final assistant text shown outside
  *    the folded process after settlement.
- *  - `turnFileChanges`: successful file_change tool blocks whose detail
- *    is a unified diff, with paths normalised for display.
+ *  - `turnFileChanges`: one row per changed path, with a patch when available.
  *
  * Pulled out of `MessageTurn` so the derivation is testable in isolation
  * and the component body stays focused on rendering.
@@ -199,7 +162,10 @@ export function deriveTurnSections({
   liveContent,
   workspaceRoot
 }: DeriveTurnSectionsInput): TurnSections {
-  const timelineBlocks = dedupeAcpMediatedChanges(dedupeTimelineTextBlocks(turn.blocks))
+  const timelineBlocks = reconcileBridgedFastContextBlocks(
+    dedupeAcpMediatedChanges(dedupeTimelineTextBlocks(turn.blocks)),
+    isProcessing
+  )
   const processBlocks: ChatBlock[] = []
   const processTimelineBlocks: ChatBlock[] = []
   const assistantContentBlocks: TurnAssistantBlock[] = []
@@ -292,8 +258,6 @@ export function deriveTurnSections({
     if (isDesignOpenBlock(block)) continue
     // The report card renders the whole report; its arguments carry the data.
     if (isReportOpenBlock(block)) continue
-    // Suppress duplicate completed raw MCP/ACP/Pi wrapper rows when `/mcp/kun` recorded the canonical fast_context result.
-    if (isRedundantBridgedFastContextBlock(block, timelineBlocks)) continue
     if (isProcessBlock(block)) {
       processBlocks.push(block)
       processTimelineBlocks.push(block)
@@ -328,24 +292,7 @@ export function deriveTurnSections({
 
   const turnFileChanges: ToolBlock[] = isProcessing
     ? []
-    : mergeFileChangeBlocks(turn.blocks.flatMap((block): ResolvedFileChangeBlock[] => {
-        if (
-          !(block.kind === 'tool' && block.toolKind === 'file_change' && block.status === 'success')
-        ) {
-          return []
-        }
-
-        const detailText = extractUnifiedDiffText(block.detail)
-        if (!detailText) return []
-
-        const resolvedFilePath = formatFilePathForDisplay(
-          extractDiffFilePath(detailText, block.filePath),
-          workspaceRoot
-        )
-        if (!resolvedFilePath) return []
-
-        return [{ ...block, detail: detailText, filePath: resolvedFilePath }]
-      }))
+    : conversationFileChanges(turn.user ? [turn.user, ...turn.blocks] : turn.blocks, workspaceRoot)
 
   const generatedFileBlocks: ToolBlock[] = turn.blocks.filter(
     (block): block is ToolBlock => block.kind === 'tool' && hasGeneratedFiles(block)

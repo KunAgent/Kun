@@ -7,6 +7,7 @@ import { AtomicJsonFile } from './atomic-json.js'
 import { asExtensionError, extensionError } from './errors.js'
 import { type ExpectedIndexedPackage, ExtensionPackageManager } from './package-manager.js'
 import { assertExtensionId } from './paths.js'
+import { isRecord } from '../shared/value-utils.js'
 
 export const BUNDLED_EXTENSION_CATALOG_FILE = 'catalog.json'
 export const BUNDLED_EXTENSION_SEED_STATE_FILE = '.bundled-extensions-seed-v1.json'
@@ -649,6 +650,3 @@ async function sha256File(path: string): Promise<string> {
   return hash.digest('hex')
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

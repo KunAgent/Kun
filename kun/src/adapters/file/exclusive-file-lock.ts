@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rm } from 'node:fs/promises'
 import { hostname } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
+import { errorMessage } from '../../shared/value-utils.js'
 
 /**
  * Cross-process mutual exclusion for cooperating file writers.
@@ -254,10 +255,6 @@ async function describeLockConflict(lockPath: string, current: LockOwnerRead): P
 
 function isErrnoCode(error: unknown, code: string): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === code
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function delay(ms: number): Promise<void> {

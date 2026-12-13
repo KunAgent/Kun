@@ -20,21 +20,7 @@ import {
   type AcpValidationIssue
 } from './acp-validation.js'
 import type {
-  AgentCapabilities,
-  AvailableCommand,
-  ContentBlock,
-  InitializeResponse,
-  LoadSessionResponse,
-  NewSessionResponse,
-  PermissionOption,
-  PromptResponse,
-  RequestPermissionRequest,
-  SessionConfigOption,
-  SessionNotification,
-  SessionUpdate,
-  ToolCall,
-  ToolCallContent,
-  ToolCallUpdate
+  SessionUpdate
 } from '@agentclientprotocol/sdk'
 
 export const ACP_PROTOCOL_VERSION = 1
@@ -166,8 +152,6 @@ export const AcpJsonRpcErrorObjectSchema = z
     data: z.unknown().optional()
   })
   .passthrough()
-export type AcpJsonRpcErrorObject = z.infer<typeof AcpJsonRpcErrorObjectSchema>
-
 /**
  * A parsed frame. The `jsonrpc` marker is validated when present but absent
  * markers are tolerated — classification is by field shape (method+id →

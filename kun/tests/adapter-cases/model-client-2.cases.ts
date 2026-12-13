@@ -1,16 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
+
+import { CompatModelClient } from '../../src/adapters/model/compat-model-client.js'
 
 import {
-  CompatModelClient,
-  DEFAULT_STREAM_IDLE_TIMEOUT_MS
-} from '../../src/adapters/model/compat-model-client.js'
-
-import {
-  makeAssistantReasoningItem,
   makeAssistantTextItem,
-  makeCompactionItem,
-  makeToolCallItem,
-  makeToolResultItem,
   makeUserItem
 } from '../../src/domain/item.js'
 
@@ -37,52 +30,6 @@ function buildRequest(abortSignal: AbortSignal): ModelRequest {
     ],
     abortSignal
   }
-}
-
-const READ_IMAGE_BASE64 = 'aW1hZ2UtYnl0ZXM='
-
-function readImageToolRequest(model: string): ModelRequest {
-  const request = buildRequest(new AbortController().signal)
-  request.model = model
-  request.tools = [{
-    name: 'read',
-    description: 'Read a file from the workspace.',
-    inputSchema: {
-      type: 'object',
-      properties: { path: { type: 'string' } },
-      required: ['path']
-    }
-  }]
-  request.history = [
-    makeToolCallItem({
-      id: 'item_call_read',
-      threadId: 'thr_1',
-      turnId: 'turn_1',
-      callId: 'call_read',
-      toolName: 'read',
-      arguments: { path: 'img/diagram.png' },
-      status: 'completed'
-    }),
-    makeToolResultItem({
-      id: 'item_result_read',
-      threadId: 'thr_1',
-      turnId: 'turn_1',
-      callId: 'call_read',
-      toolName: 'read',
-      output: {
-        path: '/workspace/img/diagram.png',
-        relative_path: 'img/diagram.png',
-        kind: 'image',
-        mime_type: 'image/png',
-        width: 16,
-        height: 8,
-        byte_size: 11,
-        data_base64: READ_IMAGE_BASE64,
-        note: 'Read image file [image/png]'
-      }
-    })
-  ]
-  return request
 }
 
 function collectKinds(chunks: ModelStreamChunk[]): string[] {
@@ -382,8 +329,9 @@ it('maps Anthropic usage where input_tokens excludes cache reads and writes', as
     expect(usage!.cacheMissTokens).toBe(250)
     expect(usage!.totalTokens).toBe(1260)
     expect(usage!.cacheHitRate).toBeCloseTo(0.8)
-    expect(usage!.costCny).toBeCloseTo(0.000924)
+    expect(usage!.costCny).toBeUndefined()
     expect(usage!.costUsd).toBeUndefined()
+    expect(usage!.valueEstimateCny).toBeCloseTo(0.000924)
   })
 
 it('streams Responses API text and function calls', async () => {

@@ -15,7 +15,7 @@ import {
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import { designToolError } from './design-canvas-normalization.js'
 import { LocalToolHost, type LocalTool } from './local-tool-host.js'
-import { assertCanWritePath } from './sandbox-policy.js'
+import { assertCanWritePath, assertDelegatedWritePathPhysicalScope } from './sandbox-policy.js'
 import { resolveWorkspacePath, withToolBoundary } from './builtin-tool-utils.js'
 
 export { REPORT_OPEN_TOOL_NAME } from '../../contracts/data-report.js'
@@ -94,6 +94,7 @@ export function createReportOpenTool(options: { now?: () => Date } = {}): LocalT
       const relativePath = dataReportRelativePath(reportId)
       const resolved = await resolveWorkspacePath(relativePath, context, { enforceWorkspaceBoundary: true })
       assertCanWritePath(resolved.absolutePath, context)
+      await assertDelegatedWritePathPhysicalScope(resolved.absolutePath, context)
       const previous = await previousReport(resolved.absolutePath)
       const timestamp = now().toISOString()
       const file: DataReportFile = {
@@ -106,6 +107,7 @@ export function createReportOpenTool(options: { now?: () => Date } = {}): LocalT
         ...report
       }
       await mkdir(dirname(resolved.absolutePath), { recursive: true })
+      await assertDelegatedWritePathPhysicalScope(resolved.absolutePath, context)
       await writeFile(resolved.absolutePath, `${JSON.stringify(file, null, 2)}\n`, 'utf8')
       const reportRequest: DataReportRequestPayload = {
         version: DATA_REPORT_VERSION,

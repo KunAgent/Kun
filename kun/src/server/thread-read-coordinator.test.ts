@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { optionalRuntimeWorkPaused, resetRuntimeLoadStateForTests } from './runtime-load-shedder.js'
 import { ThreadReadCoordinator, ThreadReadOverloadedError } from './thread-read-coordinator.js'
 
 function deferred<T>() {
@@ -8,6 +9,44 @@ function deferred<T>() {
 }
 
 describe('ThreadReadCoordinator', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    resetRuntimeLoadStateForTests()
+  })
+
+  it('backs off slow prefetches, keeps foreground joins and resumes after cooldown', async () => {
+    vi.useFakeTimers()
+    const coordinator = new ThreadReadCoordinator({ foreground: 1, background: 1, queued: 8 })
+    const slow = deferred<void>()
+    const foreground = coordinator.run('first', 'foreground', () => slow.promise)
+    const work = vi.fn(async () => 'view')
+    const prefetch = coordinator.run('selected', 'background', work)
+    const selected = coordinator.run('selected', 'foreground', work)
+    const dropped = expect(coordinator.run('other', 'background', work)).rejects.toMatchObject({ retryAfterSeconds: 5 })
+    vi.advanceTimersByTime(2_001)
+    slow.resolve()
+    await Promise.all([foreground, dropped, prefetch, selected])
+    expect(work).toHaveBeenCalledOnce()
+    expect(optionalRuntimeWorkPaused()).toBe(true)
+    await expect(coordinator.run('other', 'background', work)).rejects.toBeInstanceOf(ThreadReadOverloadedError)
+    await expect(coordinator.run('new', 'foreground', work)).resolves.toBe('view')
+    vi.advanceTimersByTime(5_000)
+    await expect(coordinator.run('other', 'background', work)).resolves.toBe('view')
+    expect(work).toHaveBeenCalledTimes(3)
+  })
+
+  it('makes room for foreground work even when speculative reads fill the queue', async () => {
+    const coordinator = new ThreadReadCoordinator({ foreground: 1, background: 1, queued: 1 })
+    const slow = deferred<void>()
+    const first = coordinator.run('active', 'foreground', () => slow.promise)
+    const speculative = vi.fn(async () => 'unused')
+    const dropped = expect(coordinator.run('prewarm', 'background', speculative)).rejects.toBeInstanceOf(ThreadReadOverloadedError)
+    const next = coordinator.run('new', 'foreground', async () => 'ready')
+    slow.resolve()
+    await Promise.all([first, dropped, expect(next).resolves.toBe('ready')])
+    expect(speculative).not.toHaveBeenCalled()
+  })
+
   it('coalesces twenty identical reads into one storage operation', async () => {
     const pending = deferred<string>()
     const operation = vi.fn(() => pending.promise)

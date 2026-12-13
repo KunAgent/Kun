@@ -20,6 +20,33 @@ function isRecord(value: unknown): value is UnknownRecord {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+// Kun v1 declares both palettes, but the public token model has one default palette.
+// Keep the original fields (including dark) as extensions; never synthesize a theme.
+function kunV1Tokens(root: UnknownRecord): UnknownRecord | null {
+  if (root.schema_version !== 1 || root.project !== 'Kun' || root.single_runtime !== 'kun' ||
+      'name' in root || 'colors' in root || 'rounded' in root) return null
+  const light = isRecord(root.palette) && root.palette.light
+  const aliases = isRecord(root.radius) && root.radius.alias
+  if (!isRecord(light) || !isRecord(aliases) || !Object.keys(aliases).length) return null
+
+  const colors: Record<string, string> = {}
+  for (const [role, key] of Object.entries({
+    primary: 'accent', background: 'bg_app', surface: 'bg_canvas', 'on-surface': 'text',
+    'on-surface-muted': 'text_muted', 'surface-variant': 'surface_subtle', success: 'success', error: 'danger'
+  })) {
+    const value = light[key]
+    if (value === undefined && role !== 'primary') continue
+    if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) return null
+    colors[role] = value
+  }
+  const rounded: Record<string, string> = {}
+  for (const [key, value] of Object.entries(aliases)) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
+    rounded[key] = `${value}px`
+  }
+  return { ...root, name: root.project, colors, rounded }
+}
+
 export function projectDesignMdHash(content: string): string {
   let hash = 2166136261
   for (let index = 0; index < content.length; index += 1) {
@@ -94,11 +121,13 @@ export function parseProjectDesignMd(content: string, options?: {
 
   const yamlDocument = parseDocument(source.yaml, { strict: true, uniqueKeys: true })
   diagnostics.push(...yamlDocument.errors.map((error) => ({ severity: 'error' as const, message: error.message, source: 'kun' as const })))
-  const root = yamlDocument.toJS() as unknown
-  if (!isRecord(root)) {
+  const frontmatter = yamlDocument.toJS() as unknown
+  if (!isRecord(frontmatter)) {
     diagnostics.push({ severity: 'error', message: 'YAML front matter must be a mapping.', source: 'kun' })
     return { ok: false, document: null, diagnostics }
   }
+  const kun = kunV1Tokens(frontmatter)
+  const root = kun ?? frontmatter
   if (typeof root.name !== 'string' || !root.name.trim()) {
     diagnostics.push({ severity: 'error', message: 'Google-compatible DESIGN.md requires a non-empty top-level name.', path: 'name', source: 'kun' })
   }
@@ -170,7 +199,8 @@ export function parseProjectDesignMd(content: string, options?: {
     spacing: dimensions(root.spacing, resolved?.spacing),
     components,
     extensions,
-    sections,
+    // Omit repeated navigation-only chapter links from Kun's bounded Auto snapshot.
+    sections: kun ? sections.filter(({ content }) => !/^Full content: \[[^\]]+\]\(docs\/design\/[^)]+\.md\)$/.test(content)) : sections,
     raw: content,
     sourceHash: projectDesignMdHash(content)
   }

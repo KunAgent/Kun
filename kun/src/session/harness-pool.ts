@@ -41,6 +41,8 @@ export type HarnessAgentLease<T extends PooledAgent> = {
 type PoolEntry<T extends PooledAgent> = {
   agent: T
   refs: number
+  activeLeases: Set<HarnessAgentLease<T>>
+  unhealthyLeases: Set<HarnessAgentLease<T>>
   /** An aborted turn failed to settle; do not admit another session here. */
   unhealthy: boolean
   idleTimer?: NodeJS.Timeout
@@ -52,6 +54,7 @@ type PoolEntry<T extends PooledAgent> = {
 export class HarnessAgentPool<T extends PooledAgent> {
   private readonly entries = new Map<string, PoolEntry<T>>()
   private readonly pending = new Map<string, Promise<HarnessAgentLease<T>>>()
+  private disposed = false
 
   constructor(
     private readonly options: { idleReleaseMs?: number } = {}
@@ -62,6 +65,7 @@ export class HarnessAgentPool<T extends PooledAgent> {
     factory: () => Promise<T>,
     admission: HarnessPoolAdmission = {}
   ): Promise<HarnessAgentLease<T>> {
+    this.assertNotDisposed()
     admission.signal?.throwIfAborted()
     const inFlight = this.pending.get(key)
     if (inFlight) {
@@ -85,14 +89,23 @@ export class HarnessAgentPool<T extends PooledAgent> {
   }
 
   /**
-   * Quarantine an unhealthy process. Close immediately with at most one
-   * active lease; otherwise preserve sibling turns and close after release.
+   * Quarantine an unhealthy process. When `lease` is provided, close as soon
+   * as every remaining active lease is unhealthy so a stuck aborted turn never
+   * deadlocks behind a finished sibling. Without `lease`, close immediately
+   * with at most one active lease and otherwise wait until all leases release.
    */
-  markUnhealthy(key: string): void {
+  markUnhealthy(key: string, lease?: HarnessAgentLease<T>): void {
     const entry = this.entries.get(key)
-    if (!entry) return
+    if (!entry || entry.closing) return
     entry.unhealthy = true
-    if (entry.refs <= 1) void this.closeEntry(key, entry)
+    if (lease) {
+      if (entry.activeLeases.has(lease)) entry.unhealthyLeases.add(lease)
+      if (entry.refs <= entry.unhealthyLeases.size) void this.closeEntry(key, entry)
+      return
+    }
+    if (entry.refs <= 1 || entry.refs <= entry.unhealthyLeases.size) {
+      void this.closeEntry(key, entry)
+    }
   }
 
   /**
@@ -118,8 +131,15 @@ export class HarnessAgentPool<T extends PooledAgent> {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true
     for (const [key, entry] of [...this.entries]) {
       await this.closeEntry(key, entry)
+    }
+  }
+
+  private assertNotDisposed(): void {
+    if (this.disposed) {
+      throw new Error('harness agent pool has been disposed')
     }
   }
 
@@ -128,14 +148,18 @@ export class HarnessAgentPool<T extends PooledAgent> {
     factory: () => Promise<T>,
     admission: HarnessPoolAdmission
   ): Promise<HarnessAgentLease<T>> {
+    this.assertNotDisposed()
     await validateAdmission(admission)
+    this.assertNotDisposed()
     const existing = this.entries.get(key)
     if (existing?.unhealthy && existing.refs > 0) {
       throw new Error(`harness process is draining after an interrupted turn: ${key}`)
     }
     if (existing?.unhealthy) {
       await this.closeEntry(key, existing)
+      this.assertNotDisposed()
       await validateAdmission(admission)
+      this.assertNotDisposed()
     }
     if (existing && !existing.unhealthy && !existing.agent.closed && !existing.closing) {
       existing.refs += 1
@@ -144,15 +168,19 @@ export class HarnessAgentPool<T extends PooledAgent> {
     }
     const agent = await factory()
     try {
+      this.assertNotDisposed()
       await validateAdmission(admission)
+      this.assertNotDisposed()
     } catch (error) {
-      // This process has no other leases. Never publish a stale connection.
+      // This process has no other leases. Never publish a stale or post-dispose connection.
       await agent.close().catch(() => undefined)
       throw error
     }
     const entry: PoolEntry<T> = {
       agent,
       refs: 1,
+      activeLeases: new Set(),
+      unhealthyLeases: new Set(),
       unhealthy: false,
       exitListeners: new Set(),
       closing: false
@@ -165,23 +193,28 @@ export class HarnessAgentPool<T extends PooledAgent> {
   private lease(key: string, entry: PoolEntry<T>): HarnessAgentLease<T> {
     let released = false
     const pool = this
-    return {
+    const handle: HarnessAgentLease<T> = {
       key,
       agent: entry.agent,
       release() {
         if (released) return
         released = true
+        entry.activeLeases.delete(handle)
+        entry.unhealthyLeases.delete(handle)
         entry.refs -= 1
-        if (entry.refs > 0 || entry.closing) return
-        if (entry.unhealthy) {
+        if (entry.closing) return
+        if (pool.disposed || (entry.unhealthy && entry.refs <= entry.unhealthyLeases.size)) {
           void pool.closeEntry(key, entry)
           return
         }
+        if (entry.refs > 0) return
         entry.idleTimer = setTimeout(() => {
           void pool.closeEntry(key, entry)
         }, pool.options.idleReleaseMs ?? HARNESS_POOL_IDLE_RELEASE_MS)
       }
     }
+    entry.activeLeases.add(handle)
+    return handle
   }
 
   private clearIdle(entry: PoolEntry<T>): void {

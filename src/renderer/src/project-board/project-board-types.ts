@@ -47,6 +47,9 @@ export type ProjectBoardCard = {
     artifactPath?: string
     parentSeq?: number
     waitingOnYou?: boolean
+    question?: string
+    questionWorkerId?: string
+    sourceTurnId?: string
     gateReason?: ProjectBoardGateReason
     integrated?: boolean
   }

@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, MessageCircle, Square } from 'lucide-react'
+import { ChevronRight, Square } from 'lucide-react'
+import { KubaiMessageCircle as MessageCircle } from '../icons/kubai-main-icons'
 import type { Room, RoomPeerTopicSummary } from '@shared/rooms-api'
 import { roomButtonClass } from './RoomSettings'
 import { roomsClient } from './rooms-client'

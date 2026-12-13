@@ -47,7 +47,7 @@ describe('GUI idle stop', () => {
     const { fetch, reserve } = setup()
     const expiresAt = Date.now() + 30_000
     fetch.mockResolvedValueOnce(info('0')).mockResolvedValueOnce(Response.json({ ...target, expiresAt }))
-    await expect(reserve()).resolves.toBe(expiresAt)
+    await expect(reserve()).resolves.toMatchObject({ expiresAt })
     expect(fetch).toHaveBeenLastCalledWith('http://127.0.0.1:8000/v1/manager/reserve-idle-stop',
       expect.objectContaining({
         method: 'POST', headers: expect.objectContaining({ authorization: 'Bearer manager-token' })

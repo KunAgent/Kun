@@ -1,40 +1,13 @@
-import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import {
-  ModelReasoningEffort,
-  SubagentProfileConfig,
-  SubagentToolPolicy,
-  type SubagentMode
-} from '../contracts/capabilities.js'
-import {
-  ApprovalPolicySchema,
-  ApprovalReviewerSchema,
-  DEFAULT_APPROVAL_REVIEWER,
-  SandboxModeSchema,
-  type ApprovalPolicy,
-  type ApprovalReviewer,
-  type SandboxMode
-} from '../contracts/policy.js'
-import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
+import { ModelReasoningEffort, SubagentProfileConfig } from '../contracts/capabilities.js'
 import type { UsageSnapshot } from '../contracts/usage.js'
-import type { TurnClientSurface } from '../contracts/turns.js'
 import {
   ChildRunActivity,
   type ChildRunActivity as ChildRunActivityValue,
   type RuntimeEvent
 } from '../contracts/events.js'
-import type { EventBus } from '../ports/event-bus.js'
-import type { ThreadStore } from '../ports/thread-store.js'
-import type { TurnService } from '../services/turn-service.js'
-import { loadWorkspaceAgentProfiles } from './workspace-agents.js'
-import type { SubagentRoutingDocument } from './subagent-router.js'
-import { BUILTIN_SUBAGENT_PROFILES } from './builtin-profiles.js'
-import { BUILTIN_AGENT_CATALOG_BY_ID } from './builtin-agent-catalog.js'
-import { resolveTurnClientSurface } from '../loop/turn-context-resolver.js'
-import { AtomicJsonFile, isManagerAtomicJsonPath } from '../extensions/atomic-json.js'
-import { withManagerDataMutex } from '../manager/data-mutex.js'
 import {
   ChildSecuritySnapshot,
   ChildRunRecord,
@@ -418,37 +391,6 @@ export function sameChildActivity(
     left.toolName === right.toolName &&
     left.startedAt === right.startedAt &&
     left.updatedAt === right.updatedAt
-}
-
-export function addChildUsage(
-  previous: ChildRunRecord['usage'],
-  next: ChildRunRecord['usage'] | undefined
-): ChildRunRecord['usage'] {
-  if (!next) return previous
-  const add = (key: keyof ChildRunRecord['usage']): number | undefined => {
-    const left = previous[key]
-    const right = next[key]
-    return typeof left === 'number' || typeof right === 'number'
-      ? (typeof left === 'number' ? left : 0) + (typeof right === 'number' ? right : 0)
-      : undefined
-  }
-  return ChildRunRecord.shape.usage.parse({
-    promptTokens: add('promptTokens') ?? 0,
-    completionTokens: add('completionTokens') ?? 0,
-    totalTokens: add('totalTokens') ?? 0,
-    ...(add('cachedTokens') !== undefined ? { cachedTokens: add('cachedTokens') } : {}),
-    ...(add('cacheHitTokens') !== undefined ? { cacheHitTokens: add('cacheHitTokens') } : {}),
-    ...(add('cacheMissTokens') !== undefined ? { cacheMissTokens: add('cacheMissTokens') } : {}),
-    ...(add('turns') !== undefined ? { turns: add('turns') } : {}),
-    ...(add('costUsd') !== undefined ? { costUsd: add('costUsd') } : {}),
-    ...(add('costCny') !== undefined ? { costCny: add('costCny') } : {}),
-    ...(add('cacheSavingsUsd') !== undefined ? { cacheSavingsUsd: add('cacheSavingsUsd') } : {}),
-    ...(add('cacheSavingsCny') !== undefined ? { cacheSavingsCny: add('cacheSavingsCny') } : {}),
-    ...(add('tokenEconomySavingsTokens') !== undefined ? { tokenEconomySavingsTokens: add('tokenEconomySavingsTokens') } : {}),
-    ...(add('tokenEconomySavingsUsd') !== undefined ? { tokenEconomySavingsUsd: add('tokenEconomySavingsUsd') } : {}),
-    ...(add('tokenEconomySavingsCny') !== undefined ? { tokenEconomySavingsCny: add('tokenEconomySavingsCny') } : {}),
-    cacheHitRate: next.cacheHitRate ?? previous.cacheHitRate
-  })
 }
 
 export function subtractChildUsage(

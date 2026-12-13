@@ -227,6 +227,11 @@ module.exports = {
     // Jimp's jest image snapshots are never loaded and carry ~200-character
     // paths; on Windows they push update backup/stage copies past MAX_PATH.
     '!**/node_modules/**/__image_snapshots__{,/**/*}',
+    // The desktop and bundled Kun use Jimp's Node entries. Keep the runtime
+    // image/font data and license notices; drop the test suites and browser demos.
+    '!**/node_modules/@jimp/*/test{,/**/*}',
+    '!**/node_modules/jimp/browser/examples{,/**/*}',
+    '!**/node_modules/jimp/browser/lib/jimp.js',
     // Lark SDK ships an ESM (`es/`) build for bundlers alongside its CJS `main`
     // (`lib/`). The main process resolves `@larksuiteoapi/node-sdk` through
     // Node's `main` field, so the ESM copy is dead weight at runtime.
@@ -247,6 +252,9 @@ module.exports = {
     // DOCX export requires html-to-docx's Node entry. Its two browser bundles
     // duplicate the converter and are never loaded by the application.
     '!**/node_modules/html-to-docx/dist/html-to-docx.browser{,.esm}.js',
+    // The DOCX export dependency resolves html-minifier-terser's Node entries,
+    // not the standalone browser bundles. Keep both Node entry points and notices.
+    '!**/node_modules/html-minifier-terser/dist/htmlminifier.{esm.bundle,umd.bundle,umd.bundle.min}.js',
     // The Kun TUI always runs on Node (see kun/src/tui/tui-node.ts), so
     // opentui's Bun-only entry points never load. Node resolves the `node`
     // export conditions, which import only the `chunk-node-*` files.
@@ -268,6 +276,9 @@ module.exports = {
     // runtime to send media, and that chain resolves openclaw/plugin-sdk/*.
   ],
   extraResources: [
+    ...(['darwin', 'linux'].includes(process.platform) ? [{
+      from: 'resources/native/kun-service-manager', to: 'native/kun-service-manager'
+    }] : []),
     ...(process.platform === 'darwin' ? [{ from: 'resources/native/remote-desktop-input', to: 'native/remote-desktop-input' },
       { from: 'resources/native/pet-activity', to: 'native/pet-activity' },
       { from: 'resources/native/owned-process-guard', to: 'native/owned-process-guard' }] : []),

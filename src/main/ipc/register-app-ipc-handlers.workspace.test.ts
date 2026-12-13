@@ -4,7 +4,8 @@ import {
   handlers,
   registerOptions,
   resetAppIpcHandlerTestState,
-  settings
+  settings,
+  trustedWorkbenchFixture
 } from './register-app-ipc-handlers.test-support'
 import {
   afterEach,
@@ -25,6 +26,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import {
@@ -100,15 +102,70 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
     }))
 
     try {
-      registerAppIpcHandlers(registerOptions())
+      const wb = trustedWorkbenchFixture()
+      registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
 
       const handler = handlers.get('file:save-as')
-      await expect(handler?.({}, {
+      await expect(handler?.(wb.trustedEvent, {
         sourcePath: source,
         suggestedName: 'source.png',
         mimeType: 'image/png'
       })).resolves.toEqual({ ok: true, path: target })
       expect(readFileSync(target, 'utf8')).toBe('generated-image')
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps external image previews behind a one-file native confirmation', async () => {
+    const temp = mkdtempSync(join(tmpdir(), 'kun-external-preview-'))
+    const workspaceRoot = join(temp, 'repo')
+    const image = join(temp, 'fast-context-light.png')
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jr1sAAAAASUVORK5CYII='
+    try {
+      mkdirSync(workspaceRoot)
+      writeFileSync(image, Buffer.from(png, 'base64'))
+      const wb = trustedWorkbenchFixture()
+      registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
+      const read = handlers.get('file:read-workspace-image')!
+      const confirm = handlers.get('file:confirm-local-image-preview')!
+      await expect(read(wb.trustedEvent, { path: image, workspaceRoot })).resolves.toMatchObject({
+        ok: false, code: 'outside_workspace'
+      })
+      await expect(confirm(wb.untrustedEvent, { path: image })).rejects.toThrow(/trusted workbench frame/)
+      for (const path of ['../fast-context-light.png', '~/../image.png', '//server/share/image.png', join(temp, 'unsafe.svg')]) {
+        await expect(confirm(wb.trustedEvent, { path })).resolves.toMatchObject({ ok: false })
+      }
+      expect(electronMock.showMessageBox).not.toHaveBeenCalled()
+
+      electronMock.showMessageBox.mockResolvedValueOnce({ response: 0 })
+      await expect(confirm(wb.trustedEvent, { path: image })).resolves.toEqual({ ok: false, canceled: true })
+      expect(electronMock.showMessageBox).toHaveBeenLastCalledWith(wb.mainWindow, expect.objectContaining({
+        detail: realpathSync(image), defaultId: 0, cancelId: 0
+      }))
+      electronMock.showMessageBox.mockResolvedValueOnce({ response: 1 })
+      await expect(confirm(wb.trustedEvent, { path: image })).resolves.toMatchObject({
+        ok: true, path: realpathSync(image), dataUrl: `data:image/png;base64,${png}`
+      })
+      await expect(read(wb.trustedEvent, { path: image, workspaceRoot })).resolves.toMatchObject({
+        ok: false, code: 'outside_workspace'
+      })
+
+      if (process.platform !== 'win32') {
+        const link = join(workspaceRoot, 'alias.png')
+        symlinkSync(image, link)
+        await expect(read(wb.trustedEvent, { path: 'alias.png', workspaceRoot })).resolves.toMatchObject({
+          ok: false, code: 'outside_workspace'
+        })
+      }
+      electronMock.showMessageBox.mockImplementationOnce(async () => {
+        renameSync(image, join(temp, 'original.png'))
+        writeFileSync(image, 'replacement')
+        return { response: 1 }
+      })
+      await expect(confirm(wb.trustedEvent, { path: image })).resolves.toMatchObject({
+        ok: false, message: expect.stringContaining('image changed')
+      })
     } finally {
       rmSync(temp, { recursive: true, force: true })
     }
@@ -120,10 +177,11 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
     mkdirSync(existing)
     const missing = join(temp, 'missing-project')
     try {
-      registerAppIpcHandlers(registerOptions())
+      const wb = trustedWorkbenchFixture()
+      registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
 
       const handler = handlers.get('workspace:creation-times')
-      const result = await handler?.({}, { workspaceRoots: [existing, missing] }) as Array<{
+      const result = await handler?.(wb.trustedEvent, { workspaceRoots: [existing, missing] }) as Array<{
         path: string
         createdAtMs: number | null
       }>
@@ -132,8 +190,9 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
       expect(result[0]?.createdAtMs).toBeGreaterThan(0)
       expect(result[1]).toEqual({ path: missing, createdAtMs: null })
 
-      await expect(handler?.({}, { workspaceRoots: [42] })).rejects.toThrow()
-      await expect(handler?.({}, { workspaceRoots: [existing], extra: true })).rejects.toThrow()
+      await expect(handler?.(wb.trustedEvent, { workspaceRoots: [42] })).rejects.toThrow()
+      await expect(handler?.(wb.trustedEvent, { workspaceRoots: [existing], extra: true })).rejects.toThrow()
+      await expect(handler?.(wb.untrustedEvent, { workspaceRoots: [existing] })).rejects.toThrow(/trusted workbench frame/)
     } finally {
       rmSync(temp, { recursive: true, force: true })
     }
@@ -198,17 +257,21 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
     const temp = mkdtempSync(join(tmpdir(), 'kun-watch-atomic-'))
     const target = join(temp, 'motion.svg')
     writeFileSync(target, '<svg id="one"/>')
+    const mainFrame = { processId: 10, routingId: 20, url: 'http://127.0.0.1:5173/index.html' }
     const sender = Object.assign(new EventEmitter(), {
       id: 73,
+      mainFrame,
       send: vi.fn(),
       isDestroyed: () => false
     })
+    const trustedEvent = { sender, senderFrame: mainFrame }
+    const mainWindow = { isDestroyed: () => false, webContents: sender }
 
     try {
-      registerAppIpcHandlers(registerOptions())
+      registerAppIpcHandlers(registerOptions({ getMainWindow: () => mainWindow as never }))
       const watchHandler = handlers.get('file:watch-workspace')
       const unwatchHandler = handlers.get('file:unwatch-workspace')
-      const result = await watchHandler?.({ sender }, { path: 'motion.svg', workspaceRoot: temp }) as {
+      const result = await watchHandler?.(trustedEvent, { path: 'motion.svg', workspaceRoot: temp }) as {
         ok: boolean
         watchId?: string
       }
@@ -216,7 +279,7 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
       expect(result.watchId).toBeTruthy()
       expect(sender.listenerCount('destroyed')).toBe(1)
       writeFileSync(join(temp, 'other.svg'), '<svg/>')
-      const secondResult = await watchHandler?.({ sender }, { path: 'other.svg', workspaceRoot: temp }) as {
+      const secondResult = await watchHandler?.(trustedEvent, { path: 'other.svg', workspaceRoot: temp }) as {
         ok: boolean
         watchId?: string
       }
@@ -244,9 +307,9 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
         )
       }, { timeout: 5_000 })
 
-      await expect(unwatchHandler?.({}, result.watchId)).resolves.toBe(true)
+      await expect(unwatchHandler?.(trustedEvent, result.watchId)).resolves.toBe(true)
       expect(sender.listenerCount('destroyed')).toBe(1)
-      await expect(unwatchHandler?.({}, secondResult.watchId)).resolves.toBe(true)
+      await expect(unwatchHandler?.(trustedEvent, secondResult.watchId)).resolves.toBe(true)
       expect(sender.listenerCount('destroyed')).toBe(0)
     } finally {
       sender.emit('destroyed')
@@ -259,17 +322,21 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
     const target = join(temp, 'report.docx')
     writeFileSync(target, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]))
     const resolvedTarget = realpathSync.native(target)
+    const mainFrame = { processId: 10, routingId: 20, url: 'http://127.0.0.1:5173/index.html' }
     const sender = Object.assign(new EventEmitter(), {
       id: 74,
+      mainFrame,
       send: vi.fn(),
       isDestroyed: () => false
     })
+    const trustedEvent = { sender, senderFrame: mainFrame }
+    const mainWindow = { isDestroyed: () => false, webContents: sender }
 
     try {
-      registerAppIpcHandlers(registerOptions())
+      registerAppIpcHandlers(registerOptions({ getMainWindow: () => mainWindow as never }))
       const watchHandler = handlers.get('file:watch-workspace')
       const unwatchHandler = handlers.get('file:unwatch-workspace')
-      const result = await watchHandler?.({ sender }, {
+      const result = await watchHandler?.(trustedEvent, {
         path: 'report.docx',
         workspaceRoot: temp,
         mode: 'signal'
@@ -314,7 +381,7 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
       )?.[1] as { mtimeMs?: number } | undefined
       expect(event?.mtimeMs).toEqual(expect.any(Number))
 
-      await expect(unwatchHandler?.({}, result.watchId)).resolves.toBe(true)
+      await expect(unwatchHandler?.(trustedEvent, result.watchId)).resolves.toBe(true)
     } finally {
       rmSync(temp, { recursive: true, force: true })
     }
@@ -519,12 +586,13 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
 
   it('accepts the full settings snapshot emitted by SettingsView auto-apply', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
+    const wb = trustedWorkbenchFixture()
 
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
 
     const payload = { ...settings(), locale: 'zh' as const }
     const handler = handlers.get('settings:set')
-    await expect(handler?.({}, payload)).resolves.toEqual(settings())
+    await expect(handler?.(wb.trustedEvent, payload)).resolves.toEqual(settings())
     const { projectConfig: _projectConfig, ...safeKun } = payload.agents.kun
     void _projectConfig
     expect(applySettingsPatch).toHaveBeenCalledWith({
@@ -535,7 +603,8 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
 
   it('accepts ordinary full settings saves with existing project defaults', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
     const projectDefaults = {
       '/repo/source': {
         route: { harnessId: 'codex', model: 'gpt-5', credentialMode: 'native-login' as const },
@@ -549,7 +618,7 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
         ade: { ...current.agents.kun.ade, projectDefaults }
       } }
     }
-    await expect(handlers.get('settings:set')?.({}, payload)).resolves.toEqual(settings())
+    await expect(handlers.get('settings:set')?.(wb.trustedEvent, payload)).resolves.toEqual(settings())
     expect(applySettingsPatch).toHaveBeenCalledWith(expect.objectContaining({
       locale: 'zh', agents: { kun: expect.objectContaining({
         ade: expect.objectContaining({ projectDefaults })
@@ -559,13 +628,14 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
 
   it('rejects secrets, program paths, and unknown project-default fields before settings persistence', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
     const handler = handlers.get('settings:set')!
     for (const entry of [
       { apiKey: 'secret' }, { binaryPath: '/private/agent' }, { unexpected: true },
       { route: { harnessId: 'kun', model: 'model', providerId: 'provider', apiKey: 'secret' } }
     ]) {
-      await expect(handler({}, { agents: { kun: { ade: { projectDefaults: { '/repo': entry } } } } }))
+      await expect(handler(wb.trustedEvent, { agents: { kun: { ade: { projectDefaults: { '/repo': entry } } } } }))
         .rejects.toThrow(/Invalid payload for settings:set/)
     }
     expect(applySettingsPatch).not.toHaveBeenCalled()
@@ -576,8 +646,9 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
       ...settings(),
       schedule: mergeScheduleSettings(settings().schedule, partial.schedule)
     }))
+    const wb = trustedWorkbenchFixture()
 
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
 
     const payload = {
       schedule: {
@@ -593,7 +664,7 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
       }
     }
     const handler = handlers.get('settings:set')
-    await expect(handler?.({}, payload)).resolves.toMatchObject({
+    await expect(handler?.(wb.trustedEvent, payload)).resolves.toMatchObject({
       schedule: {
         enabled: true,
         keepAwake: true,
@@ -617,12 +688,14 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
     }, null, 2)}\n`
 
     try {
+      const wb = trustedWorkbenchFixture()
       registerAppIpcHandlers(registerOptions({
+        getMainWindow: wb.getMainWindow,
         resolveKunConfigPath: () => configPath,
         onKunMcpConfigWritten
       }))
 
-      await expect(handlers.get('kun:config:write')?.({}, content, '')).resolves.toEqual({
+      await expect(handlers.get('kun:config:write')?.(wb.trustedEvent, content, '')).resolves.toEqual({
         ok: true,
         path: configPath
       })
@@ -639,15 +712,17 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
     const onKunMcpConfigWritten = vi.fn(async () => undefined)
 
     try {
+      const wb = trustedWorkbenchFixture()
       registerAppIpcHandlers(registerOptions({
+        getMainWindow: wb.getMainWindow,
         resolveKunConfigPath: () => configPath,
         onKunMcpConfigWritten
       }))
 
-      await expect(handlers.get('kun:config:write')?.({}, '{')).rejects.toThrow(
+      await expect(handlers.get('kun:config:write')?.(wb.trustedEvent, '{')).rejects.toThrow(
         /MCP config must be JSON/
       )
-      await expect(handlers.get('kun:config:write')?.({}, '[]')).rejects.toThrow(
+      await expect(handlers.get('kun:config:write')?.(wb.trustedEvent, '[]')).rejects.toThrow(
         /MCP config must be a JSON object/
       )
       expect(existsSync(configPath)).toBe(false)
@@ -666,23 +741,25 @@ describe('registerAppIpcHandlers workspace and MCP', () => {
     const stale = '{"servers":{"app":{"enabled":true}}}\n'
 
     try {
+      const wb = trustedWorkbenchFixture()
       registerAppIpcHandlers(registerOptions({
+        getMainWindow: wb.getMainWindow,
         resolveKunConfigPath: () => configPath,
         onKunMcpConfigWritten
       }))
 
       // No base is a programming error, not an implicit full overwrite.
-      await expect(handlers.get('kun:config:write')?.({}, stale)).rejects.toThrow(/base content/)
+      await expect(handlers.get('kun:config:write')?.(wb.trustedEvent, stale)).rejects.toThrow(/base content/)
       expect(existsSync(configPath)).toBe(false)
 
       // The Runtime disabled the server after the panel loaded `loaded`.
       writeFileSync(configPath, disabled, 'utf8')
-      await expect(handlers.get('kun:config:write')?.({}, stale, loaded))
+      await expect(handlers.get('kun:config:write')?.(wb.trustedEvent, stale, loaded))
         .rejects.toThrow(/changed on disk/)
       expect(readFileSync(configPath, 'utf8')).toBe(disabled)
       expect(onKunMcpConfigWritten).not.toHaveBeenCalled()
 
-      await expect(handlers.get('kun:config:write')?.({}, stale, disabled)).resolves.toEqual({
+      await expect(handlers.get('kun:config:write')?.(wb.trustedEvent, stale, disabled)).resolves.toEqual({
         ok: true,
         path: configPath
       })

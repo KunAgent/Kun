@@ -1,5 +1,5 @@
 import type { ProviderQuotaEntry } from '../contracts/provider-quota.js'
-import type { ProviderQuotaService } from './provider-quota-service-core.js'
+import { QUOTA_STALE_TTL_MS, type ProviderQuotaService } from './provider-quota-service-core.js'
 
 /** Old-account quota observations become unknown immediately when configuration changes. */
 export function createProviderQuotaRoutingLookup(options: {
@@ -33,6 +33,16 @@ export function createProviderQuotaRoutingLookup(options: {
     get(providerId: string): ProviderQuotaEntry | undefined {
       const entry = generation === options.generation() ? entries.get(providerId.trim().toLowerCase()) : undefined
       if ((!entry || now() - fetchedAt > 5 * 60_000) && options.providerIds().length) void refresh()
+      if (entry?.stale) {
+        const observed = Date.parse(entry.updatedAt ?? '')
+        const current = now()
+        if (!Number.isFinite(observed) || observed > current || current - observed >= QUOTA_STALE_TTL_MS) return undefined
+        const metrics = entry.metrics.filter((metric) => !metric.resetsAt || Date.parse(metric.resetsAt) > current)
+        // Existing routing policies consume available observations, not refresh status.
+        if (!metrics.length) return undefined
+        const { stale: _stale, message: _message, ...observation } = entry
+        return { ...observation, status: 'available', metrics }
+      }
       return entry
     },
     refresh,

@@ -1,13 +1,49 @@
 import { defaultAgentExecutionPolicy } from '../agents/agent-permission-snapshot.js'
 import type { AgentIdentity } from '../contracts/agent-identities.js'
-import { kunToolPermissionModeFromSettings, type KunToolPermissionSettings } from '../contracts/policy.js'
+import type {
+  ApprovalPolicy,
+  ApprovalReviewer,
+  KunToolPermissionSettings,
+  SandboxMode
+} from '../contracts/policy.js'
 import type { Room } from '../contracts/rooms.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { Turn } from '../contracts/turns.js'
 import type { WorkbenchBridge } from './bridge.js'
 
-const rank = { 'ask-for-approval': 0, 'approve-for-me': 1, 'full-access': 2 }
-const sandboxRank = { 'read-only': 0, 'workspace-write': 1, 'external-sandbox': 1, 'danger-full-access': 2 }
+// Lower rank = stricter authority in Kun's runtime semantics (`never` disables
+// tools / denies every approval, matching LocalToolHost and delegated-approval).
+const approvalRank: Record<ApprovalPolicy, number> = {
+  never: 0,
+  always: 1,
+  untrusted: 2,
+  suggest: 3,
+  'on-request': 3,
+  auto: 4
+}
+const sandboxRank: Record<SandboxMode, number> = {
+  'read-only': 0,
+  'workspace-write': 1,
+  'external-sandbox': 1,
+  'danger-full-access': 2
+}
+
+function isUnrestricted(policy: KunToolPermissionSettings): boolean {
+  return policy.approvalPolicy === 'auto' && policy.sandboxMode === 'danger-full-access'
+}
+
+function narrowReviewer(
+  inherited: KunToolPermissionSettings,
+  livePolicy: KunToolPermissionSettings
+): ApprovalReviewer {
+  const inheritedUnrestricted = isUnrestricted(inherited)
+  const liveUnrestricted = isUnrestricted(livePolicy)
+  if (inheritedUnrestricted && !liveUnrestricted) return livePolicy.approvalReviewer
+  if (liveUnrestricted && !inheritedUnrestricted) return inherited.approvalReviewer
+  return inherited.approvalReviewer === 'user' || livePolicy.approvalReviewer === 'user'
+    ? 'user'
+    : 'agent'
+}
 
 /** Preserve the exact accepted policy, including restrictive legacy combinations. */
 export function sourceDispatchAuthority(thread: ThreadRecord, turn: Turn): KunToolPermissionSettings {
@@ -31,9 +67,15 @@ export async function effectiveDispatchAuthority(bridge: WorkbenchBridge, roomId
   const live = room.privateExecutionPolicy ?? defaultAgentExecutionPolicy()
   const directoryLimited = agent.allowedRepositoryRoots !== undefined
   const livePolicy = directoryLimited ? defaultAgentExecutionPolicy() : live
-  const authority = rank[kunToolPermissionModeFromSettings(inherited)] <= rank[kunToolPermissionModeFromSettings(livePolicy)]
-    ? { ...inherited } : { ...livePolicy }
-  if (sandboxRank[inherited.sandboxMode] < sandboxRank[authority.sandboxMode]) authority.sandboxMode = inherited.sandboxMode
+  const authority: KunToolPermissionSettings = {
+    approvalPolicy: approvalRank[inherited.approvalPolicy] <= approvalRank[livePolicy.approvalPolicy]
+      ? inherited.approvalPolicy
+      : livePolicy.approvalPolicy,
+    sandboxMode: sandboxRank[inherited.sandboxMode] <= sandboxRank[livePolicy.sandboxMode]
+      ? inherited.sandboxMode
+      : livePolicy.sandboxMode,
+    approvalReviewer: narrowReviewer(inherited, livePolicy)
+  }
   if (readOnly) authority.sandboxMode = 'read-only'
   return authority
 }

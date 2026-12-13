@@ -71,7 +71,6 @@ const ScanStateV1Schema = z.object({
 }).strict()
 
 type ScanState = z.infer<typeof ScanStateSchema>
-type ScanStateV2 = z.infer<typeof ScanStateV2Schema>
 type ScanStateV1 = z.infer<typeof ScanStateV1Schema>
 
 export type RuntimeMaintenanceSliceStats = {

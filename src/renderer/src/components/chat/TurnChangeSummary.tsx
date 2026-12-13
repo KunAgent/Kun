@@ -1,7 +1,8 @@
 import type { ReactElement, RefObject } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronRight, FilePen, SearchCode, SquareArrowOutUpRight } from 'lucide-react'
+import { ChevronDown, ChevronRight, SearchCode, SquareArrowOutUpRight } from 'lucide-react'
+import { KubaiFileDiff as FilePen } from '../icons/kubai-main-icons'
 import type { ToolBlock } from '../../agent/types'
 import { countDiffStats, sumDiffStats } from '../../lib/diff-stats'
 import { useDeferredRender } from '../../hooks/use-deferred-render'
@@ -150,7 +151,7 @@ export function TurnChangeSummary({
       <div className="divide-y divide-ds-border-muted border-t border-ds-border-muted">
         {visibleChanges.map((change) => {
           const stats = countDiffStats(change.detail)
-          const open = activeId === change.id
+          const open = Boolean(change.detail) && activeId === change.id
           const primary = change.filePath ?? t('toolActionFile')
           const { name, dir } = change.filePath ? splitFilePath(change.filePath) : { name: primary, dir: '' }
 
@@ -159,11 +160,12 @@ export function TurnChangeSummary({
               <button
                 type="button"
                 onClick={() => setActiveId(open ? null : change.id)}
-                aria-expanded={open}
-                title={primary}
+                disabled={!change.detail}
+                aria-expanded={change.detail ? open : undefined}
+                title={change.detail ? primary : `${primary} — ${t('changesDiffEmpty')}`}
                 className={`group flex w-full items-center gap-2 text-left transition ${rowPadding} ${
                   compact ? 'h-8' : 'h-9'
-                } ${open ? 'bg-ds-hover' : 'hover:bg-ds-hover'}`}
+                } ${open ? 'bg-ds-hover' : 'enabled:hover:bg-ds-hover'}`}
               >
                 {change.filePath ? (
                   <FileTypeIcon path={change.filePath} size={14} className="shrink-0" />
@@ -175,13 +177,15 @@ export function TurnChangeSummary({
                   {dir ? <span className="min-w-0 truncate text-[11.5px] text-ds-faint">{dir}</span> : null}
                 </span>
                 {stats ? <DiffStatText added={stats.added} removed={stats.removed} className="text-[11px]" /> : null}
-                <ChevronRight
-                  className={`h-3.5 w-3.5 shrink-0 text-ds-faint transition-transform ${
-                    open ? 'rotate-90' : 'opacity-60 group-hover:opacity-100'
-                  }`}
-                  strokeWidth={1.8}
-                  aria-hidden
-                />
+                {change.detail ? (
+                  <ChevronRight
+                    className={`h-3.5 w-3.5 shrink-0 text-ds-faint transition-transform ${
+                      open ? 'rotate-90' : 'opacity-60 group-hover:opacity-100'
+                    }`}
+                    strokeWidth={1.8}
+                    aria-hidden
+                  />
+                ) : null}
               </button>
 
               {open && change.detail ? (

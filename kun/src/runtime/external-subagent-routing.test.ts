@@ -9,6 +9,8 @@ import {
 import type { TurnItem } from '../contracts/items.js'
 import { makeAssistantTextItem, makeToolCallItem } from '../domain/item.js'
 import { createThreadRecord } from '../domain/thread.js'
+import { AcpEventMapper } from './acp/acp-event-mapper.js'
+import { parseAcpSessionUpdate } from './acp/acp-schema.js'
 import { AcpDraftEmitter } from './acp/acp-turn-emitter.js'
 import { externalSubagentRouting, withExternalSubagentSettlement } from './external-subagent-routing.js'
 import type { RuntimeEventDraft } from '../services/runtime-event-recorder.js'
@@ -58,6 +60,29 @@ describe('external subagent routing through the shared draft emitter', () => {
     expect(child?.turns[0]?.items[0]).toMatchObject({ text: 'Trace replay' })
     expect(recorded.filter((draft) => draft.threadId === childThreadId).map((draft) => draft.kind))
       .toEqual(['turn_started', 'item_created', 'item_created'])
+  })
+
+  test('OpenCode2 creates the side thread before replay and settles it after the child answer', async () => {
+    const { threadStore, parentItems, turns, events, routing } = await setup()
+    const emitter = new AcpDraftEmitter({ turns, events, subagents: routing }, 'thr_parent', 'turn_parent')
+    let n = 0
+    const mapper = new AcpEventMapper({
+      threadId: 'thr_parent', turnId: 'turn_parent', nextId: (prefix) => `${prefix}_${++n}`,
+      subagents: { source: 'opencode2', mirrorSteps: false, projectedSteps: true }
+    })
+    const send = (update: unknown) => emitter.emitAll(mapper.apply(parseAcpSessionUpdate(update)))
+    await send({ sessionUpdate: 'tool_call', toolCallId: 'call_task', title: 'subagent', kind: 'think',
+      status: 'in_progress', rawInput: { prompt: 'Trace replay' } })
+    await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'child only' },
+      _meta: { 'opencode/child-session': { id: 'ses_child', parentID: 'root', depth: 1 } } })
+    expect(await threadStore.get(childThreadId)).toBeFalsy()
+    await send({ sessionUpdate: 'tool_call_update', toolCallId: 'call_task', status: 'completed',
+      rawOutput: { metadata: { sessionID: 'ses_child' }, output: 'summary' } })
+    const turn = (await threadStore.get(childThreadId))?.turns[0]
+    expect(turn?.status).toBe('completed')
+    expect(turn?.items).toContainEqual(expect.objectContaining({ kind: 'assistant_text', text: 'child only' }))
+    expect(JSON.stringify(parentItems)).not.toContain('child only')
+    expect(routing.store.settleOpenChildren('thr_parent', 'turn_parent')).toHaveLength(0)
   })
 
   test('finishing a turn settles subagents that never reported back', async () => {

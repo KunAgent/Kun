@@ -37,6 +37,7 @@ import {
 import { clearTerminal, restartTerminal, terminalInstance, writeToTerminal } from './terminal-instance-registry'
 import { useTerminalDockRuntime } from './useTerminalDockRuntime'
 import { TerminalDockHeader, tabTitle, type DockPlacement } from './TerminalDockHeader'
+import { TerminalStatusBar } from './TerminalStatusBar'
 import { TerminalPaneView } from './TerminalPaneView'
 import { TerminalSessionRail } from './TerminalSessionRail'
 import { TerminalNewMenu } from './TerminalNewMenu'
@@ -259,6 +260,7 @@ export function TerminalDock({ workspaceRoot, placement, height, onCollapse, onB
             workspace={workspace}
             status={status}
             onSelect={(tabId) => setActiveTerminalTab(workspaceKey, tabId)}
+            onCloseTab={(tab) => void requestClose(entriesForTab(tab))}
             onNew={(anchor) => setMenu({ kind: 'new', anchor })}
             onReopen={(paneId) => reopenClosedPane(scope, paneId)}
             t={tr}
@@ -299,6 +301,15 @@ export function TerminalDock({ workspaceRoot, placement, height, onCollapse, onB
           />
         )}
       </div>
+      {activeTab && focusedPane && focusedId ? (
+        <TerminalStatusBar
+          key={focusedId}
+          id={focusedId}
+          title={tabTitle(scope, { ...activeTab, panes: [focusedPane] }, status, tr)}
+          status={status[focusedId]}
+          t={tr}
+        />
+      ) : null}
       {notice ? <div className="kun-terminal-popover" role="status" style={{ position: 'absolute', right: 12, top: 48, zIndex: 8, padding: '7px 12px', fontSize: 12.5 }}>{notice}</div> : null}
       {menu?.kind === 'new' ? createPortal(
         <TerminalNewMenu

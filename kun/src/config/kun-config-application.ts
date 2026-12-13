@@ -20,6 +20,7 @@ import {
 } from '../contracts/policy.js'
 import {
   AttachmentsCapabilityConfig,
+  BrowserUseCapabilityConfig,
   ComputerUseCapabilityConfig,
   DEFAULT_KUN_CAPABILITIES_CONFIG,
   ImageGenCapabilityConfig,
@@ -28,9 +29,6 @@ import {
   McpCapabilityConfig,
   MemoryCapabilityConfig,
   ModelCapabilityMetadata,
-  ModelInputModality,
-  ModelMessagePartSupport,
-  ModelReasoningCapabilityMetadata,
   ModelReasoningEffort,
   MusicGenCapabilityConfig,
   SkillsCapabilityConfig,
@@ -39,7 +37,6 @@ import {
   VideoGenCapabilityConfig,
   WebCapabilityConfig
 } from '../contracts/capabilities.js'
-import { HarnessIdSchema, HarnessCredentialModeSchema } from '../contracts/harness.js'
 import { HarnessesConfigSchema } from './kun-config-harnesses.js'
 import {
   DEFAULT_MODEL_ENDPOINT_FORMAT,
@@ -355,15 +352,9 @@ export type LabPptAgentConfig = z.infer<typeof LabPptAgentConfigSchema>
 export const LabConversationVisualizationConfigSchema = z.object({
   enabled: z.boolean().default(false)
 }).strict()
-export type LabConversationVisualizationConfig = z.infer<
-  typeof LabConversationVisualizationConfigSchema
->
-
 export const LabProjectBoardConfigSchema = z.object({
   enabled: z.boolean().default(false)
 }).strict()
-export type LabProjectBoardConfig = z.infer<typeof LabProjectBoardConfigSchema>
-
 const LabConfigObjectSchema = z
   .object({
     pptAgent: LabPptAgentConfigSchema.default({
@@ -615,7 +606,8 @@ export const FORWARD_COMPATIBLE_CAPABILITY_SECTIONS = [
   ['speechGen', SpeechGenCapabilityConfig],
   ['musicGen', MusicGenCapabilityConfig],
   ['videoGen', VideoGenCapabilityConfig],
-  ['computerUse', ComputerUseCapabilityConfig]
+  ['computerUse', ComputerUseCapabilityConfig],
+  ['browserUse', BrowserUseCapabilityConfig]
 ] as const
 
 /**

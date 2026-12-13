@@ -92,6 +92,49 @@ describe('buildDesignTaskProfileInput', () => {
     expect(lockedProfile.context.tone).toEqual(['precise'])
   })
 
+  it('locks only the initial HTML brief, never the workspace snapshot or follow-up text', () => {
+    const designGuidelines = '文'.repeat(4000)
+    const options = {
+      documentTarget,
+      selection: { outputMedium: 'html', target: 'web', preset: 'geist' } as const,
+      designContext: { designGuidelines, patternChoice: { mode: 'auto' as const } },
+      brief: '重设计模型来源选择器，刷新失败时保留上次的额度'
+    }
+    expect(buildDesignTaskProfileInput({ ...options, designContext: { designGuidelines } }).patternSnapshot).toBeUndefined()
+    const initial = buildDesignTaskProfileInput(options)
+    expect(initial.patternSnapshot?.cards[0].id).toBe('source-quota')
+    expect(initial.context.designGuidelines).toBe(designGuidelines)
+    expect(initial.context).not.toHaveProperty('patternSnapshot')
+    const lockedProfile = { ...initial, lockedAtTurnId: 'turn' }
+    const restored = buildDesignTaskProfileInput({
+      ...options, lockedProfile, brief: 'Design a different screen', designContext: { patternChoice: { mode: 'off' } }
+    })
+    expect(restored).toEqual(initial)
+    const context = designContextFromTaskProfile(restored)
+    expect(context.patternSnapshot).toEqual(initial.patternSnapshot)
+    context.patternSnapshot!.cards[0].states.length = 0
+    expect(restored.patternSnapshot!.cards[0].states.length).toBeGreaterThan(0)
+    restored.patternSnapshot!.cards[0].checks.length = 0
+    expect(initial.patternSnapshot!.cards[0].checks.length).toBeGreaterThan(0)
+    const legacy = { ...lockedProfile, patternSnapshot: undefined }
+    expect(buildDesignTaskProfileInput({ ...options, lockedProfile: legacy }).patternSnapshot).toBeUndefined()
+    expect(buildDesignTaskProfileInput({ ...options, designContext: context, brief: 'Welcome' }).patternSnapshot).toBeUndefined()
+    const baseline = buildDesignTaskProfileInput({ ...options, brief: '' })
+    for (const profile of [
+      buildDesignTaskProfileInput({ ...options, designContext: { designGuidelines, patternChoice: { mode: 'off' } } }),
+      buildDesignTaskProfileInput({ ...options, brief: 'Welcome' }),
+      buildDesignTaskProfileInput({ ...options, brief: '只改图标，模型来源选择器的额度逻辑不动' }),
+      buildDesignTaskProfileInput({ ...options, lockedProfile: legacy })
+    ]) {
+      expect(profile.patternSnapshot).toBeUndefined()
+      expect(applyDesignTaskProfileContract('Brief', profile)).toBe(applyDesignTaskProfileContract('Brief', baseline))
+    }
+    expect(buildDesignTaskProfileInput({ ...options, canvasEngine: 'excalidraw' }).patternSnapshot).toBeUndefined()
+    expect(buildDesignTaskProfileInput({
+      ...options, selection: { ...options.selection, outputMedium: 'image' }
+    }).patternSnapshot).toBeUndefined()
+  })
+
   it('rejects a locked profile when the current whiteboard target changed', () => {
     expect(() => buildDesignTaskProfileInput({
       selection: { outputMedium: 'html', target: 'web', preset: 'none' },

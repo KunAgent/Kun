@@ -264,6 +264,3 @@ export function clearAutoPlanBuildIntents(): void {
   writeRegistry({ version: 1, intents: {} })
 }
 
-export function resetAutoPlanBuildIntentsForTests(): void {
-  clearAutoPlanBuildIntents()
-}

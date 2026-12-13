@@ -8,7 +8,8 @@ import {
   type ReactElement
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronRight, MessageCirclePlus, Plus, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
+import { KubaiMessagePlus as MessageCirclePlus, KubaiPlus as Plus, KubaiSearch as Search } from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { defaultConversationWorkspaceRoot, isConversationWorkspacePath } from '../../lib/workspace-path'
 import { ListExitRow } from '../sidebar/ListExitRow'

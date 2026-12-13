@@ -1,10 +1,11 @@
+import { readlink } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import type { RuntimeFlavor } from '../../kun/src/contracts/runtime-flavor.js'
 import {
   readRuntimeHandoffDiscovery,
   type RuntimeHandoffDiscoveryRecord
 } from '../../kun/src/server/runtime-discovery.js'
-import { identityMatchesExpectedRuntime } from './kun-process-identity'
+import { identityMatchesExpectedRuntime, isNativeManagerCommand } from './kun-process-identity'
 import { appendManagedLogLine } from './logger'
 import {
   execFileAsync,
@@ -219,7 +220,7 @@ export async function processIdentity(pid: number): Promise<ProcessIdentity | nu
     if (process.platform === 'win32') return await windowsProcessIdentity(pid)
     const { stdout } = await execFileAsync(
       'ps',
-      ['-p', String(pid), '-o', 'lstart=', '-o', 'command='],
+      ['-ww', '-p', String(pid), '-o', 'lstart=', '-o', 'command='],
       { timeout: 5_000 }
     )
     const line = stdout.trim()
@@ -227,7 +228,18 @@ export async function processIdentity(pid: number): Promise<ProcessIdentity | nu
     const startedAtMs = Date.parse(line.slice(0, 24))
     const commandLine = line.slice(24).trim()
     if (!commandLine || !Number.isFinite(startedAtMs)) return null
-    return { pid, commandLine, executablePath: null, startedAtMs }
+    let executablePath: string | null = null
+    if (isNativeManagerCommand(commandLine)) {
+      if (process.platform === 'linux') {
+        executablePath = await readlink(`/proc/${pid}/exe`).catch(() => null)
+      } else if (process.platform === 'darwin') {
+        const executable = await execFileAsync('ps', ['-ww', '-p', String(pid), '-o', 'lstart=', '-o', 'comm='],
+          { timeout: 5_000 }).catch(() => null)
+        const value = executable?.stdout.trim()
+        if (value && Date.parse(value.slice(0, 24)) === startedAtMs) executablePath = value.slice(24).trim()
+      }
+    }
+    return { pid, commandLine, executablePath, startedAtMs }
   } catch {
     return null
   }
@@ -269,37 +281,6 @@ export function packagedUpdateHandoffInspectionDenied(
   return env.KUN_PACKAGED_EXTENSION_DESKTOP_SMOKE === '1' &&
     env.KUN_PACKAGED_UPDATE_HANDOFF_SMOKE === '1' &&
     env.KUN_PACKAGED_UPDATE_HANDOFF_DENY_INSPECTION === '1'
-}
-
-/** Terminate a positively-identified stale kun process. */
-export async function terminateStalePid(pid: number): Promise<boolean> {
-  if (process.platform === 'win32') {
-    try {
-      await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-        windowsHide: true,
-        timeout: 5_000
-      })
-      return true
-    } catch {
-      // taskkill exits non-zero when the PID is already gone — treat the
-      // port as reclaimed only if the process really is no longer alive.
-      return await waitForPidExit(pid, 0)
-    }
-  }
-  try {
-    process.kill(pid, 'SIGTERM')
-  } catch {
-    return false
-  }
-  if (!(await waitForPidExit(pid, 2_000))) {
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {
-      /* already gone */
-    }
-    await waitForPidExit(pid, 1_000)
-  }
-  return true
 }
 
 /**

@@ -1,114 +1,249 @@
-/* The sidebar footer dock: the account card with Settings on its edge, above the tool row. */
-
+/* Only the desktop dock uses this layout. Its width follows the resizable sidebar. */
 .kun-account-dock {
-  display: flex;
-  flex-direction: column;
-  padding: 4px;
-  border: 0;
-  border-radius: var(--kun-radius-md);
-  background: color-mix(in srgb, var(--ds-surface-card) 45%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 55%, transparent);
-  transition:
-    background-color 160ms ease,
-    box-shadow 160ms ease;
+  container: account-dock / inline-size;
+  margin-top: 4px;
 }
 
-.kun-account-dock:hover,
-.kun-account-dock:has(.kun-account-card[data-open]) {
-  background: color-mix(in srgb, var(--ds-surface-card) 88%, transparent);
-  box-shadow:
-    0 1px 2px rgb(16 24 40 / 0.06),
-    0 6px 16px rgb(16 24 40 / 0.06),
-    0 0 0 1px color-mix(in srgb, white 70%, transparent);
+.kun-account-updates:has(> .ds-sidebar-update-chip) {
+  margin-bottom: 6px;
 }
 
-[data-theme='dark'] .kun-account-dock {
-  box-shadow: none;
+/* The controls stay on the bottom track. Only the space for the identity folds. */
+.kun-account-dock-surface {
+  --portrait: clamp(36px, 14cqi, 48px);
+  --face-column: 0px;
+  --fold: 220ms cubic-bezier(0.25, 0.82, 0.26, 1);
+  display: grid;
+  grid-template-columns: var(--face-column) max-content minmax(0, 1fr);
+  grid-template-rows: 42px 32px;
+  padding: 8px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--ds-surface-card) 84%, transparent);
+  box-shadow: inset 0 0 0 1px var(--kun-hair-1), 0 2px 8px rgb(16 24 40 / 0.05);
+  transition: grid-template-rows var(--fold);
+}
+
+/* A signed-out user has no portrait in Focus, so use the full tool row in both states. */
+.kun-account-dock-surface:has(> [data-account='signed-in']) {
+  --face-column: calc(var(--portrait) + 14px);
+}
+
+.kun-account-dock[data-focus] .kun-account-dock-surface {
+  grid-template-rows: 0px 32px;
+  transition-delay: 55ms;
 }
 
 .kun-account-dock .kun-account-card {
-  height: 48px;
-  gap: 4px;
-  padding-right: 3px;
+  grid-area: 1 / 1 / 2 / -1;
+  min-height: 0;
+  height: auto;
+  margin: -8px;
+  padding: 8px 10px;
   border: 0;
-  border-radius: 12px;
-}
-
-/* The dock is already the surface; an open menu only tints the account row. */
-.kun-account-dock .kun-account-card[data-open],
-.kun-account-dock .kun-account-card[data-active] {
-  background: var(--ds-sidebar-row-hover);
+  background: none;
   box-shadow: none;
 }
 
 .kun-account-dock .kun-account-card-main {
-  padding-left: 6px;
+  padding: 0;
+}
+
+.kun-account-dock .kun-account-card[data-account='signed-in'] {
+  grid-row-end: 3;
+  padding-inline: 8px;
+}
+
+.kun-account-dock [data-account='signed-in'] .kun-account-card-main {
+  display: grid;
+  grid-template-columns: var(--face-column) minmax(0, 1fr) 32px;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: start;
+  gap: 0;
+  box-shadow: none;
+}
+
+.kun-account-dock [data-account='signed-in'] .kun-account-card-face {
+  align-self: center;
+  justify-self: center;
+  width: var(--portrait);
+  height: var(--portrait);
+  margin-right: 10px;
+  border-radius: 50%;
+  transition: width var(--fold), height var(--fold), box-shadow 140ms ease;
+}
+
+.kun-account-dock .kun-account-card-face > :is(.rooms-avatar, .kun-account-photo) {
+  max-width: 100%;
+  max-height: 100%;
+  clip-path: circle(50%);
 }
 
 .kun-account-dock .kun-account-presence {
-  box-shadow: 0 0 0 2px var(--ds-sidebar-row-active);
+  right: 0;
+  bottom: 0;
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 2px var(--ds-surface-card);
 }
 
-.kun-account-dock-settings {
-  flex: none;
+.kun-account-dock .kun-account-card-main:is(:hover, [aria-expanded='true']) .kun-account-card-face {
+  box-shadow: 0 0 0 4px var(--ds-sidebar-row-hover);
 }
 
-.kun-account-dock .kun-account-card:hover .kun-account-dock-settings {
-  color: var(--ds-text);
+.kun-account-dock .kun-account-card-main:focus-visible .kun-account-card-face {
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: 2px;
 }
 
-.kun-account-dock-bar {
-  margin-top: 3px;
-  padding: 4px 1px 0;
-  border-top: 1px solid var(--ds-sidebar-divider);
+.kun-account-dock .kun-account-card-name {
+  font-size: 14px;
+  line-height: 20px;
 }
 
-/* Focus mode: no frame, one quiet row; the face is the account entry. */
-.kun-account-focus-row {
-  padding: 0 2px;
+.kun-account-dock .kun-account-card-hint[data-tone='plain'] {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  line-height: 17px;
 }
 
-.kun-account-mini {
-  display: inline-flex;
-  flex: none;
+.kun-account-dock .kun-account-card-chevron {
+  justify-self: center;
+  margin-top: 10px;
+  color: var(--ds-text-muted);
 }
 
-.kun-account-mini-face {
-  position: relative;
-  display: inline-flex;
+.kun-account-dock [aria-expanded='true'] .kun-account-card-chevron {
+  transform: rotate(180deg);
+}
+
+.kun-account-dock :is(.kun-account-card-text, .kun-account-card-chevron) {
+  transition: opacity 130ms ease 70ms, visibility 130ms ease 70ms, transform 180ms ease;
+}
+
+.kun-account-dock [data-variant='mini'] :is(.kun-account-card-text, .kun-account-card-chevron) {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 70ms ease, visibility 70ms ease;
+}
+
+.kun-account-dock [data-variant='mini'] .kun-account-card-face {
   width: 32px;
   height: 32px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9px;
-  outline: none;
-  transition: background 0.15s ease;
+  transition-delay: 55ms, 55ms, 0s;
 }
 
-.kun-account-mini-face:hover,
-.kun-account-mini[data-open] .kun-account-mini-face {
+/* Both controls paint above the spanning account button, including while it folds. */
+.kun-account-dock .ds-focus-mode-switch {
+  grid-area: 2 / 2;
+  position: relative;
+  justify-self: start;
+  height: 32px;
+  max-width: calc(100cqi - var(--face-column) - 116px);
+  margin: 0 8px 0 -5px;
+  padding: 0 5px;
+  gap: 7px;
+  border: 0;
+  border-radius: var(--kun-radius-sm);
+  background: transparent;
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+.kun-account-dock .ds-focus-mode-switch:hover {
   background: var(--ds-sidebar-row-hover);
 }
 
-.kun-account-mini-face:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-accent) 30%, transparent);
+.kun-account-dock .ds-focus-mode-switch[aria-checked='true']:hover {
+  background: var(--ds-accent-soft);
 }
 
-.kun-account-mini .kun-account-presence {
-  right: 2px;
-  bottom: 2px;
-  width: 8px;
-  height: 8px;
-  box-shadow: 0 0 0 2px var(--ds-bg-sidebar);
+.kun-account-dock .ds-focus-mode-switch-long {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-[data-theme='dark'] .kun-account-dock {
-  background: color-mix(in srgb, var(--ds-surface-card) 55%, transparent);
-  box-shadow: inset 0 0 0 1px var(--kun-hair-1);
+.kun-account-dock .ds-focus-mode-switch-label {
+  display: none;
 }
 
-[data-theme='dark'] .kun-account-dock:hover,
-[data-theme='dark'] .kun-account-dock:has(.kun-account-card[data-open]) {
-  background: color-mix(in srgb, var(--ds-surface-card) 92%, transparent);
-  box-shadow: 0 0 0 1px var(--kun-hair-2);
+.kun-account-dock .ds-focus-mode-switch-track {
+  width: 28px;
+  height: 16px;
+}
+
+.kun-account-dock .ds-focus-mode-switch-thumb {
+  width: 12px;
+  height: 12px;
+}
+
+.kun-account-dock [aria-checked='true'] .ds-focus-mode-switch-thumb {
+  transform: translateX(12px);
+}
+
+.kun-account-dock-tools {
+  position: relative;
+  grid-area: 2 / 3;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  justify-items: center;
+}
+
+.kun-account-dock-tools::before {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  width: 1px;
+  height: 16px;
+  background: var(--ds-sidebar-divider);
+  content: '';
+}
+
+.kun-account-dock-tools :is([data-guided-tours-button], .ds-sidebar-icon-button) {
+  width: min(100%, 42px);
+  height: 32px;
+  min-width: 0;
+}
+
+.kun-account-dock-tools .ds-sidebar-icon-button:not(:hover, [aria-pressed='true']) {
+  color: var(--ds-text-muted);
+}
+
+@container account-dock (max-width: 324px) {
+  .kun-account-dock .ds-focus-mode-switch-long { display: none; }
+  .kun-account-dock .ds-focus-mode-switch-label { display: block; }
+}
+
+/* The default 304px sidebar leaves 276px after the frame's gutters. */
+@container account-dock (min-width: 266px) {
+  .kun-account-dock:lang(zh) .ds-focus-mode-switch-long { display: block; }
+  .kun-account-dock:lang(zh) .ds-focus-mode-switch-label { display: none; }
+}
+
+@container account-dock (max-width: 276px) {
+  .kun-account-dock .ds-focus-mode-switch { gap: 5px; padding-inline: 3px; margin-inline: -3px 6px; }
+}
+
+@container account-dock (max-width: 246px) {
+  .kun-account-dock .ds-focus-mode-switch-label { display: none; }
+  .kun-account-dock .ds-focus-mode-switch { padding: 0; margin: 0 6px 0 0; }
+  .kun-account-dock .kun-account-card-login { padding-inline: 6px; }
+  .kun-account-dock .kun-account-card-login svg { display: none; }
+}
+
+/* Below the usual drag limit the workbench can compress the sidebar to 180px. */
+@container account-dock (max-width: 198px) {
+  .kun-account-dock-surface { grid-template-rows: 42px 32px 32px; }
+  .kun-account-dock[data-focus] .kun-account-dock-surface { grid-template-rows: 0px 32px 32px; }
+  .kun-account-dock .ds-focus-mode-switch { grid-column: 2 / -1; max-width: 100%; }
+  .kun-account-dock .ds-focus-mode-switch-label { display: block; }
+  .kun-account-dock-tools { grid-area: 3 / 1 / 4 / -1; }
+  .kun-account-dock-tools::before { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kun-account-dock .kun-account-dock-surface,
+  .kun-account-dock .kun-account-card :is(.kun-account-card-face, .kun-account-card-text, .kun-account-card-chevron) {
+    transition: none;
+  }
 }

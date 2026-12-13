@@ -106,8 +106,8 @@ describe('normalizeCompatUsage', () => {
       }
     })).toMatchObject({
       billingKind: 'api',
-      costUsd: 1 + 2,
-      costCny: (1 + 2) * 7.2
+      valueEstimateUsd: 1 + 2,
+      valueEstimateCny: (1 + 2) * 7.2
     })
   })
 
@@ -127,8 +127,9 @@ describe('normalizeCompatUsage', () => {
       providerBaseUrl: 'https://api.deepseek.com',
       catalogPricing: { inputUsdPerMillion: 99, outputUsdPerMillion: 99 }
     })
-    expect(result.costUsd).toBeDefined()
-    expect(result.costUsd).not.toBe(99 + 99 * 0.5)
+    expect(result.costUsd).toBeUndefined()
+    expect(result.valueEstimateUsd).toBeDefined()
+    expect(result.valueEstimateUsd).not.toBe(99 + 99 * 0.5)
   })
 
   it('writes catalog pricing as a value estimate for subscription billing', () => {
@@ -144,7 +145,7 @@ describe('normalizeCompatUsage', () => {
     expect(result.valueEstimateCny).toBeCloseTo((1 + 2) * 7.2)
   })
 
-  it('does not write a value estimate for non-subscription billing', () => {
+  it('keeps explicit zero cost separate from the API equivalent' , () => {
     const result = normalizeCompatUsage({
       usage: { input_tokens: 1_000_000, output_tokens: 500_000 },
       model: 'custom-model',
@@ -152,7 +153,11 @@ describe('normalizeCompatUsage', () => {
       catalogPricing: { inputUsdPerMillion: 1, outputUsdPerMillion: 4 }
     })
     expect(result.billingKind).toBe('api')
-    expect(result.valueEstimateUsd).toBeUndefined()
-    expect(result.valueEstimateCny).toBeUndefined()
+    expect(result.costUsd).toBeUndefined()
+    expect(result.reportedCost).toBeUndefined()
+    expect(result.valueEstimateUsd).toBe(3)
+    expect(normalizeCompatUsage({ ...{ model: 'unknown', providerBaseUrl: 'https://gateway.example/v1' },
+      usage: { input_tokens: 100, output_tokens: 10, cost_usd: 0 }
+    })).toMatchObject({ reportedCost: { USD: 0 }, totalTokens: 110 })
   })
 })

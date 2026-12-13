@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
-import { ExternalLink, Search, Settings2 } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
+import { KubaiSearch as Search, KubaiSliders as Settings2 } from '../icons/kubai-main-icons'
 import { mcpEntriesFromConfig } from '../workbench/mcp-skills-panel-model'
 
 /** Navigation event the workbench listens for to open the Plugins page. */

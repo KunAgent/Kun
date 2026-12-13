@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactElement } from 'react'
-import { Check, CheckCircle2, ListChecks, Send, Sparkles } from 'lucide-react'
+import { Check, CheckCircle2, ListChecks } from 'lucide-react'
+import { KubaiSend as Send, KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
 import { useTopicBriefStore } from '../../topic-brief/topic-brief-store'

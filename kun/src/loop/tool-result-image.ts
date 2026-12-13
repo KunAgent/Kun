@@ -1,4 +1,5 @@
 import type { TurnItem } from '../contracts/items.js'
+import { isRecord } from '../shared/value-utils.js'
 
 /**
  * Shared helpers for routing images returned by tools (the `read` tool
@@ -50,10 +51,6 @@ type TransientBrowserUseOutput = {
 }
 
 const transientBrowserUseOutputs = new Map<string, TransientBrowserUseOutput>()
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
 
 export function prepareBrowserUseToolResultForPersistence(item: TurnItem): TurnItem {
   if (

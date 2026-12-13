@@ -56,10 +56,6 @@ export {
   type AntigravityCliRuntimeDeps
 } from '../runtime/antigravity/antigravity-cli-runtime.js'
 export {
-  createCursorSdkRuntime,
-  type CursorSdkRuntimeFactoryDeps
-} from '../runtime/cursor/cursor-sdk-runtime-factory.js'
-export {
   composeDelegatedTurnRuntimes,
   ReplaceableDelegatedTurnRuntime
 } from '../runtime/delegated-turn-runtime.js'

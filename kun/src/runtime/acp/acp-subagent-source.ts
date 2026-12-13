@@ -5,6 +5,7 @@ export function acpSubagentSource(harnessId: string): ExternalSubagentSource | u
   switch (harnessId) {
     case 'opencode':
     case 'opencode2':
+    case 'antigravity':
     case 'codemaker':
     case 'devin':
       return harnessId

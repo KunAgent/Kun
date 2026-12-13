@@ -81,7 +81,9 @@ export function openAcpGuidance(
 export function startAcpTurnCompanions(input: AcpTurnCompanionsInput): AcpTurnCompanions {
   const usageDraft = (call: OpenCodeCallUsage): RuntimeEventDraft => ({
     kind: 'usage', threadId: input.threadId, turnId: input.turnId, model: input.model,
-    source: 'harness-reported', harnessId: input.harnessId, usage: call.usage
+    source: 'harness-reported', harnessId: input.harnessId,
+    usageCheckpoint: { mode: 'increment', id: JSON.stringify([input.acpSessionId, call.messageId]) },
+    usage: call.usage
   })
   const reader = {
     acpSessionId: input.acpSessionId,

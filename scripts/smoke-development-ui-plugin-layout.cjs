@@ -2,10 +2,16 @@
 
 'use strict'
 
+const {
+  argumentValue,
+  availablePort,
+  isPortOpen,
+  positiveIntegerArgument,
+  waitForPortOpen
+} = require('./lib/smoke-process-utils.cjs')
 const { spawn } = require('node:child_process')
 const { existsSync } = require('node:fs')
 const { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } = require('node:fs/promises')
-const { createConnection, createServer } = require('node:net')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
 const { _electron } = require('playwright-core')
@@ -602,48 +608,6 @@ async function waitForNarrowPresentationHidden(workbench, id, timeoutMs) {
   }, id, { timeout: timeoutMs })
 }
 
-async function availablePort() {
-  const server = createServer()
-  await new Promise((resolvePromise, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolvePromise)
-  })
-  const address = server.address()
-  const port = typeof address === 'object' && address ? address.port : 0
-  await new Promise((resolvePromise, reject) => {
-    server.close((error) => error ? reject(error) : resolvePromise())
-  })
-  if (!port) throw new Error('Could not allocate a development UI Plugin layout smoke port')
-  return port
-}
-
-async function waitForPortOpen(port, timeoutMs, state) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (state().exited) throw new Error(`Renderer development server exited before port ${port} opened`)
-    if (await isPortOpen(port)) return
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
-  }
-  throw new Error(`Timed out waiting for renderer development server on port ${port}`)
-}
-
-function isPortOpen(port) {
-  return new Promise((resolvePromise) => {
-    const socket = createConnection({ host: '127.0.0.1', port })
-    let settled = false
-    const finish = (open) => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      resolvePromise(open)
-    }
-    socket.setTimeout(250, () => finish(false))
-    socket.once('connect', () => finish(true))
-    socket.once('error', () => finish(false))
-    socket.unref()
-  })
-}
-
 function processState(child) {
   return {
     exited: child.exitCode !== null || child.signalCode !== null || child.killed,
@@ -666,22 +630,6 @@ function commaSeparatedIdsArgument(name) {
 function requiredArgumentValue(name) {
   const value = argumentValue(name)
   if (value === undefined) throw new Error(`${name} is required`)
-  return value
-}
-
-function argumentValue(name) {
-  const index = process.argv.indexOf(name)
-  if (index < 0) return undefined
-  const value = process.argv[index + 1]
-  if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`)
-  return value
-}
-
-function positiveIntegerArgument(name, fallback) {
-  const raw = argumentValue(name)
-  if (raw === undefined) return fallback
-  const value = Number(raw)
-  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`)
   return value
 }
 

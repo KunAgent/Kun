@@ -335,13 +335,13 @@ export function useWorkbenchFileTreeController({
     setRightPanelMode(BUILTIN_RIGHT_PANEL_IDS.files)
   }
 
-  function previewWorkspaceFileFromSidebar(path: string, workspaceRootOverride?: string): void {
+  function previewWorkspaceFileFromSidebar(path: string, workspaceRootOverride?: string, edit = false): void {
     const requestedWorkspace = normalizeWorkspaceRoot(workspaceRootOverride || '') ||
       owningComposerWorkspaceRoot(path, [fileTreeWorkspaceRoot, ...extraWorkspaceRoots]) ||
       fileTreeWorkspaceRoot
     const workspace = allowedFileTreeRoots.get(workspaceRootScopeKey(requestedWorkspace))
     if (!workspace) return
-    openWorkspaceFilePreviewTarget({ path, workspaceRoot: workspace })
+    openWorkspaceFilePreviewTarget({ path, workspaceRoot: workspace, ...(edit ? { editRequest: { kind: 'create' } } : {}) })
   }
 
   function closeWorkspaceFilePreviewTarget(target: WorkspaceFileTarget): void {

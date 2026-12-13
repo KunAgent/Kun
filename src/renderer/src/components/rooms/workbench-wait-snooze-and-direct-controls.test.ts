@@ -129,6 +129,16 @@ afterEach(() => {
 })
 
 describe('Workbench waiting/snooze, direct Look Around / Mail Hold, and Memory Tidy-Up', () => {
+  it('distinguishes connection loss from provider limits and keeps retry and stop available', async () => {
+    mocks.workbenchClient.get.mockResolvedValue(link({ waitReason: 'disconnect', waitDetail: undefined }))
+    await act(async () => { root.render(createElement(RoomWorkbenchTaskCard, { room, message: cardMessage })) })
+    expect(host.textContent).toContain('Waiting to reconnect')
+    expect(host.textContent).toContain('Retrying in the same session at')
+    expect(host.textContent).not.toContain('Usage limit reached')
+    expect(findButton('Resume now')).toBeTruthy()
+    expect(findButton('Stop')).toBeTruthy()
+  })
+
   it('renders waiting status with Resume now and Snooze/Unsnooze controls on RoomWorkbenchTaskCard', async () => {
     const waitingLink = link()
     mocks.workbenchClient.get.mockResolvedValue(waitingLink)

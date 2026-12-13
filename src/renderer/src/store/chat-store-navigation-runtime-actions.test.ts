@@ -6,7 +6,7 @@ import {
   OFFLINE_RUNTIME_PROBE_INTERVAL_MS
 } from './chat-store-schedulers'
 import { markAppQuitting, resetAppQuittingForTests } from '../lib/app-quitting'
-import { createNavigationRuntimeActions } from './chat-store-navigation-runtime-actions'
+import { createNavigationRuntimeActions } from './chat-store-navigation-actions'
 
 const registryMock = vi.hoisted(() => ({
   getProvider: vi.fn()

@@ -10,6 +10,7 @@
  */
 import { JsonlTransport } from './jsonl-transport.js'
 import { HarnessTransportError } from './harness-session.js'
+import { asRecord } from '../shared/value-utils.js'
 
 export const JSONRPC_DEFAULT_TIMEOUT_MS = 30_000
 
@@ -29,12 +30,6 @@ type PendingRequest = {
   resolve: (value: unknown) => void
   reject: (error: unknown) => void
   timer: ReturnType<typeof setTimeout>
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
 }
 
 export class JsonRpcPeer {

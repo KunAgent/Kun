@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { AlertTriangle, ArrowUpRight, Workflow, X } from 'lucide-react'
+import { ArrowUpRight, X } from 'lucide-react'
+import { KubaiAlertTriangle as AlertTriangle, KubaiWorkflow as Workflow } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { GraphChildRuntime, GraphPlanningDraftView, GraphRun } from '../../graph/graph-types'
 import { TrayButton, TraySegmentContent, TraySheetHeader } from './composer-tray/tray-primitives'

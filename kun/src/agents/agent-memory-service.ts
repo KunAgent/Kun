@@ -7,7 +7,9 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { MemoryCreateRequest, MemoryUpdateRequest, type MemoryRecord } from '../contracts/memory.js'
 import type { MemoryStore, MemoryListFilter } from '../memory/memory-store.js'
-import type { AgentMemoryAccess } from '../memory/agent-memory-scope.js'
+import { normalizeCodeProject, type AgentMemoryAccess } from '../memory/agent-memory-scope.js'
+import { codeMemoryRuntime, privateCodeRoom } from './code-memory-access.js'
+import { pathWithin } from '../workbench-bridge/directory.js'
 import { containsCredentialLikeData, containsTransientRequest } from '../memory/memory-distillation.js'
 import { canonicalMemoryHash } from '../memory/memory-record-normalizer.js'
 import { RoomStoreConflictError } from '../rooms/room-store.js'
@@ -18,7 +20,7 @@ import { agentStableId } from './agent-identity-service.js'
 
 const Id = z.string().min(1).max(128)
 export const AgentMemoryWrite = z.object({
-  clientRequestId: Id, conversationId: Id, sourceMessageIds: z.array(Id).min(1).max(8),
+  clientRequestId: Id, conversationId: Id, sourceMessageIds: z.array(Id).max(8).default([]),
   content: z.string().trim().min(1).max(4000), type: z.enum(['fact', 'preference', 'decision', 'episode', 'relationship', 'insight']).default('fact'),
   shared: z.boolean().default(false)
 }).strict()
@@ -123,16 +125,39 @@ export class AgentMemoryService {
   }
   async create(agentId: string, raw: unknown) {
     const input = AgentMemoryWrite.parse(raw)
-    await this.agents.active(agentId)
+    const agent = await this.agents.active(agentId)
+    if (agent.executor) throw new RoomStoreConflictError('External coding Agents do not store Kun long-term memory')
     if (!await this.available()) throw new RoomStoreConflictError('agent memory is disabled')
-    const sources = await this.evidence(agentId, input.conversationId, input.sourceMessageIds)
-    const conversation = (await this.agents.store.get<Room>('room', input.conversationId))!.value
+    const roomRow = await this.agents.store.get<Room>('room', input.conversationId)
+    if (!roomRow || !roomRow.value.members.some((member) => member.participantAgentId === agentId && !member.removedAt)) {
+      throw new Error('agent memory source conversation not found')
+    }
+    const conversation = roomRow.value
+    let sources
     let sourceHandoffId: string | undefined
-    if (conversation.conversationKind === 'agent_agent') {
-      const messages = await Promise.all(input.sourceMessageIds.map((id) => this.agents.store.get<RoomMessage>('message', id)))
-      const scopes = new Set(messages.map((row) => row?.value.handoffId))
-      if (scopes.size !== 1 || !messages[0]?.value.handoffId) throw new RoomStoreConflictError('memory cannot mix different handoff scopes')
-      sourceHandoffId = messages[0].value.handoffId
+    if (input.sourceMessageIds.length > 0) {
+      sources = await this.evidence(agentId, input.conversationId, input.sourceMessageIds)
+      if (conversation.conversationKind === 'agent_agent') {
+        const messages = await Promise.all(input.sourceMessageIds.map((id) => this.agents.store.get<RoomMessage>('message', id)))
+        const scopes = new Set(messages.map((row) => row?.value.handoffId))
+        if (scopes.size !== 1 || !messages[0]?.value.handoffId) throw new RoomStoreConflictError('memory cannot mix different handoff scopes')
+        sourceHandoffId = messages[0].value.handoffId
+      }
+    } else {
+      if (conversation.conversationKind === 'agent_agent') {
+        throw new RoomStoreConflictError('memory in agent pair conversation requires source messages')
+      }
+      if (containsTransientRequest(input.content)) {
+        throw new RoomStoreConflictError('transient request cannot be saved as durable memory')
+      }
+      sources = [{
+        id: agentStableId('mem-user-note', agentId, input.clientRequestId),
+        kind: 'user' as const,
+        locator: 'room:' + input.conversationId + '/note:' + input.clientRequestId,
+        excerpt: input.content.slice(0, 512),
+        contentHash: createHash('sha256').update(input.content).digest('hex'),
+        trust: 'explicit-user' as const
+      }]
     }
     if (containsCredentialLikeData({ content: input.content, type: input.type, confidence: 1, importance: .5, observedAt: new Date().toISOString(), tags: [], sources })) {
       throw new RoomStoreConflictError('credential-like content cannot be saved as memory')
@@ -173,10 +198,26 @@ export class AgentMemoryService {
   }
   async recoverEdits() { return recoverAgentMemoryEdits(this) }
 
+  async authorizedCodeProject(agentId: string, conversationId: string, project?: string) {
+    const root = normalizeCodeProject(project)
+    if (!root) return undefined
+    try {
+      const rooms = codeMemoryRuntime(this)
+      await privateCodeRoom(rooms, agentId, conversationId)
+      const { policy, allowedRoots } = await rooms.workbench.agentScope(agentId)
+      if (policy.code === 'off' || allowedRoots && !allowedRoots.some((path) => pathWithin(path, root))) return undefined
+      if (!(await rooms.workbench.directory.get()).codeProjects.some((path) => normalizeCodeProject(path) === root)) return undefined
+      if (normalizeCodeProject(await rooms.workbench.resolveDirectory(root)) !== root) return undefined
+      const agent = await this.agents.active(agentId)
+      if (!agent.executor && agent.memory.readEnabled && await this.available()) return root
+    } catch { /* Missing room, workspace or live grant: never infer one from a snapshot. */ }
+    return undefined
+  }
   async context(agentId: string, conversationId: string, query: string, project?: string, handoffId?: string, byteBudget = 4000, taskId?: string) {
     const agent = await this.agents.get(agentId)
     if (!agent.memory.readEnabled || !await this.available()) return { records: [], text: '' }
-    const access: AgentMemoryAccess = { agentId, conversationId, handoffId, taskId }
+    const access: AgentMemoryAccess = { agentId, conversationId, handoffId, taskId,
+      excludeCode: !await this.authorizedCodeProject(agentId, conversationId, project) }
     const records = await this.store().retrieve({ agent: access, project, query: query.slice(0, 4096),
       limit: 8, promptCharacterBudget: 4000 })
     while (records.length && Buffer.byteLength(formatMemoryReferenceBlock(records, Date.now())) > byteBudget) records.pop()

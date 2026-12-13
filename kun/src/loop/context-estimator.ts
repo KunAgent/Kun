@@ -55,13 +55,21 @@ export class ContextEstimator {
         asciiRun = 0
       }
     }
-    for (const char of text) {
-      if (char.charCodeAt(0) <= 0x7f) {
+    const length = text.length
+    for (let index = 0; index < length; index += 1) {
+      const code = text.charCodeAt(index)
+      if (code <= 0x7f) {
         asciiRun += 1
         continue
       }
       flushAscii()
-      tokens += isCombiningMark(char) ? 0 : 1
+      if (code >= 0xd800 && code <= 0xdbff && index + 1 < length) {
+        const low = text.charCodeAt(index + 1)
+        if (low >= 0xdc00 && low <= 0xdfff) index += 1
+        tokens += 1
+        continue
+      }
+      if (!isCombiningMarkCode(code)) tokens += 1
     }
     flushAscii()
     return tokens
@@ -99,6 +107,6 @@ export class ContextEstimator {
   }
 }
 
-function isCombiningMark(char: string): boolean {
-  return /[\u0300-\u036f\ufe00-\ufe0f]/u.test(char)
+function isCombiningMarkCode(code: number): boolean {
+  return (code >= 0x0300 && code <= 0x036f) || (code >= 0xfe00 && code <= 0xfe0f)
 }

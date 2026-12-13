@@ -4,24 +4,7 @@ import {
   type AppSettingsV1,
   type ModelProviderProfileV1
 } from '../shared/app-settings'
-import {
-  classifyProviderQuotaProbe,
-  listProviderQuotas,
-  parseDeepSeekQuota,
-  parseKimiCodeQuota,
-  parseMiniMaxQuota,
-  parseMoonshotQuota,
-  parseOpenAiQuota,
-  parseOpenRouterQuota,
-  parseZaiQuota
-} from './provider-quota'
-import {
-  parseClaudeSubscriptionQuota,
-  parseCodexSubscriptionQuota,
-  parseCursorSubscriptionQuota,
-  parseGrokSubscriptionQuota,
-  parseGoogleCodeAssistQuota
-} from './provider-subscription-quota'
+import { classifyProviderQuotaProbe, listProviderQuotas } from './provider-quota'
 
 function provider(
   id: string,

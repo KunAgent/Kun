@@ -267,7 +267,7 @@ describe('daily usage service', () => {
     expect(response.totals.cache_hit_rate).toBeNull()
   })
 
-  it('does not treat cachedTokens-only usage as cache hits in aggregate buckets', () => {
+  it('aggregates cachedTokens-only usage as cached tokens in aggregate buckets', () => {
     const cachedTokensOnly = usage({
       cachedTokens: 42,
       cacheHitTokens: undefined,
@@ -306,9 +306,9 @@ describe('daily usage service', () => {
       modelResponse.buckets[0],
       modelResponse.totals
     ]) {
-      expect(counters?.cached_tokens).toBe(0)
+      expect(counters?.cached_tokens).toBe(42)
       expect(counters?.cache_miss_tokens).toBe(0)
-      expect(counters?.cache_hit_rate).toBeNull()
+      expect(counters?.cache_hit_rate).toBe(1)
     }
   })
 
@@ -527,7 +527,7 @@ describe('daily usage service', () => {
     expect(response.buckets[0]).toMatchObject({
       value_estimate_coverage: 'partial',
       value_estimate_priced_requests: 1,
-      value_estimate_unpriced_requests: 1
+      value_estimate_unpriced_requests: 2
     })
     expect(response.buckets[0]?.value_estimate_usd).toBeGreaterThan(0)
     expect(response.buckets[0]).toMatchObject({ cost_usd: 0.3, cost_cny: 2.16 })
@@ -604,6 +604,7 @@ describe('daily usage service', () => {
           actualProviderId: 'openai-api',
           actualModelId: 'gpt-5.4-mini',
           billingKind: 'api',
+          reportedCost: { USD: 0.2 },
           costUsd: 0.2,
           costCny: undefined
         })

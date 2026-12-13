@@ -5,6 +5,7 @@ const { readFile } = require('node:fs/promises')
 const { join, resolve } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { homedir } = require('node:os')
+const { xGrokModelReply } = require('./smoke-x-grok.cjs')
 
 // A loopback model-only fixture. It never creates Rooms/Agents/requests.
 // Real mode forwards isolated prompts using the existing configured DeepSeek account.
@@ -103,7 +104,8 @@ async function startDirectModel({ real = false } = {}) {
         const command = artifact ? { path: 'workspace-evidence.txt', content: 'Saved personal workspace artifact v1\n' } : external ? { path: Buffer.from(external[1], 'base64url').toString(), content: 'external verified\n' } : prompt.includes('PROJECT_FILE') ? { path: 'project-result.txt', content: 'project verified\n' } :
           prompt.includes('UPDATE_FILE') ? { path: 'hello.txt', content: 'updated by Kun\n' } :
           prompt.includes('CREATE_FILE') ? { path: 'hello.txt', content: 'hello from Kun\n' } : undefined
-        const outgoing = browserUrl
+        const xReply = xGrokModelReply(prompt, body.tools ?? [], succeeded, afterIntent.filter((item) => item.role === 'tool'))
+        const outgoing = xReply ?? (browserUrl
           ? !started ? { name: 'send_im_message', args: { text: 'Opening the isolated browser evidence page.', phase: 'start' } }
             : !succeeded('browser_use') ? { name: 'browser_use', args: { action: 'open', url: browserUrl } }
               : !finished ? { name: 'send_im_message', args: { text: 'Browser evidence inspected.', phase: 'final' } } : null
@@ -116,7 +118,7 @@ async function startDirectModel({ real = false } = {}) {
             : !wrote ? { name: 'write', args: command }
               : !finished ? { name: 'send_im_message', args: { text: '文件已完成，并保存在当前工作目录。', phase: 'final',
                 ...(artifact ? { attachments: [{ path: 'workspace-evidence.txt' }] } : {}) } } : null
-          : !finished ? { name: 'send_im_message', args: { text: content, phase: 'final' } } : null
+          : !finished ? { name: 'send_im_message', args: { text: content, phase: 'final' } } : null)
         if (outgoing) tool = { id: 'call_' + stats.calls, type: 'function', function: { name: outgoing.name, arguments: JSON.stringify(outgoing.args) } }
       }
       if (wrote && !review && !memory) content = /denied|not allowed/i.test(JSON.stringify(messages.findLast((item) => item.role === 'tool')?.content)) ? '这一步已被拒绝，未修改文件。' : '文件已完成，并保存在当前工作目录。'
@@ -139,6 +141,7 @@ async function startDirectModel({ real = false } = {}) {
       response.write('data: ' + JSON.stringify({ choices: [], usage: { prompt_tokens: 30, completion_tokens: 15, total_tokens: 45 } }) + '\n\n')
       response.end('data: [DONE]\n\n')
     } catch (error) {
+      if (!real && lastPrompt.includes('GROK_X_SMOKE_')) stats.xGrokFixtureError = String(error)
       if (!response.destroyed) { response.writeHead(500); response.end(JSON.stringify({ error: { message: real ? 'Real model request failed' : String(error) } })) }
     }
   })

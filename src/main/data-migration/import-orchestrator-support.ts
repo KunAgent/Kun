@@ -1,7 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
-import type { AppSettingsV1 } from '../../shared/app-settings'
+import { createHash } from 'node:crypto'
 import {
   DATA_MIGRATION_MAX_METADATA_BYTES,
   DataMigrationThreadCatalogEntrySchema,
@@ -10,45 +7,20 @@ import {
   type DataMigrationManifestV1,
   type DataMigrationPackageEntry,
   type DataMigrationProgress,
-  type DataMigrationReport,
   type DataMigrationThreadCatalogEntry,
   type DataMigrationWorkspaceCatalogEntry,
-  type PackageRelativePath,
   parsePackageRelativePath
 } from '../../shared/data-migration'
-import { DataMigrationErrorSchema } from '../../shared/data-migration'
 import type { JsonSettingsStore } from '../settings-store'
 import {
-  applyPortableSettingsMigration,
-  assertNoImportedTrustOrSecrets,
-  importDisabledAutomations,
-  importedWorkspaceTrustResets,
-  restoreSemanticRendererState,
   type ImportedWorkspaceTrustReset,
   type RestoredRendererState
 } from './application-state-migration'
 import {
-  DEFAULT_KUNPACK_INSPECTION_BUDGET,
-  validateKunpackArchiveDirectory,
-  validateKunpackLinkMetadata
-} from './archive-security'
-import { portableSettingsForMigration } from './export-inventory'
-import {
-  buildDataMigrationImportPlan,
-  probeDestinationFileSystem,
-  revalidateDataMigrationImportPlan
-} from './import-planner'
-import {
-  DataMigrationImportTransactionCoordinator,
-  type ImportApplicationMutationStep,
   type RuntimeMigrationCommitResult,
-  type RuntimeMigrationTransactionClient,
-  type StagedWorkspaceCommit
+  type RuntimeMigrationTransactionClient
 } from './import-transaction'
-import { verifyKunpackPackage } from './kunpack-container'
-import { extractZip64ArchiveEntries, readZip64Directory, readZip64EntryBuffer } from './kunpack-zip'
-import type { MigrationJournalStore } from './transaction-journal'
-import { stageWorkspaceImport } from './workspace-staging'
+import { readZip64EntryBuffer } from './kunpack-zip'
 
 export type KunpackCatalogs = {
   workspaces: DataMigrationWorkspaceCatalogEntry[]

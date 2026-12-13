@@ -1,67 +1,23 @@
-import { createHash, randomUUID } from 'node:crypto'
-import {
-  constants,
-  createReadStream
-} from 'node:fs'
-import {
-  chmod,
-  copyFile,
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  readlink,
-  realpath,
-  rename,
-  rm,
-  stat,
-  symlink,
-  unlink,
-  utimes,
-  writeFile
-} from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { lstat, realpath } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import {
   STORAGE_RELOCATION_SCHEMA_VERSION,
-  STORAGE_RELOCATION_PROGRESS_MESSAGE_MAX_LENGTH,
   StorageRelocationOperationJournalSchema,
   StorageRelocationPreflightPlanSchema,
-  StorageRelocationProgressSchema,
   StorageRelocationStatusSchema,
-  isStorageRelocationPhaseTransitionAllowed,
-  storageRelocationRequiredBytes,
-  type StorageRelocationActiveWork,
-  type StorageRelocationError,
   type StorageRelocationOperationJournal,
-  type StorageRelocationPhase,
   type StorageRelocationPreflightPlan,
-  type StorageRelocationProgress,
-  type StorageRelocationReport,
-  type StorageRelocationRoot,
-  type StorageRelocationRootName,
   type StorageRelocationStatus
 } from '../../shared/storage-relocation'
 import {
-  STORAGE_RELOCATION_OWNERSHIP_MARKER,
   STORAGE_RELOCATION_ROOT_NAMES,
   backupRootPath,
-  copyWindowsAcls,
-  hardenStorageDestinationAcl,
-  inspectStorageRoot,
-  inspectWindowsVolume,
   stagingRootPath,
   storageLogicalRoot,
   targetRootPath,
   uniqueSourceBytes,
-  validateDestinationPath,
-  type StorageRelocationVolumeInfo,
-  type StorageTreeInventory
+  validateDestinationPath
 } from './paths'
-import {
-  StorageRelocationStore,
-  type StorageRelocationLocationRecord
-} from './store'
 
 import { StorageRelocationEngineCore } from './engine-core'
 import {
@@ -177,7 +133,19 @@ export class StorageRelocationEngine extends StorageRelocationEngineCore {
       throw relocationError('operation_conflict', 'Another storage relocation is already pending.')
     }
     const requestedPlan = StorageRelocationPreflightPlanSchema.parse(rawPlan)
-    const currentPlan = await this.createPlan(requestedPlan.kind, requestedPlan.destinationRoot)
+    const destination = validateDestinationPath({
+      destinationRoot: requestedPlan.destinationRoot,
+      homeDir: this.options.homeDir,
+      userDataPath: this.options.userDataPath,
+      installPath: this.options.installPath,
+      restoreDefault: requestedPlan.kind === 'restore-default'
+    })
+    if (requestedPlan.kind === 'move') {
+      await assertEmptyOrMissing(destination)
+    } else if (!(await this.store.readLocation())) {
+      throw relocationError('invalid_destination', 'Kun data is already in the default location.')
+    }
+    const currentPlan = await this.createPlan(requestedPlan.kind, destination)
     const plan = StorageRelocationPreflightPlanSchema.parse({
       ...currentPlan,
       operationId: requestedPlan.operationId

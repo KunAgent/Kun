@@ -110,15 +110,27 @@ test('native Windows recovery, speech and path boundaries run independently and 
   assert.deepEqual(workflow.permissions, { contents: 'read', 'pull-requests': 'read' })
   assert.equal(recovery.permissions, undefined)
   for (const step of recovery.steps) assert.equal(step['continue-on-error'], undefined)
-  for (const [name, file] of [
-    ['Test Windows update rollback failpoints', 'transaction'],
-    ['Test Windows installer recovery safety', 'recovery-safety']
+  for (const [name, args] of [
+    ['Test Windows update rollback failpoints', [
+      'src/main/windows-installer-migration.transaction.test.ts',
+      'src/main/windows-installer-migration.restart.test.ts',
+      'src/main/windows-installer-file-contention.test.ts',
+      'src/main/windows-installer-pending-lease.test.ts',
+      '--no-file-parallelism'
+    ]],
+    ['Test Windows installer recovery safety and Runtime integrity', [
+      '--no-file-parallelism',
+      'src/main/windows-installer-migration.recovery-safety.test.ts',
+      'src/main/windows-installer-migration.payload-backup.test.ts',
+      'src/main/windows-installer-migration.runtime-integrity.test.ts'
+    ]],
+    ['Test Windows Colab OpenSSH paths', [
+      'src/main/colab/colab-playground-guards.test.ts',
+      'src/main/colab/colab-port-forward-manager.test.ts'
+    ]]
   ]) {
     const step = stepByName(recovery, name)
-    const extra = file === 'recovery-safety'
-      ? ' src/main/windows-installer-migration.payload-backup.test.ts'
-      : ' src/main/windows-installer-migration.restart.test.ts src/main/windows-installer-file-contention.test.ts src/main/windows-installer-pending-lease.test.ts --no-file-parallelism'
-    assert.equal(step.run, `npx vitest run src/main/windows-installer-migration.${file}.test.ts${extra}`)
+    assert.equal(step.run.trim(), `npx vitest run ${args.join(' ')}`)
     assert.equal(step.if, undefined)
   }
   const boundaryName = 'Test native Windows file path boundaries'

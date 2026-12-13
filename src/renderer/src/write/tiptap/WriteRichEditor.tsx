@@ -6,8 +6,7 @@ import {
   useRef,
   useState,
   type MutableRefObject,
-  type ReactElement,
-  type ReactNode
+  type ReactElement
 } from 'react'
 import { Editor, Extension, type AnyExtension } from '@tiptap/core'
 import { useTranslation } from 'react-i18next'
@@ -21,9 +20,6 @@ import type { WriteBlockType } from '../block-type'
 import type { WriteInlineFormatKind } from '../inline-format'
 import type { WriteRecentEdit } from '../recent-edits'
 import { buildWriteRichExtensions, workCodecSchema } from './markdown-manager'
-import {
-  buildWriteRichMarkdownProjection
-} from './markdown-projection'
 import { selectionStateFromEditor } from './rich-selection-state'
 import {
   createWorkDocContext,
@@ -296,6 +292,7 @@ export function WriteRichEditor({
     }
     const extensions: AnyExtension[] = buildWriteRichExtensions({
       getFilePath: () => filePathRef.current,
+      getWorkspaceRoot: () => workspaceRootRef.current,
       image: WriteLocalImage.configure({
         getFilePath: () => filePathRef.current,
         getWorkspaceRoot: () => workspaceRootRef.current
@@ -366,7 +363,8 @@ export function WriteRichEditor({
         }),
         WriteSelectionHold,
         WriteDiffReview.configure({
-          getFilePath: () => filePathRef.current
+          getFilePath: () => filePathRef.current,
+          getWorkspaceRoot: () => workspaceRootRef.current
         }),
         ...(requirementBadges ? [SddRequirementBadges] : []),
         NodeRange.configure({ depth: undefined, key: 'Shift' }),

@@ -85,14 +85,14 @@ describe('Manager transport recovery', () => {
       const fetchImpl = vi.fn((_url: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
       }))
-      const pending = requestManagerJson(manager, '/v1/documents/settings', {
+      const pending = requestManagerJson(manager, '/v1/documents/private-key?cursor=private-query', {
         fetch: fetchImpl as typeof globalThis.fetch,
         timeoutMs: 25
       })
       const rejected = expect(pending).rejects.toMatchObject({
         name: 'ServiceManagerTransportError',
         kind: 'timeout',
-        message: 'Kun Service Manager connection failed (timeout; 25ms).'
+        message: 'Kun Service Manager connection failed (timeout; 25ms). GET /v1/documents/:key elapsed=25ms attempt=1'
       })
       await vi.advanceTimersByTimeAsync(25)
       await rejected

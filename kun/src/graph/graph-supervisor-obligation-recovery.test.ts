@@ -223,10 +223,6 @@ function onlyObligation(run: GraphRunV1): GraphSupervisionObligationV1 {
   return run.supervisionObligations[0]!
 }
 
-async function durableEventTypes(store: FileGraphRunStore): Promise<string[]> {
-  return (await store.events('run_obligation', 0)).map((event) => event.event.type)
-}
-
 function expectDurableLiveness(run: GraphRunV1, nowMs: number): void {
   for (const obligation of run.supervisionObligations) {
     if (!graphSupervisionObligationIsActionable(run, obligation)) continue

@@ -2,23 +2,8 @@ import { createHash } from 'node:crypto'
 import { resolve, relative, isAbsolute } from 'node:path'
 import { isPublicRuntimeEvent, type RuntimeEvent } from '../contracts/events.js'
 import type { TurnItem } from '../contracts/items.js'
-import type {
-  ExtensionAgentProfileSnapshot,
-  ExtensionRunBudget,
-  ExtensionThreadVisibility,
-  ExtensionToolCatalogEpoch,
-  ThreadRecord,
-  ThreadSummary
-} from '../contracts/threads.js'
-import type { UsageSnapshot } from '../contracts/usage.js'
+import type { ExtensionRunBudget, ThreadRecord } from '../contracts/threads.js'
 import type { ExtensionProviderBinding } from '../contracts/extension-providers.js'
-import type { EventBus } from '../ports/event-bus.js'
-import type { SessionStore } from '../ports/session-store.js'
-import type { ThreadService } from './thread-service.js'
-import { TurnConflictError, type TurnService } from './turn-service.js'
-import type {
-  ExtensionAgentProfileRegistry
-} from './extension-agent-profile-registry.js'
 import { DEFAULT_BUDGET, type ExtensionAgentEvent, type ExtensionAgentRunStatus, type ExtensionOwnedThread, type ExtensionPrincipal, MAXIMUM_BUDGET } from './extension-agent-service-contracts.js'
 import { ExtensionBrokerError } from './extension-agent-service-event-usage.js'
 

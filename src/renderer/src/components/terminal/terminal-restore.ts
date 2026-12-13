@@ -70,9 +70,3 @@ export function loadTerminalSnapshot(key: string): TerminalSnapshot | null {
   return readStore()[key] ?? null
 }
 
-export function dropTerminalSnapshot(key: string): void {
-  const store = readStore()
-  if (!(key in store)) return
-  delete store[key]
-  writeStore(store)
-}

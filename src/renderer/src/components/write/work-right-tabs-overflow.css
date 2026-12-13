@@ -1,0 +1,100 @@
+[data-work-tabs-fade] {
+  mask-image: linear-gradient(90deg, black 93%, transparent);
+}
+
+.work-tabs-trigger[aria-expanded='true'] {
+  color: var(--ds-text);
+  background: color-mix(in srgb, var(--ds-text) 8%, transparent);
+}
+
+.work-tabs-trigger[aria-expanded='true'] svg { transform: rotate(180deg); }
+
+.work-tabs-menu {
+  position: fixed;
+  z-index: 1100; /* Match the other useComposerPickerPopover portals. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 5px;
+  border: 1px solid var(--ds-border);
+  border-radius: 12px;
+  background: var(--ds-surface-card);
+  color: var(--ds-text);
+  box-shadow: var(--ds-shadow-overlay);
+  font-size: 13px;
+}
+
+.work-tabs-menu__header,
+.work-tabs-menu__select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+}
+
+.work-tabs-menu__header {
+  flex: 0 0 27px;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ds-text-faint);
+}
+
+.work-tabs-menu__row {
+  position: relative;
+  border-radius: 7px;
+}
+
+.work-tabs-menu__row:hover,
+.work-tabs-menu__row:has(:focus-visible) { background: var(--ds-surface-hover); }
+
+.work-tabs-menu__select {
+  width: 100%;
+  height: 34px;
+  border-radius: inherit;
+}
+
+.work-tabs-menu__select[aria-checked='false'] { padding-right: 35px; }
+.work-tabs-menu__select[aria-checked='false'] svg { color: var(--ds-text-muted); }
+.work-tabs-menu__select[aria-checked='true'] { color: var(--ds-accent); }
+
+.work-tabs-menu__close {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  color: var(--ds-text-muted);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.work-tabs-menu__row:hover .work-tabs-menu__close,
+.work-tabs-menu__close:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .work-tabs-menu__row:is(:hover, :has(.work-tabs-menu__close:focus-visible)) [aria-checked='true'] svg:last-child {
+    visibility: hidden;
+  }
+}
+
+@media (hover: none) {
+  .work-tabs-menu__close { opacity: 1; pointer-events: auto; }
+  .work-tabs-menu__select[aria-checked='true'] { padding-right: 35px; }
+}
+
+.work-tabs-menu__close:hover {
+  color: var(--ds-text);
+  background: color-mix(in srgb, var(--ds-text) 10%, transparent);
+}
+
+.work-tabs-trigger:focus-visible,
+.work-tabs-menu button:focus-visible {
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: -2px;
+}

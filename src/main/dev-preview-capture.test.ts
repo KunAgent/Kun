@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({
+  app: { quit: vi.fn() },
+  dialog: { showSaveDialog: vi.fn() },
   ipcMain: { handle: vi.fn() },
   session: { fromPartition: vi.fn() },
   webContents: { fromId: vi.fn() }
+}))
+
+vi.mock('./main-window', () => ({
+  trustedWorkbenchRendererUrl: () => 'http://127.0.0.1:5173/index.html'
 }))
 
 import { captureAuthorizedDevPreviewRegion } from './dev-preview-capture'
@@ -29,7 +35,8 @@ function image(options: { width?: number; height?: number; bytes?: number } = {}
 
 function harness(overrides: Record<string, unknown> = {}) {
   const captured = image()
-  const host = { id: 10 }
+  const mainFrame = { processId: 10, routingId: 20, detached: false, url: 'http://127.0.0.1:5173/index.html' }
+  const host = { id: 10, mainFrame }
   const dedicatedSession = {}
   const guest = {
     id: 20,
@@ -47,7 +54,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     webContents: host
   }
   return {
-    event: { sender: host },
+    event: { sender: host, senderFrame: mainFrame },
     request: {
       guestWebContentsId: 20,
       url: 'http://localhost:3000/page',
@@ -97,7 +104,13 @@ describe('restricted development Preview capture', () => {
 
   it.each([
     ['wrong sender', () => harness(), (value: ReturnType<typeof harness>) => ({
-      event: { sender: { id: 99 } }, request: value.request
+      event: { sender: { id: 99 }, senderFrame: value.event.senderFrame }, request: value.request
+    })],
+    ['subframe sender', () => harness(), (value: ReturnType<typeof harness>) => ({
+      event: { sender: value.event.sender, senderFrame: { ...value.event.senderFrame, routingId: 21 } }, request: value.request
+    })],
+    ['untrusted frame URL', () => harness(), (value: ReturnType<typeof harness>) => ({
+      event: { sender: value.event.sender, senderFrame: { ...value.event.senderFrame, url: 'https://evil.example/' } }, request: value.request
     })],
     ['external guest type', () => harness({ getType: vi.fn(() => 'window') }), (value: ReturnType<typeof harness>) => ({ event: value.event, request: value.request })],
     ['wrong owner', () => harness({ hostWebContents: { id: 99 } }), (value: ReturnType<typeof harness>) => ({ event: value.event, request: value.request })],
@@ -157,5 +170,14 @@ describe('restricted development Preview capture', () => {
       value.request,
       value.dependencies as never
     )).rejects.toThrow('changed during capture')
+  })
+
+  it('rejects untrusted senders before payload schema validation', async () => {
+    const value = harness()
+    await expect(captureAuthorizedDevPreviewRegion(
+      { sender: { id: 99 }, senderFrame: value.event.senderFrame } as never,
+      null,
+      value.dependencies as never
+    )).rejects.toThrow(/trusted workbench frame/)
   })
 })

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TimelineVirtualList } from './TimelineVirtualList'
 import { useTimelineRowState } from './timeline-row-state'
 import { revealVirtualTimelineBlock } from './timeline-virtual-navigation'
+import { TimelinePrependAnchor } from './TimelinePrependAnchor'
 
 type Row = { id: string; pending?: boolean }
 const key = (row: Row): string => row.id
@@ -36,10 +37,11 @@ function RowContent({ row }: { row: Row }): ReactElement {
     `${row.id}${open ? ' expanded' : ''}`)
 }
 
-function Fixture({ twoLists = false, secondOffset = 40_000, data = rows }: {
-  twoLists?: boolean; secondOffset?: number; data?: Row[]
+function Fixture({ twoLists = false, secondOffset = 40_000, data = rows, prependCommit = null }: {
+  twoLists?: boolean; secondOffset?: number; data?: Row[]; prependCommit?: number | null
 }): ReactElement {
   const viewportRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const list = (offset: number, id: string): ReactElement => createElement('section', {
     'data-list-offset': offset, 'data-list-name': id, key: id
   }, createElement(TimelineVirtualList<Row>, {
@@ -47,8 +49,12 @@ function Fixture({ twoLists = false, secondOffset = 40_000, data = rows }: {
     children: (row) => createElement(RowContent, { row })
   }))
   return createElement('div', { ref: viewportRef, 'data-viewport': true },
-    createElement('div', { 'data-turn-id': 'test-turn' }, list(0, 'first'),
-      twoLists ? list(secondOffset, 'second') : null))
+    createElement(TimelinePrependAnchor, {
+      containerRef: viewportRef, contentRef, prependCommit,
+      children: createElement('div', { ref: contentRef },
+        createElement('div', { 'data-turn-id': 'test-turn', 'data-timeline-turn-key': 'test-turn' },
+          list(0, 'first'), twoLists ? list(secondOffset, 'second') : null))
+    }))
 }
 
 describe('TimelineVirtualList with the shared timeline scroller', () => {
@@ -72,8 +78,10 @@ describe('TimelineVirtualList with the shared timeline scroller', () => {
       const viewport = this.closest<HTMLElement>('[data-viewport]')
       const offset = Number(this.closest<HTMLElement>('[data-list-offset]')?.dataset.listOffset ?? 0)
       const zoom = Number.parseFloat(document.body.style.zoom) || 1
-      const top = this.hasAttribute('data-viewport') ? 0 : (offset - (viewport?.scrollTop ?? 0)) * zoom
-      return { top, bottom: top + 40 * zoom, height: 40 * zoom, width: 800, left: 0, right: 800, x: 0, y: top, toJSON: () => ({}) }
+      const rowOffset = Number(this.style.transform.match(/translateY\(([-.\d]+)px\)/)?.[1] ?? 0)
+      const height = (this.hasAttribute('data-timeline-turn-key') ? 80_000 : 40) * zoom
+      const top = this.hasAttribute('data-viewport') ? 0 : (offset + rowOffset - (viewport?.scrollTop ?? 0)) * zoom
+      return { top, bottom: top + height, height, width: 800, left: 0, right: 800, x: 0, y: top, toJSON: () => ({}) }
     })
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true,
       value(this: HTMLElement, options: ScrollToOptions) {
@@ -152,6 +160,18 @@ describe('TimelineVirtualList with the shared timeline scroller', () => {
     const row = container.querySelector<HTMLElement>('[data-timeline-virtual-row="row-496"]')!
     await act(async () => resize(row, 100))
     expect(container.querySelector<HTMLElement>('[data-viewport]')!.scrollTop).toBe(20_060)
+  })
+
+  it('restores the offset within a keyed row evicted by a same-turn prepend', async () => {
+    await act(async () => root.render(createElement(Fixture)))
+    await scroll(20_012)
+    expect(container.querySelector('[data-timeline-virtual-row="row-500"]')?.getBoundingClientRect().top).toBe(-12)
+    const earlier = Array.from({ length: 30 }, (_, index) => ({ id: `earlier-${index}` }))
+    await act(async () => root.render(createElement(Fixture, { data: [...earlier, ...rows], prependCommit: 1 })))
+    const viewport = container.querySelector<HTMLElement>('[data-viewport]')!
+    expect(viewport.scrollTop).toBe(21_212)
+    await scroll(viewport.scrollTop)
+    expect(container.querySelector('[data-timeline-virtual-row="row-500"]')?.getBoundingClientRect().top).toBe(-12)
   })
 
   it('reveals a find result that is currently outside the mounted window', async () => {

@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import type { TFunction } from 'i18next'
-import { Check, Info, Loader2, Sparkles, Undo2, X } from 'lucide-react'
+import { Check, Info, Loader2, Undo2, X } from 'lucide-react'
+import { KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
 import { ComposerInlineError } from './ComposerInlineError'
 import type { PromptEnhanceNotice } from './composer-prompt-enhance-state'
 import type { ComposerPromptEnhance } from './use-composer-prompt-enhance'

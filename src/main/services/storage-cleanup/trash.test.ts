@@ -279,4 +279,42 @@ describe('scheduled trash move cancellation', () => {
     expect(await readFile(original, 'utf8')).toBe('complete content')
     expect((await trash.summary()).entries).toBe(0)
   })
+
+  it('cleans up partial cp targets on cross-volume move failure, avoids slot/runId collisions, and writes manifests atomically', async () => {
+    const { original, trashRoot, trash, run } = await fixture()
+    const run2 = await trash.begin(7)
+    expect(run2.runId).not.toBe(run.runId)
+
+    vi.mocked(rename).mockRejectedValueOnce(crossVolume())
+    vi.mocked(cp).mockImplementationOnce(async (_src, dst) => {
+      await writeFile(dst, 'partial')
+      throw Object.assign(new Error('No space left on device'), { code: 'ENOSPC' })
+    })
+    await expect(run.move(original, 16)).rejects.toMatchObject({ code: 'ENOSPC' })
+    expect(await readFile(original, 'utf8')).toBe('complete content')
+    expect(await readdir(join(trashRoot, run.runId, 'files'))).toEqual([])
+
+    expect(await run.move(original, 16)).toBe(true)
+    await run.commit()
+    expect(await readdir(join(trashRoot, run.runId, 'files'))).toEqual(['1'])
+    const runDirEntries = await readdir(join(trashRoot, run.runId))
+    expect(runDirEntries.sort()).toEqual(['files', 'manifest.json'])
+  })
+
+  it('fails closed in purgeExpired when manifest expiresAt is missing or invalid', async () => {
+    const { original, trashRoot, trash, run } = await fixture()
+    await run.move(original, 16)
+    await run.commit()
+    const manifestPath = join(trashRoot, run.runId, 'manifest.json')
+    const parsed = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>
+    await writeFile(manifestPath, JSON.stringify({ ...parsed, expiresAt: 'not-a-valid-date' }), 'utf8')
+
+    expect(await trash.purgeExpired()).toBe(0)
+    expect((await trash.summary()).entries).toBe(1)
+
+    delete parsed.expiresAt
+    await writeFile(manifestPath, JSON.stringify(parsed), 'utf8')
+    expect(await trash.purgeExpired()).toBe(0)
+    expect((await trash.summary()).entries).toBe(1)
+  })
 })

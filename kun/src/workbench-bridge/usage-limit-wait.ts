@@ -7,6 +7,7 @@ import {
 } from '../contracts/workbench-links.js'
 import type { WorkbenchBridge } from './bridge.js'
 import { updateWorkbenchLink } from './link-store.js'
+import { disconnectResumePatch } from './disconnect-recovery.js'
 
 /** Hard upper bound on automatic usage/rate-limit resumes per task link. */
 export const MAX_USAGE_LIMIT_AUTO_RESUMES = 3
@@ -119,9 +120,9 @@ export function resumeWaitingLinkPatch(link: WorkbenchLink): Partial<WorkbenchLi
   return {
     status: 'queued',
     turnId: undefined,
-    clientRequestId: workbenchResumeTurnKey(link.id, nextRetry),
+    ...(link.waitReason === 'disconnect' ? disconnectResumePatch(link) :
+      { clientRequestId: workbenchResumeTurnKey(link.id, nextRetry), usageLimitRetries: nextRetry }),
     admissionAttempted: false,
-    usageLimitRetries: nextRetry,
     waitReason: undefined,
     waitUntil: undefined,
     waitDetail: undefined,
@@ -131,7 +132,7 @@ export function resumeWaitingLinkPatch(link: WorkbenchLink): Partial<WorkbenchLi
 }
 
 /**
- * Reconciles links waiting on a usage/rate-limit window and snoozed links
+ * Reconciles links waiting for quota or transport recovery and snoozed links
  * whose snooze timer has expired. Returns whether immediate work was triggered
  * plus the earliest future wake instant.
  */
@@ -153,8 +154,8 @@ export async function reconcileWaitingAndSnoozedLinks(
   })
   for (const row of waitingRows) {
     const link = row.value
-    if (link.cancelRequested) {
-      await updateWorkbenchLink(bridge.store, link.roomId, link.id, () => ({
+    if (link.cancelRequested || link.userTookOver) {
+      await updateWorkbenchLink(bridge.store, link.roomId, link.id, (current) => current.status !== 'waiting' ? null : ({
         status: 'cancelled', waitReason: undefined, waitUntil: undefined, waitDetail: undefined, snoozedUntil: undefined
       }))
       active = true
@@ -164,7 +165,8 @@ export async function reconcileWaitingAndSnoozedLinks(
     const wakeMs = Date.parse(link.waitUntil)
     if (Number.isFinite(wakeMs) && wakeMs <= nowMs) {
       await updateWorkbenchLink(bridge.store, link.roomId, link.id, (current) => {
-        if (current.status !== 'waiting' || current.cancelRequested || current.userTookOver) return null
+        if (current.status !== 'waiting' || current.cancelRequested || current.userTookOver ||
+          current.turnId !== link.turnId || current.waitUntil !== link.waitUntil) return null
         return resumeWaitingLinkPatch(current)
       })
       active = true

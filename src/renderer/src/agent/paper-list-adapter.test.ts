@@ -73,7 +73,7 @@ describe('paper list adapter (P1.3)', () => {
     const item = completedItem('paper_report', { paperList: LIST_META })
     expect(chatBlockFromItem(item)).toMatchObject({
       kind: 'paper-list',
-      id: 'tool_call-1',
+      id: toolEventFromItem(item).itemId,
       list: { title: 'Audit agents' }
     })
     expect(toolEventFromItem(item).meta).toMatchObject({ paperList: { title: 'Audit agents' } })

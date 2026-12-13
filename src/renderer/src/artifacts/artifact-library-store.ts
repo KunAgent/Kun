@@ -118,12 +118,6 @@ export function closeArtifactsPage(): void {
   if (route === 'artifacts') setRoute(useArtifactLibraryStore.getState().returnRoute)
 }
 
-/** Back to the Work surface the library was opened from. */
-export function returnToWorkFromArtifacts(): void {
-  const { setRoute } = useChatStore.getState()
-  setRoute('write')
-}
-
 /** Opens one artifact straight in the library viewer, e.g. from a conversation card. */
 export function openLibraryArtifact(id: string): void {
   openArtifactsPage()

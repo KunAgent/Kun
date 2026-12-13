@@ -3,7 +3,7 @@ import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { DOMParser, XMLSerializer, type Attr, type Document, type Element, type Node } from '@xmldom/xmldom'
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import { resolveWorkspacePath } from './builtin-tool-utils.js'
-import { assertCanWritePath } from './sandbox-policy.js'
+import { assertCanWritePath, assertDelegatedWritePathPhysicalScope } from './sandbox-policy.js'
 import {
   ALLOWED_SVG_TAGS as ALLOWED_TAGS,
   SAFE_SVG_ANIMATION_ATTRIBUTES as SAFE_ANIMATION_ATTRIBUTES,
@@ -579,7 +579,10 @@ export async function svgFileContext(context: ToolHostContext, write: boolean) {
   if (!resolved.relativePath.startsWith('.kun-design/') || !/\/v\d+\.svg$/i.test(resolved.relativePath)) {
     throw new Error('SVG artifact path must be a versioned file under .kun-design')
   }
-  if (write) assertCanWritePath(resolved.absolutePath, context)
+  if (write) {
+    assertCanWritePath(resolved.absolutePath, context)
+    await assertDelegatedWritePathPhysicalScope(resolved.absolutePath, context)
+  }
   return { ...resolved, artifact }
 }
 

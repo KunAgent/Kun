@@ -1,29 +1,12 @@
 import type {
-  ChatBlock,
-  CompactionBlock,
-  NormalizedThread,
-  ReviewBlock,
   ReviewEventPayload,
-  RuntimeStatusEventPayload,
   ThreadEventSink,
-  ToolBlock,
   ToolEventPayload,
-  TurnTerminalEvent,
-  UserInputQuestion
+  TurnTerminalEvent
 } from '../agent/types'
 import { getProvider } from '../agent/registry'
-import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
 import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
-import {
-  isClawWorkspacePath,
-  isInternalDeepSeekGuiWorkspace,
-  isInternalTemporaryWorkspace,
-  normalizeWorkspaceRoot
-} from '../lib/workspace-path'
-import type { ClawImChannelV1 } from '@shared/app-settings'
-import type { TurnCompleteNotificationSource } from '@shared/kun-gui-api'
-import { isBackgroundShellNoticeUserMessage } from '@shared/background-shell-notice'
 import type { ChatState } from './chat-store-types'
 import { drainBackgroundQueuedMessage } from './chat-store-background-queue'
 import { isPendingQueuedMessage, pauseQueuedMessagesForInterrupt, saveQueuedMessagesForThread } from './queued-message-persistence'
@@ -36,16 +19,12 @@ import {
 import { reconcileCompletedTurnFromThreadDetail } from './chat-store-runtime-reconcile'
 import { applyThreadRuntimeState, runtimeStateMatchesThread } from './chat-store-thread-activity-reconcile'
 import { createBatchedStoreAccess } from './chat-store-batch'
-import { hydrateBlockModelLabels, isClawThread } from './chat-store-helpers'
 import {
   bindReadyTaskWorkspace,
   collectAssistantTextForTurn,
-  isOptimisticUserBlockId,
-  reconcileOptimisticUserBlock,
   settlePendingRuntimeWorkAfterInterrupt,
   threadLooksRunning,
-  threadSnapshotLooksRunning,
-  upsertUserBlock
+  threadSnapshotLooksRunning
 } from './chat-store-runtime-helpers'
 import {
   clearUnreadCompletion,
@@ -57,20 +36,9 @@ import {
 import { invalidateThreadSnapshot } from './thread-snapshot-cache'
 import { receiveHarnessSessionState } from './harness-store'
 import { receiveTaskWorkspaceThreadEvent } from './task-workspace-store'
-import {
-  isWriteAssistantThread,
-  type WriteThreadRegistry
-} from '../write/write-thread-registry'
-import {
-  isSddAssistantThread,
-  type SddThreadRegistry
-} from '../sdd/sdd-thread-registry'
-import { isDesignThreadId, type DesignThreadRegistry } from '../design/design-thread-registry'
-import { readThreadWorktreeRegistry, saveThreadWorktreeRegistry, forgetThreadWorktree } from '../lib/thread-worktree-registry'
-import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import { recordCanvasTurnTerminal } from '../design/canvas/canvas-turn-terminal-registry'
+import { recordComposerPredictionTurn } from './composer-prediction-turns'
 import {
-  flushLiveProjection,
   findMatchingToolBlockIndex,
   mergeToolProjectionEvents,
   reduceChatProjection,
@@ -272,10 +240,16 @@ export function buildThreadEventSink(
   get: () => ChatState,
   binding: ThreadEventSinkBinding = {}
 ): ThreadEventSink {
-  const batch = createBatchedStoreAccess<ChatState>(set, get)
+  const rawSet = set
+  const rawGet = get
+  const boundThreadId = binding.threadId?.trim() ?? ''
+  const isCurrentStream = (): boolean => {
+    if (binding.signal?.aborted) return false
+    return !boundThreadId || rawGet().activeThreadId === boundThreadId
+  }
+  const batch = createBatchedStoreAccess<ChatState>(rawSet, rawGet, isCurrentStream)
   set = batch.set
   get = batch.get
-  const boundThreadId = binding.threadId?.trim() ?? ''
   let appliedDeltaSeqFloor = binding.sinceSeq ?? 0
   // Hydrated threads subscribe exactly at their snapshot's high-water mark, so
   // the first accepted event on a stream is live runtime evidence: any pending
@@ -303,10 +277,6 @@ export function buildThreadEventSink(
       settlePendingRuntimeWork: settlePendingRuntimeWorkAfterInterrupt,
       threadSnapshotLooksRunning
     })
-  const isCurrentStream = (): boolean => {
-    if (binding.signal?.aborted) return false
-    return !boundThreadId || get().activeThreadId === boundThreadId
-  }
   const runEffects = createChatRuntimeEffectRunner({
     set,
     get,
@@ -360,8 +330,10 @@ export function buildThreadEventSink(
     onUserMessage: (event, seq) => {
       if (!isCurrentStream()) return
       resetBusyRecoveryAttempts()
-      armBusyWatchdog(set, get)
-      confirmBusyOnce()
+      if (!event.meta?.turnChangedPaths) {
+        armBusyWatchdog(set, get)
+        confirmBusyOnce()
+      }
       set((state) => reduce(state, {
         type: 'user_message_received',
         payload: event,
@@ -563,6 +535,9 @@ export function buildThreadEventSink(
             : resolveUnreadCompletionForTurn(state.unreadThreadIds, state, completedThreadId, completedTurnId, 'completed')
         }
       })
+      if (status === 'completed' && completedThreadId && completedTurnId) {
+        batch.afterCommit(() => recordComposerPredictionTurn(completedThreadId, completedTurnId))
+      }
       if (completedThreadId) clearWatchedCompletionNotification(completedThreadId)
       runEffects(completionProjectionEffects({
         state: completedState,
@@ -667,7 +642,7 @@ export function buildThreadEventSink(
       // Workspace prep is owner-thread-scoped, not stream-scoped: a worktree
       // may finish preparing while the user already navigated away.
       receiveTaskWorkspaceThreadEvent(event)
-      if (event.state === 'ready') void bindReadyTaskWorkspace(event, set, get)
+      if (event.state === 'ready') void bindReadyTaskWorkspace(event, rawSet, rawGet)
     },
     onHandoff: (event) => {
       if (!isCurrentStream()) return

@@ -55,6 +55,17 @@ function parentCall(presentation: Partial<ExternalSubagentPresentation>): TurnIt
 }
 
 describe('ExternalSubagentStore', () => {
+  test('tracks summary-only launches by parent call even when native ids arrive late', async () => {
+    const { store } = await setup()
+    const launch = { source: 'antigravity', childThreadId: undefined, detached: true } as const
+    await store.syncParentItem(parentCall(launch))
+    expect(store.settleOpenChildren('thr_parent', 'turn_parent')).toHaveLength(1)
+    await store.syncParentItem(parentCall({ ...launch, nativeId: 'native' }))
+    expect(store.settleOpenChildren('thr_parent', 'turn_parent')).toHaveLength(1)
+    await store.syncParentItem(parentCall({ ...launch, nativeId: 'native', status: 'completed' }))
+    expect(store.settleOpenChildren('thr_parent', 'turn_parent')).toHaveLength(0)
+  })
+
   test('first sight creates a hidden side thread whose turn starts with the delegated prompt', async () => {
     const { threadStore, sessionStore, events, store } = await setup()
     await store.syncParentItem(parentCall({}))

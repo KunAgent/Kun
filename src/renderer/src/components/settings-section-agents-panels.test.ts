@@ -22,6 +22,7 @@ import {
   type ReactTestRenderer
 } from './settings-section-agents.test-support'
 import { defaultKunLabSettings } from '@shared/app-settings'
+import * as chatHelpers from '../store/chat-store-helpers'
 
 /** Every Kun Agent settings page as one string; each panel is its own settings page now. */
 function allAgentPanels(ctx: Record<string, unknown>): string {
@@ -69,6 +70,46 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
     const html = allAgentPanels(baseCtx())
 
     expect(html).not.toContain('imageGen')
+  })
+
+  it('resets the assistant and composer to the advertised deepseek-flash model', () => {
+    const updateKun = vi.fn()
+    const translate = vi.fn(t)
+    const persist = vi.spyOn(chatHelpers, 'persistComposerModel').mockImplementation(() => {})
+    let renderer!: ReactTestRenderer
+    try {
+      act(() => {
+        renderer = createRenderer(createElement(AgentsSettingsSection, {
+          panel: 'assistant', ctx: { ...baseCtx(), t: translate, updateKun }
+        }))
+      })
+      const target = { model: 'deepseek-flash' }
+      expect(translate).toHaveBeenCalledWith('kunResetDefaultModelDesc', target)
+      expect(translate).toHaveBeenCalledWith('kunResetDefaultModelAction', target)
+      const reset = renderer.root.findAllByType('button')
+        .find((button) => instanceText(button) === 'kunResetDefaultModelAction')
+      expect(updateKun).not.toHaveBeenCalled()
+      act(() => reset!.props.onClick())
+      expect(updateKun).toHaveBeenCalledWith(target)
+      expect(persist).toHaveBeenCalledWith(target.model)
+    } finally {
+      persist.mockRestore()
+      act(() => renderer?.unmount())
+    }
+  })
+
+  it('shows independent provider and model selectors when next-message suggestions are enabled', () => {
+    const kun = defaultKunRuntimeSettings()
+    const ctx = { ...baseCtx(), kun }
+    const render = () => renderToStaticMarkup(createElement(AgentsSettingsSection, { ctx, panel: 'assistant' }))
+    const off = render()
+    expect(off).toContain('kunComposerPrediction')
+    expect(off).not.toContain('kunComposerPredictionUnavailable')
+    kun.composerPrediction = { enabled: true, providerId: 'removed', model: 'former-model' }
+    const on = render()
+    expect(on).toContain('kunComposerPredictionChooseProvider')
+    expect(on).toContain('kunComposerPredictionChooseModel')
+    expect(on).toContain('kunComposerPredictionUnavailable')
   })
 
   it('renders exactly three unified permission controls with full access as the default', () => {
@@ -171,8 +212,7 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       'Graph mode',
       'Project board',
       'labAssistantMailboxTitle',
-      'Computer control',
-      'Browser'
+      'Computer control'
     ])
   })
 
@@ -200,16 +240,19 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
         }
       }))
     }
-    expect(renderCount(false)).toContain('1/9')
-    expect(renderCount(true)).toContain('1/9')
+    expect(renderCount(false)).toContain('0/8')
+    expect(renderCount(true)).toContain('0/8')
   })
 
-  it('passes the runtime Browser Use capability into its settings panel', () => {
+  it('renders Browser Use enabled by default on the Assistant page with runtime capability state', () => {
+    const updateKun = vi.fn()
     let renderer!: ReactTestRenderer
     act(() => {
-      renderer = createRenderer(createElement(LaboratorySettingsSection, {
+      renderer = createRenderer(createElement(AgentsSettingsSection, {
+        panel: 'assistant',
         ctx: {
           ...baseCtx(),
+          updateKun,
           runtimeInfo: {
             capabilities: {
               browserUse: {
@@ -225,9 +268,16 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
     })
 
     const browserFeature = renderer.root.findByProps({ className: 'ds-settings-feature', 'aria-label': 'Browser' })
+    expect(browserFeature.props['data-enabled']).toBe('true')
     expect(instanceText(browserFeature)).toContain(
       'browserUseRuntimeStatusInteractionRequired: visible GUI is required'
     )
+    const toggle = browserFeature.findByProps({ role: 'switch' })
+    expect(toggle.props['aria-checked']).toBe(true)
+    act(() => toggle.props.onClick())
+    expect(updateKun).toHaveBeenCalledWith({
+      browserUse: expect.objectContaining({ enabled: false })
+    })
   })
 
   it('updates contextCompaction flags from the laboratory feature list', () => {

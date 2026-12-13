@@ -1,61 +1,5 @@
-import { createHash } from 'node:crypto'
-import type { ThreadRecord, ThreadStatus } from '../contracts/threads.js'
-import { StartTurnRequest as StartTurnRequestSchema } from '../contracts/turns.js'
-import type {
-  CompactRequest,
-  CompactResponse,
-  RewindThreadResponse,
-  StartTurnRequest,
-  StartTurnResponse,
-  SteeringEntry,
-  Turn,
-  GraphPlanningLifecycle,
-  TurnStatus
-} from '../contracts/turns.js'
-import type { TurnItem, UserMessageSource } from '../contracts/items.js'
-import type { RuntimeErrorSeverity } from '../contracts/errors.js'
-import type { SessionStore } from '../ports/session-store.js'
-import type { ThreadStore } from '../ports/thread-store.js'
-import type { MigrationMaintenanceLock } from '../ports/migration-maintenance-lock.js'
-import {
-  ThreadExecutionBusyError,
-  type ThreadExecutionLeasePort
-} from '../ports/thread-execution-lease.js'
-import type { IdGenerator } from '../ports/id-generator.js'
-import type { ModelClient } from '../ports/model-client.js'
-import type { ImmutablePrefix } from '../cache/immutable-prefix.js'
-import type { AttachmentStore } from '../attachments/attachment-store.js'
-import type { InflightTracker } from '../loop/inflight-tracker.js'
-import type { SteeringQueue } from '../loop/steering-queue.js'
-import { ContextCompactor, extractSkillPins } from '../loop/context-compactor.js'
-import {
-  effectiveHistoryAfterLatestCompaction,
-  insertCompactionIntoVisibleHistory
-} from '../loop/compaction-history.js'
-import {
-  resolveCoherentProviderAccount,
-  resolveCompactionModel,
-  summarizeCompactionWithModel
-} from '../loop/compaction-summary.js'
-import type { ContextCompactionConfig } from '../loop/model-context-profile.js'
-import { reserveExtensionModelRequest } from '../loop/turn-budget-gate.js'
-import { makeGoalContextItem, makeUserItem, makeErrorItem } from '../domain/item.js'
-import { appendTurnItem, createTurnRecord, finishTurn, replaceTurnItem, startTurn as startTurnRecord } from '../domain/turn.js'
-import { finalizeTurnItems } from '../domain/turn-item-finalization.js'
-import { touchThread } from '../domain/thread.js'
-import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
-import type { UsageService } from './usage-service.js'
-import { createImmutablePrefix } from '../cache/immutable-prefix.js'
-import { rewriteItemHistoryWithRetry } from './history-commit-coordinator.js'
-import { withThreadStoreMutation } from './thread-mutation-coordinator.js'
-import type { ThreadLifecycleFence } from './thread-lifecycle-fence.js'
-import { ThreadItemProjectionService } from './thread-item-projection.js'
-import { ComposerContextAttachmentSchema } from '../contracts/composer-context.js'
-import {
-  goalContextInstruction,
-  goalContextKey
-} from '../loop/continuation-instructions.js'
-import { type TurnService, type TurnServiceDeps, TurnConflictError, TurnCapacityError, type TerminalTurnStatus, type TurnSettlement, type GraphLeadSuspensionResult, type GraphLeadResumeResult, HOST_SHUTDOWN_TURN_SUSPENSION_CODE, hostShutdownTurnSuspensionReason, isHostShutdownTurnSuspension, DEFAULT_MAX_CONCURRENT_TURNS, fingerprintStartTurnRequest, canonicalizeFingerprintValue, isActiveTurn, terminalStatus, threadStatusFromTurns, threadStatusAfterTurnTransition, normalizeMaxConcurrentTurns, firstNonBlank, modelForManualCompaction } from './turn-service-core.js'
+import type { GraphPlanningLifecycle } from '../contracts/turns.js'
+import { type TurnService, TurnConflictError, TurnCapacityError, type GraphLeadSuspensionResult, type GraphLeadResumeResult } from './turn-service-core.js'
 
 export const turnServiceGraphOperations = {
 /**
@@ -76,7 +20,7 @@ async suspendGraphLeadTurn(this: TurnService, input: {
     /** Host shutdown retains ownership until AgentLoop finishes suspended accounting. */
     releaseLease?: boolean
   }): Promise<GraphLeadSuspensionResult> {
-    const turn = await this.getTurn(input.threadId, input.turnId)
+    const turn = await loadTurnMetadata(this, input.threadId, input.turnId)
     if (!turn || turn.status !== 'running' || turn.orchestration !== 'graph') return 'not_graph'
     const attached = await this['deps'].resolveGraphLeadRun?.(input)
     if (!attached) return this.suspendGraphPlanningTurn(input)
@@ -313,7 +257,7 @@ async graphRunOwnsLeadLimits(this: TurnService, input: {
     threadId: string
     turnId: string
   }): Promise<boolean> {
-    const turn = await this.getTurn(input.threadId, input.turnId)
+    const turn = await loadTurnMetadata(this, input.threadId, input.turnId)
     if (!turn || turn.status !== 'running' || turn.orchestration !== 'graph') return false
     const attached = await this['deps'].resolveGraphLeadRun?.(input)
     return attached?.terminal === false
@@ -435,4 +379,13 @@ async resumeGraphLeadTurn(this: TurnService, input: {
       finishAdmission()
     }
   },
+}
+
+async function loadTurnMetadata(service: TurnService, threadId: string, turnId: string) {
+  const threadStore = service['deps'].threadStore
+  if (threadStore.getMetadata) {
+    const thread = await threadStore.getMetadata(threadId)
+    return thread?.turns.find((candidate) => candidate.id === turnId) ?? null
+  }
+  return service.getTurn(threadId, turnId)
 }

@@ -1,8 +1,4 @@
-import type {
-  RemoteSshHost,
-  RemoteSshHostKeyConfirmation,
-  RemoteSshTerminalCreateResult
-} from '@shared/remote-ssh'
+import type { RemoteSshTerminalCreateResult } from '@shared/remote-ssh'
 import type {
   TerminalCreatePayload,
   TerminalCreateResult,
@@ -105,20 +101,3 @@ export function terminalBackend(target: TerminalPtyTarget): TerminalBackend {
   }
 }
 
-export async function connectWithHostKeyConfirmation(
-  hostId: string,
-  confirm: (host: RemoteSshHost, confirmation: RemoteSshHostKeyConfirmation) => boolean
-): Promise<{ ok: true } | { ok: false; message: string }> {
-  const hosts = await window.kunGui.listRemoteSshHosts()
-  const host = hosts.find((candidate) => candidate.id === hostId)
-  if (!host) return { ok: false, message: 'SSH server not found.' }
-  let result = await window.kunGui.connectRemoteSshHost(hostId)
-  if (!result.ok && result.reason === 'hostKeyConfirmationRequired') {
-    if (!confirm(host, result)) return { ok: false, message: 'SSH host key was not trusted.' }
-    await window.kunGui.confirmRemoteSshHostKey(result)
-    result = await window.kunGui.connectRemoteSshHost(hostId)
-  }
-  return result.ok
-    ? { ok: true }
-    : { ok: false, message: result.reason === 'connectionFailed' ? result.message : 'SSH connection failed.' }
-}

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { CapabilityRegistry } from '../adapters/tool/capability-registry.js'
 import { LocalToolHost } from '../adapters/tool/local-tool-host.js'
 import { InMemoryEventBus } from '../adapters/in-memory-event-bus.js'
@@ -10,7 +10,6 @@ import { InMemoryThreadStore } from '../adapters/in-memory-thread-store.js'
 import { createImmutablePrefix } from '../cache/immutable-prefix.js'
 import { SubagentsCapabilityConfig } from '../contracts/capabilities.js'
 import { emptyUsageSnapshot } from '../contracts/usage.js'
-import { createThreadRecord } from '../domain/thread.js'
 import { ContextCompactor } from '../loop/context-compactor.js'
 import { InflightTracker } from '../loop/inflight-tracker.js'
 import { SteeringQueue } from '../loop/steering-queue.js'
@@ -444,49 +443,3 @@ function subagentConfig() {
   })
 }
 
-function makeRuntime(dir: string): {
-  runtime: DelegationRuntime
-  threadStore: InMemoryThreadStore
-  turns: TurnService
-} {
-  const nowIso = () => '2026-07-04T00:00:00.000Z'
-  const threadStore = new InMemoryThreadStore()
-  const sessionStore = new InMemorySessionStore()
-  const eventBus = new InMemoryEventBus()
-  const events = new RuntimeEventRecorder({
-    eventBus,
-    sessionStore,
-    allocateSeq: (threadId) => eventBus.allocateSeq(threadId),
-    nowIso
-  })
-  const turns = new TurnService({
-    threadStore,
-    sessionStore,
-    events,
-    inflight: new InflightTracker(),
-    steering: new SteeringQueue(),
-    compactor: new ContextCompactor(),
-    ids: new SequentialIdGenerator(),
-    nowIso
-  })
-  const runtime = new DelegationRuntime({
-    config: subagentConfig(),
-    store: new FileDelegationStore(dir),
-    events,
-    threadStore,
-    turns,
-    nowIso,
-    executor: async () => ({
-      summary: 'done'
-    })
-  })
-  return { runtime, threadStore, turns }
-}
-
-async function waitFor(predicate: () => boolean, timeoutMs = 1000): Promise<void> {
-  const started = Date.now()
-  while (!predicate()) {
-    if (Date.now() - started > timeoutMs) throw new Error('waitFor timed out')
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-}

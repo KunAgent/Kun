@@ -8,6 +8,8 @@ import {
 } from '../manager/data-mutex-context.js'
 import { extensionError } from './errors.js'
 import { isInPhysicalManagerScope } from '../manager/physical-owner-context.js'
+import { fetchManagerData, resolveInProcessManagerByUrl } from '../manager/in-process-manager-transport.js'
+import { withManagerRequestSignal } from '../manager/manager-client-lifetime.js'
 import type { ManagerResourceFence } from '../manager/resource-lease-state.js'
 import { isServiceManagerTimeoutError } from '../manager/usage-errors.js'
 
@@ -295,6 +297,10 @@ async function readManagerSnapshotOnce(
   path: string,
   ifNoneMatch?: string
 ): Promise<ManagerAtomicJsonSnapshot | { revision: number; etag: string; unchanged: true }> {
+  const inProcess = resolveInProcessManagerByUrl(manager)
+  if (inProcess) {
+    return inProcess.readAtomicJsonConditional(path, ifNoneMatch)
+  }
   return withManagerRequestSignal(undefined, async (signal) => {
     const request = (conditional: boolean) => fetch(`${manager.baseUrl}/v1/data/atomic-json/read`, {
       method: 'POST',
@@ -310,8 +316,12 @@ async function readManagerSnapshotOnce(
     const snapshot = ManagerAtomicJsonReadSchema.parse(await response.json()).snapshot
     if ('unchanged' in snapshot) return snapshot
     return { revision: snapshot.revision, value: snapshot.value ?? null, ...(snapshot.etag ? { etag: snapshot.etag } : {}) }
-  })
+  }, 5_000, 'POST /v1/data/atomic-json/read')
 }
+
+// A write may already be durable when its acknowledgement is delayed. Wait
+// for that one result; caller cancellation and lease expiry still win.
+const ATOMIC_MUTATION_TIMEOUT_MS = 20_000
 
 async function writeManagerSnapshot<T>(
   manager: ManagerAtomicJsonConfig,
@@ -321,7 +331,7 @@ async function writeManagerSnapshot<T>(
   options: AtomicJsonMutationOptions
 ): Promise<boolean> {
   return withManagerRequestSignal(options.signal, async (signal) => {
-    const response = await fetch(`${manager.baseUrl}/v1/data/atomic-json/write`, {
+    const response = await fetchManagerData(`${manager.baseUrl}/v1/data/atomic-json/write`, {
       method: 'PUT',
       headers: managerHeaders(manager.token),
       body: JSON.stringify({
@@ -332,12 +342,12 @@ async function writeManagerSnapshot<T>(
         ...(options.commitId ? { commitId: options.commitId } : {})
       }),
       signal
-    })
+    }, manager.token)
     if (response.status === 409) return classifyConflict(response, path)
     if (!response.ok) throw await managerRequestError(response, path)
     ManagerAtomicJsonSnapshotSchema.parse(await response.json())
     return true
-  })
+  }, ATOMIC_MUTATION_TIMEOUT_MS, 'PUT /v1/data/atomic-json/write')
 }
 
 async function deleteManagerSnapshot(
@@ -347,7 +357,7 @@ async function deleteManagerSnapshot(
   options: AtomicJsonMutationOptions
 ): Promise<boolean> {
   return withManagerRequestSignal(options.signal, async (signal) => {
-    const response = await fetch(`${manager.baseUrl}/v1/data/atomic-json/delete`, {
+    const response = await fetchManagerData(`${manager.baseUrl}/v1/data/atomic-json/delete`, {
       method: 'DELETE',
       headers: managerHeaders(manager.token),
       body: JSON.stringify({
@@ -357,12 +367,12 @@ async function deleteManagerSnapshot(
         ...(options.commitId ? { commitId: options.commitId } : {})
       }),
       signal
-    })
+    }, manager.token)
     if (response.status === 409) return classifyConflict(response, path)
     if (!response.ok) throw await managerRequestError(response, path)
     ManagerAtomicJsonSnapshotSchema.parse(await response.json())
     return true
-  })
+  }, ATOMIC_MUTATION_TIMEOUT_MS, 'DELETE /v1/data/atomic-json/delete')
 }
 
 async function classifyConflict(response: Response, path: string): Promise<false> {
@@ -407,4 +417,3 @@ function managerConflictError(path: string): Error {
 function isMissingFile(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 }
-import { withManagerRequestSignal } from '../manager/manager-client-lifetime.js'

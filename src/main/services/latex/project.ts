@@ -66,7 +66,9 @@ export async function readLatexProject(input: LatexTarget): Promise<LatexProject
   let search = root
   while (true) {
     try {
-      config = latexConfigSchema.parse(JSON.parse(await readFile(await projectFile(search, LATEX_MANIFEST), 'utf8')))
+      const parsed = latexConfigSchema.parse(JSON.parse(await readFile(await projectFile(search, LATEX_MANIFEST), 'utf8')))
+      // Never trust toolDirectory from project-local .kun-latex.json.
+      config = { ...parsed, toolDirectory: '' }
       root = search
       break
     } catch (error) {
@@ -113,9 +115,10 @@ export async function readLatexProject(input: LatexTarget): Promise<LatexProject
   const bibFile = bibliography ? (/\.bib$/i.test(bibliography) ? bibliography : `${bibliography}.bib`) : 'references.bib'
   config ??= {
     version: 1, title: basename(root), engine: /ctex|xeCJK|fontspec/.test(text) ? 'xelatex' : 'pdflatex',
-    autoBuild: true, toolDirectory: '', bibFile: join(dirname(chosen), bibFile).replaceAll('\\', '/'),
-    ...previousConfig, mainFile: chosen
+    autoBuild: true, bibFile: join(dirname(chosen), bibFile).replaceAll('\\', '/'),
+    ...previousConfig, mainFile: chosen, toolDirectory: ''
   }
+  config = { ...config, toolDirectory: '' }
   const mainPath = await projectFile(root, config.mainFile)
   await projectFile(root, config.bibFile)
   if (!/\.(tex|ltx)$/i.test(mainPath)) throw new Error('The main document must be a .tex or .ltx file.')
@@ -132,7 +135,7 @@ export async function atomicWrite(path: string, content: string | Buffer): Promi
 
 export async function configureLatexProject(input: LatexTarget, config: LatexConfig): Promise<LatexProject> {
   const project = await readLatexProject(input)
-  const parsed = latexConfigSchema.parse(config)
+  const parsed: LatexConfig = { ...latexConfigSchema.parse(config), toolDirectory: '' }
   await readLatexSource(project.rootPath, parsed.mainFile)
   await projectFile(project.rootPath, parsed.bibFile)
   await atomicWrite(await projectFile(project.rootPath, LATEX_MANIFEST), JSON.stringify(parsed, null, 2) + '\n')
@@ -152,6 +155,6 @@ export async function createLatexProject(input: { workspaceRoot: string; name: s
   await writeFile(join(root, 'main.tex'), main)
   if (input.template !== 'blank') await writeFile(join(root, 'sections/introduction.tex'), `\\section{${chinese ? '引言' : 'Introduction'}}\n${chinese ? '在此开始撰写正文。' : 'Start writing here.'}\n`)
   await writeFile(join(root, 'references.bib'), '')
-  await writeFile(join(root, LATEX_MANIFEST), JSON.stringify({ version: 1, title: input.name.trim(), mainFile: 'main.tex', engine: chinese ? 'xelatex' : defaults?.engine ?? 'pdflatex', autoBuild: input.autoBuild, toolDirectory: defaults?.texPath ?? '', bibFile: 'references.bib' } satisfies LatexConfig, null, 2) + '\n')
+  await writeFile(join(root, LATEX_MANIFEST), JSON.stringify({ version: 1, title: input.name.trim(), mainFile: 'main.tex', engine: chinese ? 'xelatex' : defaults?.engine ?? 'pdflatex', autoBuild: input.autoBuild, toolDirectory: '', bibFile: 'references.bib' } satisfies LatexConfig, null, 2) + '\n')
   return readLatexProject({ workspaceRoot: input.workspaceRoot, path: root })
 }

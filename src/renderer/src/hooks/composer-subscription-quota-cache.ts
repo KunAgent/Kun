@@ -3,7 +3,7 @@ import { requestComposerSubscriptionQuota } from '../agent/composer-subscription
 import { QuotaCache } from '../lib/quota-cache'
 
 /** One answer per exact composer selection, shared by every composer that shows it. */
-export const composerSubscriptionQuotaCache = new QuotaCache<ComposerSubscriptionQuotaResult>()
+export const composerSubscriptionQuotaCache = new QuotaCache<ComposerSubscriptionQuotaResult>({ accountScoped: true })
 
 export function subscriptionQuotaSelectionKey(request: ComposerSubscriptionQuotaRequest): string {
   return JSON.stringify([request.harnessId, request.credentialMode ?? '', request.providerId ?? '',
@@ -16,12 +16,13 @@ export function subscriptionQuotaSelectionKey(request: ComposerSubscriptionQuota
  */
 export function readComposerSubscriptionQuota(
   request: ComposerSubscriptionQuotaRequest,
-  { force = false }: { force?: boolean } = {}
+  { force = false, joinPending = false }: { force?: boolean; joinPending?: boolean } = {}
 ): Promise<ComposerSubscriptionQuotaResult> {
   return composerSubscriptionQuotaCache.load(
     subscriptionQuotaSelectionKey(request),
     () => requestComposerSubscriptionQuota(force ? { ...request, forceRefresh: true } : request),
-    force
+    force,
+    joinPending
   )
 }
 

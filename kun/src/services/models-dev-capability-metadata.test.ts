@@ -31,4 +31,18 @@ describe('public catalog scope and field semantics', () => {
     const relay = await service.fetch({ providerId: 'relay', baseUrl: 'https://relay.test/v1', modelHints: [{ id: 'deepseek-chat' }] })
     expect(relay.models[0]?.matchSpecificity).toBe('family')
   })
+
+  it('maps Google Gemini API preset and OpenAI-compatible URL directly to exact google catalog metadata', async () => {
+    const googleCatalog = { google: { name: 'Google', models: { 'gemini-4-hydrogen': {
+      limit: { context: 1_048_576, output: 65_536 }, cost: { input: 0.5, output: 3 },
+      modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: true, tool_call: true
+    } } } }
+    const service = new ModelsDevCatalogService(async () => Response.json(googleCatalog))
+    const byPreset = await service.fetch({ providerId: 'gemini-api', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' })
+    expect(byPreset).toMatchObject({ status: 'ok', providerKey: 'google', models: [{ id: 'gemini-4-hydrogen', matchSpecificity: 'exact' }] })
+    const byUrl = await service.fetch({ providerId: 'custom-gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' })
+    expect(byUrl).toMatchObject({ status: 'ok', providerKey: 'google', models: [{ id: 'gemini-4-hydrogen', matchSpecificity: 'exact' }] })
+    const moved = await service.fetch({ providerId: 'gemini-api', baseUrl: 'https://relay.test/v1' })
+    expect(moved.models[0]?.matchSpecificity).toBe('cross-provider')
+  })
 })

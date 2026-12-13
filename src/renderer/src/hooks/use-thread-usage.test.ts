@@ -331,7 +331,7 @@ describe('thread usage formatting', () => {
     expect(usage).toMatchObject({
       inputTokens: 100,
       outputTokens: 20,
-      cachedTokens: 0,
+      cachedTokens: 42,
       cacheMissTokens: 0,
       cacheHitRate: null,
       costUsd: null,

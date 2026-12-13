@@ -78,11 +78,3 @@ export const useWriteEditorBridge = create<WriteEditorBridgeState>((set, get) =>
   }
 }))
 
-export function outlineEntriesEqual(a: WriteOutlineEntry[], b: WriteOutlineEntry[]): boolean {
-  if (a.length !== b.length) return false
-  return a.every((entry, index) => {
-    const other = b[index]
-    return other !== undefined && entry.pos === other.pos && entry.level === other.level &&
-      entry.text === other.text
-  })
-}

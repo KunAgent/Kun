@@ -4,7 +4,18 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { openSystemTerminal, systemTerminalCommands } from './terminal-dock-ipc'
+
+const trustMocks = vi.hoisted(() => ({
+  assertTrustedWorkbenchSender: vi.fn((event: { trusted?: boolean }) => {
+    if (!event?.trusted) throw new Error('IPC sender is not the trusted workbench frame.')
+  })
+}))
+
+vi.mock('../ipc/app-ipc-handler-utils', () => ({
+  assertTrustedWorkbenchSender: trustMocks.assertTrustedWorkbenchSender
+}))
+
+import { openSystemTerminal, registerTerminalDockIpc, systemTerminalCommands } from './terminal-dock-ipc'
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
@@ -53,12 +64,48 @@ describe('system terminal launch', () => {
   })
   it('picks a native terminal command per platform', () => {
     expect(systemTerminalCommands('/w', 'darwin')).toEqual([{ file: 'open', args: ['-a', 'Terminal', '/w'] }])
-    expect(systemTerminalCommands('C:\\w', 'win32')[0]).toEqual({ file: 'wt.exe', args: ['-d', 'C:\\w'] })
+    expect(systemTerminalCommands('C:\\w', 'win32')[0]).toEqual({ file: 'wt.exe', args: ['-d', '.'] })
     expect(systemTerminalCommands('/w', 'linux').map((command) => command.file)).toContain('x-terminal-emulator')
   })
 
   it('refuses relative or missing directories', async () => {
     expect(await openSystemTerminal('relative/dir', 'linux')).toBe(false)
     expect(await openSystemTerminal('/definitely/not/here/kun', 'linux')).toBe(false)
+    expect(await openSystemTerminal('/tmp/bad\r\ncalc', 'linux')).toBe(false)
+    expect(await openSystemTerminal('/tmp/bad\0null', 'linux')).toBe(false)
+  })
+
+  it('does not interpolate cwd into Windows wt.exe or cmd.exe arguments', () => {
+    const poisonedCwd = 'C:\\Users\\me\\proj;new-tab cmd.exe&calc.exe%PATH%"|whoami'
+    const commands = systemTerminalCommands(poisonedCwd, 'win32')
+    expect(commands).toEqual([
+      { file: 'wt.exe', args: ['-d', '.'] },
+      { file: 'cmd.exe', args: ['/c', 'start', '', 'cmd.exe', '/K'] }
+    ])
+    for (const command of commands) {
+      expect(command.args.join(' ')).not.toContain('calc.exe')
+      expect(command.args.join(' ')).not.toContain('new-tab')
+      expect(command.args.join(' ')).not.toContain(poisonedCwd)
+    }
+  })
+
+  it('enforces assertTrustedWorkbenchSender on all terminal dock IPC handlers', async () => {
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>()
+    const fakeIpc = {
+      handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => Promise<unknown>) => {
+        handlers.set(channel, handler)
+      }
+    }
+    const controller = { processInfo: vi.fn(async () => ({ foreground: null })) }
+    const getMainWindow = () => null
+    registerTerminalDockIpc(fakeIpc as never, controller as never, getMainWindow)
+
+    await expect(handlers.get('terminal:shells')!({ trusted: false })).rejects.toThrow(/trusted workbench frame/)
+    await expect(handlers.get('terminal:process-info')!({ trusted: false }, 'sess-1')).rejects.toThrow(/trusted workbench frame/)
+    await expect(handlers.get('terminal:open-system')!({ trusted: false }, '/tmp')).rejects.toThrow(/trusted workbench frame/)
+    expect(controller.processInfo).not.toHaveBeenCalled()
+
+    await expect(handlers.get('terminal:process-info')!({ trusted: true }, 'sess-1')).resolves.toEqual({ foreground: null })
+    expect(controller.processInfo).toHaveBeenCalledWith('sess-1')
   })
 })

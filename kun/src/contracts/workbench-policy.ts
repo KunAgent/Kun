@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { HarnessCredentialModeSchema, HarnessIdSchema } from './harness.js'
 
 /**
  * How far a private Agent may reach into the user's Code and Work modes.
@@ -11,11 +12,22 @@ export const WorkbenchWorkPolicySchema = z.enum(['off', 'read', 'confirm', 'auto
 
 export const WORKBENCH_MAX_ACTIVE_TASKS_LIMIT = 5
 
+/** Optional preferred Code Agent route applied when a Kun Agent omits execution.model on compatible tasks. */
+export const WorkbenchDefaultCodeRouteSchema = z.object({
+  harnessId: HarnessIdSchema,
+  model: z.string().min(1).max(512),
+  credentialMode: HarnessCredentialModeSchema.optional(),
+  providerId: z.string().min(1).max(128).optional(),
+  accountId: z.string().min(1).max(128).optional()
+}).strict()
+export type WorkbenchDefaultCodeRoute = z.infer<typeof WorkbenchDefaultCodeRouteSchema>
+
 export const AgentWorkbenchPolicySchema = z.object({
   code: WorkbenchCodePolicySchema.default('confirm'),
   work: WorkbenchWorkPolicySchema.default('read'),
   /** Unfinished Code/Work tasks one Agent may have in flight at the same time. */
-  maxActiveTasks: z.number().int().min(1).max(WORKBENCH_MAX_ACTIVE_TASKS_LIMIT).default(3)
+  maxActiveTasks: z.number().int().min(1).max(WORKBENCH_MAX_ACTIVE_TASKS_LIMIT).default(3),
+  defaultCodeRoute: WorkbenchDefaultCodeRouteSchema.optional()
 }).strict()
 export type AgentWorkbenchPolicy = z.infer<typeof AgentWorkbenchPolicySchema>
 
@@ -28,11 +40,15 @@ export function resolveWorkbenchPolicy(value: unknown, engine: 'kun' | 'external
   if (engine !== 'external') return policy
   // Kun's default read is not an external grant. Only an explicitly saved read opts in.
   const explicitRead = parsed.success && typeof value === 'object' && value !== null && 'work' in value && value.work === 'read'
-  return { ...policy, work: explicitRead ? 'read' : 'off' }
+  const { defaultCodeRoute: _ignored, ...base } = policy
+  return { ...base, work: explicitRead ? 'read' : 'off' }
 }
 
 /** Agent tool names by the capability that gates them. */
-export const DAILY_NOTES_TOOL_NAMES = ['read_daily_notes', 'add_daily_note_task', 'set_daily_note_task_done'] as const
+export const DAILY_NOTES_READ_TOOLS = ['read_daily_notes', 'list_daily_notes'] as const
+export const DAILY_NOTES_WRITE_TOOLS = ['add_daily_note_task', 'set_daily_note_task_done', 'update_daily_note_task',
+  'move_daily_note_tasks', 'rollover_daily_note_tasks', 'delete_daily_note_task'] as const
+export const DAILY_NOTES_TOOL_NAMES = [...DAILY_NOTES_READ_TOOLS, ...DAILY_NOTES_WRITE_TOOLS] as const
 export const WORKBENCH_READ_CODE_TOOLS = ['list_code_projects', 'list_code_harnesses', 'search_code_threads', 'read_code_thread'] as const
 export const WORKBENCH_WRITE_CODE_TOOLS = ['create_code_task', 'get_code_task', 'message_code_task', 'stop_code_task', 'add_board_card'] as const
 export const WORKBENCH_READ_WORK_TOOLS = ['list_work_spaces', 'search_work_documents', 'read_work_document'] as const

@@ -1,59 +1,10 @@
 import { describe, expect, test, vi } from 'vitest'
-import type {
-  AgentOptions,
-  Run,
-  RunResult,
-  SDKAgent,
-  SDKMessage
-} from '@cursor/sdk'
+import type { SDKMessage } from '@cursor/sdk'
 import { CapabilityRegistry } from '../../adapters/tool/capability-registry.js'
 import { InMemoryApprovalGate } from '../../adapters/in-memory-approval-gate.js'
 import { LocalToolHost } from '../../adapters/tool/local-tool-host.js'
 import { createCreatePlanTool } from '../../adapters/tool/create-plan-tool.js'
-import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
-import {
-  createCursorSdkRuntime,
-  type CursorSdkRuntimeFactoryDeps
-} from './cursor-sdk-runtime-factory.js'
-import type { CursorSdkApi } from './cursor-sdk-runtime.js'
-
-function messages(values: SDKMessage[]): AsyncGenerator<SDKMessage, void> {
-  return (async function* () {
-    for (const value of values) yield value
-  })()
-}
-
-function completedRun(): Run {
-  const result: RunResult = {
-    id: 'run_1',
-    status: 'finished',
-    result: 'done'
-  }
-  return {
-    id: 'run_1',
-    agentId: 'agent_1',
-    supports: (operation) => operation === 'stream' || operation === 'wait' || operation === 'cancel',
-    unsupportedReason: () => undefined,
-    stream: () => messages([{
-      type: 'assistant',
-      agent_id: 'agent_1',
-      run_id: 'run_1',
-      message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] }
-    }]),
-    conversation: async () => [],
-    wait: async () => result,
-    cancel: async () => undefined,
-    status: result.status,
-    onDidChangeStatus: () => () => undefined,
-    result: result.result,
-    error: undefined,
-    model: undefined,
-    durationMs: undefined,
-    usage: undefined,
-    git: undefined,
-    createdAt: 1
-  }
-}
+import { createCursorSdkRuntime } from './cursor-sdk-runtime-factory.js'
 
 describe('Cursor SDK runtime factory', () => {
   test('bridges create_plan through Cursor custom tools with Plan mode and sandbox policy intact', async () => {

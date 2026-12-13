@@ -27,11 +27,12 @@ export type {
 } from '../../kun/src/contracts/rooms'
 export type { RoomTask } from '../../kun/src/contracts/room-tasks'
 export { ROOM_APP_CATALOG, isHiddenRoomGoogleApp } from '../../kun/src/contracts/room-app-catalog'
+export { KUN_DEFAULT_AGENT_ID } from '../../kun/src/contracts/agent-identities'
 export type {
   WorkbenchLink, WorkbenchLinkEntry, WorkbenchLinkKind, WorkbenchLinkStatus, WorkbenchWaitReason, WorkbenchRequest, WorkbenchResult,
   WorkbenchDirectory, ConfirmWorkbenchLink, SnoozeWorkbenchLink, WorkbenchExecution, WorkbenchSchedule
 } from '../../kun/src/contracts/workbench-links'
-export type { AgentWorkbenchPolicy } from '../../kun/src/contracts/workbench-policy'
+export type { AgentWorkbenchPolicy, WorkbenchDefaultCodeRoute } from '../../kun/src/contracts/workbench-policy'
 export type { ThreadWorkbenchOrigin } from '../../kun/src/contracts/thread-workbench-origin'
 export type { RoomLatestMessage, RoomListEntry } from '../../kun/src/contracts/room-list'
 export type {
@@ -102,7 +103,6 @@ export type { RoomSidebarEntry, RoomSidebarPage, RoomSidebarQuery, RoomSidebarWo
 
 export type { AgentModelBinding } from '../../kun/src/agents/agent-models'
 export type AgentModelOptions = Awaited<ReturnType<typeof import('../../kun/src/agents/agent-models').agentModelOptions>>
-export type AgentChatEntry = Awaited<ReturnType<typeof import('../../kun/src/agents/agent-chat-entry').chatEntryState>>
 export type AgentDirectActivity = Awaited<ReturnType<typeof import('../../kun/src/agents/agent-direct-service').directActivity>>
 
 export type { RoomPermissionRequest, RoomExecutionPolicy } from '../../kun/src/contracts/room-permissions'

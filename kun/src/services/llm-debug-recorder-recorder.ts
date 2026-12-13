@@ -2,19 +2,13 @@ import { randomUUID } from 'node:crypto'
 import type { UsageSnapshot } from '../contracts/usage.js'
 import { redactBrowserUseActionForPersistence } from '../contracts/browser-use.js'
 import {
-  MAX_MODEL_REQUEST_TRACE_PROVIDER_ID_LENGTH,
-  MAX_MODEL_REQUEST_TRACE_PROVIDER_KIND_LENGTH,
-  MAX_MODEL_REQUEST_TRACE_TOOL_CATALOG_ENTRIES,
-  MAX_MODEL_REQUEST_TRACE_TOOL_NAME_LENGTH,
   MODEL_REQUEST_TRACE_SCHEMA_VERSION,
-  type ModelRequestTraceDecoded,
   type ModelRequestTraceDelegated,
   type ModelRequestTraceFailureOrigin,
   type ModelRequestTraceLimits,
   type ModelRequestTracePage,
   type ModelRequestTracePhase,
-  type ModelRequestTraceRecord,
-  type ModelRequestTraceToolCatalogEntry
+  type ModelRequestTraceRecord
 } from '../contracts/model-request-trace.js'
 import type { ModelStreamChunk } from '../ports/model-client.js'
 import {
@@ -24,10 +18,7 @@ import {
   sanitizeModelTraceHeaders,
   sanitizeModelTraceUrl
 } from './model-request-trace-safety.js'
-import {
-  MAX_MODEL_REQUEST_TRACE_PAGE_SIZE,
-  ModelRequestTraceStore
-} from './model-request-trace-store.js'
+import { ModelRequestTraceStore } from './model-request-trace-store.js'
 import { type CaptureState, DEFAULT_LLM_DEBUG_RECORDER_LIMITS, type LlmCliInvocationMeta, type LlmDebugRecorderLimits, type LlmDebugRecorderOptions, type LlmDebugRound, type LlmDebugRoundMeta, type LlmDebugSink, type LlmDebugToolCall, type LlmDebugToolResult, type LlmHttpAttemptMeta, type LlmHttpAttemptReason, type LlmPhaseDiagnosticMeta, type LlmSdkInvocationMeta } from './llm-debug-recorder-contracts.js'
 import { addCaptureWarning, appendStringBlock, cloneDecoded, cloneDecodedLive, createCaptureState, elapsedMs, finishRecord, joinStringBlocks, jsonBytes, jsonStringContentBytes, markTruncated, newestRecordFirst, parseLegacyRequestBody, positiveInteger, redactBrowserUseDebugContent, safeError, truncateJsonStringContent } from './llm-debug-recorder-support.js'
 import { TrajectoryContentStore } from './trajectory-content-store.js'

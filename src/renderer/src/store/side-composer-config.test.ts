@@ -17,7 +17,7 @@ function harness() {
   const send = vi.fn(async (_threadId: string, _text: string, _options?: Parameters<AgentProvider['sendUserMessage']>[2]) => ({ threadId: 'side', turnId: 'turn' }))
   const fork = vi.fn(async () => ({ id: `side-${++id}`, title: 'Side' }))
   const provider = {
-    forkThread: fork, sendUserMessage: send, subscribeThreadEvents: vi.fn(),
+    forkThread: fork, sendUserMessage: send, subscribeThreadEvents: vi.fn(async () => undefined),
     getThreadDetail: vi.fn(async () => ({ blocks: [], latestSeq: 0 }))
   } as unknown as AgentProvider
   const actions = createSideActions({

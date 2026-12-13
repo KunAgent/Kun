@@ -5,11 +5,13 @@ import { ERRORS } from './runtime-error.js'
 import {
   cancelTaskWorkspaceResponse,
   captureTaskWorkspaceResponse,
-  cleanupTaskWorkspaceResponse,
   createTaskWorkspaceResponse,
   discardTaskWorkspaceResponse,
   getTaskWorkspaceResponse,
   integrateTaskWorkspaceResponse,
+  keepTaskWorkspaceResponse,
+  reclaimTaskWorkspaceResponse,
+  taskWorkspaceReclaimPreviewResponse,
   listTaskWorkspacesResponse,
   markReadyTaskWorkspaceResponse,
   preservedBranchesResponse,
@@ -139,10 +141,28 @@ export function registerTaskWorkspaceRoutes(router: Router, runtime: ServerRunti
     if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
     return discardTaskWorkspaceResponse(svc, request, ctx.params.workspaceId)
   })
+  router.add('GET', '/v1/task-workspaces/:workspaceId/reclaim-preview', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const svc = service()
+    if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
+    return taskWorkspaceReclaimPreviewResponse(svc, ctx.params.workspaceId)
+  })
+  router.add('POST', '/v1/task-workspaces/:workspaceId/reclaim', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const svc = service()
+    if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
+    return reclaimTaskWorkspaceResponse(svc, request, ctx.params.workspaceId)
+  })
+  router.add('POST', '/v1/task-workspaces/:workspaceId/reclaim-keep', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const svc = service()
+    if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
+    return keepTaskWorkspaceResponse(svc, request, ctx.params.workspaceId)
+  })
   router.add('POST', '/v1/task-workspaces/:workspaceId/cleanup', async (request, ctx) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     const svc = service()
     if (!svc) return ERRORS.unavailable('task workspaces are unavailable')
-    return cleanupTaskWorkspaceResponse(svc, ctx.params.workspaceId)
+    return reclaimTaskWorkspaceResponse(svc, request, ctx.params.workspaceId, true)
   })
 }

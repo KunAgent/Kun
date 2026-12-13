@@ -25,7 +25,6 @@ import type {
   ListOwnThreadsResponse
 } from './agent.js'
 import {
-  JsonObjectSchema,
   JsonValueSchema,
   RelativePathSchema,
   type JsonObject,

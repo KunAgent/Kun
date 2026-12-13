@@ -1,3 +1,4 @@
+import { makeToolCallItem } from '../../domain/item.js'
 import { describe, expect, it, vi } from 'vitest'
 import { applyHistorySync, type HistorySyncFrame, type HistorySyncState, type HistorySyncSubscription } from '@kun/remote-protocol'
 import type { RuntimeEvent } from '../../contracts/events.js'
@@ -20,6 +21,30 @@ function setup(options: { now?: () => number; load?: () => Promise<CodePage>; ve
   return { sync, load, emit: (event: RuntimeEvent) => emit(event), off }
 }
 describe('Code event projection and bounded resume', () => {
+  it('keeps native fork identity in both live updates and reconnect snapshots for oversized calls', async () => {
+    const f = setup(), frames: HistorySyncFrame[] = []
+    const payload = 'x'.repeat(24_000)
+    const evidence = { version: 1, source: 'native', state: 'running', kind: 'execute', canCancel: true, parallelBatchId: 'batch' }
+    try {
+      await f.sync.attach(input(), frame => frames.push(frame))
+      for (const seq of [1, 2]) {
+        const call = makeToolCallItem({ id: `tool${seq}`, threadId: 'thread', turnId: 'turn', callId: `c${seq}`,
+          toolName: 'bash', status: 'running', arguments: { command: payload },
+          meta: { toolPresentation: { ...evidence, command: seq === 2 ? payload : 'short' } } })
+        f.emit({ kind: 'item_created', seq, threadId: 'thread', turnId: 'turn', item: call, timestamp: 'now' })
+      }
+      await f.sync.flush()
+      const reconnect: HistorySyncFrame[] = []
+      await f.sync.attach(input(), frame => reconnect.push(frame))
+      for (const stream of [frames, reconnect]) {
+        let state: HistorySyncState = { ready: false }
+        for (const frame of stream) state = applyHistorySync(state, frame)
+        expect(state.data!.turns[0].items.slice(1)).toMatchObject(['c1', 'c2'].map(callId =>
+          ({ callId, truncated: true, meta: { toolPresentation: evidence } })))
+        expect(JSON.stringify(stream)).not.toContain(payload)
+      }
+    } finally { f.sync.close() }
+  })
   it('rejects a snapshot whose canonical generation changed before initialization completed', async () => {
     const f = setup({ version: async () => 'replaced' })
     await expect(f.sync.initialized).rejects.toThrow('HISTORY_SOURCE_GAP')

@@ -5,10 +5,7 @@ import {
   workspaceGit,
   workingTreeChangedFiles
 } from './workspace-git.js'
-import type {
-  TaskWorkspaceIntegratePreview,
-  TaskWorkspaceRecord
-} from '../contracts/task-workspace.js'
+import type { TaskWorkspaceIntegratePreview } from '../contracts/task-workspace.js'
 
 /**
  * Read-only integrate preview: every probe is a
@@ -59,27 +56,16 @@ async function worktreeChangedSince(
   )].sort()
 }
 
-/** Paths already applied by other integrated workspaces never count as user-side dirty. */
-function ownedPaths(
-  store: Pick<TaskWorkspaceStore, 'list'>,
-  record: TaskWorkspaceRecord
-): Set<string> {
-  return new Set(
-    store.list()
-      .filter((entry) =>
-        entry.workspaceId !== record.workspaceId &&
-        entry.repositoryRoot === record.repositoryRoot &&
-        entry.state === 'integrated')
-      .flatMap((entry) => entry.changedFiles)
-  )
-}
-
 export async function taskWorkspaceIntegratePreview(
   deps: TaskWorkspacePreviewDeps,
   workspaceId: string
 ): Promise<TaskWorkspaceIntegratePreview> {
   const record = deps.store.get(workspaceId)
   if (!record) return blocked('task workspace not found')
+  if (record.reclamation?.status === 'reclaiming' || record.reclamation?.status === 'reclaimed') {
+    return blocked('task workspace checkout is no longer available')
+  }
+  if (!INTEGRABLE.has(record.state)) return blocked(`task workspace is ${record.state}`)
   const isWorktree =
     record.isolation === 'worktree' &&
     !!record.repositoryRoot &&
@@ -112,14 +98,10 @@ export async function taskWorkspaceIntegratePreview(
         : Promise.resolve(false)
     ])
   const flags = { hasUncommitted: hasUncommitted === true, hasRemote: remotes }
-  if (!INTEGRABLE.has(record.state)) {
-    return blocked(`task workspace is ${record.state}`, flags)
-  }
   const probeFailed = sourceDirty === null || worktreeFiles === null ||
     hasUncommitted === null || head === ''
   const changedFiles = worktreeFiles ?? record.changedFiles
   const overlapping = (sourceDirty ?? []).filter((path) =>
-    !ownedPaths(deps.store, record).has(path) &&
     graphHostRelativePathsOverlap([path], changedFiles))
 
   let canApplyPatch = true

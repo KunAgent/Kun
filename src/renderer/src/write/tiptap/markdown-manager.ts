@@ -18,9 +18,6 @@ import { buildWorkConstructExtensions } from './nodes'
 import { createCodeBlockNodeView } from './nodes/code-block-view'
 import { codeHighlightParser } from './code-highlight'
 
-// Documents above this size open in the plain-text editor; CodeMirror handles
-// them better and the document parse would get expensive.
-export const WRITE_RICH_MAX_CHARS = 300_000
 export const WRITE_BACKTICK_FENCE_INPUT_REGEX = /^(`{3,})([A-Za-z0-9_+#.-]+)?[\s\n]$/
 
 export function closeWriteRichCodeFence(
@@ -205,6 +202,8 @@ export type WriteRichRuntimeOptions = {
   extra?: AnyExtension[]
   /** Current file path — raw-block previews resolve relative images with it. */
   getFilePath?: () => string
+  /** Workspace root enclosing the document being edited. */
+  getWorkspaceRoot?: () => string
 }
 
 export function buildWriteRichExtensions(runtime?: WriteRichRuntimeOptions): AnyExtension[] {
@@ -226,7 +225,10 @@ export function buildWriteRichExtensions(runtime?: WriteRichRuntimeOptions): Any
     WriteTaskList,
     TaskItem.configure({ nested: true }),
     WriteCodeBlock,
-    ...buildWorkConstructExtensions({ getFilePath: runtime?.getFilePath }),
+    ...buildWorkConstructExtensions({
+      getFilePath: runtime?.getFilePath,
+      getWorkspaceRoot: runtime?.getWorkspaceRoot
+    }),
     runtime?.image ?? WriteLocalImage,
     ...(runtime?.extra ?? [])
   ]

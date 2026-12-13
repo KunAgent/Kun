@@ -5,7 +5,6 @@ import {
   additionalWorkspacesForThread,
   codeWorkspaceProjectFor,
   extraRootsForPrimary,
-  forgetCodeWorkspaceFolderSet,
   saveCodeWorkspaceFolderSets,
   type CodeWorkspaceFolderSetsRegistry
 } from '../lib/code-workspace-folder-sets'
@@ -21,14 +20,6 @@ export function commitCodeWorkspaceFolderSets(
   const saved = saveCodeWorkspaceFolderSets(registry)
   set({ codeWorkspaceFolderSets: saved })
   return saved
-}
-
-export function forgetProjectFolderSet(
-  set: ChatStoreSet,
-  get: ChatStoreGet,
-  primary: string
-): void {
-  commitCodeWorkspaceFolderSets(set, forgetCodeWorkspaceFolderSet(primary, get().codeWorkspaceFolderSets))
 }
 
 export function threadFolderSetPrimary(

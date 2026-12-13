@@ -3,8 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { InMemoryThreadStore } from '../../src/adapters/in-memory-thread-store.js'
-import { InMemoryEventBus } from '../../src/adapters/in-memory-event-bus.js'
-import { InMemorySessionStore } from '../../src/adapters/in-memory-session-store.js'
 import { InMemoryArtifactStore } from '../../src/artifacts/artifact-store.js'
 import {
   GRAPH_CONTRACT_VERSION,
@@ -13,12 +11,6 @@ import {
 } from '../../src/contracts/graph.js'
 import { createThreadRecord } from '../../src/domain/thread.js'
 import { createTurnRecord } from '../../src/domain/turn.js'
-import { ContextCompactor } from '../../src/loop/context-compactor.js'
-import { InflightTracker } from '../../src/loop/inflight-tracker.js'
-import { SteeringQueue } from '../../src/loop/steering-queue.js'
-import { SequentialIdGenerator } from '../../src/ports/id-generator.js'
-import { RuntimeEventRecorder } from '../../src/services/runtime-event-recorder.js'
-import { TurnService } from '../../src/services/turn-service.js'
 import type { GraphParentAuthority } from '../../src/graph/index.js'
 import {
   testAssignmentSnapshot,
@@ -54,22 +46,6 @@ function authority(workspaceRoot: string): GraphParentAuthority {
     readScopes: ['.'],
     writeScopes: [],
     networkAllowed: false
-  }
-}
-
-async function waitForRun(
-  runtime: GraphRuntimeComposition,
-  runId: string,
-  status: GraphRunV1['status']
-): Promise<GraphRunV1> {
-  const deadline = Date.now() + 2_000
-  for (;;) {
-    const run = await runtime.store.get(runId)
-    if (run?.status === status) return run
-    if (Date.now() >= deadline) {
-      throw new Error(`GraphRun ${runId} did not reach ${status}; current=${run?.status}`)
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10))
   }
 }
 
@@ -345,99 +321,3 @@ async function appendGraphEvent(
   })).state
 }
 
-async function acceptPersistedNode(
-  runtime: GraphRuntimeComposition,
-  run: GraphRunV1,
-  nodeId: string,
-  workspace: string
-): Promise<GraphRunV1> {
-  let next = await appendGraphEvent(runtime, run, `${nodeId}_ready`, {
-    type: 'node_status_changed',
-    payload: {
-      nodeId,
-      from: 'pending',
-      to: 'ready',
-      reason: 'persisted accepted-result fixture'
-    }
-  })
-  const attempt = GraphNodeAttemptV1Schema.parse({
-    version: GRAPH_CONTRACT_VERSION,
-    id: `attempt_${nodeId}_accepted`,
-    runId: next.id,
-    nodeId,
-    revision: next.currentRevision,
-    attemptNumber: 1,
-    iteration: 0,
-    commandId: `attempt_${nodeId}_accepted`,
-    idempotencyKey: `attempt_${nodeId}_accepted`,
-    status: 'queued',
-    assignment: {
-      ...testAssignmentSnapshot(),
-      workspaceRoot: workspace
-    },
-    queuedAt: '2026-07-30T15:00:00.000Z',
-    tokenUsage: 0,
-    elapsedMs: 0
-  })
-  const events = [
-    { type: 'attempt_created' as const, payload: { attempt } },
-    {
-      type: 'attempt_status_changed' as const,
-      payload: {
-        nodeId,
-        attemptId: attempt.id,
-        from: 'queued' as const,
-        to: 'running' as const
-      }
-    },
-    {
-      type: 'node_status_changed' as const,
-      payload: {
-        nodeId,
-        from: 'queued' as const,
-        to: 'running' as const,
-        reason: 'persisted accepted-result fixture'
-      }
-    },
-    {
-      type: 'attempt_status_changed' as const,
-      payload: {
-        nodeId,
-        attemptId: attempt.id,
-        from: 'running' as const,
-        to: 'submitted' as const
-      }
-    },
-    {
-      type: 'node_status_changed' as const,
-      payload: {
-        nodeId,
-        from: 'running' as const,
-        to: 'submitted' as const,
-        reason: 'persisted accepted-result fixture'
-      }
-    },
-    {
-      type: 'attempt_status_changed' as const,
-      payload: {
-        nodeId,
-        attemptId: attempt.id,
-        from: 'submitted' as const,
-        to: 'accepted' as const
-      }
-    },
-    {
-      type: 'node_status_changed' as const,
-      payload: {
-        nodeId,
-        from: 'submitted' as const,
-        to: 'accepted' as const,
-        reason: 'persisted accepted-result fixture'
-      }
-    }
-  ]
-  for (const [index, event] of events.entries()) {
-    next = await appendGraphEvent(runtime, next, `${nodeId}_accepted_${index}`, event)
-  }
-  return next
-}

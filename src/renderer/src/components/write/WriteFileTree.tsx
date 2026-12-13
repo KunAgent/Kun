@@ -48,6 +48,9 @@ type Props = {
   showHeader?: boolean
   showRootLabel?: boolean
   activityForPath?: (path: string, isDirectory: boolean) => SidebarActivity
+  inlineCreate?: { parent: string; render: (depth: number) => ReactElement }
+  selectedDirectory?: string
+  onSelectDirectory?: (path: string) => void
   /** Inside a scrolling sidebar body: no own height or scroll container. */
   embedded?: boolean
   /** Rows drag into the assistant composer as references relative to this space root. */
@@ -142,6 +145,9 @@ export function WriteFileTree({
   showHeader = true,
   showRootLabel = true,
   activityForPath = () => 'idle',
+  inlineCreate,
+  selectedDirectory,
+  onSelectDirectory,
   embedded = false,
   dragReferenceRoot
 }: Props): ReactElement {
@@ -184,6 +190,8 @@ export function WriteFileTree({
   }
   const openRowMenu = (event: ReactMouseEvent<HTMLElement>, entry: WorkspaceEntry): void => {
     event.preventDefault()
+    event.stopPropagation()
+    if (inlineCreate) return
     setRowMenu({ entry, point: contextMenuPoint(event) })
   }
   const copyText = (value: string): void => {
@@ -193,8 +201,8 @@ export function WriteFileTree({
     const isDirectory = entry.type === 'directory'
     const entries: KunContextMenuEntry[] = isDirectory
       ? [
-          ...(onCreateFile ? [{ id: 'newFile', label: t('writeCreateFileInFolder'), icon: <FilePlus2 aria-hidden />, onSelect: () => onCreateFile(entry.path) }] : []),
-          ...(onCreateDirectory ? [{ id: 'newFolder', label: t('writeCreateFolderInFolder'), icon: <FolderPlus aria-hidden />, onSelect: () => onCreateDirectory(entry.path) }] : [])
+          ...(onCreateFile ? [{ id: 'newFile', label: t('fileTreeNewFile'), icon: <FilePlus2 aria-hidden />, onSelect: () => onCreateFile(entry.path) }] : []),
+          ...(onCreateDirectory ? [{ id: 'newFolder', label: t('fileTreeNewDirectory'), icon: <FolderPlus aria-hidden />, onSelect: () => onCreateDirectory(entry.path) }] : [])
         ]
       : [
           { id: 'open', label: t('workMenuOpen'), icon: <FileText aria-hidden />, onSelect: () => onSelectFile(entry.path) },
@@ -203,6 +211,7 @@ export function WriteFileTree({
             ? [{ id: 'paper', label: openPdfAsPaperTitle ?? t('writePaperOpenAsPaper'), icon: <GraduationCap aria-hidden />, onSelect: () => onOpenPdfAsPaper(entry) }]
             : [])
         ]
+    if (entry.path === rootDirectory) return entries
     return [
       ...entries,
       'separator',
@@ -240,19 +249,23 @@ export function WriteFileTree({
       const isDirectory = entry.type === 'directory'
       const expanded = isDirectory && expandedDirs.has(entry.path)
       const loading = !exiting && isDirectory && loadingDirs[entry.path]
-      const selected = !exiting && !isDirectory && selectedFilePath === entry.path
+      const selected = !exiting && (isDirectory ? selectedDirectory === entry.path : !selectedDirectory && selectedFilePath === entry.path)
       const imageEntry = isImageEntry(entry)
       const codeEntry = isCodeEntry(entry)
       const activity = rowActivity(activityForPath(entry.path, isDirectory))
       const row = (
         <ListExitRow key={entry.path} exiting={exiting}>
-          <div>
+          <div data-work-tree-path={entry.path}>
             <SidebarTreeRow
               active={selected}
               draggable={!exiting && Boolean(dragReferenceRoot)}
               onDragStart={(event) => startReferenceDrag(event, entry)}
               onClick={(event) => {
-                if (isDirectory) onToggleDir(entry.path)
+                if (inlineCreate) return
+                if (isDirectory) {
+                  onSelectDirectory?.(entry.path)
+                  onToggleDir(entry.path)
+                }
                 // Alt-click opens the side slot without adding another row action.
                 else if (event?.altKey && onOpenBeside) onOpenBeside(entry.path)
                 else onSelectFile(entry.path)
@@ -359,7 +372,10 @@ export function WriteFileTree({
                 <span className="shrink-0 text-[11px] text-ds-faint">{t('writeLoadingShort')}</span>
               ) : null}
             </SidebarTreeRow>
-            {isDirectory && expanded ? <div>{renderEntries(entry.path, depth + 1)}</div> : null}
+            {isDirectory && expanded ? <div>
+              {inlineCreate?.parent === entry.path ? inlineCreate.render(depth + 1) : null}
+              {renderEntries(entry.path, depth + 1)}
+            </div> : null}
           </div>
         </ListExitRow>
       )
@@ -368,7 +384,7 @@ export function WriteFileTree({
   }
 
   return (
-    <div className={embedded ? 'flex w-full flex-col' : 'flex h-full min-h-0 w-full flex-col'}>
+    <div className={embedded ? 'flex w-full flex-1 flex-col' : 'flex h-full min-h-0 w-full flex-col'}>
       {showHeader ? (
         <SidebarSectionHeader
           label={t('writeWorkspaceFiles')}
@@ -410,7 +426,12 @@ export function WriteFileTree({
         </div>
       ) : null}
 
-      <div className={embedded ? 'pb-1' : 'min-h-0 flex-1 overflow-y-auto px-1 pb-2'}>
+      <div className={embedded ? 'min-h-12 flex-1 pb-1' : 'min-h-0 flex-1 overflow-y-auto px-1 pb-2'}
+        onContextMenu={(event) => {
+          if (inlineCreate || (!onCreateFile && !onCreateDirectory) || (event.target as HTMLElement).closest('button, input, form')) return
+          openRowMenu(event, { path: rootDirectory, name: t('fileTreeWorkspaceRoot'), type: 'directory', ext: '' })
+        }}>
+        {inlineCreate?.parent === rootDirectory ? inlineCreate.render(0) : null}
         {error ? (
           <div className="mx-2 mt-2 rounded-lg border border-red-200/70 bg-red-50/80 px-2.5 py-2 text-[12px] leading-5 text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
             {error}
@@ -425,7 +446,7 @@ export function WriteFileTree({
               />
             ))}
           </div>
-        ) : !hasRootOrExiting ? (
+        ) : !hasRootOrExiting && !inlineCreate ? (
           <div className="mx-2 mt-2 rounded-2xl border border-dashed border-ds-border-muted bg-ds-main/35 px-3 py-4">
             <p className="text-[14px] font-medium text-ds-muted">
               {t('writeWorkspaceEmpty')}

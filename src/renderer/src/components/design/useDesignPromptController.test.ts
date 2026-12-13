@@ -101,7 +101,7 @@ describe('useDesignPromptController', () => {
     expect(sendMessage).not.toHaveBeenCalled()
   })
 
-  it('gives an unlocked Design task a new document instead of reusing the global active drawing', async () => {
+  it.each(['image', 'html'] as const)('gives a new %s task a fresh document and resolves its brief at submission', async (outputMedium) => {
     const existing: DesignDocument = {
       id: 'doc-existing', title: 'Existing', createdAt: '2026-08-12T00:00:00.000Z',
       updatedAt: '2026-08-12T00:00:00.000Z', order: 0, artifacts: [], activeArtifactId: null
@@ -113,14 +113,19 @@ describe('useDesignPromptController', () => {
       }
     })
     useDesignWorkspaceStore.setState({
+      designContext: { patternChoice: { mode: 'auto' } },
       workspaceRoot: '/workspace', documents: [existing], activeDocumentId: existing.id,
       artifacts: [], activeArtifactId: null, drawingCreationOpen: false,
       drawingCreationReturnDocumentId: null, drawingCreationDocumentId: null,
       drawingCreationSubmitting: false, drawingHistoryMutation: null,
       designIntentMode: 'generate', multiPageMode: false, pagesRun: null
     })
-    vi.mocked(submitDesignTurn).mockImplementation(async () => {
-      expect(useDesignWorkspaceStore.getState().activeDocumentId).not.toBe(existing.id)
+    vi.mocked(submitDesignTurn).mockImplementation(async (options) => {
+      const documentId = useDesignWorkspaceStore.getState().activeDocumentId!
+      expect(documentId).not.toBe(existing.id)
+      const profile = options.designTaskProfileForTarget?.({ documentId, boardArtifactId: 'board' })
+      expect(profile?.outputMedium).toBe(outputMedium)
+      expect(profile?.patternSnapshot?.cards[0].id).toBe(outputMedium === 'html' ? 'source-quota' : undefined)
       return { status: 'sent', target: 'canvas', clearAttachments: false }
     })
     const ensureDesignThreadForWorkspace = vi.fn(async () => 'thread-existing-empty')
@@ -140,7 +145,10 @@ describe('useDesignPromptController', () => {
       clearComposerAttachments: vi.fn(), clearHtmlElementContext: vi.fn()
     })
 
-    await expect(controller.sendDesignPrompt('Create a product hero')).resolves.toBe(true)
+    await expect(controller.sendDesignPrompt('模型来源选择器，展示额度', {
+      displayText: 'Design', allowMultiPage: false,
+      profileSelection: { outputMedium, target: 'web', preset: 'none' }
+    })).resolves.toBe(true)
     const state = useDesignWorkspaceStore.getState()
     expect(state.activeDocumentId).not.toBe(existing.id)
     expect(state.documents.map((document) => document.id)).toContain(existing.id)

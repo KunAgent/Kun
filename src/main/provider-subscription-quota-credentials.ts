@@ -10,29 +10,11 @@ import {
   GeminiCliOAuthSource
 } from '../../kun/src/adapters/model/gemini-cli-oauth.js'
 import { geminiCliRequestHeaders } from '../../kun/src/adapters/model/provider-cli-identity.js'
-import {
-  readOpenCodeGoLocalQuota,
-  type OpenCodeGoLocalQuotaResult
-} from '../../kun/src/services/opencode-go-local-quota.js'
-import {
-  clearOpenCodeGoCookieCache,
-  getOpenCodeGoCookieFailureReason,
-  OPENCODE_GO_KEYCHAIN_MESSAGE,
-  OPENCODE_GO_SIGN_IN_MESSAGE,
-  resolveOpenCodeGoCookie as resolveOpenCodeGoCookieImpl
-} from '../../kun/src/services/provider-subscription-quota.js'
-import {
-  fetchOpenCodeGoWebQuota as fetchOpenCodeGoWebQuotaImpl,
-  OpenCodeGoWebQuotaError,
-  type OpenCodeGoWebQuotaResult
-} from '../../kun/src/services/opencode-go-web-quota.js'
+import { readOpenCodeGoLocalQuota } from '../../kun/src/services/opencode-go-local-quota.js'
+import { resolveOpenCodeGoCookie as resolveOpenCodeGoCookieImpl } from '../../kun/src/services/provider-subscription-quota.js'
+import { fetchOpenCodeGoWebQuota as fetchOpenCodeGoWebQuotaImpl } from '../../kun/src/services/opencode-go-web-quota.js'
 import { resolveDevinQuotaCredential } from '../../kun/src/services/devin-subscription-quota.js'
-import {
-  codexUserAgent,
-  parseCodexCredentials,
-  refreshCodexToken,
-  type CodexOAuthCredentials
-} from './codex-auth'
+import { parseCodexCredentials, refreshCodexToken, type CodexOAuthCredentials } from './codex-auth'
 import {
   isGrokCredentialExpired,
   parseGrokCredentials,
@@ -70,8 +52,6 @@ import {
 export const execFileAsync = promisify(execFile)
 
 export const SUBSCRIPTION_QUOTA_TIMEOUT_MS = 12_000
-
-export const SUBSCRIPTION_QUOTA_MAX_RESPONSE_BYTES = 256 * 1024
 
 export const CODEX_QUOTA_EARLY_REFRESH_MS = 5 * 60 * 1000
 

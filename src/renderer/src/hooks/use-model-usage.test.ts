@@ -1,8 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { act, create, type ReactTestRenderer } from 'react-test-renderer'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { defaultDailyUsageRange } from './use-daily-usage'
+import { resetUsageRequestCacheForTests } from './usage-request-cache'
+import { resetUsageSummaryCacheForTests } from './usage-summary-cache'
 import {
   buildModelUsagePath,
   loadModelUsage,
-  normalizeModelUsageResponse
+  normalizeModelUsageResponse,
+  useModelUsageState,
+  type ModelUsageState
 } from './use-model-usage'
 
 type RuntimeRequest = (path: string, method?: string) => Promise<{ ok: boolean; status: number; body: string }>
@@ -19,12 +26,130 @@ function setRuntimeRequest(runtimeRequest: RuntimeRequest): void {
 }
 
 afterEach(() => {
+  resetUsageRequestCacheForTests()
+  resetUsageSummaryCacheForTests()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   vi.restoreAllMocks()
   Reflect.deleteProperty(globalThis, 'window')
 })
 
+function usageProbe() {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const frames: ModelUsageState[] = []
+  let root: ReactTestRenderer | undefined
+  type Args = Parameters<typeof useModelUsageState>
+  function Probe({ args }: { args: Args }) {
+    const state = useModelUsageState(...args)
+    frames.push(state)
+    return null
+  }
+  onTestFinished(async () => {
+    await act(async () => { root?.unmount() })
+  })
+  return {
+    latest: () => frames[frames.length - 1],
+    async render(...args: Args) {
+      frames.length = 0
+      await act(async () => {
+        const element = createElement(Probe, { args })
+        if (root) root.update(element)
+        else root = create(element)
+      })
+      return [...frames]
+    }
+  }
+}
+
+function response(scope: string, from: string) {
+  return { ok: true, status: 200, body: JSON.stringify({ group_by: 'model', scope, from, to: from }) }
+}
+
+describe('useModelUsageState', () => {
+  it('pins both local dates without widening, and restores the rolling range when cleared', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-05-15T12:00:00Z'))
+    const request = vi.fn<RuntimeRequest>(async () => response('primary', '2024-02-29'))
+    setRuntimeRequest(request)
+    const probe = usageProbe()
+    const range = defaultDailyUsageRange(new Date(), 30, 1)
+    await probe.render(false, 0, 30, 'primary', '2024-02-29')
+    expect(request).not.toHaveBeenCalled()
+    await probe.render(true, 0, 7, 'primary', '2024-02-29')
+    await probe.render(true, 0, 30, 'primary', '2024-02-29')
+    expect(request).toHaveBeenCalledExactlyOnceWith(buildModelUsagePath({
+      ...range, from: '2024-02-29', to: '2024-02-29'
+    }), 'GET')
+    await probe.render(true, 0, 30, 'primary', null)
+    await probe.render(true, 0, 30, 'primary', '  ')
+    await probe.render(true, 0, 30, 'primary', '2025-02-29')
+    await probe.render(true, 0, 30, 'primary')
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request).toHaveBeenLastCalledWith(buildModelUsagePath(range), 'GET')
+  })
+
+  it('masks the previous scope and date on first render and ignores a late response', async () => {
+    const day = '2026-05-01'
+    const next = '2026-05-02'
+    let finish!: (value: ReturnType<typeof response>) => void
+    const request = vi.fn<RuntimeRequest>()
+      .mockResolvedValueOnce(response('primary', day))
+      .mockImplementationOnce(() => new Promise<ReturnType<typeof response>>((resolve) => { finish = resolve }))
+      .mockResolvedValueOnce(response('side', next))
+    setRuntimeRequest(request)
+    const probe = usageProbe()
+    await probe.render(true, 1, 7, 'primary', day)
+    expect(probe.latest().usage?.scope).toBe('primary')
+    const pending = await probe.render(true, 1, 7, 'side', day)
+    expect(pending[0]).toMatchObject({ usage: null, loading: true })
+    await probe.render(true, 1, 7, 'side', next)
+    await act(async () => { finish(response('side', day)) })
+    expect(probe.latest().usage).toMatchObject({ scope: 'side', from: next })
+    await probe.render(true, 1, 7, 'primary', day)
+    expect(probe.latest().usage?.scope).toBe('primary')
+    expect(request).toHaveBeenCalledTimes(3)
+  })
+
+  it('hides prior data during refresh and only falls back to a matching cache on error', async () => {
+    const day = '2026-05-01'
+    const request = vi.fn<RuntimeRequest>()
+      .mockResolvedValueOnce(response('all', day))
+      .mockRejectedValue(new Error('offline'))
+    setRuntimeRequest(request)
+    const probe = usageProbe()
+    await probe.render(true, 1, 1, 'all', day)
+    const refresh = await probe.render(true, 2, 1, 'all', day)
+    expect(refresh[0]).toMatchObject({ usage: null, loading: true })
+    expect(probe.latest()).toMatchObject({ usage: { from: day }, stale: true, error: 'offline' })
+    const changed = await probe.render(true, 2, 1, 'all', '2026-05-02')
+    expect(changed[0]).toMatchObject({ usage: null, error: null })
+    expect(probe.latest()).toMatchObject({ usage: null, loading: false, stale: false, error: 'offline' })
+  })
+})
+
 describe('model usage helpers', () => {
+  it('preserves reported costs including zero separately from estimates in every dimension', () => {
+    const raw = { reported_cost_usd: 0, reported_cost_cny: 3, cost_usd: 5 }
+    const costs = { reportedCostUsd: 0, reportedCostCny: 3, costUsd: 5 }
+    const usage = normalizeModelUsageResponse({
+      buckets: [{ model: 'm', ...raw }],
+      agents: [{ harness_id: 'kun', ...raw }],
+      projects: [{ workspace: '/work', ...raw }],
+      days: [{ date: '2026-05-01', ...raw }],
+      totals: { days: 1, active_days: 1, ...raw }
+    })
+    expect(usage).toMatchObject({
+      buckets: [{ model: 'm', ...costs }],
+      agents: [{ harnessId: 'kun', ...costs }],
+      projects: [{ workspace: '/work', ...costs }],
+      days: [{ date: '2026-05-01', ...costs }],
+      totals: { days: 1, activeDays: 1, ...costs }
+    })
+    const { totals } = normalizeModelUsageResponse({ totals: { reported_cost_usd: '0', reported_cost_cny: null } })
+    expect(totals).not.toHaveProperty('reportedCostUsd')
+    expect(totals).not.toHaveProperty('reportedCostCny')
+  })
+
   it('builds an encoded model usage request path', () => {
     expect(
       buildModelUsagePath({

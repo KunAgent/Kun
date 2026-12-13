@@ -1,4 +1,5 @@
 {
+  "composerPredictionAccept": "提案を採用",
   "composerPromptEnhance": "プロンプトを改善",
   "composerPromptEnhanceHint": "プロンプトを改善 · {{model}} で下書きを書き直します",
   "composerPromptEnhanceHintDefault": "プロンプトを改善 · Kun の既定モデルで下書きを書き直します",

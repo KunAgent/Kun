@@ -14,7 +14,10 @@ export type EnsureServiceManagerInput = {
   buildId?: string
   dataDir: string
   settingsPath?: string
+  /** Replaces the entire Manager launch, bypassing native gateway selection. */
   launch?: ManagerLaunchOverride
+  /** Node Manager invocation, used directly or by the opt-in native gateway. */
+  nodeBackendLaunch?: ManagerLaunchOverride
   /** Progress sink for the legacy production Runtime handover wait. */
   onLegacyHandoverStatus?: (status: LegacyRuntimeHandoverStatus) => void
 }

@@ -17,7 +17,9 @@ export function computeSuiteFingerprints(rootDir, env = process.env) {
   const rootLock = safeFileSha1(join(rootDir, 'package-lock.json'))
   const kunLock = safeFileSha1(join(rootDir, 'kun/package-lock.json'))
   const rootVitest = safeFileSha1(join(rootDir, 'vitest.config.ts'))
+  const rootVitestHelpers = safeFileSha1(join(rootDir, 'scripts/lib/vitest-gui-helpers.mjs'))
   const kunVitest = safeFileSha1(join(rootDir, 'kun/vitest.config.ts'))
+  const kunVitestTiers = safeFileSha1(join(rootDir, 'kun/scripts/vitest-tiers.mjs'))
 
   const digest = (parts) =>
     createHash('sha256')
@@ -29,6 +31,7 @@ export function computeSuiteFingerprints(rootDir, env = process.env) {
       'gui',
       rootLock,
       rootVitest,
+      rootVitestHelpers,
       env.KUN_ENGAGEMENT_LIVE ?? '',
       env.KUN_REAL_TEX_TESTS ?? ''
     ]),
@@ -37,6 +40,7 @@ export function computeSuiteFingerprints(rootDir, env = process.env) {
       rootLock,
       kunLock,
       kunVitest,
+      kunVitestTiers,
       env.KUN_DEVIN_LIVE_SMOKE ?? '',
       env.KUN_BENCH ?? ''
     ]),

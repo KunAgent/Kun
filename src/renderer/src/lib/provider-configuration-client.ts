@@ -20,7 +20,3 @@ export const commitProviderConfiguration = (preview: ProviderConfigurationPrevie
   })
 export const exportProviderConfiguration = (selection?: { connectionIds?: string[]; routeIds?: string[] }) =>
   call<unknown>('/export', 'POST', selection ?? {})
-export const previewProviderConfigurationImport = (revision: number, value: unknown) => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected a provider configuration object')
-  return call<ProviderConfigurationPreview>('/import/preview', 'POST', { ...value, expectedRevision: revision })
-}

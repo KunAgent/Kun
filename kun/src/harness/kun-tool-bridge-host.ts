@@ -36,6 +36,7 @@ import type {
   ToolHostContext
 } from '../ports/tool-host.js'
 import { resolveWorkspaceRoots, type WorkspaceRootSet } from '../runtime/workspace-roots.js'
+import { createBridgedFastContextTracker } from './kun-tool-bridge-fast-context.js'
 import type { UserInputGate } from '../ports/user-input-gate.js'
 import type { ApprovalGate } from '../ports/approval-gate.js'
 import type { ApprovalReviewPort } from '../ports/approval-review.js'
@@ -614,18 +615,21 @@ export function createKunToolBridgeHost(deps: KunToolBridgeHostDeps): KunToolBri
       activeSkillIds: scope.activeSkillIds,
       ...(graphAllowedToolNames ? { allowedToolNames: graphAllowedToolNames } : {})
     })
+    const callId = call.callId?.trim() || deps.ids.next(callIdPrefix)
+    const tracker = createBridgedFastContextTracker({
+      toolName: call.toolName, recordResultItemTools: deps.recordResultItemTools, threadId, turnId, callId,
+      harnessId: scope.turn.harnessId ?? scope.thread.harnessId, turns: deps.turns, nextId: () => deps.ids.next('kun'), nowIso
+    })
     try {
-      // Bridged calls must cross the same ToolHost boundary as native turns.
-      // Calling CapabilityRegistry.tool.execute directly would skip policy,
-      // sandbox, approval, hooks, read-before-edit, and the operation journal.
+      // Bridged calls cross the same ToolHost boundary as native turns so policy, sandbox, approval, and hooks match.
       const toolCall = {
-        callId: call.callId?.trim() || deps.ids.next(callIdPrefix),
+        callId,
         toolName: call.toolName,
         ...(call.providerId ? { providerId: call.providerId } : {}),
         ...(call.toolKind ? { toolKind: call.toolKind } : {}),
         arguments: call.args
       }
-      const result = await deps.toolHost.execute(toolCall, ctx)
+      const result = await deps.toolHost.execute(toolCall, ctx, tracker.onUpdate)
       if (result.item.kind !== 'tool_result') {
         return {
           output: `Kun tool ${call.toolName} returned an invalid result item`,
@@ -667,7 +671,7 @@ export function createKunToolBridgeHost(deps: KunToolBridgeHostDeps): KunToolBri
           : result.item.meta
       const recordAppSurface =
         deps.recordAppSurfaceResultItems === true && hasAppSurfaceResultMeta(result.item.meta)
-      if (!result.item.isError && (deps.recordResultItemTools?.has(call.toolName) || recordAppSurface)) {
+      if (!(await tracker.finalize(result.item)) && !result.item.isError && (deps.recordResultItemTools?.has(call.toolName) || recordAppSurface)) {
         await deps.turns.applyItem(threadId, {
           ...result.item,
           ...(appSurfaceMeta ? { meta: appSurfaceMeta } : {}),
@@ -679,6 +683,7 @@ export function createKunToolBridgeHost(deps: KunToolBridgeHostDeps): KunToolBri
       stashSdkToolResultMeta(threadId, call.callId, appSurfaceMeta)
       return { output: result.item.output, isError: result.item.isError }
     } catch (err) {
+      await tracker.failThrown(ctx.abortSignal.aborted, err)
       return { output: err instanceof Error ? err.message : String(err), isError: true }
     }
   }

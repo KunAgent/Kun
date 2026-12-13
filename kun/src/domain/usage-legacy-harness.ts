@@ -21,30 +21,26 @@ export function isLegacyHarnessUsage(
   return !event.source && Boolean(event.turnId && delegatedTurns.has(event.turnId))
 }
 
-function sameCounters(left: UsageSnapshot, right: UsageSnapshot): boolean {
-  return left.promptTokens === right.promptTokens && left.completionTokens === right.completionTokens &&
-    left.totalTokens === right.totalTokens && (left.cachedTokens ?? 0) === (right.cachedTokens ?? 0)
-}
-
 /**
  * Per-thread differential accounting over usage rows in sequence order.
  * Cumulative rows yield their growth since the previous row. A legacy
  * external-Agent row is its own increment when it reports output tokens:
  * ACP prompt results, Codex/Pi per-call reports, SDK query results and
  * Cursor turn reports all do, while ACP context-occupancy updates carry
- * none and are skipped. A repeated identical report is counted once.
+ * none and are skipped. Only the durable event sequence identifies legacy
+ * duplicates; independent calls can have identical counters.
  */
 export class UsageDeltaFold {
   /** Raw value of the latest row: the base the live counter continues from. */
   previous: UsageSnapshot = emptyUsageSnapshot()
-  private previousLegacy: UsageSnapshot | undefined
+  private lastSeq = 0
 
-  next(usage: UsageSnapshot, legacy: boolean): UsageSnapshot | undefined {
+  next(usage: UsageSnapshot, legacy: boolean, seq: number): UsageSnapshot | undefined {
+    if (seq <= this.lastSeq) return undefined
+    this.lastSeq = seq
     if (legacy) {
-      const repeated = this.previousLegacy !== undefined && sameCounters(this.previousLegacy, usage)
-      this.previousLegacy = usage
       this.previous = usage
-      if (repeated || usage.completionTokens <= 0) return undefined
+      if (usage.completionTokens <= 0) return undefined
       const hits = usage.cacheHitTokens ?? usage.cachedTokens
       return {
         ...usage,
@@ -53,7 +49,6 @@ export class UsageDeltaFold {
           ? { cacheMissTokens: Math.max(0, usage.promptTokens - hits) } : {})
       }
     }
-    this.previousLegacy = undefined
     const delta = diffUsage(usage, this.previous)
     this.previous = usage
     return hasUsage(delta) ? delta : undefined

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MarketService } from './market-service'
 import { installMarketSkill } from './market-skill-installer'
 import type { MarketSource } from './market-source'
-import { findSkillPrefix, normalizeArchiveEntryPath } from './market-zip-extract'
+import { extractSkillArchive, findSkillPrefix, normalizeArchiveEntryPath } from './market-zip-extract'
 
 type ZipFiles = Record<string, string | { content: string; mode?: number }>
 
@@ -114,6 +114,41 @@ describe('installMarketSkill', () => {
     })
     await installMarketSkill(request, deps(archive))
     await expect(stat(join(root, 'demo-skill', 'link'))).rejects.toThrow()
+  })
+
+  it('rejects duplicate archive paths including case-folded collisions', async () => {
+    const archive = await buildZip({
+      'demo-skill/SKILL.md': 'x',
+      'demo-skill/notes.md': 'lower',
+      'demo-skill/NOTES.md': 'upper'
+    })
+    const result = await installMarketSkill(request, deps(archive))
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining('Duplicate path') })
+    expect(await readdir(root)).toEqual([])
+  })
+
+  it('enforces the streaming decompressed byte limit even when ZIP header uncompressedSize is spoofed', async () => {
+    const zip = new JSZip()
+    zip.file('SKILL.md', 'x')
+    zip.file('payload.txt', 'A'.repeat(4096), { compression: 'DEFLATE' })
+    const archive = Buffer.from(await zip.generateAsync({ type: 'nodebuffer', platform: 'UNIX' }))
+    // Spoof uncompressedSize (4096 -> 1) in both local file header and central directory header for payload.txt.
+    const needle = Buffer.from('payload.txt')
+    let offset = 0
+    while ((offset = archive.indexOf(needle, offset)) !== -1) {
+      if (offset >= 30 && archive.readUInt32LE(offset - 30) === 0x04034b50) {
+        archive.writeUInt32LE(1, offset - 8)
+      }
+      if (offset >= 46 && archive.readUInt32LE(offset - 46) === 0x02014b50) {
+        archive.writeUInt32LE(1, offset - 22)
+      }
+      offset += needle.length
+    }
+    const dest = join(temp, 'spoofed-extract')
+    await expect(extractSkillArchive(archive, dest, { maxUnpackedBytes: 512 }))
+      .rejects.toThrow(/too large once unpacked|too many bytes in the stream/)
+    const written = await stat(join(dest, 'payload.txt')).catch(() => null)
+    expect(written?.size ?? 0).toBeLessThanOrEqual(512)
   })
 
   it('does not overwrite an existing folder by default', async () => {

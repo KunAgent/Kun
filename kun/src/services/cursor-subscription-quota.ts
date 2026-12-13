@@ -11,8 +11,6 @@ export const CURSOR_EXCHANGE_API_KEY_URL = 'https://api2.cursor.sh/auth/exchange
 export const CURSOR_CURRENT_PERIOD_USAGE_URL = 'https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage'
 export const CURSOR_PLAN_INFO_URL = 'https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo'
 export const CURSOR_SAND_USAGE_STATUS_URL = 'https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus'
-export const CURSOR_DASHBOARD_URL = 'https://cursor.com/dashboard?tab=usage'
-
 /**
  * Cursor's renewing subscription allowance identifiers. `included-plan`,
  * `on-demand`, and `team-on-demand` report USD cycle caps alongside `usedPercent`,

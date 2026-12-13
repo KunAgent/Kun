@@ -1,20 +1,11 @@
 import type {
-  AgentProvider,
   ChatBlock,
-  CompactionBlock,
   NormalizedThread,
-  ReviewBlock,
-  ReviewEventPayload,
   RuntimeStatusEventPayload,
-  ThreadEventSink,
-  ToolBlock,
-  ToolEventPayload,
-  UserInputQuestion
+  ToolEventPayload
 } from '../agent/types'
-import { getProvider } from '../agent/registry'
-import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
-import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
+import { describeRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import { isOfficePreviewPath, publishLiveOfficePreview } from '../lib/live-office-preview'
 import {
   isClawWorkspacePath,
@@ -23,26 +14,8 @@ import {
   normalizeWorkspaceRoot
 } from '../lib/workspace-path'
 import type { ClawImChannelV1 } from '@shared/app-settings'
-import type { TurnCompleteNotificationSource } from '@shared/kun-gui-api'
-import { isBackgroundShellNoticeUserMessage } from '@shared/background-shell-notice'
 import type { ChatState } from './chat-store-types'
-import { isPendingQueuedMessage } from './queued-message-persistence'
-import { hydrateBlockModelLabels, isClawThread } from './chat-store-helpers'
-import {
-  collectAssistantTextForTurn,
-  isOptimisticUserBlockId,
-  reconcileOptimisticUserBlock,
-  settlePendingRuntimeWorkAfterInterrupt,
-  threadLooksRunning,
-  threadSnapshotLooksRunning,
-  upsertUserBlock
-} from './chat-store-runtime-helpers'
-import {
-  clearUnreadCompletion,
-  completionIsCurrentlyVisible,
-  markUnreadCompletion
-} from './unread-completions'
-import { invalidateThreadSnapshot } from './thread-snapshot-cache'
+import { isClawThread } from './chat-store-helpers'
 import {
   isWriteAssistantThread,
   type WriteThreadRegistry
@@ -54,32 +27,8 @@ import {
 import type { DesignThreadRegistry } from '../design/design-thread-registry'
 import { isDesignWorkbenchThread } from '../design/design-task-classification'
 import { readThreadWorktreeRegistry, saveThreadWorktreeRegistry, forgetThreadWorktree } from '../lib/thread-worktree-registry'
-import { notifySddChatTranscriptMirror } from '../sdd/sdd-chat-transcript'
-import { notifyDesignChatTranscriptMirror } from '../design/design-chat-transcript'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
-import {
-  flushLiveProjection,
-  mergeToolProjectionEvents,
-  reduceChatProjection,
-  toolBlockChildId,
-  toolEventChildId
-} from './chat-projection-reducer'
-import {
-  completionProjectionEffects,
-  terminalFailureProjectionEffects,
-  type ChatProjectionEffect
-} from './chat-projection-effects'
-import {
-  receiveGraphChildRuntimeEvent,
-  receiveGraphPlanningRuntimeEvent,
-  receiveGraphRuntimeEvent
-} from '../graph/graph-store'
-import {
-  armBusyWatchdog as armBusyWatchdogImpl,
-  clearBusyWatchdog,
-  resetBusyRecoveryAttempts,
-  syncTurnCompletionPoll as syncTurnCompletionPollImpl
-} from './chat-store-schedulers'
+import { flushLiveProjection } from './chat-projection-reducer'
 
 export function releaseThreadWorktreeIfNeeded(threadId: string | null): void {
   if (!threadId || typeof window === 'undefined') return

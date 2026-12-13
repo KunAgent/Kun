@@ -1,4 +1,4 @@
-import { app, Menu, Tray } from 'electron'
+import { app, Menu, powerSaveBlocker, Tray } from 'electron'
 import trayIcon from '../../asset/img/remote-desktop-tray.png?url'
 import trayIconRetina from '../../asset/img/remote-desktop-tray@2x.png?url'
 import { createMultiScaleIcon, prepareTrayIcon } from '../app-icon'
@@ -8,7 +8,7 @@ type DesktopIndicatorPort = NonNullable<DesktopEngineDependencies['indicator']>
 type IndicatorStatus = Parameters<DesktopIndicatorPort['show']>[0]
 
 export class DesktopShareIndicator implements DesktopIndicatorPort {
-  private active?: { tray: Tray; end: () => void }
+  private active?: { tray: Tray; end: () => void; blocker?: number }
 
   show(value: IndicatorStatus, end: () => void): void {
     this.hide()
@@ -21,6 +21,9 @@ export class DesktopShareIndicator implements DesktopIndicatorPort {
       this.hide()
       throw error
     }
+    // A failed power request must not remove the user's stop action.
+    try { this.active.blocker = powerSaveBlocker.start('prevent-app-suspension') }
+    catch { /* Some hosts do not provide power management. */ }
   }
 
   update(value: IndicatorStatus): void {
@@ -41,6 +44,8 @@ export class DesktopShareIndicator implements DesktopIndicatorPort {
   hide(): void {
     const active = this.active
     this.active = undefined
+    try { if (active?.blocker !== undefined) powerSaveBlocker.stop(active.blocker) }
+    catch { /* The power service may already be gone during shutdown. */ }
     active?.tray.destroy()
   }
 }

@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
-import { MessageSquare, QrCode, Settings } from 'lucide-react'
+import { QrCode } from 'lucide-react'
+import { KubaiMessageCircle as MessageSquare, KubaiSettings as Settings } from '../icons/kubai-main-icons'
 import type {
   ClawImAgentProfileV1,
   ClawImChannelV1,
@@ -176,11 +177,6 @@ export const CLAW_DIALOG_STEPS: Array<{
     icon: QrCode
   }
 ]
-
-export function clawConnectionListLabelKey(mode: ClawConnectionMode): string {
-  void mode
-  return 'clawAddImOfficialQrBinding'
-}
 
 export function clawConnectionStatusKey(mode: ClawConnectionMode): string {
   void mode

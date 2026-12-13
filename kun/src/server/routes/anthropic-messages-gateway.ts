@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { UsageSnapshot } from '../../contracts/usage.js'
 import type { HarnessTokenGrant } from '../../harness/harness-token-service.js'
-import type { ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
+import type { ModelRequest } from '../../ports/model-client.js'
 import { readJsonBody } from '../read-json-body.js'
 import type { JsonResponse } from '../response.js'
 import { gatewayJsonResponse as jsonResponse } from './gateway-json-response.js'
@@ -28,7 +28,6 @@ import {
   errorStatus,
   estimateModelRequestTokens,
   gatewayRunningTurnId,
-  guardFor,
   makeModelRequest,
   MAX_GATEWAY_BODY_BYTES,
   nextGatewayChunk,

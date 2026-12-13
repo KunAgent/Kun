@@ -1,9 +1,14 @@
 import { bindReadyTaskWorkspace } from './chat-store-runtime-helpers'
 import { readThreadWorktreeRegistry } from '../lib/thread-worktree-registry'
 import type i18next from 'i18next'
-import type { AppSettingsV1, ModelReasoningEffort } from '@shared/app-settings'
+import type { AppSettingsV1, TurnReasoningEffort } from '@shared/app-settings'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { rendererRuntimeClient } from '../agent/runtime-client'
+import {
+  mergeChatGptSubscriptionSpeedCatalog,
+  probeChatGptSubscriptionSpeedCatalog,
+  readChatGptSubscriptionSpeedCatalogs
+} from '../lib/codex-subscription-speed-catalog'
 import { extensionWorkbenchClient } from '../extensions/extension-workbench-client'
 import { readRemoteLocaleOverride } from '../lib/remote-mobile'
 import { applyColorPalette } from '../lib/color-palettes'
@@ -26,12 +31,11 @@ import {
   isNativeAgentRoute,
   rememberThreadComposerReasoning,
   persistComposerIsolation,
-  persistComposerMode,
+  persistComposerSpeedTier,
   persistComposerPersonaId,
   persistComposerProviderId,
   providerIdForComposerModel,
   rememberThreadComposerHarness,
-  rememberThreadComposerMode,
   rememberThreadComposerSelection,
   readStoredComposerProviderId
 } from './chat-store-helpers'
@@ -41,6 +45,7 @@ import {
 } from './chat-store-thread-composer-state'
 import { useProjectBoardStore } from '../project-board/project-board-store'
 import { effectiveHarnessId } from '../lib/ade-composer-harness'
+import { isRemoteWeb } from '../lib/remote-mobile'
 
 /**
  * Retired workspace modes stay readable as persisted or remote route values,
@@ -48,7 +53,7 @@ import { effectiveHarnessId } from '../lib/ade-composer-harness'
  * conversations.
  */
 function activeAppRoute<R extends AppRoute>(route: R): R | 'chat' | 'agent-chat' {
-  if (route === 'design') return 'chat'
+  if (route === 'design' || (route === 'wardrobe' && !isRemoteWeb())) return 'chat'
   if (route === 'rooms') return 'agent-chat'
   return route
 }
@@ -70,7 +75,7 @@ type CreateAppActionsOptions = {
   persistComposerReasoningEffort: (
     modelId: string,
     providerId: string,
-    effort: ModelReasoningEffort
+    effort: TurnReasoningEffort
   ) => void
   persistComposerFastMode: (enabled: boolean) => void
   rememberThreadComposerMode: (threadId: string, mode: ComposerPlanMode) => void
@@ -102,12 +107,14 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
   | 'setComposerExecutionSettings'
   | 'setComposerOrchestration'
   | 'setComposerModel'
+  | 'setDraftComposerSource'
   | 'setComposerHarness'
   | 'setComposerGatewayBinding'
   | 'setComposerIsolation'
   | 'requestAdeThreadWorkspace'
   | 'setComposerReasoningEffort'
   | 'setComposerFastMode'
+  | 'setComposerSpeedTier'
   | 'setComposerAgentId'
   | 'setComposerPersonaId'
   | 'loadComposerModels'
@@ -186,6 +193,8 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
       const state = get()
       const activeThreadId = state.activeThreadId
       const nativeSelection = Boolean(state.composerHarnessId && state.composerHarnessId !== 'kun')
+      const keepKunUltra = state.composerReasoningEffort === 'kun-ultra' && !nativeSelection &&
+        effectiveHarnessId('', undefined, state.composerModelGroups.find((group) => group.providerId === nextProviderId)?.kind) === 'kun'
       if (activeThreadId) {
         const harnessId = state.composerHarnessId?.trim() ?? ''
         rememberThreadComposerSelection(
@@ -195,7 +204,8 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
           'user',
           harnessId
             ? { harnessId, credentialMode: state.composerCredentialMode }
-            : undefined
+            : undefined,
+          keepKunUltra ? 'kun-ultra' : undefined
         )
       } else if (!nativeSelection) {
         persistComposerModel(modelId)
@@ -208,7 +218,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
         ...(!activeThreadId && source === 'user'
           ? { composerRouteExplicitWorkspaceRoot: normalizeWorkspaceRoot(state.workspaceRoot) }
           : {}),
-        composerReasoningEffort: composerReasoningEffortForSelection(
+        composerReasoningEffort: keepKunUltra ? 'kun-ultra' : composerReasoningEffortForSelection(
           state.composerModelGroups,
           modelId,
           nextProviderId,
@@ -230,6 +240,29 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
           agents: { kun: { model: trimmed, providerId: nextProviderId } }
         })
       }
+    },
+
+    setDraftComposerSource: ({ harnessId, credentialMode, modelId, providerId, gatewayBinding }) => {
+      const state = get()
+      if (state.activeThreadId) return false
+      const externalAgent = harnessId !== 'kun'
+      const nextProviderId = gatewayBinding ? '' : providerId
+      const keepKunUltra = state.composerReasoningEffort === 'kun-ultra' && !externalAgent
+      set({
+        composerHarnessId: harnessId,
+        composerCredentialMode: credentialMode,
+        composerModel: modelId,
+        composerProviderId: nextProviderId,
+        composerGatewayBinding: gatewayBinding ? structuredClone(gatewayBinding) : undefined,
+        composerRouteExplicitWorkspaceRoot: normalizeWorkspaceRoot(state.workspaceRoot),
+        composerReasoningEffort: keepKunUltra ? 'kun-ultra' : composerReasoningEffortForSelection(
+          state.composerModelGroups, modelId, nextProviderId,
+          { nativeAgent: isNativeAgentRoute(harnessId, credentialMode), persist: false }
+        ),
+        // External Agents cannot run Kun workflows; enforce this only in memory.
+        ...(externalAgent ? { composerMode: 'agent' as const, composerOrchestration: 'direct' as const } : {})
+      })
+      return true
     },
 
     setComposerGatewayBinding: (binding) => {
@@ -254,6 +287,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
       }
       set({
         ...(externalAgent ? { composerMode: 'agent' as const, composerOrchestration: 'direct' as const } : {}),
+        ...(externalAgent && get().composerReasoningEffort === 'kun-ultra' ? { composerReasoningEffort: 'auto' as const } : {}),
         ...(get().composerGatewayBinding ? { composerGatewayBinding: undefined } : {}),
         composerHarnessId: nextHarnessId,
         composerCredentialMode: nextCredentialMode,
@@ -316,18 +350,28 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
 
     setComposerReasoningEffort: (effort) => {
       const state = get()
+      if (effort === 'kun-ultra' && !composerUsesKunWorkflows(state)) return
       persistComposerReasoningEffort(
         state.composerModel,
         state.composerProviderId,
         effort
       )
-      if (state.activeThreadId) rememberThreadComposerReasoning(state.activeThreadId, effort)
+      if (state.activeThreadId && effort === 'kun-ultra') {
+        rememberThreadComposerSelection(state.activeThreadId, state.composerModel, state.composerProviderId, 'user',
+          { harnessId: 'kun', credentialMode: 'provider' }, effort)
+      } else if (state.activeThreadId) rememberThreadComposerReasoning(state.activeThreadId, effort)
       set({ composerReasoningEffort: effort })
     },
 
     setComposerFastMode: (enabled) => {
       persistComposerFastMode(enabled)
-      set({ composerFastMode: enabled })
+      set({ composerFastMode: enabled, composerSpeedTier: enabled ? 'priority' : 'standard' })
+    },
+
+    setComposerSpeedTier: (tier) => {
+      if (tier === 'ultrafast') persistComposerSpeedTier('ultrafast')
+      else persistComposerFastMode(tier === 'priority')
+      set({ composerSpeedTier: tier, composerFastMode: tier === 'priority' })
     },
 
     setComposerAgentId: (agentId) => {
@@ -404,10 +448,21 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
           }]
         })
         const upstreamGroups = res.ok ? res.modelGroups ?? [] : []
-        const groups = [...upstreamGroups, ...extensionGroups]
+        const groups = mergeChatGptSubscriptionSpeedCatalog(
+          [...upstreamGroups, ...extensionGroups],
+          await readChatGptSubscriptionSpeedCatalogs(upstreamGroups)
+        )
+        const upstreamIds = res.ok ? res.modelIds : []
+        const knownModelIds = new Set(upstreamIds.map((model) => model.trim().toLowerCase()))
+        const catalogModelIds = groups.flatMap((group) => group.modelIds.filter((model) => {
+          const key = model.trim().toLowerCase()
+          if (!key || knownModelIds.has(key)) return false
+          knownModelIds.add(key)
+          return true
+        }))
         const pick = mergeComposerPickList(
           res.ok || extensionGroups.length > 0,
-          [...(res.ok ? res.modelIds : []), ...extensionGroups.flatMap((group) => group.modelIds)]
+          [...upstreamIds, ...catalogModelIds, ...extensionGroups.flatMap((group) => group.modelIds)]
         )
         const runtimeDefault = res.ok
           ? res.defaultModel?.modelId.trim() || res.defaultModelId?.trim() || ''
@@ -439,7 +494,8 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
             composerPickList: pick,
             composerModel: selection.model,
             composerProviderId: selection.providerId,
-            composerReasoningEffort: state.composerHarnessId && state.composerHarnessId !== 'kun'
+            composerReasoningEffort: (state.composerHarnessId && state.composerHarnessId !== 'kun') ||
+              (state.composerReasoningEffort === 'kun-ultra' && composerUsesKunWorkflows(state))
               ? state.composerReasoningEffort : composerReasoningEffortForSelection(
               groups,
               selection.model,
@@ -452,6 +508,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
             composerModelCatalogStatus: 'ready'
           }
         })
+        probeChatGptSubscriptionSpeedCatalog(upstreamGroups)
       })().catch((error) => {
         set({ composerModelCatalogStatus: 'error' })
         throw error

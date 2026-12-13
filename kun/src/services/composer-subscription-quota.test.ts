@@ -39,6 +39,28 @@ describe('composer scoped subscription quota', () => {
     expect(ambient).toHaveBeenCalled()
   })
 
+  it('loads the legacy Claude default from the managed account registry and never borrows ambient quota', async () => {
+    const ambient = vi.fn(async () => claude('native:claude-code', 'sk-ant-oat01-system'))
+    const fetcher = vi.fn<ProviderQuotaFetch>(async () => quotaResponse())
+    let id: string | undefined = 'default'
+    let managed = [claude('default', 'sk-ant-oat01-managed')]
+    const loadSource = vi.fn(async (accountId?: string, useHarnessRegistry?: boolean) => ({
+      profiles: accountId === 'default' && useHarnessRegistry ? managed : [codex('default')]
+    }))
+    const service = new ProviderQuotaService({ loadSource, legacyClaudeAccountId: () => id, fetcher })
+    const query = { harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'default' } as const
+    expect((await service.subscription(query, ambient)).entry?.providerId).toBe('default')
+    expect(loadSource).toHaveBeenCalledWith('default', true)
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer sk-ant-oat01-managed')
+    managed = [{ ...claude('default', ''), credentialSourceId: 'protected:managed' }]
+    expect((await service.subscription(query, ambient)).entry?.status).toBe('missing_credentials')
+    managed = []
+    expect((await service.subscription(query, ambient)).entry).toBeNull()
+    expect(ambient).not.toHaveBeenCalled()
+    id = undefined
+    expect((await service.subscription(query, ambient)).entry?.providerId).toBe('native:claude-code')
+  })
+
   it('never falls back to ambient when a named Claude profile has a missing protected credential', async () => {
     const ambient = vi.fn(async () => claude('native:claude-code'))
     const service = new ProviderQuotaService({ loadSource: async () => ({ profiles: [claude('first'), { ...claude('selected', ''), credentialSourceId: 'protected:selected' }] }), fetcher: async () => quotaResponse() })

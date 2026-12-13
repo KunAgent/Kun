@@ -1,6 +1,7 @@
-import { Archive, ArchiveRestore, Copy, MessageSquare, SlidersHorizontal } from 'lucide-react'
+import { Archive, ArchiveRestore, Copy } from 'lucide-react'
+import { KubaiMessageCircle as MessageSquare, KubaiSliders as SlidersHorizontal } from '../icons/kubai-main-icons'
 import { AgentModelSettings } from './AgentModelSettings'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentIdentity, Room, RoomRunRecord } from '@shared/rooms-api'
 import { AgentProfileForm } from './AgentProfileForm'
@@ -11,16 +12,18 @@ import { roomRequestId, roomsRequest } from './rooms-client'
 import './agents.css'
 
 const TABS = ['profile', 'models', 'conversations', 'memory', 'runs'] as const
+export type AgentDetailsTab = (typeof TABS)[number]
 
-export function AgentDetails({ agentId, active, onSaved, onOpen, onConversation, onRun, onSource }: {
-  agentId?: string; active: boolean; onSaved: (agent: AgentIdentity) => void; onOpen: (id: string) => void;
+export function AgentDetails({ agentId, initialTab, active, onSaved, onOpen, onConversation, onRun, onSource }: {
+  agentId?: string; initialTab?: AgentDetailsTab; active: boolean; onSaved: (agent: AgentIdentity) => void; onOpen: (id: string) => void;
   onConversation: (roomId: string) => void; onRun: (roomId: string, runId: string) => void;
   onSource: (roomId: string, messageId?: string) => void
 }) {
   const { t } = useTranslation('common')
   const resource = useAgentResource<{ agent: AgentIdentity }>(agentId ? agentPath(agentId) : null, active)
-  const [tab, setTab] = useState<'profile' | 'models' | 'conversations' | 'memory' | 'runs'>('profile')
+  const [tab, setTab] = useState<AgentDetailsTab>(initialTab ?? 'profile')
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  useEffect(() => { if (initialTab) setTab(initialTab) }, [initialTab, agentId])
   const agent = resource.data?.agent
   const action = async (kind: 'archive' | 'copy') => {
     if (!agent || busy) return
@@ -69,9 +72,12 @@ export function AgentDetails({ agentId, active, onSaved, onOpen, onConversation,
             {TABS.map((value) => <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{t('agentsTab_' + value)}</button>)}
           </nav>
           <div className="agent-details-panel">
-            {tab === 'profile' ? <AgentProfileForm agent={agent} active={active} onSaved={onSaved} /> : null}
+            {tab === 'profile' ? <AgentProfileForm key={`${agent.id}:${agent.revision}`} agent={agent} active={active} onSaved={(updated) => { resource.refresh(); onSaved(updated) }} /> : null}
             {tab === 'models' ? <AgentModelSettings agentId={agent.id} variant="panel" onClose={() => setTab('profile')} onSaved={resource.refresh} /> : null}
-            {tab === 'memory' ? <AgentMemoryPanel agentId={agent.id} active={active} onSource={onSource} /> : null}
+            {tab === 'memory' ? <AgentMemoryPanel agentId={agent.id} active={active} onSource={onSource} onAgentUpdated={(updated) => {
+              resource.refresh()
+              if (updated) onSaved(updated)
+            }} /> : null}
             {tab === 'conversations' ? <AgentConversations agentId={agent.id} active={active} onOpen={onConversation} /> : null}
             {tab === 'runs' ? <AgentRuns agentId={agent.id} active={active} onRun={onRun} /> : null}
           </div>

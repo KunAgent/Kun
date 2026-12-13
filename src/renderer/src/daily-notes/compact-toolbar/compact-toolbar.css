@@ -43,6 +43,7 @@
 }
 .compact-notes-toolbar button:disabled { cursor: default; opacity: .38; }
 .compact-notes-toolbar button:focus-visible,
+.compact-notes-toolbar.ct-compact button:focus-visible,
 .compact-notes-toolbar [role="dialog"]:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: -2px; }
 .compact-notes-toolbar .ct-icon {
   display: grid;
@@ -56,19 +57,61 @@
 .compact-notes-toolbar .ct-icon:not(:disabled):hover,
 .compact-notes-toolbar .ct-pin[aria-pressed="true"] { color: var(--ct-ink); background: var(--ct-soft); }
 
+.compact-notes-toolbar.ct-compact {
+  --ct-ink: light-dark(#222837, #f1f3f9);
+  --ct-muted: light-dark(#657088, #abb5ca);
+  --ct-thin: light-dark(#e8ebf2, #353b48);
+  --ct-accent: light-dark(#4269df, #a4b7ff);
+  --ct-accent-soft: light-dark(#edf2ff, #2c3654);
+  --ct-soft: light-dark(#e7ecf7, #2a303f);
+  background: transparent;
+  border-bottom: 0;
+}
+.dnt-shell:has(> .ct-compact) {
+  background: linear-gradient(light-dark(#f4f7ff, #212637), var(--dnt-paper) 132px);
+}
 .ct-chrome {
   position: relative;
-  display: flex;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: 1fr max-content 1fr;
   align-items: center;
-  height: 42px;
-  padding: 0 8px;
+  height: 50px;
+  padding: 0 14px;
   user-select: none;
   -webkit-app-region: drag;
 }
-html.daily-notes-standalone[data-platform="mac"] .compact-notes-toolbar:not(.is-docked) .ct-chrome { padding-left: 84px; }
-.compact-notes-toolbar.is-docked .ct-chrome { -webkit-app-region: no-drag; }
-.ct-actions { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.ct-chrome::before { content: ''; }
+html.daily-notes-standalone[data-platform="mac"] .ct-compact:not(.is-docked) .ct-chrome::before { min-width: 70px; }
+.ct-compact.is-docked .ct-chrome { -webkit-app-region: no-drag; }
+.ct-sections {
+  display: flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--ct-soft);
+  -webkit-app-region: no-drag;
+}
+.ct-compact .ct-sections button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 7px;
+  color: var(--ct-muted);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.ct-compact .ct-sections button[aria-pressed="true"] {
+  background: var(--ct-paper);
+  color: var(--ct-accent);
+  box-shadow: 0 1px 3px #37456c21;
+}
+.ct-compact .ct-sections button:not(:disabled):hover { color: var(--ct-accent); }
+.ct-actions { display: flex; justify-self: end; align-items: center; }
+.ct-compact .ct-icon,
+.ct-compact .ct-chrome .ct-sync { width: 31px; min-width: 0; height: 30px; }
 .ct-sync-wrap { display: flex; min-width: 0; }
 .compact-notes-toolbar .ct-sync {
   display: inline-flex;
@@ -91,9 +134,16 @@ html.daily-notes-standalone[data-platform="mac"] .compact-notes-toolbar:not(.is-
 .compact-notes-toolbar .ct-sync[data-phase="signed-out"] { color: var(--ct-muted); background: var(--ct-soft); }
 .compact-notes-toolbar .ct-sync[data-phase="synced"] { color: var(--ct-success); background: var(--ct-success-soft); }
 .compact-notes-toolbar .ct-sync:is([data-tone="warning"], [data-tone="danger"]) { color: var(--ct-warn-ink); background: var(--ct-warn-bg); }
+.ct-compact .ct-chrome .ct-sync { justify-content: center; padding: 0; background: transparent; }
+.ct-compact .ct-chrome .ct-sync:hover { background: var(--ct-soft); }
+.ct-compact .ct-chrome .ct-sync :is(.ct-sync-label, .lucide-chevron-down) { display: none; }
+.ct-compact .ct-chrome .ct-sync[data-tone="danger"] { color: var(--ct-danger); }
 
-.ct-date-row { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0 8px 4px; }
+.ct-date-row, .ct-modes, .ct-local-row { --ct-gutter: 22px; }
+.ct-date-row { position: relative; display: flex; align-items: center; gap: 5px; height: 52px; padding: 0 var(--ct-gutter); }
 .ct-date-slot { flex: 1 1 auto; min-width: 0; }
+.ct-day-nav { flex: none; display: flex; align-items: center; }
+.ct-today-heading { flex: none; font-size: 26px; font-weight: 700; letter-spacing: -.035em; }
 .compact-notes-toolbar :is(.ct-date, .ct-date-static, .note-date-picker .note-title-button) {
   display: inline-flex;
   align-items: center;
@@ -126,35 +176,46 @@ html.daily-notes-standalone[data-platform="mac"] .compact-notes-toolbar:not(.is-
   font-size: 11.5px;
   font-weight: 600;
 }
-.ct-modes { display: flex; flex: none; gap: 1px; padding: 2px; border-radius: 8px; background: var(--ct-soft); }
-.compact-notes-toolbar .ct-modes button {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
+.ct-compact .ct-date-row[data-today="true"] :is(.ct-date, .ct-date-static, .note-date-picker .note-title-button),
+.ct-compact .note-title-button .ct-date-week {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: normal;
   color: var(--ct-muted);
-  border-radius: 6px;
 }
-.compact-notes-toolbar .ct-modes button[aria-pressed="true"] { color: var(--ct-ink); background: var(--ct-paper); }
-
-.ct-footer { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 8px; border-top: 1px solid var(--ct-thin); color: var(--ct-muted); font-size: 11.5px; }
-.ct-local { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ct-local:is([data-local-save="error"], [data-local-save="conflict"]) { color: var(--ct-danger); }
-.ct-footer-actions { display: flex; flex: none; gap: 2px; }
-.compact-notes-toolbar .ct-text {
+.ct-compact .note-title-button .ct-date-week { flex: none; }
+.ct-compact .ct-date-row .note-title-button svg { width: 14px; height: 14px; }
+.ct-modes {
+  display: flex;
+  align-items: stretch;
+  gap: 23px;
+  height: 40px;
+  margin: 0 var(--ct-gutter);
+  border-bottom: 1px solid var(--ct-thin);
+}
+.ct-compact .ct-modes button {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 32px;
-  min-height: 32px;
-  gap: 4px;
-  padding: 0 5px;
-  color: var(--ct-accent);
-  border-radius: 6px;
-  font-weight: 600;
+  gap: 6px;
+  color: var(--ct-muted);
   white-space: nowrap;
 }
-.compact-notes-toolbar :is(.ct-date, .ct-text, .note-title-button):not(:disabled):hover { background: var(--ct-soft); }
+.ct-compact .ct-modes button:not(:disabled):hover,
+.ct-compact .ct-modes button[aria-pressed="true"] { color: var(--ct-accent); }
+.ct-compact .ct-modes button[aria-pressed="true"] { font-weight: 600; }
+.ct-modes button[aria-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2.5px;
+  border-radius: 3px;
+  background: var(--ct-accent);
+}
+.ct-local-row { display: flex; align-items: center; gap: 5px; padding: 5px var(--ct-gutter); color: var(--ct-muted); font-size: 12px; }
+.ct-local { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-local:is([data-local-save="error"], [data-local-save="conflict"]) { color: var(--ct-danger); }
+.ct-compact :is(.ct-date, .note-title-button):not(:disabled):hover { background: var(--ct-soft); }
 
 /* Position against the full row, not a narrow trigger or the workbench viewport. */
 .compact-notes-toolbar :is(.ct-popover, .note-date-picker .note-popover) {
@@ -176,10 +237,11 @@ html.daily-notes-standalone[data-platform="mac"] .compact-notes-toolbar:not(.is-
   text-align: left;
   -webkit-app-region: no-drag;
 }
+.compact-notes-toolbar .ct-more-popover { width: min(210px, calc(100cqi - 16px)); padding: 5px; }
 .compact-notes-toolbar .note-date-picker { position: static; min-width: 0; }
 .compact-notes-toolbar .note-date-picker h1 { margin: 0; font: inherit; }
 .compact-notes-toolbar .note-date-picker .note-title-button[aria-expanded="true"] { color: var(--ct-accent); background: var(--ct-accent-soft); }
-.compact-notes-toolbar .note-date-picker .note-popover {
+.compact-notes-toolbar .ct-date-row .note-date-picker .note-popover {
   --ink: var(--ct-ink);
   --muted: var(--ct-muted);
   --faint: var(--ct-muted);
@@ -187,9 +249,10 @@ html.daily-notes-standalone[data-platform="mac"] .compact-notes-toolbar:not(.is-
   --line: var(--ct-line);
   --accent: var(--ct-accent);
   --accent-ink: var(--ct-accent);
-  left: 8px;
+  top: calc(100% + 3px);
+  left: var(--ct-gutter, 8px);
   right: auto;
-  width: min(300px, calc(100cqi - 16px));
+  width: min(300px, calc(100cqi - 2 * var(--ct-gutter, 8px)));
   max-height: min(430px, calc(100dvh - 110px));
   padding: 8px;
 }
@@ -226,12 +289,26 @@ html.daily-notes-standalone[data-platform="mac"] .compact-notes-toolbar:not(.is-
 .ct-spin { animation: ct-spin 1.2s linear infinite; }
 @keyframes ct-spin { to { transform: rotate(360deg); } }
 
-@container (max-width: 360px) {
+@container (max-width: 450px) {
+  .ct-chrome:has(.ct-more) .ct-sections button { padding-inline: 7px; }
+  .ct-compact .ct-chrome:has(.ct-more) :is(.ct-icon, .ct-sync) { width: 28px; }
+}
+@container (max-width: 400px) {
   .compact-notes-toolbar :is(.ct-date, .ct-date-static, .note-date-picker .note-title-button) { font-size: 18px; }
   .compact-notes-toolbar .ct-sync { max-width: 125px; }
-  .compact-notes-toolbar .ct-popover { width: min(252px, calc(100cqi - 20px)); right: 10px; }
-  .ct-date-row { padding-inline: 4px; gap: 1px; }
-  .ct-text-label { max-width: 70px; overflow: hidden; text-overflow: ellipsis; }
+  .compact-notes-toolbar .ct-popover:not(.ct-more-popover) { width: min(252px, calc(100cqi - 20px)); right: 10px; }
+  .ct-date-row, .ct-modes, .ct-local-row { --ct-gutter: 12px; }
+  .ct-chrome { padding-inline: 8px; }
+  html.daily-notes-standalone[data-platform="mac"] .ct-compact:not(.is-docked) .ct-chrome::before { min-width: 76px; }
+  .ct-compact .ct-icon, .ct-compact .ct-chrome .ct-sync { width: 28px; }
+  .ct-compact .ct-sections button { padding-inline: 7px; gap: 4px; }
+  .ct-today-heading { font-size: 22px; }
+  .ct-modes { gap: 14px; }
+}
+@container (max-width: 350px) {
+  .ct-compact .ct-chrome .ct-sections button { padding-inline: 6px; }
+  .ct-compact .ct-sections button svg { display: none; }
+  .ct-compact .ct-modes button { gap: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .compact-notes-toolbar *, .compact-notes-toolbar *::before, .compact-notes-toolbar *::after { animation: none !important; transition: none !important; }

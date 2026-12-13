@@ -1,36 +1,18 @@
 import type {
-  AgentProvider,
-  ChatBlock,
-  CompactionBlock,
-  ThreadEventSink,
-  ToolBlock,
-  ToolEventPayload
-} from '../agent/types'
-import { DEFAULT_KUN_MODEL, MODEL_REASONING_EFFORTS } from '@shared/app-settings'
-import type {
   ChatState,
-  SideComposerConfigPatch,
   SideConversation,
   SideConversationDraftOptions,
   SidePanelState
 } from './chat-store-types'
-import {
-  accountIdForComposerSelection,
-  providerIdForComposerModel
-} from './chat-store-helpers'
-import { upsertUserBlock } from './chat-store-runtime-helpers'
-import { monotonicToolStatus } from './chat-projection-reducer'
+import { accountIdForComposerSelection } from './chat-store-helpers'
 import { invalidateThreadSnapshot } from './thread-snapshot-cache'
 import { serviceTierForComposerSelection } from '../components/chat/composer-fast-mode'
-import {
-  clearUnreadCompletion,
-  completionIsCurrentlyVisible,
-  markUnreadCompletion
-} from './unread-completions'
+import { clearUnreadCompletion } from './unread-completions'
 import {
   defaultSideModel,
   defaultSideProviderId,
   defaultSideTitle,
+  hasCompletedSideTurn,
   patchSide,
   setSidePanel,
   sideReasoningEffortRequestValue,
@@ -302,6 +284,9 @@ export function createSideActions(
             ? { composerContexts: sendOptions.composerContexts }
             : {})
         })
+        const latestBeforePatch = ctx.get().sideConversations[sideId]
+        if (!latestBeforePatch) return false
+        const alreadyCompleted = hasCompletedSideTurn(sideId, turnId)
         ctx.set((s) =>
           patchSide(s, sideId, (cur) => ({
             ...cur,
@@ -310,15 +295,25 @@ export function createSideActions(
             attachments: cur.attachments.filter(
               (attachment) => !attachmentIds.includes(attachment.id.trim())
             ),
-            busy: true,
-            turnId,
-            error: null
+            ...(alreadyCompleted
+              ? {
+                  busy: false,
+                  turnId: cur.turnId === turnId ? null : cur.turnId
+                }
+              : {
+                  busy: true,
+                  turnId
+                }),
+            error: alreadyCompleted ? cur.error : null
           }))
         )
-        // Re-attach the subscription from the last seen seq so we don't
-        // miss items emitted between the previous reconnect and the new
-        // turn creation.
-        startSideSubscription(sideId, side.lastSeq, ctx)
+        const latestAfterPatch = ctx.get().sideConversations[sideId]
+        if (!latestAfterPatch) return false
+        if (!alreadyCompleted) {
+          // Re-attach the subscription from the latest seen seq so we don't
+          // replay items already projected while sendUserMessage was in flight.
+          startSideSubscription(sideId, latestAfterPatch.lastSeq, ctx)
+        }
         return true
       } catch (e) {
         ctx.set((s) =>

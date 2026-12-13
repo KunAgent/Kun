@@ -1,36 +1,7 @@
-import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
-import type { ProviderQuotaMetric } from '../contracts/provider-quota.js'
-import { GeminiCliOAuthSource } from '../adapters/model/gemini-cli-oauth.js'
-import {
-  codexCliUserAgent,
-  geminiCliRequestHeaders
-} from '../adapters/model/provider-cli-identity.js'
-import {
-  isStoredCodexCredentialExpired,
-  parseStoredCodexOAuthCredentials,
-  refreshStoredCodexOAuthCredentials,
-  type StoredCodexOAuthCredentials
-} from './codex-oauth-credential-refresher.js'
-import {
-  isStoredGrokCredentialExpired,
-  parseStoredGrokOAuthCredentials,
-  refreshStoredGrokOAuthCredentials,
-  type StoredGrokOAuthCredentials
-} from './grok-oauth-credential-refresher.js'
-import {
-  readOpenCodeGoLocalQuota,
-  type OpenCodeGoLocalQuotaResult
-} from './opencode-go-local-quota.js'
-import {
-  fetchOpenCodeGoWebQuota as fetchOpenCodeGoWebQuotaImpl,
-  filterOpenCodeGoCookieHeader,
-  OpenCodeGoWebQuotaError,
-  type OpenCodeGoWebQuotaResult
-} from './opencode-go-web-quota.js'
+import { filterOpenCodeGoCookieHeader } from './opencode-go-web-quota.js'
 import {
   listChromiumCookieDatabaseCandidates,
   readChromiumCookiesForDomainsWithDiagnosis,

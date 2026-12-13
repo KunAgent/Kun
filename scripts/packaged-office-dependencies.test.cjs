@@ -25,6 +25,11 @@ const DOCX_BROWSER_FILES = [
   'dist/html-to-docx.browser.js',
   'dist/html-to-docx.browser.esm.js'
 ]
+const MINIFIER_BROWSER_FILES = [
+  'dist/htmlminifier.esm.bundle.js',
+  'dist/htmlminifier.umd.bundle.js',
+  'dist/htmlminifier.umd.bundle.min.js'
+]
 
 function fixture(t) {
   const destination = mkdtempSync(join(tmpdir(), 'kun-office-payload-test-'))
@@ -157,12 +162,20 @@ test('trims DOCX browser bundles while preserving the licensed Node exporter', (
   assertExcluded(t, source, packed, DOCX_BROWSER_FILES)
   const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'))
   assertRetained(source, packed, ['package.json', 'LICENSE', manifest.main, manifest.module])
+  const minifier = dependencyRoot(source, 'html-minifier-terser')
+  const packedMinifier = join(destination, relative(PROJECT_DIR, minifier))
+  assertExcluded(t, minifier, packedMinifier, MINIFIER_BROWSER_FILES)
+  assertRetained(minifier, packedMinifier, ['package.json', 'LICENSE', 'dist/htmlminifier.cjs', 'src/htmlminifier.js'])
   runIsolated(destination, `
     import assert from 'node:assert/strict'
     import { createRequire } from 'node:module'
     const require = createRequire(import.meta.url)
     const htmlToDocx = require('html-to-docx')
     const JSZip = require('jszip')
+    const { minify } = await import('html-minifier-terser')
+    for (const run of [minify, require('html-minifier-terser').minify]) {
+      assert.equal(await run('<p> hello </p>', { collapseWhitespace: true }), '<p>hello</p>')
+    }
     const bytes = await htmlToDocx('<h1>Packaged export</h1><p>caf\\u00e9</p>')
     const archive = await JSZip.loadAsync(bytes)
     const document = await archive.file('word/document.xml').async('string')

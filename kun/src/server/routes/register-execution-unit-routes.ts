@@ -22,6 +22,7 @@ export function registerExecutionUnitRoutes(router: Router, runtime: ServerRunti
     if (!registry || !tokens || !catalog) return null
     return {
       registry,
+      taskWorkspaces: runtime.taskWorkspaces,
       tokens,
       catalog,
       readiness: runtime.harnesses?.readiness,

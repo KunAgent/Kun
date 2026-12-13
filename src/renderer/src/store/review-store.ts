@@ -15,6 +15,7 @@ import type {
   TaskWorkspaceIntegrateResponse,
   TaskWorkspaceRecord
 } from '@shared/task-workspace'
+import { isTaskWorkspaceGone, taskWorkspacePathUnavailable } from '@shared/task-workspace'
 import { getProvider } from '../agent/registry'
 import i18n from '../i18n'
 import { formatRuntimeError } from '../lib/format-runtime-error'
@@ -79,6 +80,7 @@ const emptyWorkspaceReview = (): WorkspaceReview => ({
 export type ReviewStoreState = {
   /** threadId → bound workspace (`null` once looked up and absent). */
   bindings: Record<string, TaskWorkspaceRecord | null | undefined>
+  lifecycleRecords: Record<string, TaskWorkspaceRecord>
   workspaces: Record<string, WorkspaceReview>
   /**
    * threadId → workspaceId for an external-harness plan build whose worker
@@ -99,6 +101,7 @@ const patchWorkspace = (
 
 export const useReviewStore = create<ReviewStoreState>(() => ({
   bindings: {},
+  lifecycleRecords: {},
   workspaces: {},
   pendingPlanBuildReview: {}
 }))
@@ -112,8 +115,10 @@ export async function ensureThreadBinding(threadId: string): Promise<void> {
   try {
     const { records } = await provider.listTaskWorkspaces({ boundThreadId: threadId })
     const bound = records
-      .filter((r) => !['removed', 'orphaned', 'failed'].includes(r.state))
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null
+      .map((record) => latestTaskWorkspaceRecord(record, useReviewStore.getState().lifecycleRecords[record.workspaceId]))
+      .filter((r) => !['orphaned', 'failed'].includes(r.state) || taskWorkspacePathUnavailable(r))
+      .sort((a, b) => Number(taskWorkspacePathUnavailable(a)) - Number(taskWorkspacePathUnavailable(b)) || b.updatedAt.localeCompare(a.updatedAt))[0] ?? null
+    if (bound) publishTaskWorkspaceRecord(bound)
     useReviewStore.setState((s) => ({
       bindings: { ...s.bindings, [threadId]: bound }
     }))
@@ -127,6 +132,7 @@ export async function ensureThreadBinding(threadId: string): Promise<void> {
 const diffGenerations = new Map<string, number>()
 
 export async function loadWorkspaceDiff(workspaceId: string): Promise<void> {
+  if (isTaskWorkspacePathUnavailable(workspaceId)) return
   const provider = getProvider()
   if (!provider.getTaskWorkspaceDiff) return
   const request = (diffGenerations.get(workspaceId) ?? 0) + 1
@@ -136,7 +142,7 @@ export async function loadWorkspaceDiff(workspaceId: string): Promise<void> {
   }))
   try {
     const { files, headRevision, revision } = await provider.getTaskWorkspaceDiff(workspaceId)
-    if (diffGenerations.get(workspaceId) !== request) return
+    if (diffGenerations.get(workspaceId) !== request || isTaskWorkspacePathUnavailable(workspaceId)) return
     useReviewStore.setState((s) => {
       const current = s.workspaces[workspaceId]
       const next = patchWorkspace(s.workspaces, workspaceId, {
@@ -159,7 +165,7 @@ export async function loadWorkspaceDiff(workspaceId: string): Promise<void> {
       return { workspaces: next }
     })
   } catch (error) {
-    if (diffGenerations.get(workspaceId) !== request) return
+    if (diffGenerations.get(workspaceId) !== request || isTaskWorkspacePathUnavailable(workspaceId)) return
     useReviewStore.setState((s) => ({
       workspaces: patchWorkspace(s.workspaces, workspaceId, {
         loading: false,
@@ -174,7 +180,7 @@ export async function loadWorkspaceDiffFile(
   path: string
 ): Promise<void> {
   const provider = getProvider()
-  if (!provider.getTaskWorkspaceDiffFile) return
+  if (!provider.getTaskWorkspaceDiffFile || isTaskWorkspacePathUnavailable(workspaceId)) return
   const entry = useReviewStore.getState().workspaces[workspaceId]?.details[path]
   if (entry?.loading || entry?.detail) return
   useReviewStore.setState((s) => ({
@@ -187,6 +193,7 @@ export async function loadWorkspaceDiffFile(
   }))
   try {
     const detail = await provider.getTaskWorkspaceDiffFile(workspaceId, path)
+    if (isTaskWorkspacePathUnavailable(workspaceId)) return
     useReviewStore.setState((s) => ({
       workspaces: patchWorkspace(s.workspaces, workspaceId, {
         details: { ...s.workspaces[workspaceId]?.details, [path]: { loading: false, detail } }
@@ -551,18 +558,50 @@ function patchBindingRecords(
   const next = { ...bindings }
   for (const [threadId, bound] of Object.entries(next)) {
     if (bound?.workspaceId === workspaceId) {
-      next[threadId] = record && record.state !== 'removed' ? record : null
+      next[threadId] = record
       changed = true
     }
   }
   return changed ? next : bindings
 }
 
+export function latestTaskWorkspaceRecord(record: TaskWorkspaceRecord, latest?: TaskWorkspaceRecord): TaskWorkspaceRecord {
+  if (!latest || latest.updatedAt < record.updatedAt) return record
+  if (latest.updatedAt === record.updatedAt && taskWorkspacePathUnavailable(record) && !taskWorkspacePathUnavailable(latest)) return record
+  if (latest.updatedAt === record.updatedAt && isTaskWorkspaceGone(record) && !isTaskWorkspaceGone(latest)) return record
+  return latest
+}
+
+export function publishTaskWorkspaceRecord(record: TaskWorkspaceRecord): void {
+  useReviewStore.setState((s) => {
+    const previous = s.lifecycleRecords[record.workspaceId]
+    const latest = previous ? latestTaskWorkspaceRecord(previous, record) : record
+    if (previous === latest) return s
+    const review = s.workspaces[latest.workspaceId]
+    const invalidate = review && taskWorkspacePathUnavailable(latest) && (!previous || !taskWorkspacePathUnavailable(previous))
+    if (invalidate) diffGenerations.set(latest.workspaceId, (diffGenerations.get(latest.workspaceId) ?? 0) + 1)
+    return {
+      workspaces: invalidate ? patchWorkspace(s.workspaces, latest.workspaceId, {
+        loading: false, loaded: false, files: [], details: {}, integratePreview: undefined, integratePreviewLoaded: false
+      }) : s.workspaces,
+      bindings: patchBindingRecords(s.bindings, latest.workspaceId, latest),
+      lifecycleRecords: { ...s.lifecycleRecords, [latest.workspaceId]: latest }
+    }
+  })
+}
+
+export function isTaskWorkspacePathUnavailable(workspaceId: string): boolean {
+  const record = useReviewStore.getState().lifecycleRecords[workspaceId]
+  return Boolean(record && taskWorkspacePathUnavailable(record))
+}
+
 export async function loadIntegratePreview(workspaceId: string): Promise<void> {
+  if (isTaskWorkspacePathUnavailable(workspaceId)) return
   const provider = getProvider()
   if (!provider.getTaskWorkspaceIntegratePreview) return
   try {
     const { preview } = await provider.getTaskWorkspaceIntegratePreview(workspaceId)
+    if (isTaskWorkspacePathUnavailable(workspaceId)) return
     useReviewStore.setState((s) => ({
       workspaces: patchWorkspace(s.workspaces, workspaceId, {
         integratePreview: preview,
@@ -586,7 +625,7 @@ export async function integrateWorkspace(
   mode: TaskWorkspaceIntegrateMode
 ): Promise<TaskWorkspaceIntegrateResponse | null> {
   const provider = getProvider()
-  if (!provider.integrateTaskWorkspace) return null
+  if (!provider.integrateTaskWorkspace || isTaskWorkspacePathUnavailable(workspaceId)) return null
   useReviewStore.setState((s) => ({
     workspaces: patchWorkspace(s.workspaces, workspaceId, {
       actionPending: 'integrate',
@@ -599,9 +638,9 @@ export async function integrateWorkspace(
       ? await provider.integrateTaskWorkspace(workspaceId, mode, token)
       : await provider.integrateTaskWorkspace(workspaceId, mode)
     useReviewStore.setState((s) => ({
-      bindings: patchBindingRecords(s.bindings, workspaceId, response.record),
       workspaces: patchWorkspace(s.workspaces, workspaceId, { actionPending: undefined })
     }))
+    publishTaskWorkspaceRecord(response.record)
     // The diff the user was reviewing just became the source checkout.
     void loadIntegratePreview(workspaceId)
     return response
@@ -617,10 +656,12 @@ export async function integrateWorkspace(
 }
 
 export async function discardWorkspace(
-  workspaceId: string
+  workspaceId: string,
+  version: string
 ): Promise<TaskWorkspaceRecord | null> {
   const provider = getProvider()
-  if (!provider.discardTaskWorkspace) return null
+  if (!provider.discardTaskWorkspace || typeof version !== 'string' || !version.trim() ||
+    isTaskWorkspacePathUnavailable(workspaceId) || useReviewStore.getState().workspaces[workspaceId]?.actionPending) return null
   useReviewStore.setState((s) => ({
     workspaces: patchWorkspace(s.workspaces, workspaceId, {
       actionPending: 'discard',
@@ -628,9 +669,10 @@ export async function discardWorkspace(
     })
   }))
   try {
-    const { record } = await provider.discardTaskWorkspace(workspaceId)
+    const { record } = await provider.discardTaskWorkspace(workspaceId, version)
+    if (record.workspaceId !== workspaceId || !isTaskWorkspaceGone(record)) throw new Error('Runtime did not confirm discard')
+    publishTaskWorkspaceRecord(record)
     useReviewStore.setState((s) => ({
-      bindings: patchBindingRecords(s.bindings, workspaceId, record),
       workspaces: patchWorkspace(s.workspaces, workspaceId, { actionPending: undefined })
     }))
     return record
@@ -648,14 +690,14 @@ export async function discardWorkspace(
 /** Non-force worktree removal offered after a successful integrate. */
 export async function cleanupWorkspace(workspaceId: string): Promise<TaskWorkspaceRecord | null> {
   const provider = getProvider()
-  if (!provider.cleanupTaskWorkspace) return null
+  if (!provider.cleanupTaskWorkspace || isTaskWorkspacePathUnavailable(workspaceId)) return null
   useReviewStore.setState((s) => ({
     workspaces: patchWorkspace(s.workspaces, workspaceId, { actionPending: 'cleanup' })
   }))
   try {
     const { record } = await provider.cleanupTaskWorkspace(workspaceId)
+    publishTaskWorkspaceRecord(record)
     useReviewStore.setState((s) => ({
-      bindings: patchBindingRecords(s.bindings, workspaceId, record),
       workspaces: patchWorkspace(s.workspaces, workspaceId, { actionPending: undefined })
     }))
     return record

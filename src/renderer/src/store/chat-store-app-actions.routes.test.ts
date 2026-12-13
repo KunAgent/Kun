@@ -39,7 +39,7 @@ function buildActions(initial: Partial<ChatState>) {
 }
 
 describe('app route normalization', () => {
-  it.each<[AppRoute, AppRoute]>([['rooms', 'agent-chat'], ['design', 'chat'], ['write', 'write'], ['papers', 'papers'], ['agent-chat', 'agent-chat']])(
+  it.each<[AppRoute, AppRoute]>([['rooms', 'agent-chat'], ['design', 'chat'], ['wardrobe', 'chat'], ['write', 'write'], ['papers', 'papers'], ['agent-chat', 'agent-chat']])(
     'opens %s as %s',
     (requested, expected) => {
       const { state, actions } = buildActions({})
@@ -61,6 +61,12 @@ describe('app route normalization', () => {
     expect(state.settingsReturnRoute).toBe('agent-chat')
     actions.closeSettings()
     expect(state.route).toBe('agent-chat')
+  })
+
+  it('returns to chat from a saved desktop wardrobe route', () => {
+    const { state, actions } = buildActions({ route: 'settings', settingsReturnRoute: 'wardrobe' })
+    actions.closeSettings()
+    expect(state.route).toBe('chat')
   })
 
   it('maps a persisted Rooms return route when settings close', () => {

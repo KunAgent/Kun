@@ -59,6 +59,59 @@ afterEach(() => {
 })
 
 describe('Notebook layout redesign', () => {
+  it('starts with a full-width empty state and keeps create, local import, and runtime setup available', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const workspaceRoot = '/tmp/notebooks-empty'
+    const createWorkspaceFile = vi.fn(async () => ({ ok: true }))
+    const colabImportLocalNotebooks = vi.fn(async () => ({ ok: true, relativePaths: [] }))
+    vi.stubGlobal('window', {
+      ...window,
+      kunGui: {
+        ...window.kunGui,
+        listWorkspaceFiles: vi.fn(async () => ({ ok: true, root: workspaceRoot, files: [], truncated: false })),
+        createWorkspaceFile,
+        colabImportLocalNotebooks
+      }
+    })
+    useChatStore.setState({ workspaceRoot })
+    useColabNotebookStore.setState({
+      ...useColabNotebookStore.getInitialState(),
+      workspaceRoot
+    })
+
+    let renderer: ReturnType<typeof create> | undefined
+    try {
+      await act(async () => {
+        renderer = create(createElement(ColabNotebookView, {
+          leftSidebarCollapsed: false,
+          onToggleLeftSidebar: () => undefined
+        }))
+      })
+      const root = renderer!.root
+      const empty = root.findByProps({ 'data-colab-notebook-empty': true })
+      const actions = empty.findAllByType('button')
+      const click = (label: string) => act(async () => {
+        actions.find((button) => collectText(button).trim() === label)!.props.onClick()
+      })
+      expect(empty.findByType('h1').children).toEqual(['Get started with Notebook'])
+      expect(root.findByProps({ id: 'colab-kun-sidebar' }).props.hidden).toBe(true)
+      expect(root.findByProps({ 'data-colab-rail-tool': 'kun' }).props['aria-pressed']).toBe(false)
+      await click('Import local .ipynb…')
+      expect(colabImportLocalNotebooks).toHaveBeenCalledWith({ workspaceRoot })
+      await click('Connect runtime')
+      expect(root.findByProps({ 'data-colab-kernel-picker': true })).toBeDefined()
+      await act(async () => root.findByProps({ 'data-colab-kernel-picker-trigger': true }).props.onClick())
+      await click('New notebook')
+      expect(createWorkspaceFile).toHaveBeenCalledWith(expect.objectContaining({ workspaceRoot, path: 'Untitled.ipynb' }))
+      expect(root.findAllByProps({ 'data-colab-notebook-empty': true })).toHaveLength(0)
+      expect(root.findByProps({ 'data-colab-command-bar': true })).toBeDefined()
+      expect(root.findByProps({ id: 'colab-kun-sidebar' }).props.hidden).toBe(true)
+    } finally {
+      if (renderer) await act(async () => renderer?.unmount())
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('renders sticky command bar, switches Run all to Interrupt while busy, and toggles shortcuts popover', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     const c1 = createCell('code', 'import torch\nprint(torch.cuda.is_available())')
@@ -72,7 +125,9 @@ describe('Notebook layout redesign', () => {
       cells: [c1, c2],
       selectedCellId: c1.id,
       loadError: null,
-      dirty: false
+      dirty: false,
+      sidePanelOpen: true,
+      sidePanelTab: 'kun'
     })
 
     let renderer: ReturnType<typeof create> | undefined

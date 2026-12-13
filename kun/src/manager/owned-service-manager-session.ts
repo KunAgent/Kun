@@ -4,7 +4,8 @@ import type { ChildProcess } from 'node:child_process'
 import { AppSessionOwnerSchema, sameAppSessionOwner, type AppSessionOwner, type AppSessionOwnerKind } from '../contracts/app-session-owner.js'
 import { requireRuntimeProcessIdentity } from '../server/runtime-process-identity.js'
 import { stopOwnedProcess } from '../process/owned-process.js'
-import { acquireAppSessionReservation, AppSessionConflictError, canonicalSessionPath, type AppSessionReservation } from './app-session-reservation.js'
+import { acquireAppSessionReservation, AppSessionConflictError, OrphanedAppSessionError, canonicalSessionPath, type AppSessionReservation } from './app-session-reservation.js'
+import { retireOrphanedAppSessionManager } from './app-session-recovery.js'
 import { defaultKunControlDir, defaultProductionSettingsPath, removeManagerDiscovery, withManagerStartLock } from './manager-discovery.js'
 import { inspectServiceManager } from './manager-resolution.js'
 import { launchServiceManagerProcess } from './manager-launch.js'
@@ -100,7 +101,29 @@ export function createOwnedServiceManagerSession(input: {
       }
       current = undefined
       let owner = AppSessionOwnerSchema.parse({ ...ownerBase, generation: ++generation })
-      reservation ??= await acquireAppSessionReservation({ ...profile, owner, signal, lockOptions })
+      if (!reservation) {
+        const acquire = () => acquireAppSessionReservation({ ...profile, owner, signal, lockOptions })
+        try {
+          reservation = await acquire()
+        } catch (error) {
+          // Acquisition has unwound its election locks. Only a crashed desktop
+          // may be retired automatically, under the original startup budget.
+          if (input.ownerKind !== 'gui' || !(error instanceof OrphanedAppSessionError) ||
+            error.previousOwner?.ownerKind !== 'gui') throw error
+          check()
+          attempt.note('previous-processes')
+          try {
+            await retireOrphanedAppSessionManager({ ...profile, expectedOwner: error.previousOwner, signal })
+          } catch (cause) {
+            check()
+            error.cause = cause
+            throw error
+          }
+          check()
+          attempt.note('profile')
+          reservation = await acquire()
+        }
+      }
       check()
       return withManagerStartLock(profile.controlDir, async () => {
         check()
@@ -146,7 +169,8 @@ export function createOwnedServiceManagerSession(input: {
           const launched = await launchServiceManagerProcess({
             ...profile, appOwner: owner, reservationPath: reservation!.path, beforeLaunch: async () => check(),
             ...(request.buildId ? { buildId: request.buildId } : {}),
-            ...(request.launch ? { launch: request.launch } : {})
+            ...(request.launch ? { launch: request.launch } : {}),
+            ...(request.nodeBackendLaunch ? { nodeBackendLaunch: request.nodeBackendLaunch } : {})
           })
           const child = launched.child
           managerChildren.add(child)

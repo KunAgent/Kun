@@ -113,4 +113,63 @@ describe('session runtime last admission boundaries', () => {
     expect(f.session.runTurn).not.toHaveBeenCalled()
     expect(f.session.detach).toHaveBeenCalledOnce()
   })
+
+  it('cleans up lease, session, and MCP turn grants when setup throws after ensureSession', async () => {
+    const f = fixture()
+    const releaseTurn = vi.fn()
+    const revokeTurn = vi.fn()
+    f.deps.kunToolBridge = { listTools: vi.fn(async () => []), releaseTurn }
+    f.deps.kunToolsMcp = {
+      canDeliver: () => false,
+      servers: () => [],
+      revokeTurn
+    } as never
+    f.record.mockRejectedValueOnce(new Error('event store unavailable'))
+
+    await expect(f.runtime.runTurn('thread', 'turn', new AbortController().signal))
+      .resolves.toBe('failed')
+
+    expect(f.session.runTurn).not.toHaveBeenCalled()
+    expect(f.session.detach).toHaveBeenCalledOnce()
+    expect(releaseTurn).toHaveBeenCalledWith('thread', 'turn')
+    expect(revokeTurn).toHaveBeenCalledWith('turn')
+    expect(f.finishTurn).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }))
+    // Verify the pool lease was released (idle retirement closes the agent).
+    await f.pool.retireIdlePrefix('pi:profile:executable:', 'pi:profile:executable:other')
+    expect(f.agent.close).toHaveBeenCalledOnce()
+  })
+
+  it('wires turns, events, sessionStore, and abort signal into KunTimelineTurnSink user input requests', async () => {
+    const { InMemoryUserInputGate } = await import('../adapters/in-memory-user-input-gate.js')
+    const { InMemorySessionStore } = await import('../adapters/in-memory-session-store.js')
+    const { SequentialIdGenerator } = await import('../ports/id-generator.js')
+    const f = fixture()
+    const gate = new InMemoryUserInputGate()
+    const sessionStore = new InMemorySessionStore()
+    const applyItem = vi.fn(async () => undefined)
+    const updateItem = vi.fn(async () => undefined)
+    f.deps.userInputGate = gate
+    f.deps.sessionStore = sessionStore
+    f.deps.ids = new SequentialIdGenerator()
+    Object.assign(f.deps.turns, { applyItem, updateItem })
+    const controller = new AbortController()
+    let userInputResult: unknown
+    vi.mocked(f.session.runTurn).mockImplementation(async (_input, sink) => {
+      userInputResult = await sink.requestUserInput({
+        kind: 'select',
+        prompt: 'Choose option',
+        options: [{ id: 'opt1', label: 'opt1' }]
+      })
+      return { status: 'cancelled' }
+    })
+
+    const running = f.runtime.runTurn('thread', 'turn', controller.signal)
+    await vi.waitFor(() => expect(gate.pending('thread')).toHaveLength(1))
+    expect(applyItem).toHaveBeenCalledWith('thread', expect.objectContaining({ kind: 'user_input' }))
+    expect(f.record).toHaveBeenCalledWith(expect.objectContaining({ kind: 'user_input_requested' }))
+    controller.abort(new Error('cancelled'))
+    await expect(running).resolves.toBe('aborted')
+    expect(userInputResult).toEqual({ cancelled: true })
+    expect(gate.pending('thread')).toEqual([])
+  })
 })

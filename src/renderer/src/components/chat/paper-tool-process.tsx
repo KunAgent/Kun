@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, type ReactElement } from 'react'
-import { AlertCircle, ChevronDown, ChevronUp, FileText, Quote } from 'lucide-react'
+import { AlertCircle, ChevronDown, ChevronUp, Quote } from 'lucide-react'
+import { KubaiFileText as FileText } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { ToolBlock } from '../../agent/types'
 import {

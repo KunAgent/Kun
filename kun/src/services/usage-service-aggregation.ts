@@ -2,13 +2,6 @@ import {
   estimateCodexSubscriptionValue,
   isLegacyCodexModel
 } from '../adapters/model/codex-subscription-pricing.js'
-import { UsageCounter } from '../telemetry/usage-counter.js'
-import { CacheTelemetry } from '../telemetry/cache-telemetry.js'
-import {
-  diagnoseCacheUsage,
-  type CacheRequestSignature
-} from '../cache/cache-diagnostics.js'
-import { analyzeCacheRegression, cacheRegressionSeverityRank } from '../cache/cache-regression.js'
 import type {
   AgentUsageBucket,
   DailyUsageBucket,
@@ -47,7 +40,7 @@ export function emptyCounters(): DailyUsageCounters {
 }
 
 export function hasCacheTelemetry(usage: UsageSnapshot): boolean {
-  return typeof usage.cacheHitTokens === 'number' || typeof usage.cacheMissTokens === 'number'
+  return typeof (usage.cacheHitTokens ?? usage.cachedTokens) === 'number' || typeof usage.cacheMissTokens === 'number'
 }
 
 export function addUsageCounters(
@@ -57,7 +50,7 @@ export function addUsageCounters(
   completedAt?: string,
   recordProviderId?: string
 ): { hasCacheTelemetry: boolean } {
-  const cached = typeof usage.cacheHitTokens === 'number' ? usage.cacheHitTokens : 0
+  const cached = usage.cacheHitTokens ?? usage.cachedTokens ?? 0
   const miss = typeof usage.cacheMissTokens === 'number' ? usage.cacheMissTokens : 0
   target.input_tokens += usage.promptTokens
   target.output_tokens += usage.completionTokens
@@ -77,6 +70,9 @@ export function addUsageCounters(
     target.cost_usd += usage.costUsd ?? 0
     target.cost_cny += usage.costCny ?? 0
   }
+  const reported = usage.reportedCost ?? usage.costByCurrency
+  if (reported?.USD !== undefined) target.reported_cost_usd = (target.reported_cost_usd ?? 0) + reported.USD
+  if (reported?.CNY !== undefined) target.reported_cost_cny = (target.reported_cost_cny ?? 0) + reported.CNY
   const codexEstimate = referenceValue
     ? estimateCodexSubscriptionValue({
         model,
@@ -93,20 +89,18 @@ export function addUsageCounters(
   // estimate for subscription-billed models that the Codex price table does
   // not know (Kimi, MiniMax plans, etc.). Codex estimates keep priority so
   // long-context and fast-tier pricing stay intact.
-  const catalogEstimateUsd = codexEstimate == null && referenceValue
+  const catalogEstimateUsd = codexEstimate == null
     ? usage.valueEstimateUsd ?? (historicalZeroPrice ? 0 : undefined)
     : undefined
-  const catalogEstimateCny = codexEstimate == null && referenceValue
+  const catalogEstimateCny = codexEstimate == null
     ? usage.valueEstimateCny ?? (historicalZeroPrice ? 0 : undefined)
     : undefined
   target.value_estimate_usd += codexEstimate?.valueEstimateUsd ?? catalogEstimateUsd ?? 0
   target.value_estimate_cny += codexEstimate?.valueEstimateCny ?? catalogEstimateCny ?? 0
-  if (referenceValue) {
-    const requests = usage.turns > 0 ? usage.turns : hasRequestUsage(usage) ? 1 : 0
-    if (codexEstimate || catalogEstimateUsd != null) target.value_estimate_priced_requests += requests
-    else target.value_estimate_unpriced_requests += requests
-    target.value_estimate_coverage = referenceCoverage(target)
-  }
+  const requests = usage.turns > 0 ? usage.turns : hasRequestUsage(usage) ? 1 : 0
+  if (codexEstimate || catalogEstimateUsd != null) target.value_estimate_priced_requests += requests
+  else target.value_estimate_unpriced_requests += requests
+  target.value_estimate_coverage = referenceCoverage(target)
   target.cache_savings_usd += usage.cacheSavingsUsd ?? 0
   target.cache_savings_cny += usage.cacheSavingsCny ?? 0
   target.token_economy_savings_tokens += usage.tokenEconomySavingsTokens ?? 0
@@ -184,6 +178,8 @@ function counters(bucket: CounterFields): CounterFields {
     total_tokens: bucket.total_tokens,
     cost_usd: bucket.cost_usd,
     cost_cny: bucket.cost_cny,
+    ...(bucket.reported_cost_usd !== undefined ? { reported_cost_usd: bucket.reported_cost_usd } : {}),
+    ...(bucket.reported_cost_cny !== undefined ? { reported_cost_cny: bucket.reported_cost_cny } : {}),
     value_estimate_usd: bucket.value_estimate_usd,
     value_estimate_cny: bucket.value_estimate_cny,
     value_estimate_coverage: bucket.value_estimate_coverage,
@@ -212,6 +208,7 @@ export function finalizeThreadBucket(bucket: ThreadUsageAccumulator): ThreadUsag
   return {
     thread_id: bucket.thread_id,
     ...finalized,
+    ...(bucket.quota_account ? { quota_account: bucket.quota_account } : {}),
     last_turn_cache_hit_rate: bucket.last_turn_cache_hit_rate,
     last_turn_cacheable_hit_rate: bucket.last_turn_cacheable_hit_rate,
     last_turn_total_input_hit_rate: bucket.last_turn_total_input_hit_rate,

@@ -39,11 +39,39 @@ export type TaskWorkspaceRecord = {
   changeRequest?: ChangeRequestSnapshot
   lastError?: string
   recovery?: string[]
+  reclamation?: TaskWorkspaceReclamation
   createdAt: string
   updatedAt: string
 }
 
 export type TaskWorkspaceListResponse = { records: TaskWorkspaceRecord[] }
+
+export type TaskWorkspaceReclamation = {
+  status: 'pending' | 'reclaiming' | 'reclaimed' | 'kept'
+  reason?: string
+  eligibleAt?: string
+  pinned?: boolean
+  branchKept?: boolean
+}
+
+export type TaskWorkspaceReclaimPreview = {
+  workspaceId: string
+  version: string
+  classification: 'safe' | 'attention' | 'in-use'
+  reason: string
+  estimatedBytes?: number
+  eligibleAt?: string
+}
+
+export type TaskWorkspaceReclaimPreviewResponse = { preview: TaskWorkspaceReclaimPreview }
+
+export function isTaskWorkspaceGone(record: TaskWorkspaceRecord): boolean {
+  return record.state === 'removed' || record.reclamation?.status === 'reclaimed'
+}
+
+export function taskWorkspacePathUnavailable(record: TaskWorkspaceRecord): boolean {
+  return isTaskWorkspaceGone(record) || record.reclamation?.status === 'reclaiming'
+}
 
 export type TaskWorkspaceDiffFileStatus =
   | 'added'
@@ -140,6 +168,7 @@ export type TaskWorkspaceThreadEvent = {
 
 /** 409 body of POST discard without `confirm` (damage preview). */
 export type TaskWorkspaceDiscardPreview = {
+  version: string
   uncommittedFiles: number
   unpushedCommits: number
 }

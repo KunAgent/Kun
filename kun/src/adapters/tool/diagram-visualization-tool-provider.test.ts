@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
@@ -95,5 +95,22 @@ describe('show_diagram provider', () => {
     expect(() => hardenDiagramHtml(html.replace('aria-labelledby="diagram-title"', ''))).toThrow(/aria-labelledby/)
     expect(() => hardenDiagramHtml(html.replace('<desc>Build then ship.</desc>', '<desc></desc>'))).toThrow(/title and desc/)
     expect(() => hardenDiagramHtml(html.replace('</svg>', '<script>alert(1)</script></svg>'))).toThrow(/remote|script|network|CSP/i)
+  })
+
+  it('rejects delegated write symlink escape from .kun-design', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-diagram-scope-'))
+    try {
+      await mkdir(join(workspace, 'src'), { recursive: true })
+      await symlink('src', join(workspace, '.kun-design'), 'dir')
+      const tool = buildDiagramVisualizationToolProvider(() => ({ enabled: true }))[0]!.tools[0]!
+      const result = await tool.execute(
+        { title: 'Escape', diagramType: 'flowchart', html },
+        { ...context(workspace), allowedReadPaths: ['.'], allowedWritePaths: ['.kun-design'] }
+      )
+      expect(result.isError).toBe(true)
+      expect(String((result.output as { error: string }).error)).toContain('resolves outside')
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
   })
 })

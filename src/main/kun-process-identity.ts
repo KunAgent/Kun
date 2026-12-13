@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import type { RuntimeFlavor } from '../../kun/src/contracts/runtime-flavor.js'
 import type { ManagerHandoffDiscoveryRecord } from '../../kun/src/manager/manager-discovery.js'
 import type { RuntimeHandoffDiscoveryRecord } from '../../kun/src/server/runtime-discovery.js'
@@ -30,7 +30,10 @@ export function identityMatchesExpectedManager(
   platform: NodeJS.Platform = process.platform
 ): boolean {
   if (!identity || identity.pid !== discovery.pid) return false
-  if (!commandLooksLikeExpectedManager(identity.commandLine)) return false
+  if (isNativeManagerCommand(identity.commandLine)) {
+    if ((platform !== 'darwin' && platform !== 'linux') || !identity.executablePath ||
+        basename(identity.executablePath) !== 'kun-service-manager') return false
+  } else if (!commandLooksLikeExpectedManager(identity.commandLine)) return false
   if (platform === 'win32' && !looksLikeRuntimeExecutable(identity.executablePath)) return false
   const discoveryStartedAtMs = Date.parse(discovery.startedAt)
   return Number.isFinite(discoveryStartedAtMs) && identity.startedAtMs !== null &&
@@ -46,6 +49,12 @@ export function commandLooksLikeExpectedManager(command: string): boolean {
   return splitCommandLine(normalized).some((token) =>
     !token.startsWith('-') && /(?:^|[/\\])manager-entry\.js$/iu.test(token)
   )
+}
+
+export function isNativeManagerCommand(command: string): boolean {
+  // ps may print the absolute argument-free command unquoted even with spaces.
+  const executable = command.trim().replace(/^"(.*)"$/u, '$1')
+  return executable.startsWith('/') && executable.endsWith('/kun-service-manager')
 }
 
 export function commandLooksLikeExpectedServe(

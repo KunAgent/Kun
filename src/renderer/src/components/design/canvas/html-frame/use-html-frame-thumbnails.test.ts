@@ -6,6 +6,7 @@ import { useDesignWorkspaceStore } from '../../../../design/design-workspace-sto
 import { useChatStore } from '../../../../store/chat-store'
 import type { StartDesignHtmlPreviewWatchOptions } from '../../../../design/design-preview-file'
 import { useHtmlFrameThumbnails } from './use-html-frame-thumbnails'
+import { getHtmlFrameThumbnail, invalidateSharedHtmlFrameThumbnail } from './shared-html-frame-thumbnails'
 
 const watches = vi.hoisted(() => new Map<string, StartDesignHtmlPreviewWatchOptions>())
 vi.mock('../../../../design/design-preview-file', () => ({
@@ -50,6 +51,28 @@ describe('thumbnail source lifecycle', () => {
     expect(next.image).toBeUndefined()
     await act(async () => output.onCapture(frame.id, firstKey, 'stale'))
     expect(output.thumbnails.get(frame.id)?.image).toBeUndefined()
+  })
+
+  it('publishes a canvas capture and invalidates it before a late callback can republish it', async () => {
+    const workspace = '/thumbnail-sharing'
+    const path = 'board.html'
+    const png = 'data:image/png;base64,iVBORw0KGgo='
+    try {
+      await act(async () => { renderer = create(createElement(Harness, { workspace })) })
+      const key = output.thumbnails.get(frame.id)!.key
+      await act(async () => {
+        watches.get(path)!.onRevision(2)
+        output.onCapture(frame.id, key, png)
+      })
+      expect(getHtmlFrameThumbnail(workspace, path)).toBeUndefined()
+
+      const freshKey = output.thumbnails.get(frame.id)!.key
+      await act(async () => output.onCapture(frame.id, freshKey, png))
+      expect(getHtmlFrameThumbnail(workspace, path)).toBe(png)
+      expect(getHtmlFrameThumbnail('/workspace', path)).toBeUndefined()
+      await act(async () => watches.get(path)!.onRevision(3))
+      expect(getHtmlFrameThumbnail(workspace, path)).toBeUndefined()
+    } finally { invalidateSharedHtmlFrameThumbnail(workspace, path) }
   })
 
   it('does not spend capture slots on generating boards and resumes when generation settles', async () => {

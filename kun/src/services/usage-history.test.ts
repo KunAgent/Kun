@@ -334,8 +334,8 @@ describe('loadUsageHistory provider attribution', () => {
     const records = await loadUsageHistory(source as never)
 
     expect(providerByTurn(records)).toEqual({
-      // The corrupt document falls back to thread-current attribution.
-      'turn-broken': 'summary-provider',
+      // The current thread selection does not prove who served an old turn.
+      'turn-broken': undefined,
       'turn-healthy': 'turn-provider'
     })
   })

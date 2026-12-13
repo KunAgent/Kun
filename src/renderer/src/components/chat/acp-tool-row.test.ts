@@ -59,4 +59,18 @@ describe('ACP process rows from saved call/result pairs', () => {
     }
     expect(readToolPresentation(stored('fetch', { command: 'git status' }, undefined, 'bash')).kind).toBe('fetch')
   })
+
+  it('summarizes ACP-wrapped fast_context using its input task titles instead of acp:other', () => {
+    const block = stored(
+      'other',
+      { tasks: [{ title: 'Wrapper fields', query: 'Inspect ToolPresentation' }, { title: 'Render path', query: 'Inspect card' }] },
+      'mcp_kun-tools_fast_context',
+      'Run mcp_kun-tools_fast_context'
+    )
+    expect(summarizeToolBlock(block, t)).toBe('Fast context Wrapper fields · Render path')
+    expect(summarizeToolLiveAction(block, t)).toBe('toolLiveActionSearch')
+
+    const untitled = stored('other', {}, 'mcp_kun-tools_fast_context', 'acp:other')
+    expect(summarizeToolBlock(untitled, t)).toBe('Fast context')
+  })
 })

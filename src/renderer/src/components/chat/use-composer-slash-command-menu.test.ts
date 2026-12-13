@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TFunction } from 'i18next'
-import { buildComposerSlashCommands } from './use-composer-slash-command-menu'
+import { buildComposerSlashCommands, findNativeCompactCommand } from './use-composer-slash-command-menu'
 
 const t = ((key: string) => key) as TFunction
 
@@ -98,5 +98,57 @@ describe('buildComposerSlashCommands harness section', () => {
       }
     })
     expect(commands.some((command) => command.kind === 'harness')).toBe(false)
+  })
+
+  it('finds native /compact metadata and hides builtin compact while keeping Chinese/English aliases', () => {
+    expect(findNativeCompactCommand([{ name: 'context' }])).toBeNull()
+    expect(findNativeCompactCommand([{ name: 'compact', description: 'Force compaction' }]))
+      .toEqual({ text: '/compact', acceptsArgs: false })
+    expect(findNativeCompactCommand([{ name: '/compact', inputHint: '[focus]' }]))
+      .toEqual({ text: '/compact', acceptsArgs: true })
+
+    const commands = buildComposerSlashCommands({
+      ...baseInput,
+      hasCompactCommand: false,
+      harnessCommands: {
+        harnessLabel: 'Devin',
+        commands: [{ name: 'compact', description: 'Force conversation compaction' }]
+      }
+    })
+    expect(commands.some((command) => command.id === 'compact')).toBe(false)
+    const nativeCompact = commands.find((command) => command.id === 'harness:compact')
+    expect(nativeCompact?.nativeText).toBe('/compact')
+    expect(nativeCompact?.keywords).toContain('压缩')
+    expect(nativeCompact?.keywords).toContain('summarize')
+
+    const archived = buildComposerSlashCommands({
+      ...baseInput,
+      activeThreadArchived: true,
+      hasCompactCommand: false,
+      harnessCommands: {
+        harnessLabel: 'Devin',
+        commands: [{ name: 'compact', description: 'Force conversation compaction' }]
+      }
+    })
+    expect(archived.find((command) => command.id === 'harness:compact')?.disabled).toBe(true)
+  })
+
+  it('keeps /fork enabled while the active thread is busy so branch sessions can run in parallel', () => {
+    const busyCommands = buildComposerSlashCommands({
+      ...baseInput,
+      busy: true,
+      hasBtwCommand: true,
+      hideBtwCommand: false
+    })
+    expect(busyCommands.find((command) => command.id === 'fork')?.disabled).toBe(false)
+    expect(busyCommands.find((command) => command.id === 'btw')?.disabled).toBe(false)
+    expect(busyCommands.find((command) => command.id === 'compact')?.disabled).toBe(true)
+    expect(busyCommands.find((command) => command.id === 'review')?.disabled).toBe(true)
+
+    const offlineCommands = buildComposerSlashCommands({ ...baseInput, runtimeReady: false })
+    expect(offlineCommands.find((command) => command.id === 'fork')?.disabled).toBe(true)
+
+    const noThreadCommands = buildComposerSlashCommands({ ...baseInput, activeThreadId: null })
+    expect(noThreadCommands.find((command) => command.id === 'fork')?.disabled).toBe(true)
   })
 })

@@ -24,6 +24,18 @@ export function createFailoverGroupRouteState(): FailoverGroupRouteState {
   return { affinity: new Map(), rotation: new Map(), usage: new Map() }
 }
 
+/** The first group mentioning a provider governs it, even if that member is disabled. */
+export function indexFailoverGroupsByMember(groups: readonly ModelFailoverGroup[]): Map<string, ModelFailoverGroup> {
+  const indexed = new Map<string, ModelFailoverGroup>()
+  for (const group of groups) {
+    for (const member of group.members) {
+      const key = member.providerId.trim().toLowerCase()
+      if (key && !indexed.has(key)) indexed.set(key, group)
+    }
+  }
+  return indexed
+}
+
 const AFFINITY_MAX_ENTRIES = 2_000
 const AFFINITY_MAX_AGE_MS = 6 * 60 * 60 * 1_000
 /** Token counters halve every hour so least-used prefers recent low usage. */
@@ -43,12 +55,6 @@ export function memberAccountTargetId(providerId: string): string {
 
 export function memberModelTargetId(providerId: string, modelId: string): string {
   return `member:${providerId}:${modelId}`
-}
-
-export function memberHealthTargetIds(providerId: string, modelId: string): string[] {
-  const account = memberAccountTargetId(providerId)
-  const model = memberModelTargetId(providerId, modelId)
-  return account === model ? [account] : [account, model]
 }
 
 /** Health-write target for a member failure: account-wide vs model-scoped. */

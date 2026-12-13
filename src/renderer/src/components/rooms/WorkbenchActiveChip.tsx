@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Clock, Loader2, ShieldAlert } from 'lucide-react'
+import { Loader2, ShieldAlert } from 'lucide-react'
+import { KubaiClock as Clock } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { WorkbenchLinkEntry } from '@shared/rooms-api'
 import { RoomPopover } from './RoomPopover'
@@ -43,7 +44,7 @@ export function WorkbenchActiveChip({ roomId }: { roomId: string }) {
           : link.scheduledFor ? ` · ${new Date(link.scheduledFor).toLocaleString()}` : ''
         return <li key={link.id} data-status={link.status}>
           <strong title={link.request.title}>{link.request.title}</strong>
-          <span>{t(`roomsWorkbenchStatus_${link.status}`)}{timeHint}</span>
+          <span>{t(link.waitReason === 'disconnect' ? 'roomsWorkbenchReconnectPending' : `roomsWorkbenchStatus_${link.status}`)}{timeHint}</span>
           {target ? <button type="button" onClick={() => { close(); void openWorkbenchLinkTarget(link) }}>
             {t(target === 'code' ? 'roomsWorkbenchOpenCode' : target === 'board' ? 'roomsWorkbenchOpenBoard' : 'roomsWorkbenchOpenWork')}</button> : null}
         </li>

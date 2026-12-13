@@ -19,14 +19,16 @@ export function registerModelUtilityRoutes(router: Router, runtime: ServerRuntim
     const parsed = ModelUtilityRequestSchema.safeParse(body.value)
     if (!parsed.success) return jsonResponse({ message: 'Invalid text model request' }, 400)
     const input = parsed.data
+    const prediction = input.purpose === 'composer-prediction'
     if (!runtime.modelClient || !runtime.modelConnections) return jsonResponse({ message: 'Model runtime is unavailable' }, 503)
     const snapshot = await runtime.modelConnections.snapshot()
     try { await runtime.modelConnections.assertActiveConfiguration?.(snapshot.revision) }
     catch { return jsonResponse({ message: 'Provider configuration is not active' }, 503) }
     const connection = snapshot.providers.find((provider) => provider.id === input.providerId)
-    const route = input.providerId === LOCAL_MODEL_GATEWAY_PROVIDER_ID && runtime.modelGateway?.configuredPools?.()
+    const route = !prediction && input.providerId === LOCAL_MODEL_GATEWAY_PROVIDER_ID && runtime.modelGateway?.configuredPools?.()
       .some((pool) => pool.enabled && pool.modelId === input.model)
     if (!route && (!connection?.configured || connection.enabled === false)) return jsonResponse({ message: 'The selected provider connection is unavailable' }, 409)
+    if (prediction && !connection?.models.includes(input.model)) return jsonResponse({ message: 'The selected model is unavailable' }, 409)
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(input.timeoutMs)])
     let recorder: GatewayUsageRecorder | undefined
     let iterator: AsyncIterator<import('../../ports/model-client.js').ModelStreamChunk> | undefined
@@ -42,6 +44,11 @@ export function registerModelUtilityRoutes(router: Router, runtime: ServerRuntim
         ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
         ...(input.jsonMode ? { response_format: { type: 'json_object' } } : {}), stream: false },
       signal, input.providerId, recorder?.attribution ?? { threadId: `utility_${input.purpose}`, turnId: randomUUID() })
+      // The user explicitly pins one provider and model for background chat predictions.
+      if (prediction) {
+        modelRequest.privateModelUtility = true
+        modelRequest.maxRetryAttempts = 0
+      }
       modelRequest.beforeProviderDispatch = () => runtime.modelConnections!.assertActiveConfiguration(snapshot.revision)
       modelRequest.requestId = modelRequest.turnId
       modelRequest.deadlineAt = Date.now() + input.timeoutMs
@@ -66,7 +73,11 @@ export function registerModelUtilityRoutes(router: Router, runtime: ServerRuntim
             ? 'Provider returned HTTP 404. Check Base URL and endpoint format in provider settings.'
             : `Provider model request failed${status ? ` (HTTP ${status})` : ''}. Check the connection and model settings.` })
         }
-        if (chunk.kind === 'completed') { completed = chunk.stopReason !== 'error'; break }
+        if (chunk.kind === 'completed') {
+          completed = chunk.stopReason !== 'error'
+          if (prediction && chunk.stopReason !== 'stop') text = ''
+          break
+        }
       }
       if (!completed) throw new Error('The provider response ended before completion')
       await recorder?.finish('completed')

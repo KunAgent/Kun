@@ -10,9 +10,10 @@ export const PI_DEFINITION: HarnessDefinition = {
   id: 'pi',
   displayName: 'Pi',
   transport: 'pi-rpc',
-  // pi binds cwd at spawn and hosts one session per process — the shared
-  // pool must therefore key on workspace as well as credential.
-  poolScope: 'workspace',
+  // pi binds cwd at spawn and hosts one session per process (plus one
+  // KUN_PI_PERMISSION_FILE), so concurrent threads in the same workspace
+  // need dedicated processes via thread-scoped pooling.
+  poolScope: 'thread',
   detect: {
     command: 'pi',
     aliases: [],

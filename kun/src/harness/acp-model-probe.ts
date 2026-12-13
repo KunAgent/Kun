@@ -18,6 +18,7 @@ import type { HarnessModelCatalog, HarnessModelCatalogError, HarnessModelInfo } 
 import { acpModelCatalog, attachNativeAgents } from './acp-model-catalog.js'
 import { providerModule } from './providers/registry.js'
 import { acpSessionSettings } from '../runtime/acp/acp-session-settings.js'
+import { mergeEarlyAcpSessionUpdates } from '../runtime/acp/acp-session-manager.js'
 import { startAcpProcess, type AcpSpawnFn } from '../runtime/acp/acp-process.js'
 import {
   ACP_AGENT_METHODS,
@@ -259,17 +260,27 @@ export class AcpModelProbe {
     const lease = await this.acquire(definition)
     const conn = lease.conn
     try {
-      const raw = await conn.rpc.request(
-        ACP_AGENT_METHODS.sessionNew,
-        { cwd: tmpdir(), mcpServers: [] },
-        { timeoutMs: ACP_PROBE_SESSION_TIMEOUT_MS }
-      )
-      const parsed = AcpNewSessionResultSchema.safeParse(raw)
+      const endPending = conn.beginPendingSession()
+      let raw: unknown
+      let earlyUpdates: ReturnType<AcpConnection['takePendingSessionUpdates']> = []
+      let parsed: ReturnType<typeof AcpNewSessionResultSchema.safeParse>
+      try {
+        raw = await conn.rpc.request(
+          ACP_AGENT_METHODS.sessionNew,
+          { cwd: tmpdir(), mcpServers: [] },
+          { timeoutMs: ACP_PROBE_SESSION_TIMEOUT_MS }
+        )
+        parsed = AcpNewSessionResultSchema.safeParse(raw)
+        if (parsed.success) earlyUpdates = conn.takePendingSessionUpdates(parsed.data.sessionId)
+      } finally {
+        endPending()
+      }
       if (!parsed.success) {
         throw new AcpModelProbeFailure({ code: 'protocol_error', message: 'session/new returned an unrecognized result' })
       }
-      const session = { ...parsed.data, models: parseAcpLegacyModels(parsed.data.models) }
-      const initial = acpModelCatalog({ harnessId: definition.id, ...parsed.data })
+      const hydrated = mergeEarlyAcpSessionUpdates(parsed.data, earlyUpdates)
+      const session = { ...hydrated, models: parseAcpLegacyModels(hydrated.models) }
+      const initial = acpModelCatalog({ harnessId: definition.id, ...hydrated })
       const defaultModel = initial.modelInfo.find((entry) => entry.isDefault)?.id
       const off = conn.subscribeSession(session.sessionId, { onUpdate: (update) => {
         if (update.sessionUpdate === 'config_option_update') {
@@ -283,7 +294,7 @@ export class AcpModelProbe {
           : acpModelCatalog({ harnessId: definition.id, configOptions: session.configOptions,
               models: session.models ? { ...(parsed.data.models as object), currentModelId: session.models.currentModelId } : parsed.data.models,
               defaultModel })
-        attachNativeAgents(definition, catalog, parsed.data)
+        attachNativeAgents(definition, catalog, hydrated)
         const settings = acpSessionSettings(session.configOptions, definition.acpPermission?.configOptionId)
         // A background lookup returns only once its process is gone, so the
         // next Agent in its queue never overlaps this one.

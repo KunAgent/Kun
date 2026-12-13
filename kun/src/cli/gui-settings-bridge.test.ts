@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { buildRuntimeCapabilityManifest } from '../contracts/capabilities.js'
 import { publishRuntimeDiscovery } from '../server/runtime-discovery.js'
 import {
@@ -13,11 +13,8 @@ import {
   RUNTIME_DATA_DIR_OWNER_FILE
 } from '../server/runtime-data-dir-lease.js'
 import {
-  hasUnpublishedGuiRuntime,
   modelConnectionSnapshotFromGuiSettings,
-  projectModelSelectionToGuiSettings,
   readGuiSharedSettings,
-  resolveLegacyGuiRuntime,
   syncGuiProviderCatalogToConfig
 } from './gui-settings-bridge.js'
 

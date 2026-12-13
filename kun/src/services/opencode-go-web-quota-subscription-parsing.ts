@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import type { ProviderQuotaMetric } from '../contracts/provider-quota.js'
 import { type JsonRecord, type OpenCodeGoWebSnapshot, RENEW_AT_KEYS } from './opencode-go-web-quota-client.js'
 import { clampPercentage, dateValue, extractDouble, extractInt, firstDict, isRecord, optionalRecord, parseWindow, unique, valueFrom } from './opencode-go-web-quota-metrics.js'
 

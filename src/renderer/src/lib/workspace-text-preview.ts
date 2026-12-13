@@ -113,8 +113,8 @@ function isCaseInsensitivePreviewPath(path: string, workspaceRoot: string): bool
 
 /**
  * True when `path` is an explicit absolute/home raster image path outside
- * `workspaceRoot` without `..` traversal segments, so image preview can read
- * the local image without weakening workspace-relative or symlink checks.
+ * `workspaceRoot` without `..` traversal segments. This only classifies the
+ * path for the UI; the main process decides whether it may read the file.
  */
 export function isExternalLocalImagePreviewPath(path: string, workspaceRoot?: string): boolean {
   const trimmed = path.trim()

@@ -236,4 +236,68 @@ describe('room run read-only scoped API', () => {
     expect(again.body.events).toEqual([])
     expect(iterator).toHaveBeenCalledTimes(1)
   })
+
+  it('includes same-room frozen memoryReceipt on /steps without leaking foreign context', async () => {
+    const f = await fixture()
+    const receipt = {
+      version: 1 as const,
+      state: 'prepared-input' as const,
+      preparedAt: '2026-12-07T00:00:00.000Z',
+      inputHash: 'abc',
+      entries: [{ memoryId: 'mem-1', revision: 2, fingerprint: 'fp-1', sourceIds: ['src-1'], evidenceStatus: 'observed-success' as const }]
+    }
+    const now = new Date().toISOString()
+    const seedRun = async (id: string, contextRoomId: string) => {
+      await f.store.commit({
+        requestId: 'seed-' + id,
+        checks: [
+          { kind: 'room_run', id, expectedRevision: null },
+          { kind: 'context', id: id + '-ctx', expectedRevision: null }
+        ],
+        puts: [
+          {
+            kind: 'room_run',
+            id,
+            roomId: f.room.id,
+            value: {
+              id,
+              roomId: f.room.id,
+              participantAgentId: 'agent-1',
+              requestId: f.source.requestId,
+              rootRequestId: f.source.requestId,
+              memberId: f.member.id,
+              memberLabel: f.member.displayName,
+              phase: 'triage',
+              attempt: 1,
+              clientRequestId: id,
+              contextId: id + '-ctx',
+              input: 'hi',
+              attachmentIds: [],
+              status: 'completed',
+              createdAt: now,
+              updatedAt: now
+            }
+          },
+          {
+            kind: 'context',
+            id: id + '-ctx',
+            roomId: contextRoomId,
+            value: { prompt: 'hi', memoryReceipt: receipt }
+          }
+        ]
+      })
+    }
+
+    await seedRun('run-steps-memory-ok', f.room.id)
+    const res = await f.call<RoomRunSteps>(`${f.base}/runs/run-steps-memory-ok/steps`)
+    expect(res.status).toBe(200)
+    expect(res.body.participantAgentId).toBe('agent-1')
+    expect(res.body.memoryReceipt).toEqual(receipt)
+
+    await seedRun('run-steps-memory-foreign', 'other-room-id')
+    const blocked = await f.call<RoomRunSteps>(`${f.base}/runs/run-steps-memory-foreign/steps`)
+    expect(blocked.status).toBe(200)
+    expect(blocked.body.participantAgentId).toBe('agent-1')
+    expect(blocked.body.memoryReceipt).toBeUndefined()
+  })
 })

@@ -112,7 +112,7 @@ function turnInput(overrides: Partial<HarnessTurnInput> = {}): HarnessTurnInput 
     fileReferences: [],
     workspacePath: '/repo',
     model: 'gpt-5',
-    kunPermissionMode: 'default',
+    kunPermissionMode: 'ask-for-approval',
     approvalPolicy: 'on-request',
     sandboxMode: 'workspace-write',
     ...overrides
@@ -254,6 +254,42 @@ describe('CodexSession', () => {
       type: 'workspaceWrite',
       writableRoots: ['/repo']
     })
+    expect(startReq.params.serviceTier).toBeUndefined()
+    expect(startReq.params).not.toHaveProperty('effort')
+    emit({ method: 'turn/completed', params: COMPLETED_TURN })
+    expect(await run).toEqual({ status: 'completed' })
+  })
+
+  it('forwards Fast, Ultrafast, and explicit Standard on turn/start', async () => {
+    for (const serviceTier of ['priority', 'ultrafast', 'default']) {
+      const { writes, emit, session } = setup()
+      const run = session.runTurn(turnInput({ serviceTier }), makeSink().sink, new AbortController().signal)
+      respondToLast(writes, emit, { turn: { id: 'cx-turn-1', status: 'inProgress', items: [] } })
+      expect((writes.at(-1) as { params: { serviceTier?: string } }).params.serviceTier).toBe(serviceTier)
+      emit({ method: 'turn/completed', params: COMPLETED_TURN })
+      expect(await run).toEqual({ status: 'completed' })
+    }
+  })
+
+  it.each(['ultra', 'persistent'])('sends the selected %s effort unchanged on turn/start', async (effort) => {
+    const { writes, emit, session } = setup()
+    const run = session.runTurn(turnInput({ reasoningEffort: effort }), makeSink().sink, new AbortController().signal)
+    respondToLast(writes, emit, { turn: { id: 'cx-turn-1', status: 'inProgress', items: [] } })
+    expect(writes.at(-1)).toMatchObject({ method: 'turn/start', params: { effort } })
+    emit({ method: 'turn/completed', params: COMPLETED_TURN })
+    expect(await run).toEqual({ status: 'completed' })
+  })
+
+  it('preserves persistent effort and the read-only sandbox for a Kun planning turn', async () => {
+    const { writes, emit, session } = setup()
+    const run = session.runTurn(turnInput({
+      instructionBlocks: ['Plan only. Do not edit files.'],
+      sandboxMode: 'read-only', reasoningEffort: 'persistent'
+    }), makeSink().sink, new AbortController().signal)
+    expect(writes.at(-1)).toMatchObject({ method: 'turn/start', params: {
+      effort: 'persistent', sandboxPolicy: { type: 'readOnly' }
+    } })
+    respondToLast(writes, emit, { turn: { id: 'cx-turn-1', status: 'inProgress', items: [] } })
     emit({ method: 'turn/completed', params: COMPLETED_TURN })
     expect(await run).toEqual({ status: 'completed' })
   })

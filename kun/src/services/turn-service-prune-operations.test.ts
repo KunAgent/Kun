@@ -100,4 +100,27 @@ describe('prune without snapshots configured', () => {
     const result = await turns.listThreadSnapshots({ threadId })
     expect(result.snapshots).toEqual([])
   })
+
+  it('refuses to prune external-agent threads before mutating history', async () => {
+    const threadStore = new InMemoryThreadStore()
+    const sessionStore = new InMemorySessionStore()
+    const turns = service(threadStore, sessionStore)
+    const threadId = 'thr_devin_prune'
+    const first = { ...createTurnRecord({ id: 'old', threadId, prompt: 'a', status: 'completed' }), harnessId: 'devin' }
+    const second = { ...createTurnRecord({ id: 'recent', threadId, prompt: 'b', status: 'completed' }), harnessId: 'devin' }
+    await sessionStore.rewriteItems(threadId, [
+      makeUserItem({ id: 'u1', threadId, turnId: first.id, text: 'a' }),
+      makeUserItem({ id: 'u2', threadId, turnId: second.id, text: 'b' })
+    ])
+    await threadStore.upsert({
+      ...createThreadRecord({ id: threadId, title: 'Devin', workspace: '/tmp', model: 'swe-2-1-medium' }),
+      harnessId: 'devin',
+      turns: [first, second]
+    })
+    await expect(turns.pruneThread({
+      threadId,
+      request: { throughTurnId: first.id, archiveBeforePrune: true }
+    })).rejects.toThrow(/external Agent \(devin\)/u)
+    expect(await sessionStore.loadItems(threadId)).toHaveLength(2)
+  })
 })

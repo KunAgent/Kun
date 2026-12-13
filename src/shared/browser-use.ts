@@ -11,11 +11,7 @@ export const BrowserUseCapabilityStatusSchema = z.enum([
   'unavailable',
   'interaction-required'
 ])
-export type BrowserUseCapabilityStatus = z.infer<typeof BrowserUseCapabilityStatusSchema>
-
 export const BrowserUseControlOwnerSchema = z.enum(['agent', 'manual'])
-export type BrowserUseControlOwner = z.infer<typeof BrowserUseControlOwnerSchema>
-
 export const BrowserUseLifecycleSchema = z.enum([
   'closed',
   'mount-required',
@@ -27,8 +23,6 @@ export const BrowserUseLifecycleSchema = z.enum([
   'stopped',
   'error'
 ])
-export type BrowserUseLifecycle = z.infer<typeof BrowserUseLifecycleSchema>
-
 export const BrowserUseRectSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -38,8 +32,6 @@ export const BrowserUseRectSchema = z.object({
 export type BrowserUseRect = z.infer<typeof BrowserUseRectSchema>
 
 export const BrowserUseRiskSchema = z.enum(['navigation', 'interaction', 'text-entry'])
-export type BrowserUseRisk = z.infer<typeof BrowserUseRiskSchema>
-
 export const BrowserUseOriginConsentRequestSchema = z.object({
   id: z.string().min(16).max(256),
   sessionId: z.string().min(16).max(256),
@@ -80,8 +72,6 @@ export const BrowserUseTabStateSchema = z.object({
   canGoForward: z.boolean(),
   zoomPercent: z.number().finite().positive()
 }).strict()
-export type BrowserUseTabState = z.infer<typeof BrowserUseTabStateSchema>
-
 export const BrowserUseBudgetStateSchema = z.object({
   observationRemaining: z.number().int().nonnegative(),
   interactionRemaining: z.number().int().nonnegative()
@@ -139,8 +129,6 @@ export const BrowserUseThreadInputSchema = z.object({
   expectedTurnId: z.string().min(1).max(256).optional(),
   threadId: z.string().min(1).max(256)
 }).strict()
-export type BrowserUseThreadInput = z.infer<typeof BrowserUseThreadInputSchema>
-
 export const BrowserUseNavigationInputSchema = z.object({
   expectedTurnId: z.string().min(1).max(256).optional(),
   threadId: z.string().min(1).max(256),
@@ -174,6 +162,17 @@ export const BrowserUseAuditEntrySchema = z.object({
 }).strict()
 export type BrowserUseAuditEntry = z.infer<typeof BrowserUseAuditEntrySchema>
 
+export type BrowserUsePreviewPointer = {
+  threadId: string
+  sessionId: string
+  turnId?: string
+  tabId: string
+  type: 'down' | 'move' | 'up' | 'cancel' | 'enter' | 'leave'
+  /** Visual CSS pixels relative to the workbench content origin. */
+  x: number
+  y: number
+}
+
 export interface KunGuiBrowserUseApi {
   getBrowserUseState: (threadId: string, expectedTurnId?: string) => Promise<BrowserUseViewState>
   mountBrowserUse: (input: BrowserUseMountInput) => Promise<BrowserUseViewState>
@@ -185,4 +184,5 @@ export interface KunGuiBrowserUseApi {
   stopBrowserUse: (threadId: string, expectedTurnId?: string) => Promise<BrowserUseViewState>
   clearBrowserUse: (threadId: string, expectedTurnId?: string) => Promise<BrowserUseViewState>
   onBrowserUseState: (handler: (state: BrowserUseViewState) => void) => () => void
+  onBrowserUsePreviewPointer: (handler: (pointer: BrowserUsePreviewPointer) => void) => () => void
 }

@@ -1,8 +1,7 @@
 import type {
   ModelProviderFailoverV1,
   ModelProviderProfileV1,
-  ModelProviderSettingsV1,
-  ProviderAccountStrategy
+  ModelProviderSettingsV1
 } from '@shared/app-settings'
 import {
   PROVIDER_ACCOUNT_STRATEGIES,
@@ -12,11 +11,7 @@ import {
 import { Plus, Trash2 } from 'lucide-react'
 import type { ReactElement } from 'react'
 import { Toggle } from './settings-controls'
-import {
-  DetailSection,
-  providerSelectControlClass,
-  textInputClass
-} from './settings-section-providers-controls'
+import { DetailSection, providerSelectControlClass } from './settings-section-providers-controls'
 import type { ProviderTaskTab } from './settings-section-providers-profile'
 import { SettingsTabPanel } from './settings-controls'
 

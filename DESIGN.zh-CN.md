@@ -229,7 +229,11 @@ window:
 
 # ---------- 9. Iconography ----------
 icons:
-  library: lucide-react
+  library: kubai-line
+  variant: solid-tint
+  stroke_width: 1.8
+  fallback: lucide-react
+  design_collections: [kubai-line, lucide, heroicons, radix-icons, tabler, ph, bi]
   default_size_px: 16
   common_sizes_px: [14, 16, 18, 20, 24]
   color: currentColor

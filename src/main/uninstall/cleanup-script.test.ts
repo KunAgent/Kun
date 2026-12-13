@@ -94,17 +94,28 @@ describe('Windows cleanup script', () => {
 
   it('removes data paths, runs the NSIS uninstaller with /S, and cleans the marker', () => {
     const script = buildWindowsCleanupScript(windowsRequest())
-    expect(script).toContain("Remove-Item -LiteralPath 'C:\\Users\\Alice\\AppData\\Roaming\\Kun' -Recurse -Force")
-    expect(script).toContain("Remove-Item -LiteralPath 'C:\\Users\\Alice\\.kun\\data' -Recurse -Force")
+    expect(script).toContain("Remove-KunPathSafe 'C:\\Users\\Alice\\AppData\\Roaming\\Kun'")
+    expect(script).toContain("Remove-KunPathSafe 'C:\\Users\\Alice\\.kun\\data'")
     expect(script).toContain("Start-Process -FilePath 'C:\\Program Files\\Kun\\Uninstall Kun.exe' -ArgumentList '/S' -Wait")
-    expect(script).toContain("Remove-Item -LiteralPath 'C:\\Users\\Alice\\AppData\\Local\\Temp\\kun-uninstall-123e4567-e89b-42d3-a456-426614174000' -Recurse -Force")
+    expect(script).toContain("Remove-KunPathSafe 'C:\\Users\\Alice\\AppData\\Local\\Temp\\kun-uninstall-123e4567-e89b-42d3-a456-426614174000'")
   })
 
   it('escapes single quotes in PowerShell strings', () => {
     const script = buildWindowsCleanupScript(windowsRequest({
       deleteDataPaths: ["C:\\Users\\Alice\\it's data"]
     }))
-    expect(script).toContain("Remove-Item -LiteralPath 'C:\\Users\\Alice\\it''s data' -Recurse -Force")
+    expect(script).toContain("Remove-KunPathSafe 'C:\\Users\\Alice\\it''s data'")
+  })
+
+  it('handles dangling and nested reparse points via Get-Item -Force without Remove-Item -Recurse', () => {
+    const script = buildWindowsCleanupScript(windowsRequest())
+    expect(script).toContain('Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue')
+    expect(script).toContain('if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)')
+    expect(script).toContain('if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint)')
+    expect(script).toContain('$item.Delete()')
+    expect(script).toContain('$child.Delete()')
+    expect(script).toContain('[System.IO.Directory]::Delete($dir.FullName, $false)')
+    expect(script).not.toContain('Remove-Item')
   })
 })
 

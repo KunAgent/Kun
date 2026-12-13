@@ -35,4 +35,9 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
       - run: npm run lint
+      - name: Set up Rust and Cargo for the native Service Manager
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
       - run: npm run build

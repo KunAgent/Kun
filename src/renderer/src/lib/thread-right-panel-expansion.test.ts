@@ -42,6 +42,27 @@ describe('thread right-panel expansion registry', () => {
     expect(threadRightPanelExpanded('thread-unknown', restored)).toBe(false)
   })
 
+  it('round-trips whiteboard tabs independently of expansion and forgets closed or deleted tabs', () => {
+    const storage = new MemoryStorage()
+    let registry = rememberThreadRightPanelExpansion('thread-a', false, emptyThreadRightPanelExpansionRegistry(), 'active')
+    registry = rememberThreadRightPanelExpansion('thread-b', true, registry, 'open')
+    saveThreadRightPanelExpansionRegistry(registry, storage)
+
+    expect(readThreadRightPanelExpansionRegistry(storage)).toEqual({
+      version: 1,
+      threads: { 'thread-a': false, 'thread-b': true },
+      whiteboardTabs: { 'thread-a': 'active', 'thread-b': 'open' }
+    })
+
+    forgetStoredThreadRightPanelExpansion('thread-b', storage)
+    registry = readThreadRightPanelExpansionRegistry(storage)
+    expect(registry.whiteboardTabs).toEqual({ 'thread-a': 'active' })
+    expect(rememberThreadRightPanelExpansion('thread-a', false, registry, null)).toEqual({
+      version: 1,
+      threads: { 'thread-a': false }
+    })
+  })
+
   it('fails closed for invalid versions, malformed JSON, and invalid entries', () => {
     expect(normalizeThreadRightPanelExpansionRegistry({
       version: 1,

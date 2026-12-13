@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { accountModelRequest } from './request-attempt-accounting.js'
+import { kunUltraMode } from '../../ports/model-client.js'
+import { highestSupportedModelEffort, supportsUltraParallelTools } from '../../loop/kun-ultra.js'
 import { GMAIL_CONVERSATION_RECIPIENT } from '../../contracts/gmail.js'
 import type { ModelCapabilityMetadata } from '../../contracts/capabilities.js'
 import type {
@@ -23,6 +25,7 @@ import {
   failoverGroupFallbackTargets,
   failoverGroupHealthTargets,
   failoverGroupMemberTargets,
+  indexFailoverGroupsByMember,
   memberFailureTargetId,
   memberModelTargetId,
   orderFailoverGroupTargets,
@@ -96,15 +99,7 @@ export class RoutePoolModelClient implements ModelClient {
   replaceFailoverGroups(groups: readonly ModelFailoverGroup[]): void {
     if (!isDeepStrictEqual(groups, this.failoverGroups)) this.routingGeneration = {}
     this.failoverGroups = groups.map((group) => structuredClone(group))
-    this.failoverByProvider = new Map()
-    for (const group of groups) {
-      for (const member of group.members) {
-        const key = member.providerId.trim().toLowerCase()
-        if (key && !this.failoverByProvider.has(key)) {
-          this.failoverByProvider.set(key, group)
-        }
-      }
-    }
+    this.failoverByProvider = indexFailoverGroupsByMember(groups)
     this.health.prune([...this.pools.values(), ...this.failoverPools()])
   }
 
@@ -158,7 +153,9 @@ export class RoutePoolModelClient implements ModelClient {
       request.googleWorkspaceData.assertCurrent()
     }
     request.paperReadOnly?.assertCurrent()
-    return accountModelRequest(request, (accounted) => this.streamWithBudget(accounted))
+    return accountModelRequest(request, (accounted) => accounted.privateModelUtility
+      ? this.direct.stream(accounted)
+      : this.streamWithBudget(accounted))
   }
 
   private streamWithBudget(request: ModelRequest): AsyncIterable<ModelStreamChunk> {
@@ -181,6 +178,9 @@ export class RoutePoolModelClient implements ModelClient {
     }
     return this.streamPool(routed.pool, {
       ...request,
+      // An alias's own effort must not exclude members with different or unknown levels.
+      ...(request[kunUltraMode] ? { reasoningEffort: undefined,
+        ...(request[kunUltraMode].allowParallelTools && request.parallelToolCalls !== false ? { parallelToolCalls: undefined } : {}) } : {}),
       beforeProviderDispatch: async () => {
         assertRouteCurrent()
         await request.beforeProviderDispatch?.()
@@ -318,6 +318,7 @@ export class RoutePoolModelClient implements ModelClient {
     group?: ModelFailoverGroup
   ): AsyncIterable<ModelStreamChunk> {
     const authorized = pool.targets.filter((target) => target.enabled && gatewayAllowsTarget(request, target))
+    const { [kunUltraMode]: ultra, ...memberRequest } = request
     if (pool.capabilityMode === 'guaranteed' && authorized.some((target) =>
       !capabilitySupportsGatewayRequest(this.capabilities(target.modelId, target.providerId), request))) {
       yield { kind: 'error', code: 'route_capability_not_guaranteed', message: 'This request exceeds the route guarantee. Select request capability filtering or change its targets.',
@@ -388,7 +389,9 @@ export class RoutePoolModelClient implements ModelClient {
         decision: index === 0 ? firstSource : 'failover',
         ...(decision.intent ? { intent: decision.intent } : {})
       }
-      const effort = effortFor(target, decision, request.reasoningEffort)
+      const ultraCapabilities = ultra ? this.capabilities(target.modelId, target.providerId) : undefined
+      const requestedEffort = ultraCapabilities ? highestSupportedModelEffort(ultraCapabilities) : request.reasoningEffort
+      const effort = effortFor(target, decision, requestedEffort)
       let committed = false
       let failed = false
       let usageTokens = 0
@@ -417,9 +420,10 @@ export class RoutePoolModelClient implements ModelClient {
         }
       }
         for await (const chunk of this.direct.stream({
-          ...request,
+          ...memberRequest,
           model: target.modelId,
           providerId: target.providerId,
+          ...(ultra?.allowParallelTools && request.parallelToolCalls !== false && ultraCapabilities && supportsUltraParallelTools(ultraCapabilities) ? { parallelToolCalls: true } : {}),
           ...(effort ? { reasoningEffort: effort } : {}),
           ...(request.gatewayRouting && request.maxTokens ? { maxTokens: fittedMaxTokens(this.capabilities(target.modelId, target.providerId), request) } : {}),
           routeSelection: {

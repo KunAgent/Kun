@@ -5,42 +5,19 @@ import { fitModelRequestOutput } from './model-request-capacity.js'
 import { modelInputHasNoTextBound } from './model-input-bound.js'
 import { protectInferenceHeaders, ProviderSecretScopeError } from '../../services/provider-request-security.js'
 import { randomUUID } from 'node:crypto'
-import type { ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
+import type { ModelRequest } from '../../ports/model-client.js'
 import type { UsageSnapshot } from '../../contracts/usage.js'
-import { goalContextTexts } from '../../contracts/items.js'
 import type { ModelCapabilityMetadata } from '../../contracts/capabilities.js'
-import {
-  startLlmDebugRoundIfEnabled,
-  type LlmDebugRound,
-  type LlmDebugSink
-} from '../../services/llm-debug-recorder.js'
+import { type LlmDebugRound } from '../../services/llm-debug-recorder.js'
 import { repairToolArguments } from './tool-argument-repair.js'
-import type { ModelRequestRetryConfig } from '../../config/kun-config.js'
 import {
   DEFAULT_MODEL_ENDPOINT_FORMAT,
-  isCustomModelEndpointFormat,
-  modelEndpointPath,
   normalizeModelEndpointFormat,
-  resolveModelEndpointFormat,
-  usesChatCompletionsShape,
   type ModelEndpointFormat
 } from '../../contracts/model-endpoint-format.js'
 import { createProxyFetch } from './proxy-fetch.js'
 import { resolveCompatModelCapabilities } from './compat-capabilities.js'
-import {
-  DEFAULT_MODEL_STREAM_LIMITS,
-  ModelStreamResourceBudget,
-  ModelStreamResourceLimitError,
-  type ModelStreamLimits,
-  type PendingToolCall
-} from './model-stream-resource-budget.js'
 import { normalizeCompatUsage } from './compat-usage-normalizer.js'
-import {
-  exponentialRetryDelayMs,
-  normalizeModelRequestRetryConfig,
-  retryDelayMs,
-  sleepWithAbort
-} from './compat-retry-policy.js'
 import {
   buildCompatRequestHeaders,
   classifyCompatHttpError,
@@ -48,7 +25,6 @@ import {
   redactUrlForLog
 } from './compat-http-diagnostics.js'
 import type { FailureHeaderSource } from './failure-reason.js'
-import type { CompatChatMessage } from './compat-request-codecs.js'
 import { projectCompatMessages } from './compat-message-projector.js'
 import {
   codexModelSupportsNativeImageGeneration,
@@ -56,22 +32,16 @@ import {
   normalizeToolSpecs,
   requiresReasoningRoundTrip
 } from './compat-request-builder.js'
-import { decodeChatCompletionsStreamPayload } from './chat-completions-stream-decoder.js'
-import {
-  createResponsesContentTracker,
-  decodeResponsesStreamPayload
-} from './responses-stream-decoder.js'
-import {
-  createAnthropicThinkingState,
-  decodeAnthropicMessagesStreamPayload
-} from './anthropic-messages-stream-decoder.js'
-import { decodeCompatNonStreamingResponse } from './compat-non-streaming-decoder.js'
 import type { CompatModelClientConfig, ChatMessage, CompatPostResult } from './compat-model-types.js'
 import { isCodexEndpoint, ignoreModelTraceFailure } from './compat-model-support.js'
 import { isDeepSeekHost } from './model-error-probe.js'
 import { GatewayBudgetError } from '../../services/gateway-token-budget.js'
 import { budgetRefusalChunk } from './model-attempt-observer.js'
 import { GatewayRouteChangedError } from '../../domain/model-gateway-export-policy.js'
+
+class CodexRecoveryHeadersTimeout extends Error {
+  constructor() { super('ChatGPT HTTP recovery timed out waiting for response headers.') }
+}
 
 export class CompatModelClientBase {
   readonly provider = 'compat'
@@ -164,6 +134,8 @@ export class CompatModelClientBase {
         | 'stream_options_fallback'
         | 'request_fallback'
       apiKey: string
+      retryWebSocket?: boolean
+      codexFallbackReason?: string
       gatewayRouting?: ModelRequest['gatewayRouting']
       paperReadOnly?: ModelRequest['paperReadOnly']
       googleWorkspaceData?: ModelRequest['googleWorkspaceData']
@@ -221,9 +193,20 @@ export class CompatModelClientBase {
     const bodyText = JSON.stringify(body)
     const transfer = trace.endpointFormat === 'responses' && this.codexSessionId
       ? await this.codexTransport.prepare(this.config, trace.request, url, headers, body,
-          Buffer.byteLength(bodyText), trace.reason === 'initial')
+          Buffer.byteLength(bodyText), trace.retryWebSocket ? 'reconnect' : trace.reason === 'initial' ? 'initial' : 'disabled',
+          trace.codexFallbackReason)
       : undefined
+    if (transfer?.metrics.reason === 'handshake_failed' && !trace.codexFallbackReason) {
+      transfer.finish(false)
+      return { kind: 'response', response: beforeGenerationRefusal('handshake_failed') }
+    }
     const socket = transfer?.socket
+    if (trace.retryWebSocket && !socket) {
+      transfer?.finish(false)
+      return { kind: 'error', code: 'codex_websocket_reconnect_unavailable',
+        message: 'ChatGPT WebSocket is no longer eligible for reconnect.',
+        failure: { category: 'request', failoverAllowed: false, requestSent: false } }
+    }
     const traceRound = trace.round
     const traceSink = this.config.debugSink
     const traceRecord = traceRound && traceSink
@@ -282,13 +265,10 @@ export class CompatModelClientBase {
       trace.onWireDispatch?.()
       // The observer is synchronous but can revoke consent or replace credentials itself.
       trace.googleWorkspaceData?.assertCurrent()
-      const pending = socket ? socket.send() : this.fetchImpl(url, {
-        method: 'POST',
-        redirect: 'error',
-        headers,
-        body: bodyText,
-        signal
-      })
+      const options: RequestInit = { method: 'POST', redirect: 'error', headers, body: bodyText, signal }
+      const pending = socket ? socket.send() : trace.codexFallbackReason
+        ? this.postCodexRecovery(url, options, signal)
+        : this.fetchImpl(url, options)
       // Delayed progress keeps fast requests off the persistence queue.
       const waiting = transfer && setTimeout(() => {
         if (!signal.aborted) trace.request[kunAgentTransfer]?.(socket ? 'WebSocket' : 'HTTP')
@@ -305,6 +285,11 @@ export class CompatModelClientBase {
       return { kind: 'response', response }
     } catch (error) {
       transfer?.finish(false)
+      if (error instanceof CodexRecoveryHeadersTimeout && !signal.aborted) {
+        if (traceRecord) ignoreModelTraceFailure(() => traceSink?.captureHttpError(traceRecord, error))
+        return { kind: 'error', code: 'codex_http_recovery_headers_timeout', message: error.message,
+          failure: { category: 'timeout', responsePhase: 'interrupted', failoverAllowed: false } }
+      }
       if (error instanceof GatewayBudgetError) return budgetRefusalChunk(error)
       if (error instanceof GatewayRouteChangedError) {
         return { kind: 'error', code: 'gateway_route_changed', message: error.message,
@@ -316,6 +301,7 @@ export class CompatModelClientBase {
       if (socket) {
         return { kind: 'error', code: 'codex_websocket_interrupted',
           message: 'Codex WebSocket request interrupted. Check the turn before retrying.',
+          ...(transfer?.transportInterrupted() ? { codexTransportInterrupted: true } : {}),
           failure: { category: 'network', failoverAllowed: false } }
       }
       const message = describeTransportFailure(error)
@@ -334,6 +320,36 @@ export class CompatModelClientBase {
         message: `model provider did not return a response from ${redactUrlForLog(url)}: ${message}${proxyHint}`,
         failure: { category: timeout ? 'timeout' : 'network', failoverAllowed: !aborted }
       }
+    }
+  }
+
+  private async postCodexRecovery(url: string, options: RequestInit, signal: AbortSignal): Promise<Response> {
+    const timeout = new AbortController()
+    const timer = setTimeout(() => timeout.abort(new CodexRecoveryHeadersTimeout()), 120_000)
+    timer.unref?.()
+    const attemptSignal = AbortSignal.any([signal, timeout.signal])
+    try {
+      attemptSignal.throwIfAborted()
+      return await new Promise<Response>((resolve, reject) => {
+        const abort = () => reject(attemptSignal.reason)
+        attemptSignal.addEventListener('abort', abort, { once: true })
+        const finish = () => attemptSignal.removeEventListener('abort', abort)
+        void Promise.resolve().then(() => {
+          attemptSignal.throwIfAborted()
+          return this.fetchImpl(url, { ...options, signal: attemptSignal })
+        }).then(response => {
+          finish()
+          if (attemptSignal.aborted) void response.body?.cancel().catch(() => {})
+          else resolve(response)
+        }, error => {
+          finish()
+          reject(error)
+        })
+      })
+    } finally {
+      // Receiving headers ends this deadline, not the user's ability to stop
+      // the response stream. The stream reader has its own idle timer.
+      clearTimeout(timer)
     }
   }
 

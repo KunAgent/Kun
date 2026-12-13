@@ -1,10 +1,5 @@
 import type { ActivityRow } from '@shared/activity-row'
-import {
-  PET_NOTIFICATION_TTL_MS,
-  type PetActivityItem,
-  type PetActivitySnapshot,
-  type PetSessionStatus
-} from '@shared/pets'
+import { PET_NOTIFICATION_TTL_MS, type PetActivityItem, type PetActivitySnapshot } from '@shared/pets'
 
 export type PetThreadSupplement = {
   threadId: string
@@ -159,13 +154,6 @@ export function acceptPetSnapshot(current: PetActivitySnapshot | null, next: Pet
   if (current && next.profileKey === current.profileKey && next.generation === current.generation &&
     next.emittedAtMs < current.emittedAtMs) return current
   return next
-}
-
-export function highestPetStatus(items: readonly PetActivityItem[]): PetSessionStatus {
-  for (const status of STATUS_PRIORITY) {
-    if (items.some((item) => item.status === status)) return status
-  }
-  return 'idle'
 }
 
 function projectRow(row: ActivityRow, input: Parameters<typeof projectPetActivity>[0]): PetActivityItem | null {

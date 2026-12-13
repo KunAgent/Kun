@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
-import { AlertCircle, ArrowUpRight, CalendarClock, ChevronDown, GitBranch, Hammer, Share2, X } from 'lucide-react'
+import { useCallback, useEffect, useId, useState, type ReactElement, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { AlertCircle, ArrowUpRight, CalendarClock, Check, ChevronDown, GitBranch, Hammer, Layers, Share2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { systemTimeZone } from '@shared/app-settings'
 import { formatPlanScheduleNextRun, planScheduleCountdown } from '../../plan/plan-scheduled-task'
@@ -15,6 +16,7 @@ import { useGuiPlanStore } from '../../plan/plan-store'
 import { usePlanWorktreePreferenceStore } from '../../plan/plan-worktree-preference-store'
 import { useChatStore } from '../../store/chat-store'
 import { useHarnessStore } from '../../store/harness-store'
+import { useComposerPickerPopover } from '../chat/use-composer-picker-popover'
 
 type Props = {
   disabled: boolean
@@ -28,7 +30,52 @@ type Props = {
   onScheduleStateChange?: (hasActiveSchedule: boolean) => void
 }
 
-const menuItemClass = 'flex w-full items-start gap-2 rounded-[8px] px-2.5 py-2 text-left transition hover:bg-ds-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent'
+const menuItemClass = 'flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left outline-none hover:bg-ds-hover focus-visible:bg-ds-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-tint/50 disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:bg-transparent'
+const menuIconClass = 'grid h-7 w-7 shrink-0 place-items-center rounded-[7px] bg-ds-subtle text-ds-muted'
+
+function BuildMenu({ anchor, id, label, children, onClose, more = false }: {
+  anchor: ReturnType<typeof useComposerPickerPopover>
+  id: string
+  label: string
+  children: ReactNode
+  onClose: () => void
+  more?: boolean
+}): ReactElement | null {
+  const { triggerRef, menuRef, menuStyle } = anchor
+  useEffect(() => {
+    const menu = menuRef.current
+    // A menu with only disabled entries still needs a focus target for keyboard dismissal.
+    const focusTarget = menu?.querySelector<HTMLButtonElement>('[aria-checked="true"]:not(:disabled)') ??
+      menu?.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? menu
+    focusTarget?.focus({ preventScroll: true })
+  }, [menuRef])
+
+  const portalTarget = typeof document === 'undefined' ? null : document.body
+  if (!portalTarget) return null
+  return createPortal(
+    <div ref={menuRef} id={id} role="menu" tabIndex={-1} aria-label={label} data-plan-build-menu={more || undefined}
+      style={menuStyle} className="ds-plan-build-menu ds-no-drag fixed z-50 overflow-y-auto rounded-xl border border-ds-border bg-ds-elevated p-1.5"
+      onKeyDown={(event) => {
+        if (event.key === 'Tab') {
+          triggerRef.current?.focus()
+          onClose()
+          return
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+        const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
+        if (!items.length) return
+        event.preventDefault()
+        const index = items.indexOf(document.activeElement as HTMLButtonElement)
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+          : event.key === 'ArrowDown' ? (index + 1) % items.length
+            : (index <= 0 ? items.length - 1 : index - 1)
+        items[next]?.focus()
+      }}>
+      <div aria-hidden className="px-2 pb-1 pt-1.5 text-[11.5px] font-semibold text-ds-muted">{label}</div>
+      {children}
+    </div>, portalTarget
+  )
+}
 
 /**
  * Execute tray of a plan: who runs it (Agent, model, level), where (Kun:
@@ -58,76 +105,106 @@ export function PlanBuildActions({
   const failure = usePlanBuildAgentStore((state) => state.failures[resolvedPlanId])
   const clearHandoff = usePlanBuildAgentStore((state) => state.clearHandoff)
   const setFailure = usePlanBuildAgentStore((state) => state.setFailure)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const menuId = `plan-build-actions-menu-${variant}`
-  const menuButtonRef = useRef<HTMLButtonElement | null>(null)
-  const menuListRef = useRef<HTMLDivElement | null>(null)
-
-  const closeMenu = useCallback((restoreFocus = true): void => {
-    setMenuOpen(false)
-    if (restoreFocus && menuButtonRef.current) menuButtonRef.current.focus()
-  }, [])
-
-  useEffect(() => {
-    if (!menuOpen) return
-    const onPointerDown = (event: PointerEvent): void => {
-      const target = event.target as Node | null
-      if (menuListRef.current?.contains(target) || menuButtonRef.current?.contains(target)) return
-      closeMenu(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [closeMenu, menuOpen])
-
-  useEffect(() => {
-    if (!menuOpen) return
-    const firstItem = menuListRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not([disabled])')
-    firstItem?.focus()
-  }, [menuOpen])
+  const [expanded, setExpanded] = useState<'agent' | 'environment' | 'build' | null>(null)
+  const environmentMenuId = useId()
+  const buildMenuId = useId()
+  const settingsPending = Boolean(resolvedPlanId && !preference?.initialized)
+  const buildDisabled = disabled || settingsPending || schedule.submitting
+  const agentOpen = !buildDisabled && !handoff && expanded === 'agent'
+  const environmentOpen = !buildDisabled && !handoff && !external && expanded === 'environment'
+  const buildOpen = !buildDisabled && !handoff && expanded === 'build'
+  // Closing a portaled menu on pointer-down must not undo a different menu's open state.
+  const closeEnvironment = useCallback(() => setExpanded((value) => value === 'environment' ? null : value), [])
+  const closeBuild = useCallback(() => setExpanded((value) => value === 'build' ? null : value), [])
+  const setAgentOpen = useCallback((open: boolean) => setExpanded((value) => open ? 'agent' : value === 'agent' ? null : value), [])
+  const environmentAnchor = useComposerPickerPopover({ open: environmentOpen, onClose: closeEnvironment,
+    horizontalBoundarySelector: '[data-plan-build-actions-variant="card"]',
+    preferredWidth: 336, estimatedHeight: 168, align: 'start', preferredSide: 'below' })
+  const buildAnchor = useComposerPickerPopover({ open: buildOpen, onClose: closeBuild,
+    horizontalBoundarySelector: '[data-plan-build-actions-variant="card"]',
+    preferredWidth: 302, estimatedHeight: 144, align: 'end', preferredSide: 'below' })
 
   useEffect(() => {
     onScheduleStateChange?.(hasActiveSchedule)
   }, [hasActiveSchedule, onScheduleStateChange])
 
-  const settingsPending = Boolean(resolvedPlanId && !preference?.initialized)
-  const buildDisabled = disabled || settingsPending || schedule.submitting
-
+  useEffect(() => { setExpanded(null) }, [resolvedPlanId])
   useEffect(() => {
-    if (menuOpen && buildDisabled) closeMenu(false)
-  }, [buildDisabled, closeMenu, menuOpen])
+    if (buildDisabled || handoff) setExpanded(null)
+  }, [buildDisabled, handoff])
+  useEffect(() => {
+    if (external) closeEnvironment()
+  }, [closeEnvironment, external])
 
   if (handoff) {
     return <PlanBuildHandoffRow handoff={handoff} onRebuild={() => clearHandoff(resolvedPlanId)} />
   }
 
-  const chipClass = 'inline-flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-[10px] border border-ds-border bg-ds-card px-2.5 text-[12.5px] font-medium text-ds-ink'
+  const compact = variant === 'panel'
   const agentControl = resolvedPlanId ? (
-    <PlanBuildAgentPicker planId={resolvedPlanId} route={route} disabled={buildDisabled} compact={variant === 'panel'} />
+    <PlanBuildAgentPicker key={resolvedPlanId} planId={resolvedPlanId} route={route} disabled={buildDisabled}
+      compact={compact} open={agentOpen} onOpenChange={setAgentOpen} />
   ) : null
+  const useWorktree = Boolean(preference?.usePromptWorktree)
+  const environmentLabel = t('planBuildEnvironment')
+  const environmentName = t(useWorktree ? 'planWorktreeOptionAgent' : 'planWorktreeOptionCurrent')
   const environment = !resolvedPlanId || !preference?.initialized ? null : external ? (
-    <span data-plan-build-task-worktree className="inline-flex min-w-0 items-center gap-1.5 px-0.5 text-[12.5px] text-ds-muted"
-      title={t('planBuildHintExternal', { agent: agentName })}>
-      <GitBranch className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-      <span className="truncate">{t('planBuildExternalMeta')}</span>
-    </span>
+    <div data-plan-build-task-worktree className="ds-plan-build-environment ds-plan-build-field" title={t('planBuildHintExternal', { agent: agentName })}>
+      <span className="ds-plan-build-field-icon"><GitBranch className="h-4 w-4" strokeWidth={1.8} aria-hidden /></span>
+      <span className="min-w-0">
+        <span className={compact ? 'sr-only' : 'ds-plan-build-field-label'}>{environmentLabel}</span>
+        <span className="block truncate font-semibold">{t('planBuildTaskWorktree')}</span>
+      </span>
+    </div>
   ) : (
-    <label data-plan-worktree-control className={chipClass}
-      title={preference.usePromptWorktree ? t('planWorktreePromptHint') : t('planWorktreeCurrentWorkspaceWarning')}>
-      <GitBranch className="h-3.5 w-3.5 shrink-0 text-ds-muted" strokeWidth={1.8} />
-      <span className="sr-only">{t('planBuildEnvironment')}</span>
-      <select data-plan-worktree-select
-        value={preference.usePromptWorktree ? 'worktree' : 'workspace'}
-        onChange={(event) => setUsePromptWorktree(resolvedPlanId, event.target.value === 'worktree')}
-        className="max-w-[140px] min-w-0 shrink cursor-pointer truncate bg-transparent text-[12.5px] font-medium text-ds-ink outline-none">
-        <option value="worktree">{t('planWorktreeOptionAgent')}</option>
-        <option value="workspace">{t('planWorktreeOptionCurrent')}</option>
-      </select>
-    </label>
+    <div data-plan-worktree-control className="ds-plan-build-environment min-w-0">
+      <button type="button" ref={environmentAnchor.triggerRef} disabled={buildDisabled} className="ds-plan-build-field w-full"
+        data-plan-worktree-trigger={useWorktree ? 'worktree' : 'workspace'} aria-haspopup="menu" aria-expanded={environmentOpen}
+        aria-controls={environmentOpen ? environmentMenuId : undefined}
+        onClick={() => setExpanded(environmentOpen ? null : 'environment')}
+        onKeyDown={(event) => {
+          if (!environmentOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setExpanded('environment') }
+        }}>
+        <span className="ds-plan-build-field-icon">
+          <GitBranch className="h-4 w-4" strokeWidth={1.8} aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className={compact ? 'sr-only' : 'ds-plan-build-field-label'}>{environmentLabel}</span>
+          <span className="block truncate font-semibold" title={environmentName}>{environmentName}</span>
+        </span>
+        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-ds-muted ${environmentOpen ? 'rotate-180' : ''}`} strokeWidth={2} aria-hidden />
+      </button>
+      {environmentOpen ? (
+        <BuildMenu anchor={environmentAnchor} id={environmentMenuId} label={environmentLabel} onClose={closeEnvironment}>
+          {[true, false].map((worktree) => {
+            const selected = worktree === useWorktree
+            const Icon = worktree ? Layers : GitBranch
+            return (
+              <button key={String(worktree)} type="button" role="menuitemradio" aria-checked={selected} tabIndex={-1}
+                data-plan-worktree-option={worktree ? 'worktree' : 'workspace'}
+                onClick={() => { setUsePromptWorktree(resolvedPlanId, worktree); closeEnvironment(); environmentAnchor.triggerRef.current?.focus() }}
+                className={`${menuItemClass} ${selected ? 'bg-accent-soft' : ''}`}>
+                <span className={menuIconClass}><Icon className="h-4 w-4" strokeWidth={1.8} aria-hidden /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-x-1.5 text-[13px] font-semibold text-ds-ink">
+                    {t(worktree ? 'planWorktreeOptionAgent' : 'planWorktreeOptionCurrent')}
+                    {worktree ? <span className="rounded bg-ds-subtle px-1 text-[10px] font-medium text-ds-muted">{t('planWorktreeDirectOnly')}</span> : null}
+                  </span>
+                  <span className="mt-0.5 block text-[12px] leading-4 text-ds-muted">{t(worktree ? 'planWorktreeAgentDescription' : 'planWorktreeWorkspaceDescription')}</span>
+                </span>
+                <span className="grid h-6 w-4 shrink-0 place-items-center">{selected ? <Check className="h-4 w-4 text-accent" strokeWidth={2.4} aria-hidden /> : null}</span>
+              </button>
+            )
+          })}
+        </BuildMenu>
+      ) : null}
+    </div>
   )
   const buildLabel = external ? t('planBuildHandOff', { agent: agentName }) : t('planBuildStart')
   const scheduleMenuItem = scheduledTask && taskTime && hasActiveSchedule ? scheduledTask : null
   const runMenuItem = (action: () => void): void => {
-    closeMenu(false)
+    closeBuild()
+    buildAnchor.triggerRef.current?.focus()
     action()
   }
   const effortLabel = route.reasoningEffort && route.reasoningEffort !== 'auto' ? t(planBuildEffortLabelKey(route.reasoningEffort)) : ''
@@ -141,62 +218,47 @@ export function PlanBuildActions({
   ) : null
 
   const splitButton = (
-    <div className="relative ml-auto inline-flex shrink-0">
-      <div className="inline-flex overflow-hidden rounded-[10px]">
-        <button type="button" data-plan-build-direct data-plan-build-start disabled={buildDisabled} onClick={() => onBuild('direct')}
-          className={`inline-flex items-center gap-1.5 bg-accent px-3.5 font-semibold text-white transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/50 disabled:opacity-50 ${variant === 'card' ? 'h-[38px] text-[13px]' : 'h-9 text-[12.5px]'}`}>
-          {external ? <ArrowUpRight className="h-3.5 w-3.5 shrink-0" /> : <Hammer className="h-3.5 w-3.5 shrink-0" />}
-          <span className="max-w-[180px] truncate">{buildLabel}</span>
+    <div className="ds-plan-build-split">
+      <div className="ds-plan-build-split-buttons">
+        <button type="button" data-plan-build-direct data-plan-build-start disabled={buildDisabled}
+          onClick={() => { setExpanded(null); onBuild('direct') }}
+          className="flex min-w-0 flex-1 items-center justify-center gap-1.5 px-3.5 font-semibold" title={buildLabel}>
+          {external ? <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden /> : <Hammer className="h-4 w-4 shrink-0" aria-hidden />}
+          <span className="truncate">{buildLabel}</span>
         </button>
-        <button type="button" ref={menuButtonRef} data-plan-build-menu-toggle disabled={buildDisabled}
-          aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuId}
+        <button type="button" ref={buildAnchor.triggerRef} data-plan-build-menu-toggle disabled={buildDisabled}
+          aria-haspopup="menu" aria-expanded={buildOpen} aria-controls={buildOpen ? buildMenuId : undefined}
           aria-label={t('planBuildMoreWays')}
-          onClick={() => { if (!menuOpen) setMenuOpen(true); else closeMenu() }}
-          onKeyDown={(event) => { if (event.key === 'ArrowDown' && !menuOpen) { event.preventDefault(); setMenuOpen(true) } }}
-          className={`inline-flex w-8 items-center justify-center border-l border-white/30 bg-accent text-white transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/50 disabled:opacity-50 ${variant === 'card' ? 'h-[38px]' : 'h-9'}`}>
-          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
+          onClick={() => setExpanded(buildOpen ? null : 'build')}
+          onKeyDown={(event) => {
+            if (!buildOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setExpanded('build') }
+          }}
+          className="ds-plan-build-more grid w-[38px] shrink-0 place-items-center">
+          <ChevronDown className={`h-4 w-4 ${buildOpen ? 'rotate-180' : ''}`} aria-hidden />
         </button>
       </div>
-      {menuOpen ? (
-        <div ref={menuListRef} id={menuId} role="menu" aria-label={t('planBuildMoreWays')} data-plan-build-menu
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault()
-              closeMenu()
-              return
-            }
-            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
-            const items = Array.from(menuListRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') ?? [])
-            const enabled = items.filter((item) => !item.disabled)
-            if (enabled.length === 0) return
-            event.preventDefault()
-            const current = enabled.indexOf(document.activeElement as HTMLButtonElement)
-            const nextIndex = event.key === 'Home' ? 0
-              : event.key === 'End' ? enabled.length - 1
-                : event.key === 'ArrowDown' ? (current + 1) % enabled.length
-                  : (current - 1 + enabled.length) % enabled.length
-            enabled[nextIndex]?.focus()
-          }}
-          className="absolute bottom-full right-0 z-50 mb-2 w-[248px] overflow-hidden rounded-[12px] border border-ds-border bg-ds-card p-1.5 shadow-[0_18px_52px_rgba(15,23,42,0.18)] dark:shadow-[0_22px_58px_rgba(0,0,0,0.38)]">
+      {buildOpen ? (
+        <BuildMenu anchor={buildAnchor} id={buildMenuId} label={t('planBuildMoreWays')} onClose={closeBuild} more>
           {graphEnabled ? (
-            <button type="button" role="menuitem" data-plan-build-menu-graph disabled={buildDisabled || external}
+            <button type="button" role="menuitem" tabIndex={-1} data-plan-build-menu-graph disabled={buildDisabled || external}
               onClick={() => runMenuItem(() => onBuild('graph'))} className={menuItemClass}>
-              <Share2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ds-muted" />
+              <span className={menuIconClass}><Share2 className="h-4 w-4" strokeWidth={1.8} aria-hidden /></span>
               <span className="min-w-0">
-                <span className="block text-[12.5px] font-medium text-ds-ink">{t('planBuildGraph')}</span>
-                <span className="block text-[11.5px] text-ds-muted">{external ? t('planBuildGraphKunOnly') : t('planBuildGraphHint')}</span>
+                <span className="block text-[13px] font-semibold text-ds-ink">{t('planBuildGraph')}</span>
+                <span className="mt-0.5 block text-[12px] leading-4 text-ds-muted">{external ? t('planBuildGraphKunOnly') : t('planBuildGraphHint')}</span>
+                {!external && useWorktree && <span className="mt-0.5 block text-[12px] leading-4 text-ds-muted">{t('planBuildGraphWorkspaceHint')}</span>}
               </span>
             </button>
           ) : null}
-          <button type="button" role="menuitem" data-plan-build-menu-schedule disabled={buildDisabled || !resolvedPlanId}
+          <button type="button" role="menuitem" tabIndex={-1} data-plan-build-menu-schedule disabled={buildDisabled || !resolvedPlanId}
             onClick={() => runMenuItem(() => void schedule.openSchedule(scheduleMenuItem))} className={menuItemClass}>
-            <CalendarClock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ds-muted" />
+            <span className={menuIconClass}><CalendarClock className="h-4 w-4" strokeWidth={1.8} aria-hidden /></span>
             <span className="min-w-0">
-              <span className="block text-[12.5px] font-medium text-ds-ink">{t(scheduleMenuItem ? 'planScheduleBuildModify' : 'planScheduleBuild')}</span>
-              <span className="block text-[11.5px] text-ds-muted">{t('planScheduleBuildMenuHint', { agent: agentName })}</span>
+              <span className="block text-[13px] font-semibold text-ds-ink">{t(scheduleMenuItem ? 'planScheduleBuildModify' : 'planScheduleBuild')}</span>
+              <span className="mt-0.5 block text-[12px] leading-4 text-ds-muted">{t('planScheduleBuildMenuHint', { agent: agentName })}</span>
             </span>
           </button>
-        </div>
+        </BuildMenu>
       ) : null}
     </div>
   )
@@ -269,12 +331,12 @@ export function PlanBuildActions({
 
   return (
     <div data-plan-build-tray={variant === 'card' ? true : undefined}
-      className={variant === 'card'
-        ? 'flex w-full min-w-0 flex-col gap-2.5 rounded-[16px] bg-ds-card-muted/70 p-3 dark:bg-white/[0.04]'
-        : 'flex min-w-0 flex-col gap-2'}>
+      className={compact
+        ? 'flex min-w-0 flex-col gap-2'
+        : 'ds-plan-build-tray flex w-full min-w-0 flex-col gap-2.5 rounded-xl border border-ds-border-muted bg-ds-subtle p-2'}>
       {dialog}
       {failureRow}
-      <div data-plan-build-actions data-plan-build-actions-variant={variant} className="flex w-full min-w-0 flex-wrap items-center gap-2">
+      <div data-plan-build-actions data-plan-build-actions-variant={variant} className="ds-plan-build-actions flex w-full min-w-0 flex-wrap items-center gap-2">
         {agentControl}
         {environment}
         {splitButton}

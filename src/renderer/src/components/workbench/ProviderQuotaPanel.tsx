@@ -4,17 +4,20 @@ import { useTranslation } from 'react-i18next'
 import { PROVIDER_QUOTA_LIST_KEY, providerQuotaListCache, readProviderQuotaList } from '../../hooks/provider-quota-list-cache'
 import { useQuotaCacheEntry } from '../../hooks/use-quota-cache-entry'
 import { useChatStore } from '../../store/chat-store'
-import { QuotaBoard } from '../usage/QuotaBoard'
+import { QuotaBoard, useMinuteClock } from '../usage/QuotaBoard'
+import { QuotaSummaryList } from '../usage/QuotaSummaryList'
 import { ProviderQuotaLoading } from './ProviderQuotaLoading'
 
 export type ProviderQuotaPanelStatus = {
   loading: boolean
   refreshing?: boolean
   refreshedAt?: string
+  hasError?: boolean
 }
 
 export type ProviderQuotaPanelProps = {
   refreshKey?: unknown
+  detailed?: boolean
   /** Reads again on its own while shown, as the vendors' windows move. */
   active?: boolean
   onStatusChange?: (status: ProviderQuotaPanelStatus) => void
@@ -24,6 +27,7 @@ const AUTO_REFRESH_MS = 3 * 60_000
 
 export function ProviderQuotaPanel({
   refreshKey,
+  detailed = false,
   active = true,
   onStatusChange
 }: ProviderQuotaPanelProps = {}): ReactElement {
@@ -97,19 +101,30 @@ export function ProviderQuotaPanel({
 
   const pending = loading || refreshing || (!result && !error)
   const refreshingHeld = refreshing && result !== null
+  const staleError = Boolean(error && result !== null)
   const refreshedAt = result?.refreshedAt
   useEffect(() => {
     onStatusChange?.({
       loading: pending,
       ...(refreshingHeld ? { refreshing: true } : {}),
-      ...(refreshedAt ? { refreshedAt } : {})
+      ...(refreshedAt ? { refreshedAt } : {}),
+      ...(staleError ? { hasError: true } : {})
     })
-  }, [onStatusChange, pending, refreshedAt, refreshingHeld])
+  }, [onStatusChange, pending, refreshedAt, refreshingHeld, staleError])
 
   const openDashboard = (url: string): void => {
     if (typeof window.kunGui?.openExternal === 'function') void window.kunGui.openExternal(url)
   }
   const openProviders = (): void => useChatStore.getState().openSettings('providers')
+  const now = useMinuteClock()
+  const actions = {
+    retrying: refreshing,
+    onRetry: () => void refresh(true),
+    onOpenDashboard: openDashboard,
+    onFix: openProviders,
+    fixLabel: t('usagePanelOpenProviders'),
+    onAddProvider: openProviders
+  }
 
   return (
     <section
@@ -127,19 +142,22 @@ export function ProviderQuotaPanel({
             {error ? (
               <div role="alert" className="usage-panel-alert is-inline" title={error}>
                 <AlertCircle aria-hidden="true" strokeWidth={1.8} />
-                <span>{t('usagePanelStaleData')}</span>
+                <span className="kq-grow">{t('usagePanelStaleData')}</span>
+                <button
+                  type="button"
+                  className="kq-text-button usage-panel-alert-retry"
+                  onClick={() => void refresh(true)}
+                  disabled={refreshing}
+                >
+                  {t('usagePanelRetry')}
+                </button>
               </div>
             ) : null}
-            <QuotaBoard
-              result={result}
-              variant="bars"
-              retrying={refreshing}
-              onRetry={() => void refresh(true)}
-              onOpenDashboard={openDashboard}
-              onFix={openProviders}
-              fixLabel={t('usagePanelOpenProviders')}
-              onAddProvider={openProviders}
-            />
+            {detailed ? (
+              <QuotaBoard result={result} variant="bars" {...actions} />
+            ) : (
+              <QuotaSummaryList result={result} now={now} {...actions} />
+            )}
           </>
         ) : pending ? (
           <ProviderQuotaLoading waitingForData={loading || refreshing} />

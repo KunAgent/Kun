@@ -1,33 +1,13 @@
-import { randomUUID } from 'node:crypto'
-import type { UsageSnapshot } from '../contracts/usage.js'
 import { redactBrowserUseActionForPersistence } from '../contracts/browser-use.js'
 import {
   MAX_MODEL_REQUEST_TRACE_PROVIDER_ID_LENGTH,
   MAX_MODEL_REQUEST_TRACE_PROVIDER_KIND_LENGTH,
   MAX_MODEL_REQUEST_TRACE_TOOL_CATALOG_ENTRIES,
   MAX_MODEL_REQUEST_TRACE_TOOL_NAME_LENGTH,
-  MODEL_REQUEST_TRACE_SCHEMA_VERSION,
   type ModelRequestTraceDecoded,
-  type ModelRequestTraceDelegated,
-  type ModelRequestTraceFailureOrigin,
-  type ModelRequestTraceLimits,
-  type ModelRequestTracePage,
-  type ModelRequestTracePhase,
   type ModelRequestTraceRecord,
   type ModelRequestTraceToolCatalogEntry
 } from '../contracts/model-request-trace.js'
-import type { ModelStreamChunk } from '../ports/model-client.js'
-import {
-  BoundedModelTraceBodyAccumulator,
-  boundedModelTraceText,
-  redactModelTraceValues,
-  sanitizeModelTraceHeaders,
-  sanitizeModelTraceUrl
-} from './model-request-trace-safety.js'
-import {
-  MAX_MODEL_REQUEST_TRACE_PAGE_SIZE,
-  ModelRequestTraceStore
-} from './model-request-trace-store.js'
 import { type CaptureState, DEBUG_TEXT_BLOCK_FRAGMENT_WINDOW, type LlmDebugOutput, type LlmDebugOutputTruncation, type LlmDebugRound, type LlmDebugRoundMeta, type LlmDebugSink, type StringBlockAccumulator } from './llm-debug-recorder-contracts.js'
 
 /**

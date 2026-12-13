@@ -13,14 +13,11 @@ import {
   type AcpRuntimeDeps
 } from '../runtime/acp/acp-runtime.js'
 import {
-  createCursorSdkRuntime,
-  type CursorSdkRuntimeFactoryDeps
-} from '../runtime/cursor/cursor-sdk-runtime-factory.js'
-import {
   SessionTurnRuntime,
   type SessionTurnRuntimeDeps
 } from '../session/session-turn-runtime.js'
 import type { UsageService } from '../services/usage-service.js'
+import type { SessionStore } from '../ports/session-store.js'
 import { HARNESS_USAGE_MODES, withHarnessUsageLedger } from '../runtime/harness-usage-ledger.js'
 import { maybeExternalSubagentRouting, withExternalSubagentSettlement } from '../runtime/external-subagent-routing.js'
 
@@ -32,7 +29,6 @@ import { maybeExternalSubagentRouting, withExternalSubagentSettlement } from '..
 export function buildHarnessRuntimes(input: {
   agentSdk?: AgentSdkRuntimeFactoryDeps | null
   antigravity?: AntigravityCliRuntimeDeps | null
-  cursor?: CursorSdkRuntimeFactoryDeps | null
   acp?: AcpRuntimeDeps | null
   /** native `codex app-server` transport on the shared session layer. */
   codexAppServer?: SessionTurnRuntimeDeps | null
@@ -45,9 +41,9 @@ export function buildHarnessRuntimes(input: {
    */
   usage?: UsageService
 }): Partial<Record<HarnessTransport, DelegatedTurnRuntime>> {
-  const ledger = <T extends { events: { record(draft: never): unknown } }>(transport: HarnessTransport, deps: T, harnessId?: string): T =>
+  const ledger = <T extends { events: { record(draft: never): unknown }; sessionStore?: SessionStore }>(transport: HarnessTransport, deps: T, harnessId?: string): T =>
     input.usage
-      ? { ...deps, events: withHarnessUsageLedger(deps.events as never, { usage: input.usage, mode: HARNESS_USAGE_MODES[transport], ...(harnessId ? { harnessId } : {}) }) }
+      ? { ...deps, events: withHarnessUsageLedger(deps.events as never, { usage: input.usage, mode: HARNESS_USAGE_MODES[transport], sessionStore: deps.sessionStore, ...(harnessId ? { harnessId } : {}) }) }
       : deps
   // Subagents an Agent never reported back on are settled when its turn ends.
   const settled = <T extends AcpRuntimeDeps | SessionTurnRuntimeDeps>(deps: T): T => {
@@ -57,7 +53,6 @@ export function buildHarnessRuntimes(input: {
   const map: Partial<Record<HarnessTransport, DelegatedTurnRuntime>> = {}
   if (input.agentSdk) map['agent-sdk'] = createAgentSdkRuntime(ledger('agent-sdk', input.agentSdk, 'claude-code'))
   if (input.antigravity) map['antigravity-cli'] = new AntigravityCliRuntime(ledger('antigravity-cli', input.antigravity, 'antigravity'))
-  if (input.cursor) map['cursor-sdk'] = createCursorSdkRuntime(ledger('cursor-sdk', input.cursor, 'cursor'))
   if (input.acp) map.acp = new AcpRuntime(ledger('acp', settled(input.acp)))
   if (input.codexAppServer) {
     map['codex-app-server'] = new SessionTurnRuntime(ledger('codex-app-server', settled(input.codexAppServer), 'codex'))

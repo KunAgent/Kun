@@ -1,26 +1,7 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { execFile } from 'node:child_process'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { ExtensionApiError } from '@kun/extension-api'
-import { beforeAll, describe, expect, it } from 'vitest'
-import {
-  ExtensionHostProcess,
-  ExtensionLogWriter,
-  ExtensionManager,
-  ExtensionPaths,
-  JsonRpcPeer,
-  isViewIdleDeactivationEligible,
-  manifestCompatibilityReport,
-  parseExtensionManifest,
-  type ExtensionCompatibility,
-  type ExtensionPackageManager,
-  type JsonValue,
-  type ResolvedExtension,
-  type RpcEnvelope
-} from '../../src/extensions/index.js'
-import { admissionFor, buildBuiltinRunner, eventually, fixturePackageManager, hostCompatibility, writeFixtureRunner, writeHandshakeMismatchRunner, writeResolvedExtension } from '../support/extension-host-fixtures.js'
+import { expect, it } from 'vitest'
+import { JsonRpcPeer } from '../../src/extensions/index.js'
+import { eventually } from '../support/extension-host-fixtures.js'
 
   it('supports typed requests, cancellation, ordered stream acknowledgements, and bounds', async () => {
     let left!: JsonRpcPeer

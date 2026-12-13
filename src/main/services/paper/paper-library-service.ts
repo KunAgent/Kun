@@ -26,6 +26,7 @@ import {
   importPaperUnitFromMeta,
   listPaperUnits,
   paperMetaPath,
+  paperSourceUrlKey,
   paperTitleKey,
   workspaceRelativeDir
 } from './paper-unit-service'
@@ -34,6 +35,7 @@ import {
   paperCiteKey,
   parseBibtexEntries
 } from '../../../shared/paper/paper-bibtex'
+import { arxivIdFromDoi, stripArxivVersion } from '../../../shared/paper/paper-ids'
 
 /** Unit internals never hold nested units or groups. */
 const PAPER_UNIT_CHILD_DIRS = new Set(['figures', 'marks', 'source', 'assets', '.cache'])
@@ -430,21 +432,29 @@ async function importPaperBibtexUnlocked(
     throw new PaperUnitError('invalid-input', 'No BibTeX entries found.')
   }
   const takenKeys = new Set<string>()
+  const sameRoot = (a: string, b: string): boolean =>
+    process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
   const existing = (await Promise.all([
     { workspaceRoot: rootAbs, papersAbs: papersDirAbs },
-    ...sources.filter((source) => source.workspaceRoot !== rootAbs)
+    ...sources.filter((source) => !sameRoot(source.workspaceRoot, rootAbs))
   ].map(async (source) => (await scanPaperLibrary(source.workspaceRoot, source.papersAbs))
     .map((unit) => ({ ...unit, workspaceRoot: source.workspaceRoot }))))).flat()
   for (const unit of existing) {
     if (unit.meta.citeKey) takenKeys.add(unit.meta.citeKey)
   }
-  const matchExisting = (ids: { arxivId?: string; doi?: string; title?: string; year?: string }) => {
+  const arxivKeyOf = (arxivId: string | undefined, doi: string | undefined): string =>
+    arxivId ? stripArxivVersion(arxivId).toLowerCase() : (arxivIdFromDoi(doi)?.toLowerCase() ?? '')
+  const matchExisting = (ids: { arxivId?: string; doi?: string; sourceUrl?: string; title?: string; year?: string }) => {
+    const wantArxiv = arxivKeyOf(ids.arxivId, ids.doi)
+    const wantUrl = paperSourceUrlKey(ids.sourceUrl)
     const wantTitle = ids.title ? paperTitleKey(ids.title) : ''
     return existing.find((unit) => {
-      if (ids.arxivId && unit.meta.arxivId === ids.arxivId) return true
+      const unitArxiv = arxivKeyOf(unit.meta.arxivId, unit.meta.doi)
+      if (wantArxiv && unitArxiv && unitArxiv === wantArxiv) return true
       if (ids.doi && unit.meta.doi?.toLowerCase() === ids.doi.toLowerCase()) return true
-      if (wantTitle && ids.year && unit.meta.title && paperTitleKey(unit.meta.title) === wantTitle) {
-        return !unit.meta.year || unit.meta.year === ids.year
+      if (wantUrl && unit.meta.sourceUrl && paperSourceUrlKey(unit.meta.sourceUrl) === wantUrl) return true
+      if (wantTitle && unit.meta.title && paperTitleKey(unit.meta.title) === wantTitle) {
+        return !ids.year || !unit.meta.year || unit.meta.year === ids.year
       }
       return false
     })
@@ -464,7 +474,7 @@ async function importPaperBibtexUnlocked(
     const arxivId = fields.eprint ?? fields.arxivid
     const doi = fields.doi
     const year = fields.year?.match(/\d{4}/)?.[0]
-    const hit = matchExisting({ arxivId, doi, title, year })
+    const hit = matchExisting({ arxivId, doi, sourceUrl: fields.url, title, year })
     if (hit) {
       entries.push({ citeKey: entry.citeKey, ok: true, unitDir: hit.unitDir, workspaceRoot: hit.workspaceRoot, meta: hit.meta, reused: true })
       skipped += 1
@@ -484,7 +494,7 @@ async function importPaperBibtexUnlocked(
         abstract: fields.abstract,
         year,
         venue: fields.journal ?? fields.booktitle ?? fields.publisher,
-        arxivId: arxivId?.replace(/^arXiv:/i, ''),
+        arxivId: (arxivId ? stripArxivVersion(arxivId) : '') || arxivIdFromDoi(doi) || undefined,
         doi,
         sourceUrl: fields.url,
         pdfUrl: fields.url?.toLowerCase().endsWith('.pdf') ? fields.url : undefined,

@@ -1,16 +1,6 @@
 import type { ModelMetadataState, ModelMetadataResolution, ModelCapabilityMetadata as RuntimeModelCapability } from '../../kun/src/contracts/capabilities-core.js'
 import type { ModelMetadataEvidence } from '../../kun/src/contracts/model-metadata-evidence.js'
-import type { AppLocale } from './app-locales'
 import type { GuiUpdateChannel } from './gui-update'
-import type { KeyboardShortcutsConfigV1 } from './keyboard-shortcuts'
-import type { LocalWhisperDownloadSourceId } from './local-whisper'
-import type {
-  ApprovalPolicy,
-  ApprovalReviewer,
-  SandboxMode
-} from '../../kun/src/contracts/policy.js'
-import type { ComputerUseMode } from '../../kun/src/contracts/capabilities.js'
-import type { BrowserUseMode } from './browser-use'
 import type { ModelEndpointFormat } from '../../kun/src/contracts/model-endpoint-format.js'
 import type { ToolOutputLimitsConfig } from '../../kun/src/contracts/tool-output-limits.js'
 
@@ -129,10 +119,6 @@ export type ScheduleReasoningEffort = 'auto' | 'off' | 'low' | 'medium' | 'high'
 export type ClawRunMode = ScheduleRunMode
 
 export type ClawImProvider = 'feishu' | 'weixin' | 'telegram'
-
-export type ClawScheduleKind = ScheduleKind
-
-export type ClawTaskStatus = ScheduleTaskStatus
 
 export type ClawModel = 'auto' | ScheduleModel
 
@@ -299,8 +285,6 @@ export const DEFAULT_MODEL_PROVIDER_ID = 'deepseek'
 
 export const NETWORK_PROXY_PROTOCOLS = ['http', 'https', 'socks', 'socks4', 'socks4a', 'socks5', 'socks5h'] as const
 
-export type NetworkProxyProtocol = (typeof NETWORK_PROXY_PROTOCOLS)[number]
-
 export type NetworkProxySettingsV1 = {
   enabled: boolean
   url: string
@@ -335,11 +319,15 @@ export const MODEL_PROVIDER_MESSAGE_PARTS = ['text', 'image_url', 'input_image']
 
 export type ModelProviderMessagePartSupport = (typeof MODEL_PROVIDER_MESSAGE_PARTS)[number]
 
-export const MODEL_REASONING_EFFORTS = ['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export const GENERIC_MODEL_REASONING_EFFORTS = ['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export const MODEL_REASONING_EFFORTS = [...GENERIC_MODEL_REASONING_EFFORTS, 'persistent'] as const
 
 export type ModelReasoningEffort = (typeof MODEL_REASONING_EFFORTS)[number]
 
-export const MODEL_SERVICE_TIERS = ['priority', 'flex'] as const
+// The native chat runtimes also accept orchestration modes outside the model API vocabulary.
+export { nativeReasoningHarness, TurnReasoningEffortSchema, type TurnReasoningEffort } from '../../kun/src/contracts/turn-reasoning'
+
+export const MODEL_SERVICE_TIERS = ['priority', 'flex', 'ultrafast'] as const
 
 export type ModelServiceTier = (typeof MODEL_SERVICE_TIERS)[number]
 
@@ -361,6 +349,7 @@ export type ModelProviderReasoningCapabilityV1 = {
   supportedEfforts: ModelReasoningEffort[]
   defaultEffort: ModelReasoningEffort
   requestProtocol: ModelReasoningRequestProtocol
+  persistentBudget?: { seconds: number; refreshSeconds?: number }
   nativeEfforts?: string[]
   nativeDefaultEffort?: string
   effortMapping?: Partial<Record<ModelReasoningEffort, string>>

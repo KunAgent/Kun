@@ -18,13 +18,12 @@ export function VoiceRecordingStrip({
   startedAtMs: number
 }): ReactElement {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const [elapsedMs, setElapsedMs] = useState(0)
+  const [totalSeconds, setTotalSeconds] = useState(0)
 
   useEffect(() => {
-    setElapsedMs(Date.now() - startedAtMs)
-    const timer = window.setInterval(() => {
-      setElapsedMs(Date.now() - startedAtMs)
-    }, 250)
+    const tick = (): void => setTotalSeconds(Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)))
+    tick()
+    const timer = window.setInterval(tick, 250)
     return () => window.clearInterval(timer)
   }, [startedAtMs])
 
@@ -69,18 +68,16 @@ export function VoiceRecordingStrip({
     return () => window.cancelAnimationFrame(frame)
   }, [getLevel])
 
-  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000))
   const minutes = Math.floor(totalSeconds / 60)
   const seconds = `${totalSeconds % 60}`.padStart(2, '0')
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">
-      <canvas
-        ref={canvasRef}
-        aria-hidden="true"
-        className="h-8 min-w-0 flex-1 text-ds-muted"
-      />
-      <span className="shrink-0 text-[12.5px] font-medium tabular-nums text-ds-muted">
+      {/* Resizing the canvas bitmap for the device scale must not change its flex size. */}
+      <div className="relative h-8 min-w-0 flex-1 [contain:paint]">
+        <canvas ref={canvasRef} aria-hidden="true" className="absolute inset-0 h-full w-full text-ds-muted" />
+      </div>
+      <span data-voice-recording-clock className="w-[4ch] shrink-0 whitespace-nowrap text-right text-[12.5px] font-medium tabular-nums text-ds-muted">
         {minutes}:{seconds}
       </span>
     </div>

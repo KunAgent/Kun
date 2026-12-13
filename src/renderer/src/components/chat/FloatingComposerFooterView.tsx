@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import { summarizeThreadMoney, type MoneySummaryItem } from '../../hooks/use-thread-usage'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
 import { CodeTourReplayButton } from '../code-tour/CodeTourReplayButton'
+import { ComposerSourceControl } from './ComposerSourceControl'
 
 type AnimatedCacheValueState = {
   current: string
@@ -62,13 +63,11 @@ function ComposerUsageMoneyMetric({
   const secondary = actual && estimate ? estimate : null
   const titleParts = [
     actual
-      ? t('sessionUsageActualCostTitle', {
-          defaultValue: 'Estimated from published token prices, or the cost field in the provider response. Not a live billing sync from the DeepSeek console.'
-        })
+      ? t('usagePanelReportedCost', { value: actual.value })
       : null,
     estimate
       ? t('sessionUsageEstimateTitle', {
-          defaultValue: 'Public API-price equivalent of subscription usage; not the plan charge, and not the metered API bill.'
+          defaultValue: 'API list-price equivalent, not a provider bill or subscription charge.'
         })
       : null,
     estimate?.coverage === 'partial'
@@ -83,11 +82,11 @@ function ComposerUsageMoneyMetric({
       title={titleParts.join(' · ')}
     >
       {primary?.kind === 'estimate'
-        ? t('sessionUsageFooterEstimate', { value: primary.value, defaultValue: 'Plan value ≈{{value}}' })
-        : t('sessionUsageFooterActualCost', { value: primary!.value, defaultValue: 'API {{value}}' })}
+        ? t('usagePanelApiEstimate', { value: primary.value })
+        : t('usagePanelReportedCost', { value: primary!.value })}
       {secondary ? (
         <span className="ds-composer-usage-money-estimate">
-          {t('sessionUsageFooterEstimate', { value: secondary.value, defaultValue: 'Plan value ≈{{value}}' })}
+          {t('usagePanelApiEstimate', { value: secondary.value })}
         </span>
       ) : null}
     </span>
@@ -105,11 +104,18 @@ export function FloatingComposerFooterView({
     formatTtftSeconds, i18n, route, showUsageHistoryFooter, t, threadUsage, threadUsageState,
     timingThreadUsage
   } = context
+  const source = context.showSourceControl ? <ComposerSourceControl context={context} /> : null
   if (compact) {
-    if (route !== 'write' || !agentSwitcher || busy || composerInterrupt || !canEditComposer) return null
+    const shortcut = route === 'write' && agentSwitcher && !busy && !composerInterrupt && canEditComposer
+      ? <div className="work-composer-shortcut">
+          {t(composerSendKey === 'shiftEnter' ? 'composerShortcutShiftEnter' : 'composerShortcut')}
+        </div>
+      : null
+    if (!source) return shortcut
     return (
-      <div className="work-composer-shortcut">
-        {t(composerSendKey === 'shiftEnter' ? 'composerShortcutShiftEnter' : 'composerShortcut')}
+      <div className="ds-no-drag flex min-w-0 flex-wrap items-center justify-end gap-x-2 px-1 pt-1">
+        {shortcut}
+        {source}
       </div>
     )
   }
@@ -120,8 +126,8 @@ export function FloatingComposerFooterView({
   const latestCacheHitRate = threadUsage ? primaryCacheHitRate(threadUsage) : null
   const usageLocale = i18n.resolvedLanguage ?? i18n.language
   const moneyItems = threadUsage ? summarizeThreadMoney({
-    costUsd: threadUsage.costUsd,
-    costCny: threadUsage.costCny,
+    costUsd: threadUsage.reportedCostUsd ?? null,
+    costCny: threadUsage.reportedCostCny ?? null,
     valueEstimateUsd: threadUsage.valueEstimateUsd,
     valueEstimateCny: threadUsage.valueEstimateCny,
     valueEstimateCoverage: threadUsage.valueEstimateCoverage,
@@ -239,6 +245,7 @@ export function FloatingComposerFooterView({
           <span>{footerHint}</span>
         </div>
       ) : null}
+      {source}
     </div>
   )
 }

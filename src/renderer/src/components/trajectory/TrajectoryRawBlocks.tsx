@@ -2,6 +2,7 @@ import { ChevronRight, FileImage } from 'lucide-react'
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import styles from './TrajectoryRawBlocks.module.css'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 type RawBlock = {
   type: string
@@ -193,4 +194,3 @@ function sanitizeText(value: string): string {
 function normalizeType(value: string): string { return value.trim().toLowerCase().replace(/\s+/g, '-') }
 function displayType(value: string): string { return value.replace(/_/g, '-').replace(/\b\w/g, (letter) => letter.toUpperCase()) }
 function stringField(value: Record<string, unknown>, key: string): string | undefined { return typeof value[key] === 'string' && value[key] ? value[key] : undefined }
-function isRecord(value: unknown): value is Record<string, unknown> { return Boolean(value) && typeof value === 'object' && !Array.isArray(value) }

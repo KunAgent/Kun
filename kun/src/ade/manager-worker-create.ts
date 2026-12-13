@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { noteAdeWorkspaceClosure } from './workspace-reclaim.js'
 import { withAdeTeamMutex, withAdeCreationMutex } from './ade-file.js'
 import {
   defaultResearchArtifactPath,
@@ -92,7 +93,8 @@ export class ManagerWorkerCreator {
     this.controls.notifyBudgetCheck(team, budgetCheck)
     const reuseId = input.workspace?.reuseTaskWorkspaceId
     const reused = reuseId ? this.deps.taskWorkspaces?.get(reuseId) : undefined
-    if (reuseId && (!reused || !['ready', 'captured', 'conflict'].includes(reused.state))) {
+    if (reuseId && (!reused || !['ready', 'captured', 'conflict'].includes(reused.state) ||
+      reused.reclamation?.status === 'reclaiming' || reused.reclamation?.status === 'reclaimed')) {
       return {
         ok: false,
         refusal: 'workspace_unavailable',
@@ -211,10 +213,6 @@ export class ManagerWorkerCreator {
       if (!capacity.available && !allocated) return { ok: false, refusal: 'worker_limit', capacity,
         userReport: workerLimitReport(capacity, language) }
       const workerId = allocation?.workerId ?? this.deps.ids.next('child')
-      if (reused && reused.unitId !== workerId) {
-        // The workspace now belongs to the new worker.
-        this.deps.taskWorkspaces?.bindUnit(reused.workspaceId, workerId)
-      }
       let tws = reused ?? (this.deps.taskWorkspaces
         ? await this.deps.taskWorkspaces.create({
             ownerThreadId: ctx.threadId,
@@ -226,6 +224,11 @@ export class ManagerWorkerCreator {
           }, ctx.signal)
         : null)
       if (tws && !reused) {
+        if (isolation === 'worktree') {
+          await this.deps.taskWorkspaces?.registerAdeOwnership?.(tws.workspaceId, {
+            kind: 'worker', ownerId: workerId, reusable: input.lifecycle === 'persistent'
+          })
+        }
         // `create` returns a provisional record: `path` still names the source
         // root until the async checkout finishes. The snapshot must name the
         // real task workspace — it is both the worker's only write root
@@ -233,7 +236,7 @@ export class ManagerWorkerCreator {
         tws = (await waitForTaskWorkspaceSettlement(
           this.deps.taskWorkspaces!, tws.workspaceId, ctx.signal)) ?? tws
         if (!['ready', 'captured', 'conflict'].includes(tws.state)) {
-          await this.deps.taskWorkspaces?.discard?.(tws.workspaceId, true).catch(() => undefined)
+          await noteAdeWorkspaceClosure(this.deps.taskWorkspaces, tws.workspaceId, workerId)
           // The promised isolation could not be materialized — refuse rather
           // than scope the worker to the manager's own workspace.
           return {
@@ -245,14 +248,17 @@ export class ManagerWorkerCreator {
           }
         }
       }
+      if (isolation === 'worktree' && (!tws || resolve(tws.path) === resolve(tws.sourceRoot))) {
+        return { ok: false, refusal: 'workspace_unavailable', userReport: 'An isolated checkout was not established.' }
+      }
       let workerPersisted = false
-      const discardUnusedWorkspace = async (): Promise<void> => {
+      const closeUnusedWorkspace = async (): Promise<void> => {
         if (tws && !reused && !workerPersisted) {
-          await this.deps.taskWorkspaces?.discard?.(tws.workspaceId, true).catch(() => undefined)
+          await noteAdeWorkspaceClosure(this.deps.taskWorkspaces, tws.workspaceId, workerId)
         }
       }
       try {
-        const result = await withAdeTeamMutex(team.teamId, async (): Promise<WorkerCreateResult | { worker: WorkerRecord; dispatch: DispatchRecord }> => {
+        const persist = () => withAdeTeamMutex(team.teamId, async (): Promise<WorkerCreateResult | { worker: WorkerRecord; dispatch: DispatchRecord }> => {
         const current = allocation ? await this.deps.agentDispatchService?.get(allocation.intentId) : undefined
         if (ctx.signal.aborted || current?.cancellationRequested || current?.takenOver) {
           return { ok: false, refusal: 'admission' as const, userReport: 'Worker creation was cancelled or taken over.' }
@@ -302,6 +308,17 @@ export class ManagerWorkerCreator {
           state: 'active',
           createdAt: this.deps.nowIso()
         }
+        if (reused) {
+          const service = this.deps.taskWorkspaces
+          const owner = service?.get(reused.workspaceId)?.adeOwnership
+          // Explicit reuse protects the checkout without transferring the ADE ownership record.
+          if (owner) {
+            await service?.registerAdeOwnership(reused.workspaceId, {
+              kind: owner.kind, ownerId: owner.ownerId, reusable: true
+            })
+          }
+          if (reused.unitId !== workerId) service?.bindUnit(reused.workspaceId, workerId)
+        }
         await this.deps.teams.upsertWorker(team.teamId, worker)
         workerPersisted = true
         this.deps.activity?.register({
@@ -340,12 +357,20 @@ export class ManagerWorkerCreator {
       await this.deps.dispatches.create(dispatch)
       return { worker, dispatch }
       })
-        if (!('worker' in result)) {
-          await discardUnusedWorkspace()
-        }
+        let admitted = !tws || !this.deps.taskWorkspaces?.withReclaimUse
+        const result = tws && this.deps.taskWorkspaces?.withReclaimUse
+          ? await this.deps.taskWorkspaces.withReclaimUse(tws.workspaceId, () => {
+              admitted = true
+              return persist()
+            }).catch((error: unknown): WorkerCreateResult => {
+              if (admitted) throw error
+              return { ok: false, refusal: 'workspace_unavailable', userReport: 'The task workspace is no longer available.' }
+            })
+          : await persist()
+        if (!('worker' in result)) await closeUnusedWorkspace()
         return result
       } catch (error) {
-        await discardUnusedWorkspace()
+        await closeUnusedWorkspace()
         throw error
       }
     })

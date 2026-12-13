@@ -1,17 +1,30 @@
 import {
-  appendDailyNoteTaskChange, applyDailyNoteChange, buildDailyNoteTaskPrompt,
-  DAILY_NOTE_QUADRANT_NUMERALS, DAILY_NOTE_QUADRANTS, extractDailyNoteTaskSubtree,
-  formatKunDispatchUrl, formatKunRoomUrl, formatKunThreadUrl, moveDailyNoteTaskBlockChange,
-  parseDailyNoteTasks, parseKunTaskUrl, replaceDailyNoteTaskSubtreeChange,
-  rolloverIncompleteDailyNoteTasks, setDailyNoteTaskLinkChange,
-  setDailyNoteTaskQuadrantChange, setDailyNoteTaskTitleChange, toggleDailyNoteTaskChange,
-  type DailyNoteLinkSpec, type DailyNoteQuadrant, type DailyNoteTask,
-  type DailyNoteTaskLink, type DailyNoteTextChange
+  appendDailyNoteTaskChange,
+  applyDailyNoteChange,
+  buildDailyNoteTaskPrompt,
+  DAILY_NOTE_QUADRANT_NUMERALS,
+  DAILY_NOTE_QUADRANTS,
+  extractDailyNoteTaskSubtree,
+  formatKunDispatchUrl,
+  formatKunRoomUrl,
+  formatKunThreadUrl,
+  moveDailyNoteTaskBlockChange,
+  parseDailyNoteTasks,
+  parseKunTaskUrl,
+  replaceDailyNoteTaskSubtreeChange,
+  rolloverIncompleteDailyNoteTasks,
+  setDailyNoteTaskLinkChange,
+  setDailyNoteTaskQuadrantChange,
+  setDailyNoteTaskTitleChange,
+  toggleDailyNoteTaskChange,
+  type DailyNoteLinkSpec,
+  type DailyNoteQuadrant,
+  type DailyNoteTask,
+  type DailyNoteTextChange
 } from '../../../../kun/src/contracts/daily-notes-markdown'
 
 export type Quadrant = DailyNoteQuadrant
 export type NoteTask = DailyNoteTask
-export type NoteTaskLink = DailyNoteTaskLink
 export type NoteLinkSpec = DailyNoteLinkSpec
 export type NoteChange = DailyNoteTextChange
 export type DaySummary = { done: number; total: number; hasContent: boolean }

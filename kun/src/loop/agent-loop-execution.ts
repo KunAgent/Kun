@@ -17,6 +17,27 @@ const RECOVERABLE_GRAPH_LEAD_MODEL_FAILURE_CODES = new Set([
 // confused Lead can alternate valid, non-identical tools forever.
 const GRAPH_LEAD_EPISODE_MAX_MODEL_STEPS = 8
 const GRAPH_LEAD_EPISODE_MAX_ELAPSED_MS = 10 * 60_000
+const GRAPH_LEAD_MAX_RECOVERABLE_STREAM_RETRIES = 3
+const GRAPH_LEAD_RECOVERABLE_RETRY_BASE_DELAY_MS = 250
+
+function waitForRetryBackoff(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false)
+  if (ms <= 0) return Promise.resolve(true)
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve(false)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve(true)
+    }, ms)
+    if (typeof (timer as { unref?: () => void }).unref === 'function') {
+      ;(timer as { unref: () => void }).unref()
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
 export class AgentLoopExecution extends AgentLoopTurnLifecycle {
   protected async loop(
@@ -42,6 +63,7 @@ export class AgentLoopExecution extends AgentLoopTurnLifecycle {
     let graphSupervisionReminderUsed = false
     let graphLeadEpisodeStartedAt: number | undefined
     let graphLeadEpisodeModelSteps = 0
+    let recoverableGraphStreamRetries = 0
     for (let step = 0; ; step += 1) {
       if (signal.aborted) {
         await this.drainAndSealSteering(threadId, turnId, signal)
@@ -174,6 +196,9 @@ export class AgentLoopExecution extends AgentLoopTurnLifecycle {
           limits.maxToolCallsPerStep
         )
       }
+      if (stepResult !== 'failed') {
+        recoverableGraphStreamRetries = 0
+      }
       if (stepResult === 'stop') {
         const graphSuspension = await this.opts.turns.suspendGraphLeadTurn({
           threadId,
@@ -274,9 +299,20 @@ export class AgentLoopExecution extends AgentLoopTurnLifecycle {
             // Accepted guidance wins the suspension race, and a terminal Graph
             // still needs its source Lead to synthesize the final response.
             if (
-              graphSuspension === 'pending_steering' ||
-              graphSuspension === 'graph_terminal'
+              (
+                graphSuspension === 'pending_steering' ||
+                graphSuspension === 'graph_terminal'
+              ) &&
+              recoverableGraphStreamRetries < GRAPH_LEAD_MAX_RECOVERABLE_STREAM_RETRIES
             ) {
+              const delayMs =
+                GRAPH_LEAD_RECOVERABLE_RETRY_BASE_DELAY_MS * 2 ** recoverableGraphStreamRetries
+              recoverableGraphStreamRetries += 1
+              const waited = await waitForRetryBackoff(delayMs, signal)
+              if (!waited || signal.aborted) {
+                await this.drainAndSealSteering(threadId, turnId, signal)
+                return 'aborted'
+              }
               this.turnFailures.delete(turnId)
               continue
             }

@@ -9,7 +9,6 @@ import {
   readManagerHandoffDiscoveryStrict
 } from '../manager/manager-discovery.js'
 import {
-  resolveServiceManager,
   type ServiceManagerConnection
 } from '../manager/manager-client.js'
 import { processIsAlive } from '../manager/manager-client-support.js'

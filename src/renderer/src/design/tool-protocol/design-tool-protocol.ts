@@ -39,8 +39,6 @@ export type DesignToolProtocolManifest = {
   tools: DesignToolProtocolTool[]
 }
 
-export const DESIGN_TOOL_PROTOCOL_RESOURCE_ID = 'design-tool-protocol'
-
 export const DESIGN_TOOL_PROTOCOL_TOOLS: DesignToolProtocolTool[] = [
   {
     id: 'design.plan',

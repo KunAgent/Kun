@@ -86,6 +86,35 @@ describe('ProjectBoardService', () => {
     expect((await f.store.read(workspace)).document.revision).toBe(1)
   })
 
+  it('scopes before paging and persists manual ownership without claiming older cards', async () => {
+    const f = await harness(), workspace = await realpath(f.workspace)
+    for (const id of ['a', 'b']) await f.threads.upsert(createThreadRecord({ id, title: id, workspace, model: 'fake' }))
+    const now = f.nowIso()
+    await f.store.mutate(workspace, 0, (doc) => {
+      for (let i = 0; i < 502; i++) {
+        const id = `old-${i}`
+        doc.manualCards[id] = { id, title: id, description: '', status: 'pending', category: 'other',
+          priority: 'P0', archived: false, createdAt: now, updatedAt: now, ...(i ? { threadId: 'b' } : {}) }
+      }
+      return doc
+    })
+    const allThreads = vi.spyOn(f.threads, 'list')
+    const response = await f.service.createManualCard({ workspace, threadId: 'a', id: 'mine', expectedRevision: 1,
+      title: 'In A', description: '', status: 'pending', category: 'other', priority: null })
+    expect(response.cards.map(c => c.id)).toEqual(['manual:mine'])
+    expect(response.cards[0]?.source.threadId).toBe('a')
+    expect((await f.store.read(workspace)).document.manualCards.mine?.threadId).toBe('a')
+    expect(await f.service.snapshot({ workspace, threadId: 'a' })).toMatchObject({ counts: { total: 1 }, truncated: false })
+    const first = await f.service.snapshot({ workspace, threadId: 'b' })
+    expect(first.cards).toHaveLength(500)
+    expect((await f.service.snapshot({ workspace, threadId: 'b', cursor: first.nextCursor })).cards).toHaveLength(1)
+    await expect(f.service.patchManualCard('mine', { workspace, threadId: 'b', expectedRevision: 2, archived: true })).rejects.toBeInstanceOf(ProjectBoardNotFoundError)
+    expect((await f.service.patchManualCard('mine', { workspace, threadId: 'a', expectedRevision: 2, archived: true })).cards).toEqual([])
+    await expect(f.service.snapshot({ workspace, threadId: 'missing' })).rejects.toBeInstanceOf(ProjectBoardNotFoundError)
+    expect(allThreads).not.toHaveBeenCalled()
+    expect((await f.service.snapshot({ workspace })).counts).toMatchObject({ total: 502, archived: 1 })
+  })
+
   it('resolves the exact Plan todo and rejects the same card identity from another workspace', async () => {
     const f = await harness(), workspace = await realpath(f.workspace)
     const thread = createThreadRecord({ id: 'source-thread', title: 'Plan source', workspace, model: 'fake' })

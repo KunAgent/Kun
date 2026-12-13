@@ -1,6 +1,7 @@
 import {
   ipcMain,
-  shell
+  shell,
+  type IpcMainInvokeEvent
 } from 'electron'
 import {
   mkdir,
@@ -134,7 +135,9 @@ import {
   assertTrustedWorkbenchSender,
   parseIpcPayload,
   runDesktopCommand,
-  isMiniWindowMode
+  isMiniWindowMode,
+  trustedPetOverlaySenderIsActive,
+  trustedWorkbenchSenderIsCurrent
 } from './app-ipc-handler-utils'
 
 function resolveWriteDocumentPath(workspaceRoot: string, filePath: string): string | null {
@@ -158,64 +161,73 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
     logError
   } = options
   const withRegistryCredentials = options.withRegistryCredentials ?? (async (settings) => settings)
+  const handleTrusted = <TArgs extends unknown[], TResult>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+  ): void => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedWorkbenchSender(event, getMainWindow)
+      return listener(event, ...(args as TArgs))
+    })
+  }
   setLocalWhisperProgressEmitter((payload) => {
     getMainWindow()?.webContents.send('speech:local-whisper:progress', payload)
   })
   setLocalSanottsProgressEmitter((payload) => {
     getMainWindow()?.webContents.send('speak:sanotts:progress', payload)
   })
-  ipcMain.handle('write:export', async (_, payload: unknown) =>
+  handleTrusted('write:export', async (_, payload: unknown) =>
     (await loadWriteExportService()).exportWriteDocument(
       parseIpcPayload('write:export', writeExportPayloadSchema, payload),
       { parentWindow: getMainWindow() }
     )
   )
-  ipcMain.handle('conversation:export', async (_, payload: unknown) =>
+  handleTrusted('conversation:export', async (_, payload: unknown) =>
     (await loadConversationExportService()).exportConversation(
       parseIpcPayload('conversation:export', conversationExportPayloadSchema, payload),
       { parentWindow: getMainWindow() }
     )
   )
-  ipcMain.handle('conversation:export-batch', async (_, payload: unknown) =>
+  handleTrusted('conversation:export-batch', async (_, payload: unknown) =>
     (await loadConversationExportService()).exportConversationBatch(
       parseIpcPayload('conversation:export-batch', conversationExportBatchPayloadSchema, payload),
       { parentWindow: getMainWindow() }
     )
   )
-  ipcMain.handle('memory:export-markdown', async (_, payload: unknown) =>
+  handleTrusted('memory:export-markdown', async (_, payload: unknown) =>
     exportMemoryMarkdown(
       parseIpcPayload('memory:export-markdown', memoryMarkdownExportPayloadSchema, payload),
       { parentWindow: getMainWindow() }
     )
   )
-  ipcMain.handle('design:export-prototype', async (_, payload: unknown) =>
+  handleTrusted('design:export-prototype', async (_, payload: unknown) =>
     (await loadWriteExportService()).exportDesignPrototype(
       parseIpcPayload('design:export-prototype', designExportPayloadSchema, payload),
       { parentWindow: getMainWindow() }
     )
   )
-  ipcMain.handle('design:lint-project-design-md', async (_, payload: unknown) => {
+  handleTrusted('design:lint-project-design-md', async (_, payload: unknown) => {
     const request = parseIpcPayload('design:lint-project-design-md', projectDesignMdLintPayloadSchema, payload)
     return (await import('../services/project-design-md-lint')).lintProjectDesignMd(request.content)
   })
-  ipcMain.handle('write:copy-rich-text', async (_, payload: unknown) =>
+  handleTrusted('write:copy-rich-text', async (_, payload: unknown) =>
     (await loadWriteExportService()).copyWriteDocumentAsRichText(
       parseIpcPayload('write:copy-rich-text', writeRichClipboardPayloadSchema, payload)
     )
   )
-  ipcMain.handle('write:inline-completion', async (_, payload: unknown) =>
+  handleTrusted('write:inline-completion', async (_, payload: unknown) =>
     requestWriteInlineCompletion(
       await withRegistryCredentials(await store.load()),
       parseIpcPayload('write:inline-completion', writeInlineCompletionPayloadSchema, payload)
     )
   )
-  ipcMain.handle('write:ai-properties', async (_, payload: unknown) =>
+  handleTrusted('write:ai-properties', async (_, payload: unknown) =>
     requestWriteAiProperties(
       await withRegistryCredentials(await store.load()),
       parseIpcPayload('write:ai-properties', writeAiPropertiesPayloadSchema, payload)
     )
   )
-  ipcMain.handle('write:retrieve-context', async (_, payload: unknown) => {
+  handleTrusted('write:retrieve-context', async (_, payload: unknown) => {
     try {
       const context = await retrieveWriteContext(
         parseIpcPayload('write:retrieve-context', writeRetrievalPayloadSchema, payload)
@@ -228,7 +240,7 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
       }
     }
   })
-  ipcMain.handle('write:read-document-sha256', async (_, payload: unknown) => {
+  handleTrusted('write:read-document-sha256', async (_, payload: unknown) => {
     try {
       const request = parseIpcPayload(
         'write:read-document-sha256',
@@ -248,84 +260,97 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
       }
     }
   })
-  ipcMain.handle('write:generate-infographic', async (_, payload: unknown) =>
+  handleTrusted('write:generate-infographic', async (_, payload: unknown) =>
     requestWriteInfographic(
       await withRegistryCredentials(await store.load()),
       parseIpcPayload('write:generate-infographic', writeInfographicPayloadSchema, payload)
     )
   )
-  ipcMain.handle('write:authorize-prototype', async (_, payload: unknown) => {
+  handleTrusted('write:authorize-prototype', async (_, payload: unknown) => {
     const request = parseIpcPayload('write:authorize-prototype', writePrototypeFilePayloadSchema, payload)
     return authorizePrototypePath(request.path, request.workspaceRoot)
   })
-  ipcMain.handle('write:open-prototype', async (_, payload: unknown) => {
+  handleTrusted('write:open-prototype', async (_, payload: unknown) => {
     const request = parseIpcPayload('write:open-prototype', writePrototypeFilePayloadSchema, payload)
     const authorized = await authorizePrototypePath(request.path, request.workspaceRoot)
     if (!authorized.ok) return authorized
     return openPathWithShell(authorized.absolutePath)
   })
-  ipcMain.handle('speech:transcribe', async (_, payload: unknown) =>
-    requestSpeechTranscription(
+  ipcMain.handle('speech:transcribe', async (event, payload: unknown) => {
+    const fromWorkbench = trustedWorkbenchSenderIsCurrent(event, getMainWindow())
+    const fromPetOverlay = !fromWorkbench && trustedPetOverlaySenderIsActive(event)
+    if (!fromWorkbench && !fromPetOverlay) {
+      throw new Error('IPC sender is not the trusted workbench frame.')
+    }
+    const request = parseIpcPayload('speech:transcribe', speechTranscribePayloadSchema, payload)
+    if (fromPetOverlay) {
+      const { speechToText: _ignored, ...overlayRequest } = request
+      void _ignored
+      return requestSpeechTranscription(
+        await withRegistryCredentials(await store.load()),
+        overlayRequest
+      )
+    }
+    return requestSpeechTranscription(
       await withRegistryCredentials(await store.load()),
-      parseIpcPayload('speech:transcribe', speechTranscribePayloadSchema, payload)
+      request
     )
-  )
-  ipcMain.handle('speech:local-whisper:status', async (_, modelId: unknown) =>
+  })
+  handleTrusted('speech:local-whisper:status', async (_, modelId: unknown) =>
     getLocalWhisperModelStatus(parseIpcPayload('speech:local-whisper:status', localWhisperModelIdPayloadSchema, modelId))
   )
-  ipcMain.handle('speech:local-whisper:download', async (_, modelId: unknown) =>
+  handleTrusted('speech:local-whisper:download', async (_, modelId: unknown) =>
     {
       const payload = parseIpcPayload('speech:local-whisper:download', localWhisperDownloadPayloadSchema, modelId)
       return downloadLocalWhisperModel(payload.modelId, payload.sourceId)
     }
   )
-  ipcMain.handle('speech:local-whisper:cancel', async (_, modelId: unknown) =>
+  handleTrusted('speech:local-whisper:cancel', async (_, modelId: unknown) =>
     cancelLocalWhisperModel(parseIpcPayload('speech:local-whisper:cancel', localWhisperModelIdPayloadSchema, modelId))
   )
-  ipcMain.handle('speech:local-whisper:sources', async (_, payload: unknown) =>
+  handleTrusted('speech:local-whisper:sources', async (_, payload: unknown) =>
     {
       const request = parseIpcPayload('speech:local-whisper:sources', localWhisperSourceStatusPayloadSchema, payload)
       return checkLocalWhisperDownloadSources(request.modelId)
     }
   )
-  ipcMain.handle('speech:local-whisper:delete', async (_, modelId: unknown) =>
+  handleTrusted('speech:local-whisper:delete', async (_, modelId: unknown) =>
     deleteLocalWhisperModel(parseIpcPayload('speech:local-whisper:delete', localWhisperModelIdPayloadSchema, modelId))
   )
-  ipcMain.handle('speak:sanotts:runtime-status', async () => getLocalSanottsRuntimeStatus())
+  handleTrusted('speak:sanotts:runtime-status', async () => getLocalSanottsRuntimeStatus())
   /**
    * Liveness probe with no I/O: a slow reply means the Main event loop itself is
    * blocked. Speech synthesis used to do exactly that, so the development smoke
    * watches this channel while an answer is spoken.
    */
-  ipcMain.handle('speak:sanotts:ping', () => Date.now())
-  ipcMain.handle('speak:sanotts:runtime-download', async (event, payload: unknown) => {
+  handleTrusted('speak:sanotts:ping', () => Date.now())
+  handleTrusted('speak:sanotts:runtime-download', async (event, payload: unknown) => {
     watchSpeechSender(event)
     const request = parseIpcPayload('speak:sanotts:runtime-download', localSanottsRuntimeDownloadPayloadSchema, payload)
     return downloadLocalSanottsRuntime(request?.sourceId, request?.ownerId)
   })
-  ipcMain.handle('speak:sanotts:runtime-cancel', async () => cancelLocalSanottsRuntime())
-  ipcMain.handle('speak:sanotts:runtime-delete', async () => {
+  handleTrusted('speak:sanotts:runtime-cancel', async () => cancelLocalSanottsRuntime())
+  handleTrusted('speak:sanotts:runtime-delete', async () => {
     const result = await deleteLocalSanottsRuntime()
     await resetLocalSanottsSession()
     return result
   })
-  ipcMain.handle('speak:sanotts:sources', async () => checkLocalSanottsDownloadSources())
-  ipcMain.handle('speak:sanotts:voice-status', async (_, voiceId: unknown) =>
+  handleTrusted('speak:sanotts:sources', async () => checkLocalSanottsDownloadSources())
+  handleTrusted('speak:sanotts:voice-status', async (_, voiceId: unknown) =>
     getLocalSanottsVoiceStatus(parseIpcPayload('speak:sanotts:voice-status', localSanottsVoiceIdPayloadSchema, voiceId))
   )
-  ipcMain.handle('speak:sanotts:voices', async () => listDownloadedLocalSanottsVoices())
-  ipcMain.handle('speak:sanotts:voice-download', async (event, payload: unknown) => {
+  handleTrusted('speak:sanotts:voices', async () => listDownloadedLocalSanottsVoices())
+  handleTrusted('speak:sanotts:voice-download', async (event, payload: unknown) => {
     watchSpeechSender(event)
     const request = parseIpcPayload('speak:sanotts:voice-download', localSanottsVoiceDownloadPayloadSchema, payload)
     return downloadLocalSanottsVoice(request?.voiceId, request?.sourceId, request?.ownerId)
   })
-  ipcMain.handle('speak:sanotts:readiness', async (_, payload: unknown) => {
+  handleTrusted('speak:sanotts:readiness', async (_, payload: unknown) => {
     const request = parseIpcPayload('speak:sanotts:readiness', localSanottsReadinessPayloadSchema, payload)
     return getLocalSanottsReadiness(request?.voiceId)
   })
   const watchedSpeechSenders = new WeakSet<Electron.WebContents>()
   const watchSpeechSender = (event: Electron.IpcMainInvokeEvent): void => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
     if (!watchedSpeechSenders.has(event.sender)) {
       watchedSpeechSenders.add(event.sender)
       const cleanup = (): void => { void resetLocalSanottsSession() }
@@ -336,19 +361,19 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
       })
     }
   }
-  ipcMain.handle('speak:sanotts:synthesize', async (event, payload: unknown) => {
+  handleTrusted('speak:sanotts:synthesize', async (event, payload: unknown) => {
     watchSpeechSender(event)
     return synthesizeLocalSanottsSpeech(parseIpcPayload('speak:sanotts:synthesize', localSanottsSpeakPayloadSchema, payload))
   })
-  ipcMain.handle('speak:sanotts:synthesize-cancel', async (_, requestId: unknown) => {
+  handleTrusted('speak:sanotts:synthesize-cancel', async (_, requestId: unknown) => {
     cancelLocalSanottsSpeech(
       parseIpcPayload('speak:sanotts:synthesize-cancel', localSanottsSpeakCancelPayloadSchema, requestId)
     )
     return true
   })
-  ipcMain.handle('speak:sanotts:track:keys', async () => listLocalSanottsTrackKeys())
-  ipcMain.handle('speak:sanotts:track:usage', async () => localSanottsTrackUsage())
-  ipcMain.handle('speak:sanotts:track:finalize', async (_, payload: unknown) => {
+  handleTrusted('speak:sanotts:track:keys', async () => listLocalSanottsTrackKeys())
+  handleTrusted('speak:sanotts:track:usage', async () => localSanottsTrackUsage())
+  handleTrusted('speak:sanotts:track:finalize', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'speak:sanotts:track:finalize',
       localSanottsTrackFinalizePayloadSchema,
@@ -358,7 +383,7 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
     clearLocalSanottsCapture(request.requestId)
     return info
   })
-  ipcMain.handle('speak:sanotts:track:discard', async (_, requestId: unknown) => {
+  handleTrusted('speak:sanotts:track:discard', async (_, requestId: unknown) => {
     const id = parseIpcPayload(
       'speak:sanotts:track:discard',
       localSanottsSpeakCancelPayloadSchema,
@@ -368,42 +393,39 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
     clearLocalSanottsCapture(id)
     return true
   })
-  ipcMain.handle('speak:sanotts:track:read', async (_, key: unknown) =>
+  handleTrusted('speak:sanotts:track:read', async (_, key: unknown) =>
     readLocalSanottsTrackPcm(parseIpcPayload('speak:sanotts:track:read', localSanottsTrackKeySchema, key))
   )
-  ipcMain.handle('speak:sanotts:track:export', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('speak:sanotts:track:export', async (_, payload: unknown) => {
     return exportLocalSanottsTrack(
       parseIpcPayload('speak:sanotts:track:export', localSanottsTrackExportPayloadSchema, payload),
       { parentWindow: getMainWindow() }
     )
   })
-  ipcMain.handle('speak:sanotts:track:clear', async (event) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('speak:sanotts:track:clear', async () => {
     return clearLocalSanottsTracks()
   })
-  ipcMain.handle('write:inline-completion-debug:list', async () => listWriteInlineCompletionDebugEntries())
-  ipcMain.handle('write:inline-completion-debug:clear', async () => {
+  handleTrusted('write:inline-completion-debug:list', async () => listWriteInlineCompletionDebugEntries())
+  handleTrusted('write:inline-completion-debug:clear', async () => {
     clearWriteInlineCompletionDebugEntries()
     return true
   })
-  ipcMain.handle('window:mini-mode:get', (event) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('window:mini-mode:get', () => {
     return isMiniWindowMode(getMainWindow())
   })
-  ipcMain.handle('desktop:command', async (event, command: unknown) => {
+  handleTrusted('desktop:command', async (event, command: unknown) => {
     runDesktopCommand(
       parseIpcPayload('desktop:command', desktopCommandSchema, command),
       event.sender,
       getMainWindow
     )
   })
-  ipcMain.handle('shell:open-external', async (_, url: unknown) => {
+  handleTrusted('shell:open-external', async (_, url: unknown) => {
     const validatedUrl = parseIpcPayload('shell:open-external', shellOpenExternalUrlSchema, url)
     await shell.openExternal(validatedUrl)
   })
-  ipcMain.handle('computer-use:permissions', async () => getComputerUsePermissions())
-  ipcMain.handle('computer-use:request-permission', async (_, kind: unknown) => {
+  handleTrusted('computer-use:permissions', async () => getComputerUsePermissions())
+  handleTrusted('computer-use:request-permission', async (_, kind: unknown) => {
     const parsed = parseIpcPayload(
       'computer-use:request-permission',
       computerUsePermissionKindSchema,
@@ -411,20 +433,19 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
     )
     return requestComputerUsePermission(parsed)
   })
-  ipcMain.handle('app:badge-count', async (event, count: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('app:badge-count', async (_, count: unknown) => {
     const badgeCount = parseIpcPayload('app:badge-count', appBadgeCountSchema, count)
     return { applied: applyAppBadge(badgeCount) }
   })
   registerUserAttentionIpc(getMainWindow)
-  ipcMain.handle('notification:turn-complete', async (_, payload: unknown) =>
+  handleTrusted('notification:turn-complete', async (_, payload: unknown) =>
     showTurnCompleteNotification(
       parseIpcPayload('notification:turn-complete', notificationPayloadSchema, payload)
     )
   )
-  ipcMain.handle('app:version', async () => getAppVersion())
-  ipcMain.handle('gui:update-state', async () => readGuiUpdateState())
-  ipcMain.handle('gui:update-check', async (_, channel: unknown): Promise<GuiUpdateInfo> => {
+  handleTrusted('app:version', async () => getAppVersion())
+  handleTrusted('gui:update-state', async () => readGuiUpdateState())
+  handleTrusted('gui:update-check', async (_, channel: unknown): Promise<GuiUpdateInfo> => {
     const module = await loadGuiUpdaterModule()
     return module.checkGuiUpdate(
       parseIpcPayload(
@@ -434,7 +455,7 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
       ).channel
     )
   })
-  ipcMain.handle('gui:update-download', async (_, channel: unknown): Promise<GuiUpdateDownloadResult> => {
+  handleTrusted('gui:update-download', async (_, channel: unknown): Promise<GuiUpdateDownloadResult> => {
     const module = await loadGuiUpdaterModule()
     return module.downloadGuiUpdate(
       parseIpcPayload(
@@ -444,11 +465,11 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
       ).channel
     )
   })
-  ipcMain.handle('gui:update-install', async (): Promise<GuiUpdateInstallResult> => {
+  handleTrusted('gui:update-install', async (): Promise<GuiUpdateInstallResult> => {
     const module = await loadGuiUpdaterModule()
     return module.installGuiUpdate()
   })
-  ipcMain.handle('gui:release-notice', async (_, request: unknown): Promise<ReleaseNotice | null> => {
+  handleTrusted('gui:release-notice', async (_, request: unknown): Promise<ReleaseNotice | null> => {
     const parsed = parseIpcPayload(
       'gui:release-notice',
       z.object({ current: z.boolean().optional() }).strict().optional(),
@@ -457,18 +478,18 @@ export function registerAppContentIpcHandlers(options: RegisterAppIpcHandlersOpt
     const { readReleaseNotice } = await import('../gui-updater-release-notes')
     return readReleaseNotice(parsed ?? {})
   })
-  ipcMain.handle('gui:release-notice-ack', async (_, version: unknown): Promise<void> => {
+  handleTrusted('gui:release-notice-ack', async (_, version: unknown): Promise<void> => {
     const parsed = parseIpcPayload('gui:release-notice-ack', z.string().trim().min(1).max(64), version)
     const { acknowledgeReleaseNotice } = await import('../gui-updater-release-notes')
     await acknowledgeReleaseNotice(parsed)
   })
 
-  ipcMain.handle('log:error', async (_, payload: unknown) => {
+  handleTrusted('log:error', async (_, payload: unknown) => {
     const request = parseIpcPayload('log:error', logErrorPayloadSchema, payload)
     logError(request.category, request.message, request.detail)
   })
-  ipcMain.handle('log:get-path', async () => resolveLogDirectory())
-  ipcMain.handle('log:open-dir', async () => {
+  handleTrusted('log:get-path', async () => resolveLogDirectory())
+  handleTrusted('log:open-dir', async () => {
     const dir = resolveLogDirectory()
     try {
       await mkdir(dir, { recursive: true })

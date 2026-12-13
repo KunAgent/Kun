@@ -158,6 +158,27 @@ describe('loadWhatsNewContent', () => {
     expect(content.older.map((summary) => summary.version)).toEqual(['0.4.8'])
   })
 
+  it.each([
+    ['zh', ['小 Kun 记忆、Code 学习与日常巡视', '输入区模型来源、配额与 Ultra 推理', '本地移动设备与模拟器调试'], '桌面性能与资源占用'],
+    ['en', ['Kun memories, Code learning, and routines', 'Composer model sources, quotas, and Ultra reasoning', 'Local mobile simulators and device debugging'], 'Desktop performance and resource usage']
+  ] as const)('loads bundled 0.4.10 in %s with highlights, fixes, and skipped compatibility notes', async (language, titles, firstFix) => {
+    const changelogUrl = 'https://github.com/KunAgent/Kun/compare/v0.4.9...v0.4.10'
+    const content = await loadWhatsNewContent(
+      { version: 'v0.4.10', previousVersion: '0.4.8', changelogUrl },
+      language
+    )
+    expect(content.current?.version).toBe('0.4.10')
+    expect(content.current?.intro).toContain('0.4.10')
+    expect(content.current?.features).toHaveLength(8)
+    expect(content.current?.fixes).toHaveLength(6)
+    const highlights = content.current ? pickHighlights(content.current) : null
+    expect(highlights?.highlights.map((item) => item.title)).toEqual(titles)
+    expect(highlights?.alsoUpdated).toHaveLength(4)
+    expect(content.current?.fixes[0]?.title).toBe(firstFix)
+    expect(content.older.map((summary) => summary.version)).toEqual(['0.4.9'])
+    expect(content.changelogUrl).toBe(changelogUrl)
+  })
+
   it('maps UI locales to the two release-note languages', () => {
     expect(releaseNotesLanguage('zh')).toBe('zh')
     expect(releaseNotesLanguage('zh-CN')).toBe('zh')

@@ -13,8 +13,9 @@ import {
   shouldSendGeneratedFilesForPrompt,
   type ClawRuntimeDeps
 } from './claw-runtime-helpers'
-import { findClawConversation } from './claw-conversation-registry'
+import { recheckClawAccess, resolveClawAccess } from './claw-conversation-registry'
 import type { TelegramInboundPayload, TelegramRuntime } from './telegram-runtime'
+import { errorMessage } from '../../kun/src/shared/value-utils'
 
 const TELEGRAM_INBOUND_IMAGE_HEADING = '[Telegram inbound message]'
 
@@ -99,7 +100,9 @@ export async function handleTelegramInbound(
     senderId: payload.senderId,
     senderName: payload.senderName
   }
-  const conversation = findClawConversation(channel, remoteSession)
+  const access = resolveClawAccess(settings, channel, remoteSession)
+  if (!access) return
+  const { conversation } = access
   const workspaceRoot = deps.resolveIncomingWorkspaceRoot(settings, channel, conversation, remoteSession)
   const text = payload.text.trim()
   const localFilePath = payload.localFilePath?.trim() || ''
@@ -136,6 +139,7 @@ export async function handleTelegramInbound(
     return
   }
 
+  recheckClawAccess(await deps.loadSettings(), access)
   const model = deps.resolveModel(settings, channel, conversation)
   const taskCreation = await deps.createScheduledTaskFromText?.(text, {
     workspaceRoot: deps.resolveChannelWorkspaceRoot(settings, channel),
@@ -214,6 +218,7 @@ export async function handleTelegramInbound(
     (result.text ?? '').trim() || IM_COMPLETED_NO_TEXT_REPLY,
     filesToSend
   )
+  if (conversation?.homeThreadId !== undefined) recheckClawAccess(await deps.loadSettings(), access)
   await telegram.sendMessage(channel.id, remoteSession.chatId, reply)
   for (const file of filesToSend) {
     const delivery = await telegram.sendFile(channel.id, remoteSession.chatId, file.path, file.fileName)
@@ -227,6 +232,3 @@ export async function handleTelegramInbound(
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

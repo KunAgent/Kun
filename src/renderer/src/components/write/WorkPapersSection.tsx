@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { LibraryBig } from 'lucide-react'
+import { KubaiLibrary as LibraryBig } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
 import { usePaperSpaceStore } from '../../paper/paper-space-store'

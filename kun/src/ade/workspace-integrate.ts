@@ -10,9 +10,8 @@ import { reportLanguage } from './user-report.js'
 
 /**
  * `workspace_integrate`: merging a task worktree back into
- * the user's source checkout is a user-only effect. Interactive managers ask
- * through a `file` approval envelope pinned to the source path; unattended
- * turns cannot ask, so they defer to the user instead of integrating.
+ * the user's source checkout requires interactive confirmation unless the
+ * turn grants full access. Unattended turns require user-enabled Autopilot.
  */
 
 export const WorkspaceIntegrateInputSchema = z.object({
@@ -94,7 +93,8 @@ export class WorkspaceIntegrations {
           : `Workspace ${record.workspaceId} is ready to integrate into ${record.sourceRoot}; unattended mode cannot merge for you — pending your confirmation.`,
           { workspaceId: record.workspaceId })
       }
-      const approved = await this.askUser(ctx, record, input.mode)
+      const approved = ctx.authority.kunPermissionMode === 'full-access' ||
+        await this.askUser(ctx, record, input.mode)
       if (!approved) {
         return this.refuse('user_declined', zh
           ? '你已拒绝合入；工作区保持原样。'

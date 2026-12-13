@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
 import type { ThreadDetail } from '../../agent/provider-types'
-import { threadSnapshotLooksRunning } from '../../store/chat-store-runtime-helpers'
+import { workerTurnRunning } from './use-worker-transcript'
 import { groupTurns, stableTurnKey } from '../chat/message-timeline-turns'
 import { ConversationTurn } from '../chat/MessageTimeline'
 import { TimelineFilePreviewWorkspaceProvider } from '../chat/timeline-file-preview-workspace'
@@ -49,11 +49,7 @@ export function WorkerTranscript({
   const liveAssistant = detail?.liveProjection?.assistant?.text ?? ''
   // Live text only exists while a model call streams; a worker running tools
   // or waiting on approval is still mid-turn and must keep its process open.
-  const turnRunning = detail
-    ? detail.activeTurn !== undefined
-      ? Boolean(detail.activeTurn)
-      : threadSnapshotLooksRunning(detail.blocks, detail.threadStatus, detail.latestTurnStatus)
-    : false
+  const turnRunning = detail ? workerTurnRunning(detail) : false
   const processing = turnRunning || Boolean(liveReasoning || liveAssistant)
   const visibleTurns = turns.length === 0 && processing ? [{ blocks: [] }] : turns
 

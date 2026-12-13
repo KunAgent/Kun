@@ -22,6 +22,6 @@ export type DesktopAccessStatus = {
 export type DesktopConfiguration = { enabled: boolean; displayTokens: string[]; allowVirtual?: boolean; allowGame?: boolean; allowSystemAudio?: boolean; allowUnlock?: boolean }
 export type CaptureCommand = { id: string; operation: 'start' | 'answer' | 'ice' | 'stop' | 'send' | 'quality' | 'privacy'; params: Record<string, unknown> }
 export type CaptureReply = { id: string; value?: unknown; error?: string }
-export type CaptureEvent = { event: 'ice' | 'data' | 'closed' | 'ready' | 'health'; value?: unknown }
+export type CaptureEvent = { event: 'ice' | 'data' | 'closed' | 'ready' | 'health' | 'ui.context'; value?: unknown }
 export type NativeCaptureSample = { kind: 'audio' | 'video'; data: Uint8Array; width?: number; height?: number }
 export type DesktopCaptureBridge = { onSample?(listener: (sample: NativeCaptureSample) => void): () => void; onCommand(listener: (command: CaptureCommand) => void): () => void; reply(value: CaptureReply): void; event(value: CaptureEvent): void }

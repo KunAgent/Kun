@@ -1,6 +1,4 @@
 import type { ReactNode } from 'react'
-import type { FloatingComposerRenderContext } from '../floating-composer-view-context'
-
 /**
  * Contract between the composer activity tray and the kinds it hosts.
  *
@@ -91,9 +89,6 @@ export type TrayKind = {
    */
   segmentAttributes?: Record<`data-${string}`, string | number | undefined>
 }
-
-/** Every kind hook has this signature. */
-export type TrayKindHook = (context: FloatingComposerRenderContext) => TrayKind | null
 
 /** Canonical bar order; `end`-aligned kinds still keep this relative order. */
 export const TRAY_KIND_ORDER: readonly TrayKindId[] = [

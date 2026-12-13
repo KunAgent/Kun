@@ -10,12 +10,14 @@ import { createHash } from 'node:crypto'
 import { basename, join, relative } from 'node:path'
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import {
+  arxivIdFromDoi,
   isVenueCoolId,
   paperSlugForArxiv,
   paperSlugForCool,
   paperSlugForLocalFile,
   parseArxivId,
-  parseCoolPapersUrl
+  parseCoolPapersUrl,
+  stripArxivVersion
 } from '../../../shared/paper/paper-ids'
 import {
   PAPER_META_FILE_NAME,
@@ -214,7 +216,11 @@ export function resolvePaperImportSource(input: {
   }
   if (isVenueCoolId(raw)) return { kind: 'venue', coolId: raw }
   const doi = parseDoiInput(raw)
-  if (doi) return { kind: 'doi', doi, sourceUrl: raw }
+  if (doi) {
+    const doiArxivId = arxivIdFromDoi(doi)
+    if (doiArxivId) return { kind: 'arxiv', arxivId: doiArxivId, sourceUrl: raw }
+    return { kind: 'doi', doi, sourceUrl: raw }
+  }
   if (/^https?:\/\/\S+$/i.test(raw)) return { kind: 'url', url: raw }
   return null
 }
@@ -305,7 +311,9 @@ async function importPaperUnitUnlocked(
     const existing = await findExisting({
       arxivId: fetched?.arxivId ?? identified.arxivId,
       doi: fetched?.doi ?? identified.doi,
-      title: fetched?.title ?? identified.titleGuess,
+      // Only match by title when canonical metadata resolved; rough page-1
+      // heading guesses without a year could collide across unrelated PDFs.
+      title: fetched?.title,
       year: fetched?.year,
       originalPath: sourcePath
     })
@@ -377,6 +385,16 @@ async function importPaperUnitUnlocked(
     progress('metadata', 'fetching arXiv metadata')
     const meta = await fetchArxivMeta(resolution.arxivId, fetch)
     if (!meta) throw new PaperUnitError('not-found', `arXiv paper ${resolution.arxivId} was not found.`)
+    // Re-check with resolved DOI/title/year so bare arXiv imports reuse papers
+    // previously added via DOI, BibTeX, venue, URL, or local PDF without an arxivId.
+    const fetchedExisting = await findExisting({
+      arxivId: meta.arxivId,
+      coolId: resolution.coolId,
+      doi: meta.doi,
+      title: meta.title,
+      year: meta.year
+    })
+    if (fetchedExisting) return { unitDir: fetchedExisting.dir, meta: fetchedExisting.meta, reused: true }
     const slug = paperSlugForArxiv(resolution.arxivId)
     const dir = await uniqueUnitDir(parentAbs, slug)
     await mkdir(dir, { recursive: true })
@@ -407,7 +425,8 @@ async function importPaperUnitUnlocked(
   }
 
   if (resolution.kind === 'doi') {
-    const known = await findExisting({ doi: resolution.doi })
+    const implicitArxivId = arxivIdFromDoi(resolution.doi) ?? undefined
+    const known = await findExisting({ doi: resolution.doi, arxivId: implicitArxivId })
     if (known) return { unitDir: known.dir, meta: known.meta, reused: true }
     // Batch imports carry search-card metadata (`prefetched`); otherwise the
     // DOI resolves through Crossref as before.
@@ -428,18 +447,19 @@ async function importPaperUnitUnlocked(
     if (!work?.title) {
       throw new PaperUnitError('not-found', `DOI ${resolution.doi} was not found.`)
     }
+    const resolvedArxivId = work.arxivId ?? arxivIdFromDoi(work.doi) ?? implicitArxivId
     const existing = await findExisting({
-      arxivId: work.arxivId,
+      arxivId: resolvedArxivId,
       doi: work.doi,
       coolId: prefetched?.coolId,
       title: work.title,
       year: work.year
     })
     if (existing) return { unitDir: existing.dir, meta: existing.meta, reused: true }
-    if (work.arxivId) {
+    if (resolvedArxivId) {
       return importPaperUnitUnlocked(parentAbs, {
         kind: 'arxiv',
-        arxivId: work.arxivId,
+        arxivId: resolvedArxivId,
         sourceUrl: resolution.sourceUrl
       }, fetch, options)
     }
@@ -496,6 +516,8 @@ async function importPaperUnitUnlocked(
   }
 
   if (resolution.kind === 'url') {
+    const knownByUrl = await findExisting({ sourceUrl: resolution.url })
+    if (knownByUrl) return { unitDir: knownByUrl.dir, meta: knownByUrl.meta, reused: true }
     progress('metadata', 'fetching page metadata')
     const outcome = await fetchUrlPaperMeta(resolution.url, fetch)
     if (!outcome.ok) {
@@ -519,7 +541,7 @@ async function importPaperUnitUnlocked(
         sourceUrl: resolution.url
       }, fetch, options)
     }
-    const existing = await findExisting({ title: meta.title, year: meta.year })
+    const existing = await findExisting({ title: meta.title, year: meta.year, sourceUrl: resolution.url })
     if (existing) return { unitDir: existing.dir, meta: existing.meta, reused: true }
     const slugHint = `url-${meta.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}`
     const metaBase = {
@@ -572,6 +594,12 @@ async function importPaperUnitUnlocked(
     fetch
   )
   if (!page) throw new PaperUnitError('not-found', `papers.cool paper ${resolution.coolId} was not found.`)
+  const fetchedExisting = await findExisting({
+    coolId: resolution.coolId,
+    title: page.title,
+    year: page.date?.slice(0, 4)
+  })
+  if (fetchedExisting) return { unitDir: fetchedExisting.dir, meta: fetchedExisting.meta, reused: true }
   if (!page.pdfUrl) {
     throw new PaperUnitError('not-found', `papers.cool page for ${resolution.coolId} has no PDF link.`)
   }
@@ -614,30 +642,61 @@ async function fileSha256(path: string): Promise<string | null> {
   }
 }
 
+/** Normalized URL key for dedupe: lowercase origin, no fragment, trimmed trailing slash. */
+export function paperSourceUrlKey(raw: string | undefined | null): string {
+  const trimmed = raw?.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    parsed.hash = ''
+    if (parsed.pathname.length > 1) {
+      parsed.pathname = parsed.pathname.replace(/\/+$/, '') || '/'
+    }
+    return parsed.toString()
+  } catch {
+    return trimmed.replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase()
+  }
+}
+
 /** Normalized title key for dedupe: lowercase, alphanumeric only. */
 export function paperTitleKey(title: string): string {
   return title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 }
 
+function sameOriginalPath(a: string, b: string | undefined): boolean {
+  if (!b) return false
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+}
+
+function canonicalArxivKey(arxivId: string | undefined, doi: string | undefined): string {
+  if (arxivId) return stripArxivVersion(arxivId).toLowerCase()
+  return arxivIdFromDoi(doi)?.toLowerCase() ?? ''
+}
+
 /**
- * Dedupe lookup for import flows (plan P3): arXiv id → DOI → papers.cool id →
- * normalized title+year, in that order. `deep` also searches nested folders.
+ * Dedupe lookup for import flows (plan P3): arXiv id (including DataCite
+ * `10.48550/arXiv.*` DOIs) → DOI → papers.cool id → normalized sourceUrl →
+ * normalized title (with symmetric year tolerance when either side omits year).
+ * `deep` also searches nested folders.
  */
 export async function findPaperUnitByIds(
   parentAbs: string,
-  match: { arxivId?: string; doi?: string; coolId?: string; title?: string; year?: string; originalPath?: string },
+  match: { arxivId?: string; doi?: string; coolId?: string; sourceUrl?: string; title?: string; year?: string; originalPath?: string },
   deep = false
 ): Promise<ResolvedPaperUnit | null> {
   const units = deep ? await listPaperUnitsDeep(parentAbs) : await listPaperUnits(parentAbs)
+  const wantArxiv = canonicalArxivKey(match.arxivId, match.doi)
+  const wantUrl = paperSourceUrlKey(match.sourceUrl)
   const wantTitle = match.title ? paperTitleKey(match.title) : ''
   const identified = units.find((unit) => {
-      if (match.originalPath && unit.meta.originalPath === match.originalPath) return true
-      if (match.arxivId && unit.meta.arxivId?.replace(/v\d+$/i, '') === match.arxivId.replace(/v\d+$/i, '')) return true
+      if (match.originalPath && sameOriginalPath(match.originalPath, unit.meta.originalPath)) return true
+      const unitArxiv = canonicalArxivKey(unit.meta.arxivId, unit.meta.doi)
+      if (wantArxiv && unitArxiv && unitArxiv === wantArxiv) return true
       if (match.doi && unit.meta.doi?.toLowerCase() === match.doi.toLowerCase()) return true
       if (match.coolId && unit.meta.coolPapers?.id === match.coolId) return true
-      if (wantTitle && match.year) {
-        const sameTitle = unit.meta.title && paperTitleKey(unit.meta.title) === wantTitle
-        if (sameTitle && (!unit.meta.year || unit.meta.year === match.year)) return true
+      if (wantUrl && unit.meta.sourceUrl && paperSourceUrlKey(unit.meta.sourceUrl) === wantUrl) return true
+      if (wantTitle && unit.meta.title && paperTitleKey(unit.meta.title) === wantTitle) {
+        if (!match.year || !unit.meta.year || unit.meta.year === match.year) return true
       }
       return false
     })

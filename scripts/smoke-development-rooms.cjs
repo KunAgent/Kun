@@ -24,6 +24,7 @@ const {
   availablePort, argumentValue, positiveIntegerArgument, terminateProcessTree
 } = require('./smoke-packaged-extension-desktop-process.cjs')
 const { developmentRendererEnvironment } = require('./development-renderer-environment.cjs')
+const { poll } = require('./lib/smoke-process-utils.cjs')
 const { exerciseRoomHardening } = require('./smoke-rooms-hardening-controls.cjs')
 const { roomPeerModelFixture, exercisePeerRoom } = require('./smoke-rooms-peer-controls.cjs')
 const { exerciseRoomsUi } = require('./smoke-rooms-ui-controls.cjs')
@@ -549,15 +550,6 @@ function resize(application, width, height) {
   return application.evaluate(({ BrowserWindow }, bounds) => {
     BrowserWindow.getAllWindows().find((window) => !window.isDestroyed())?.setBounds({ x: 20, y: 20, ...bounds })
   }, { width, height })
-}
-
-async function poll(check, timeoutMs, description) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (await check()) return
-    await new Promise((resolve) => setTimeout(resolve, 200))
-  }
-  throw new Error(`Timed out waiting for ${description}`)
 }
 
 async function startModelFixture() {

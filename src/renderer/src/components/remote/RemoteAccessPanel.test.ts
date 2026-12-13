@@ -120,6 +120,47 @@ it('hides the computer entry when the computer API is unavailable', async () => 
   await render()
   expect(button('Computer to computer desktop')).toBeUndefined()
 })
+it('shows a read-only legacy list without invented quotas and restores management after refresh', async () => {
+  const device = { id: 'other', name: 'Work Mac', platform: 'macos', enabled: true, withinQuota: null, online: true }
+  const list = vi.fn().mockRejectedValueOnce(Error('Error invoking remote method: ACCOUNT_COMPUTERS_UNSUPPORTED'))
+    .mockResolvedValueOnce({ devices: [device], currentId: 'local', quota: null })
+    .mockResolvedValueOnce({ devices: [{ ...device, withinQuota: true }], currentId: 'local', quota: { used: 1, limit: 3 } })
+  mocks.link.api = { ...mocks.link.api!, accountComputers: { list, remove: vi.fn(), addCurrent: vi.fn() } }
+  await render()
+  await click('Account remote computers')
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('server')
+  await click('Refresh')
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+  expect(container.textContent).toContain('Work Mac')
+  expect(container.textContent).toContain('macOS · Online')
+  expect(container.textContent).toContain('Read-only')
+  expect(button('Remove')).toBeUndefined()
+  expect(button('Add this computer')).toBeUndefined()
+  await click('Refresh')
+  expect(container.textContent).toContain('1 of 3 computers registered')
+  expect(button('Remove')).toBeTruthy()
+  expect(button('Add this computer')).toBeTruthy()
+})
+it('offers account computer management to Plus and Pro and requires confirmation to remove this computer', async () => {
+  const device = { id: 'local', name: 'Work Mac', platform: 'macos', enabled: true, withinQuota: true, online: true }
+  const list = vi.fn().mockResolvedValueOnce({ devices: [device], currentId: 'local', quota: { used: 1, limit: 3 } })
+    .mockResolvedValue({ devices: [], currentId: 'local', quota: { used: 0, limit: 3 } })
+  const remove = vi.fn(async () => {})
+  mocks.link.api = { ...mocks.link.api!, accountComputers: { list, remove, addCurrent: vi.fn() } }
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  await render()
+  expect(button('Computer to computer desktop')).toBeUndefined()
+  await click('Account remote computers')
+  expect(container.textContent).toContain('1 of 3 computers registered')
+  expect(container.textContent).toContain('Work Mac · This computer')
+  await click('Remove')
+  expect(remove).not.toHaveBeenCalled()
+  await click('Remove')
+  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Work Mac'))
+  expect(remove).toHaveBeenCalledExactlyOnceWith('local')
+  expect(container.textContent).toContain('0 of 3 computers registered')
+  expect(button('Add this computer')).toBeTruthy()
+})
 it.each(['free', 'loading', 'unavailable', 'signedOut'] as const)('hides mobile and package UI when membership is %s without gating the browser', async membershipState => {
   mocks.link = { ...mocks.link, mobileAllowed: false, membershipState, signedIn: membershipState !== 'signedOut', enabled: false, canStop: false,
     state: { ...mocks.link.state!, enabled: false, online: false, grants: [] } }

@@ -1,9 +1,4 @@
-import type {
-  BrowserWindow,
-  IpcMain,
-  IpcMainInvokeEvent,
-  WebContents
-} from 'electron'
+import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import {
   TRAY_PROVIDER_QUOTA_ACTIONS,
   TRAY_PROVIDER_QUOTA_CHANNELS,
@@ -120,4 +115,3 @@ function isTrayProviderQuotaAction(value: unknown): value is TrayProviderQuotaAc
     (TRAY_PROVIDER_QUOTA_ACTIONS as readonly string[]).includes(value)
 }
 
-export type TrayQuotaSenderForTest = Pick<WebContents, 'isDestroyed'>

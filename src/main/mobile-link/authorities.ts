@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mobileLinkScopes, computerDesktopScopes, type MobileLinkScope } from '../../shared/mobile-link-scopes'
+import type { ComputerGrantPreferences } from './computer-grant-preferences'
 type Grant = { id: string; controllerId: string; purpose?: 'desktop' }
 type Advanced = { grantId: string; scopes: MobileLinkScope[]; version: string }
-/** Session-bound choices keyed to exact cloud grants; defaults require explicit unified access consent. */
+/** Each live permission version is tied to an exact cloud grant. */
 export class MobileLinkAuthorities {
+  constructor(private readonly preferences?: () => { owner?: string; store?: ComputerGrantPreferences }) {}
   private entries = new Map<string, Advanced>()
   private grants = new Map<string, Grant>()
   clear() { this.entries.clear(); this.grants.clear() }
@@ -16,7 +18,10 @@ export class MobileLinkAuthorities {
     for (const grant of grants) {
       const scopes = grant.purpose === 'desktop' ? computerDefaults : defaults
       if (scopes && !this.entries.has(grant.controllerId)) {
-        this.set(grant.controllerId, grant.id, scopes)
+        const settings = grant.purpose === 'desktop' ? this.preferences?.() : undefined
+        const allowed = settings?.owner && settings.store
+          ? settings.store.restrict(settings.owner, grant.controllerId, grant.id, scopes) : scopes
+        this.apply(grant.controllerId, grant.id, grant.purpose === 'desktop' ? computerDesktopScopes(allowed) : mobileLinkScopes(allowed))
         if (!changed.includes(grant.controllerId)) changed.push(grant.controllerId)
       }
     }
@@ -24,6 +29,11 @@ export class MobileLinkAuthorities {
   }
   set(peer: string, grantId: string, scopes: unknown) {
     const normalized = this.purpose(peer, grantId) === 'desktop' ? computerDesktopScopes(scopes) : mobileLinkScopes(scopes)
+    const settings = this.purpose(peer, grantId) === 'desktop' ? this.preferences?.() : undefined
+    if (settings?.owner) settings.store?.save(settings.owner, peer, grantId, normalized)
+    return this.apply(peer, grantId, normalized)
+  }
+  private apply(peer: string, grantId: string, normalized: MobileLinkScope[]) {
     const old = this.entries.get(peer)
     // Retain explicit overrides, including no desktop access, across later syncs.
     if (old?.grantId === grantId && JSON.stringify(old.scopes) === JSON.stringify(normalized)) return false

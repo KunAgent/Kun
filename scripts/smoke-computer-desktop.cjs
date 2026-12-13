@@ -25,10 +25,11 @@ const accelerateRenewal = process.argv.includes('--accelerate-renewal')
 if ((measureTurn || accelerateRenewal) && !performanceTest) throw Error('Performance options need --viewer-performance')
 const testRoutes = process.argv.includes('--viewer-routes')
 const testAudio = process.argv.includes('--viewer-audio-failure')
+const testUnlock = process.argv.includes('--viewer-mac-unlock')
 const dropHello = process.argv.includes('--drop-first-hello')
 if (dropHello && !testAudio) throw Error('Use --drop-first-hello with --viewer-audio-failure')
 const useTestTurn = testRoutes || testAudio || measureTurn || process.argv.includes('--with-test-turn')
-const testViewer = performanceTest || testRoutes || testAudio || testFullscreen || testRelay || testRecovery || testQuality || process.argv.includes('--viewer')
+const testViewer = testUnlock || performanceTest || testRoutes || testAudio || testFullscreen || testRelay || testRecovery || testQuality || process.argv.includes('--viewer')
 const testReconnect = process.argv.includes('--reconnect')
 const controlIndex = process.argv.indexOf('--control-dir')
 const turnPort = Number(process.env.KUN_FIXTURE_TURN_PORT || 0)
@@ -76,6 +77,7 @@ async function main() {
     writeFileSync(join(temporary,'receiver.html'),'<!doctype html><meta charset="utf-8"><title>Computer desktop fixture</title><video autoplay muted width="640" height="400"></video><script src="receiver.js"></script>')
     if (testViewer) {
       copyFileSync(join(root, 'out/preload/remote-desktop-viewer.cjs'), join(temporary, 'receiver-preload.cjs'))
+      if (testUnlock) copyFileSync(join(root, 'out/preload/remote-desktop-unlock.cjs'), join(temporary, 'out/preload/remote-desktop-unlock.cjs'))
     } else writeFileSync(join(temporary,'receiver-preload.cjs'), `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('fixture',{
       invoke:(method,params)=>ipcRenderer.invoke('fixture:invoke',method,params),ice:()=>ipcRenderer.invoke('fixture:ice'),
       events:listener=>{const f=(_,value)=>listener(value);ipcRenderer.on('fixture:event',f);return()=>ipcRenderer.removeListener('fixture:event',f)},
@@ -101,6 +103,7 @@ async function main() {
       KUN_FIXTURE_TURN_BINARY: useTestTurn ? turnBinary : '',
       KUN_FIXTURE_ROUTES: testRoutes ? '1' : '0',
       KUN_FIXTURE_AUDIO_FAILURE: testAudio ? '1' : '0',
+      KUN_FIXTURE_MAC_UNLOCK: testUnlock ? '1' : '0',
       KUN_FIXTURE_DROP_HELLO: dropHello ? '1' : '0',
       KUN_FIXTURE_QUALITY: testQuality ? '1' : '0',
       KUN_FIXTURE_PERFORMANCE: performanceTest ? '1' : '0',

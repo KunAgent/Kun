@@ -246,6 +246,7 @@ export function modelProviderDeletionKunPatch(input: {
     'imageGeneration',
     'speechToText',
     'textToSpeech',
+    'composerPrediction',
     'promptOptimization',
     'musicGeneration',
     'videoGeneration'

@@ -73,6 +73,34 @@ describe('AgentLoop provider context overflow recovery', () => {
       })
     ]))
   })
+
+  it('does not double-charge extensionModelRequests on a context-overflow retry', async () => {
+    const model = new OverflowModel(true)
+    const harness = createHarness(model)
+    await harness.threadStore.upsert(createThreadRecord({
+      id: 'affected',
+      title: 'affected',
+      workspace: '/tmp/workspace',
+      model: model.model,
+      extensionBudget: {
+        maxTokens: 1_000_000,
+        maxElapsedMs: 60_000,
+        maxConcurrentRuns: 1,
+        maxModelRequests: 2,
+        maxToolInvocations: 2,
+        maxRetainedEvents: 100
+      }
+    }))
+    await expect(runTurn(harness, 'affected', 'seed')).resolves.toBe('completed')
+    const retryStarted = await harness.turns.startTurn({
+      threadId: 'affected',
+      request: { prompt: 'trigger overflow', model: model.model }
+    })
+    await expect(harness.loop.runTurn('affected', retryStarted.turnId)).resolves.toBe('completed')
+    expect(model.calls.get('affected')).toBe(3)
+    const turn = await harness.turns.getTurn('affected', retryStarted.turnId)
+    expect(turn?.extensionModelRequests).toBe(2)
+  })
 })
 
 function createHarness(model: ModelClient) {

@@ -1,6 +1,33 @@
-# Dot-sourced only by the clean-CI installer smoke. This exercises the compiled
-# --updated path, not a real cross-version upgrade or a normal desktop launch.
+# Dot-sourced only by the clean-CI installer smoke. These tests exercise the
+# compiled installer, not a real cross-version upgrade or normal desktop launch.
 # Runtime health data is temporary; Electron may write disposable CI-profile caches.
+#
+# GitHub Actions Windows runners execute workflow steps in pwsh (PowerShell 7),
+# which prepends its .NET Core Modules directory to PSModulePath. When npm
+# spawns Windows PowerShell 5.1 (`powershell.exe`), auto-loading system modules
+# (e.g. CimCmdlets or Microsoft.PowerShell.Security) fails if PowerShell 7's
+# incompatible assemblies appear ahead of $PSHOME\Modules.
+function Initialize-SmokeDesktopModulePath {
+  if (-not $PSVersionTable.ContainsKey('PSEdition') -or $PSVersionTable['PSEdition'] -ne 'Desktop') {
+    return
+  }
+  if ([string]::IsNullOrWhiteSpace($env:PSModulePath)) {
+    return
+  }
+  $desktopModules = [IO.Path]::Combine($PSHOME, 'Modules')
+  $orderedModules = [Collections.Generic.List[string]]::new()
+  $orderedModules.Add($desktopModules)
+  foreach ($entry in ($env:PSModulePath -split ';')) {
+    if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+    if ($entry -match '(?i)(?:^|\\)PowerShell\\(?:7|[89]|[1-9]\d+)(?:\\|$)') { continue }
+    if ([string]::Equals($entry.TrimEnd('\'), $desktopModules.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { continue }
+    $orderedModules.Add($entry)
+  }
+  $env:PSModulePath = $orderedModules.ToArray() -join ';'
+}
+
+Initialize-SmokeDesktopModulePath
+
 function Resolve-SmokeExpectedVersion([string]$Value) {
   if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:KUN_APP_VERSION }
   if ([string]::IsNullOrWhiteSpace($Value)) { $Value = $env:DEEPSEEK_GUI_APP_VERSION }
@@ -9,6 +36,73 @@ function Resolve-SmokeExpectedVersion([string]$Value) {
   }
   if ([string]::IsNullOrWhiteSpace($Value)) { throw 'The expected release version is required.' }
   return $Value.Trim()
+}
+
+function Get-SmokeDirectoryAcl([string]$Path) {
+  $sections = [Security.AccessControl.AccessControlSections]::Access
+  $method = [IO.Directory].GetMethod('GetAccessControl', [Type[]]@([string], [Security.AccessControl.AccessControlSections]))
+  if ($null -ne $method) {
+    return [IO.Directory]::GetAccessControl($Path, $sections)
+  }
+  return [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]::new($Path), $sections)
+}
+
+function Set-SmokeDirectoryAcl([string]$Path, [Security.AccessControl.DirectorySecurity]$Acl) {
+  $method = [IO.Directory].GetMethod(
+    'SetAccessControl',
+    [Type[]]@([string], [Security.AccessControl.DirectorySecurity])
+  )
+  if ($null -ne $method) {
+    [IO.Directory]::SetAccessControl($Path, $Acl)
+    return
+  }
+  [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($Path), $Acl)
+}
+
+function Invoke-SmokeManualOverwriteWithRestrictedParent {
+  $source = $script:installLocation
+  Assert-True ($source.StartsWith($script:root + '\', [StringComparison]::OrdinalIgnoreCase)) `
+    'The manual overwrite smoke must own its temporary installation.'
+  Find-KunRegistration
+  $parent = Split-Path -Parent $source
+  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+  # This-directory-only deny: the child remains writable without granting elevation.
+  $denyRule = [Security.AccessControl.FileSystemAccessRule]::new(
+    $sid, [Security.AccessControl.FileSystemRights]::CreateDirectories,
+    [Security.AccessControl.AccessControlType]::Deny
+  )
+  $restrictedAcl = Get-SmokeDirectoryAcl $parent
+  $restrictedAcl.AddAccessRule($denyRule)
+  $probe = Join-Path $parent ('denied-probe-' + [Guid]::NewGuid().ToString('N'))
+  $sentinel = Join-Path $source 'smoke-manual-user-file.txt'
+  $contents = 'manual overwrite user bytes ' + [Guid]::NewGuid().ToString('N')
+  $beforeLog = (Get-Content -LiteralPath $script:diagnosticPath -Raw).Length
+  try {
+    Set-SmokeDirectoryAcl $parent $restrictedAcl
+    $denied = $false
+    try {
+      [IO.Directory]::CreateDirectory($probe) | Out-Null
+    } catch {
+      $denied = $_.Exception.GetBaseException() -is [UnauthorizedAccessException]
+    }
+    Assert-True $denied 'The fixture must deny creation of new sibling directories.'
+    [IO.File]::WriteAllText($sentinel, $contents)
+    Invoke-CheckedProcess 'restricted-parent-manual-overwrite' $script:InstallerPath @('/S', '/currentuser')
+    Find-KunRegistration
+    Assert-True ([IO.File]::ReadAllText($sentinel) -ceq $contents) 'Manual overwrite changed user bytes.'
+    Assert-True (Test-Path -LiteralPath (Join-Path $source 'Kun.exe') -PathType Leaf) 'Manual overwrite did not publish the payload.'
+    $log = (Get-Content -LiteralPath $script:diagnosticPath -Raw).Substring($beforeLog)
+    $stagePattern = 'CLEANUP_STAGING path=' + [regex]::Escape($source.TrimEnd('\') + '\.kun-cleanup-') + '[0-9a-f]{12} insideSource=True'
+    foreach ($marker in @('SUCCESS action=Prepare', 'SUCCESS action=FallbackCleanup', 'SUCCESS action=Restore')) {
+      Assert-True ($log.Contains($marker)) "Manual overwrite is missing native marker: $marker"
+    }
+    Assert-True ($log -match $stagePattern) 'Manual overwrite did not stage inside its existing target.'
+    Assert-True (@(Get-ChildItem -LiteralPath $source -Force -Filter '.kun-*').Count -eq 0) 'Manual overwrite left staging or preservation data.'
+  } finally {
+    $restoredAcl = Get-SmokeDirectoryAcl $parent
+    $restoredAcl.RemoveAccessRuleSpecific($denyRule)
+    Set-SmokeDirectoryAcl $parent $restoredAcl
+  }
 }
 
 function Invoke-SmokeAutomaticUpdate([string]$Scenario) {

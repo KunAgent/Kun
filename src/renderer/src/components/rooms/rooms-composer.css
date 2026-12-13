@@ -8,6 +8,7 @@
 }
 
 .rooms-composer-surface {
+  --kl-bg: var(--ds-surface-card);
   position: relative;
   overflow: visible;
   min-width: 0;

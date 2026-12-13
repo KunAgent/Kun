@@ -7,6 +7,7 @@ import type { ComputerViewerEvent } from '../../shared/computer-access'
 import { COMPUTER_VIEWER_CHANNELS as channels } from '../../shared/computer-viewer-channels'
 import { resolveNamedPreloadPath } from '../main-paths'
 import { markProtectedWindowContents } from '../protected-window-contents'
+import { requestMacRecovery } from './unlock-dialog'
 import type { ComputerAccessService } from './service'
 import { controlRuntimeHost } from '../control-host/runtime-host'
 import { loadControlViewer, secureControlViewer } from '../control-host/viewer-resources'
@@ -24,6 +25,7 @@ export class ComputerViewerWindow {
   private timer?: ReturnType<typeof setInterval>
   private disposed = false
   private opening = false
+  private unlocking = false
   private generation = 0
   private gameSession = false
   private controlling = false
@@ -37,6 +39,7 @@ export class ComputerViewerWindow {
     })
     ipcMain.handle(channels.invoke, async (event, method, params) => {
       this.require(event)
+      if (typeof method === 'string' && method.startsWith('desktop.unlock.')) throw Error('DESKTOP_UNSUPPORTED')
       if (method === 'desktop.control.acquire' && !this.window?.isFocused()) throw Error('DESKTOP_WINDOW_INACTIVE')
       if (typeof method !== 'string' || Buffer.byteLength(JSON.stringify(params ?? null)) > 100000) throw Error('INVALID_REQUEST')
       if (method === 'desktop.control.release' || method === 'desktop.session.stop') this.controlling = false
@@ -50,6 +53,8 @@ export class ComputerViewerWindow {
     })
     ipcMain.handle(channels.ice, event => { this.require(event); return service.ice() })
     ipcMain.handle(channels.restart, (event, returning) => { this.require(event); return this.restart(returning === true) })
+    ipcMain.handle(channels.lockStatus, event => { this.require(event); return this.recoverMac(false) })
+    ipcMain.handle(channels.unlock, event => { this.require(event); return this.recoverMac(true) })
     ipcMain.handle(channels.systemLogin, (event, address) => {
       this.require(event)
       const window = this.window!, generation = this.generation
@@ -82,8 +87,19 @@ export class ComputerViewerWindow {
     } catch { /* Untrusted heartbeats never extend the current viewer's lifetime. */ }
   }
   private inactive = () => { void this.close('controller_inactive') }
+  private async recoverMac(submit: boolean) {
+    if (this.unlocking) return 'busy'
+    const parent = this.window!, generation = this.generation, allowed = this.returnPermission
+    const current = () => this.window === parent && generation === this.generation && !this.disposed &&
+      !parent.isDestroyed() && parent.isVisible() && !parent.isMinimized() && allowed?.() === true &&
+      (!submit || parent.isFocused())
+    if (!current()) return 'unavailable'
+    if (submit) this.unlocking = true
+    try { return await requestMacRecovery(parent, submit, current, () => this.service.macRecovery(this.hostId, current)) }
+    finally { if (submit) this.unlocking = false }
+  }
   private async restart(returning: boolean) {
-    if (this.opening || this.disposed) throw Error('DESKTOP_BUSY')
+    if (this.opening || this.unlocking || this.disposed) throw Error('DESKTOP_BUSY')
     const window = this.window, generation = this.generation
     this.opening = true
     try {
@@ -192,6 +208,7 @@ export class ComputerViewerWindow {
     powerMonitor.removeListener('lock-screen', this.inactive)
     powerMonitor.removeListener('suspend', this.inactive)
     powerMonitor.removeListener('user-did-resign-active', this.inactive)
-    for (const channel of [channels.configuration, channels.invoke, channels.ice, channels.close, channels.fullscreen, channels.restart, channels.systemLogin]) ipcMain.removeHandler(channel)
+    for (const channel of [channels.configuration, channels.invoke, channels.ice, channels.close, channels.fullscreen, channels.restart,
+      channels.systemLogin, channels.lockStatus, channels.unlock]) ipcMain.removeHandler(channel)
   }
 }

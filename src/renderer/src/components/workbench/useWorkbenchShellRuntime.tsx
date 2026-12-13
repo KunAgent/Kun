@@ -73,7 +73,7 @@ export function useWorkbenchShellRuntime(context: Context): {
     startNewWriteAssistantConversation, pickWriteAssistantWorkspace, applySddFramework,
     startNewSddAssistantConversation, devPreviewBlocks, latestDevPreviewUrl,
     extensionWorkspaceRoot, selectedPreviewElementCount, selectedModelSupportsImageInput,
-    attachDevPreviewContext, clearDevPreviewContexts, activeCodeCanvasWorkspace,
+    attachDevPreviewContext, clearDevPreviewContexts, addComposerImageBase64, activeCodeCanvasWorkspace,
     filePreviewTarget, openFilePreviewTargets, openWorkspaceFilePreviewTarget,
     closeWorkspaceFilePreviewTarget, pinnedFilePreviewTargetKeys, preserveFilePreviewTargets,
     togglePinnedFilePreviewTarget, closeOtherFilePreviewTargets, togglePreserveFilePreviewTargets,
@@ -132,7 +132,10 @@ export function useWorkbenchShellRuntime(context: Context): {
     removeComposerFileReference, queuedMessages,
     removeQueuedMessage, guideQueuedMessage, interrupt, handleGuiPlanCommand, useWorktreePool, worktreeBranch, setWorktreeBranch,
     setUseWorktreePool, createThread, activeSkillWorkspace, reviewActiveThread, updateComposerExecutionSettings,
-    spawnSideConversation, openSideConversationDraft, startNewSddRequirement
+    spawnSideConversation,
+    openSideConversationDraft,
+    openSideConversationsTab: () => openRightPanelTab(BUILTIN_RIGHT_PANEL_IDS.sideConversations),
+    startNewSddRequirement
   })
   const rightPanelSharedProps = buildWorkbenchRightPanelSharedProps({
     setInput, mode: composerMode, setMode: setComposerMode, busy, runtimeConnection,
@@ -339,6 +342,8 @@ export function useWorkbenchShellRuntime(context: Context): {
     code: {
       state: codeRightTabs,
       activeThreadId,
+      onAttachSimulatorImage: selectedModelSupportsImageInput && attachmentUploadEnabled
+        ? addComposerImageBase64 : undefined,
       threadRunning: busy,
       sideConversationCount: currentSideConversations.length,
       sideConversationRunningCount: currentSideRunningCount,

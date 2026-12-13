@@ -2,6 +2,21 @@ import { describe, expect, it } from 'vitest'
 import { GoalResumeCoordinator, type GoalResumeTimer } from './goal-resume-coordinator.js'
 
 describe('GoalResumeCoordinator', () => {
+  it('cancels a callback already checking whether the thread is busy', async () => {
+    let launchCount = 0
+    let fire!: () => void
+    const coordinator = new GoalResumeCoordinator({
+      launch: async () => { launchCount++ },
+      getActiveGoalKey: async () => 'goal',
+      isThreadBusy: async () => { coordinator.clear('thread'); return false },
+      setTimer: (fn) => { fire = fn; return { cancel() {} } }
+    })
+    coordinator.noteGoalTurnSettled({ threadId: 'thread', goalKey: 'goal', madeProgress: false })
+    fire()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(launchCount).toBe(0)
+  })
+
   it('defers a capacity-blocked launch without consuming the goal retry budget', async () => {
     const scheduled: Array<{ callback: () => void; delayMs: number; cancelled: boolean }> = []
     let launches = 0

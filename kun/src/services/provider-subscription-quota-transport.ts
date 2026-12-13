@@ -1,41 +1,5 @@
-import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
-import type { ProviderQuotaMetric } from '../contracts/provider-quota.js'
-import { GeminiCliOAuthSource } from '../adapters/model/gemini-cli-oauth.js'
-import {
-  codexCliUserAgent,
-  geminiCliRequestHeaders
-} from '../adapters/model/provider-cli-identity.js'
-import {
-  isStoredCodexCredentialExpired,
-  parseStoredCodexOAuthCredentials,
-  refreshStoredCodexOAuthCredentials,
-  type StoredCodexOAuthCredentials
-} from './codex-oauth-credential-refresher.js'
-import {
-  isStoredGrokCredentialExpired,
-  parseStoredGrokOAuthCredentials,
-  refreshStoredGrokOAuthCredentials,
-  type StoredGrokOAuthCredentials
-} from './grok-oauth-credential-refresher.js'
-import {
-  readOpenCodeGoLocalQuota,
-  type OpenCodeGoLocalQuotaResult
-} from './opencode-go-local-quota.js'
-import {
-  fetchOpenCodeGoWebQuota as fetchOpenCodeGoWebQuotaImpl,
-  filterOpenCodeGoCookieHeader,
-  OpenCodeGoWebQuotaError,
-  type OpenCodeGoWebQuotaResult
-} from './opencode-go-web-quota.js'
-import {
-  listChromiumCookieDatabaseCandidates,
-  readChromiumCookiesForDomainsWithDiagnosis,
-  type ChromiumCookieDatabaseCandidate
-} from './chromium-browser-cookies.js'
+import { ProviderQuotaRequestError } from './provider-quota-service-core.js'
+import { codexCliUserAgent } from '../adapters/model/provider-cli-identity.js'
 import { type CodexCredential, MAX_RESPONSE_BYTES, type ProbeContext, ProviderQuotaAuthorizationError, QUOTA_TIMEOUT_MS } from './provider-subscription-quota-service.js'
 
 export async function requestJson(
@@ -47,27 +11,7 @@ export async function requestJson(
   },
   context: ProbeContext
 ): Promise<unknown> {
-  let response: Response
-  try {
-    response = await context.fetcher(url, {
-      method: input.method ?? 'GET',
-      redirect: 'error',
-      headers: input.headers,
-      ...(input.body === undefined ? {} : { body: input.body }),
-      signal: AbortSignal.timeout(QUOTA_TIMEOUT_MS)
-    }, context.proxyUrl)
-  } catch (error) {
-    if (error instanceof Error && (error.name === 'AbortError' || /abort|timeout/iu.test(error.message))) {
-      throw new Error('The subscription quota request timed out.')
-    }
-    throw new Error('The subscription quota request could not reach the provider.')
-  }
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
-      throw new ProviderQuotaAuthorizationError(response.status)
-    }
-    throw new Error(`The provider quota endpoint returned HTTP ${response.status}.`)
-  }
+  const response = await requestResponse(url, input, context)
   const text = await boundedResponseText(response)
   try {
     return JSON.parse(text)
@@ -114,15 +58,15 @@ export async function requestResponse(
     }, context.proxyUrl)
   } catch (error) {
     if (error instanceof Error && (error.name === 'AbortError' || /abort|timeout/iu.test(error.message))) {
-      throw new Error('The subscription quota request timed out.')
+      throw new ProviderQuotaRequestError('The subscription quota request timed out.', undefined, true)
     }
-    throw new Error('The subscription quota request could not reach the provider.')
+    throw new ProviderQuotaRequestError('The subscription quota request could not reach the provider.', undefined, true)
   }
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       throw new ProviderQuotaAuthorizationError(response.status)
     }
-    throw new Error(`The provider quota endpoint returned HTTP ${response.status}.`)
+    throw new ProviderQuotaRequestError(`The provider quota endpoint returned HTTP ${response.status}.`, response.status)
   }
   return response
 }

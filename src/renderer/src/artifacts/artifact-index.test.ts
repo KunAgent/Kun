@@ -106,8 +106,52 @@ describe('artifact library scan', () => {
 
   it('dedupes roots and names projects by folder', () => {
     expect(normalizeLibraryRoots(['/a/b/', '/a/b', '', undefined, '/c'])).toEqual(['/a/b', '/c'])
+    expect(normalizeLibraryRoots(['/', '///', 'C:\\', 'c:/'])).toEqual(['/', 'C:\\'])
+    expect(normalizeLibraryRoots(['C:\\work\\kun', 'C:/work/kun/', 'c:\\WORK\\kun'])).toEqual(['C:\\work\\kun'])
     expect(projectNameForRoot('/Users/me/DeepSeek-GUI/')).toBe('DeepSeek-GUI')
     expect(projectNameForRoot('C:\\work\\kun')).toBe('kun')
+  })
+
+  it('deduplicates Windows slash, case, and home aliases during library scan', async () => {
+    const winRoot = 'C:\\Users\\alice\\work\\kun'
+    const slashAlias = 'C:/Users/alice/work/kun/'
+    const lowerAlias = 'c:\\users\\alice\\WORK\\kun'
+    const tildeAlias = '~/work/kun'
+    const prevWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = { kunGui: { platform: 'win32', homeDir: 'C:\\Users\\alice' } }
+    try {
+      const api = fakeApi({
+        [winRoot]: { '': { files: { 'notes.docx': { mtimeMs: 300, size: 128 } } } },
+        [slashAlias]: { '': { files: { 'notes.docx': { mtimeMs: 300, size: 128 } } } }
+      })
+      const items = await scanArtifactLibrary(api, [winRoot, slashAlias, lowerAlias, tildeAlias])
+      expect(items).toHaveLength(1)
+      expect(items[0].workspaceRoot).toBe(winRoot)
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window?: unknown }).window = prevWindow
+    }
+  })
+
+  it('scans distinct Linux roots with literal backslashes and deduplicates their home aliases', async () => {
+    const literalRoot = '/home/alice/work/a\\b'
+    const nestedRoot = '/home/alice/work/a/b'
+    const trailingBackslash = '/home/alice/work/a\\'
+    const plainRoot = '/home/alice/work/a'
+    const prevWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = { kunGui: { platform: 'linux', homeDir: '/home/alice' } }
+    try {
+      const roots = [literalRoot, nestedRoot, trailingBackslash, plainRoot]
+      const api = fakeApi(Object.fromEntries(roots.map((root) => [
+        root, { '': { files: { 'notes.docx': { mtimeMs: 300 } } } }
+      ])))
+      const items = await scanArtifactLibrary(api, [...roots, '~/work/a\\b/', `${nestedRoot}/`])
+      expect(items.map((item) => item.workspaceRoot)).toEqual(roots)
+      expect(items.map((item) => item.projectName)).toEqual(['a\\b', 'b', 'a\\', 'a'])
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window?: unknown }).window = prevWindow
+    }
   })
 
   it('scans one space at a time when only that root is passed', async () => {

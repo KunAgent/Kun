@@ -16,5 +16,6 @@
   "composerPromptEnhanceOpenSettings": "Open settings",
   "composerPromptEnhanceFailed": "Enhancement failed: {{message}} The draft was not changed.",
   "composerPromptEnhanceTimeout": "Enhancement timed out. The draft was not changed; try again or raise the timeout in Settings.",
-  "composerPromptEnhanceDisabled": "Prompt enhancement is turned off in Settings."
+  "composerPromptEnhanceDisabled": "Prompt enhancement is turned off in Settings.",
+  "composerPredictionAccept": "Accept suggestion"
 }

@@ -6,18 +6,20 @@ import {
 } from 'react'
 import {
   Archive,
-  GitFork,
-  ListTodo,
-  MessageCircleMore,
   Minimize2,
-  Plus,
   RotateCcw,
-  Search,
   SearchCode,
-  Sparkles,
   SquareSlash,
   Target
 } from 'lucide-react'
+import {
+  KubaiGitFork as GitFork,
+  KubaiListTodo as ListTodo,
+  KubaiMessageCircle as MessageCircleMore,
+  KubaiPlus as Plus,
+  KubaiSearch as Search,
+  KubaiSparkles as Sparkles
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { AdeHarnessCommand } from '@shared/ade-harnesses'
@@ -30,6 +32,28 @@ import {
   REVIEW_COMMAND_ALIASES,
   type SlashCommand
 } from './floating-composer-commands'
+
+export type NativeCompactCommand = {
+  text: string
+  acceptsArgs: boolean
+}
+
+function normalizeHarnessCommandName(name: string): string {
+  return name.trim().replace(/^\/+/u, '').toLowerCase()
+}
+
+/** Find an Agent-advertised native `/compact` command, if any. */
+export function findNativeCompactCommand(
+  commands?: readonly AdeHarnessCommand[]
+): NativeCompactCommand | null {
+  if (!commands?.length) return null
+  const match = commands.find((command) => normalizeHarnessCommandName(command.name) === 'compact')
+  if (!match) return null
+  return {
+    text: harnessSlashCommandText(match),
+    acceptsArgs: Boolean(match.inputHint?.trim())
+  }
+}
 
 export type ComposerSkillCommand = {
   id: string
@@ -59,6 +83,8 @@ type Options = {
   hasBtwCommand: boolean
   hideBtwCommand: boolean
   hasReviewCommand: boolean
+  /** Omit Kun's builtin `/compact` when an external Agent advertises its own native `/compact`. */
+  hasCompactCommand?: boolean
   skillCommands: ComposerSkillCommand[]
   disabledSkillIds?: string[]
   /** Native commands the active harness advertised; ADE only. */
@@ -130,6 +156,8 @@ export type ComposerSlashCommandCatalogInput = {
   hasBtwCommand: boolean
   hideBtwCommand: boolean
   hasReviewCommand: boolean
+  /** Omit Kun's builtin `/compact` when an external Agent advertises its own native `/compact`. */
+  hasCompactCommand?: boolean
   skillCommands: ComposerSkillCommand[]
   disabledSkillIds?: string[]
   harnessCommands?: { harnessLabel: string; commands: AdeHarnessCommand[] }
@@ -154,6 +182,7 @@ export function buildComposerSlashCommands({
   hasBtwCommand,
   hideBtwCommand,
   hasReviewCommand,
+  hasCompactCommand = true,
   skillCommands,
   disabledSkillIds,
   harnessCommands
@@ -255,24 +284,24 @@ export function buildComposerSlashCommands({
         })
       }
 
-      commands.push(
-        {
+      if (hasCompactCommand) {
+        commands.push({
           id: 'compact',
           title: t('slashCommandCompactTitle'),
           description: t('slashCommandCompactDescription'),
           keywords: COMPACT_COMMAND_ALIASES,
           icon: <Minimize2 className="h-4 w-4" strokeWidth={1.9} />,
           disabled: threadActionDisabled
-        },
-        {
-          id: 'fork',
-          title: t('slashCommandForkTitle'),
-          description: t('slashCommandForkDescription'),
-          keywords: ['fork', 'branch', 'copy', '分叉', '复制'],
-          icon: <GitFork className="h-4 w-4" strokeWidth={1.9} />,
-          disabled: threadActionDisabled
-        }
-      )
+        })
+      }
+      commands.push({
+        id: 'fork',
+        title: t('slashCommandForkTitle'),
+        description: t('slashCommandForkDescription'),
+        keywords: ['fork', 'branch', 'copy', '分叉', '复制'],
+        icon: <GitFork className="h-4 w-4" strokeWidth={1.9} />,
+        disabled: !runtimeReady || !activeThreadId
+      })
 
       commands.push(activeThreadArchived
         ? {
@@ -306,6 +335,7 @@ export function buildComposerSlashCommands({
           .slice(0, 40)
           .map<SlashCommand>((command) => {
             const text = harnessSlashCommandText(command)
+            const isNativeCompact = normalizeHarnessCommandName(command.name) === 'compact'
             return {
               id: `harness:${command.name.trim()}`,
               kind: 'harness',
@@ -313,12 +343,17 @@ export function buildComposerSlashCommands({
               description: command.description?.trim()
                 || command.inputHint?.trim()
                 || t('slashHarnessCommandFallback'),
-              keywords: [command.name.trim(), text, harnessCommands.harnessLabel],
+              keywords: [
+                command.name.trim(),
+                text,
+                harnessCommands.harnessLabel,
+                ...(isNativeCompact ? COMPACT_COMMAND_ALIASES : [])
+              ],
               icon: <SquareSlash className="h-4 w-4" strokeWidth={1.9} />,
               badge: text,
               scopeLabel: harnessCommands.harnessLabel,
               nativeText: text,
-              disabled: !runtimeReady
+              disabled: !runtimeReady || activeThreadArchived
             }
           }))
       }
@@ -341,6 +376,7 @@ function useComposerSlashCommands(options: Options): SlashCommand[] {
     hasBtwCommand,
     hideBtwCommand,
     hasReviewCommand,
+    hasCompactCommand,
     skillCommands,
     disabledSkillIds,
     harnessCommands
@@ -360,6 +396,7 @@ function useComposerSlashCommands(options: Options): SlashCommand[] {
       hasBtwCommand,
       hideBtwCommand,
       hasReviewCommand,
+      hasCompactCommand,
       skillCommands,
       disabledSkillIds,
       harnessCommands
@@ -373,6 +410,7 @@ function useComposerSlashCommands(options: Options): SlashCommand[] {
       disabledSkillIds,
       harnessCommands,
       hasBtwCommand,
+      hasCompactCommand,
       hasPlanCommand,
       hasReviewCommand,
       hideBtwCommand,

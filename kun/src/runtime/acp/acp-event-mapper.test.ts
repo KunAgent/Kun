@@ -267,18 +267,20 @@ describe('AcpEventMapper', () => {
     ])
   })
 
-  test('usage_update only drives the context gauge; occupancy is never counted as consumption', () => {
+  test('usage_update only drives the context gauge, dedupes consecutive duplicates, and re-emits after compaction drops', () => {
     const { mapper, applyAll } = makeMapper()
     const drafts = applyAll([
       { sessionUpdate: 'usage_update', used: 12_000, size: 200_000, cost: { amount: 0.02, currency: 'USD' } },
+      { sessionUpdate: 'usage_update', used: 12_000, size: 200_000 },
+      { sessionUpdate: 'usage_update', used: 18_000, size: 200_000 },
       { sessionUpdate: 'usage_update', used: 12_000, size: 200_000 }
     ])
-    expect(kinds(drafts)).toEqual(['context_snapshot', 'context_snapshot'])
-    const snapshot = drafts[0] as unknown as { contextWindowTokens: number; estimatedInputTokens: number; occupancySource?: string }
-    expect(snapshot.contextWindowTokens).toBe(200_000)
-    expect(snapshot.estimatedInputTokens).toBe(12_000)
+    expect(kinds(drafts)).toEqual(['context_snapshot', 'context_snapshot', 'context_snapshot'])
+    const snapshots = drafts as unknown as Array<{ contextWindowTokens: number; estimatedInputTokens: number; occupancySource?: string }>
+    expect(snapshots.map((snapshot) => snapshot.estimatedInputTokens)).toEqual([12_000, 18_000, 12_000])
+    expect(snapshots[0].contextWindowTokens).toBe(200_000)
     // The Agent measured it; the UI must not split it into Kun's categories.
-    expect(snapshot.occupancySource).toBe('agent')
+    expect(snapshots[0].occupancySource).toBe('agent')
     expect(mapper.observedFacts.sawUsageTelemetry).toBe(true)
     expect(mapper.observedFacts.sawUsageTokens).toBe(false)
   })

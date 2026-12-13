@@ -20,6 +20,9 @@ import { withMemoryMutation } from './memory-mutation-queue.js'
 
 export type MemoryFeedbackAppendResult = 'appended' | 'replayed'
 
+const MAX_RETRIEVED_EVENT_RECEIPTS = 10_000
+const CHECKPOINT_RETRIEVED_RECEIPT_BUDGET_RATIO = 0.5
+
 export type MemoryFeedbackStore = {
   ready(): Promise<void>
   append(event: MemoryFeedbackEventValue): Promise<MemoryFeedbackAppendResult>
@@ -231,7 +234,7 @@ export class FileMemoryFeedbackStore implements MemoryFeedbackStore {
 
   private async ensureCapacity(state: FeedbackState, lineBytes: number): Promise<void> {
     if (state.storageBytes + lineBytes <= this.config().maxTotalBytes) return
-    await this.compact(state)
+    await this.compact(state, lineBytes)
     if (state.storageBytes + lineBytes > this.config().maxTotalBytes) {
       throw new Error('memory feedback storage capacity reached')
     }
@@ -256,24 +259,72 @@ export class FileMemoryFeedbackStore implements MemoryFeedbackStore {
     state.storageBytes += lineBytes
   }
 
-  private async compact(state: FeedbackState): Promise<void> {
-    if (state.identityHashes.size === 0) return
+  private async compact(state: FeedbackState, reserveBytes = 0): Promise<void> {
+    if (state.identityHashes.size === 0 && state.aggregates.size === 0) return
     const coveredSegment = state.activeSegment
     const createdAt = this.now()
-    const checkpoint = MemoryFeedbackCheckpoint.parse({
-      schemaVersion: MEMORY_FEEDBACK_SCHEMA_VERSION,
-      createdAt,
-      coveredSegment,
-      eventReceipts: [...state.identityHashes.entries()]
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([id, payloadHash]) => ({ id, payloadHash })),
-      explicitEvents: [...state.explicitEvents.values()]
-        .sort((left, right) => left.id.localeCompare(right.id)),
-      aggregates: sortedAggregates(state.aggregates)
-    })
-    const contents = `${JSON.stringify(checkpoint, null, 2)}\n`
-    const checkpointBytes = Buffer.byteLength(contents)
-    if (checkpointBytes > this.config().maxTotalBytes) {
+    const maxTotalBytes = this.config().maxTotalBytes
+    const explicitEvents = [...state.explicitEvents.values()]
+      .sort((left, right) => left.id.localeCompare(right.id))
+    const aggregates = sortedAggregates(state.aggregates)
+    const explicitReceipts: Array<{ id: string; payloadHash: string }> = []
+    const retrievedReceipts: Array<{ id: string; payloadHash: string }> = []
+    for (const [id, payloadHash] of state.identityHashes.entries()) {
+      if (state.explicitEvents.has(id)) explicitReceipts.push({ id, payloadHash })
+      else retrievedReceipts.push({ id, payloadHash })
+    }
+    explicitReceipts.sort((left, right) => left.id.localeCompare(right.id))
+    const recentRetrieved = retrievedReceipts.length > MAX_RETRIEVED_EVENT_RECEIPTS
+      ? retrievedReceipts.slice(-MAX_RETRIEVED_EVENT_RECEIPTS)
+      : retrievedReceipts
+
+    const serializeCheckpoint = (
+      eventReceipts: Array<{ id: string; payloadHash: string }>
+    ): string => {
+      const checkpoint = MemoryFeedbackCheckpoint.parse({
+        schemaVersion: MEMORY_FEEDBACK_SCHEMA_VERSION,
+        createdAt,
+        coveredSegment,
+        eventReceipts,
+        explicitEvents,
+        aggregates
+      })
+      return `${JSON.stringify(checkpoint)}\n`
+    }
+
+    const baseContents = serializeCheckpoint(explicitReceipts)
+    const baseBytes = Buffer.byteLength(baseContents)
+    if (baseBytes > maxTotalBytes) {
+      throw new Error('memory feedback checkpoint exceeds storage capacity')
+    }
+
+    const hardBudget = Math.max(0, maxTotalBytes - Math.max(0, reserveBytes))
+    const targetBytes = Math.min(
+      hardBudget,
+      Math.floor(maxTotalBytes * CHECKPOINT_RETRIEVED_RECEIPT_BUDGET_RATIO)
+    )
+    const availableForRetrieved = Math.max(0, targetBytes - baseBytes)
+    const keptRetrievedReversed: Array<{ id: string; payloadHash: string }> = []
+    let usedRetrievedBytes = 0
+    for (let index = recentRetrieved.length - 1; index >= 0; index -= 1) {
+      const receipt = recentRetrieved[index]!
+      const needsComma = explicitReceipts.length > 0 || keptRetrievedReversed.length > 0
+      const entryBytes = Buffer.byteLength(JSON.stringify(receipt)) + (needsComma ? 1 : 0)
+      if (usedRetrievedBytes + entryBytes > availableForRetrieved) break
+      keptRetrievedReversed.push(receipt)
+      usedRetrievedBytes += entryBytes
+    }
+    const keptRetrieved = keptRetrievedReversed.reverse()
+    let eventReceipts = [...explicitReceipts, ...keptRetrieved]
+    let contents = keptRetrieved.length === 0 ? baseContents : serializeCheckpoint(eventReceipts)
+    let checkpointBytes = Buffer.byteLength(contents)
+    while (checkpointBytes > maxTotalBytes && keptRetrieved.length > 0) {
+      keptRetrieved.shift()
+      eventReceipts = [...explicitReceipts, ...keptRetrieved]
+      contents = serializeCheckpoint(eventReceipts)
+      checkpointBytes = Buffer.byteLength(contents)
+    }
+    if (checkpointBytes > maxTotalBytes) {
       throw new Error('memory feedback checkpoint exceeds storage capacity')
     }
     if (this.options.writeCheckpoint) {
@@ -285,6 +336,11 @@ export class FileMemoryFeedbackStore implements MemoryFeedbackStore {
       })
     }
     await this.options.afterCheckpointWrite?.()
+    if (eventReceipts.length !== state.identityHashes.size) {
+      state.identityHashes = new Map(
+        eventReceipts.map((receipt) => [receipt.id, receipt.payloadHash] as const)
+      )
+    }
     state.coveredSegment = coveredSegment
     state.checkpointAt = createdAt
     state.activeSegment = coveredSegment + 1

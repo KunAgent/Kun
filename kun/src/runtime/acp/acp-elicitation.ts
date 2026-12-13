@@ -25,6 +25,7 @@ import type {
   CreateElicitationResponse,
   ElicitationContentValue
 } from './acp-schema.js'
+import { asRecord } from '../../shared/value-utils.js'
 
 export type AcpElicitFn = (input: {
   message: string
@@ -55,12 +56,6 @@ type ElicitField = {
   maxItems?: number
   hints?: string
   otherFieldName?: string
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
 }
 
 function str(value: unknown): string | undefined {

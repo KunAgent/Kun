@@ -5,33 +5,39 @@ import {
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
-  type ReactElement
+  type ReactElement,
+  type ReactNode
 } from 'react'
+import memoryMark from '../../assets/memory-mark.svg'
 import {
-  Blocks,
-  Bot,
-  ClipboardList,
-  Columns3,
-  FileEdit,
-  Files,
-  Gauge,
-  Globe2,
-  GitBranch,
-  GitCompare,
-  IdCard,
-  MessageCircleMore,
-  PanelRightClose,
+  Brain,
   Pin,
   Plus,
-  Puzzle,
-  Radio,
-  ScanSearch,
-  Shapes,
-  Shirt,
+  Radar,
   X,
-  type LucideIcon,
-  AppWindow
+  type LucideIcon
 } from 'lucide-react'
+import {
+  KubaiAppWindow as AppWindow,
+  KubaiBlocks as Blocks,
+  KubaiBot as Bot,
+  KubaiClipboardList as ClipboardList,
+  KubaiColumns as Columns3,
+  KubaiFileDiff as FileEdit,
+  KubaiFiles as Files,
+  KubaiGauge as Gauge,
+  KubaiGitBranch as GitBranch,
+  KubaiGitCompare as GitCompare,
+  KubaiGlobe as Globe2,
+  KubaiIdBadge as IdCard,
+  KubaiMessageCircle as MessageCircleMore,
+  KubaiPanelRightClose as PanelRightClose,
+  KubaiPuzzle as Puzzle,
+  KubaiRadio as Radio,
+  KubaiShapes as Shapes,
+  KubaiShirt as Shirt,
+  KubaiSmartphone as Smartphone
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   extensionHostIconUrl,
@@ -39,12 +45,12 @@ import {
 } from '../../extensions/contribution-registry'
 import {
   BUILTIN_RIGHT_PANEL_IDS,
-  isExtensionContributionId,
   workerIdFromSessionTab,
   type RightPanelContributionId
 } from '../../extensions/contribution-ids'
 import { boundedPlainText } from '../../extensions/safe-text'
 import { useWorkerViewStore } from '../workers/worker-view-store'
+import { WorkerAvatar } from '../workers/WorkerParts'
 import { WorkerSessionTabDot } from '../workers/WorkerSessionTabDot'
 import type { CodeRightTabsState } from './code-right-tabs-state'
 import { useRightTabHighlight } from './use-right-tab-highlight'
@@ -68,6 +74,7 @@ type Props = {
   onClose: (id: RightPanelContributionId) => void
   onCollapse: () => void
   onNewSideConversation?: () => void
+  headerActions?: ReactNode
   /** Open files of the file tab, drawn as one tab each. */
   fileTabs?: FilePreviewHostTabs | null
   fileTabActions?: MutableRefObject<FilePreviewHostTabActions | null>
@@ -100,6 +107,7 @@ export function CodeRightPanelTabs({
   onClose,
   onCollapse,
   onNewSideConversation,
+  headerActions,
   fileTabs,
   fileTabActions
 }: Props): ReactElement {
@@ -132,6 +140,7 @@ export function CodeRightPanelTabs({
 
   const builtinTabs = useMemo<BuiltinTab[]>(() => [
     { id: BUILTIN_RIGHT_PANEL_IDS.browser, label: t('rightPanelBrowserTool'), icon: Globe2 },
+    { id: BUILTIN_RIGHT_PANEL_IDS.simulator, label: t('rightPanelSimulator'), icon: Smartphone },
     { id: BUILTIN_RIGHT_PANEL_IDS.files, label: t('rightPanelFiles'), icon: Files },
     {
       id: BUILTIN_RIGHT_PANEL_IDS.sideConversations,
@@ -170,6 +179,8 @@ export function CodeRightPanelTabs({
       icon: Columns3
     },
     { id: BUILTIN_RIGHT_PANEL_IDS.conversationInfo, label: t('conversationInfoTab'), icon: IdCard },
+    { id: BUILTIN_RIGHT_PANEL_IDS.agentMemory, label: t('rightPanelAgentMemory'), icon: Brain },
+    { id: BUILTIN_RIGHT_PANEL_IDS.roomAutomations, label: t('rightPanelRoomAutomations'), icon: Radar },
     { id: BUILTIN_RIGHT_PANEL_IDS.wardrobe, label: t('rightPanelWardrobe'), icon: Shirt },
   ], [t])
 
@@ -312,7 +323,9 @@ export function CodeRightPanelTabs({
                     <FileTypeIcon path={item.file.target.path} size={14} />
                   </>
                 ) : 'workerId' in meta && meta.workerId ? (
-                  <WorkerSessionTabDot workerId={meta.workerId} active={active} />
+                  <WorkerAvatar workerId={meta.workerId} size={24} />
+                ) : item.id === BUILTIN_RIGHT_PANEL_IDS.agentMemory ? (
+                  <img src={memoryMark} width={21} height={18} alt="" className="shrink-0" />
                 ) : 'iconUrl' in meta && meta.iconUrl ? (
                   <img src={meta.iconUrl} alt="" aria-hidden className="ds-right-tab__icon object-contain" />
                 ) : Icon ? (
@@ -322,6 +335,7 @@ export function CodeRightPanelTabs({
                   <span aria-label={t('filePreviewUnsavedChanges', { defaultValue: 'Unsaved changes' })} className="ds-right-tab__dirty" />
                 ) : null}
                 <span className="ds-right-tab__label">{meta.label}</span>
+                {'workerId' in meta && meta.workerId ? <WorkerSessionTabDot workerId={meta.workerId} active={active} /> : null}
                 {item.id === BUILTIN_RIGHT_PANEL_IDS.sideConversations && !active && sideConversationCount > 0 ? (
                   <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] text-white">
                     {Math.min(sideConversationCount, 99)}
@@ -361,6 +375,7 @@ export function CodeRightPanelTabs({
         {state.expanded && activeItemKey ? <span ref={highlightRef} className="ds-right-tab-highlight" aria-hidden="true" /> : null}
       </div>
 
+      {headerActions}
       <button
         type="button"
         onClick={onCollapse}
@@ -383,6 +398,3 @@ export function codeRightTabDomIds(prefix: string, id: RightPanelContributionId)
   }
 }
 
-export function isCodeRightExtensionTab(id: RightPanelContributionId): boolean {
-  return isExtensionContributionId(id)
-}

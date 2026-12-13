@@ -4,7 +4,8 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { TFunction } from 'i18next'
-import { ChevronRight, RotateCcw, Zap } from 'lucide-react'
+import { ChevronRight, RotateCcw } from 'lucide-react'
+import { KubaiZap as Zap } from '../icons/kubai-main-icons'
 import { ComposerPickerPortalContext } from './composer-picker-portal-context'
 import type { ComposerFastModeState } from './composer-fast-mode'
 import {
@@ -63,8 +64,17 @@ export function ComposerEffortQuickControl({
   const sliderIndex = Math.max(0, sliderStops.indexOf(current))
   const lastStop = Math.max(0, sliderStops.length - 1)
   const showFill = lastStop > 0 && current !== 'auto' && current !== 'off'
-  const labelFor = (effort: ComposerReasoningEffort): string =>
-    t(options.find((option) => option.id === effort)?.labelKey ?? reasoningLabelKey(effort))
+  const labelKeyFor = (effort: ComposerReasoningEffort): string =>
+    options.find((option) => option.id === effort)?.labelKey ?? reasoningLabelKey(effort)
+  const labelFor = (effort: ComposerReasoningEffort): string => t(labelKeyFor(effort))
+  // Older providers label their top level Ultra; an explicit native Max stays plain.
+  const lookFor = (effort: ComposerReasoningEffort) => {
+    if (effort === 'persistent') return 'persistent'
+    if (effort === 'ultra' || effort === 'kun-ultra' ||
+      (effort === 'max' && labelKeyFor(effort) === 'composerReasoningMax')) return 'ultra'
+    return undefined
+  }
+  const hintId = current === 'kun-ultra' ? `${popoverId}-hint` : undefined
   const shown = scrub ?? current
   const shownIndex = Math.max(0, rail.indexOf(shown))
   const scrubbable = !locked && rail.length > 1
@@ -198,6 +208,7 @@ export function ComposerEffortQuickControl({
         title={`${t('composerReasoning')}: ${label}`}
         data-composer-effort-trigger
         data-effort-level={shown}
+        data-effort-look={lookFor(shown)}
         data-scrubbing={scrub ? '' : undefined}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -230,6 +241,7 @@ export function ComposerEffortQuickControl({
           tabIndex={-1}
           aria-label={t('composerReasoning')}
           data-composer-effort-popover
+          data-effort-look={lookFor(current)}
           className="ds-composer-effort-popover ds-no-drag fixed z-[1000]"
           style={floating ?? { left: 0, top: 0, width: FLOATING_REASONING_POPOVER_WIDTH, visibility: 'hidden' }}
         >
@@ -243,8 +255,8 @@ export function ComposerEffortQuickControl({
               </button>
             ) : null}
             <div className="ds-composer-effort-context">
-              <div className="ds-composer-effort-value" data-effort-value>
-                {current === 'max' ? 'Max' : currentLabel}
+              <div key={current} className="ds-composer-effort-value" data-effort-value>
+                {currentLabel}
               </div>
               <button type="button" className="ds-composer-effort-model" disabled={!onOpenModel} title={modelLabel}
                 onClick={() => { setOpen(false); onOpenModel?.() }}>
@@ -266,7 +278,11 @@ export function ComposerEffortQuickControl({
               style={{ '--effort-progress': `${100 * sliderIndex / Math.max(1, lastStop)}%` } as CSSProperties}>
               <div className="ds-composer-effort-track" aria-hidden="true">
                 <div className="ds-composer-effort-scale">
-                  {showFill ? <span className="ds-composer-effort-fill" data-at-end={sliderIndex === lastStop || undefined} /> : null}
+                  {showFill ? (
+                    <span className="ds-composer-effort-fill" data-at-end={sliderIndex === lastStop || undefined}>
+                      {current === 'persistent' ? <span className="ds-effort-glint" /> : null}
+                    </span>
+                  ) : null}
                   {sliderStops.map((effort, index) => (
                     <span key={effort} data-effort-stop={effort} data-reached={showFill && index <= sliderIndex || undefined}
                       className="ds-composer-effort-stop"
@@ -275,10 +291,15 @@ export function ComposerEffortQuickControl({
                 </div>
               </div>
               <input ref={sliderRef} type="range" className="ds-composer-effort-range" min={0} max={lastStop} step={1}
-                value={sliderIndex} disabled={!scrubbable} aria-label={t('composerReasoning')}
+                value={sliderIndex} disabled={!scrubbable} aria-label={t('composerReasoning')} aria-describedby={hintId}
                 aria-valuetext={current === 'auto' ? `${currentLabel} — ${autoReasoningHint}` : currentLabel}
                 onChange={(event) => select(sliderStops[event.currentTarget.valueAsNumber])} />
             </div>
+          ) : null}
+          {hintId ? (
+            <p id={hintId} role="tooltip" className="ds-composer-effort-hint" data-below={floating && floating.top < 120 ? '' : undefined}>
+              {t('composerKunUltraHint')}
+            </p>
           ) : null}
         </div>
       ) : null}

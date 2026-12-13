@@ -89,6 +89,22 @@ describe('McpConfigSheet', () => {
     expect(html).toContain('pluginsLastErrorBanner|401 Unauthorized')
     expect(html).toMatch(/value="Bearer t"[^>]*type="password"|type="password"[^>]*value="Bearer t"/)
   })
+
+  it('keeps a curated remote URL fixed and requires a masked header value', () => {
+    const html = sheet({
+      initial: { ...FORM, transport: 'remote', url: 'https://api.x.com/mcp?read_only=true', headers: [] },
+      requiredKeys: [],
+      requiredHeaders: ['Authorization'],
+      lockRemoteUrl: true,
+      headerHint: 'Enter Bearer followed by your token.'
+    })
+    expect(html).toMatch(/id="mcp-url"[^>]*readonly=""/i)
+    expect(html).toContain('value="Authorization"')
+    expect(html).toContain('type="password"')
+    expect(html).toContain('Enter Bearer followed by your token.')
+    expect(html).toContain('pluginsSaveLater')
+    expect(html).toMatch(/disabled=""[^>]*>(<[^>]+>)*pluginsSaveEnable/)
+  })
 })
 
 const ROW: InstalledMcpRow = {

@@ -23,6 +23,28 @@ import {
   type TokenEconomyConfig
 } from './token-economy.js'
 import { outputTruncationRecoveryInstruction } from './continuation-instructions.js'
+import { normalizeTurnLimits, type TurnLimitsConfig } from './turn-limits.js'
+
+/** Keep a chance to submit a structured report before the final text-only round. */
+export function workerReportBudget(
+  limits: TurnLimitsConfig | undefined,
+  step: number,
+  startedAt: string | undefined,
+  nowIso: string
+): { final: boolean; instruction: string } | undefined {
+  if (step === 0) return undefined
+  const { maxSteps, maxWallTimeMs } = normalizeTurnLimits(limits)
+  const stepsLeft = (maxSteps ?? Infinity) - step
+  const elapsed = Date.parse(nowIso) - Date.parse(startedAt ?? '')
+  const timeLeft = maxWallTimeMs - elapsed
+  const reserve = Math.min(120_000, maxWallTimeMs / 10)
+  const final = stepsLeft <= 1 || timeLeft <= reserve
+  if (!final && !(stepsLeft <= 2 || timeLeft <= 2 * reserve)) return undefined
+  const instruction = final
+    ? 'No tools remain. Return the final report now in text using the evidence already collected.'
+    : 'The worker budget is nearly exhausted. Stop exploring. Use submit_result now if available and not already submitted, then finish.'
+  return { final, instruction: `${instruction} Separate verified findings from incomplete work and explicitly list any unmet acceptance criteria.` }
+}
 
 export function hasSuccessfulToolResult(
   items: readonly TurnItem[],

@@ -20,8 +20,9 @@ export function turnFinalText(items: readonly TurnItem[], turnId: string): strin
  * reference material handed back to the Agent. Nothing here is instruction.
  */
 export function summarizeTurnResult(items: readonly TurnItem[], turn: Turn, finishedAt: string,
-  taskChangedFiles: readonly string[] = []): WorkbenchResult {
-  const turnItems = items.filter((item) => item.turnId === turn.id)
+  taskChangedFiles: readonly string[] = [], continuedTurnIds: readonly string[] = []): WorkbenchResult {
+  // Include work before the disconnect, but never treat a partial answer as the final reply.
+  const turnItems = items.filter((item) => item.turnId === turn.id || continuedTurnIds.includes(item.turnId))
   const text = turnFinalText(items, turn.id)
   const state = extractWorkState(turnItems, { changedFiles: taskChangedFiles })
   const firstLine = text.split('\n').find((line) => line.trim())?.trim() ?? ''

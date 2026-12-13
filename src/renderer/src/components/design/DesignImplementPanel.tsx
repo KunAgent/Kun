@@ -169,6 +169,7 @@ export function DesignImplementPanel({
       <div className="ds-sidebar-surface-chrome shrink-0 border-t border-ds-border-muted px-4 pb-4 pt-3">
         <FloatingComposer
           variant="compact"
+          predictionContext={{ threadId: activeThreadId, blocks }}
           workspaceRootOverride={workspaceRoot}
           input={input}
           setInput={setInput}

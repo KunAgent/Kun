@@ -1,12 +1,4 @@
-import { constants, type Dirent } from 'node:fs'
-import { open, readdir, realpath, stat, type FileHandle } from 'node:fs/promises'
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
-import type { SkillsCapabilityConfig } from '../contracts/capabilities.js'
-import {
-  loadKunProjectConfig,
-  type KunProjectConfigLoadResult
-} from '../config/project-config.js'
 
 import {
   isSafePromptPattern

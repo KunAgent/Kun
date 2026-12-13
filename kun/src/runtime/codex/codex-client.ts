@@ -26,11 +26,9 @@ import {
   CodexThreadSchema,
   CodexTurnSchema,
   type CodexAccount,
-  type CodexAskForApproval,
   type CodexLoginAccountResponse,
   type CodexModel,
   type CodexRateLimitSnapshot,
-  type CodexSandboxPolicy,
   type CodexThread,
   type CodexThreadForkParams,
   type CodexThreadResumeParams,
@@ -201,6 +199,10 @@ export class CodexClient {
       { threadId, numTurns }
     )
     return CodexThreadSchema.parse(raw?.thread)
+  }
+
+  async threadCompactStart(threadId: string): Promise<void> {
+    await this.request(CODEX_CLIENT_METHODS.threadCompactStart, { threadId })
   }
 
   // -- turns -------------------------------------------------------------------

@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, ChevronRight, LoaderCircle, MessageCirclePlus, MoreHorizontal, Search, X } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  LoaderCircle,
+  MoreHorizontal,
+  X
+} from 'lucide-react'
+import { KubaiMessagePlus as MessageCirclePlus, KubaiSearch as Search } from '../icons/kubai-main-icons'
 import type { RoomSidebarEntry } from '@shared/rooms-api'
 import { useChatStore } from '../../store/chat-store'
 import { isConversationWorkspacePath } from '../../lib/workspace-path'

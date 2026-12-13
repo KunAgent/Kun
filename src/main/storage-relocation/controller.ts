@@ -102,8 +102,8 @@ export class StorageRelocationController {
     interruptActiveWork: boolean
   ): Promise<StorageRelocationStatus> {
     const journal = await this.options.engine.schedule(plan, interruptActiveWork)
-    await this.options.engine.markDraining(journal.operationId)
     try {
+      await this.options.engine.markDraining(journal.operationId)
       await this.options.prepareForRestart?.(journal)
     } catch (error) {
       await this.options.engine.cancel(journal.operationId).catch(() => undefined)

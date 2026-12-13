@@ -86,6 +86,7 @@ export function PapersAssistantPanel({ workspaceRoot, unitDir, title, onCollapse
         </div>)}
       </div> : null}
       <FloatingComposer variant="compact" workspaceRootOverride={workspaceRoot}
+        predictionContext={{ threadId: ownsProjection ? session.threadId : null, blocks: chat.blocks }}
         activeThreadIdOverride={ownsProjection ? session.threadId : null}
         userInputBlocksOverride={ownsProjection ? undefined : NO_BLOCKS}
         input={session.input} setInput={setInput} mode="agent" setMode={() => undefined}

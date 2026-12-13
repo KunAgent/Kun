@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID, createHash } from 'node:crypto'
 import { localTodoItems } from '@kun/remote-protocol'
-import { AccountNotebook } from './account-notebook'
-import { projectMarkdown, renderMarkdown } from './account-markdown'
+import { AccountNotebook } from '../../../kun/src/adapters/file/account-notes/account-notebook'
+import { projectMarkdown, renderMarkdown } from '../../../kun/src/adapters/file/account-notes/account-markdown'
 import { parseDailyNoteTasks } from '../../../kun/src/contracts/daily-notes-markdown'
 
 describe('account-scoped markdown', () => {

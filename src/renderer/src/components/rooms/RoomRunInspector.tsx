@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, Lock, RefreshCw } from 'lucide-react'
+import { ArrowDown } from 'lucide-react'
+import { KubaiLockKeyhole as Lock, KubaiRefresh as RefreshCw } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { RoomMemoryReceipt } from './RoomMemoryReceipt'
 import { RoomMessageBody } from './RoomMessageBody'

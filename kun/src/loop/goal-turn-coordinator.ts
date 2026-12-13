@@ -7,7 +7,8 @@ import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js
 import { withThreadStoreMutation } from '../services/thread-mutation-coordinator.js'
 import { TurnCapacityError, type TurnService } from '../services/turn-service.js'
 import { GoalProgressEvidence } from './goal-progress-evidence.js'
-import { goalBudgetStatus, isPrivateRoomGoal, ROOM_GOAL_MAX_NO_PROGRESS_TOOLS } from './goal-execution-budget.js'
+import { goalBudgetStatus, goalProgressLimit } from './goal-execution-budget.js'
+import { goalRevision } from '../domain/remote-policy-revision.js'
 import {
   GoalResumeCoordinator,
   DEFAULT_MAX_GOAL_RESUME_NO_PROGRESS_ATTEMPTS,
@@ -30,6 +31,7 @@ export type GoalElapsedTimer = Readonly<{
   startedAtMs: number
   createdAt: string
   objective: string
+  revision: string
   userWait?: { count: number; pausedMs: number; sinceMs?: number }
 }>
 
@@ -56,16 +58,16 @@ export type GoalTurnCoordinatorDeps = {
 export class GoalTurnCoordinator {
   private readonly progress = new GoalProgressEvidence()
   private readonly elapsedByThread = new Map<string, GoalElapsedTimer>()
-  private readonly resumeSuppressedByTurn = new Set<string>()
+  private readonly resumeSuppressedByTurn = new Map<string, 'stalled' | 'deliberate'>()
   private readonly restartSourceTurnByThread = new Map<string, string>()
   private readonly resume: GoalResumeCoordinator
 
   constructor(private readonly deps: GoalTurnCoordinatorDeps) {
     this.resume = new GoalResumeCoordinator({
-      launch: (threadId) => this.launchResumeTurn(threadId),
+      launch: (threadId, key) => this.launchResumeTurn(threadId, key),
       getActiveGoalKey: async (threadId) => {
         const thread = await this.deps.threadStore.get(threadId)
-        if (thread?.queueControl?.reason === 'user_stop') return null
+        if (!thread || thread.status === 'archived' || thread.queueControl?.reason === 'user_stop') return null
         if (thread?.roomContext && thread.roomContext.kind !== 'conversation') return null
         const expectedSource = this.restartSourceTurnByThread.get(threadId)
         const latest = latestExecutedTurn(thread)
@@ -74,7 +76,7 @@ export class GoalTurnCoordinator {
           return null
         }
         const goal = thread?.goal
-        return goal && goal.status === 'active' ? goalResumeKey(threadId, goal) : null
+        return goal && goal.status === 'active' ? goalRevision(goal, thread.goalPolicyRevision) : null
       },
       isThreadBusy: async (threadId) => {
         const thread = await this.deps.threadStore.get(threadId)
@@ -106,13 +108,15 @@ export class GoalTurnCoordinator {
   }
 
   async begin(threadId: string): Promise<GoalElapsedTimer | null> {
-    const goal = (await this.deps.threadStore.get(threadId))?.goal
-    if (!goal || goal.status !== 'active') return null
+    const thread = await this.deps.threadStore.get(threadId)
+    const goal = thread?.goal
+    if (!thread || !goal || goal.status !== 'active') return null
     this.progress.begin(threadId, goalResumeKey(threadId, goal))
     const timer = {
       startedAtMs: this.deps.nowMs(),
       createdAt: goal.createdAt,
       objective: goal.objective,
+      revision: goalRevision(goal, thread.goalPolicyRevision),
       userWait: { count: 0, pausedMs: 0 }
     }
     this.elapsedByThread.set(threadId, timer)
@@ -160,7 +164,7 @@ export class GoalTurnCoordinator {
       this.restartSourceTurnByThread.delete(input.threadId)
     }
     await this.finishElapsedTimer(input.threadId, input.timer).catch(() => undefined)
-    await this.evaluateResume(input.threadId, input.turnId, input.finalStatus).catch(() => undefined)
+    await this.evaluateResume(input.threadId, input.turnId, input.finalStatus, input.timer?.revision).catch(() => undefined)
   }
 
   /** Account a reliable graceful-suspension slice without terminal resume policy. */
@@ -176,22 +180,26 @@ export class GoalTurnCoordinator {
     return this.progress.hasProgress(turnId)
   }
 
-  remainingProgressCalls(turnId: string): number {
-    return Math.max(0, ROOM_GOAL_MAX_NO_PROGRESS_TOOLS - this.progress.withoutProgress(turnId))
+  remainingProgressCalls(turnId: string, thread: ThreadRecord): number {
+    return Math.max(0, goalProgressLimit(thread) - this.progress.withoutProgress(turnId))
   }
 
-  async checkProgressBudget(threadId: string, turnId: string): Promise<boolean> {
-    if (this.progress.withoutProgress(turnId) < ROOM_GOAL_MAX_NO_PROGRESS_TOOLS) return true
-    const thread = await this.deps.threadStore.get(threadId)
-    if (!thread || !isPrivateRoomGoal(thread) || thread.goal?.status !== 'active') return true
+  async checkProgressBudget(threadId: string, turnId: string, expectedRevision?: string): Promise<boolean> {
+    const thread = await (this.deps.threadStore.getMetadata?.(threadId) ?? this.deps.threadStore.get(threadId))
+    if (!thread || thread.goal?.status !== 'active') {
+      // A terminal update_goal still needs a final model response.
+      return !expectedRevision || thread?.goal?.status === 'complete' || thread?.goal?.status === 'blocked'
+    }
+    if (expectedRevision && goalRevision(thread.goal, thread.goalPolicyRevision) !== expectedRevision) return false
+    if (this.remainingProgressCalls(turnId, thread) > 0) return true
     this.suppressResume(turnId)
-    await this.transitionGoalStatus(threadId, turnId, 'blocked',
-      `Goal stopped after ${ROOM_GOAL_MAX_NO_PROGRESS_TOOLS} tool calls without new outcome evidence. Review the result before retrying.`)
+    await this.transitionGoalStatus(threadId, turnId, 'blocked', goalRevision(thread.goal, thread.goalPolicyRevision),
+      `Goal stopped after ${goalProgressLimit(thread)} tool calls without new outcome evidence. Review the last result before resuming.`)
     return false
   }
 
-  suppressResume(turnId: string): void {
-    this.resumeSuppressedByTurn.add(turnId)
+  suppressResume(turnId: string, reason: 'stalled' | 'deliberate' = 'deliberate'): void {
+    this.resumeSuppressedByTurn.set(turnId, reason)
   }
 
   clearTurn(turnId: string): void {
@@ -202,8 +210,10 @@ export class GoalTurnCoordinator {
   async recordUsage(threadId: string, tokenDelta: number): Promise<void> {
     const delta = Math.max(0, Math.floor(tokenDelta))
     if (delta === 0) return
+    const timer = this.elapsedByThread.get(threadId)
     const goal = await this.mutateThread(threadId, async (thread) => {
       if (!thread.goal || thread.goal.status !== 'active') return null
+      if (timer && (timer.createdAt !== thread.goal.createdAt || timer.objective !== thread.goal.objective)) return null
       const tokensUsed = thread.goal.tokensUsed + delta
       const next: ThreadGoal = {
         ...thread.goal,
@@ -250,7 +260,8 @@ export class GoalTurnCoordinator {
   private async evaluateResume(
     threadId: string,
     turnId: string,
-    finalStatus: TurnExecutionStatus
+    finalStatus: TurnExecutionStatus,
+    expectedRevision?: string
   ): Promise<void> {
     const thread = await this.deps.threadStore.get(threadId)
     const goal = thread?.goal
@@ -261,14 +272,20 @@ export class GoalTurnCoordinator {
     }
     const turn = thread.turns.find((candidate) => candidate.id === turnId)
     const wasPlanTurn = turn?.mode === 'plan' || Boolean(turn?.guiPlan)
-    const deliberateStop = this.resumeSuppressedByTurn.has(turnId)
-    if (finalStatus === 'aborted' || wasPlanTurn || deliberateStop) {
+    if (latestExecutedTurn(thread)?.id !== turnId) return
+    const stop = this.resumeSuppressedByTurn.get(turnId)
+    const revision = goalRevision(goal, thread.goalPolicyRevision)
+    if (expectedRevision && expectedRevision !== revision) return
+    if (finalStatus === 'aborted' || wasPlanTurn || stop || thread.queueControl?.reason === 'user_stop') {
       this.resume.clear(threadId)
+      if (stop === 'stalled' && !wasPlanTurn && finalStatus !== 'aborted') {
+        await this.transitionGoalStatus(threadId, turnId, 'blocked', revision)
+      }
       return
     }
     const outcome = this.resume.noteGoalTurnSettled({
       threadId,
-      goalKey: goalResumeKey(threadId, goal),
+      goalKey: revision,
       madeProgress: this.progress.hasProgress(turnId)
     })
     if (outcome === 'exhausted') {
@@ -276,17 +293,21 @@ export class GoalTurnCoordinator {
         threadId,
         turnId,
         'blocked',
-        `Goal auto-resume stopped: ${this.deps.goalResume?.maxNoProgressAttempts ?? DEFAULT_MAX_GOAL_RESUME_NO_PROGRESS_ATTEMPTS} consecutive attempts made no progress. Set the goal active again to retry.`
+        revision,
+        `Goal auto-resume stopped: ${1 + (this.deps.goalResume?.maxNoProgressAttempts ?? DEFAULT_MAX_GOAL_RESUME_NO_PROGRESS_ATTEMPTS)} consecutive attempts made no progress. Set the goal active again to retry.`
       )
     }
   }
 
-  private async launchResumeTurn(threadId: string): Promise<void> {
+  private async launchResumeTurn(threadId: string, expectedRevision: string): Promise<void> {
     const thread = await this.deps.threadStore.get(threadId)
     const goal = thread?.goal
     const sourceTurnId = this.restartSourceTurnByThread.get(threadId)
     if (!thread || thread.roomContext && thread.roomContext.kind !== 'conversation' || !goal || goal.status !== 'active') return
+    if (thread.status === 'archived' || thread.queueControl?.reason === 'user_stop' ||
+      goalRevision(goal, thread.goalPolicyRevision) !== expectedRevision) return
     const lastTurn = latestExecutedTurn(thread)
+    if (!lastTurn || lastTurn.paperContext || hasRunningTurn(thread)) return
     if (thread.roomContext) {
       try {
         if (lastTurn) await dispatchRoomContinuation(this.deps.threadStore, {
@@ -294,7 +315,10 @@ export class GoalTurnCoordinator {
           kind: 'goal', prompt: GOAL_RESUME_PROMPT
         })
       } catch (error) {
-        this.resume.defer(threadId)
+        if (error instanceof TurnCapacityError || error instanceof ThreadExecutionBusyError) {
+          this.resume.defer(threadId)
+          return
+        }
         throw error
       }
       this.restartSourceTurnByThread.delete(threadId)
@@ -320,11 +344,10 @@ export class GoalTurnCoordinator {
           ...(lastTurn?.disableUserInput ? { disableUserInput: true } : {})
         }
       }
-      started = sourceTurnId
-        ? await this.deps.turns.startTurn(startRequest, {
-            expectedLatestFailedTurnId: sourceTurnId
-          })
-        : await this.deps.turns.startTurn(startRequest)
+      started = await this.deps.turns.startTurn(startRequest, {
+        expectedGoalRevision: expectedRevision,
+        ...(sourceTurnId ? { expectedLatestFailedTurnId: sourceTurnId } : {})
+      })
     } catch (error) {
       if (error instanceof TurnCapacityError || error instanceof ThreadExecutionBusyError) {
         this.resume.defer(threadId)
@@ -350,14 +373,17 @@ export class GoalTurnCoordinator {
     threadId: string,
     turnId: string,
     status: ThreadGoal['status'],
+    expectedRevision: string,
     message?: string
   ): Promise<void> {
     const next = await this.mutateThread(threadId, async (current) => {
       const goal = current.goal
-      if (!goal || goal.status === status) return null
+      if (goal?.status !== 'active' || goalRevision(goal, current.goalPolicyRevision) !== expectedRevision ||
+        latestExecutedTurn(current)?.id !== turnId) return null
       const now = this.deps.nowIso()
       const updated: ThreadGoal = { ...goal, status, updatedAt: now }
-      await this.deps.threadStore.upsert(touchThread({ ...current, goal: updated }, now))
+      await this.deps.threadStore.upsert(touchThread({ ...current, goal: updated,
+        goalPolicyRevision: (current.goalPolicyRevision ?? 0) + 1 }, now))
       return updated
     })
     if (!next) return

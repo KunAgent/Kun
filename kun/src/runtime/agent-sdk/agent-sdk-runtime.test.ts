@@ -4,13 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
-  AgentSdkCredentialUnavailableError,
   AgentSdkRuntime,
   decideSdkBuiltinSandbox,
   type SdkRuntimeDeps,
   type SdkTurnContext
 } from './agent-sdk-runtime.js'
-import type { SdkApi, SdkCanUseTool, SdkMessage, SdkQueryResult } from './sdk-protocol.js'
+import type { SdkApi, SdkMessage, SdkQueryResult } from './sdk-protocol.js'
 import type { RuntimeEventDraft } from '../../services/runtime-event-recorder.js'
 import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import type { TurnItem } from '../../contracts/items.js'
@@ -54,117 +53,6 @@ function fakeSdkAttempts(
   }
 }
 
-type GraphPlanSdkAttempt = {
-  arguments?: Record<string, unknown>
-  text: string
-  sessionId?: string
-}
-
-function fakeGraphPlanSdkAttempts(
-  attempts: readonly GraphPlanSdkAttempt[],
-  onQuery?: (input: { prompt: unknown; options?: unknown }, attempt: number) => void
-): SdkApi {
-  let attempt = 0
-  let graphDefinePlanHandler:
-    | ((args: Record<string, unknown>, extra: unknown) => Promise<unknown>)
-    | undefined
-  return {
-    tool: (name, _description, _schema, handler) => {
-      if (name === 'graph_define_plan') graphDefinePlanHandler = handler
-      return { name }
-    },
-    createSdkMcpServer: (config) => ({
-      type: 'sdk',
-      name: config.name,
-      instance: {}
-    }),
-    query: (input): SdkQueryResult => {
-      const current = attempt
-      attempt += 1
-      onQuery?.(input as { prompt: unknown; options?: unknown }, current)
-      async function* gen(): AsyncGenerator<SdkMessage> {
-        const currentAttempt = attempts[current] ?? attempts.at(-1)
-        if (!currentAttempt) return
-        if (currentAttempt.arguments) {
-          if (!graphDefinePlanHandler) {
-            throw new Error('graph_define_plan handler was not registered')
-          }
-          await graphDefinePlanHandler(currentAttempt.arguments, {})
-        }
-        if (currentAttempt.sessionId) {
-          yield {
-            type: 'system',
-            subtype: 'init',
-            session_id: currentAttempt.sessionId
-          } as SdkMessage
-        }
-        yield* svgSdkTextAttempt(currentAttempt.text)
-      }
-      const stream = gen() as SdkQueryResult
-      stream.interrupt = async () => {}
-      return stream
-    }
-  }
-}
-
-function stalledSdk(onStarted: () => void, onInterrupt: () => void): SdkApi {
-  return {
-    query: (): SdkQueryResult => {
-      onStarted()
-      const stream = {
-        next: () => new Promise<IteratorResult<SdkMessage>>(() => {}),
-        [Symbol.asyncIterator]: () => stream,
-        interrupt: async () => { onInterrupt() }
-      } as SdkQueryResult
-      return stream
-    },
-    createSdkMcpServer: (config) => ({ type: 'sdk', name: config.name, instance: {} }),
-    tool: () => ({})
-  }
-}
-
-type SvgSdkToolResult = {
-  name: 'design_svg_edit' | 'design_svg_animate' | 'design_svg_validate'
-  id: string
-  output: unknown
-  isError?: boolean
-}
-
-function svgSdkAttempt(results: readonly SvgSdkToolResult[], finalText = 'done'): SdkMessage[] {
-  return [
-    {
-      type: 'assistant',
-      parent_tool_use_id: null,
-      message: {
-        role: 'assistant',
-        content: results.map((entry) => ({
-          type: 'tool_use' as const,
-          id: entry.id,
-          name: `mcp__kun__${entry.name}`,
-          input: {}
-        }))
-      }
-    } as SdkMessage,
-    {
-      type: 'user',
-      parent_tool_use_id: null,
-      message: {
-        role: 'user',
-        content: results.map((entry) => ({
-          type: 'tool_result' as const,
-          tool_use_id: entry.id,
-          content: JSON.stringify(entry.output),
-          ...(entry.isError ? { is_error: true } : {})
-        }))
-      }
-    } as SdkMessage,
-    {
-      type: 'result', subtype: 'success', is_error: false, result: finalText,
-      num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 }
-    } as SdkMessage
-  ]
-}
-
 function svgSdkTextAttempt(text = 'done'): SdkMessage[] {
   return [
     {
@@ -176,22 +64,6 @@ function svgSdkTextAttempt(text = 'done'): SdkMessage[] {
       num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 }
     } as SdkMessage
   ]
-}
-
-function svgSdkContext(): SdkTurnContext {
-  return {
-    workspace: '/ws',
-    userText: 'make the reserved svg',
-    approvalPolicy: 'auto',
-    sandboxMode: 'workspace-write',
-    allowSdkBuiltins: false,
-    requireSvgCompletion: true,
-    bridgeableTools: [
-      { name: 'design_svg_edit', description: 'edit', inputSchema: {} },
-      { name: 'design_svg_animate', description: 'animate', inputSchema: {} },
-      { name: 'design_svg_validate', description: 'validate', inputSchema: {} }
-    ]
-  }
 }
 
 function makeDeps(overrides: Partial<SdkRuntimeDeps> = {}): {
@@ -305,6 +177,15 @@ describe('AgentSdkRuntime.runTurn', () => {
     await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })))
   })
 
+  test('gates Workflow on an Ultracode turn and scopes its file input like other SDK reads', () => {
+    const ctx = { workspace: '/ws', sandboxMode: 'workspace-write' as const, reasoningEffort: 'ultracode' }
+    expect(decideSdkBuiltinSandbox('Workflow', { script: 'log(1)' }, ctx)).toBeNull()
+    expect(decideSdkBuiltinSandbox('Workflow', { scriptPath: '/outside/workflow.js' }, ctx)).toMatchObject({ allow: false })
+    for (const restricted of [{ reasoningEffort: 'max' }, { planMode: true }, { allowSdkBuiltins: false }]) {
+      expect(decideSdkBuiltinSandbox('Workflow', {}, { ...ctx, ...restricted })).toMatchObject({ allow: false })
+    }
+  })
+
   test('decideSdkBuiltinSandbox limits SDK reads to the workspace in workspace-write mode', () => {
     expect(decideSdkBuiltinSandbox('Bash', { command: 'pwd' }, {
       workspace: '/ws',
@@ -373,6 +254,70 @@ describe('AgentSdkRuntime.runTurn', () => {
       allow: false,
       message: expect.stringContaining('limited to the workspace sandbox')
     })
+
+    // Dangling symlinks pointing outside the workspace (file or parent dir) are denied.
+    await symlink(join(outside, 'nonexistent.txt'), join(workspace, 'dangling-file'))
+    await symlink(join(outside, 'missing-dir'), join(workspace, 'dangling-dir'))
+    await symlink(join(workspace, 'inside-new.txt'), join(workspace, 'dangling-inside'))
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(workspace, 'dangling-file') }, {
+      workspace,
+      sandboxMode: 'workspace-write'
+    })).toMatchObject({ allow: false })
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(workspace, 'dangling-dir', 'sub', 'owned.txt') }, {
+      workspace,
+      sandboxMode: 'workspace-write'
+    })).toMatchObject({ allow: false })
+    expect(decideSdkBuiltinSandbox('Read', { file_path: join(workspace, 'dangling-file') }, {
+      workspace,
+      sandboxMode: 'read-only'
+    })).toMatchObject({ allow: false })
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(workspace, 'dangling-inside') }, {
+      workspace,
+      sandboxMode: 'workspace-write'
+    })).toBeNull()
+  })
+
+  test('validates every path-like input key and handles symlinked workspace roots', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kun-sdk-dual-'))
+    cleanup.push(root)
+    const realWs = join(root, 'real-ws')
+    const linkWs = join(root, 'link-ws')
+    const outside = join(root, 'outside')
+    await Promise.all([mkdir(realWs), mkdir(outside)])
+    await symlink(realWs, linkWs, 'dir')
+    await symlink(outside, join(realWs, 'escape'), 'dir')
+
+    const writeCtx = { workspace: linkWs, sandboxMode: 'workspace-write' as const }
+    const readCtx = { workspace: linkWs, sandboxMode: 'read-only' as const }
+
+    // Dual-path bypass attempts are rejected regardless of key order.
+    expect(decideSdkBuiltinSandbox('Grep', { pattern: 'root', file_path: join(linkWs, 'ok.ts'), path: '/etc' }, readCtx))
+      .toMatchObject({ allow: false, message: expect.stringContaining('/etc') })
+    expect(decideSdkBuiltinSandbox('Glob', { pattern: '**/*.ts', file_path: join(linkWs, 'ok.ts'), path: '/etc' }, readCtx))
+      .toMatchObject({ allow: false, message: expect.stringContaining('/etc') })
+    expect(decideSdkBuiltinSandbox('Read', { file_path: join(linkWs, 'ok.ts'), path: '/etc/passwd' }, readCtx))
+      .toMatchObject({ allow: false, message: expect.stringContaining('/etc/passwd') })
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(linkWs, 'ok.ts'), path: '/etc/evil' }, writeCtx))
+      .toMatchObject({ allow: false, message: expect.stringContaining('/etc/evil') })
+    expect(decideSdkBuiltinSandbox('NotebookEdit', { file_path: join(linkWs, 'ok.ipynb'), notebook_path: '/etc/evil.ipynb' }, writeCtx))
+      .toMatchObject({ allow: false, message: expect.stringContaining('/etc/evil.ipynb') })
+    // Missing canonical key fails closed for required-path tools.
+    expect(decideSdkBuiltinSandbox('Write', { path: join(linkWs, 'ok.ts') }, writeCtx))
+      .toMatchObject({ allow: false })
+    expect(decideSdkBuiltinSandbox('NotebookRead', {}, readCtx))
+      .toMatchObject({ allow: false })
+    // Non-string path value fails closed.
+    expect(decideSdkBuiltinSandbox('Grep', { pattern: 'x', path: ['/etc'] }, readCtx))
+      .toMatchObject({ allow: false })
+
+    // Symlinked workspace root accepts both lexical and physical paths inside it,
+    // while still rejecting traversal and symlink escapes.
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(linkWs, 'inside.ts') }, writeCtx)).toBeNull()
+    expect(decideSdkBuiltinSandbox('Read', { file_path: join(realpathSync(realWs), 'inside.ts') }, readCtx)).toBeNull()
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(linkWs, '..', 'outside', 'bad.ts') }, writeCtx))
+      .toMatchObject({ allow: false })
+    expect(decideSdkBuiltinSandbox('Write', { file_path: join(linkWs, 'escape', 'bad.ts') }, writeCtx))
+      .toMatchObject({ allow: false })
   })
 
   test('denies unknown SDK tools even in danger-full-access mode', () => {
@@ -679,6 +624,5 @@ describe('AgentSdkRuntime.runTurn', () => {
     })
     expect(JSON.stringify(traces)).not.toContain('session_missing')
   })
-
 
 })

@@ -183,6 +183,7 @@ export function createServerRuntimeComposition(
   const roomComposition = createRuntimeRoomComposition({
     options: () => config.activeOptions,
     services: { threads: threadService, threadStore: stores.threadStore, eventBus,
+      githubPatrolRead: model.githubApp?.service.readPatrol,
       artifacts: artifactStore, modelCapabilities: core.modelCapabilities,
       memoryStore: services.memoryStore, memoryEnabled: () => config.activeOptions.capabilities?.memory?.enabled !== false,
       turns: turnService, sessions: sessionStore, approvals: approvalGate, inputs: userInputGate,
@@ -653,6 +654,7 @@ export function createServerRuntimeComposition(
         () => services.mcpProviders.close(),
         () => services.gmail.dispose(),
         () => model.githubApp?.service.dispose(),
+        () => model.xGrok.dispose(),
         () => model.gmailLocalModel?.dispose(),
         () => migrationService.shutdown(),
         () => migrationImportService.shutdown(),

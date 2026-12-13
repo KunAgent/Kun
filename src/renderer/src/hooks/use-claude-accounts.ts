@@ -1,17 +1,24 @@
 import { useEffect, useState } from 'react'
-import { loadClaudeAccounts, refreshClaudeAccountModels, useHarnessStore } from '../store/harness-store'
+import { loadClaudeAccountModelDetails, loadClaudeAccounts, refreshClaudeAccountModels, useHarnessStore } from '../store/harness-store'
 
-export function useClaudeAccounts(enabled: boolean) {
+export function useClaudeAccounts(enabled: boolean, selectedAccountId?: string) {
   const accounts = useHarnessStore((state) => state.claudeAccounts)
+  const account = accounts?.find((entry) => entry.id === selectedAccountId)
   useEffect(() => {
     if (enabled && !accounts) void loadClaudeAccounts()
   }, [enabled, accounts])
+  useEffect(() => {
+    if (enabled && account && account.enabled !== false && account.credentialStatus === 'ready' && !account.modelInfo) {
+      // Older runtimes only provide the saved list. The explicit refresh reports probe errors.
+      void loadClaudeAccountModelDetails(account.id).catch(() => undefined)
+    }
+  }, [enabled, account])
   return accounts
 }
 
 /** A named account has its own model list even while the CLI is signed in. */
 export function useClaudeAccountModels(accountId: string | undefined) {
-  const accounts = useClaudeAccounts(Boolean(accountId))
+  const accounts = useClaudeAccounts(Boolean(accountId), accountId)
   const listError = useHarnessStore((state) => state.claudeAccountsError)
   const [request, setRequest] = useState<{ id: string; loading: boolean; error?: string }>()
   const active = request?.id === accountId ? request : undefined

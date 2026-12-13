@@ -37,6 +37,8 @@ export type ToolPresentation = {
   /** True only while an individually cancellable runtime handle is registered. */
   canCancel: boolean
   source?: 'native' | 'acp' | 'legacy'
+  /** Opaque ID shared by native tool calls admitted to one parallel dispatch batch. */
+  parallelBatchId?: string
   title?: string
   name?: string
   server?: string

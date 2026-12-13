@@ -10,6 +10,7 @@ import { shellSpawnEnv } from '../adapters/tool/builtin-shell-utils.js'
 import { reportLanguage, type ReportLanguage } from './user-report.js'
 import { captureReviewRevision } from '../workspace-tasks/review-revision.js'
 import { reviewRevisionValidity } from '../contracts/review-revision.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 /**
  * Host-originated quality checks: the approved `worktree.checks`
@@ -204,6 +205,3 @@ function say(language: ReportLanguage, zh: string, en: string): string {
   return language === 'zh' ? zh : en
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

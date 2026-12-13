@@ -1,12 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, realpath, rm, stat } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
-import { z } from 'zod'
-import { AtomicJsonFile } from '../extensions/atomic-json.js'
-import { extensionWorkspaceKey } from '../extensions/paths.js'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
-import { type ExtensionMediaHandleService, MediaHandleModeSchema, MediaHandleSourceSchema, MediaHandleLifecycleSchema, FileIdentitySchema, StoredMediaHandleSchema, MediaHandleDocumentSchema, type StoredMediaHandle, type MediaHandleMode, type MediaHandleSource, type MediaHandleLifecycle, type FileIdentity, type MediaHandleProjection, type ResolvedMediaHandle, type MediaOutputCompletionTransaction, type PendingMediaOutputTransaction, type CompletedMediaOutputRecovery, ExtensionMediaHandleError, type RegisterMediaHandleInput, type RegisterCacheMediaTargetInput, emptyDocument, resolveCandidate, outputCandidate, authorizeWorkspace, assertExtensionCacheTarget, ensureCacheParent, requirePermission, requireRecordAccess, canonicalExistingDirectory, assertWithinWorkspace, canonicalOutput, fileIdentityFromStat, serializableFileSystemIdentifier, statNumber, readIdentity, refreshIdentity, assertOwnedRecord, assertOwnedTransactionRecord, assertOwnedRecordIncludingRevoked, matchesFileIdentity, identifiesSameFile, project, deleteCachePaths, completionIdentity, boundedDisplayName, stripAsciiControl, inferMediaMime } from './extension-media-handle-service-core.js'
+import { type ExtensionMediaHandleService, type PendingMediaOutputTransaction, type CompletedMediaOutputRecovery, ExtensionMediaHandleError, emptyDocument, authorizeWorkspace, assertOwnedTransactionRecord, assertOwnedRecordIncludingRevoked, matchesFileIdentity } from './extension-media-handle-service-core.js'
 
 export const extensionMediaHandleServiceTransactionOperations = {
 /** Core-only recovery projection for an interrupted output reservation. */

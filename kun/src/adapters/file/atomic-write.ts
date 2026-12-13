@@ -40,8 +40,10 @@ export async function atomicWriteFile(
     } else {
       await writeFile(tmp, contents, { encoding: 'utf-8', mode: 0o600, signal: options.signal })
     }
+    let renamed = false
     try {
       await renameFileWithRetry(tmp, path, options.renameRetry, options.beforeCommit, options.signal)
+      renamed = true
     } catch (error) {
       if (options.allowDirectWriteFallback === false || !shouldFallbackToDirectWrite(error)) {
         throw error
@@ -51,11 +53,11 @@ export async function atomicWriteFile(
       await writeFile(path, contents, { encoding: 'utf-8', mode: 0o600, signal: options.signal })
     }
     if (options.durable) await syncDirectory(dirname(path))
+    if (!renamed) await rm(tmp, { force: true }).catch(() => undefined)
   } catch (error) {
     await rm(tmp, { force: true }).catch(() => undefined)
     throw describeAtomicWriteError(path, error)
   }
-  await rm(tmp, { force: true }).catch(() => undefined)
 }
 
 async function syncDirectory(path: string): Promise<void> {

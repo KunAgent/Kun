@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import { useChatStore } from '../../store/chat-store'
 import {
@@ -67,17 +67,24 @@ export function useComposerPromptEnhance(options: {
     agentLabel: options.agentLabel
   })
 
-  const { setInput, textareaRef, setCursor } = options
-  const replaceDraft = useCallback((text: string): void => {
+  const { activeThreadId, editable, input, setInput, textareaRef, setCursor } = options
+  const pendingSelection = useRef<{ text: string; threadId: typeof activeThreadId } | null>(null)
+  const replaceDraft = (text: string): void => {
+    pendingSelection.current = { text, threadId: activeThreadId }
     setInput(text)
-    window.requestAnimationFrame(() => {
-      const textarea = textareaRef.current
-      if (!textarea) return
-      textarea.focus()
-      textarea.setSelectionRange(text.length, text.length)
-      setCursor(text.length)
-    })
-  }, [setCursor, setInput, textareaRef])
+  }
+
+  useLayoutEffect(() => {
+    const selection = pendingSelection.current
+    if (!selection || state.running) return
+    pendingSelection.current = null
+    const textarea = textareaRef.current
+    if (!textarea || !editable || selection.threadId !== activeThreadId || selection.text !== input) return
+    // Return focus in the commit that unlocks the draft; otherwise Enter can still hit the toolbar button.
+    textarea.focus()
+    textarea.setSelectionRange(input.length, input.length)
+    setCursor(input.length)
+  }, [activeThreadId, editable, input, setCursor, state, textareaRef])
 
   const cancel = useCallback((): void => {
     const running = stateRef.current.running

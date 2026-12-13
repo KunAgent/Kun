@@ -1,11 +1,6 @@
 import { selectTabByKey } from '../lib/tab-list-navigation'
 import wasmUrl from '@extend-ai/react-xlsx/duke_sheets_wasm_bg.wasm?url'
-import {
-  setWasmSource,
-  useXlsxViewerController,
-  XlsxViewer,
-  type XlsxViewerController
-} from '@extend-ai/react-xlsx'
+import { setWasmSource, useXlsxViewerController, XlsxViewer } from '@extend-ai/react-xlsx'
 import { Check, Copy } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import i18n from '../i18n'

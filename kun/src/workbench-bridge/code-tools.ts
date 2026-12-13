@@ -95,8 +95,12 @@ export function workbenchCodeTools(threads: ThreadStore): LocalTool[] {
     define('list_code_harnesses', z.object({}).strict(), async (scope, _args, _toolCallId, signal) => {
       assertWorkbenchCapability(scope, 'code-read')
       if (!scope.bridge.harnesses) throw new Error('Code Agent discovery is unavailable in this runtime')
+      const defaultCodeRoute = scope.agent.policy.defaultCodeRoute
       return { output: { authority: REFERENCE, ...await scope.bridge.harnesses.list(signal, scope.capabilityCeiling),
-        note: 'Use an available model route as execution.model in create_code_task. Availability grants no permissions.' } }
+        ...(defaultCodeRoute ? { defaultCodeRoute } : {}),
+        note: defaultCodeRoute
+          ? 'Use an available model route as execution.model in create_code_task. When execution.model is omitted on a compatible task, defaultCodeRoute is used automatically. Availability grants no permissions.'
+          : 'Use an available model route as execution.model in create_code_task. Availability grants no permissions.' } }
     }),
     define('list_code_projects', z.object({}).strict(), async (scope) => {
       assertWorkbenchCapability(scope, 'code-read')
@@ -153,8 +157,16 @@ export function workbenchCodeTools(threads: ThreadStore): LocalTool[] {
       }
       if (input.execution?.goalTokenBudget !== undefined && input.goalTokenBudget !== undefined &&
         input.execution.goalTokenBudget !== input.goalTokenBudget) throw new Error('Goal token budgets must match')
-      const execution = input.execution ?? (input.executionMode ? { mode: input.executionMode,
+      const rawExecution = input.execution ?? (input.executionMode ? { mode: input.executionMode,
         ...(input.goalTokenBudget ? { goalTokenBudget: input.goalTokenBudget } : {}) } : undefined)
+      const preferredRoute = scope.agent.policy.defaultCodeRoute
+      const effectiveMode = rawExecution?.mode ?? (input.mode === 'plan' ? 'plan' : 'direct')
+      const effectiveOrchestration = rawExecution?.orchestration ?? 'direct'
+      const usePreferredRoute = Boolean(!rawExecution?.model && preferredRoute &&
+        (preferredRoute.harnessId === 'kun' || (effectiveMode === 'direct' && effectiveOrchestration === 'direct')))
+      const execution = usePreferredRoute
+        ? { ...rawExecution, mode: effectiveMode, model: { ...preferredRoute! } }
+        : rawExecution
       const request = await validateExecution(scope.bridge, scope.roomId, {
         title: input.title, goal: input.goal, ...(input.acceptance ? { acceptance: input.acceptance } : {}),
         workspaceRoot: root, mode: input.mode, isolation: input.isolation, report: input.report,

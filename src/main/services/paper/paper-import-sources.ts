@@ -14,7 +14,9 @@ export async function paperImportSources(settings: AppSettingsV1, workspaceRoot:
     try {
       const canonical = await canonicalPath(resolve(expandHomePath(root)))
       const papersAbs = await resolveTargetPathWithinWorkspace(papersDir, canonical)
-      if (!sources.some((source) => source.workspaceRoot === canonical)) sources.push({ workspaceRoot: canonical, papersAbs })
+      const sameRoot = (a: string, b: string): boolean =>
+        process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+      if (!sources.some((source) => sameRoot(source.workspaceRoot, canonical))) sources.push({ workspaceRoot: canonical, papersAbs })
     } catch {
       // Unavailable legacy sources do not create replacement directories.
     }

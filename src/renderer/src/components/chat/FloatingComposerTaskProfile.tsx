@@ -10,24 +10,26 @@ import {
   Grid3X3,
   Hexagon,
   Image,
-  Layers3,
-  LayoutGrid,
-  LockKeyhole,
   Monitor,
   Palette,
   PanelsTopLeft,
-  Settings2,
   ShoppingBag,
-  Smartphone,
-  Sparkles,
   SquareStack,
   Triangle,
-  Zap,
   type LucideIcon
 } from 'lucide-react'
+import {
+  KubaiLayers as Layers3,
+  KubaiLayoutGrid as LayoutGrid,
+  KubaiSliders as Settings2,
+  KubaiSmartphone as Smartphone,
+  KubaiSparkles as Sparkles,
+  KubaiZap as Zap
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { DESIGN_SYSTEM_PRESETS, type DesignSystemPreset } from '@shared/app-settings'
 import { DESIGN_SYSTEM_DISPLAY } from '../../design/design-context'
+import { DesignPatternControl } from '../design/DesignPatternControl'
 import type { DesignPresetSource } from '../../agent/design-task-profile'
 import {
   FloatingComposerProfileSelect,
@@ -233,6 +235,9 @@ function DesignProfileSummary({
               ? (preset) => onProfileChange({ preset })
               : undefined}
           />
+          {effectiveOutputMedium === 'html' && (
+            <DesignPatternControl disabled={disabled} profileLocked={profileLocked} />
+          )}
           {profile.presetSource === 'root-design-md' ? (
             <div
               className="flex min-w-0 items-center gap-1.5 rounded-xl border border-ds-border-muted bg-ds-surface-subtle px-2.5 py-1.5 text-[11.5px] font-medium text-ds-muted"
@@ -510,7 +515,6 @@ export function FloatingComposerTaskProfile({
   onConfigureImageGeneration
 }: Props): ReactElement {
   const { t } = useTranslation('common')
-  const profileControlsDisabled = disabled || profileLocked
   const profileImmutable = locked || profileLocked
   const imageGenerationStateKnown = imageGenerationEnabled !== undefined
   const imageGenerationFeatureEnabled = imageGenerationEnabled ?? imageGenerationAvailable

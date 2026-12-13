@@ -6,7 +6,8 @@ import {
   registerOptions,
   resetAppIpcHandlerTestState,
   settings,
-  settingsWithPlaintextModelCredentials
+  settingsWithPlaintextModelCredentials,
+  trustedWorkbenchFixture
 } from './register-app-ipc-handlers.test-support'
 import {
   afterEach,
@@ -49,12 +50,14 @@ describe('registerAppIpcHandlers settings and approvals', () => {
   it('initializes and opens only the fixed settings configuration file', async () => {
     const loaded = settings()
     const store = { load: vi.fn(async () => loaded), save: vi.fn(async () => undefined) }
+    const wb = trustedWorkbenchFixture()
     registerAppIpcHandlers(registerOptions({
       store: store as never,
+      getMainWindow: wb.getMainWindow,
       resolveSettingsConfigPath: () => '/private/Kun/kun-settings.json'
     }))
 
-    await expect(handlers.get('settings:open-config-file')?.({})).resolves.toEqual({ ok: true })
+    await expect(handlers.get('settings:open-config-file')?.(wb.trustedEvent)).resolves.toEqual({ ok: true })
     expect(store.save).toHaveBeenCalledWith(loaded)
     expect(electronMock.openPath).toHaveBeenCalledWith('/private/Kun/kun-settings.json')
   })
@@ -62,9 +65,10 @@ describe('registerAppIpcHandlers settings and approvals', () => {
   it('reports failures while opening the settings configuration file', async () => {
     electronMock.openPath.mockResolvedValueOnce('No application can open this file')
     const store = { load: vi.fn(async () => settings()), save: vi.fn(async () => undefined) }
-    registerAppIpcHandlers(registerOptions({ store: store as never }))
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ store: store as never, getMainWindow: wb.getMainWindow }))
 
-    await expect(handlers.get('settings:open-config-file')?.({})).resolves.toEqual({
+    await expect(handlers.get('settings:open-config-file')?.(wb.trustedEvent)).resolves.toEqual({
       ok: false,
       message: 'No application can open this file'
     })
@@ -72,19 +76,21 @@ describe('registerAppIpcHandlers settings and approvals', () => {
 
   it('rejects invalid settings patches at the handler boundary', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
+    const wb = trustedWorkbenchFixture()
 
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
 
     const handler = handlers.get('settings:set')
     expect(handler).toBeTypeOf('function')
     await expect(
-      handler?.({}, { agents: { kun: { mysteryFlag: true } } })
+      handler?.(wb.trustedEvent, { agents: { kun: { mysteryFlag: true } } })
     ).rejects.toThrow(/Invalid payload for settings:set/)
     expect(applySettingsPatch).not.toHaveBeenCalled()
   })
 
   it('passes the conversation visualization toggle through settings:set', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
+    const wb = trustedWorkbenchFixture()
     const payload = {
       agents: {
         kun: {
@@ -94,20 +100,21 @@ describe('registerAppIpcHandlers settings and approvals', () => {
         }
       }
     }
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
 
-    await expect(handlers.get('settings:set')?.({}, payload)).resolves.toEqual(settings())
+    await expect(handlers.get('settings:set')?.(wb.trustedEvent, payload)).resolves.toEqual(settings())
     expect(applySettingsPatch).toHaveBeenCalledWith(payload)
   })
 
   it('includes the Zod path when settings:set rejects an empty primary model', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
+    const wb = trustedWorkbenchFixture()
 
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
 
     const handler = handlers.get('settings:set')
     await expect(
-      handler?.({}, { agents: { kun: { model: '' } } })
+      handler?.(wb.trustedEvent, { agents: { kun: { model: '' } } })
     ).rejects.toThrow(/Invalid payload for settings:set: agents\.kun\.model: Too small/)
     expect(applySettingsPatch).not.toHaveBeenCalled()
   })
@@ -133,10 +140,11 @@ describe('registerAppIpcHandlers settings and approvals', () => {
     const original = JSON.stringify(persisted)
     const applySettingsPatch = vi.fn(async () => persisted)
     const saveSettingsPatch = vi.fn(async () => persisted)
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch, saveSettingsPatch }))
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, saveSettingsPatch, getMainWindow: wb.getMainWindow }))
 
-    const setResult = await handlers.get('settings:set')?.({}, { theme: 'dark' })
-    const saveResult = await handlers.get('settings:save-silent')?.({}, { locale: 'zh' })
+    const setResult = await handlers.get('settings:set')?.(wb.trustedEvent, { theme: 'dark' })
+    const saveResult = await handlers.get('settings:save-silent')?.(wb.trustedEvent, { locale: 'zh' })
 
     expectRendererModelCredentialsRedacted(setResult)
     expectRendererModelCredentialsRedacted(saveResult)
@@ -231,21 +239,24 @@ describe('registerAppIpcHandlers settings and approvals', () => {
     const root = mkdtempSync(join(tmpdir(), 'kun-workspace-exists-'))
     const filePath = join(root, 'not-a-directory')
     writeFileSync(filePath, 'file', 'utf8')
-    registerAppIpcHandlers(registerOptions())
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
 
     const handler = handlers.get('workspace:directory-exists')
     expect(handler).toBeTypeOf('function')
-    await expect(handler?.({}, root)).resolves.toBe(true)
-    await expect(handler?.({}, filePath)).resolves.toBe(false)
-    await expect(handler?.({}, join(root, 'missing'))).resolves.toBe(false)
+    await expect(handler?.(wb.trustedEvent, root)).resolves.toBe(true)
+    await expect(handler?.(wb.trustedEvent, filePath)).resolves.toBe(false)
+    await expect(handler?.(wb.trustedEvent, join(root, 'missing'))).resolves.toBe(false)
+    await expect(handler?.(wb.untrustedEvent, root)).rejects.toThrow(/trusted workbench frame/)
 
     rmSync(root, { recursive: true, force: true })
   })
 
   it('passes valid settings patches through to applySettingsPatch', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
+    const wb = trustedWorkbenchFixture()
 
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
 
     const payload = {
       theme: 'dark' as const,
@@ -256,13 +267,14 @@ describe('registerAppIpcHandlers settings and approvals', () => {
       }
     }
     const handler = handlers.get('settings:set')
-    await expect(handler?.({}, payload)).resolves.toEqual(settings())
+    await expect(handler?.(wb.trustedEvent, payload)).resolves.toEqual(settings())
     expect(applySettingsPatch).toHaveBeenCalledWith(payload)
   })
 
   it('accepts ChatGPT subscription service tiers at the settings boundary', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
     const payload = {
       provider: {
         providers: [{
@@ -277,13 +289,14 @@ describe('registerAppIpcHandlers settings and approvals', () => {
       }
     }
 
-    await expect(handlers.get('settings:set')?.({}, payload)).resolves.toEqual(settings())
+    await expect(handlers.get('settings:set')?.(wb.trustedEvent, payload)).resolves.toEqual(settings())
     expect(applySettingsPatch).toHaveBeenCalledWith(payload)
   })
 
   it('accepts strict multi-account provider source metadata with routing settings', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
     const payload = {
       provider: {
         providers: [{
@@ -301,15 +314,16 @@ describe('registerAppIpcHandlers settings and approvals', () => {
       }
     }
 
-    await expect(handlers.get('settings:set')?.({}, payload)).resolves.toEqual(settings())
+    await expect(handlers.get('settings:set')?.(wb.trustedEvent, payload)).resolves.toEqual(settings())
     expect(applySettingsPatch).toHaveBeenCalledWith(payload)
   })
 
   it('preserves project grants instead of accepting them through generic settings writes', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
 
-    await handlers.get('settings:set')?.({}, {
+    await handlers.get('settings:set')?.(wb.trustedEvent, {
       agents: {
         kun: {
           model: 'next-model',

@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron'
+import { errorMessage } from '../../../kun/src/shared/value-utils'
 
 const UI_PLUGIN_THEME_STYLE_ID = 'kun-ui-plugin-theme-cdp'
 const UI_PLUGIN_THEME_MARKER_ATTRIBUTE = 'data-ui-plugin-cdp'
@@ -58,10 +59,6 @@ function buildRuntimeEvaluateExpression(payload: UiPluginThemePayload): string {
   // Double JSON encoding makes the argument one inert string literal even if
   // a generated CSS value contains quotes, newlines, or </style> text.
   return `(${UI_PLUGIN_THEME_RUNTIME_SOURCE})(${JSON.stringify(payloadJson)})`
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 export type UiPluginCdpThemeControllerOptions = {

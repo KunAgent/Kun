@@ -1,4 +1,5 @@
 import { paperResourceKey } from './paper-resource-key'
+import { matchMobilePaperLibrary } from './mobile-paper-library-root'
 
 const STORAGE_KEY = 'kun.mobile.paper.resource-routes'
 const MAX_ROUTES = 200
@@ -26,5 +27,7 @@ export function rememberMobilePaperRoute(root: string, unitDir: string): string 
 
 export function readMobilePaperRoute(key: string, libraries: readonly string[]): MobilePaperRoute | null {
   const route = readRoutes().find((item) => item.key === key)
-  return route && libraries.includes(route.root) ? route : null
+  if (!route) return null
+  const matched = matchMobilePaperLibrary(libraries, route.root)
+  return matched ? route : null
 }

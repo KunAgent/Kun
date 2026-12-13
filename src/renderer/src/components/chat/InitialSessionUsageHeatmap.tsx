@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { AlertCircle, ChevronDown, ChevronUp, Loader2, RefreshCw, Sparkles } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
+import { KubaiRefresh as RefreshCw } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   formatCompactNumber,
@@ -120,7 +120,7 @@ export function InitialSessionUsageHeatmap({
   const [rangeKey, setRangeKey] = useState<UsageRangeKey>('all')
   const [modelUsageEnabled, setModelUsageEnabled] = useState(false)
   const state = useDailyUsageState(true, refreshKey, USAGE_RANGE_DAYS.all)
-  const modelState = useModelUsageState(modelUsageEnabled, `${refreshKey}:${rangeKey}`, USAGE_RANGE_DAYS[rangeKey], 'all')
+  const modelState = useModelUsageState(modelUsageEnabled, refreshKey, USAGE_RANGE_DAYS[rangeKey], 'all')
 
   return (
     <InitialSessionUsageHeatmapView

@@ -2,6 +2,7 @@ import { MemoryRelationResult, type MemoryRelationCommand } from '../contracts/m
 import { MemoryRelationContextResult, emptyMemoryRelationContext, type MemoryRelationContextRequest } from '../contracts/memory-working-context.js'
 import { MemoryErasureIncompleteError } from '../memory/memory-erasure-error.js'
 import { MemoryLifecycleResult, MemoryHistoryResult, type MemoryLifecycleRequest } from '../contracts/memory-lifecycle.js'
+import { ImpactSnapshot, type ImpactQuery } from '../memory/memory-impact.js'
 import { MemoryRevisionConflictError } from '../memory/memory-revisions.js'
 import type { PendingMemoryCandidate } from '../contracts/memory-distillation-runtime.js'
 import { MemoryDistillationCommitResult } from '../contracts/memory-distillation-storage.js'
@@ -49,6 +50,10 @@ export class ManagerRemoteMemoryStore implements MemoryStore {
     const result = MemoryDistillationCommitResult.parse(await this.call('commitDistillation', candidate))
     if (!result.ok) throw new MemoryDistillationConflictError(result.conflict)
     return result.record
+  }
+
+  async previewImpact(query: ImpactQuery): Promise<ImpactSnapshot> {
+    return ImpactSnapshot.parse(await this.call('previewImpact', query))
   }
 
   async erasureReceipt(operationId: string): Promise<string[]> {

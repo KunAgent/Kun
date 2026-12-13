@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Shapes } from 'lucide-react'
+import { KubaiShapes as Shapes } from '../icons/kubai-main-icons'
 import { useChatStore } from '../../store/chat-store'
 import { useArtifactLibraryStore, openArtifactsPage } from '../../artifacts/artifact-library-store'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'

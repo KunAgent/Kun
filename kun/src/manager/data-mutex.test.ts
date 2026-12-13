@@ -52,6 +52,19 @@ describe('withManagerDataMutex', () => {
     expect(operations).toEqual(['acquire', 'release'])
   })
 
+  it.each(['acquire', 'commit-begin'])('rejects an already expired %s response before the callback runs', async (step) => {
+    stubManagerEnv()
+    vi.stubGlobal('fetch', managerFetch(async (operation) => {
+      if (operation === 'acquire') return jsonResponse({ acquired: true, lease: lease(step === 'acquire' ? -1 : 10) })
+      if (operation === 'commit-begin') return commitResponse(-1)
+      return releaseResponse()
+    }))
+    const effect = vi.fn(async () => 'must not run')
+    await expect(withManagerDataMutex('late-grant', (context) => step === 'acquire' ? effect() : context.withCommit(effect)))
+      .rejects.toThrow(/expired/)
+    expect(effect).not.toHaveBeenCalled()
+  })
+
   it('waits on rejected admission without replaying the operation or its commit', async () => {
     vi.useFakeTimers()
     stubManagerEnv()

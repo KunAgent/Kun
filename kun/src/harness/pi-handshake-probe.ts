@@ -15,6 +15,7 @@ import {
 } from './harness-secret-env.js'
 import { ACP_READINESS_TIMEOUT_MS } from './acp-readiness-probe.js'
 import { raceProbeAbort } from './probe-abort.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 export type PiHandshakeProbeDeps = {
   spawn?: HarnessSpawnFn
@@ -24,10 +25,6 @@ export type PiHandshakeProbeDeps = {
   /** Read the locally available model catalog without sending a prompt. */
   includeModels?: boolean
   resolveSecretEnv?: HarnessSecretRefResolver
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** Never throws: every failure mode maps to `ok:false` + a short detail. */

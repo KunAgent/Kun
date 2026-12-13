@@ -10,7 +10,7 @@ import { makeToolResultItem } from '../../domain/item.js'
 import { CapabilityRegistry } from './capability-registry.js'
 import { runPostToolUseHooks, runPreToolUseHooks, type PostToolUseOutcome, type PreToolUseOutcome } from '../../hooks/hook-engine.js'
 import type { ResolvedHook } from '../../hooks/hook-engine.js'
-import { normalizeRateLimitedToolOutput } from './tool-rate-limit.js'
+import { isStructuredChildToolOutput, normalizeRateLimitedToolOutput } from './tool-rate-limit.js'
 import { normalizeReadTrackerOptions, ReadTracker } from './read-tracker.js'
 import { effectiveSandboxMode, externalWriteTargetsForApproval, isUnattendedRoomRead, isWorkspaceApprovalCommandTool, sandboxBlockForTool, type SandboxBlock } from './sandbox-policy.js'
 import { createToolOperationIdentity, ToolOperationJournal } from '../../reliability/operation-journal.js'
@@ -474,7 +474,9 @@ export class LocalToolHost implements ToolHost {
         approved: true
       }
     }
-    const rateLimited = normalizeRateLimitedToolOutput(hookedResult.output)
+    const rateLimited = activeCall.toolName === 'fast_context' || activeCall.toolName === 'delegate_task' || isStructuredChildToolOutput(hookedResult.output)
+      ? { output: hookedResult.output, isError: false, rateLimited: false }
+      : normalizeRateLimitedToolOutput(hookedResult.output)
     let output = rateLimited.rateLimited ? rateLimited.output : hookedResult.output
     const isError = hookedResult.isError || rateLimited.isError
     this.readTracker.observeToolResult({

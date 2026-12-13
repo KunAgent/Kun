@@ -14,7 +14,8 @@ import {
   assertSafeUninstallPath,
   collectUninstallPaths,
   markExistingPaths,
-  resolveAppRemovalTarget
+  resolveAppRemovalTarget,
+  type UninstallAppRemovalTarget
 } from './paths'
 import { trustedRendererSenderIsCurrent } from '../renderer-trust-policy'
 import { trustedWorkbenchRendererUrl } from '../main-window'
@@ -65,12 +66,24 @@ export class UninstallController {
         platform: process.platform
       })
     )
-    const appRemoval = await resolveAppRemovalTarget({
-      execPath: this.options.getExecPath(),
-      isPackaged: this.options.isPackaged(),
-      platform: process.platform,
-      appImageEnv: this.options.getAppImageEnv?.()
-    })
+    let appRemoval: UninstallAppRemovalTarget
+    try {
+      appRemoval = await resolveAppRemovalTarget({
+        execPath: this.options.getExecPath(),
+        isPackaged: this.options.isPackaged(),
+        platform: process.platform,
+        appImageEnv: this.options.getAppImageEnv?.()
+      })
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('unsafe_uninstall_path:')) {
+        appRemoval = {
+          mode: 'none',
+          hint: 'The APPIMAGE path is unsafe or invalid. Only local data can be removed.'
+        }
+      } else {
+        throw error
+      }
+    }
     return {
       schemaVersion: 1,
       platform: process.platform,

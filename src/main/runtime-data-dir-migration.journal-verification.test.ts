@@ -3,29 +3,18 @@ import {
   mkdir,
   mkdtemp,
   readFile,
-  readdir,
-  readlink,
-  realpath,
   rm,
-  symlink,
   writeFile
 } from 'node:fs/promises'
-import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  canIgnoreRuntimeMigrationFsyncError,
   markCanonicalKunRuntimeMigrationRuntimeVerified,
-  retryRuntimeMigrationMutation,
   runCanonicalKunRuntimeDataMigration as runCanonicalKunRuntimeDataMigrationWithPreservation
 } from './runtime-data-dir-migration'
 
 const tempRoots: string[] = []
-const TEST_EXTENSION_ID = 'acme.demo'
-const TEST_EXTENSION_VERSION = '1.0.0'
-const TEST_TIMESTAMP = '2026-07-26T00:00:00.000Z'
 
 const runCanonicalKunRuntimeDataMigration = (
   input: Parameters<typeof runCanonicalKunRuntimeDataMigrationWithPreservation>[0]
@@ -67,100 +56,6 @@ async function writeThread(dataDir: string, id: string, title: string): Promise<
     'utf8'
   )
   await writeFile(join(threadDir, 'messages.jsonl'), '', 'utf8')
-}
-
-async function readSettingsDataDir(path: string): Promise<string> {
-  const settings = JSON.parse(await readFile(path, 'utf8'))
-  return settings.agents.kun.dataDir
-}
-
-async function isLinkTo(path: string, target: string): Promise<boolean> {
-  const stats = await lstat(path)
-  if (!stats.isSymbolicLink()) return false
-  // POSIX readlink preserves the absolute target supplied by the migrator.
-  return process.platform === 'win32' || (await readlink(path)) === target
-}
-
-function testExtensionManifest() {
-  return {
-    publisher: 'acme',
-    name: 'demo',
-    displayName: 'Demo',
-    version: TEST_EXTENSION_VERSION,
-    manifestVersion: 1,
-    apiVersion: '1.0.0',
-    engines: { kun: '*' },
-    main: 'dist/main.mjs',
-    activationEvents: ['onStartup'],
-    contributes: {},
-    permissions: [],
-    stateSchemaVersion: 0
-  }
-}
-
-function testExtensionRegistry(packagePath: string, developmentPath?: string) {
-  const manifest = testExtensionManifest()
-  return {
-    schemaVersion: 1,
-    revision: 7,
-    updatedAt: TEST_TIMESTAMP,
-    extensions: {
-      [TEST_EXTENSION_ID]: {
-        id: TEST_EXTENSION_ID,
-        selectedVersion: TEST_EXTENSION_VERSION,
-        globallyEnabled: false,
-        workspaceEnablement: {},
-        workspacePermissionGrants: {},
-        versions: {
-          [TEST_EXTENSION_VERSION]: {
-            version: TEST_EXTENSION_VERSION,
-            packagePath,
-            archiveSha256: 'a'.repeat(64),
-            integrity: { algorithm: 'sha256', files: {} },
-            source: { type: 'local', locator: 'fixture.kunx' },
-            signatureStatus: 'unsigned',
-            requestedPermissions: [],
-            grantedPermissions: [],
-            installedAt: TEST_TIMESTAMP,
-            manifest,
-            mutable: false
-          }
-        },
-        ...(developmentPath
-          ? {
-              development: {
-                path: developmentPath,
-                source: { type: 'development', locator: developmentPath },
-                digest: 'b'.repeat(64),
-                manifest,
-                requestedPermissions: [],
-                grantedPermissions: [],
-                registeredAt: TEST_TIMESTAMP,
-                reloadedAt: TEST_TIMESTAMP,
-                generation: 1,
-                mutable: true
-              }
-            }
-          : {}),
-        useDevelopment: false
-      }
-    }
-  }
-}
-
-async function writeExtensionRegistry(
-  dataDir: string,
-  packagePath: string,
-  developmentPath?: string
-): Promise<{ path: string; document: ReturnType<typeof testExtensionRegistry>; raw: string }> {
-  const registryPath = join(dataDir, 'extensions', 'registry.json')
-  const document = testExtensionRegistry(packagePath, developmentPath)
-  const raw = `${JSON.stringify(document, null, 2)}\n`
-  await mkdir(join(dataDir, 'extensions', TEST_EXTENSION_ID, TEST_EXTENSION_VERSION), {
-    recursive: true
-  })
-  await writeFile(registryPath, raw, 'utf8')
-  return { path: registryPath, document, raw }
 }
 
 afterEach(async () => {

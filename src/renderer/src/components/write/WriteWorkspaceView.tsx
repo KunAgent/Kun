@@ -9,15 +9,11 @@ import { WriteExportToast } from './WriteExportToast'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { saveWorkDocumentExplicitly } from '../../product-analytics/work'
-import { FileCode2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WriteExportFormat } from '@shared/write-export'
 import { useChatStore } from '../../store/chat-store'
-import { formatWorkspacePickerError } from '../../lib/format-workspace-picker-error'
 import {
   useWriteWorkspaceStore,
-  type WritePreviewMode,
-  type WriteSaveStatus,
   writeBasenameFromPath,
   writeRelativeToWorkspace
 } from '../../write/write-workspace-store'

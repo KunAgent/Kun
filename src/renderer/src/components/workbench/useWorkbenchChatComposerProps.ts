@@ -99,6 +99,7 @@ type UseWorkbenchChatComposerPropsInput = {
   updateComposerExecutionSettings: NonNullable<ComposerProps['onExecutionSettingsChange']>
   spawnSideConversation: (seedText: string) => void | Promise<unknown>
   openSideConversationDraft: () => void
+  openSideConversationsTab: () => void
   startNewSddRequirement: NonNullable<ComposerProps['onNewRequirement']>
 }
 
@@ -184,6 +185,7 @@ export function useWorkbenchChatComposerProps({
   updateComposerExecutionSettings,
   spawnSideConversation,
   openSideConversationDraft,
+  openSideConversationsTab,
   startNewSddRequirement
 }: UseWorkbenchChatComposerPropsInput): ComposerProps {
   const mounted = useRef(true)
@@ -198,6 +200,8 @@ export function useWorkbenchChatComposerProps({
     return runningUser?.kind === 'user' ? runningUser.meta : undefined
   })
   const restoreQueuedMessage = useChatStore((s) => s.restoreQueuedMessage)
+  const composerSpeedTier = useChatStore((s) => s.composerSpeedTier)
+  const setComposerSpeedTier = useChatStore((s) => s.setComposerSpeedTier)
   return useMemo(() => {
     const designTaskActive = route === 'chat' && !activeSddDraft && taskSurface === 'design'
     return ({
@@ -232,6 +236,8 @@ export function useWorkbenchChatComposerProps({
     composerModelGroups,
     composerReasoningEffort: route === 'chat' || route === 'claw' ? composerReasoningEffort : undefined,
     composerFastMode: route === 'chat' && !activeSddDraft ? composerFastMode : undefined,
+    composerSpeedTier: route === 'chat' && !activeSddDraft ? composerSpeedTier : undefined,
+    onComposerSpeedTierChange: route === 'chat' && !activeSddDraft ? setComposerSpeedTier : undefined,
     modelControlVariant: route === 'chat' && !activeSddDraft ? 'split' : 'combined',
     onComposerModelChange: (modelId, providerId) => {
       if (route === 'claw' && activeClawChannelId) {
@@ -319,7 +325,8 @@ export function useWorkbenchChatComposerProps({
         // Restore the frozen selection, not whichever provider is selected now.
         if (message.mode === 'agent' || message.mode === 'auto' || message.mode === 'plan') setComposerMode(message.mode)
         if (message.model?.trim()) setComposerModel(message.model.trim(), message.providerId)
-        setComposerFastMode(message.serviceTier === 'priority')
+        if (message.serviceTier === 'ultrafast') setComposerSpeedTier('ultrafast')
+        else setComposerFastMode(message.serviceTier === 'priority')
         if (message.reasoningEffort && setComposerReasoningEffort) {
           setComposerReasoningEffort(
             message.reasoningEffort as Parameters<NonNullable<typeof setComposerReasoningEffort>>[0]
@@ -373,9 +380,10 @@ export function useWorkbenchChatComposerProps({
     onBtwCommand: (seedText) => {
       if (seedText?.trim()) {
         void spawnSideConversation(seedText)
-        return
+      } else {
+        openSideConversationDraft()
       }
-      openSideConversationDraft()
+      if (activeThreadId) openSideConversationsTab()
     }
   })
   }, [
@@ -419,6 +427,8 @@ export function useWorkbenchChatComposerProps({
     composerProviderId,
     composerReasoningEffort,
     composerFastMode,
+    composerSpeedTier,
+    setComposerSpeedTier,
     createThread,
     currentTurnOrchestration,
     disabledSkillIds,
@@ -438,6 +448,7 @@ export function useWorkbenchChatComposerProps({
     openGraphChild,
     openProvidersSettings,
     openSideConversationDraft,
+    openSideConversationsTab,
     pickComposerFileReferences,
     queuedMessages,
     removeComposerAttachment,

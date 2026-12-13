@@ -40,7 +40,17 @@ import { applyAcpSessionAgent } from './acp-session-agent.js'
 import { isAcpAuthenticationRequired } from './acp-authentication.js'
 import { AcpModelSelectionError, acpLegacyVariantModel, applyAcpSessionModel, parseAcpLegacyModels, type AcpLegacyModels } from './acp-legacy-models.js'
 import { applyAcpSessionSettings } from './acp-session-settings.js'
+import { boundedCommands } from './acp-session-state-bounds.js'
+import {
+  ObservedModelWindows,
+  shouldRebaseForShrinkingWindow as shouldRebaseWindow,
+  type ContextOccupancyHint
+} from '../shrinking-window-rebase.js'
 import type { HarnessSettingValues } from '../../contracts/harness-session-settings.js'
+
+export type AcpSessionCommand = { name: string; description?: string; inputHint?: string }
+
+export type AcpContextOccupancyHint = ContextOccupancyHint
 
 /** Per-turn input the runtime hands to the session manager. */
 export type AcpSessionRequest = AcpContinuationContext & {
@@ -67,6 +77,8 @@ export type AcpSessionRequest = AcpContinuationContext & {
   items: readonly TurnItem[]
   /** Revalidate after coordinator awaits and before starting/resuming a session. */
   validateLaunch?: () => Promise<unknown>
+  /** Lazy lookup used only when switching to another model on the same ACP session. */
+  loadLatestContextSnapshot?: () => Promise<AcpContextOccupancyHint | null | undefined>
 }
 
 export type AcpSessionHandle = {
@@ -92,6 +104,12 @@ export type AcpSessionHandle = {
   models?: AcpLegacyModels
   /** Agent sent available_commands_update at least once (capability fact). */
   sawAvailableCommands?: boolean
+  /** Agent sent `usage_update` with positive `size` on this session. */
+  sawUsageTelemetry?: boolean
+  /** Latest bounded slash-command catalog received on this session. */
+  availableCommands?: AcpSessionCommand[]
+  /** Mode id observed in `current_mode_update` before `modes` was hydrated. */
+  pendingModeId?: string
   /** Detach the per-turn update sink registered via ensureSession. */
   detach(): void
 }
@@ -107,8 +125,35 @@ const SESSION_REQUEST_TIMEOUT_MS = 30_000
 
 export class AcpSessionManager {
   private readonly live = new WeakMap<AcpConnection, Map<string, AcpSessionHandle>>()
+  private readonly modelWindows = new ObservedModelWindows()
 
   constructor(private readonly deps: AcpSessionManagerDeps) {}
+
+  /** Record the Agent-reported window size for `(harnessId, model)` so live facts beat static fallbacks. */
+  observeModelWindow(harnessId: string, model: string | undefined, windowTokens: number): void {
+    this.modelWindows.observe(harnessId, model, windowTokens)
+  }
+
+  private knownModelWindow(harnessId: string, model: string | undefined): number | undefined {
+    const observed = this.modelWindows.get(harnessId, model)
+    if (observed) return observed
+    const fallback = providerModule(harnessId)?.acp?.contextWindowTokens?.(model)
+    return typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0
+      ? Math.trunc(fallback)
+      : undefined
+  }
+
+  private shouldRebaseForShrinkingWindow(ctx: AcpSessionRequest): Promise<boolean> {
+    return shouldRebaseWindow({
+      threadId: ctx.threadId,
+      providerKind: 'acp',
+      providerId: ctx.harnessId,
+      requestedModel: ctx.model,
+      targetWindow: this.knownModelWindow(ctx.harnessId, ctx.model),
+      store: this.deps.coordinator.store,
+      loadLatestContextSnapshot: ctx.loadLatestContextSnapshot
+    })
+  }
 
   /**
    * Create or resume the ACP session for this turn. `sink` is the
@@ -124,6 +169,7 @@ export class AcpSessionManager {
   ): Promise<AcpSessionHandle> {
     const capabilities = conn.initResult?.agentCapabilities
     let preparedDiagnostic: HarnessContinuationPayload | undefined
+    const rebaseForWindow = await this.shouldRebaseForShrinkingWindow(ctx)
     const preparation = await this.deps.coordinator.prepare({
       threadId: ctx.threadId,
       route: {
@@ -133,8 +179,9 @@ export class AcpSessionManager {
         workspace: ctx.workspacePath,
         model: ctx.model ?? 'default',
         // applyConfigOptions sets the turn's model on live, loaded and fresh
-        // sessions alike, so a model change keeps the native session.
-        modelScope: 'session',
+        // sessions alike, so a model change keeps the native session — unless
+        // the current occupancy would immediately crowd or overflow a smaller target window.
+        modelScope: rebaseForWindow ? 'pinned' : 'session',
         capabilityFingerprint: delegatedCapabilityFingerprint(capabilities ?? {}),
         // All ACP agents accept more prompts on a live session. loadSession
         // only determines whether it can be restored after process exit.
@@ -208,7 +255,7 @@ export class AcpSessionManager {
         stage = 'session/load_result'
         const parsed = parseAcpResponse('session/load response', AcpLoadSessionResultSchema, raw)
         handle.configOptions = parsed.configOptions ?? handle.configOptions
-        handle.modes = parsed.modes ?? handle.modes
+        finalizeSessionModes(handle, parsed.modes)
         handle.models = parseAcpLegacyModels(parsed.models)
         handle.phase = 'ready'
         conn.registerSession(handle.sessionId, ctx.threadId)
@@ -277,12 +324,20 @@ export class AcpSessionManager {
   ): Promise<AcpSessionHandle> {
     await ctx.validateLaunch?.()
     const mcpSessionKey = randomUUID()
-    const raw = await conn.rpc.request(
-      ACP_AGENT_METHODS.sessionNew,
-      { cwd: ctx.workspacePath, mcpServers: ctx.sessionMcpServers?.(mcpSessionKey) ?? ctx.mcpServers ?? [] },
-      { timeoutMs: this.deps.sessionRequestTimeoutMs ?? SESSION_REQUEST_TIMEOUT_MS }
-    )
-    const parsed = parseAcpResponse('session/new response', AcpNewSessionResultSchema, raw)
+    const endPending = conn.beginPendingSession()
+    let parsed: ReturnType<typeof parseAcpResponse<typeof AcpNewSessionResultSchema>>
+    let earlyUpdates: Array<SessionUpdate | { sessionUpdate: string }>
+    try {
+      const raw = await conn.rpc.request(
+        ACP_AGENT_METHODS.sessionNew,
+        { cwd: ctx.workspacePath, mcpServers: ctx.sessionMcpServers?.(mcpSessionKey) ?? ctx.mcpServers ?? [] },
+        { timeoutMs: this.deps.sessionRequestTimeoutMs ?? SESSION_REQUEST_TIMEOUT_MS }
+      )
+      parsed = parseAcpResponse('session/new response', AcpNewSessionResultSchema, raw)
+      earlyUpdates = conn.takePendingSessionUpdates(parsed.sessionId)
+    } finally {
+      endPending()
+    }
     const handle: AcpSessionHandle = {
       sessionId: parsed.sessionId,
       mcpSessionKey,
@@ -290,11 +345,12 @@ export class AcpSessionManager {
       phase: 'ready',
       // Fresh agent session: the prompt carries the handoff brief (08).
       replayedHistory: true,
-      configOptions: parsed.configOptions,
-      modes: parsed.modes,
       models: parseAcpLegacyModels(parsed.models),
       detach: () => unsubscribe()
     }
+    for (const update of earlyUpdates) absorbLoadingUpdate(handle, update)
+    handle.configOptions = parsed.configOptions ?? handle.configOptions
+    finalizeSessionModes(handle, parsed.modes)
     const unsubscribe = conn.subscribeSession(parsed.sessionId, {
       onUpdate: (update) => { absorbLoadingUpdate(handle, update); sink?.(update) }
     })
@@ -435,12 +491,50 @@ function absorbLoadingUpdate(
     if (options) handle.configOptions = options
   } else if (update.sessionUpdate === 'current_mode_update') {
     const modeId = (update as CurrentModeUpdate).currentModeId
-    if (modeId && handle.modes) {
-      handle.modes = { ...handle.modes, currentModeId: modeId }
+    if (modeId) {
+      if (handle.modes) handle.modes = { ...handle.modes, currentModeId: modeId }
+      else handle.pendingModeId = modeId
     }
   } else if (update.sessionUpdate === 'available_commands_update') {
     handle.sawAvailableCommands = true
+    handle.availableCommands = boundedCommands(
+      (update as Extract<SessionUpdate, { sessionUpdate: 'available_commands_update' }>).availableCommands
+    )
   }
+}
+
+function finalizeSessionModes(
+  target: { modes?: AcpSessionModes | null; pendingModeId?: string },
+  parsedModes: AcpSessionModes | null | undefined
+): void {
+  const base = parsedModes ?? target.modes
+  const pending = target.pendingModeId
+  target.pendingModeId = undefined
+  if (
+    pending &&
+    base &&
+    (base.availableModes.length === 0 || base.availableModes.some((mode) => mode.id === pending))
+  ) {
+    target.modes = { ...base, currentModeId: pending }
+    return
+  }
+  target.modes = base
+}
+
+/** Merge pre-ready `session/new` notifications into a probed session snapshot. */
+export function mergeEarlyAcpSessionUpdates<
+  T extends { configOptions?: AcpConfigOption[] | null; modes?: AcpSessionModes | null }
+>(session: T, earlyUpdates: ReadonlyArray<SessionUpdate | { sessionUpdate: string }>): T & { configOptions?: AcpConfigOption[] | null; modes?: AcpSessionModes | null } {
+  if (!earlyUpdates.length) return session
+  const probeHandle: Pick<AcpSessionHandle, 'configOptions' | 'modes' | 'pendingModeId'> = {}
+  for (const update of earlyUpdates) {
+    absorbLoadingUpdate(probeHandle as AcpSessionHandle, update)
+  }
+  const merged = { ...session, configOptions: session.configOptions ?? probeHandle.configOptions }
+  const modeTarget = { modes: probeHandle.modes, pendingModeId: probeHandle.pendingModeId }
+  finalizeSessionModes(modeTarget, session.modes)
+  merged.modes = modeTarget.modes
+  return merged
 }
 
 /** Kun effort → candidate ACP option value ids, most preferred first. */

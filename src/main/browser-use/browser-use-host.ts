@@ -66,10 +66,6 @@ export function updateBrowserUseHostSettings(settings: AppSettingsV1): void {
   }
 }
 
-export function getBrowserUseManager(): BrowserUseManager | undefined {
-  return manager
-}
-
 export async function prepareBrowserUseHostForKunLaunch(
   settings?: AppSettingsV1
 ): Promise<

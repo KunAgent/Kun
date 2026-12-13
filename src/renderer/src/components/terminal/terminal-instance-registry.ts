@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS } from '@shared/terminal'
 import type { TerminalSettingsV1 } from '@shared/app-settings'
-import { defaultTerminalSettings } from '@shared/app-settings-terminal'
+import { defaultTerminalSettings, resolveTerminalTheme } from '@shared/app-settings-terminal'
 import { profileArgvCommandLine } from '@shared/app-settings-terminal-dock'
 import { getProvider } from '../../agent/registry'
 import { loadHarnesses } from '../../store/harness-store'
@@ -50,6 +50,8 @@ type SelectionListener = (text: string) => void
 type TerminalInstance = {
   spec: TerminalInstanceSpec
   term: Terminal
+  contrast: boolean
+  display: TerminalDisplay | null
   fit: FitAddon
   host: HTMLDivElement
   commands: ShellCommandTracker | null
@@ -69,7 +71,58 @@ type TerminalInstance = {
   selectionListeners: Set<SelectionListener>
 }
 
+type TerminalDisplay = {
+  cols: number
+  rows: number
+  alternate: boolean
+  contrast: boolean
+  mode: TerminalSettingsV1['colors']['colorMode']
+}
+
 const instances = new Map<string, TerminalInstance>()
+// Subscribers may mount before the pane creates its live instance.
+const displayListeners = new Map<string, Set<() => void>>()
+
+export function subscribeTerminalDisplay(id: string, listener: () => void): () => void {
+  const listeners = displayListeners.get(id) ?? new Set<() => void>()
+  displayListeners.set(id, listeners)
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) displayListeners.delete(id)
+  }
+}
+
+export function terminalDisplay(id: string): TerminalDisplay | null {
+  return instances.get(id)?.display ?? null
+}
+
+function publishDisplay(instance: TerminalInstance): void {
+  const { term, contrast, spec, display } = instance
+  const alternate = term.buffer.active.type === 'alternate'
+  const mode = contrast ? 'contrast' : config.settings.colors.colorMode
+  if (display && display.cols === term.cols && display.rows === term.rows && display.alternate === alternate &&
+      display.contrast === contrast && display.mode === mode) return
+  instance.display = { cols: term.cols, rows: term.rows, alternate, contrast, mode }
+  displayListeners.get(spec.ptySessionId)?.forEach((notify) => notify())
+}
+
+export function redrawTerminal(id: string): void {
+  const instance = instances.get(id)
+  if (!instance) return
+  refit(instance)
+  instance.term.refresh(0, instance.term.rows - 1)
+}
+
+export function setTerminalContrast(id: string, enabled: boolean): void {
+  const instance = instances.get(id)
+  if (!instance || instance.contrast === enabled) return
+  instance.contrast = enabled
+  applyBufferTheme(instance)
+  publishDisplay(instance)
+  redrawTerminal(id)
+}
+
 let config: TerminalRuntimeConfig = {
   settings: defaultTerminalSettings(),
   theme: {},
@@ -90,9 +143,33 @@ function terminalOptions(settings: TerminalSettingsV1) {
     lineHeight: settings.appearance.lineHeight,
     cursorStyle: settings.appearance.cursorStyle,
     cursorBlink: settings.appearance.cursorBlink,
+    // Monochrome maps indexed foregrounds AND backgrounds to the same ink.
+    // Let xterm restore readable text on filled TUI cells (e.g. Grok).
+    minimumContrastRatio: settings.colors.colorMode === 'none' ? 4.5 : 1,
     scrollback: settings.behavior.scrollback,
     macOptionIsMeta: settings.behavior.macOptionIsMeta
   } as const
+}
+
+// The flat monochrome palette erases TUI backgrounds, including box glyphs
+// excluded from xterm's contrast correction. Desaturate *after* rendering
+// the alternate buffer instead. Leave the normal shell palette untouched.
+function applyBufferTheme({ term, host, contrast }: TerminalInstance): void {
+  const { theme, settings } = config
+  if (contrast) {
+    host.style.filter = ''
+    term.options.minimumContrastRatio = 4.5
+    // The built-in contrast preset is opaque and independent of the app surface.
+    term.options.theme = resolveTerminalTheme({ ...settings.colors, colorMode: 'contrast' }, 'dark', '#000000')
+    return
+  }
+  term.options.minimumContrastRatio = settings.colors.colorMode === 'none' ? 4.5 : 1
+  const grayscale = settings.colors.colorMode === 'none' && term.buffer.active.type === 'alternate'
+  host.style.filter = grayscale ? 'grayscale(1)' : ''
+  term.options.theme = grayscale ? {
+    background: theme.background, foreground: theme.foreground, cursor: theme.cursor,
+    cursorAccent: theme.cursorAccent, selectionBackground: theme.selectionBackground
+  } : theme
 }
 
 /** Apply settings and theme to every live instance. */
@@ -100,7 +177,9 @@ export function configureTerminals(next: TerminalRuntimeConfig): void {
   config = next
   const options = terminalOptions(next.settings)
   for (const instance of instances.values()) {
-    Object.assign(instance.term.options, options, { theme: next.theme })
+    Object.assign(instance.term.options, options)
+    applyBufferTheme(instance)
+    publishDisplay(instance)
     if (instance.visible) refit(instance)
   }
 }
@@ -176,7 +255,7 @@ function createInstance(spec: TerminalInstanceSpec): TerminalInstance {
   attachTerminalClipboardKeys(term)
   term.open(host)
   const instance: TerminalInstance = {
-    spec, term, fit, host, commands: null,
+    spec, term, fit, host, commands: null, contrast: false, display: null,
     search: new TerminalSearchController(term, () => config.searchColors),
     disposers: [], container: null, resizeObserver: null, startToken: 0,
     visible: false, lastOutputAt: 0, prefilled: false, initialCommandSent: false, actualShell: null, runOnceTimer: null, kunOutput: '',
@@ -193,7 +272,12 @@ function createInstance(spec: TerminalInstanceSpec): TerminalInstance {
       }
     }
   }))
-  instance.disposers.push(() => links.dispose())
+  const bufferChange = term.buffer.onBufferChange(() => {
+    if (!instance.contrast && config.settings.colors.colorMode === 'none') applyBufferTheme(instance)
+    publishDisplay(instance)
+  })
+  const gridChange = term.onResize(() => publishDisplay(instance))
+  instance.disposers.push(() => links.dispose(), () => bufferChange.dispose(), () => gridChange.dispose())
   if (spec.pane.target.kind === 'local') {
     instance.commands = new ShellCommandTracker(term, {
       describeMark: (record) => config.describeMark(record),
@@ -357,6 +441,7 @@ export function ensureTerminalInstance(spec: TerminalInstanceSpec): void {
   }
   const instance = createInstance(spec)
   instances.set(spec.ptySessionId, instance)
+  publishDisplay(instance)
   if (!readSessionStatus(spec.ptySessionId)) updateSessionStatus(spec.ptySessionId, { phase: 'starting' })
   if (isPtyTarget(spec.pane.target)) {
     wirePty(instance, spec.pane.target)
@@ -463,6 +548,7 @@ export function disposeTerminal(ptySessionId: string, options: { killPty: boolea
   const instance = instances.get(ptySessionId)
   if (!instance) return
   instances.delete(ptySessionId)
+  displayListeners.get(ptySessionId)?.forEach((notify) => notify())
   instance.startToken += 1
   if (instance.runOnceTimer) clearTimeout(instance.runOnceTimer)
   for (const dispose of instance.disposers.splice(0)) {

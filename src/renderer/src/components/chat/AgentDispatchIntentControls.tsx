@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CircleStop, Hand, Loader2, Pause, Pencil, Play } from 'lucide-react'
+import { CircleStop, Loader2, Pause, Play } from 'lucide-react'
+import { KubaiHand as Hand, KubaiSquarePen as Pencil } from '../icons/kubai-main-icons'
 import type { AgentDispatchIntentView } from '@shared/agent-dispatch'
 import { useAgentDispatchIntent } from './use-agent-dispatch-intent'
+import { confirmDialog } from '../../lib/confirm-dialog'
 
 const ghost = 'inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50'
 const outline = 'inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border px-2.5 text-ds-ink hover:bg-ds-hover disabled:opacity-50'
 
 export function AgentDispatchIntentControls({ intentId, initial, onEdit, onChanged, onTakeover, readOnly = false,
-  showStatus = true, pausable = false }: {
+  showStatus = true, pausable = false, onStart, saving = false, picking = false, compact = false }: {
+  compact?: boolean
+  onStart?: () => void
+  saving?: boolean
+  picking?: boolean
   intentId: string
   initial?: AgentDispatchIntentView
   onEdit?: (intent: AgentDispatchIntentView) => Promise<void> | void
@@ -33,10 +39,16 @@ export function AgentDispatchIntentControls({ intentId, initial, onEdit, onChang
   const pending = ['pending_confirmation', 'countdown', 'paused'].includes(intent.state)
   const active = ['reviewing', 'queued', 'starting', 'uncertain', 'running', 'awaiting_parent', 'stopping'].includes(intent.state)
   const seconds = intent.deadline ? Math.max(0, Math.ceil((Date.parse(intent.deadline) - now) / 1000)) : 0
-  const primaryLabel = intent.state === 'paused' ? 'dispatchIntent.resume'
+  const primaryLabel = intent.state === 'paused' && !onStart ? 'dispatchIntent.resume'
     : intent.state === 'countdown' && intent.recommendation.permissionMode === 'full-access'
       ? 'dispatchIntent.startNow' : 'dispatchIntent.confirm'
   const run = async (action: 'start_now' | 'resume' | 'cancel' | 'takeover' | 'pause') => {
+    if (compact && intent.target && (action === 'cancel' || action === 'takeover')) {
+      const stop = action === 'cancel'
+      const ok = await confirmDialog(t(stop ? 'dispatchIntent.confirmStop' : 'dispatchIntent.confirmTakeover',
+        { title: intent.recommendation.title }), t(stop ? 'dispatchIntent.stopHint' : 'dispatchIntent.takeoverHint'))
+      if (!ok) return
+    }
     const next = await act(action)
     if (next) {
       await onChanged?.(next)
@@ -48,7 +60,7 @@ export function AgentDispatchIntentControls({ intentId, initial, onEdit, onChang
     if (paused) await onEdit?.(paused)
   }
   const canTakeOver = intent.target && !intent.takenOver && ['queued', 'running', 'awaiting_parent'].includes(intent.state)
-  return <div className={`${showStatus ? 'mt-3 ' : ''}space-y-2`} data-agent-dispatch-controls data-state={intent.state}>
+  return <div className={`${showStatus ? 'mt-3 ' : ''}min-w-0 space-y-2 empty:hidden`} data-agent-dispatch-controls data-state={intent.state}>
     {showStatus ? <p role="status" aria-live="polite" className="flex items-center gap-1.5 text-xs text-ds-muted">
       {active ? <Loader2 size={13} className="animate-spin shrink-0" aria-hidden /> : null}
       {intent.state === 'countdown'
@@ -59,22 +71,22 @@ export function AgentDispatchIntentControls({ intentId, initial, onEdit, onChang
       {intent.error || intent.decision?.reason}
     </p> : null}
     {!readOnly && (pending || active || canTakeOver) ? <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
-      {pending ? <button type="button" disabled={busy} onClick={() => void run(intent.state === 'paused' ? 'resume' : 'start_now')}
+      {pending ? <button type="button" disabled={busy || saving || picking} onClick={onStart ?? (() => void run(intent.state === 'paused' ? 'resume' : 'start_now'))}
         className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 font-medium text-white transition hover:brightness-110 disabled:opacity-50">
-        <Play size={12} aria-hidden />{t(primaryLabel)}
+        {saving ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Play size={12} aria-hidden />}{t(primaryLabel)}
       </button> : null}
-      {pending && onEdit ? <button type="button" disabled={busy} onClick={() => void edit()} className={outline}>
+      {pending && onEdit ? <button type="button" disabled={busy || saving || picking} onClick={() => void edit()} className={outline}>
         <Pencil size={12} aria-hidden />{t('dispatchIntent.adjust')}
       </button> : null}
       {pausable && intent.state === 'countdown'
         ? <button type="button" disabled={busy} onClick={() => void run('pause')} className={outline}>
           <Pause size={12} aria-hidden />{t('dispatchIntent.pause')}
         </button> : null}
-      {canTakeOver ? <button type="button" disabled={busy} onClick={() => void run('takeover')} className={outline}>
+      {canTakeOver ? <button type="button" disabled={busy} onClick={() => void run('takeover')} className={compact ? ghost : outline}>
         <Hand size={12} aria-hidden />{t('dispatchIntent.takeover')}
       </button> : null}
       {(pending || active) && intent.state !== 'stopping' ? <button type="button" disabled={busy} onClick={() => void run('cancel')}
-        className={`${ghost} ml-auto`}>
+        className={`${ghost} ml-auto ${compact ? 'hover:bg-ds-danger-soft hover:text-ds-status-danger' : ''}`}>
         <CircleStop size={12} aria-hidden />{t(intent.target ? 'dispatchIntent.stop' : 'dispatchIntent.cancel')}
       </button> : null}
     </div> : null}

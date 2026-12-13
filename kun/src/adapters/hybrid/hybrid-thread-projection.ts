@@ -1,5 +1,4 @@
 import type { ThreadRecord } from '../../contracts/threads.js'
-import { ThreadSchemaReadable } from '../../contracts/threads.js'
 import { isPublicTurnItem, type TurnItem } from '../../contracts/items.js'
 import type { Turn } from '../../contracts/turns.js'
 
@@ -75,10 +74,6 @@ export function hydrateThreadItems(
     : turn) }
 }
 
-export function normalizeThreadMetadata(thread: ThreadRecord, entries: ThreadMetadataLine[]): ThreadRecord {
-  return normalizeThreadMetadataFromRecovered(thread, collectTurnMetadata(entries, thread.id))
-}
-
 /**
  * Normalizes a metadata snapshot against a recovery map accumulated over the
  * whole JSONL history. `accumulateTurnMetadata` keeps the map incrementally
@@ -146,20 +141,6 @@ export function accumulateTurnMetadata(
           : {})
     })
   }
-}
-
-function collectTurnMetadata(
-  entries: ThreadMetadataLine[],
-  threadId: string
-): Map<string, RecoveredTurnMetadata> {
-  const recovered = new Map<string, RecoveredTurnMetadata>()
-  for (const entry of entries) {
-    if (entry?.kind !== 'thread_metadata' || entry.thread?.id !== threadId) continue
-    const parsed = ThreadSchemaReadable.safeParse(entry.thread)
-    if (!parsed.success) continue
-    accumulateTurnMetadata(recovered, parsed.data)
-  }
-  return recovered
 }
 
 function mergeTurnMetadata(previous: Turn, next: Turn): Turn {

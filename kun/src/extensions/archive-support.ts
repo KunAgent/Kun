@@ -1,39 +1,23 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   chmod,
   lstat,
   mkdir,
-  mkdtemp,
-  open,
   readFile,
   readdir,
-  rename,
-  rm,
   stat
 } from 'node:fs/promises'
-import { createReadStream, createWriteStream } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve, sep } from 'node:path'
-import { pipeline } from 'node:stream/promises'
-import { Transform } from 'node:stream'
+import { createReadStream } from 'node:fs'
+import { join, relative, resolve, sep } from 'node:path'
 import * as yauzl from 'yauzl'
 import * as yazl from 'yazl'
-import { z } from 'zod'
 import { extensionError } from './errors.js'
 import {
   assertCanonicalPackagePath,
-  defaultManifestAdapter,
   manifestLocalResourceRoots,
-  manifestReferencedFiles,
-  manifestId,
-  type ManifestAdapter
+  manifestReferencedFiles
 } from './manifest.js'
-import type {
-  ExtensionCompatibility,
-  ExtensionIntegrityManifest,
-  ExtensionManifest,
-  ExtensionSignatureStatus
-} from './types.js'
+import type { ExtensionIntegrityManifest, ExtensionManifest } from './types.js'
 
 import {
   DEFAULT_EXTENSION_ARCHIVE_LIMITS,

@@ -1,0 +1,39 @@
+[data-turn-artifacts] {
+  container: turn-artifacts / inline-size;
+}
+
+.turn-artifacts-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  /* Clip only while folding. Document action menus extend outside the panel. */
+  overflow: visible;
+  transition: grid-template-rows 150ms ease, opacity 150ms ease, overflow 0s 150ms allow-discrete;
+}
+
+.turn-artifacts-body[aria-hidden='true'] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  overflow: clip;
+  transition-delay: 0s;
+}
+
+.turn-artifacts-body > div > *::before {
+  content: '';
+  position: absolute;
+  inset: 0 15px auto;
+  height: 1px;
+  background: var(--ds-border-muted);
+  pointer-events: none;
+}
+
+.turn-artifacts-body > div > * {
+  position: relative;
+}
+
+@container turn-artifacts (max-width: 330px) {
+  .turn-design-action > span { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-artifacts-body { transition: none; }
+}

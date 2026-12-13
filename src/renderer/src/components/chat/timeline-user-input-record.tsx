@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Clock3 } from 'lucide-react'
+import { Check } from 'lucide-react'
+import { KubaiClock as Clock3 } from '../icons/kubai-main-icons'
 import type { ChatBlock, UserInputQuestion } from '../../agent/types'
 import { answerDisplayValues, answersByQuestionId } from './user-input-panel-logic'
 import './timeline-records.css'

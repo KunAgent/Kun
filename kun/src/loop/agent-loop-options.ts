@@ -84,6 +84,8 @@ export type AgentLoopOptions = {
   turnLimits?: TurnLimitsConfig
   /** Zero-based model step at which tools are withheld for bounded final synthesis. */
   finalAnswerOnlyStep?: number
+  /** Host-selected child policy, not inferred from a model name or profile. */
+  readOnlyChild?: boolean
   /** Internal retrieval-child marker propagated into discovery and execution contexts. */
   fastContext?: boolean
   /** Parent chat thread used to isolate Fast Context scheduling and source-tool slots. */

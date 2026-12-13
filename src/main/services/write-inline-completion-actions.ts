@@ -1,43 +1,7 @@
-import { randomUUID } from 'node:crypto'
-import {
-  DEFAULT_WRITE_INLINE_COMPLETION_MAX_TOKENS,
-  isCustomModelEndpointFormat,
-  modelEndpointPath,
-  resolveWriteInlineCompletionEndpointFormat,
-  resolveWriteInlineCompletionApiKey,
-  resolveWriteInlineCompletionBaseUrl,
-  resolveWriteInlineCompletionModel,
-  resolveWriteInlineCompletionProviderProfile,
-  modelProviderModelProfile,
-  resolveModelEndpointFormat,
-  type ModelEndpointFormat,
-  type AppSettingsV1
-} from '../../shared/app-settings'
-import {
-  upstreamDeepSeekFimCompletionsUrl,
-  upstreamOpenAiCustomEndpointUrl,
-  upstreamOpenAiChatCompletionsUrl
-} from '../../shared/openai-compat-url'
 import type {
   WriteInlineCompletionAction,
-  WriteInlineCompletionMode,
-  WriteInlineCompletionDebugEntry,
-  WriteInlineCompletionRequest,
-  WriteInlineCompletionResult
+  WriteInlineCompletionMode
 } from '../../shared/write-inline-completion'
-import type { WriteInlineEditRecentEdit } from '../../shared/write-inline-edit'
-import {
-  retrieveWriteInlineCompletionContext,
-  type WriteRetrievalContext,
-  type WriteRetrievalSnippet
-} from './write-retrieval-service'
-import { fetchWithOptionalProxy } from '../proxy-fetch'
-import {
-  codexResponsesLiteInput,
-  resolveCodexResponsesRequestAuth,
-  usesCodexResponsesLite,
-  withCodexResponsesLiteHeader
-} from '../codex-responses-lite'
 
 import {
   INPUT_BOUNDARY_MARKERS,

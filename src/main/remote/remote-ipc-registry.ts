@@ -32,7 +32,3 @@ export function remoteIpcHandlerFor(channel: string): RemoteIpcHandler | undefin
   return handlers.get(channel)
 }
 
-/** Test hook: inspect the recorded channel list. */
-export function remoteIpcChannels(): string[] {
-  return [...handlers.keys()]
-}

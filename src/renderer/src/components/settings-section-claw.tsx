@@ -1,4 +1,5 @@
 import { settingsButtonClass } from './settings-button'
+import { DesktopThreadAccess } from './settings-section-claw-access'
 import type { ReactElement } from 'react'
 import { useState } from 'react'
 import { Bot, MessageSquare, Settings } from 'lucide-react'
@@ -309,6 +310,7 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
                       </div>
                     </div>
 
+                    <DesktopThreadAccess form={form} channel={channel} update={update} selectControlClass={selectControlClass} />
                     {channel.provider === 'feishu' ? (
                       <SettingRow
                         title={t('clawFeishuStream')}

@@ -24,10 +24,16 @@ import {
 } from './network-policy'
 import { resolveBrowserUseUpstreamProxy } from './browser-use-upstream-proxy'
 import { attachBrowserUseView, detachBrowserUseView } from './browser-use-mounted-view'
+import { reconcileBrowserUsePreviewPointer } from './browser-use-preview-pointer'
 import {
-  ACTION_DECISION_TIMEOUT_MS, BrowserUseOperationAbortedError, MAX_AUDIT_ENTRIES,
-  MOUNT_TIMEOUT_MS, NAVIGATION_TIMEOUT_MS, ORIGIN_DECISION_TIMEOUT_MS,
-  PROXY_CONFIGURATION_TIMEOUT_MS, STRUCTURED_OBSERVATION_TIMEOUT_MS,
+  ACTION_DECISION_TIMEOUT_MS,
+  BrowserUseOperationAbortedError,
+  MAX_AUDIT_ENTRIES,
+  MOUNT_TIMEOUT_MS,
+  NAVIGATION_TIMEOUT_MS,
+  ORIGIN_DECISION_TIMEOUT_MS,
+  PROXY_CONFIGURATION_TIMEOUT_MS,
+  STRUCTURED_OBSERVATION_TIMEOUT_MS,
   attributesRecord,
   assertBrowserUseOperationActive,
   auditDecision,
@@ -57,7 +63,6 @@ import {
   type BrowserTarget,
   type DomDescription,
   type PendingDecision,
-  type PreparedAction,
   type BrowserUseManagerOptions
 } from './browser-use-manager-support'
 
@@ -634,6 +639,7 @@ export abstract class BrowserUseManagerFoundation {
     return defaultBrowserUseViewState(this.options.settings(), this.now())
   }
   protected publish(entry: BrowserSessionEntry): void {
+    reconcileBrowserUsePreviewPointer(entry)
     const state = this.state(entry)
     this.options.onState?.(state)
     const window = entry.mount?.window

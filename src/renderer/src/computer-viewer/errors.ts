@@ -1,4 +1,7 @@
+import { REMOTE_MACHINE_LIMIT } from '@shared/account-computers'
+
 const messages: Record<string, string> = {
+  DEVICE_AUTHORIZATION_REQUIRED: '本机已从账号远控列表移除，请先到「账号远控电脑」重新加入。',
   INVALID_SYSTEM_LOGIN_ADDRESS: '请输入电脑的主机名或 IP 地址，可附端口号。',
   SYSTEM_VNC_UNAVAILABLE: '未能打开屏幕共享，请确认本机已安装可处理 VNC 连接的客户端。',
   SYSTEM_RDP_UNAVAILABLE: '未能打开远程桌面，请确认本机已安装可打开 .rdp 文件的客户端。',
@@ -31,8 +34,15 @@ const messages: Record<string, string> = {
   LOGIN_REQUIRED: '请先登录 Kun 账号。',
   vip_mobile_remote_required: '远程访问需要 Plus、Pro 或 Max 会员。'
 }
+export function remoteMachineLimitMessage(zh: boolean) {
+  return zh ? '已达到账号的远控电脑上限。请移除一台电脑后重试。'
+    : 'Your account has reached its remote computer limit. Remove a computer and try again.'
+}
+
 export function computerError(error: unknown, zh = true) {
   const text = error instanceof Error ? error.message : String(error)
+  if (text.includes(REMOTE_MACHINE_LIMIT)) return remoteMachineLimitMessage(zh)
+  if (!zh && text.includes('DEVICE_AUTHORIZATION_REQUIRED')) return 'Add this computer again in Account remote computers.'
   const key = Object.keys(messages).find(key => text.includes(key))
   return zh ? key ? messages[key] : '连接未完成，请检查账号、授权和网络后重试。' : key ?? 'Connection failed. Check account, permissions and network, then retry.'
 }

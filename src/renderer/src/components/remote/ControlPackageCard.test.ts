@@ -79,9 +79,29 @@ it('shows one primary update action, both versions and the activation rules', as
   expect(container.textContent).toContain('v0.1.8')
   expect(container.querySelectorAll('button')).toHaveLength(1)
   expect(findButton('Download and update')).toBeTruthy()
-  expect(container.querySelector('details')?.textContent).toContain('Active remote sessions and transfers finish before activation')
+  expect(container.querySelector('header [role="status"]')?.textContent).toBe('Update available')
+  const details = container.querySelector('details')!
+  expect(details.open).toBe(false)
+  details.querySelector('summary')!.click()
+  expect(details.open).toBe(true)
+  expect(details.textContent).toContain('Active remote sessions and transfers finish before activation')
   expect(container.textContent).toContain('Accepted tasks keep running')
   expect(api.check).not.toHaveBeenCalled()
+  expect(api.install).not.toHaveBeenCalled()
+})
+it('labels the narrow popover without adding another card or losing its close action', async () => {
+  status = { phase: 'available', version: '0.1.7', candidateVersion: '0.1.8' }
+  const onClose = vi.fn()
+  await act(async () => root.render(createElement('div', { role: 'dialog', 'aria-labelledby': 'package-title' },
+    createElement(ControlPackageCard, { zh: false, popover: {
+      titleId: 'package-title', closeButton: createElement('button', { type: 'button', onClick: onClose }, 'Close')
+    } })
+  )))
+  expect(container.querySelector('#package-title')?.textContent).toBe('Remote control package')
+  expect(container.querySelector('section')?.hasAttribute('aria-label')).toBe(false)
+  expect(findButton('Download and update')).toBeTruthy()
+  await click('Close')
+  expect(onClose).toHaveBeenCalledOnce()
   expect(api.install).not.toHaveBeenCalled()
 })
 it('polls real download and verification phases, waits for idle and collapses only after Done', async () => {
@@ -91,7 +111,10 @@ it('polls real download and verification phases, waits for idle and collapses on
   api.install.mockReturnValueOnce(installation.promise)
   await render(); await click('Download and update')
   expect(container.textContent).toContain('Downloading in the background')
-  expect(container.querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
+  expect(container.querySelectorAll('ol[aria-label="Update steps"] > li')).toHaveLength(3)
+  const progress = container.querySelector('li[aria-current="step"] [role="progressbar"]')!
+  expect(progress.getAttribute('aria-label')).toBe('Downloading in the background')
+  expect(progress.hasAttribute('aria-valuenow')).toBe(false)
   expect(findButton('Download and update')).toBeUndefined()
   status = { ...status, phase: 'verifying' }
   await act(async () => vi.advanceTimersByTimeAsync(2000))
@@ -101,6 +124,7 @@ it('polls real download and verification phases, waits for idle and collapses on
   await act(async () => installation.resolve(status))
   expect(container.textContent).toContain('Downloaded. Waiting for idle')
   expect(container.querySelector('[role="progressbar"]')).toBeNull()
+  expect(container.querySelector('li[aria-current="step"]')?.textContent).toBe('Waiting to activate')
   expect(findButton('Recheck idle state')?.disabled).toBe(false)
   expect(api.apply).not.toHaveBeenCalled()
   await click('Recheck idle state')

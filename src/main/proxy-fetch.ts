@@ -1,8 +1,6 @@
 import { Readable } from 'node:stream'
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
 import {
-  disposeProxyAgents,
-  cachedProxyAgentCountForTests,
   proxyTransportRequest
 } from '../../kun/src/adapters/model/proxy-transport.js'
 

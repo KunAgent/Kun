@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import {
   PROJECT_BOARD_DOCUMENT_VERSION,
   ProjectBoardDocumentV1Schema,

@@ -12,6 +12,9 @@
 import type { AgentSdkRuntimeFactoryDeps } from './agent-sdk-runtime-factory-contracts.js'
 import { createKunToolBridgeHost } from '../../harness/kun-tool-bridge-host.js'
 import type { DelegatedSessionPreparation } from '../delegated-session-binding.js'
+import { ObservedModelWindows } from '../shrinking-window-rebase.js'
+
+const MAX_THREAD_COMMAND_CACHE = 128
 
 export function createAgentSdkFactoryContext(deps: AgentSdkRuntimeFactoryDeps) {
   const sessionIdsByTurn = new Map<string, string>()
@@ -25,6 +28,16 @@ export function createAgentSdkFactoryContext(deps: AgentSdkRuntimeFactoryDeps) {
   // Digest of the deterministic handoff brief injected into this turn; the
   // lifecycle commit stores it on the binding for audit.
   const handoffBriefDigestsByTurn = new Map<string, string>()
+  const observedModelWindows = new ObservedModelWindows()
+  const availableCommandsByThread = new Map<string, Array<{ name: string }>>()
+  const rememberThreadCommands = (threadId: string, commands: ReadonlyArray<{ name: string }>): void => {
+    if (availableCommandsByThread.has(threadId)) availableCommandsByThread.delete(threadId)
+    else if (availableCommandsByThread.size >= MAX_THREAD_COMMAND_CACHE) {
+      const oldest = availableCommandsByThread.keys().next().value
+      if (oldest !== undefined) availableCommandsByThread.delete(oldest)
+    }
+    availableCommandsByThread.set(threadId, commands.map((c) => ({ name: c.name })))
+  }
   const skillTurnKey = (threadId: string, turnId: string): string => `${threadId} ${turnId}`
 
   const nowIso = (): string => (deps.nowIso ? deps.nowIso() : new Date().toISOString())
@@ -70,7 +83,7 @@ export function createAgentSdkFactoryContext(deps: AgentSdkRuntimeFactoryDeps) {
     }
     return images
   }
-  return { sessionIdsByTurn, sessionPreparationsByTurn, sessionGoalContextKeysByTurn, handoffBriefDigestsByTurn, skillTurnKey, nowIso, toolBridge, resolveImages }
+  return { sessionIdsByTurn, sessionPreparationsByTurn, sessionGoalContextKeysByTurn, handoffBriefDigestsByTurn, observedModelWindows, availableCommandsByThread, rememberThreadCommands, skillTurnKey, nowIso, toolBridge, resolveImages }
 }
 
 export type AgentSdkFactoryContext = ReturnType<typeof createAgentSdkFactoryContext>

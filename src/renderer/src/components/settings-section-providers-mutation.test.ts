@@ -603,6 +603,7 @@ describe('shared model connection settings projection', () => {
     currentKun.imageGeneration = { ...currentKun.imageGeneration, providerId: deletedProviderId, model: 'removed-image' }
     currentKun.speechToText = { ...currentKun.speechToText, providerId: deletedProviderId, model: 'removed-speech' }
     currentKun.textToSpeech = { ...currentKun.textToSpeech, providerId: deletedProviderId, model: 'removed-tts' }
+    currentKun.composerPrediction = { enabled: true, providerId: deletedProviderId, model: 'removed-prediction' }
     currentKun.promptOptimization = { ...currentKun.promptOptimization, providerId: deletedProviderId, model: 'removed-prompt' }
     currentKun.musicGeneration = { ...currentKun.musicGeneration, providerId: deletedProviderId, model: 'removed-music' }
     currentKun.videoGeneration = { ...currentKun.videoGeneration, providerId: deletedProviderId, model: 'removed-video' }
@@ -637,6 +638,7 @@ describe('shared model connection settings projection', () => {
       imageGeneration: { providerId: '', model: '' },
       speechToText: { providerId: '', model: '' },
       textToSpeech: { providerId: '', model: '' },
+      composerPrediction: { providerId: '', model: '' },
       promptOptimization: { providerId: '', model: '' },
       musicGeneration: { providerId: '', model: '' },
       videoGeneration: { providerId: '', model: '' },

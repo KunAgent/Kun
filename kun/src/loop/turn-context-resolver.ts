@@ -1,6 +1,7 @@
 import { assertIsolatedWorkspaceRoots, resolveWorkspaceRoots, type WorkspaceIsolationLookup, type WorkspaceRootSet } from '../runtime/workspace-roots.js'
 import type { ModelCapabilityMetadata } from '../contracts/capabilities.js'
 import type { ThreadRecord } from '../contracts/threads.js'
+import { goalRevision } from '../domain/remote-policy-revision.js'
 import type { Turn } from '../contracts/turns.js'
 import type { ActingTurnModelRoute } from '../contracts/turns.js'
 import type { TurnClientSurface } from '../contracts/turns.js'
@@ -194,7 +195,7 @@ export class TurnContextResolver {
     const activeGoalInstruction = planTurnActive
       ? null
       : goalContinuationInstruction(input.thread.goal)
-    const goalRecoveryInstruction = activeGoalInstruction
+    const goalRecoveryInstruction = activeGoalInstruction && input.goalNoToolRecoverySteps > 0
       ? goalNoToolRecoveryInstruction(input.goalNoToolRecoverySteps)
       : null
     const activeTodoInstruction = planTurnActive
@@ -315,6 +316,7 @@ export class TurnContextResolver {
       memoryReferenceBlocks: memoryContext.referenceBlocks,
       memoryRelationContext: memoryContext.relationContext,
       activeGoalInstruction,
+      ...(activeGoalInstruction ? { activeGoalRevision: goalRevision(input.thread.goal, input.thread.goalPolicyRevision) } : {}),
       goalRecoveryInstruction,
       activeTodoInstruction,
       planTurnActive,

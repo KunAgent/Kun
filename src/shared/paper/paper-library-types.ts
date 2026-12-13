@@ -61,6 +61,8 @@ export type PaperLibraryCounts = {
 export type PaperLibraryEntriesResult =
   | {
       ok: true
+      /** Canonical workspace root resolved by main (used to collapse path aliases). */
+      workspaceRoot?: string
       entries: PaperLibraryEntry[]
       counts: PaperLibraryCounts
       tags: string[]
@@ -292,10 +294,6 @@ export type PaperVenueCatalogResult =
   | { ok: false; code: 'network' | 'timeout' | 'invalid-input'; message: string }
 
 // ---- references ---------------------------------------------------------------
-
-export const paperReferenceItemSchemaFields = {
-  n: true
-} as const
 
 export type PaperReferenceItem = {
   /** 1-based order in the bibliography. */

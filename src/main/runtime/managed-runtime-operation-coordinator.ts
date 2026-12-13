@@ -16,7 +16,7 @@ type RestartOperation = Deferred<void> & {
 }
 
 type ReplaceOperation = Deferred<void> & {
-  kind: 'replace'
+  kind: 'replace' | 'manager-recovery'
   operation: () => Promise<void>
 }
 
@@ -112,12 +112,14 @@ export class ManagedRuntimeOperationCoordinator<Settings> {
    * to lose its verified cleanup policy, while repeated explicit clicks still
    * share one operation.
    */
-  replace(operation: () => Promise<void>): Promise<void> {
+  replace(operation: () => Promise<void>, kind: ReplaceOperation['kind'] = 'replace'): Promise<void> {
     const tail = this.tailOperation()
-    if (tail?.kind === 'replace') return tail.promise
+    // A replacement Manager can itself exit while its predecessor's recovery
+    // is still rebinding services. Never swallow that later exit.
+    if (kind === 'replace' && tail?.kind === 'replace') return tail.promise
 
     const deferred = createDeferred<void>()
-    const queued: ReplaceOperation = { kind: 'replace', operation, ...deferred }
+    const queued: ReplaceOperation = { kind, operation, ...deferred }
     this.queue.push(queued)
     this.startDrain()
     return queued.promise

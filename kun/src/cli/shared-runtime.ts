@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { closeSync, openSync } from 'node:fs'
-import { chmod, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +8,6 @@ import { spawn } from 'node:child_process'
 import { spawnOwnedProcess } from '../process/owned-process.js'
 import { RuntimeInfoResponse, type RuntimeInfoResponse as RuntimeInfo } from '../contracts/runtime-info.js'
 import {
-  createRuntimeDiscoveryRecord,
   type RuntimeDiscoveryRecord,
   readRuntimeDiscovery,
   removeRuntimeDiscovery,
@@ -511,10 +510,6 @@ async function prepareFreshSharedRuntimeCapabilities(dataDir: string): Promise<v
   await chmod(target, 0o600).catch(() => undefined)
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 async function removeSharedRuntimeDiscovery(
   dataDir: string,
   discoveryDir: string,
@@ -691,4 +686,5 @@ import {
   runtimeDiscoveryDirectory,
   safeDiscoveryUrl
 } from './shared-runtime-support.js'
+import { isRecord } from '../shared/value-utils.js'
 export { runtimeDiscoveryDirectory } from './shared-runtime-support.js'

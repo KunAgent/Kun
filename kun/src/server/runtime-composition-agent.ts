@@ -4,9 +4,6 @@ import { freezeHarnessGatewayAliases } from '../harness/gateway-alias-binding.js
 import { QueuedTurnDispatcher } from './queued-turn-dispatcher.js'
 import { createExecutionTaskTurnSettledHook } from './execution-task-turn-settlement.js'
 import {
-  createAgentSdkRuntime,
-  AntigravityCliRuntime,
-  createCursorSdkRuntime,
   composeDelegatedTurnRuntimes,
   ReplaceableDelegatedTurnRuntime,
   LocalToolHost,
@@ -60,7 +57,6 @@ import { createDelegationContext } from '../delegation/delegation-context.js'
 import { createLearnedRosterProfiles } from '../graph/graph-learned-roster.js'
 import { createAgentDispatchToolProvider } from '../adapters/tool/agent-dispatch-tool-provider.js'
 import { createQuotaSnapshot } from '../ade/quota-snapshot.js'
-import { providerModelIds } from './routes/model-gateway-core.js'
 import { FileDelegationStore } from './runtime-factory-dependencies.js'
 import { join } from 'node:path'
 
@@ -106,8 +102,7 @@ export async function createRuntimeAgentComposition(
     backgroundShellRuntime,
     reviewService,
     defaultIsAgentSdk,
-    defaultIsAntigravity,
-    defaultIsCursorSdk
+    defaultIsAntigravity
   } = services
   const { delegationRuntime } = registryComposition
   let prepareExtensionContributions: ((context?: ToolHostContext) => Promise<void>) | undefined
@@ -609,6 +604,7 @@ export async function createRuntimeAgentComposition(
     agentDispatchToolProvider,
     activityHibernation,
     dispatchDeliverer,
+    childRunStore,
     workerNoticeCoordinator,
     raceDeps: managerRuntime.raceServiceDeps,
     extensionProfiles,

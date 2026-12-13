@@ -6,6 +6,7 @@ import { AgentDispatchService } from '../delegation/agent-dispatch-service.js'
 import { requestWorkbenchCancel } from './actions.js'
 import { projectWorkbenchDispatches } from './dispatch.js'
 import { dispatchFixture as fixture } from './dispatch-test-support.js'
+import { updateWorkbenchLink } from './link-store.js'
 import { reconcileWorkbench } from './reconcile.js'
 
 vi.mock('../rooms/room-continuation-service.js', () => ({ enqueuePrivateContinuation: vi.fn(async () => 'queued') }))
@@ -45,6 +46,7 @@ const resetsReplacement = (value: unknown): boolean => {
 describe('workbench replacement generation recovery', () => {
   it('admits a fast automatic approval while a stale link projection is delayed', async () => {
     const f = await replacementFixture()
+    await updateWorkbenchLink(f.store, f.room.id, f.original.id, () => ({ disconnectTurnIds: ['previous-disconnect'] }))
     const reviewing = deferred(), projectEntered = deferred(), releaseProject = deferred()
     f.review.mockImplementationOnce(async () => {
       await reviewing.promise
@@ -73,6 +75,7 @@ describe('workbench replacement generation recovery', () => {
     await f.start()
     const link = (await f.link(f.created.linkId)).value
     expect(link.threadId).not.toBe(f.original.threadId)
+    expect(link.disconnectTurnIds).toBeUndefined()
     expect(link.clientRequestId).toBe(`${f.created.dispatchIntentId}:start:replacement:1`)
     expect(f.stub.calls.enqueued).toHaveLength(2)
     expect(f.stub.calls.enqueued[1].request).toMatchObject({ harnessId: 'kun', model: 'replacement-model' })

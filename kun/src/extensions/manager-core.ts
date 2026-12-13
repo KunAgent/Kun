@@ -1,18 +1,10 @@
-import { join, resolve } from 'node:path'
-import type { CompatibilityReport, ExtensionManifest, WorkspaceContext } from '@kun/extension-api'
+import { join } from 'node:path'
+import type { ExtensionManifest, WorkspaceContext } from '@kun/extension-api'
 import { AtomicJsonFile } from './atomic-json.js'
-import { asExtensionError, extensionError, type ExtensionErrorDetails } from './errors.js'
+import { asExtensionError, extensionError } from './errors.js'
 import { redactSecrets, redactSecretText } from '../config/secret-redaction.js'
-import {
-  ExtensionHostProcess,
-  type ExtensionBrokerRequest,
-  type ExtensionHostExit,
-  type ExtensionHostLimits,
-  type ExtensionPrincipal
-} from './host-process.js'
-import type { ExtensionPackageLifecycle, ExtensionPackageManager } from './package-manager.js'
-import type { ExtensionPaths } from './paths.js'
-import type { JsonValue, ResolvedExtension } from './types.js'
+import { ExtensionHostProcess, type ExtensionHostExit } from './host-process.js'
+import type { ResolvedExtension } from './types.js'
 
 import {
   DEFAULT_EXTENSION_CRASH_THRESHOLD,

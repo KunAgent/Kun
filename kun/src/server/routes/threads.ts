@@ -8,7 +8,6 @@ import {
   ForkThreadRequest,
   ListThreadsResponse,
   ThreadListSummarySchema,
-  ThreadSummarySchema,
   SetThreadGoalRequest,
   SetThreadTodosRequest,
   ThreadGoalResponse,

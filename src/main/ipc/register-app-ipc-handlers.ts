@@ -115,7 +115,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     channels: MARKET_CHANNELS,
     register: async () => {
       const { registerAppMarketIpcHandlers } = await import('./register-app-market-ipc-handlers')
-      registerAppMarketIpcHandlers({ account: accountAccess })
+      registerAppMarketIpcHandlers({ account: accountAccess, getMainWindow: options.getMainWindow })
     }
   })
   registerLazyIpcGroup({

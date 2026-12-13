@@ -8,7 +8,8 @@ import { startHarnessProcess } from '../session/harness-process.js'
 import { statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { HarnessModelCatalog } from '../contracts/harness-models.js'
+import type { HarnessModelCatalog, HarnessModelInfo } from '../contracts/harness-models.js'
+import type { CodexModel } from '../runtime/codex/codex-protocol.js'
 import { codexMetadataProbeArgs, resolveCodexExecutable } from './codex-executable.js'
 import { CodexClient } from '../runtime/codex/codex-client.js'
 import type { HarnessDefinition, HarnessId } from '../contracts/harness.js'
@@ -100,16 +101,20 @@ export class CodexModelProbe {
       const rows = await withTimeout(client.listModels(), CODEX_PROBE_TIMEOUT_MS)
       const configured = await withTimeout(client.configuredModel(), CODEX_PROBE_TIMEOUT_MS).catch(() => undefined)
       const defaultModel = configured && configured !== 'codex-auto-review' ? configured : undefined
-      const catalog: HarnessModelCatalog = { models: rows.map((row) => row.model), modelInfo: rows.map((row) => ({
-        id: row.model, displayName: row.displayName, description: row.description,
-        isDefault: defaultModel ? row.model === defaultModel : row.isDefault,
-        ...(row.inputModalities ? { inputModalities: row.inputModalities } : {}),
-        defaultReasoningEffort: row.defaultReasoningEffort,
-        reasoningEfforts: (row.supportedReasoningEfforts ?? []).flatMap((entry) => {
-          const effort = (entry as { reasoningEffort?: unknown })?.reasoningEffort
-          return typeof effort === 'string' ? [effort] : []
-        })
-      })) }
+      const catalog: HarnessModelCatalog = { models: rows.map((row) => row.model), modelInfo: rows.map((row) => {
+        const serviceTiers = codexCatalogServiceTiers(row)
+        return {
+          id: row.model, displayName: row.displayName, description: row.description,
+          isDefault: defaultModel ? row.model === defaultModel : row.isDefault,
+          ...(row.inputModalities ? { inputModalities: row.inputModalities } : {}),
+          ...(serviceTiers ? { serviceTiers } : {}),
+          defaultReasoningEffort: row.defaultReasoningEffort,
+          reasoningEfforts: (row.supportedReasoningEfforts ?? []).flatMap((entry) => {
+            const effort = (entry as { reasoningEffort?: unknown })?.reasoningEffort
+            return typeof effort === 'string' ? [effort] : []
+          })
+        }
+      }) }
       if (defaultModel && !catalog.models.includes(defaultModel)) {
         catalog.models.push(defaultModel)
         catalog.modelInfo.push({ id: defaultModel, isDefault: true })
@@ -136,6 +141,41 @@ export class CodexModelProbe {
   private nowMs(): number {
     return this.deps.nowMs?.() ?? Date.now()
   }
+}
+
+/**
+ * Speed tiers from a Codex `model/list` row. `serviceTiers` wins, including
+ * an empty list (the account declared that this model has no speed tiers).
+ * `additionalSpeedTiers` is only the fallback when that field is absent;
+ * `fast` is the legacy id for Fast (`priority`).
+ */
+export function codexCatalogServiceTiers(row: CodexModel): HarnessModelInfo['serviceTiers'] | undefined {
+  const raw = row as CodexModel & { service_tiers?: unknown; additional_speed_tiers?: unknown }
+  const listed = Array.isArray(row.serviceTiers) ? row.serviceTiers
+    : Array.isArray(raw.service_tiers) ? raw.service_tiers : undefined
+  if (listed) return listed.flatMap((value) => {
+    const tier = listedServiceTier(value)
+    return tier ? [tier] : []
+  })
+  const extra = Array.isArray(row.additionalSpeedTiers) ? row.additionalSpeedTiers
+    : Array.isArray(raw.additional_speed_tiers) ? raw.additional_speed_tiers : undefined
+  if (!extra) return undefined
+  return extra.flatMap((value) => {
+    const id = typeof value === 'string' ? value.trim() : ''
+    if (id === 'fast' || id === 'priority') return [{ id: 'priority' }]
+    return []
+  })
+}
+
+function listedServiceTier(value: unknown): NonNullable<HarnessModelInfo['serviceTiers']>[number] | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as { id?: unknown; name?: unknown; description?: unknown }
+  const raw = typeof record.id === 'string' ? record.id.trim() : ''
+  const id = raw === 'fast' ? 'priority' : raw
+  if (!id) return undefined
+  const name = typeof record.name === 'string' && record.name.trim() ? record.name.trim() : undefined
+  const description = typeof record.description === 'string' && record.description.trim() ? record.description.trim() : undefined
+  return { id, ...(name ? { name } : {}), ...(description ? { description } : {}) }
 }
 
 function fileIdentity(path: string): string {

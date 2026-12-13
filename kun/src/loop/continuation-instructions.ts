@@ -67,7 +67,8 @@ export function goalContextInstruction(goal: ThreadGoal | undefined): string | n
     'Continuation behavior:',
     '- This goal persists across turns. Ending this turn does not require shrinking the objective to what fits now.',
     '- Keep the full objective intact. If it cannot be finished now, make concrete progress toward the real requested end state, leave the goal active, and do not redefine success around a smaller or easier task.',
-    '- Temporary rough edges are acceptable while the work is moving in the right direction. Completion still requires the requested end state to be true and verified.',
+    '- Reuse prior results. Take the next concrete step instead of restating a plan, rechecking unchanged state, or polling without a reason.',
+    '- Distinguish verified work still running from a stall. Wait for a known completion signal when available. Otherwise change approach or identify the specific outside input needed.',
     '',
     'Budget:',
     `- Token budget: ${tokenBudget}`,
@@ -75,7 +76,7 @@ export function goalContextInstruction(goal: ThreadGoal | undefined): string | n
     '',
     'Completion audit:',
     '- Before deciding that the goal is achieved, verify it against the actual current state and every explicit requirement.',
-    '- Treat incomplete, weak, indirect, or missing evidence as not achieved; gather stronger evidence or continue the work.',
+    '- Check each unmet requirement against current evidence. Once all requirements are verified, finish now; do not invent extra work or repeat successful checks.',
     `- If the objective is achieved, call ${UPDATE_GOAL_TOOL_NAME} with status "complete".`,
     '',
     'Blocked audit:',
@@ -135,9 +136,7 @@ export function filterGoalContextsForGoalKey(
   })
 }
 
-const GOAL_NO_TOOL_REPEAT_SIMILARITY = 0.85
-const GOAL_NO_TOOL_REPEAT_MIN_LENGTH = 12
-export const GOAL_NO_TOOL_REPEAT_MAX_RECOVERY_STEPS = 3
+export const GOAL_MAX_CONSECUTIVE_NO_TOOL_REPLIES = 3
 export const EMPTY_POST_TOOL_FINAL_ANSWER_RECOVERY_STEP = 2
 export const EMPTY_POST_TOOL_MAX_RECOVERY_STEPS = EMPTY_POST_TOOL_FINAL_ANSWER_RECOVERY_STEP
 export const TOOL_SUPPRESSION_FINAL_ANSWER_RECOVERY_STEP = 2
@@ -161,11 +160,11 @@ export const OUTPUT_TRUNCATION_MAX_RECOVERY_STEPS = 3
 export function goalNoToolRecoveryInstruction(recoveryStep: number): string {
   return [
     'Goal continuation recovery:',
-    `- The active goal continuation has produced near-identical no-tool replies ${recoveryStep} time(s).`,
-    '- Do not repeat the same status update, promise, or summary again.',
+    `- ${recoveryStep} consecutive replies without action. Automatic continuation stops after ${GOAL_MAX_CONSECUTIVE_NO_TOOL_REPLIES}.`,
+    '- Do not repeat a status update, promise, or summary. Use prior evidence to decide what remains.',
     `- If the objective is actually achieved, call ${UPDATE_GOAL_TOOL_NAME} with status "complete" after verifying the current state.`,
     `- If the strict blocked audit is satisfied, call ${UPDATE_GOAL_TOOL_NAME} with status "blocked".`,
-    '- Otherwise, continue with new substantive work or call an available tool to make concrete progress.'
+    '- Otherwise take the next substantive action now, or ask the user one specific question if their input is required.'
   ].join('\n')
 }
 
@@ -310,48 +309,6 @@ export function isUserDirectedNoToolText(text: string): boolean {
   return USER_DIRECTED_QUESTION_OR_BLOCKER_PATTERNS.some((pattern) => pattern.test(trimmed))
 }
 
-/**
- * Goal continuation re-prompts the model whenever it stops without tool
- * calls, which can spin forever on "I will do X next" filler that never
- * acts. Exact-equality checks miss this: the filler usually varies in
- * punctuation, casing, or word order between rounds, so the guard
- * normalizes both texts and falls back to character-bigram similarity.
- */
-export function isRepeatedNoToolAssistantText(previous: string | undefined, current: string): boolean {
-  if (previous === undefined) return false
-  const a = normalizeNoToolAssistantText(previous)
-  const b = normalizeNoToolAssistantText(current)
-  if (a === b) return true
-  if (a.length < GOAL_NO_TOOL_REPEAT_MIN_LENGTH || b.length < GOAL_NO_TOOL_REPEAT_MIN_LENGTH) {
-    return false
-  }
-  return charBigramDiceSimilarity(a, b) >= GOAL_NO_TOOL_REPEAT_SIMILARITY
-}
-
-function normalizeNoToolAssistantText(text: string): string {
-  return text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
-}
-
-function charBigramDiceSimilarity(a: string, b: string): number {
-  const bigramsA = charBigramCounts(a)
-  const bigramsB = charBigramCounts(b)
-  let shared = 0
-  for (const [bigram, countA] of bigramsA) {
-    const countB = bigramsB.get(bigram)
-    if (countB) shared += Math.min(countA, countB)
-  }
-  return (2 * shared) / (a.length - 1 + b.length - 1)
-}
-
-function charBigramCounts(text: string): Map<string, number> {
-  const counts = new Map<string, number>()
-  for (let index = 0; index < text.length - 1; index += 1) {
-    const bigram = text.slice(index, index + 2)
-    counts.set(bigram, (counts.get(bigram) ?? 0) + 1)
-  }
-  return counts
-}
-
 export function todoContinuationInstruction(todos: ThreadTodoList | undefined, tasks?: ExecutionTaskState): string | null {
   const items = tasks ? tasks.tasks.filter((task) => !['succeeded', 'cancelled'].includes(task.status)).map((task) => ({
     content: `${task.title} (id=${task.id}, revision=${task.revision}, owner=${task.ownerThreadId})${task.reason ? `: ${task.reason}` : ''}`,
@@ -398,16 +355,6 @@ export function hasSuccessfulCreatePlanResult(items: readonly TurnItem[], turnId
     }
   }
   return satisfied
-}
-
-export function latestUserMessageText(items: readonly TurnItem[], turnId: string): string {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index]
-    if (item?.turnId === turnId && item.kind === 'user_message' && item.text.trim()) {
-      return item.text.trim()
-    }
-  }
-  return ''
 }
 
 export function userInputUnavailableInstruction(): string {

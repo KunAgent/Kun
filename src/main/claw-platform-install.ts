@@ -50,20 +50,6 @@ async function readJsonResponse(res: Response): Promise<Record<string, unknown>>
   }
 }
 
-async function postJson(url: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000)
-  })
-  const data = await readJsonResponse(res)
-  if (!res.ok) {
-    throw new Error(recordString(data, 'errmsg') || recordString(data, 'message') || `HTTP ${res.status}`)
-  }
-  return data
-}
-
 async function postForm(url: string, body: Record<string, string>): Promise<Record<string, unknown>> {
   const res = await fetch(url, {
     method: 'POST',
@@ -90,10 +76,6 @@ async function postFormResult(
   })
   const data = await readJsonResponse(res)
   return { ok: res.ok, status: res.status, data }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function normalizeIntervalSeconds(value: unknown, fallback: number): number {

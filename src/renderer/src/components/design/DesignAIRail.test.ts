@@ -108,7 +108,6 @@ describe('DesignAIRail target toggle', () => {
     expect(html).toContain('ds-composer-model-trigger-provider">Codex<')
     expect(html).toContain('ds-composer-model-trigger-model">gpt-5.6-luna<')
     expect(html).toContain('aria-label="Model and reasoning settings: Codex / gpt-5.6-luna / Reasoning High / Fast mode on"')
-    expect(html).toContain('lucide-zap')
   })
 
   it('exposes queued plain-text messages from the collapsed queue', () => {
@@ -386,6 +385,12 @@ describe('DesignAIRail target toggle', () => {
     expect(html).not.toContain('old live reasoning')
     expect(html).not.toContain('old live answer')
     expect(html).toContain('Describe the UI you want to design. The assistant will generate it for you.')
+  })
+
+  it('shows the opt-in HTML pattern control in the actual whiteboard rail', () => {
+    const html = renderToStaticMarkup(createElement(DesignAIRail, props()))
+    expect(html).toContain('data-design-pattern="off"')
+    expect(html).toContain('HTML design patterns')
   })
 
   it('shows the design target toggle with Web selected by default', () => {

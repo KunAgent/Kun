@@ -1,18 +1,4 @@
-import {
-  ProviderQuotaListResponseSchema,
-  type ProviderQuotaEntry,
-  type ProviderQuotaListResponse,
-  type ProviderQuotaMetric
-} from '../contracts/provider-quota.js'
-import { createProxyFetch } from '../adapters/model/proxy-fetch.js'
-import {
-  ProviderQuotaMissingCredentialError,
-  runSubscriptionQuotaProbe,
-  type ProviderQuotaFetch,
-  type ProviderQuotaProbeProfile,
-  type SubscriptionQuotaProbeKind,
-  type SubscriptionQuotaRuntime
-} from './provider-subscription-quota.js'
+import { type ProviderQuotaMetric } from '../contracts/provider-quota.js'
 import { clampPercentage, epochToIso, isRecord, kimiUsageMetric, moneyMetric, numberValue, optionalRecord, parseMiniMaxModelMetrics, percentageFields, pushRemainingMetric, quotaWindowLabel, requireRecord, stringValue } from './provider-quota-service-metrics.js'
 
 export function parseDeepSeekQuota(payload: unknown): ProviderQuotaMetric[] {

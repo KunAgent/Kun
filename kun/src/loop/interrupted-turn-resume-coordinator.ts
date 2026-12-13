@@ -111,11 +111,14 @@ export class InterruptedTurnResumeCoordinator {
     const existing = this.pending.get(threadId)
     if (existing) return
     const schedule = (attempt: number): void => {
+      if (this.shuttingDown) return
       const delayMs = Math.min(this.maxDelayMs, this.baseDelayMs * 2 ** Math.min(attempt, 4))
-      this.pending.set(threadId, this.setTimer(() => {
-        this.pending.delete(threadId)
+      this.pending.get(threadId)?.cancel()
+      const timer = this.setTimer(() => {
+        if (this.pending.get(threadId) === timer) this.pending.delete(threadId)
         void this.fire(threadId, () => schedule(attempt + 1))
-      }, delayMs))
+      }, delayMs)
+      this.pending.set(threadId, timer)
     }
     schedule(0)
   }

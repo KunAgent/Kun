@@ -196,9 +196,9 @@ The Changelog records public Extension API, not Kun internal refactors. Each ent
 The public surface snapshots below are computed from package entries, public exports, and reachable `.d.ts` declarations. Update them only after this section explains the compatibility impact; changing a hash is not itself a Changelog entry.
 
 <!-- BEGIN GENERATED SDK PUBLIC SURFACE SNAPSHOTS -->
-<!-- sdk-surface-snapshot @kun/extension-api@1.5.0 sha256:61cd434273bbcc962dfa974e19120a7493247b2f79352186edd648947b9dfdb6 -->
+<!-- sdk-surface-snapshot @kun/extension-api@1.5.0 sha256:83d29fd3f39d9b829928cae18f2bbe1bcaf252eed26ad608637da95fd78484d9 -->
 <!-- sdk-surface-snapshot @kun/extension-react@1.4.0 sha256:e2099a64dc22c05056dca0c599bafdfb22702b6d57e9b60edd2154b165323322 -->
-<!-- sdk-surface-snapshot @kun/extension-test@1.4.0 sha256:9aa234e9c62776edab832924aef8f925f68679732e8ab08626c21ffabd42e28e -->
+<!-- sdk-surface-snapshot @kun/extension-test@1.4.0 sha256:87b36b78592c71f40af301fa77140636db41583e94b35c12a81307ae6cfb65a5 -->
 <!-- END GENERATED SDK PUBLIC SURFACE SNAPSHOTS -->
 
 ### v1.5.0 — Global capacity and read-only Rooms
@@ -209,6 +209,8 @@ Added:
 
 - `agent.capacity()` and `agent.capacity.read` expose only global running/queued turn counts, admission capacity, and `busy` across every surface, including rooms.
 - `context.rooms` provides `list`, `listMessages`, `listTasks`, and `listEvents` with strict schemas, bounded pagination, and the separate `rooms.read` permission.
+- `contributes.agentProviders` can declare a local ACP executable with `agents.register`; the user must still enable it in the Agent Center. A model provider can opt into `gatewayExport`, but it is not exposed until the user selects an account in gateway settings.
+- View manifests can opt into [native mobile previews](./mobile-views.en.md) with `mobile`. The desktop entry remains required; views without this optional field behave as before.
 
 Security:
 

@@ -8,12 +8,7 @@ import type { ModelEndpointFormat } from '../../src/contracts/model-endpoint-for
 
 import type { ModelRequest, ModelStreamChunk } from '../../src/ports/model-client.js'
 
-import {
-  makeAssistantTextItem,
-  makeCompactionItem,
-  makeGoalContextItem,
-  makeUserItem
-} from '../../src/domain/item.js'
+import { makeCompactionItem } from '../../src/domain/item.js'
 
 import { GRAPH_DEFINE_PLAN_INPUT_JSON_SCHEMA } from '../../src/adapters/tool/graph-mode-tool-provider.js'
 

@@ -3,10 +3,6 @@ import type { HtmlFileManifest } from '@kun/remote-protocol'
 export type HtmlSyncTarget = { transport: 'relay' | 'direct'; grantId: string; name: string }
 export type HtmlSyncStatus = 'pending' | 'saved' | 'cancelled'
 export type HtmlSyncSelection = { root: string; path: string }
-export type HtmlSyncCommand =
-  | ({ action: 'prepare' } & HtmlSyncSelection)
-  | ({ action: 'send'; version: string } & HtmlSyncSelection)
-  | { action: 'status' | 'cancel'; offerId: string }
 export type HtmlSyncPreparation = { manifest: HtmlFileManifest; offer?: { offerId: string; status: Exclude<HtmlSyncStatus, 'cancelled'> } }
 export type HtmlSyncApi = {
   targets(): Promise<HtmlSyncTarget[]>

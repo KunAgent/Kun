@@ -78,10 +78,6 @@ export function configureColabHost(options: {
   return colabService
 }
 
-export function getColabHostService(): ColabService | null {
-  return colabService
-}
-
 export async function prepareColabHostForKunLaunch(
   settings: AppSettingsV1
 ): Promise<ColabBridgeLaunch> {

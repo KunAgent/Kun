@@ -22,6 +22,10 @@ export type QuotaSections = {
 
 const HOUR = 3_600
 const DAY = 24 * HOUR
+const WEEK = 7 * DAY
+
+export const QUOTA_WARN_USED_PERCENT = 70
+export const QUOTA_DANGER_USED_PERCENT = 85
 
 /** A metric drawn as a meter: it knows how much of a limit is used. */
 export function isMeterMetric(metric: ProviderQuotaMetric): boolean {
@@ -70,8 +74,9 @@ export function tightestUsedPercent(entry: ProviderQuotaEntry): number {
 }
 
 export function quotaSeverity(usedPercent: number): QuotaSeverity {
-  if (usedPercent >= 90) return 'danger'
-  if (usedPercent >= 75) return 'warn'
+  const used = clampPercent(usedPercent)
+  if (used > QUOTA_DANGER_USED_PERCENT) return 'danger'
+  if (used > QUOTA_WARN_USED_PERCENT) return 'warn'
   return 'ok'
 }
 
@@ -175,16 +180,20 @@ function windowSpan(metric: ProviderQuotaMetric): QuotaWindowName['span'] | unde
 
 function spanFromLabel(text: string): number | undefined {
   const lower = text.toLowerCase()
-  const match = /(\d+)\s*-?\s*(h|hr|hrs|hour|hours|d|day|days)\b/.exec(lower)
-  if (match) return Number(match[1]) * (match[2].startsWith('h') ? HOUR : DAY)
+  const match = /(\d+)\s*-?\s*(h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks)\b/.exec(lower)
+  if (match) {
+    const unit = match[2]
+    const multiplier = unit.startsWith('h') ? HOUR : unit.startsWith('w') ? WEEK : DAY
+    return Number(match[1]) * multiplier
+  }
   if (/\bfive[-\s]?hour\b/.test(lower)) return 5 * HOUR
-  if (/\bseven[-\s]?day\b|\bweekly\b|\bweek\b/.test(lower)) return 7 * DAY
+  if (/\bseven[-\s]?day\b|\bweekly\b|\bweek\b/.test(lower)) return WEEK
   if (/\bdaily\b/.test(lower)) return DAY
   if (/\bmonthly\b/.test(lower)) return 30 * DAY
   return undefined
 }
 
-const SPAN_WORDS = /\b(?:\d+\s*-?\s*(?:h|hr|hrs|hour|hours|d|day|days)|five[-\s]?hour|seven[-\s]?day|weekly|week|daily|monthly|interval)\b/gi
+const SPAN_WORDS = /\b(?:\d+\s*-?\s*(?:h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks)|five[-\s]?hour|seven[-\s]?day|weekly|week|daily|monthly|interval)\b/gi
 const FILLER_WORDS = /\b(?:usage|quota|window|limit|primary|secondary|rate|remaining)\b/gi
 
 function scopeFromLabel(label: string): string | undefined {
@@ -345,12 +354,101 @@ export function groupQuotaMetrics(
   return groups
 }
 
-export function formatCompoundResetDuration(deltaMs: number): string | undefined {
+export type QuotaAlertItem = {
+  entry: ProviderQuotaEntry
+  metric: ProviderQuotaMetric
+  usedPercent: number
+  severity: Exclude<QuotaSeverity, 'ok'>
+  groupTitle?: string
+  windowTitle?: string
+}
+
+export type TightestQuotaMetric = {
+  metric: ProviderQuotaMetric
+  usedPercent: number
+  severity: QuotaSeverity
+  groupTitle?: string
+  windowTitle?: string
+}
+
+function resetTimestamp(metric: ProviderQuotaMetric): number {
+  if (!metric.resetsAt) return Number.POSITIVE_INFINITY
+  const parsed = Date.parse(metric.resetsAt)
+  return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY
+}
+
+function compareMetricUrgency(
+  left: { usedPercent: number; metric: ProviderQuotaMetric },
+  right: { usedPercent: number; metric: ProviderQuotaMetric }
+): number {
+  if (right.usedPercent !== left.usedPercent) return right.usedPercent - left.usedPercent
+  return resetTimestamp(left.metric) - resetTimestamp(right.metric)
+}
+
+function entryMetricEntries(entry: ProviderQuotaEntry): TightestQuotaMetric[] {
+  const meters = entry.metrics.filter(isMeterMetric)
+  const groups = groupQuotaMetrics(meters)
+  if (groups) {
+    return groups.flatMap((group) =>
+      group.items.map((item) => {
+        const usedPercent = quotaUsedPercent(item.metric) ?? 0
+        return {
+          metric: item.metric,
+          usedPercent,
+          severity: quotaSeverity(usedPercent),
+          groupTitle: group.title,
+          windowTitle: item.windowTitle
+        }
+      })
+    )
+  }
+  return meters.map((metric) => {
+    const usedPercent = quotaUsedPercent(metric) ?? 0
+    return { metric, usedPercent, severity: quotaSeverity(usedPercent) }
+  })
+}
+
+/** Windows below the 30% remaining threshold, tightest and soonest-resetting first. */
+export function collectLowQuotaAlerts(entries: readonly ProviderQuotaEntry[]): QuotaAlertItem[] {
+  const alerts: QuotaAlertItem[] = []
+  for (const entry of entries) {
+    for (const item of entryMetricEntries(entry)) {
+      if (item.severity === 'ok') continue
+      alerts.push({ ...item, entry, severity: item.severity })
+    }
+  }
+  return alerts.sort(compareMetricUrgency)
+}
+
+/** The most constrained window for a subscription provider's compact summary row. */
+export function tightestQuotaMetric(entry: ProviderQuotaEntry): TightestQuotaMetric | undefined {
+  const candidates = entryMetricEntries(entry)
+  candidates.sort(compareMetricUrgency)
+  return candidates[0]
+}
+
+/** Stable sort putting the model group closest to its cap first. */
+export function sortMetricGroupsByUrgency(groups: readonly QuotaMetricGroup[]): QuotaMetricGroup[] {
+  const groupUsed = (group: QuotaMetricGroup): number =>
+    group.items.reduce((most, item) => Math.max(most, quotaUsedPercent(item.metric) ?? 0), 0)
+  return [...groups].sort((left, right) => groupUsed(right) - groupUsed(left))
+}
+
+export type CompoundResetDuration = { days: number; hours: number; minutes: number }
+
+export function splitCompoundResetDuration(deltaMs: number): CompoundResetDuration | undefined {
   if (!Number.isFinite(deltaMs) || deltaMs <= 0) return undefined
   const totalMinutes = Math.max(1, Math.round(deltaMs / 60_000))
   const days = Math.floor(totalMinutes / (24 * 60))
   const hours = Math.floor((totalMinutes % (24 * 60)) / 60)
   const minutes = totalMinutes % 60
+  return { days, hours, minutes }
+}
+
+export function formatCompoundResetDuration(deltaMs: number): string | undefined {
+  const parts = splitCompoundResetDuration(deltaMs)
+  if (!parts) return undefined
+  const { days, hours, minutes } = parts
   if (days > 0) {
     return hours > 0 ? `${days}d ${hours}h` : `${days}d`
   }

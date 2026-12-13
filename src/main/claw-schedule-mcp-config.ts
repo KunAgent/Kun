@@ -1,6 +1,6 @@
 import { readFile as readFileAsync, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join, posix } from 'node:path'
+import { join, posix } from 'node:path'
 import type { AppSettingsV1 } from '../shared/app-settings'
 import { withSharedMcpLock } from '../../kun/src/server/runtime-mcp-lock.js'
 import { atomicWriteFile } from './atomic-json-file'

@@ -22,6 +22,7 @@ type Props = {
   card?: ProjectBoardCard | null
   initialStatus: ProjectBoardStatus
   busy: boolean
+  saveError?: string | null
   onClose: () => void
   onSubmit: (draft: ProjectBoardCardDraft) => Promise<void>
 }
@@ -107,7 +108,7 @@ export function ProjectBoardCardDialog(props: Props): ReactElement {
             <option value="P0">P0</option><option value="P1">P1</option><option value="P2">P2</option>
           </Select>
         </div>
-        {error ? <p role="alert" className="mt-3 text-[13px] text-red-700 dark:text-red-300">{error}</p> : null}
+        {error || props.saveError ? <p role="alert" className="mt-3 text-[13px] text-red-700 dark:text-red-300">{error || props.saveError}</p> : null}
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" onClick={props.onClose} className="rounded-xl border border-ds-border-muted px-4 py-2 text-sm text-ds-muted hover:bg-ds-main">
             {t('projectBoardCancel')}

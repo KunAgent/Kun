@@ -24,9 +24,12 @@ export function useWorkspaceOfficePreview({
   const previousTargetKeyRef = useRef('')
   const officeResultRef = useRef<WorkspaceOfficePreviewResult | null>(null)
 
+  const targetKey = workspaceFileTargetKey(target)
+  const targetPath = target?.path ?? ''
+  const targetWorkspaceRoot = target?.workspaceRoot
+
   useEffect(() => {
-    const targetKey = workspaceFileTargetKey(target)
-    if (!enabled || !target || !targetKey) {
+    if (!enabled || !targetPath || !targetKey) {
       previousTargetKeyRef.current = ''
       officeResultRef.current = null
       setOfficeResult(null)
@@ -36,10 +39,7 @@ export function useWorkspaceOfficePreview({
       return
     }
 
-    const readTarget = {
-      ...target,
-      workspaceRoot: target.workspaceRoot ?? workspaceRoot
-    }
+    const effectiveWorkspaceRoot = targetWorkspaceRoot ?? workspaceRoot
     const targetChanged = previousTargetKeyRef.current !== targetKey
     previousTargetKeyRef.current = targetKey
     if (targetChanged) {
@@ -51,8 +51,8 @@ export function useWorkspaceOfficePreview({
 
     return startWorkspaceOfficePreviewController({
       api: window.kunGui,
-      path: readTarget.path,
-      workspaceRoot: readTarget.workspaceRoot,
+      path: targetPath,
+      workspaceRoot: effectiveWorkspaceRoot,
       callbacks: {
         onLoading: setLoading,
         onAgentEditing: setAgentEditing,
@@ -75,7 +75,7 @@ export function useWorkspaceOfficePreview({
         }
       }
     })
-  }, [enabled, target, workspaceRoot])
+  }, [enabled, targetKey, targetPath, targetWorkspaceRoot, workspaceRoot])
 
   return {
     officeResult,

@@ -1,4 +1,6 @@
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -7,9 +9,11 @@ import type { AppSessionOwner } from '../contracts/app-session-owner.js'
 import { runtimeProcessIdentity } from '../server/runtime-process-identity.js'
 import {
   acquireAppSessionReservation,
+  AppSessionConflictError,
   AppSessionReservationSchema,
   claimAppSessionReservation,
   orphanedReservationError,
+  recordAppSessionParticipant,
   type AppSessionReservation
 } from './app-session-reservation.js'
 import { createManagerDiscoveryRecord, managerDiscoveryPath } from './manager-discovery.js'
@@ -191,5 +195,88 @@ describe('application session profile reservation', () => {
     await expect(acquireAppSessionReservation({ ...profile, owner: owner() }))
       .rejects.toThrow(`a Runtime Manager (pid ${process.pid}) still owns this profile`)
     expect(await archivedClaims(profile.dataDir)).toHaveLength(0)
+  })
+
+  it('skips duplicate participant files for a co-hosted Runtime when every claim already records its Manager', async () => {
+    const profile = await fixture()
+    const guiOwner = { ...owner(2), ownerPid: DEAD_PID, ownerProcessIdentity: 'gui-owner-birth' }
+    const reservation = await acquireAppSessionReservation({ ...profile, owner: guiOwner })
+    await reservation.recordProcess({ pid: process.pid, instanceId: 'manager-2' })
+    await recordAppSessionParticipant(reservation.path, guiOwner, {
+      pid: process.pid,
+      instanceId: 'hosted-runtime-uuid',
+      startedAt: new Date().toISOString()
+    })
+    const claims = [
+      join(reservation.profile.dataDir, '.app-session'),
+      join(reservation.profile.controlDir, '.app-session'),
+      `${reservation.profile.settingsPath}.kun-app-session`
+    ]
+    for (const claim of claims) {
+      const files = (await readdir(claim)).filter((name) => name.startsWith('process-')).sort()
+      expect(files).toEqual(['process-manager-2.json'])
+    }
+  })
+
+  it('still enforces reservation ownership across all claims before skipping a co-hosted Runtime record', async () => {
+    const profile = await fixture()
+    const guiOwner = { ...owner(1), ownerPid: DEAD_PID, ownerProcessIdentity: 'gui-owner-birth' }
+    const reservation = await acquireAppSessionReservation({ ...profile, owner: guiOwner })
+    await reservation.recordProcess({ pid: process.pid, instanceId: 'manager-1' })
+    const controlOwnerPath = join(reservation.profile.controlDir, '.app-session', 'owner.json')
+    const controlOwner = JSON.parse(await readFile(controlOwnerPath, 'utf8'))
+    controlOwner.owner.ownerSessionId = randomUUID()
+    await writeFile(controlOwnerPath, JSON.stringify(controlOwner))
+    await expect(recordAppSessionParticipant(reservation.path, guiOwner, {
+      pid: process.pid,
+      instanceId: 'hosted-runtime-uuid',
+      startedAt: new Date().toISOString()
+    })).rejects.toThrow(AppSessionConflictError)
+  })
+
+  it('still writes participant files when a Manager record is missing or the Runtime is a separate process', async () => {
+    const profile = await fixture()
+    const guiOwner = { ...owner(1), ownerPid: DEAD_PID, ownerProcessIdentity: 'gui-owner-birth' }
+    const reservation = await acquireAppSessionReservation({ ...profile, owner: guiOwner })
+    await reservation.recordProcess({ pid: process.pid, instanceId: 'manager-1' })
+    await rm(join(reservation.profile.controlDir, '.app-session', 'process-manager-1.json'))
+    await recordAppSessionParticipant(reservation.path, guiOwner, {
+      pid: process.pid,
+      instanceId: 'cohosted-without-full-manager',
+      startedAt: new Date().toISOString()
+    })
+    expect(await readdir(join(reservation.profile.controlDir, '.app-session')))
+      .toContain('process-cohosted-without-full-manager.json')
+
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000); process.send("ready")'], {
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+    })
+    try {
+      await once(child, 'message')
+      await recordAppSessionParticipant(reservation.path, guiOwner, {
+        pid: child.pid!,
+        instanceId: 'external-runtime',
+        startedAt: new Date().toISOString()
+      })
+      for (const claim of [
+        join(reservation.profile.dataDir, '.app-session'),
+        join(reservation.profile.controlDir, '.app-session'),
+        `${reservation.profile.settingsPath}.kun-app-session`
+      ]) {
+        expect(await readdir(claim)).toContain('process-external-runtime.json')
+      }
+    } finally {
+      const exited = once(child, 'exit')
+      child.kill('SIGKILL')
+      await exited
+    }
+  })
+
+  it('ignores leftover atomicWriteFile .tmp participant files when checking live participants', async () => {
+    const profile = await fixture()
+    const reservation = await acquireAppSessionReservation({ ...profile, owner: owner() })
+    await killOwner(reservation)
+    await writeFile(join(reservation.profile.dataDir, '.app-session', 'process-manager-1.json.999.1.tmp'), '{"pid":')
+    reservations.push(await acquireAppSessionReservation({ ...profile, owner: owner() }))
   })
 })

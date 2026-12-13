@@ -31,7 +31,7 @@ describe('subagent runtime event mapping', () => {
       expect(actions).toEqual([expect.objectContaining({
         type: 'tool_updated',
         payload: expect.objectContaining({
-          itemId: 'tool_call_delegate', status: 'running'
+          turnId: 'turn_parent', meta: expect.objectContaining({ callId: 'call_delegate' }), status: 'running'
         })
       })])
     }

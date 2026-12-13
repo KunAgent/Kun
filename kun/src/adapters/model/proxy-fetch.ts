@@ -1,7 +1,5 @@
 import { Readable } from 'node:stream'
 import {
-  disposeProxyAgents,
-  cachedProxyAgentCountForTests,
   proxyTransportRequest
 } from './proxy-transport.js'
 

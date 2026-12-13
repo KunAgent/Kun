@@ -16,12 +16,18 @@ import {
   computeClosureHash,
   extractSpecifiers,
   findAffectedTests,
+  globToRegExp,
   loadOrUpdateGraph,
   resolveSpecifier,
   stripComments
 } from './lib/smart-test-graph.mjs'
-import { parseQuietArgs } from './run-quiet-tests.mjs'
-import { parseSmartArgs } from './run-smart-tests.mjs'
+import {
+  buildLucideExportMap,
+  classifyGuiTestFiles,
+  rewriteLucideImports
+} from './lib/vitest-gui-helpers.mjs'
+import { buildQuietNpmScriptArgs, parseQuietArgs } from './run-quiet-tests.mjs'
+import { parseSmartArgs, readPassingFilesFromVitestJsonDir } from './run-smart-tests.mjs'
 
 test('resolveQuietWrapper selects best supported macOS/Linux QoS wrapper with safe fallback', () => {
   const macBgFull = resolveQuietWrapper('background', {
@@ -293,4 +299,117 @@ test('classifyTestFile respects live/bench env exclusions', () => {
     classifyTestFile('kun/src/benchmark/replay-benchmark.test.ts', { KUN_BENCH: '1' }),
     'kun'
   )
+})
+
+test('globToRegExp expands brace groups including nested and preserves literal single braces', () => {
+  const localeRe = globToRegExp('src/renderer/src/locales/{hi,ja,ko,ru,th,zh}/{common,settings}.ts')
+  assert.equal(localeRe.test('src/renderer/src/locales/zh/common.ts'), true)
+  assert.equal(localeRe.test('src/renderer/src/locales/ja/settings.ts'), true)
+  assert.equal(localeRe.test('src/renderer/src/locales/en/common.ts'), false)
+  assert.equal(localeRe.test('src/renderer/src/locales/zh/other.ts'), false)
+
+  const nestedRe = globToRegExp('a/{b,{c,d}}/*.ts')
+  assert.equal(nestedRe.test('a/b/x.ts'), true)
+  assert.equal(nestedRe.test('a/d/x.ts'), true)
+  assert.equal(nestedRe.test('a/e/x.ts'), false)
+
+  const literalRe = globToRegExp('a/{single}/x.ts')
+  assert.equal(literalRe.test('a/{single}/x.ts'), true)
+  assert.equal(literalRe.test('a/single/x.ts'), false)
+})
+
+test('readPassingFilesFromVitestJsonDir merges per-file passes across partial-failure steps', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kun-vitest-json-'))
+  try {
+    const repoRoot = join(import.meta.dirname, '..')
+    writeFileSync(
+      join(dir, 'step-1.json'),
+      JSON.stringify({
+        testResults: [
+          { name: join(repoRoot, 'kun/src/a.test.ts'), status: 'passed', assertionResults: [{}] },
+          { name: join(repoRoot, 'kun/src/b.test.ts'), status: 'failed', assertionResults: [{}] },
+          { name: join(repoRoot, 'kun/src/empty.test.ts'), status: 'passed', assertionResults: [] }
+        ]
+      })
+    )
+    writeFileSync(
+      join(dir, 'step-2.json'),
+      JSON.stringify({
+        testResults: [
+          { name: join(repoRoot, 'kun/src/c.test.ts'), status: 'passed', assertionResults: [{}] },
+          { name: join(repoRoot, 'kun/src/a.test.ts'), status: 'passed', assertionResults: [{}] }
+        ]
+      })
+    )
+    assert.deepEqual(readPassingFilesFromVitestJsonDir(dir).sort(), [
+      'kun/src/a.test.ts',
+      'kun/src/c.test.ts'
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('buildQuietNpmScriptArgs caps node --test concurrency without altering other scripts', () => {
+  assert.deepEqual(buildQuietNpmScriptArgs('test:packaging', [], 2), [
+    'run',
+    'test:packaging',
+    '--',
+    '--test-concurrency=2'
+  ])
+  assert.deepEqual(buildQuietNpmScriptArgs('test:packaging', ['--test-concurrency=4'], 2), [
+    'run',
+    'test:packaging',
+    '--',
+    '--test-concurrency=4'
+  ])
+  assert.deepEqual(buildQuietNpmScriptArgs('test:gui', [], 2), ['run', 'test:gui'])
+})
+
+test('lucide direct-import rewriter maps icons/helpers and preserves types and unknown symbols', () => {
+  const map = buildLucideExportMap(`
+    export { default as Plus, default as PlusIcon } from './icons/plus.js';
+    export { default as X, default as LucideX } from './icons/x.js';
+    export { default as createLucideIcon } from './createLucideIcon.js';
+  `)
+  assert.equal(map.get('Plus'), 'lucide-react/dist/esm/icons/plus.js')
+  assert.equal(map.get('createLucideIcon'), 'lucide-react/dist/esm/createLucideIcon.js')
+
+  const typeOnly = "import type { LucideIcon } from 'lucide-react'\n"
+  assert.equal(rewriteLucideImports(typeOnly, map), null)
+
+  const mixed = "import { Plus, X as Close, type LucideIcon, icons } from 'lucide-react'\n"
+  const rewritten = rewriteLucideImports(mixed, map)
+  assert.ok(rewritten?.includes("import Plus from 'lucide-react/dist/esm/icons/plus.js';"))
+  assert.ok(rewritten?.includes("import Close from 'lucide-react/dist/esm/icons/x.js';"))
+  assert.ok(rewritten?.includes("import { type LucideIcon, icons } from 'lucide-react';"))
+})
+
+test('classifyGuiTestFiles creates disjoint tiers and reuses mtime cache', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kun-gui-tiers-'))
+  try {
+    const write = (rel, content) => {
+      const abs = join(root, rel)
+      mkdirSync(join(abs, '..'), { recursive: true })
+      writeFileSync(abs, content, 'utf8')
+    }
+    write('src/a.test.ts', "import { expect, it } from 'vitest'\nit('ok', () => expect(1).toBe(1))\n")
+    write('src/b.test.ts', "import { vi } from 'vitest'\nvi.mock('./x', () => ({}))\n")
+    write('src/c.test.ts', "// @vitest-environment jsdom\nimport { it, vi } from 'vitest'\nvi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)\n")
+    write('src/d.test.ts', "// @vitest-environment jsdom\nimport { vi } from 'vitest'\nvi.stubGlobal('foo', 1)\n")
+    write('src/skip.test.ts', 'export {}\n')
+
+    const cachePath = join(root, 'tiers.json')
+    const first = classifyGuiTestFiles(root, cachePath, ['src/skip.test.ts'])
+    assert.deepEqual(first, {
+      nodeShared: ['src/a.test.ts'],
+      nodeIsolated: ['src/b.test.ts'],
+      jsdomShared: ['src/c.test.ts'],
+      jsdomIsolated: ['src/d.test.ts']
+    })
+    const second = classifyGuiTestFiles(root, cachePath, ['src/skip.test.ts'])
+    assert.deepEqual(second, first)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

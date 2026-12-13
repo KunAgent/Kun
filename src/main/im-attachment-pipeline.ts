@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ClawGeneratedFileV1 } from '../shared/app-settings'
+import { errorMessage } from '../../kun/src/shared/value-utils'
 
 export const MAX_IM_FILE_UPLOAD_BYTES = 50 * 1024 * 1024
 
@@ -96,6 +97,3 @@ export async function deliverImGeneratedFiles(input: {
   return { sent, failed }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

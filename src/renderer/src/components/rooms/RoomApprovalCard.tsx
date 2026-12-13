@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ShieldCheck, Terminal, Folder, ChevronDown } from 'lucide-react'
+import { ShieldCheck, ChevronDown } from 'lucide-react'
+import { KubaiFolder as Folder, KubaiTerminal as Terminal } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { RoomApprovalView } from '@shared/room-approval-presentation'
 import { roomApprovalPresentation } from '@shared/room-approval-presentation'

@@ -37,9 +37,14 @@ export async function queryComposerSubscriptionQuota(query: ComposerSubscription
       // The SDK uses the runtime default token only when that default itself
       // is the matching subscription route; otherwise it launches the system login.
       const defaultProfile = source.profiles.find((item) => item.id === (source.defaultProviderId ?? 'default'))
-      profile = query.harnessId === 'claude-code' && defaultProfile?.kind === 'agent-sdk'
-        ? defaultProfile
-        : await deps.native(query.harnessId)
+      if (query.harnessId === 'claude-code' && source.legacyClaudeDefault) {
+        const legacyId = source.legacyClaudeDefault.id
+        profile = source.profiles.find((item) => item.id === legacyId && item.kind === 'agent-sdk')
+      } else {
+        profile = query.harnessId === 'claude-code' && source.legacyClaudeDefault === undefined && defaultProfile?.kind === 'agent-sdk'
+          ? defaultProfile
+          : await deps.native(query.harnessId)
+      }
     } else {
       if (!id || (native && (query.harnessId === 'codex' || query.harnessId === 'devin'))) return undefined
       profile = source.profiles.find((item) => item.id === id)

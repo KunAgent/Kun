@@ -306,16 +306,17 @@ export function useMediaPreviews(
             // safe, workspace-bounded source before declaring the tile failed.
           }
         }
-        if (request.path && typeof window.kunGui?.readWorkspaceImage === 'function') {
+        const trimmedWorkspaceRoot = workspaceRoot.trim()
+        if (request.path && trimmedWorkspaceRoot && typeof window.kunGui?.readWorkspaceImage === 'function') {
           try {
             const imagePath = request.path
             const readImage = window.kunGui.readWorkspaceImage
             const preview = await attachmentPreviewLoader.load(
-              JSON.stringify(['workspace-image', imagePath, activeThreadId ?? '', workspaceRoot]),
+              JSON.stringify(['workspace-image', imagePath, activeThreadId ?? '', trimmedWorkspaceRoot]),
               async () => {
                 const resolved = await readGeneratedWorkspaceImagePreview({
                   path: imagePath,
-                  ...(workspaceRoot ? { workspaceRoot } : {}),
+                  workspaceRoot: trimmedWorkspaceRoot,
                   readImage
                 })
                 if (!resolved) throw new Error(`workspace image preview is unavailable: ${imagePath}`)

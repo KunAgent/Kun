@@ -61,6 +61,7 @@ export type DesignTaskProfileInput = {
   target: DesignTarget
   preset: DesignSystemPreset
   presetSource?: DesignPresetSource
+  patternSnapshot?: import('../design/patterns/types').PatternSnapshot
   styleSnapshot?: DesignStyleSnapshot
   /** Renderer locked with the task. Missing means the legacy Kun canvas. */
   canvasEngine?: 'kun' | 'excalidraw'
@@ -78,6 +79,7 @@ export function cloneDesignDocumentTarget(target: DesignDocumentTarget): DesignD
 export function cloneDesignTaskProfile(profile: DesignTaskProfile): DesignTaskProfile {
   return {
     ...profile,
+    ...(profile.patternSnapshot ? { patternSnapshot: structuredClone(profile.patternSnapshot) } : {}),
     documentTarget: cloneDesignDocumentTarget(profile.documentTarget),
     ...(profile.styleSnapshot ? { styleSnapshot: { ...profile.styleSnapshot } } : {}),
     context: { ...profile.context, tone: [...profile.context.tone] }

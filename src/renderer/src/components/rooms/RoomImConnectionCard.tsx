@@ -1,5 +1,7 @@
+import { ImCommandSettings } from './ImCommandSettings'
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, MessageCircle, QrCode, ShieldCheck } from 'lucide-react'
+import { Loader2, QrCode, ShieldCheck } from 'lucide-react'
+import { KubaiMessageCircle as MessageCircle } from '../icons/kubai-main-icons'
 import { QRCodeSVG } from 'qrcode.react'
 import { useTranslation } from 'react-i18next'
 import type { RoomMessage } from '@shared/rooms-api'
@@ -101,6 +103,20 @@ export function RoomImConnectionCard({ message }: { message: RoomMessage }) {
       <strong>{skipped ? text('已跳过连接', 'Connection skipped') : disconnected ? text('已断开连接', 'Disconnected') : connected
         ? text(`${name} 已连接到这个 Agent`, `${name} is connected to this Agent`) : text(`从${name}和这个 Agent 对话`, `Talk to this Agent from ${name}`)}</strong>
       <p>{message.body}</p>
+      {result.status === 'connected' && <>
+        <small>{text('最近收到', 'Received')} {result.receivedAt ? new Date(result.receivedAt).toLocaleString() : '—'} · {text('最近发出', 'Sent')} {result.sentAt ? new Date(result.sentAt).toLocaleString() : '—'}</small>
+        {result.errorAt && <p role="alert">{text('请检查连接', 'Check connection')} · {new Date(result.errorAt).toLocaleString()}</p>}
+        {result.globalWarning && <small>{text('平台连接异常，尚不确定受影响账号', 'Platform issue; affected account unknown')}</small>}
+        {!!result.uncertain && <p role="alert">{text('有未确认回复，请查看桌面对话，不会自动重发。', 'Unconfirmed replies; check the desktop chat. No automatic resend.')}</p>}
+        <label><input type="checkbox" checked={result.progress !== false} disabled={busy} onChange={async e => {
+          setBusy(true)
+          try {
+            const next = await window.kunGui?.personalAgentIm({ action: 'progress', roomId: message.roomId, cardId: message.id, connectionId: result.connectionId, progress: e.target.checked })
+            if (next) setResult(next)
+          } finally { setBusy(false) }
+        }} /> {text('发送普通进度（保留审批提醒和结果）', 'Send progress (always keep attention and results)')}</label>
+      </>}
+      {result.status === 'connected' && <ImCommandSettings key={result.connectionId} roomId={message.roomId} cardId={message.id} connectionId={result.connectionId} zh={zh} />}
       <small><ShieldCheck size={13} /> {text('只接受扫码授权账号的私聊，共用这个 Agent 的记忆和对话。', 'Only private messages from the verified scanning account are accepted, using this Agent’s conversation and memory.')}</small>
       <small>{text('桌面应用需要保持打开。任务进展和回复会发回 IM；审批、文件和任务卡片请在 Kun 中查看。', 'Keep Kun open. Progress and replies return to IM; review approvals, files and task cards in Kun.')}</small>
       {provider === 'weixin' ? <small>{text('使用腾讯官方微信渠道，不是企业微信，也不会接管你的个人聊天记录。', 'Uses Tencent’s official WeChat channel. WeCom is separate; this does not access your personal chat history.')}</small> : null}

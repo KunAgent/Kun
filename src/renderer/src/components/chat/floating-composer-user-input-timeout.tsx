@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { Clock } from 'lucide-react'
+import { KubaiClock as Clock } from '../icons/kubai-main-icons'
 import type { ChatBlock } from '../../agent/types'
 
 type Translate = (key: string, options?: Record<string, unknown>) => string

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { validateStructuredArgumentBudget } from './structured-argument-budget.js'
+import { isRecord } from '../../shared/value-utils.js'
 
 type DesignCanvasAction = 'create_board' | 'add_screen' | 'update_shapes'
 type DesignScreenSpec = {
@@ -295,10 +296,6 @@ export function safeCanvasExportStem(value: string): string {
 
 export function numberArg(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 export function oneOf<const T extends readonly string[]>(value: unknown, values: T): T[number] | undefined {

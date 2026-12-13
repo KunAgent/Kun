@@ -25,6 +25,7 @@ type UseComposerDraftOptions = {
 export function useComposerDraft({ input, canCompose, noticeHoldThreadId }: UseComposerDraftOptions): {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>
   focused: boolean
+  composing: boolean
   focusComposer: () => void
   onFocus: () => void
   onBlur: () => void
@@ -34,6 +35,7 @@ export function useComposerDraft({ input, canCompose, noticeHoldThreadId }: UseC
 } {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const composingRef = useRef(false)
+  const [composing, setComposing] = useState(false)
   const [focused, setFocused] = useState(false)
 
   const resizeTextarea = useCallback(() => {
@@ -91,14 +93,17 @@ export function useComposerDraft({ input, canCompose, noticeHoldThreadId }: UseC
   return {
     textareaRef,
     focused,
+    composing,
     focusComposer,
     onFocus: () => setFocused(true),
     onBlur: () => setFocused(false),
     onCompositionStart: () => {
       composingRef.current = true
+      setComposing(true)
     },
     onCompositionEnd: () => {
       composingRef.current = false
+      setComposing(false)
     },
     isComposingEvent: (event) =>
       event.nativeEvent.isComposing || composingRef.current || event.keyCode === 229

@@ -9,7 +9,6 @@ import { normalizePath } from '../write/write-workspace-store-helpers'
 import { usePaperModeStore } from './paper-mode-store'
 import { refreshPaperLibrary } from './paper-library-index'
 
-const KEY_PREFIX = 'kun.paper.importFolder.'
 export const MAX_FOLDER_DEPTH = 3
 /** Paper-unit internals; the main process refuses them as folder names too. */
 const RESERVED_FOLDER_NAMES = new Set(['figures', 'marks', 'source', 'assets'])
@@ -41,28 +40,6 @@ export function joinPaperFolder(parent: string, name: string): string | null {
   return normalizePaperFolderInput(parent ? `${parent}/${child}` : child)
 }
 
-function storageKey(library: string): string {
-  return `${KEY_PREFIX}${normalizePath(library)}`
-}
-
-export function readImportFolder(library: string): string {
-  if (!library) return ''
-  try {
-    return normalizePaperFolderInput(window.localStorage.getItem(storageKey(library)) ?? '') ?? ''
-  } catch {
-    return ''
-  }
-}
-
-export function writeImportFolder(library: string, folder: string): void {
-  if (!library) return
-  try {
-    window.localStorage.setItem(storageKey(library), folder)
-  } catch {
-    // Storage unavailable: the choice lasts for this session only.
-  }
-}
-
 /** `parentDir` for `paperImport*` calls: the papers dir joined with the folder. */
 export function paperImportParentDir(papersDir: string, folder: string): string {
   const base = papersDir.trim().replace(/\/+$/, '') || 'papers'
@@ -88,24 +65,9 @@ function currentLibrary(): string {
   return normalizePath(useWriteWorkspaceStore.getState().workspaceRoot)
 }
 
-/** The fixed paper-space target never follows the selected Work root. */
-export function currentImportFolder(): string {
-  return ''
-}
-
-/** The only import destination is the paper space's root papers directory. */
-export function currentImportParentDir(_folder = ''): string {
-  return paperImportParentDir(useWriteWorkspaceStore.getState().paperReading.papersDir, '')
-}
-
 /** The fixed paper space has no user-selectable import folder. */
 export function setImportFolder(_folder: string, _library?: string): void {
   // Kept as a no-op compatibility boundary for older drag/drop callers.
-}
-
-/** Hook: the fixed paper-space root has no folder selector. */
-export function useImportFolder(): string {
-  return ''
 }
 
 export type CreatePaperFolderResult = { ok: true; folder: string } | { ok: false; message: string }

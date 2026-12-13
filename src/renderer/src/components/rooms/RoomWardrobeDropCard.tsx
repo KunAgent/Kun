@@ -3,6 +3,7 @@ import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { kunWardrobeRules } from '@shared/rooms-api'
 import { useFocusModeStore } from '../../store/focus-mode-store'
+import { isRemoteWeb } from '../../lib/remote-mobile'
 import { WardrobeBottleIcon } from './RoomWardrobeBottle'
 import { useWardrobeOpener } from './RoomWardrobeOpening'
 import { RoomUserAvatarEditor } from './RoomUserAvatarEditor'
@@ -10,6 +11,10 @@ import { wearDropOnMe } from './room-wardrobe-wear'
 import { pendingWardrobeDrops, stashWardrobeDrops, useWardrobe, wardrobeSettings, type WardrobeDropScope } from './room-wardrobe'
 import './room-wardrobe.css'
 
+
+export function RemoteWardrobeDropCard(scope: WardrobeDropScope): ReactElement | null {
+  return isRemoteWeb() ? <RoomWardrobeDropCard {...scope} /> : null
+}
 
 /**
  * A bottle washed up under the reply of an Agent conversation (roomId) or a

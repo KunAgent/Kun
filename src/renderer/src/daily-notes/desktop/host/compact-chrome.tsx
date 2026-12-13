@@ -22,7 +22,8 @@ export type CompactChromeModel = {
   selectedDay: string
   today: string
   viewMode: CompactToolbarViewMode
-  listLayout?: boolean
+  originalOpen?: boolean
+  detailOpen?: boolean
   busy: boolean
   page?: { status?: string } | null
   cloud: CloudStatusLike | null
@@ -70,7 +71,8 @@ export function CompactNoteChrome(model: CompactChromeModel) {
         selectedDay={model.selectedDay}
         today={model.today}
         viewMode={model.viewMode}
-        listLayout={model.listLayout}
+        originalOpen={model.originalOpen}
+        detailOpen={model.detailOpen}
         pinned={model.pinned}
         canPin={model.canPin}
         busy={model.busy}
@@ -78,7 +80,7 @@ export function CompactNoteChrome(model: CompactChromeModel) {
         cloud={{ status: model.cloud, error: model.cloudError }}
         cloudCapabilities={model.capabilities}
         datePicker={model.datePicker}
-      dockedControls={model.dockedControls}
+        dockedControls={model.dockedControls}
         {...operations}
         onPreviousDay={model.onPreviousDay}
         onNextDay={model.onNextDay}

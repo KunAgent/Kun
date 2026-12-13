@@ -1,5 +1,6 @@
 import {
   Suspense,
+  useMemo,
   type CSSProperties,
   type Dispatch,
   type MutableRefObject,
@@ -20,14 +21,19 @@ import type {
   WorkspacePreviewLeaseResult
 } from '@shared/workspace-file'
 import type { WorkspaceOfficePreviewResult } from '@shared/office-document'
+import { parseFileReferenceHref, type FileReferenceTarget } from '../lib/file-references'
+import { useValidatedFileReference } from '../lib/file-reference-validation'
+import { previewWorkspaceFile } from '../lib/workspace-file-preview'
 import type { WorkspaceFilePreviewKind } from '../lib/workspace-text-preview'
 import {
   ResolvedPreviewImage,
   WorkspacePdfViewer,
   markdownRehypePlugins,
+  previewMarkdownUrlTransform,
   type CachedTextDraft
 } from './workspace-file-preview-support'
 import { WorkspaceOfficePreview } from './WorkspaceOfficePreview'
+import { WorkbenchSurfaceErrorBoundary } from './WorkbenchSurfaceErrorBoundary'
 import { attachWorkspaceDocumentQuote } from '../lib/attach-workspace-document-quote'
 import {
   WorkspaceFileBinaryCard,
@@ -35,6 +41,7 @@ import {
   WorkspaceFileErrorCard,
   WorkspaceFileMissingCard,
   WorkspaceFilePreviewSkeleton,
+  WorkspaceLocalImageConsentCard,
   WorkspaceMediaErrorCard
 } from './WorkspaceFilePreviewStates'
 import { WorkspaceImageViewer, type ImageDimensions, type ImageViewerZoom } from './WorkspaceImageViewer'
@@ -53,6 +60,7 @@ export type WorkspaceFilePreviewBodyProps = {
   handlePreviewScroll: (event: ReactUIEvent<HTMLDivElement>) => void
   result: WorkspaceFileReadResult | null
   imageResult: WorkspaceImageReadResult | null
+  onConfirmLocalImage?: () => void
   pdfResult: WorkspacePdfReadResult | null
   officeResult: WorkspaceOfficePreviewResult | null
   officeAgentEditing: boolean
@@ -134,6 +142,9 @@ export function WorkspaceFilePreviewBody(props: WorkspaceFilePreviewBodyProps): 
             convertedFrom={imageResult.convertedFrom}
           />
         )
+      }
+      if (imageResult.code === 'outside_workspace' && props.onConfirmLocalImage) {
+        return <WorkspaceLocalImageConsentCard t={t} path={target.path} onConfirm={props.onConfirmLocalImage} />
       }
       return imageResult.code === 'not_found'
         ? <WorkspaceFileMissingCard t={t} path={target.path} onRetry={props.onRetry} onCloseTab={props.onCloseTab} />
@@ -324,22 +335,47 @@ function TextPreview(props: WorkspaceFilePreviewBodyProps & { result: Extract<Wo
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               rehypePlugins={markdownRehypePlugins}
+              urlTransform={previewMarkdownUrlTransform}
               components={{
-                a: ({ href, children, ...rest }): ReactNode => (
-                  <a
-                    {...rest}
-                    href={href}
-                    onClick={(event) => {
-                      if (!href) return
-                      event.preventDefault()
-                      void window.kunGui?.openExternal?.(href)?.catch(() => undefined)
-                    }}
-                  >
-                    {children}
-                  </a>
-                ),
+                a: ({ href, children, className, title, ...rest }): ReactNode => {
+                  const fileTarget = parseFileReferenceHref(href)
+                  if (fileTarget) {
+                    return (
+                      <PreviewMarkdownFileLink
+                        href={href}
+                        target={fileTarget}
+                        workspaceRoot={props.target?.workspaceRoot ?? props.workspaceRoot}
+                        className={className}
+                        title={title}
+                      >
+                        {children}
+                      </PreviewMarkdownFileLink>
+                    )
+                  }
+                  return (
+                    <a
+                      {...rest}
+                      className={className}
+                      title={title}
+                      href={href}
+                      onClick={(event) => {
+                        if (!href) return
+                        event.preventDefault()
+                        void window.kunGui?.openExternal?.(href)?.catch(() => undefined)
+                      }}
+                    >
+                      {children}
+                    </a>
+                  )
+                },
                 img: ({ src, alt, ...rest }): ReactNode => (
-                  <ResolvedPreviewImage {...rest} src={src} alt={alt} filePath={result.path} />
+                  <ResolvedPreviewImage
+                    {...rest}
+                    src={src}
+                    alt={alt}
+                    filePath={result.path}
+                    workspaceRoot={props.target?.workspaceRoot ?? props.workspaceRoot}
+                  />
                 )
               }}
             >
@@ -372,7 +408,13 @@ function TextPreview(props: WorkspaceFilePreviewBodyProps & { result: Extract<Wo
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       {banners}
-      {body}
+      <WorkbenchSurfaceErrorBoundary
+        surface="workspace-file-preview"
+        resetKey={`${props.activeTargetKey}:${props.previewKind}`}
+        onClose={props.onCloseTab}
+      >
+        {body}
+      </WorkbenchSurfaceErrorBoundary>
       {props.textDirty ? (
         <div className="ds-file-preview-savebar">
           <span className="min-w-0 flex-1 truncate">{t('filePreviewUnsavedChanges', { defaultValue: 'Unsaved changes' })}</span>
@@ -397,6 +439,49 @@ function TextPreview(props: WorkspaceFilePreviewBodyProps & { result: Extract<Wo
         </div>
       ) : null}
     </div>
+  )
+}
+
+function PreviewMarkdownFileLink({
+  href,
+  target,
+  workspaceRoot,
+  className,
+  title,
+  children
+}: {
+  href?: string
+  target: FileReferenceTarget
+  workspaceRoot: string
+  className?: string
+  title?: string
+  children?: ReactNode
+}): ReactElement {
+  const { path, line, column } = target
+  const stableTarget = useMemo(() => ({ path, line, column }), [path, line, column])
+  const validation = useValidatedFileReference(stableTarget, workspaceRoot)
+  const cleanClassName = className?.replace(/\bds-file-reference-link\b/g, '').trim()
+
+  if (validation.status !== 'valid') {
+    return (
+      <span className={cleanClassName || undefined} title={title}>
+        {children}
+      </span>
+    )
+  }
+
+  return (
+    <a
+      href={href}
+      title={title}
+      className={['ds-file-reference-link', cleanClassName].filter(Boolean).join(' ')}
+      onClick={(event) => {
+        event.preventDefault()
+        previewWorkspaceFile({ ...stableTarget, path: validation.path, workspaceRoot })
+      }}
+    >
+      {children}
+    </a>
   )
 }
 

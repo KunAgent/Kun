@@ -2,15 +2,19 @@ import { useCallback, useEffect, useMemo, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ExternalLink, Loader2, RefreshCw, Square, Unplug } from 'lucide-react'
 import { useChatStore } from '../../store/chat-store'
+import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
+import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
+import { composerPredictionMessages } from '../chat/composer-prediction'
+import { useTaskWorktreeRecord } from '../use-task-worktree-record'
 import type { WorkerRowData } from './worker-row-data'
 import {
+  workerEngineName,
   workerIsLive,
   workerMetaParts,
   workerStatus,
   workerTimeLabel
 } from './worker-presentation'
-import { WorkerAvatar } from './WorkerParts'
-import { workerSeatMap } from './worker-seat'
+import { WorkerAvatar, WorkerStatusIcon } from './WorkerParts'
 import { WorkerMoreMenu } from './WorkerMoreMenu'
 import { WorkerTranscript } from './WorkerTranscript'
 import { WorkerComposer } from './WorkerComposer'
@@ -40,13 +44,6 @@ export function WorkerSessionPanel({
   const managerThreadId = useChatStore((s) => s.activeThreadId)
   const { rows, loaded, loadFailed, reload } = useTeamWorkers(managerThreadId, active)
   const row = rows.find((entry) => entry.workerId === workerId)
-  const seat = useMemo(
-    () => workerSeatMap(
-      rows.map((entry) => entry.workerId),
-      rows.filter((entry) => entry.activityRow).map((entry) => entry.workerId)
-    ).get(workerId) ?? 0,
-    [rows, workerId]
-  )
 
   useEffect(() => {
     if (row) rememberWorkerLabel(workerId, row.label)
@@ -63,23 +60,23 @@ export function WorkerSessionPanel({
       </div>
     )
   }
-  return <WorkerSession key={`${managerThreadId}:${workerId}`} row={row} seat={seat} reload={reload} className={className} />
+  return <WorkerSession key={`${managerThreadId}:${workerId}`} row={row} reload={reload} className={className} />
 }
 
 function WorkerSession({
   row,
-  seat,
   reload,
   className
 }: {
   row: WorkerRowData
-  seat: number
   reload: () => Promise<void>
   className?: string
 }): ReactElement {
   const { t } = useTranslation('common')
   const workerId = row.workerId
   const threadId = row.child?.threadId ?? workerId
+  const taskWorktree = useTaskWorktreeRecord(workerId, row.activityRow?.updatedAt)
+  const pathUnavailable = Boolean(taskWorktree && taskWorkspacePathUnavailable(taskWorktree))
   const selectThread = useChatStore((s) => s.selectThread)
   const draft = useWorkerViewStore((s) => s.drafts[workerId]) ?? EMPTY_WORKER_DRAFT
   const updateDraft = useCallback(
@@ -87,9 +84,13 @@ function WorkerSession({
     [workerId]
   )
   const { busy, error: actionError, dismissError, stop, detach, answer } = useWorkerActions(reload)
-  const { detail, loading, error, loadingOlder, loadOlder, refresh } =
+  const { detail, predictionTurnId, loading, error, loadingOlder, loadOlder, refresh, refreshLive } =
     useWorkerTranscript(threadId, row.activityRow?.updatedAt)
+  const predictionCompletion = useMemo(() => predictionTurnId && detail ? {
+    id: predictionTurnId, messages: composerPredictionMessages(detail.blocks, predictionTurnId)
+  } : null, [detail, predictionTurnId])
   const status = workerStatus(row)
+  const engine = workerEngineName(row)
   const live = workerIsLive(row)
   const now = useWorkerClock(live)
   const time = workerTimeLabel(row, now, t)
@@ -99,11 +100,19 @@ function WorkerSession({
   return (
     <section className={`ds-no-drag flex h-full min-h-0 flex-col ${className ?? ''}`} data-worker-inspector={workerId}>
       <div className="flex shrink-0 items-center gap-3 border-b border-ds-border-muted py-3 pl-4 pr-2.5">
-        <WorkerAvatar workerId={workerId} seat={seat} status={status.kind} harnessId={row.harnessId ?? row.activityRow?.harnessId} size={36} />
+        <WorkerAvatar workerId={workerId} size={36} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14.5px] font-semibold leading-5 text-ds-ink" title={row.label}>{row.label}</div>
+          <div className="flex min-w-0 items-baseline gap-2">
+            <div className="min-w-0 flex-1 truncate text-[14.5px] font-semibold leading-5 text-ds-ink" title={row.label}>{row.label}</div>
+            {engine ? (
+              <span className="max-w-[45%] shrink-0 truncate text-[11.5px] text-ds-muted" data-worker-engine title={engine}>
+                {engine}
+              </span>
+            ) : null}
+          </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-ds-muted">
-            <span className="ds-worker-tone ds-worker-tone-text shrink-0 font-semibold" data-tone={status.tone} data-worker-status={status.kind}>
+            <span className="ds-worker-tone inline-flex shrink-0 items-center gap-1 font-semibold" data-tone={status.tone} data-worker-status={status.kind}>
+              <WorkerStatusIcon kind={status.kind} />
               {t(`workersStatus.${status.kind}`)}
             </span>
             {time ? <span className="shrink-0 font-medium tabular-nums">· {time}</span> : null}
@@ -169,24 +178,28 @@ function WorkerSession({
       {actionError ? (
         <div className="shrink-0 px-3 pt-2"><WorkerActionError message={actionError} onDismiss={dismissError} /></div>
       ) : null}
+      {taskWorktree ? <div className="shrink-0 border-b border-ds-border-muted px-4 py-2">
+        <TaskWorkspaceRetention key={taskWorktree.workspaceId} record={taskWorktree} />
+      </div> : null}
       <WorkerTranscript
         threadId={threadId}
-        workspaceRoot={row.activityRow?.workspace.path ?? ''}
+        workspaceRoot={pathUnavailable ? '' : (row.activityRow?.workspace.path ?? '')}
         detail={detail}
         loading={loading}
         loadingOlder={loadingOlder}
         error={error}
         onLoadOlder={loadOlder}
       />
-      <WorkerComposer
+      {!pathUnavailable ? <WorkerComposer
         row={row}
         draft={draft}
+        predictionCompletion={predictionCompletion}
         updateDraft={updateDraft}
         answerBusy={busy?.action === 'answer'}
         onAnswer={answer}
         onRefreshTeam={reload}
-        onSent={refresh}
-      />
+        onSent={refreshLive}
+      /> : null}
     </section>
   )
 }

@@ -134,20 +134,3 @@ export function forgetThreadWorktree(
   return normalizeThreadWorktreeRegistry({ version: 1, worktrees })
 }
 
-/**
- * Prune registry entries whose thread id no longer appears in `threads`.
- * Call after refreshing the thread list to drop stale mappings.
- */
-export function hydrateThreadWorktreeRegistry(
-  threadIds: string[],
-  registry: ThreadWorktreeRegistry = readThreadWorktreeRegistry()
-): ThreadWorktreeRegistry {
-  const normalized = normalizeThreadWorktreeRegistry(registry)
-  const ids = new Set(threadIds.filter(Boolean))
-  const worktrees: ThreadWorktreeRegistry['worktrees'] = {}
-  for (const id of ids) {
-    const record = normalized.worktrees[id]
-    if (record) worktrees[id] = record
-  }
-  return normalizeThreadWorktreeRegistry({ version: 1, worktrees })
-}

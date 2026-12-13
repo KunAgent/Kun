@@ -14,11 +14,7 @@ import type {
 import type { GraphRunStore } from './graph-run-store.js'
 import { runGraphBackgroundTask } from './graph-background-task.js'
 import { graphLeadLifecycleSupervisionEnabled } from './graph-rollout-policy.js'
-import {
-  errorMessage,
-  isTerminalRunStatus,
-  terminalRequiredFailure
-} from './graph-scheduler-policy.js'
+import { isTerminalRunStatus, terminalRequiredFailure } from './graph-scheduler-policy.js'
 import {
   acknowledgeGraphLeadSteering,
   futureGraphTimestamp,

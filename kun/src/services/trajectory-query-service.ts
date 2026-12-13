@@ -26,6 +26,7 @@ import {
 } from './trajectory-agent-requests.js'
 import { TRAJECTORY_SEARCH_PREVIEW_BYTES } from './trajectory-content-store.js'
 import { resolveTrajectoryDetail } from './trajectory-query-detail.js'
+import { isRecord } from '../shared/value-utils.js'
 
 const MAX_QUERY_RECORDS = 20_000
 const REQUEST_PAGE_SIZE = 200
@@ -637,6 +638,3 @@ function textValue(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}

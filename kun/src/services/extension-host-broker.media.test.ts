@@ -6,10 +6,8 @@ import {
   ExtensionManifestSchema,
   MediaCreateCacheTargetResultSchema,
   type MediaAnalyzeVisualFramesRequest,
-  type MediaEmbedVisualQueryRequest,
-  type ModelProviderAdapter
+  type MediaEmbedVisualQueryRequest
 } from '@kun/extension-api'
-import type { ExtensionToolHandler } from '../adapters/tool/extension-tool-provider.js'
 import type { ExtensionBrokerRequest, ExtensionPrincipal as HostPrincipal } from '../extensions/host-process.js'
 import { extensionWorkspaceKey } from '../extensions/paths.js'
 import {
@@ -144,15 +142,6 @@ function createBroker(overrides: Record<string, unknown> = {}): ExtensionHostBro
     resolveManifest: async () => manifest,
     ...overrides
   } as never)
-}
-
-function cancellationContext() {
-  return {
-    cancellation: {
-      isCancellationRequested: false,
-      onCancellationRequested: () => ({ dispose() {} })
-    }
-  }
 }
 
 describe('ExtensionHostBroker', () => {

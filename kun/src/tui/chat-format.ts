@@ -26,12 +26,6 @@ export function redactExactSecret(value: string, secret: string): string {
   return secret ? value.split(secret).join('<redacted>') : value
 }
 
-export function imagePasteShortcutLabel(platform = process.platform): string {
-  if (platform === 'darwin') return '⌘V / Ctrl+X V'
-  if (platform === 'win32') return 'Ctrl+V / Alt+V'
-  return 'Ctrl+V / Ctrl+X V'
-}
-
 export function currentWorkspace(state: TuiControllerState, controller: TuiController): string {
   return sanitizeTerminalText(state.projection?.thread.workspace ?? controller.options.workspace)
 }

@@ -41,7 +41,10 @@ export async function subscribeKunThreadEvents(
 ): Promise<void> {
   const streamId = createSseStreamId()
   await new Promise<void>(async (resolve) => {
-    let settled = false
+    let eof = false
+    let cancelled = false
+    let detached = false
+    let resolved = false
     let dispatchTail: Promise<void> = Promise.resolve()
     let queuedDispatchBatches = 0
     // The subscription cursor is also the projection high-water mark.  A
@@ -51,15 +54,25 @@ export async function subscribeKunThreadEvents(
     // behind the same monotonic gate instead of deduplicating text only.
     let projectionSeqHighWater = sinceSeq
     let replaySynchronized = false
-    const finish = (): void => {
-      if (settled) return
-      settled = true
-      offData()
-      offEnd()
-      offErr()
-      offOpen()
-      signal.removeEventListener('abort', onAbort)
-      offSenderReset()
+    const isSettled = (): boolean => eof || cancelled
+    const isCancelled = (): boolean => cancelled || signal.aborted
+    const stopStreamQuietly = (): void => {
+      void Promise.resolve(rendererRuntimeClient.stopSse(streamId)).catch(() => undefined)
+    }
+    const finish = (cancel: boolean): void => {
+      if (cancel) cancelled = true
+      else eof = true
+      if (!detached) {
+        detached = true
+        offData()
+        offEnd()
+        offErr()
+        offOpen()
+        signal.removeEventListener('abort', onAbort)
+        offSenderReset()
+      }
+      if (resolved) return
+      resolved = true
       void dispatchTail.finally(() => resolve())
     }
     // A Remote sender reset drops this registration on the host without any
@@ -67,18 +80,18 @@ export async function subscribeKunThreadEvents(
     // consumer (active thread, side threads, Graph observers) runs its own
     // reconnect path instead of waiting on a dead stream forever.
     const offSenderReset = registerRemoteStreamResubscriber(() => {
-      if (settled || signal.aborted) return
+      if (isSettled() || signal.aborted) return
       sink.onError(new KunSseSubscriptionError(
         sseErrorFallbackMessage('remote_client_expired', undefined),
         undefined,
         'remote_client_expired',
         threadId
       ))
-      void rendererRuntimeClient.stopSse(streamId)
-      finish()
+      stopStreamQuietly()
+      finish(true)
     })
     const offData = rendererRuntimeClient.onSseEvent((payload) => {
-      if (payload.streamId !== streamId) return
+      if (payload.streamId !== streamId || isSettled()) return
       // Older main processes (pre-batching) deliver a single event under
       // `data`; accept both shapes so a stale main/renderer pair during a
       // dev reload or partial update degrades gracefully instead of
@@ -95,8 +108,8 @@ export async function subscribeKunThreadEvents(
       if (batch.length === 0) return
       if (queuedDispatchBatches >= MAX_PENDING_SSE_DISPATCH_BATCHES) {
         sink.onError(new Error('SSE renderer dispatch backlog exceeded its safety limit'))
-        void rendererRuntimeClient.stopSse(streamId)
-        finish()
+        stopStreamQuietly()
+        finish(true)
         return
       }
       // Keep batches strictly ordered. The main process reads no further SSE
@@ -104,7 +117,7 @@ export async function subscribeKunThreadEvents(
       // into an unbounded renderer-side promise set.
       queuedDispatchBatches += 1
       const task = dispatchTail.then(async () => {
-        if (signal.aborted || settled) return
+        if (isCancelled()) return
         let acceptedSegment: CoreRuntimeEventJson[] = []
         let acceptedMaxSeq: number | null = null
         let heartbeatSeq: number | null = null
@@ -134,7 +147,7 @@ export async function subscribeKunThreadEvents(
             // event. Apply every replay event before revealing the thread,
             // then process any live events that followed it in this batch.
             await flushAcceptedSegment()
-            if (signal.aborted || settled) return
+            if (isCancelled()) return
             candidateSeqHighWater = Math.max(candidateSeqHighWater, cursor)
             sink.onSeq(cursor)
             sink.onReplaySynchronized?.(cursor)
@@ -159,7 +172,7 @@ export async function subscribeKunThreadEvents(
           acceptedSegment.push(event)
         }
         await flushAcceptedSegment()
-        if (signal.aborted || settled) return
+        if (isCancelled()) return
         // Commit the local replay gate only after every accepted event was
         // projected. If a reducer/effect throws, the unadvanced cursor lets
         // recovery replay the whole unacknowledged batch.
@@ -173,15 +186,20 @@ export async function subscribeKunThreadEvents(
           if (sink.onHeartbeat) sink.onHeartbeat(heartbeatSeq)
           else sink.onSeq(heartbeatSeq)
         }
-        if (signal.aborted || settled) return
+        if (isCancelled() || eof) return
         if (payload.batchId) {
-          await rendererRuntimeClient.ackSse(streamId, payload.batchId)
+          try {
+            await rendererRuntimeClient.ackSse(streamId, payload.batchId)
+          } catch (error) {
+            if (isCancelled() || eof) return
+            throw error
+          }
         }
       }).catch((error) => {
-        if (!settled) {
+        if (!isCancelled()) {
           sink.onError(error instanceof Error ? error : new Error(String(error)))
-          void rendererRuntimeClient.stopSse(streamId)
-          finish()
+          stopStreamQuietly()
+          finish(true)
         }
       })
       dispatchTail = task
@@ -197,7 +215,7 @@ export async function subscribeKunThreadEvents(
       threadId: resetThreadId,
       floorSeq
     }) => {
-      if (sid !== streamId) return
+      if (sid !== streamId || isSettled()) return
       sink.onError(new KunSseSubscriptionError(
         message ?? sseErrorFallbackMessage(code, status),
         status,
@@ -205,19 +223,19 @@ export async function subscribeKunThreadEvents(
         resetThreadId,
         floorSeq
       ))
-      finish()
+      finish(true)
     })
     const offEnd = rendererRuntimeClient.onSseEnd(({ streamId: sid }) => {
-      if (sid !== streamId) return
-      finish()
+      if (sid !== streamId || isSettled()) return
+      finish(false)
     })
     const offOpen = rendererRuntimeClient.onSseOpen(({ streamId: sid }) => {
-      if (sid !== streamId || settled || signal.aborted) return
+      if (sid !== streamId || isSettled() || signal.aborted) return
       sink.onConnected?.()
     })
     const onAbort = (): void => {
-      void rendererRuntimeClient.stopSse(streamId)
-      finish()
+      stopStreamQuietly()
+      finish(true)
     }
     if (signal.aborted) {
       onAbort()
@@ -226,12 +244,17 @@ export async function subscribeKunThreadEvents(
     signal.addEventListener('abort', onAbort, { once: true })
     try {
       await rendererRuntimeClient.startSse(threadId, sinceSeq, streamId, { acknowledgedBatches: true })
+      if (isSettled() || signal.aborted) {
+        stopStreamQuietly()
+      }
     } catch (error) {
-      sink.onError(error instanceof Error ? error : new Error(String(error)))
-      finish()
+      if (!isSettled() && !signal.aborted) {
+        sink.onError(error instanceof Error ? error : new Error(String(error)))
+      }
+      if (!isSettled()) finish(true)
     }
   })
-  void rendererRuntimeClient.stopSse(streamId)
+  void Promise.resolve(rendererRuntimeClient.stopSse(streamId)).catch(() => undefined)
 }
 
 async function handleKunApprovalRequest(event: CoreRuntimeEventJson, sink: ThreadEventSink): Promise<void> {

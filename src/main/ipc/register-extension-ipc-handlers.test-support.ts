@@ -1,7 +1,7 @@
 import { ExtensionManifestSchema } from '@kun/extension-api'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { vi } from 'vitest'
 import { ExtensionViewSessionRegistry } from '../extensions/extension-view-sessions'
 import { NativeDialogCoordinator } from '../native-dialog-coordinator'
 import {

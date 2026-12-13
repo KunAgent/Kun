@@ -168,3 +168,70 @@ it('hands Codex the Kun Tools server every turn and revokes each turn grant when
   expect(new Set(calls.map(([input]) => input.sessionKey))).toEqual(new Set(['session-turn:thread']))
   expect(revokeTurn.mock.calls).toEqual([['turn-1'], ['turn-2']])
 })
+
+it('does not commit binding when setup fails before session.runTurn is dispatched', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kun-pre-dispatch-'))
+  const pool = new HarnessAgentPool<HarnessAgent>()
+  cleanup.push(() => pool.dispose(), () => rm(root, { recursive: true, force: true }))
+  const stored: TurnItem[] = []
+  const runTurnSpy = vi.fn(async () => ({ status: 'completed' as const }))
+  const agent = {
+    closed: false,
+    close: vi.fn(async () => undefined),
+    onExit: vi.fn(),
+    sessionThreadIds: () => [],
+    info: {},
+    sessionCapabilities: () => ({ continuation: 'native' }),
+    startSession: vi.fn(async (input: HarnessSessionStartInput) => ({
+      providerSessionId: 'cx-thread-new',
+      preparation: input.preparation,
+      replayedHistory: !input.preparation.resumed,
+      runTurn: runTurnSpy,
+      interrupt: vi.fn(async () => undefined),
+      detach: vi.fn()
+    }))
+  } as unknown as HarnessAgent
+  const definition = { id: 'codex', transport: 'codex-app-server', launch: { command: 'fake-codex' } }
+  const userItem = makeUserItem({ id: 'user-turn-1', threadId: 'thread', turnId: 'turn-1', text: 'Never sent' })
+  stored.push(userItem)
+  const coordinator = new DelegatedSessionCoordinator(new FileDelegatedSessionBindingStore(root))
+  const runtime = new SessionTurnRuntime({
+    transport: 'codex-app-server',
+    providerKind: 'codex-app-server',
+    pool,
+    catalog: { get: () => definition },
+    agentFactory: { connect: vi.fn(async () => agent) },
+    readiness: { validateTurn: vi.fn(async () => 'proof'), commandForTurn: () => 'fake-codex' },
+    capabilities: {},
+    capabilitiesV2: {},
+    sessionCoordinator: coordinator,
+    turns: { finishTurn: vi.fn(async () => undefined) },
+    events: { record: vi.fn(async () => undefined) },
+    sessionStore: { loadItems: async () => [...stored] },
+    ids: { next: () => 'id' },
+    buildTurnInput: () => { throw new Error('pre-dispatch input error') }
+  } as unknown as SessionTurnRuntimeDeps)
+
+  vi.mocked(resolveSessionTurnContext).mockResolvedValueOnce({
+    ok: true,
+    ctx: {
+      definition,
+      thread: { id: 'thread' },
+      turn: { id: 'turn-1' },
+      workspace: '/repo',
+      poolKey: 'codex:native',
+      credentialEnv: {},
+      secretEnv: {},
+      credentialIdentity: 'account',
+      model: 'model',
+      items: [...stored],
+      userItem,
+      instructionBlocks: ['Host policy'],
+      redactedRequestValues: [],
+      workspaceRoots: { primary: '/repo', roots: ['/repo'], extras: [], identity: '["/repo"]' }
+    } as unknown as SessionTurnContext
+  })
+  expect(await runtime.runTurn('thread', 'turn-1', new AbortController().signal)).toBe('failed')
+  expect(runTurnSpy).not.toHaveBeenCalled()
+  expect(await coordinator.store.load('thread')).toBeNull()
+})

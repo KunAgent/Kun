@@ -1,11 +1,6 @@
 import { useChatStore } from "../../store/chat-store"
-import { collectAssistantTextForTurn } from "../../store/chat-store-runtime-helpers"
-import type { ChatBlock, ToolBlock } from "../../agent/types"
 import type { SendMessageOverrides } from "../../store/chat-store-types"
-import {
-  defaultPreviewNodeSizeForDesignTarget,
-  type DesignContext
-} from "../design-context"
+import { defaultPreviewNodeSizeForDesignTarget } from "../design-context"
 import { buildStitchDesignMarkdown, STITCH_DESIGN_MD_PATH } from "../design-md-compat"
 import {
   buildDesignLogoPrompt,
@@ -13,9 +8,7 @@ import {
   buildDesignSpecStub,
   buildFoundationFollowLines,
   designSpecPath,
-  findFoundationArtifact,
-  type DesignFoundationRole,
-  type DesignFoundationStep
+  findFoundationArtifact
 } from "../design-foundation"
 import {
   DESIGN_PAGES_MAX,
@@ -27,13 +20,9 @@ import {
   type DesignPagePlanEntry
 } from "../design-pages"
 import { prepareDesignPreviewFile } from "../design-preview-file"
-import {
-  buildDesignTurnPrompt,
-  buildParallelDesignPagesPrompt,
-  type ParallelDesignPageJob
-} from "../design-turn-prompt"
+import { buildParallelDesignPagesPrompt, type ParallelDesignPageJob } from "../design-turn-prompt"
+import { allocatePatternStates, patternForBrief, patternPlanPrompt } from '../design-turn-prompt/pattern'
 import { createDesignArtifactId, defaultDesignArtifactNode, type DesignDirection } from "../design-types"
-import type { ParallelDesignPageState } from "../design-workspace-store-types"
 import { useDesignWorkspaceStore } from "../design-workspace-store"
 import { useDesignSystemStore } from "../canvas/design-system-store"
 import { PROJECT_DESIGN_MD_PATH } from '../design-md/design-md-paths'
@@ -110,6 +99,10 @@ export async function runDesignPages(deps: RunDesignPagesDeps): Promise<void> {
   try {
     if (!contextMatches()) return
     const docId = identity.documentId
+    const profile = deps.designProfile
+    const snapshot = profile?.outputMedium === 'html' && profile.canvasEngine !== 'excalidraw'
+      ? patternForBrief(profile.patternSnapshot, deps.brief)
+      : undefined
     const foundationBuiltIds = new Set<string>()
     let designMdRef: string | undefined
     let designSystemRef: string | undefined
@@ -141,7 +134,7 @@ export async function runDesignPages(deps: RunDesignPagesDeps): Promise<void> {
         `Draft the design brief: ${deps.brief}`
       const status = await runTurn({
         sendMessage: deps.sendMessage,
-        prompt: specPrompt,
+        prompt: patternPlanPrompt(specPrompt, snapshot),
         overrides: overrides(specDisplay),
         signal,
         timeoutMs: PLAN_TIMEOUT_MS,
@@ -174,7 +167,7 @@ export async function runDesignPages(deps: RunDesignPagesDeps): Promise<void> {
       const planDisplay = deps.labels?.plan?.(deps.brief) ?? `Plan a multi-page design: ${deps.brief}`
       const status = await runTurn({
         sendMessage: deps.sendMessage,
-        prompt: planPrompt,
+        prompt: patternPlanPrompt(planPrompt, snapshot),
         overrides: overrides(planDisplay),
         signal,
         timeoutMs: PLAN_TIMEOUT_MS,
@@ -278,6 +271,8 @@ export async function runDesignPages(deps: RunDesignPagesDeps): Promise<void> {
       status: 'active',
       createdAt: directionCreatedAt
     }
+    const assignments = snapshot ? allocatePatternStates(snapshot, plan) : undefined
+    const patternStateIds = new Set(assignments?.flat())
     const pageDrafts = plan.map((entry, i) => {
       const id = createDesignArtifactId()
       return {
@@ -314,7 +309,8 @@ export async function runDesignPages(deps: RunDesignPagesDeps): Promise<void> {
             id: `${page.id}-v1`,
             relativePath: page.relativePath,
             createdAt: page.createdAt,
-            summary: entry.brief
+            summary: entry.brief,
+            ...(snapshot ? { patternHash: snapshot.hash } : {})
           }
         ],
         designMdPath: page.designMdPath,
@@ -361,7 +357,11 @@ export async function runDesignPages(deps: RunDesignPagesDeps): Promise<void> {
         created.length > 1
           ? `This is page ${i + 1} of ${created.length} in one app. All pages: ${planTitles}. Keep ONE cohesive design system across them; design ONLY this page now.\n\n`
           : ''
-      const productBriefLines = formatPageProductBriefLines(page.entry)
+      // The planner may repeat a state on several pages. Only the allocation below owns it.
+      const productBriefLines = formatPageProductBriefLines({
+        ...page.entry,
+        states: page.entry.states?.filter((state) => !patternStateIds.has(state))
+      })
       const productBriefContext = productBriefLines.length > 0 ? `${productBriefLines.join('\n')}\n\n` : ''
       const flowLines = formatPageFlowLines(page.entry, page.relativePath, plannedPages)
       const flowContext = flowLines.length > 0 ? `${flowLines.join('\n')}\n\n` : ''
@@ -371,6 +371,7 @@ export async function runDesignPages(deps: RunDesignPagesDeps): Promise<void> {
         relativePath: page.relativePath,
         designMdPath: page.designMdPath,
         brief: `${foundationBlock}${projectContext}${productBriefContext}${flowContext}${page.entry.brief}`,
+        ...(assignments ? { patternStates: assignments[i] } : {}),
         screenManifest: buildHtmlSiblingManifest(readable, page.artifactId)
       }
     })
@@ -397,7 +398,7 @@ export async function runDesignPages(deps: RunDesignPagesDeps): Promise<void> {
         jobs,
         projectBrief: deps.brief,
         ...(deps.generationPrompt ? { customPrompt: deps.generationPrompt } : {}),
-        ...(deps.designContext ? { designContext: deps.designContext } : {})
+        designContext: { ...deps.designContext, patternSnapshot: snapshot }
       })
       let sent = false
       let status: 'complete' | 'timeout' | 'cancelled' | 'context-changed' = 'complete'

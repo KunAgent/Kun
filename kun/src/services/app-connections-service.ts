@@ -9,6 +9,8 @@ import type { FigmaAccount, FigmaReadServicePort } from '../figma/ports.js'
 import type { FigmaCredentialStore } from '../figma/figma-credential-store.js'
 import type { FigmaToolState } from '../adapters/tool/figma-tool-provider.js'
 import { GITHUB_READ_TOOLS } from '../github-app/mcp.js'
+import { X_GROK_TOOL_NAMES } from '../contracts/x-grok.js'
+import type { XGrokService } from '../x-search/x-grok-service.js'
 
 /** figma_read_file, figma_read_nodes, figma_export_images. */
 const FIGMA_TOOL_COUNT = 3
@@ -40,6 +42,7 @@ export type AppConnectionsDeps = {
   github?: AppConnectionsGitHub
   gmail?: AppConnectionsGmail
   figma?: { credentials: FigmaCredentialStore; service: FigmaReadServicePort; state: FigmaToolState }
+  xGrok?: Pick<XGrokService, 'status' | 'connect' | 'pollAttempt' | 'cancelAttempt' | 'disconnect'>
   mcp?: AppConnectionsMcp
   platform?: NodeJS.Platform
 }
@@ -54,6 +57,7 @@ type Snapshot = {
   figmaError?: { code: string; message: string }
   mcpConfig?: McpCapabilityConfig
   mcpOAuth?: McpOAuthDiagnostic[]
+  xGrok?: Awaited<ReturnType<XGrokService['status']>>
 }
 
 /**
@@ -90,6 +94,15 @@ export class AppConnectionsService {
   /** Starts an account-level login. Only presets that are ready may be connected. */
   async connect(presetId: string): Promise<AppConnectionAttempt> {
     const preset = requireReady(presetId, this.platform)
+    if (preset.kind === 'native_x_grok') {
+      try {
+        const attemptId = this.requireXGrok().connect()
+        this.bump(preset.id)
+        return { presetId: preset.id, attemptId }
+      } catch (error) {
+        throw new AppConnectionError('connect_failed', message(error, 'X could not start a Grok login'))
+      }
+    }
     if (preset.kind === 'native_github') {
       const github = this.deps.github
       if (!github) throw new AppConnectionError('connect_failed', 'GitHub is unavailable in this build')
@@ -125,6 +138,11 @@ export class AppConnectionsService {
 
   async pollAttempt(presetId: string, attemptId: string): Promise<unknown> {
     const preset = requirePreset(presetId)
+    if (preset.kind === 'native_x_grok') {
+      const state = this.requireXGrok().pollAttempt(attemptId)
+      if (!state) throw new AppConnectionError('not_found', 'This Grok authorization has ended')
+      return state
+    }
     if (preset.kind === 'native_github') {
       const github = this.deps.github
       if (!github) throw new AppConnectionError('connect_failed', 'GitHub is unavailable in this build')
@@ -135,6 +153,11 @@ export class AppConnectionsService {
 
   async cancelAttempt(presetId: string, attemptId: string): Promise<void> {
     const preset = requirePreset(presetId)
+    if (preset.kind === 'native_x_grok') {
+      await this.requireXGrok().cancelAttempt(attemptId)
+      this.bump(preset.id)
+      return
+    }
     if (preset.kind === 'native_github') {
       await this.deps.github?.cancelAccount(attemptId)
       this.bump(preset.id)
@@ -197,7 +220,11 @@ export class AppConnectionsService {
    */
   async disconnect(presetId: string): Promise<AppConnectionStatus> {
     const preset = requirePreset(presetId)
-    if (preset.kind === 'native_github') {
+    if (preset.kind === 'native_x_grok') {
+      await this.requireXGrok().disconnect().catch(() => {
+        throw new AppConnectionError('credential_store_unavailable', 'Kun could not remove the local Grok credentials')
+      })
+    } else if (preset.kind === 'native_github') {
       await this.deps.github?.disconnect()
     } else if (preset.kind === 'native_figma') {
       await this.deps.figma?.credentials.clearToken()
@@ -264,16 +291,18 @@ export class AppConnectionsService {
   }
 
   private async snapshot(): Promise<Snapshot> {
-    const [github, gmail, mcpConfig, mcpOAuth] = await Promise.all([
+    const [github, gmail, mcpConfig, mcpOAuth, xGrok] = await Promise.all([
       this.deps.github?.status(undefined, false).catch(() => undefined),
       this.deps.gmail?.status().catch(() => undefined),
       Promise.resolve(this.deps.mcp?.config()),
-      Promise.resolve(this.deps.mcp?.oauth()).catch(() => undefined)
+      Promise.resolve(this.deps.mcp?.oauth()).catch(() => undefined),
+      this.deps.xGrok?.status().catch(() => undefined)
     ])
     const figmaToken = await this.deps.figma?.credentials.status().then((value) => value.stored).catch(() => false)
     return {
       ...(github ? { github } : {}),
       ...(gmail ? { gmail } : {}),
+      ...(xGrok ? { xGrok } : {}),
       figmaToken: figmaToken ?? false,
       ...(this.figmaAccounts.get('figma-api') ? { figmaAccount: this.figmaAccounts.get('figma-api')! } : {}),
       ...(mcpConfig ? { mcpConfig } : {}),
@@ -291,6 +320,20 @@ export class AppConnectionsService {
       availability: preset.availability,
       platformSupported: supportsPlatform(preset.platforms, this.platform),
       revision: this.revisions.get(preset.id) ?? 0
+    }
+    if (preset.kind === 'native_x_grok') {
+      const x = snapshot.xGrok
+      const ready = x?.installed && x.connected && x.errorCode !== 'unsupported_cli'
+      return {
+        ...base,
+        installed: x?.installed ?? false,
+        accountStatus: x?.pendingAttemptId ? 'pending' : x?.connected ? 'connected'
+          : x?.errorCode ? 'error' : x ? 'disconnected' : 'unavailable',
+        transportStatus: ready ? 'ready' : x?.connected ? 'unreachable' : 'unknown',
+        pendingAttemptId: x?.pendingAttemptId,
+        errorCode: x?.errorCode,
+        toolCount: ready ? X_GROK_TOOL_NAMES.length : 0
+      }
     }
     if (preset.kind === 'native_github') {
       const status = snapshot.github
@@ -353,6 +396,11 @@ export class AppConnectionsService {
 
   private bump(presetId: string): void {
     this.revisions.set(presetId, (this.revisions.get(presetId) ?? 0) + 1)
+  }
+
+  private requireXGrok() {
+    if (!this.deps.xGrok) throw new AppConnectionError('connect_failed', 'X through Grok is unavailable in this build')
+    return this.deps.xGrok
   }
 }
 

@@ -1,18 +1,11 @@
 import { createServer, type Server } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
-import {
-  GROK_CLI_TOKEN_AUTH,
-  GROK_CLI_VERSION,
-  grokCliMediaHeaders,
-  grokCliProxyHeaders
-} from '../../kun/src/adapters/model/provider-cli-identity.js'
+import { GROK_CLI_VERSION, grokCliMediaHeaders, grokCliProxyHeaders } from '../../kun/src/adapters/model/provider-cli-identity.js'
 import { fetchWithOptionalProxy } from './proxy-fetch'
 
 /** Matches the public Grok CLI OAuth client (xai-grok-shell GrokComConfig::default). */
 export const GROK_OAUTH_CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828'
 export const GROK_OAUTH_ISSUER = 'https://auth.x.ai'
-export const GROK_CLI_CHAT_PROXY_BASE_URL = 'https://cli-chat-proxy.grok.com/v1'
-export const GROK_TOKEN_AUTH_HEADER = GROK_CLI_TOKEN_AUTH
 export const GROK_OAUTH_REFERRER = 'kun'
 /** Keep aligned with the Grok Build client whose public OAuth contract we use. */
 export const GROK_CLIENT_VERSION = GROK_CLI_VERSION
@@ -531,10 +524,6 @@ export async function submitGrokBrowserAuthCode(pasted: string): Promise<GrokBro
 export function cancelGrokBrowserAuth(): void {
   if (!pendingBrowserSession) return
   settleBrowserSession({ ok: false, code: 'cancelled', message: '已取消登录' })
-}
-
-export function isGrokBrowserAuthPending(): boolean {
-  return Boolean(pendingBrowserSession && !pendingBrowserSession.settled)
 }
 
 export async function refreshGrokToken(

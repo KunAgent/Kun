@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { mkdir, mkdtemp } from 'node:fs/promises'
-
-import { createServer, get as httpGet } from 'node:http'
+import { mkdtemp } from 'node:fs/promises'
 
 import type { AddressInfo } from 'node:net'
 
@@ -16,16 +14,10 @@ import { LocalToolHost } from '../../src/adapters/tool/local-tool-host.js'
 
 import {
   FileMcpOAuthProvider,
-  buildMcpStdioEnvironment,
   buildMcpToolProviders,
   clearMcpOAuthCredentials,
   createMcpOAuthProvider,
-  formatMcpConnectionError,
-  isMcpServerTrusted,
-  isMcpServerVisible,
   listMcpOAuthDiagnostics,
-  McpAuthorizationRequiredError,
-  resolveMcpServerCwd,
   type McpClientLike
 } from '../../src/adapters/tool/mcp-tool-provider.js'
 
@@ -78,30 +70,6 @@ function fakeClient(): McpClientLike {
       // no-op
     }
   }
-}
-
-async function getFreePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => resolve())
-  })
-  const address = server.address() as AddressInfo
-  await new Promise<void>((resolve, reject) => {
-    server.close((error) => error ? reject(error) : resolve())
-  })
-  return address.port
-}
-
-async function httpStatus(url: URL): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const request = httpGet(url, (response) => {
-      response.resume()
-      response.on('end', () => resolve(response.statusCode ?? 0))
-    })
-    request.once('error', reject)
-    request.setTimeout(3_000, () => request.destroy(new Error('HTTP request timed out')))
-  })
 }
 
 describe('MCP tool provider', () => {

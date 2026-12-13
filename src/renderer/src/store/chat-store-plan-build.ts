@@ -20,11 +20,7 @@ import {
   type StoreActionContext,
   type ThreadActionRuntime
 } from './chat-store-thread-actions-support'
-import type {
-  ChatState,
-  ExternalPlanBuildRequest,
-  QueuedUserMessage
-} from './chat-store-types'
+import type { ChatState, QueuedUserMessage } from './chat-store-types'
 
 /**
  * External-harness plan builds: instead of injecting the

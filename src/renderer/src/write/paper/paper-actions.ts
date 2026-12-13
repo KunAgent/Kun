@@ -8,7 +8,7 @@ import { usePaperModeStore } from '../../paper/paper-mode-store'
 import { ensurePaperSpace, openPaperSpaceItem, refreshPaperSpace, paperSpaceReadingSettings } from '../../paper/paper-space'
 import { paperSpaceItemKey } from '../../paper/paper-space-store'
 import { upgradePaperMeta } from '@shared/paper/paper-meta-v2'
-import { openPaperInterpretation, openPaperUnit } from './paper-open-layout'
+import { openPaperInterpretation } from './paper-open-layout'
 import { buildPaperInterpretPrompt } from './paper-interpret-prompt'
 import {
   nextInterpretationFileName,
@@ -16,6 +16,7 @@ import {
   PAPER_TEXT_FILE,
   paperUnitSlugFromDir
 } from './paper-unit'
+import { errorMessage } from '../../../../../kun/src/shared/value-utils'
 
 export type PaperTranslate = (key: string, options?: Record<string, unknown>) => string
 
@@ -27,10 +28,6 @@ export type PaperActionDeps = {
 
 function paperNotice(notice: { tone: 'success' | 'error' | 'info'; message: string }): void {
   usePaperStore.getState().setNotice(notice)
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function errorNotice(t: PaperTranslate, code: string, message: string): void {

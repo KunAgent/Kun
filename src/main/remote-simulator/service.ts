@@ -19,10 +19,18 @@ export interface SimulatorBackend {
 }
 interface Running {
   owner: string; startId: string; session: SimulatorSession; expiresAt: number; current(): boolean
-  stream: SimulatorStream; sequence: number; inputBusy: boolean; reservation: object
+  stream: SimulatorStream; sequence: number; inputBusy: boolean; release: () => void
 }
-// Relay and direct hosts use separate authority stores but share the same physical simulators.
+// Local, relay and direct viewers have separate authorization, but share one input device.
 const deviceLeases = new Map<string, object>()
+export function reserveSimulator(udid: string): () => void {
+  if (deviceLeases.has(udid)) throw new Error('SIMULATOR_BUSY')
+  const reservation = {}
+  deviceLeases.set(udid, reservation)
+  return () => {
+    if (deviceLeases.get(udid) === reservation) deviceLeases.delete(udid)
+  }
+}
 const owner = (a: SimulatorAuthority) => createHash('sha256').update(JSON.stringify([a.accountId, a.deviceId, a.authorizationId])).digest('hex')
 
 /** Simulator lifetime is a view lease. Closing it never shuts down a developer's device. */
@@ -93,9 +101,7 @@ export class RemoteSimulatorService {
       if (!await this.backend.available()) throw new Error('SIMULATOR_AXE_REQUIRED')
       const device = (await this.backend.list(a.current)).find(d => d.udid === p.udid)
       if (!device) throw new Error('SIMULATOR_NOT_FOUND')
-      // One phone owns a simulator's input at a time. Never silently steal another viewer's device.
-      if (deviceLeases.has(p.udid)) throw new Error('SIMULATOR_BUSY')
-      const reservation = {}; deviceLeases.set(p.udid, reservation)
+      const release = reserveSimulator(p.udid)
       let stream: SimulatorStream
       try {
         if (!active()) throw new Error('SIMULATOR_AUTHORITY_CHANGED')
@@ -104,12 +110,12 @@ export class RemoteSimulatorService {
         stream = await this.backend.stream(p.udid, active)
         if (!active()) { await stream.stop(); throw new Error('SIMULATOR_AUTHORITY_CHANGED') }
       } catch (error) {
-        if (deviceLeases.get(p.udid) === reservation) deviceLeases.delete(p.udid)
+        release()
         throw error
       }
       const session = { sessionId: randomUUID(), udid: p.udid, name: device.name, inputAvailable: true }
       this.sessions.set(session.sessionId, { owner: key, startId: start, session,
-        expiresAt: Date.now() + SIMULATOR_LIMITS.idleMs, current: active, stream, reservation, sequence: 0, inputBusy: false })
+        expiresAt: Date.now() + SIMULATOR_LIMITS.idleMs, current: active, stream, release, sequence: 0, inputBusy: false })
       return session
     })()
     this.starts.set(start, task)
@@ -127,6 +133,6 @@ export class RemoteSimulatorService {
   }
   private async stop(run: Running) {
     await run.stream.stop()
-    if (deviceLeases.get(run.session.udid) === run.reservation) deviceLeases.delete(run.session.udid)
+    run.release()
   }
 }

@@ -245,11 +245,6 @@ export function measureHtmlElementBoxes(from: Rect, to: Rect): HtmlElementMeasur
   return lines
 }
 
-export function htmlElementBoxesSameRect(a: Rect, b: Rect): boolean {
-  return Math.abs(a.x - b.x) <= SAME_RECT_TOLERANCE && Math.abs(a.y - b.y) <= SAME_RECT_TOLERANCE &&
-    Math.abs(a.w - b.w) <= SAME_RECT_TOLERANCE && Math.abs(a.h - b.h) <= SAME_RECT_TOLERANCE
-}
-
 const SERIALIZED_MAP_STATE = '__kunPickMap'
 
 /** Runs in the guest. `onlyIfDirty` makes an unchanged page answer in a few bytes. */

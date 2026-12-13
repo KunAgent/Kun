@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlarmClock, ChevronDown, ChevronRight, Clock, Loader2, ShieldAlert, Sparkles } from 'lucide-react'
+import { AlarmClock, ChevronDown, ChevronRight, Loader2, ShieldAlert } from 'lucide-react'
+import { KubaiClock as Clock, KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
 import type { RoomSidebarWorkbenchTask } from '@shared/rooms-api'
 import { openAgentConversationRoom } from '../rooms/agent-chat-navigation'
 import { openWorkbenchThread } from '../rooms/workbench-navigation'

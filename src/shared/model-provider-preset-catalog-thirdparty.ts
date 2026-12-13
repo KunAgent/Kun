@@ -3,7 +3,6 @@ import {
   visionChatProfile
 } from './model-provider-preset-profile-builders'
 import {
-  CLAUDE_ADAPTIVE_REASONING,
   GLM_REASONING,
   GROK_RESPONSES_REASONING,
   type ModelProviderPreset

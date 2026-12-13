@@ -1,7 +1,6 @@
 import { app } from 'electron'
 import { refreshNativeAgentNetworkBeforeProbe } from './native-agent-network'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
 import {
   DEFAULT_KUN_DATA_DIR,
   getKunRuntimeSettings,
@@ -112,20 +111,25 @@ export const kunRuntimeAdapter = {
     return refreshResolvedKunRuntime(settings)
   },
 
-  async stopSharedAndWait(settings: AppSettingsV1, stillNeeded?: () => boolean): Promise<void> {
+  async stopSharedAndWait(settings: AppSettingsV1, stillNeeded?: () => boolean, preserveRoomReminders = false): Promise<void> {
     const child = currentKunChild()
     if (!child) return
     const discovery = getKunServiceManagerBinding()?.discovery
     if (!child.pid || !discovery) throw runtimeStopDeferred()
-    const expiresAt = await reserveIdleRuntimeStop({
-      manager: { discovery }, pid: child.pid,
+    const reservation = await reserveIdleRuntimeStop({
+      manager: { discovery }, pid: child.pid, preserveRoomReminders,
       baseUrl: getRuntimeBaseUrlForSettings(settings), headers: runtimeAuthHeaders(settings)
     })
     // Keep the full 15s stop budget inside the reservation. Do not yield
     // between checking the exact child and signalling it.
     if (currentKunChild() !== child || getKunServiceManagerBinding()?.discovery !== discovery ||
-        expiresAt - Date.now() < 15_000 || stillNeeded?.() === false) throw runtimeStopDeferred()
+        reservation.expiresAt - Date.now() < 15_000 || stillNeeded?.() === false) {
+      // Best-effort rollback of this reservation only; expiry remains the fallback.
+      await reservation.release().catch(() => undefined)
+      throw runtimeStopDeferred()
+    }
     await stopKunChildAndWait()
+    await reservation.release().catch(() => undefined)
   },
 
   /**
@@ -181,8 +185,13 @@ export const kunRuntimeAdapter = {
     return reclaimKunPort(port)
   },
 
-  resolveAvailablePort(port: number): Promise<{ port: number; changed: boolean; message?: string }> {
-    return resolveAvailableKunPort(port)
+  async resolveAvailablePort(port: number, settings: AppSettingsV1): Promise<{ port: number; changed: boolean; message?: string }> {
+    const resolved = await resolveAvailableKunPort(port)
+    if (!resolved.changed || port <= 0) return resolved
+    const dataDir = expandDataDir(getKunRuntimeSettings(settings).dataDir)
+    const inspected = await inspectSharedRuntime(dataDir, fetch, sharedRuntimeScope(dataDir))
+    // A registered owner is an election conflict, not a reason to move the endpoint.
+    return inspected ? { port, changed: false } : resolved
   }
 }
 
@@ -409,10 +418,13 @@ export async function runtimeRequestViaHost(
   const method = (init.method ?? 'GET').toUpperCase()
   const lease = snapshotRuntimeRequestLease(requestSettings)
   const pathNorm = pathAndQuery.startsWith('/') ? pathAndQuery : `/${pathAndQuery}`
-  await refreshNativeAgentNetworkBeforeProbe(pathNorm, method, (body) =>
-    fetchRuntimeRequest(lease, '/v1/runtime/config/apply', 'POST', { body, signal: init.signal }))
+  const runOnLease = async (target: RuntimeRequestLease) => {
+    await refreshNativeAgentNetworkBeforeProbe(pathNorm, method, (body) =>
+      fetchRuntimeRequest(target, '/v1/runtime/config/apply', 'POST', { body, signal: init.signal }))
+    return fetchRuntimeRequest(target, pathNorm, method, init)
+  }
   try {
-    return await fetchRuntimeRequest(lease, pathNorm, method, init)
+    return await runOnLease(lease)
   } catch (error) {
     if (init.signal?.aborted) throw error
     // A request timeout is local to that operation. Let the watchdog decide
@@ -428,7 +440,7 @@ export async function runtimeRequestViaHost(
     const safeToRetry = method === 'GET' || method === 'HEAD' ||
       nextLease.baseUrl !== lease.baseUrl
     if (!safeToRetry) throw error
-    return fetchRuntimeRequest(nextLease, pathNorm, method, init)
+    return runOnLease(nextLease)
   }
 }
 

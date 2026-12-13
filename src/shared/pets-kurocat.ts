@@ -659,7 +659,3 @@ export function parseKuroCatUserPrefs(value: unknown): KuroCatUserPrefs {
   }
 }
 
-export function isKuroCatPetId(petId: string | null | undefined): boolean {
-  if (!petId) return false
-  return petId === 'kun:kurocat' || petId.startsWith('kurocat:')
-}

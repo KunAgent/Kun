@@ -12,8 +12,6 @@ export const UninstallPathKindSchema = z.enum([
   'legacyKunData',
   'customData'
 ])
-export type UninstallPathKind = z.infer<typeof UninstallPathKindSchema>
-
 export const UninstallPathItemSchema = z.object({
   kind: UninstallPathKindSchema,
   path: z.string().min(1).max(32_767),

@@ -4,6 +4,7 @@ import type { TurnItem } from '../contracts/items.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { ModelHistoryRoute, ModelToolSpec } from '../ports/model-client.js'
 import { composeModelRequest, type ComposedModelRequest } from './model-request-composer.js'
+import { sameItemReferences } from './context-window-instructions.js'
 import {
   MAX_FORWARDED_GENERATED_IMAGES,
   rehydrateGeneratedImagesForForward,
@@ -23,7 +24,7 @@ export async function composeForwardedModelRequest(input: {
   providerId?: string
   accountId?: string
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   modeInstruction?: string
   contextInstructions: readonly string[]
   skillContextInstructions?: readonly string[]
@@ -36,6 +37,8 @@ export async function composeForwardedModelRequest(input: {
   immutablePrefix: ImmutablePrefix
   tokenEconomy?: TokenEconomyConfig
   turnAttachments: TurnAttachmentService
+  /** Preflight composition computed from identical base inputs, reused when history and attachments are unchanged. */
+  preflightComposed?: ComposedModelRequest
   signal: AbortSignal
 }): Promise<ComposedModelRequest> {
   const forwardHistory = await rehydrateGeneratedImagesForForward(
@@ -61,6 +64,20 @@ export async function composeForwardedModelRequest(input: {
   const requestAttachments = hasCurrentAttachmentOwner
     ? { imageAttachments: [], textFallbacks: [], documents: [] }
     : input.attachments
+  const attachmentsUnchanged = !hasCurrentAttachmentOwner || (
+    input.attachments.imageAttachments.length === 0 &&
+    input.attachments.textFallbacks.length === 0 &&
+    input.attachments.documents.length === 0
+  )
+  if (
+    input.preflightComposed &&
+    input.preflightComposed.request.threadId === input.thread.id &&
+    attachmentsUnchanged &&
+    Object.keys(messageAttachments).length === 0 &&
+    sameItemReferences(forwardHistory, input.history)
+  ) {
+    return input.preflightComposed
+  }
   return composeModelRequest({
     threadId: input.thread.id,
     turnId: input.turnId,

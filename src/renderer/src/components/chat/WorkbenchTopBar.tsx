@@ -5,33 +5,35 @@ import type { EditorInfo } from '@shared/editor'
 import { RailCollapseButton, RailReopenButton, useRailCollapseStore } from '../workbench/rail-collapse'
 import { WorkbenchSideRailDivider, WorkbenchSideRailSurface, sideRailButtonClass } from '../workbench/WorkbenchSideRail'
 import {
-  Blocks,
-  Bot,
   Check,
-  Code2,
-  ClipboardList,
-  Columns3,
   Ellipsis,
-  FileEdit,
-  Folders,
-  FolderOpen,
-  Globe2,
-  Gauge,
-  GitBranch,
-  LockKeyhole,
   Loader2,
-  MessageCircleMore,
-  PanelRight,
-  Puzzle,
-  Radio,
-  RefreshCw,
-  Search,
-  Shapes,
-  Shirt,
-  Smartphone,
-  Terminal,
   type LucideIcon
 } from 'lucide-react'
+import {
+  KubaiBlocks as Blocks,
+  KubaiBot as Bot,
+  KubaiClipboardList as ClipboardList,
+  KubaiCode as Code2,
+  KubaiColumns as Columns3,
+  KubaiFileDiff as FileEdit,
+  KubaiFolderOpen as FolderOpen,
+  KubaiFolders as Folders,
+  KubaiGauge as Gauge,
+  KubaiGitBranch as GitBranch,
+  KubaiGlobe as Globe2,
+  KubaiLockKeyhole as LockKeyhole,
+  KubaiMessageCircle as MessageCircleMore,
+  KubaiPanelRight as PanelRight,
+  KubaiPuzzle as Puzzle,
+  KubaiRadio as Radio,
+  KubaiRefresh as RefreshCw,
+  KubaiSearch as Search,
+  KubaiShapes as Shapes,
+  KubaiShirt as Shirt,
+  KubaiSmartphone as Smartphone,
+  KubaiTerminal as Terminal
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { readPreferredEditorId, writePreferredEditorId } from '../../lib/editor-preferences'
 import {
@@ -403,7 +405,9 @@ export function WorkbenchSideRail({
       disabled: !fileTreeEnabled, onClick: onToggleFileTree }] : []),
     panel(BUILTIN_RIGHT_PANEL_IDS.changes, t('rightPanelChanges'), FileEdit),
     ...(planPanelEnabled ? [panel(BUILTIN_RIGHT_PANEL_IDS.plan, t('rightPanelPlan'), ClipboardList)] : []),
-    panel(BUILTIN_RIGHT_PANEL_IDS.browser, t('rightPanelBrowser'), Globe2)
+    panel(BUILTIN_RIGHT_PANEL_IDS.browser, t('rightPanelBrowser'), Globe2),
+    ...(!isRemoteWeb && typeof window !== 'undefined' && window.kunGui?.localSimulator
+      ? [panel(BUILTIN_RIGHT_PANEL_IDS.simulator, t('rightPanelSimulator'), Smartphone)] : [])
   ], [
     ...(onOpenSideChat ? [{ key: 'side-chat', label: t('sidePanelOpen'), icon: MessageCircleMore, active: sideChatOpen,
       disabled: !sideChatEnabled, onClick: onOpenSideChat, running: sideChatRunningCount > 0 }] : []),
@@ -425,7 +429,7 @@ export function WorkbenchSideRail({
   ], [
     panel(BUILTIN_RIGHT_PANEL_IDS.mcpSkills, t('rightPanelMcpSkills'), Blocks),
     panel(BUILTIN_RIGHT_PANEL_IDS.providerQuotas, t('rightPanelProviderQuotas'), Gauge),
-    panel(BUILTIN_RIGHT_PANEL_IDS.wardrobe, t('rightPanelWardrobe'), Shirt),
+    ...(isRemoteWeb ? [panel(BUILTIN_RIGHT_PANEL_IDS.wardrobe, t('rightPanelWardrobe'), Shirt)] : []),
     ...(isRemoteWeb ? [] : [{ ...panel(BUILTIN_RIGHT_PANEL_IDS.remote, t('rightPanelRemote'), Radio), badge: pairings }])
   ]]
 

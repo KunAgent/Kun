@@ -21,15 +21,16 @@ export function useWorkbenchFocusedCanvasController(layout: {
   lockedDesignDocumentId?: string
 }): WorkbenchFocusedCanvasController {
   const { canvasFocusMode, exitCanvasFocusMode } = layout
+  const { designWorkspaceRoot, workspaceRoot, designActiveDocumentId, lockedDesignDocumentId } = options
   const startNewDesignCanvasConversation = useCallback(async (): Promise<void> => {
     // New conversation for the SAME drawing: append and activate another
     // registered design thread without clearing history or the canvas.
-    const documentId = options.lockedDesignDocumentId ?? options.designActiveDocumentId
+    const documentId = lockedDesignDocumentId ?? designActiveDocumentId
     if (!documentId) return
     await useChatStore.getState().createDesignThread(
-      options.designWorkspaceRoot || options.workspaceRoot,
+      designWorkspaceRoot || workspaceRoot,
       documentId
     )
-  }, [options])
+  }, [designActiveDocumentId, designWorkspaceRoot, lockedDesignDocumentId, workspaceRoot])
   return { canvasFocusMode, exitCanvasFocusMode, startNewDesignCanvasConversation }
 }

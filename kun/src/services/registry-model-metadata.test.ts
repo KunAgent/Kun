@@ -11,6 +11,7 @@ import { emptyDocument, type RegistryDocument, type StoredProfile } from './mode
 import { catalogBinding } from './provider-catalog-operations.js'
 import { writeModelCatalog } from './model-catalog-store.js'
 import { clearModelMetadataOverride, migrateModelMetadata, withModelObservation } from './model-metadata-resolver.js'
+import { modelCapabilitiesForProviderModel } from '../loop/model-context-profile.js'
 import { resolveRegistryProfileMetadata } from './registry-model-metadata.js'
 import { applyOperations } from './provider-configuration-operations.js'
 
@@ -171,5 +172,55 @@ describe('registry metadata migration and account projection', () => {
     const cleared = applyOperations(changed, [{ kind: 'clear-model-overrides', connectionId: 'fixture', modelId: 'fixture-model', fields: ['maxOutputTokens'] }])
     expect(cleared.profiles.fixture.modelCapabilities!['fixture-model']).toMatchObject({ contextWindowTokens: 1_000_000, maxOutputTokens: 128_000 })
     expect(cleared.profiles.fixture.modelCapabilities!['fixture-model'].metadata?.overrides).toEqual({})
+  })
+  it('lets a ChatGPT subscription catalog replace preset Fast and keep Ultrafast models selectable', async () => {
+    const listed: ModelCapabilityMetadata = {
+      id: 'gpt-5.6-sol', inputModalities: ['text', 'image'], outputModalities: ['text'],
+      messageParts: ['text', 'image_url'], supportsToolCalling: true, serviceTiers: ['priority']
+    }
+    const stored: StoredProfile = {
+      id: 'codex', accountId: 'codex-account', name: 'ChatGPT 订阅', kind: 'http', authType: 'none',
+      presetSource: 'codex', baseUrl: 'https://chatgpt.com/backend-api/codex/responses', endpointFormat: 'custom_endpoint',
+      useProxy: false, configured: true, models: ['gpt-5.6-sol'], selectedModel: 'gpt-5.6-sol',
+      modelCapabilities: { 'gpt-5.6-sol': listed }
+    }
+    const dataDir = await mkdtemp(join(tmpdir(), 'kun-metadata-registry-')); roots.push(dataDir)
+    await writeFile(join(dataDir, 'model-connections.v2.json'), JSON.stringify({
+      ...emptyDocument(), profiles: { codex: stored }, defaultProviderId: 'codex',
+      defaultAccountId: 'codex-account', defaultModel: 'gpt-5.6-sol'
+    }))
+    const registry = new ModelConnectionRegistry({
+      dataDir, credentials: new ExtensionCredentialStore({ dataDir, profileId: 'test' }),
+      modelCapabilities: (model, profile) => modelCapabilitiesForProviderModel({
+        providerId: profile?.id, presetSource: profile?.presetSource, baseUrl: profile?.baseUrl,
+        endpointFormat: profile?.endpointFormat, endpoints: profile?.endpoints, kind: profile?.kind, model
+      })
+    })
+    await registry.initialize()
+    const { identity, document } = await catalogBinding(registry, 'codex')
+    const tiers = (serviceTiers: Array<'priority' | 'ultrafast'>) => {
+      const values = { serviceTiers }
+      return { serviceTiers, evidence: metadataEvidence(values, 'provider') }
+    }
+    await writeModelCatalog(dataDir, 'codex', {
+      fetchedAt: new Date().toISOString(), identity, configurationRevision: document.revision, source: 'provider',
+      models: ['gpt-5.6-sol', 'gpt-6.2-sol', 'gpt-6-luna'],
+      modelProfiles: {
+        'gpt-5.6-sol': tiers(['priority', 'ultrafast']),
+        'gpt-6.2-sol': tiers(['priority', 'ultrafast']),
+        'gpt-6-luna': tiers(['priority'])
+      }
+    })
+    const snapshot = await registry.snapshot()
+    const connection = snapshot.providers.find((entry) => entry.id === 'codex')!
+    expect(connection.models).toEqual(['gpt-5.6-sol'])
+    expect(connection.modelCapabilities!['gpt-5.6-sol'].serviceTiers).toEqual(['priority', 'ultrafast'])
+    expect(connection.modelCapabilities!['gpt-6.2-sol']).toBeUndefined()
+    const runtime = await registry.materializeReadOnly()
+    const materialized = runtime.providers.get('codex')!
+    expect(materialized.models).toEqual(['gpt-5.6-sol'])
+    expect(materialized.modelCapabilities!['gpt-6.2-sol'].serviceTiers).toEqual(['priority', 'ultrafast'])
+    expect(materialized.modelCapabilities!['gpt-6-luna']).toBeUndefined()
+    expect((await readDocument(dataDir)).profiles.codex.models).toEqual(['gpt-5.6-sol'])
   })
 })

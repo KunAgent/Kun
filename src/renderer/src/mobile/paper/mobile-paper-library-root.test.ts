@@ -21,4 +21,13 @@ describe('mobile-only paper library selection', () => {
     setMobilePaperLibraryRoot('/host/one', ['/host/one'])
     expect(mobilePaperLibraryRoot([], '/host/one')).toBe('')
   })
+
+  it('matches Windows slash and case aliases back to the configured spelling', () => {
+    const winRoot = 'C:\\Users\\alice\\papers'
+    const slashAlias = 'C:/Users/alice/papers/'
+    const lowerAlias = 'c:\\users\\alice\\PAPERS'
+    expect(mobilePaperLibraryRoot([winRoot], slashAlias)).toBe(winRoot)
+    setMobilePaperLibraryRoot(lowerAlias, [winRoot, '/other'])
+    expect(mobilePaperLibraryRoot([winRoot, '/other'], '/other')).toBe(winRoot)
+  })
 })

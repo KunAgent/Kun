@@ -1,3 +1,5 @@
+import { withAdeWorkspacePathUse } from '../ade/workspace-reclaim.js'
+import { TurnConflictError } from '../services/turn-service-core.js'
 import { createRuntimeAgentDispatch } from './runtime-composition-dispatch.js'
 import { createRuntimeTaskSuggestions } from './runtime-composition-tasks.js'
 import { freezeHarnessGatewayAliases } from '../harness/gateway-alias-binding.js'
@@ -223,6 +225,20 @@ export async function createRuntimeServices(
       defaultIsAntigravity
     })
   const turnService = new TurnService({
+    withWorkspaceAdmission: async (threadId, operation) => {
+      const thread = await (threadStore.getMetadata?.(threadId) ?? threadStore.get(threadId))
+      if (!thread) return operation()
+      let admitted = false
+      try {
+        return await withAdeWorkspacePathUse(core.taskWorkspaces, thread.workspace, () => {
+          admitted = true
+          return operation()
+        }, thread.taskWorkspaceId, thread.additionalWorkspaces)
+      } catch (error) {
+        if (admitted) throw error
+        throw new TurnConflictError('Task workspace is unavailable')
+      }
+    },
     threadStore,
     sessionStore,
     events,

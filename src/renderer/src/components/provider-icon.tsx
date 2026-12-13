@@ -109,7 +109,7 @@ export type ProviderBrandIconKey =
   | 'zenmux'
   | 'zhipu'
 
-const PROVIDER_ICON_ASSETS: Readonly<Record<ProviderBrandIconKey, string>> = {
+export const PROVIDER_ICON_ASSETS: Readonly<Record<ProviderBrandIconKey, string>> = {
   ai302: ai302IconUrl,
   aihubmix: aihubmixIconUrl,
   alibaba: alibabaIconUrl,
@@ -259,10 +259,6 @@ function hasOwnIcon(
   key: string
 ): boolean {
   return Object.prototype.hasOwnProperty.call(registry, key)
-}
-
-export function providerIconAssetUrl(identity: ProviderIconIdentity): string {
-  return PROVIDER_ICON_ASSETS[resolveProviderIconKey(identity)]
 }
 
 export type ProviderIconProps = ProviderIconIdentity &

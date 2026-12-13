@@ -3,11 +3,17 @@ import {
   type KeyboardEvent,
   type ReactElement
 } from 'react'
-import { Briefcase, Code2, MessagesSquare } from 'lucide-react'
+import {
+  KubaiBriefcase as Briefcase,
+  KubaiCode as Code2,
+  KubaiMessagesSquare as MessagesSquare
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { useRoomAttentionCount } from '../rooms/useRoomEvents'
 import { useWorkspaceModeThumb } from './use-workspace-mode-thumb'
 import { useChatStore } from '../../store/chat-store'
+import { leaveCodeEntry, useAgentChatNavigationStore } from '../rooms/agent-chat-navigation'
+import { preloadWorkbenchMode } from '../workbench/workbench-mode-stages'
 
 type Props = {
   activeView:
@@ -43,7 +49,9 @@ export function WorkspaceModeTabs({
 }: Props): ReactElement {
   const { t } = useTranslation('common')
   const roomAttention = useRoomAttentionCount()
-  const inChats = useChatStore((state) => state.route === 'agent-chat')
+  // A conversation opened from Code's 小 Kun row still belongs to the Code tab.
+  const codeEntry = useAgentChatNavigationStore((state) => state.codeEntry)
+  const inChats = useChatStore((state) => state.route === 'agent-chat') && !codeEntry
   const rootRef = useRef<HTMLDivElement>(null)
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
   const selectedMode: WorkspaceMode =
@@ -65,13 +73,18 @@ export function WorkspaceModeTabs({
     }
     if (mode === 'chats') {
       // The last conversation stays selected in its store, so the route alone reopens it.
-      if (!inChats) useChatStore.getState().setRoute('agent-chat')
+      if (codeEntry) leaveCodeEntry()
+      else if (!inChats) useChatStore.getState().setRoute('agent-chat')
       return
     }
     // Automation, board, artifacts and Colab views map to the Code tab but are not
     // Code itself, and a conversation is not a Code task: picking Code returns to the task.
     const currentRoute = useChatStore.getState().route
     if (inChats || activeView !== 'chat' || currentRoute !== 'chat') onCodeOpen()
+  }
+
+  const warmMode = (mode: WorkspaceMode): void => {
+    if (!disabled && mode !== selectedMode && mode !== 'chat') preloadWorkbenchMode(mode)
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
@@ -116,7 +129,9 @@ export function WorkspaceModeTabs({
             tabIndex={selected ? 0 : -1}
             disabled={disabled}
             title={disabled ? disabledReason : label}
-            onClick={() => selectMode(id)}
+            onPointerEnter={(event) => { if (event.pointerType !== 'touch') warmMode(id) }}
+            onFocus={() => warmMode(id)}
+            onClick={() => { warmMode(id); selectMode(id) }}
             onKeyDown={(event) => handleKeyDown(event, index)}
             className="kun-mode-tab"
           >

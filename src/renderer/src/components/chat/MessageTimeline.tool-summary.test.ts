@@ -1,27 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { ChatBlock, NormalizedThread, ToolBlock } from '../../agent/types'
-import { useChatStore } from '../../store/chat-store'
-import {
-  ConversationTurn,
-  MessageTimeline,
-  TimelineRuntimeError,
-  liveTurnProgressClass,
-  timelineBottomPaddingClass,
-  resultPreviewSourcesForTurn,
-  summarizeToolBlock,
-  timelineTurnIsProcessing
-} from './MessageTimeline'
-import {
-  GeneratedFilesPanel,
-  MessageBubble,
-  generatedMediaScrollAvailability,
-  turnMetricsLabel
-} from './message-timeline-bubbles'
+import type { ToolBlock } from '../../agent/types'
+import { summarizeToolBlock } from './MessageTimeline'
 import {
   describeProcessSection,
-  ProcessSectionRow,
   groupProcessSections,
   summarizeProcessWork
 } from './message-timeline-process'
@@ -64,15 +47,6 @@ const t = (key: string, opts?: Record<string, unknown>) =>
     /\{\{(\w+)\}\}/g,
     (_match, name: string) => String(opts?.[name] ?? '')
   )
-
-const activeThread: NormalizedThread = {
-  id: 'thr_1',
-  title: 'Thread',
-  updatedAt: '2026-06-07T00:00:00.000Z',
-  model: 'deepseek-chat',
-  mode: 'code',
-  workspace: '/tmp/project'
-}
 
 function toolBlock(overrides: Partial<ToolBlock>): ToolBlock {
   return {

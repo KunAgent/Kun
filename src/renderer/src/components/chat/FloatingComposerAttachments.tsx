@@ -1,5 +1,6 @@
 import { memo, useState, type ReactElement } from 'react'
-import { FileText, ImagePlus, X } from 'lucide-react'
+import { ImagePlus, X } from 'lucide-react'
+import { KubaiFileText as FileText } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { AttachmentReference } from '../../agent/types'
 import { ImagePreviewLightbox } from './ImagePreviewLightbox'

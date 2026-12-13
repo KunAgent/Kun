@@ -1,17 +1,11 @@
 import { providerModule } from '../../harness/providers/registry.js'
 import type { TurnService } from '../../services/turn-service.js'
-import type { HarnessGatewayBinding } from '../../contracts/harness-gateway-binding.js'
 /**
  * AcpRuntime support: delegated trace records (same shape as the other
  * delegated runtimes), the ACP failure → finishTurn mapping, and the
  * per-turn credential-env resolution for non-native-login credential modes.
  */
 import type { ModelRequestTraceDelegated } from '../../contracts/model-request-trace.js'
-import type {
-  HarnessDefinition,
-  HarnessId,
-  HarnessRoute
-} from '../../contracts/harness.js'
 import type { LlmDebugSink } from '../../services/llm-debug-recorder.js'
 import type { DelegatedRuntimeCapabilities } from '../delegated-turn-runtime.js'
 import type { DelegatedSessionCoordinator } from '../delegated-session-binding.js'

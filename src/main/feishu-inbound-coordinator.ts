@@ -21,8 +21,10 @@ import {
   shouldSendGeneratedFilesForPrompt,
   type ClawRuntimeDeps
 } from './claw-runtime-helpers'
-import { findClawConversation } from './claw-conversation-registry'
+import { recheckClawAccess, resolveClawAccess } from './claw-conversation-registry'
+import { parseClawCommand } from '../shared/claw-commands'
 import type { ImIncomingRemoteSession } from './telegram-inbound-coordinator'
+import { errorMessage } from '../../kun/src/shared/value-utils'
 
 export type FeishuInboundCoordinatorDeps = {
   getBridge: (channelId: string) => LarkChannel | undefined
@@ -128,15 +130,21 @@ export async function handleFeishuInbound(
     const bridge = deps.getBridge(channelId)
     const settings = await deps.loadSettings()
     const channel = settings.claw.channels.find((item) => item.id === channelId && item.enabled)
-    if (!bridge || !channel) return
+    if (!bridge || channel?.provider !== 'feishu' || !message.chatId?.trim() || !message.messageId?.trim()) return
     if (bridge.botIdentity?.openId && message.senderId === bridge.botIdentity.openId) return
-    if (message.chatType === 'group' && !message.mentionedBot && !message.mentionAll) return
+    if (message.chatType === 'group' && (!message.mentionedBot || message.mentionAll)) return
     const remoteSession = buildFeishuRemoteSession(message)
+    const access = message.chatType === 'p2p' ? resolveClawAccess(settings, channel, remoteSession) : undefined
+    if (!access || (access.current && !access.threads.has(access.current) && !parseClawCommand(message.content))) {
+      const reason = settings.locale.startsWith('zh')
+        ? '仅支持身份已验证、已获授权的私聊。请在桌面检查会话权限。'
+        : 'Use an authorized private chat. Check conversation access on the desktop.'
+      await deps.sendMessage(bridge, message.chatId, { markdown: deps.formatError(settings, reason) },
+        { replyTo: message.messageId }, { purpose: 'access-denied', channelId })
+      return
+    }
+    const { conversation } = access
     await deps.rememberRemoteSession(settings, channel, remoteSession)
-    const conversation = findClawConversation(channel, {
-      chatId: remoteSession.chatId,
-      threadId: remoteSession.threadId
-    })
     const workspaceRoot = deps.resolveIncomingWorkspaceRoot(settings, channel, conversation, remoteSession)
     const replyOptions = { replyTo: message.messageId, replyInThread: Boolean(message.threadId) }
 
@@ -255,7 +263,7 @@ export async function handleFeishuInbound(
     }
 
     if (shouldDirectSendExistingGeneratedFilesForPrompt(message.content)) {
-      const existingThreadId = conversation?.localThreadId.trim() || channel.threadId.trim()
+      const existingThreadId = recheckClawAccess(await deps.loadSettings(), access).current
       const existingFiles = await deps.resolveGeneratedFiles(
         await deps.recentGeneratedFiles(settings, existingThreadId, workspaceRoot, {
           purpose: 'direct-existing-file-lookup',
@@ -370,7 +378,7 @@ export async function handleFeishuInbound(
       // feishuStream is now per-channel (default off). The runtime
       // default is the polling path; only switch to streaming when this
       // channel has explicitly enabled it.
-      if (channel.feishuStream === true) {
+      if (channel.feishuStream === true && conversation?.homeThreadId === undefined) {
         // Streaming path: start the turn (this also persists the
         // conversation via the onTurnStarted callback) and then stream
         // the assistant's reply into a Feishu / Lark markdown card.
@@ -582,12 +590,9 @@ function buildFeishuRemoteSession(message: NormalizedMessage): ClawImRemoteSessi
     chatId: message.chatId.trim(),
     messageId: message.messageId.trim(),
     threadId: message.threadId?.trim() || '',
-    senderId: message.senderId.trim(),
+    senderId: message.senderId?.trim() || '',
     senderName: feishuSenderLabel(message),
     updatedAt: new Date().toISOString()
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

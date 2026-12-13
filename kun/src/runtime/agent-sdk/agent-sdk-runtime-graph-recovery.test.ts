@@ -1,18 +1,8 @@
-import { mkdtemp, mkdir, rm, symlink } from 'node:fs/promises'
-import { realpathSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { rm } from 'node:fs/promises'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import {
-  AgentSdkCredentialUnavailableError,
-  AgentSdkRuntime,
-  decideSdkBuiltinSandbox,
-  type SdkRuntimeDeps,
-  type SdkTurnContext
-} from './agent-sdk-runtime.js'
-import type { SdkApi, SdkCanUseTool, SdkMessage, SdkQueryResult } from './sdk-protocol.js'
+import { AgentSdkRuntime, type SdkRuntimeDeps, type SdkTurnContext } from './agent-sdk-runtime.js'
+import type { SdkApi, SdkMessage, SdkQueryResult } from './sdk-protocol.js'
 import type { RuntimeEventDraft } from '../../services/runtime-event-recorder.js'
-import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import type { TurnItem } from '../../contracts/items.js'
 
 function fakeSdk(messages: SdkMessage[], onQuery?: (opts: unknown) => void): SdkApi {
@@ -104,22 +94,6 @@ function fakeGraphPlanSdkAttempts(
       stream.interrupt = async () => {}
       return stream
     }
-  }
-}
-
-function stalledSdk(onStarted: () => void, onInterrupt: () => void): SdkApi {
-  return {
-    query: (): SdkQueryResult => {
-      onStarted()
-      const stream = {
-        next: () => new Promise<IteratorResult<SdkMessage>>(() => {}),
-        [Symbol.asyncIterator]: () => stream,
-        interrupt: async () => { onInterrupt() }
-      } as SdkQueryResult
-      return stream
-    },
-    createSdkMcpServer: (config) => ({ type: 'sdk', name: config.name, instance: {} }),
-    tool: () => ({})
   }
 }
 
@@ -262,41 +236,6 @@ function makeDeps(overrides: Partial<SdkRuntimeDeps> = {}): {
   }
   return { deps, events, items, finished, sessions }
 }
-
-const STREAM: SdkMessage[] = [
-  { type: 'system', subtype: 'init', session_id: 'sess_42' } as SdkMessage,
-  {
-    type: 'stream_event',
-    event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hi' } }
-  } as SdkMessage,
-  {
-    type: 'assistant',
-    parent_tool_use_id: null,
-    message: {
-      role: 'assistant',
-      content: [
-        { type: 'text', text: 'Hi there' },
-        { type: 'tool_use', id: 'toolu_1', name: 'mcp__kun__generate_image', input: { prompt: 'cat' } }
-      ]
-    }
-  } as SdkMessage,
-  {
-    type: 'user',
-    parent_tool_use_id: null,
-    message: {
-      role: 'user',
-      content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'done' }]
-    }
-  } as SdkMessage,
-  {
-    type: 'result',
-    subtype: 'success',
-    is_error: false,
-    result: 'all done',
-    num_turns: 1,
-    usage: { input_tokens: 10, output_tokens: 5 }
-  } as SdkMessage
-]
 
 describe('AgentSdkRuntime.runTurn', () => {
   const cleanup: string[] = []
@@ -651,6 +590,5 @@ describe('AgentSdkRuntime.runTurn', () => {
     expect(status).toBe('failed')
     expect(finished[0].status).toBe('failed')
   })
-
 
 })

@@ -1,24 +1,17 @@
-import { createHash } from 'node:crypto'
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as yazl from 'yazl'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   EXTENSION_INTEGRITY_FILE,
   ExtensionIndexClient,
   ExtensionPackageManager,
   ExtensionPaths,
   ExtensionRegistry,
-  ExtensionStateMigrationCoordinator,
-  ExtensionStateStore,
   extractKunxArchive,
   inspectKunxArchive,
-  packKunx,
-  type ExtensionCompatibility,
-  type ExtensionManager,
-  type JsonValue,
-  type ResolvedExtension
+  packKunx
 } from '../../src/extensions/index.js'
 import { compatibility, integrityFor, makeWritable, manifestFor, replaceAllAscii, requiredFiles, writeExtensionSource, writeZip } from '../support/extension-package-fixtures.js'
 

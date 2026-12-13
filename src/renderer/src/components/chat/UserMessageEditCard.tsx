@@ -1,6 +1,6 @@
 import type { ReactElement, RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUp, PencilLine } from 'lucide-react'
+import { KubaiArrowUp as ArrowUp, KubaiSquarePen as PencilLine } from '../icons/kubai-main-icons'
 import type { ComposerFileReference } from '../../lib/composer-file-references'
 import { UserMessageEditField } from './UserMessageEditField'
 

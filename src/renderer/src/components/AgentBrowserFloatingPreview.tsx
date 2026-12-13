@@ -71,7 +71,7 @@ function FloatingBrowserPresentation({ activeThreadId, onOpenInPanel, controller
           className="min-h-8 rounded-md border border-ds-border px-3 text-xs text-ds-ink">{t('browserUseDismissError')}</button>
       </div>
     </div> : undefined
-  return <>
+  return (
     <AgentBrowserPreviewShell state={state} collapsed={!previewOpen} occluded={occluded}
       forceAttention={Boolean(overlay)} overlay={overlay}
       operationError={operationError} pendingOperation={pendingOperation}
@@ -82,27 +82,35 @@ function FloatingBrowserPresentation({ activeThreadId, onOpenInPanel, controller
       }))}
       onNavigate={navigate}
       onZoom={(zoomPercent) => void run(() => window.kunGui.setBrowserUseZoom({ threadId, ...turnScope, zoomPercent }))}
-      onStop={stop} onClear={() => { if (!consent) setConfirmClear(true) }}>
+      onStop={stop} onClear={() => { if (!consent) setConfirmClear(true) }}
+      collapsedBar={(gestures, bar) => <div ref={bar} data-browser-preview-bar
+        style={{ left: gestures.barFrame.x, top: gestures.barFrame.y }}
+        className={`ds-no-drag pointer-events-auto absolute flex w-max max-w-[min(380px,calc(100%_-_24px))] touch-none select-none items-center gap-1 rounded-xl border border-ds-border-strong bg-ds-card p-1.5 ${
+          gestures.activeGesture === 'bar' ? 'cursor-grabbing opacity-95 shadow-xl' : 'cursor-grab shadow-lg'
+        }`}
+        onPointerDown={(event) => { if (event.target === event.currentTarget) gestures.beginBar(event) }}
+        {...gestures.pointerEvents}>
+        <button type="button" aria-label={t('browserUseShowPreview')} autoFocus
+          onPointerDown={gestures.beginBar} {...gestures.pointerEvents}
+          onClick={(event) => { if (event.detail === 0 || !gestures.suppressBarClick.current) setPreviewOpen(true) }}
+          className="flex min-h-9 min-w-0 items-center gap-2 rounded-lg px-2 text-left [cursor:inherit] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-ds-surface-subtle text-ds-muted">
+            {failed || needsAttention ? <ShieldAlert size={16} /> : state.controlOwner === 'manual' ? <Hand size={16} />
+              : loading ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> : <Globe2 size={16} />}
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-[11px] font-semibold text-ds-ink">{t(browserPreviewStatusKey(state, operationError))}</span>
+            <span className="block truncate text-[10px] text-ds-muted">{activeTab?.title || activeTab?.origin || t('browserUseTemporaryAnonymous')}</span>
+          </span>
+        </button>
+        <button type="button" onClick={stop} aria-label={t('browserUseStop')} title={t('browserUseStop')}
+          disabled={pendingOperation === 'stop' || state.lifecycle === 'stopped'}
+          className="grid size-8 shrink-0 place-items-center rounded-md text-ds-muted hover:bg-ds-hover disabled:opacity-35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+          <Square size={14} />
+        </button>
+      </div>}>
       {(frame, visible) => <AgentBrowserSurfaceSlot state={state} variant="pip" visible={visible}
         layoutVersion={`${frame.x}:${frame.y}:${frame.width}:${frame.height}`} />}
     </AgentBrowserPreviewShell>
-    {!previewOpen && !occluded ? <div className="ds-no-drag absolute right-3 top-3 z-[80] flex max-w-[min(380px,calc(100%_-_24px))] items-center gap-1 rounded-xl border border-ds-border-strong bg-ds-card p-1.5 shadow-lg">
-      <button type="button" onClick={() => setPreviewOpen(true)} aria-label={t('browserUseShowPreview')} autoFocus
-        className="flex min-h-9 min-w-0 items-center gap-2 rounded-lg px-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-ds-surface-subtle text-ds-muted">
-          {failed || needsAttention ? <ShieldAlert size={16} /> : state.controlOwner === 'manual' ? <Hand size={16} />
-            : loading ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> : <Globe2 size={16} />}
-        </span>
-        <span className="min-w-0">
-          <span className="block truncate text-[11px] font-semibold text-ds-ink">{t(browserPreviewStatusKey(state, operationError))}</span>
-          <span className="block truncate text-[10px] text-ds-muted">{activeTab?.title || activeTab?.origin || t('browserUseTemporaryAnonymous')}</span>
-        </span>
-      </button>
-      <button type="button" onClick={stop} aria-label={t('browserUseStop')} title={t('browserUseStop')}
-        disabled={pendingOperation === 'stop' || state.lifecycle === 'stopped'}
-        className="grid size-8 shrink-0 place-items-center rounded-md text-ds-muted hover:bg-ds-hover disabled:opacity-35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-        <Square size={14} />
-      </button>
-    </div> : null}
-  </>
+  )
 }

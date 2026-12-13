@@ -53,7 +53,7 @@ function record(overrides: Partial<TaskWorkspaceRecord> = {}): TaskWorkspaceReco
 
 beforeEach(() => {
   vi.clearAllMocks()
-  useReviewStore.setState({ bindings: {}, workspaces: {} })
+  useReviewStore.setState({ bindings: {}, lifecycleRecords: {}, workspaces: {}, pendingPlanBuildReview: {} })
 })
 
 describe('review-store', () => {

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { withAdeWorkspacePathUse } from '../../ade/workspace-reclaim.js'
+import type { TaskWorkspaceService } from '../../workspace-tasks/task-workspace-service.js'
 import { jsonResponse, type JsonResponse } from '../response.js'
 import { ActivityWorkspaceSchema } from '../../contracts/activity.js'
 import { HarnessIdSchema } from '../../contracts/harness.js'
@@ -35,6 +37,7 @@ export const ExecutionUnitExitSchema = z
 
 export type ExecutionUnitRouteDeps = {
   registry: TerminalAgentRegistry
+  taskWorkspaces?: TaskWorkspaceService
   tokens: HarnessTokenService
   catalog: HarnessCatalog
   readiness?: import('../../harness/harness-readiness.js').HarnessReadinessService
@@ -73,13 +76,21 @@ export async function executionUnitCreateResponse(
   const admission = await prepareTerminalLaunch(deps.readiness, route, request.signal, signature).catch(() => undefined)
   if (!admission) return jsonResponse({ code: 'harness_not_ready', message: 'Agent launch proof changed; check it in settings' }, 409)
   try {
-  const record = await deps.registry.register({
+  const register = () => deps.registry.register({
     harnessId: body.harnessId,
     title: body.title,
     workspace: body.workspace,
     ...(body.workspaceId ? { taskWorkspaceId: body.workspaceId } : {}),
     ...(body.parentThreadId ? { parentThreadId: body.parentThreadId } : {})
   })
+  const record = deps.taskWorkspaces
+    ? await withAdeWorkspacePathUse(deps.taskWorkspaces, body.workspace.path, register, body.workspaceId)
+        .catch(() => undefined)
+    : body.workspaceId ? undefined : await register()
+  if (!record) {
+    deps.readiness.releaseTurn(admission.key, admission.id)
+    return jsonResponse({ code: 'workspace_unavailable', message: 'Terminal workspace is unavailable' }, 409)
+  }
   const issue = (scopes: readonly ['worker-callback'] | readonly ['hook-ingest']) =>
     deps.tokens.issue({
       threadId: record.unitId,

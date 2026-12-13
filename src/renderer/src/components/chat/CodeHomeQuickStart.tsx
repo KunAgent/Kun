@@ -1,5 +1,6 @@
 import { useMemo, type ReactElement, type ReactNode } from 'react'
-import { History, MessageCircle, Users } from 'lucide-react'
+import { History, Users } from 'lucide-react'
+import { KubaiMessageCircle as MessageCircle } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { NormalizedThread } from '../../agent/types'

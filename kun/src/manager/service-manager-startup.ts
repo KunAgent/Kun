@@ -1,8 +1,11 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { join } from 'node:path'
+import { dispatchRequest } from '../server/http-server.js'
 import { acquireRuntimeDataDirLease } from '../server/runtime-data-dir-lease.js'
 import { startNodeHttpServer, type NodeHttpServerHandle } from '../server/node-http-server.js'
 import { KUN_VERSION } from '../version.js'
 import {
+  createManagerDiscoveryRecord,
   publishManagerDiscovery,
   removeManagerDiscovery,
   type ManagerDiscoveryRecord
@@ -28,8 +31,28 @@ import { sameAppSessionOwner, type AppSessionOwner } from '../contracts/app-sess
 import { assertManagerSessionReservation, assertNoAppSessionReservation, recordAppSessionParticipant } from './app-session-reservation.js'
 import { runtimeProcessIsAlive } from '../server/runtime-process-identity.js'
 import { runInPhysicalManagerScope } from './physical-owner-context.js'
+import { ManagerMutationReplayCache } from './manager-mutation-replay.js'
+import { ManagerFollowUpWriteArbitration } from './followup-arbitration.js'
+import { registerInProcessManager } from './in-process-manager-transport.js'
+import { createInProcessManagerEndpoint } from './service-manager-in-process.js'
 
 export const MANAGER_STATE_DEFERRED_FLUSH_SAFE_MS = 2_000
+export const MANAGER_MEMORY_SWEEP_INTERVAL_MS = 30_000
+export const MANAGER_CACHE_IDLE_TTL_MS = 120_000
+export const DEFAULT_MANAGER_SOFT_RECLAIM_RSS_BYTES = 384 * 1024 * 1024
+
+function resolveSoftReclaimRssBytes(override?: number): number {
+  if (override !== undefined && Number.isFinite(override) && override > 0) return Math.floor(override)
+  const raw = Number(process.env.KUN_MANAGER_SOFT_RECLAIM_RSS_BYTES)
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_MANAGER_SOFT_RECLAIM_RSS_BYTES
+}
+
+type ManagerMemorySweepOptions = {
+  intervalMs?: number
+  idleTtlMs?: number
+  softReclaimRssBytes?: number
+  readRssBytes?: () => number
+}
 
 export async function startServiceManager(input: {
   controlDir: string
@@ -51,6 +74,10 @@ export async function startServiceManager(input: {
   stateWriter?: ManagerStateWriter
   /** Test seam: tune the write-failure retry budget. */
   stateWriteRetry?: { attempts: number; baseDelayMs: number }
+  /** Test seam: override periodic idle/soft-watermark cache reclamation. */
+  memorySweep?: ManagerMemorySweepOptions
+  /** Skip publishing/removing controlDir/manager.json when fronted by the native gateway. */
+  skipDiscovery?: boolean
 }): Promise<ServiceManagerHandle> {
   return runInPhysicalManagerScope(() => startServiceManagerInScope(input))
 }
@@ -73,6 +100,9 @@ async function startServiceManagerInScope(input: {
   documents?: RevisionedDocumentStore
   stateWriter?: ManagerStateWriter
   stateWriteRetry?: { attempts: number; baseDelayMs: number }
+  /** Test seam: override periodic idle/soft-watermark cache reclamation. */
+  memorySweep?: ManagerMemorySweepOptions
+  skipDiscovery?: boolean
 }): Promise<ServiceManagerHandle> {
   if (input.appOwner) {
     if (!input.reservationPath) throw new Error('Owned Manager requires an application session reservation')
@@ -165,10 +195,13 @@ async function startServiceManagerInScope(input: {
     }
   }
   let reconciliationTimer: ReturnType<typeof setInterval> | undefined
+  let memorySweepTimer: ReturnType<typeof setInterval> | undefined
   let reconciliationWork = Promise.resolve()
   let reconciliationInFlight = false
+  let router: ReturnType<typeof buildServiceManagerRouter>
   let server!: NodeHttpServerHandle
   let discovery!: ManagerDiscoveryRecord
+  const followUpWrites = new ManagerFollowUpWriteArbitration()
   try {
     const documents = input.documents ?? new RevisionedDocumentStore({
       settingsPath: input.settingsPath,
@@ -197,7 +230,23 @@ async function startServiceManagerInScope(input: {
       }).finally(() => { reconciliationInFlight = false })
     }), 1_000)
     reconciliationTimer.unref?.()
-    const router = buildServiceManagerRouter({
+    const mutationReplay = new ManagerMutationReplayCache(input.instanceId)
+    const sweepIntervalMs = Math.max(10, Math.floor(input.memorySweep?.intervalMs ?? MANAGER_MEMORY_SWEEP_INTERVAL_MS))
+    const sweepIdleTtlMs = Math.max(0, Math.floor(input.memorySweep?.idleTtlMs ?? MANAGER_CACHE_IDLE_TTL_MS))
+    const softReclaimRssBytes = resolveSoftReclaimRssBytes(input.memorySweep?.softReclaimRssBytes)
+    const readRssBytes = input.memorySweep?.readRssBytes ?? (() => process.memoryUsage().rss)
+    memorySweepTimer = setInterval(() => runInPhysicalManagerScope(() => {
+      mutationReplay.pruneExpired()
+      if (typeof sharedData.reclaimMemory === 'function') {
+        sharedData.reclaimMemory({
+          aggressive: readRssBytes() >= softReclaimRssBytes,
+          idleTtlMs: sweepIdleTtlMs,
+          checkpoint: state.activeThreadLeases === 0
+        })
+      }
+    }), sweepIntervalMs)
+    memorySweepTimer.unref?.()
+    router = buildServiceManagerRouter({
       managerToken: input.managerToken,
       instanceId: input.instanceId,
       startedAt: input.startedAt,
@@ -211,6 +260,8 @@ async function startServiceManagerInScope(input: {
       state,
       sharedData,
       documents,
+      mutationReplay,
+      followUpWrites,
       requestShutdown: deferShutdown,
       flushState,
       flushStateForRenewal,
@@ -222,7 +273,7 @@ async function startServiceManagerInScope(input: {
       port: input.port ?? 0,
       wrapRequest: runInPhysicalManagerScope
     })
-    discovery = await publishManagerDiscovery(input.controlDir, {
+    const discoveryInput = {
       instanceId: input.instanceId,
       pid: process.pid,
       startedAt: input.startedAt,
@@ -237,9 +288,13 @@ async function startServiceManagerInScope(input: {
       dataDir: input.dataDir,
       settingsPath: input.settingsPath,
       ...(input.logPath ? { logPath: input.logPath } : {})
-    })
+    }
+    discovery = input.skipDiscovery
+      ? createManagerDiscoveryRecord(discoveryInput)
+      : await publishManagerDiscovery(input.controlDir, discoveryInput)
   } catch (error) {
     if (reconciliationTimer) clearInterval(reconciliationTimer)
+    if (memorySweepTimer) clearInterval(memorySweepTimer)
     await server?.close().catch(() => undefined)
     await stateQueue.close().catch(() => undefined)
     state.onMutation(undefined)
@@ -248,6 +303,44 @@ async function startServiceManagerInScope(input: {
     throw error
   }
   let closed = false
+  const inProcessEndpoint = createInProcessManagerEndpoint({
+    instanceId: input.instanceId,
+    baseUrl: discovery.baseUrl,
+    managerToken: input.managerToken,
+    state,
+    sharedData,
+    followUpWrites,
+    flushStateForRenewal,
+    statePersistence,
+    isClosed: () => closed
+  })
+  // Re-enter the physical owner's context, not the Runtime's ambient turn or
+  // mutex. The very same routes enforce auth, body limits, fences and flushes.
+  const asManager = AsyncLocalStorage.snapshot()
+  const localRequests = new Set<Promise<Response>>()
+  inProcessEndpoint.dispatchDataRequest = async (request) => {
+    const url = new URL(request.url)
+    if (closed || url.origin !== discovery.baseUrl ||
+        !/^\/v1\/(?:leases\/(?:threads|resources)\/|data\/atomic-json\/(?:write|delete)$)/u.test(url.pathname)) {
+      return Response.json({ code: 'manager_unavailable' }, { status: 503 })
+    }
+    request.signal.throwIfAborted()
+    const pending = asManager(() => dispatchRequest(router, request))
+    localRequests.add(pending)
+    try {
+      return await pending
+    } catch (error) {
+      console.error('[kun] in-process data request failed', request.method, error instanceof Error ? error.name : 'Error')
+      return Response.json({ code: 'internal_error', message: 'Internal server error.' }, { status: 500 })
+    } finally {
+      localRequests.delete(pending)
+    }
+  }
+  const unregisterCallbacks = new Set<() => void>()
+  const clearInProcessRegistrations = () => {
+    for (const unregister of unregisterCallbacks) unregister()
+    unregisterCallbacks.clear()
+  }
   return {
     ...server,
     instanceId: input.instanceId,
@@ -256,11 +349,22 @@ async function startServiceManagerInScope(input: {
     beginDrain: () => { draining = true },
     shutdownRequested,
     statePersistence,
+    registerInProcessTransport: () => {
+      if (closed) return () => undefined
+      const unregister = registerInProcessManager(inProcessEndpoint)
+      unregisterCallbacks.add(unregister)
+      return () => {
+        unregisterCallbacks.delete(unregister)
+        unregister()
+      }
+    },
     close: () => runInPhysicalManagerScope(async () => {
       if (closed) return
       closed = true
+      clearInProcessRegistrations()
       if (shutdownTimer) clearTimeout(shutdownTimer)
       if (reconciliationTimer) clearInterval(reconciliationTimer)
+      if (memorySweepTimer) clearInterval(memorySweepTimer)
       let firstError: unknown
       const settle = async (action: () => Promise<unknown>): Promise<void> => {
         try { await action() } catch (error) {
@@ -269,10 +373,13 @@ async function startServiceManagerInScope(input: {
       }
       await settle(() => reconciliationWork)
       await settle(() => server.close())
+      await Promise.allSettled(localRequests)
       state.onMutation(undefined)
       await settle(() => stateQueue.close())
       await settle(() => sharedData.close())
-      await settle(() => removeManagerDiscovery(input.controlDir, input.instanceId, discovery))
+      if (!input.skipDiscovery) {
+        await settle(() => removeManagerDiscovery(input.controlDir, input.instanceId, discovery))
+      }
       await settle(() => dataDirLease.release())
       if (firstError !== undefined) throw firstError
     })

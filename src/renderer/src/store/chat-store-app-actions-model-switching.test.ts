@@ -9,18 +9,12 @@ import {
   persistComposerFastMode,
   persistComposerReasoningEffort,
   rememberThreadComposerMode,
-  readStoredComposerFastMode,
-  readStoredComposerModel,
-  readStoredComposerReasoningEffort
+  readStoredComposerModel
 } from './chat-store-helpers'
 import { createAppActions } from './chat-store-app-actions'
 
 const COMPOSER_MODEL_STORAGE_KEY = 'kun.composerModel'
-const COMPOSER_PROVIDER_STORAGE_KEY = 'kun.composerProviderId'
 const THREAD_COMPOSER_SELECTION_STORAGE_KEY = 'kun.threadComposerSelection.v1'
-const THREAD_COMPOSER_MODE_STORAGE_KEY = 'kun.threadComposerMode.v1'
-const COMPOSER_MODE_STORAGE_KEY = 'kun.composerMode'
-const LEGACY_GRAPH_ORCHESTRATION_STORAGE_KEY = 'kun.graphOrchestration.v1'
 
 function createMemoryStorage(): Storage {
   const items = new Map<string, string>()
@@ -127,6 +121,23 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 }
 
 describe('chat-store app actions composer model loading', () => {
+  it('keeps an explicit Kun Ultra choice across a catalog refresh and model change, then clears it on an external Agent', async () => {
+    const modelGroups = [{ providerId: 'p', label: 'Provider', modelIds: ['a', 'b'] }]
+    const { state, actions } = buildHarness({ ok: true, modelIds: ['a', 'b'], modelGroups })
+    state.composerModelGroups = modelGroups
+    actions.setComposerHarness('kun', 'provider')
+    actions.setComposerModel('a', 'p')
+    actions.setComposerReasoningEffort('kun-ultra')
+    await actions.loadComposerModels()
+    expect(state.composerReasoningEffort).toBe('kun-ultra')
+    actions.setComposerModel('b', 'p')
+    expect(state.composerReasoningEffort).toBe('kun-ultra')
+    actions.setComposerHarness('codex', 'native-login')
+    expect(state.composerReasoningEffort).toBe('auto')
+    actions.setComposerReasoningEffort('kun-ultra')
+    expect(state.composerReasoningEffort).toBe('auto')
+  })
+
   beforeEach(() => {
     vi.stubGlobal('localStorage', createMemoryStorage())
   })

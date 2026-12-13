@@ -1,13 +1,11 @@
 import { create } from 'zustand'
 import { newPaperRequestId, usePaperStore } from '../write/paper/paper-store'
-import { normalizePath } from '../write/write-workspace-store-helpers'
 import { paperImportParentDir } from './paper-import-target'
 import { usePaperModeStore } from './paper-mode-store'
 import { openPaperViewTab } from './paper-view'
 import { trashPaperUnits } from './paper-unit-ops'
 import { usePaperFreshFolders } from './paper-import-fresh'
 import { ensurePaperSpace, paperSpaceReadingSettings } from './paper-space'
-import { usePaperSpaceStore } from './paper-space-store'
 import type { ImportPlan } from './paper-import-plan'
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
@@ -315,6 +313,3 @@ export async function backfillPaperPdf(scope: string, key: string, t: Translate)
   }
 }
 
-export function importScopeRoot(): string {
-  return normalizePath(usePaperSpaceStore.getState().workspaceRoot)
-}

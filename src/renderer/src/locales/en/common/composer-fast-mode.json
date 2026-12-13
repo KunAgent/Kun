@@ -7,6 +7,13 @@
   "composerFastModeUnverified": "Fast support is not confirmed for this model. Refresh the model list in provider settings.",
   "composerFastModeUnsupported": "This model does not offer Fast mode.",
   "composerFastModeLabel": "Fast",
+  "composerSpeedLabel": "Speed",
+  "composerSpeedStandard": "Standard",
+  "composerSpeedStandardHint": "Default speed",
+  "composerSpeedFast": "Fast",
+  "composerSpeedFastHint": "Faster responses, more usage",
+  "composerSpeedUltrafast": "Ultrafast",
+  "composerSpeedUltrafastHint": "The fastest available responses for latency-sensitive work.",
   "nativeAgentPicker": {
     "title": "Agent",
     "auto": "Auto",

@@ -3,10 +3,12 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Copy,
-  Download,
-  Shapes
+  Copy
 } from 'lucide-react'
+import {
+  KubaiDownload as Download,
+  KubaiShapes as Shapes
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import {
   isValidElement,
@@ -38,6 +40,7 @@ import { useLiveAssistantStreaming } from './live-assistant-streaming'
 import { useTimelineFilePreviewWorkspaceRoot } from './timeline-file-preview-workspace'
 import { ChartRenderer } from './ChartRenderer'
 import { parseRendererChartSpec } from '../../agent/chart-spec-adapter'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 const LANGUAGE_REGEX = /language-([^\s]+)/
 const TRAILING_NEWLINES_REGEX = /\n+$/
@@ -135,10 +138,6 @@ function canvasOpsJsonCount(code: string): number | null {
   }
 
   return countValue(parsed)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function inlineFileReference(text: string): { text: string; target: FileReferenceTarget } | null {

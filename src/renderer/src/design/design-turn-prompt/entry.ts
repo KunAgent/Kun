@@ -23,6 +23,7 @@ import {
   formatProjectDesignSystemLines
 } from './html-and-canvas'
 import { buildSvgTurnPrompt } from './svg'
+import { htmlPatternLines } from './pattern'
 import { formatExcalidrawScenePrompt } from '../../whiteboard/excalidraw-outbound'
 
 export function buildParallelDesignPagesPrompt(options: ParallelDesignPagesPromptOptions): string {
@@ -57,6 +58,7 @@ export function buildParallelDesignPagesPrompt(options: ParallelDesignPagesPromp
       target: 'html',
       mode: 'text',
       text: job.brief,
+      patternStates: job.patternStates,
       artifactRelativePath: job.relativePath,
       designNotesPath: job.designMdPath,
       workspaceRoot: options.workspaceRoot,
@@ -158,6 +160,7 @@ export function buildDesignTurnPrompt(options: DesignTurnOptions): string {
   if (designContextLines.length > 0) {
     lines.push('', ...designContextLines)
   }
+  lines.push(...htmlPatternLines(options))
   const contextLocationLines = formatContextLocationLines(options.contextLocations)
   if (contextLocationLines.length > 0) {
     lines.push('', ...contextLocationLines)

@@ -179,10 +179,17 @@ func flags(excluding released: CGKeyCode? = nil) -> CGEventFlags {
   if active.contains(59) || active.contains(62) { value.insert(.maskControl) }
   return value
 }
+func remoteKeyEvent(_ code: CGKeyCode, _ down: Bool) -> CGEvent? {
+  guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return nil }
+  // Quartz marks F11 as secondary Fn and arrows as Fn + numeric pad.
+  // Keep these key attributes, but take modifiers only from the remote session.
+  let attributes = event.flags.intersection([.maskSecondaryFn, .maskNumericPad])
+  event.flags = attributes.union(flags(excluding: down ? nil : code))
+  return event
+}
 func postKey(_ code: CGKeyCode, _ down: Bool) {
   if down { heldKeys.insert(code) } else { heldKeys.remove(code) }
-  let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
-  event?.flags = flags(); event?.post(tap: .cghidEventTap)
+  remoteKeyEvent(code, down)?.post(tap: .cghidEventTap)
 }
 func mouseButton(_ button: Int) -> CGMouseButton {
   return button == 0 ? .left : button == 2 ? .right : .center
@@ -191,8 +198,8 @@ func releaseAll() -> Bool {
   if heldKeys.isEmpty && heldButtons.isEmpty { return true }
   guard AXIsProcessTrusted() else { return false }
   for code in Array(heldKeys) {
-    guard AXIsProcessTrusted(), let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { return false }
-    event.flags = flags(excluding: code); event.post(tap: .cghidEventTap)
+    guard AXIsProcessTrusted(), let event = remoteKeyEvent(code, false) else { return false }
+    event.post(tap: .cghidEventTap)
     heldKeys.remove(code)
   }
   for button in Array(heldButtons) {

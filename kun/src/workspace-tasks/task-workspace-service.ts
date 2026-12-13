@@ -1,26 +1,29 @@
 import { runWithoutTurnMutationFence } from '../manager/turn-mutation-context.js'
 import { existingTaskWorkspaceOwner } from './task-workspace-owner.js'
-import { realpath, stat } from 'node:fs/promises'
-import { createHash, randomBytes } from 'node:crypto'
+import { mkdir, realpath, stat } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import type { RuntimeEventDraft } from '../services/runtime-event-recorder.js'
 import { withManagerDataMutex } from '../manager/data-mutex.js'
-import { workspaceGit, workspaceWriteMutexContext } from './workspace-git.js'
+import { workingTreeChangedFiles, workspaceGit, workspaceWriteMutexContext } from './workspace-git.js'
 import { resolveStartFrom } from './start-from-resolver.js'
 import type { WorktreeLifecycle } from './worktree-lifecycle.js'
 import type { TaskWorkspaceStore } from './task-workspace-store.js'
 import {
   captureTaskWorkspace,
   patchDiffStats,
-  cleanupIntegratedTaskWorkspace,
-  discardTaskWorkspace,
   integrateTaskWorkspace,
   preservedBranchesForRepo,
   type TaskWorkspaceArtifacts,
   type TaskWorkspaceIntegrateResult,
   type WorkspaceIntegrationContext
 } from './task-workspace-integration.js'
+import {
+  captureReclaimGitEnvironment, captureReclaimGitIdentity, collectDeliveryEvidence,
+  collectNoChangeReclaimEvidence, evaluateReclaimGit, executeReclaimGit, expectedReclaimWorktreePath
+} from './reclaim-git.js'
+import { TaskWorkspaceReclamationService, type ReclaimGit, type TaskWorkspaceReclaimOccupancyProbe } from './task-workspace-reclamation.js'
 import { taskWorkspaceIntegratePreview } from './task-workspace-preview.js'
 import { captureIntegrateReviewRevisions } from './review-revision.js'
 import type { KunProjectWorktreeConfig } from '../config/project-config.js'
@@ -31,12 +34,17 @@ import type {
 import type { EnvFillResult } from './environment-fill.js'
 import {
   taskBranchName,
+  TaskWorkspaceDeliveryEvidenceSchema,
+  TaskWorkspaceReclaimGitIdentitySchema,
   type CreateTaskWorkspaceRequest,
   type TaskWorkspaceIntegratePreview,
+  type TaskWorkspaceAdeOwnership,
+  type TaskWorkspaceReclaimPreview,
   type TaskWorkspaceRecord,
   type TaskWorkspaceSetup
 } from '../contracts/task-workspace.js'
 
+export type { TaskWorkspaceReclaimOccupancy, TaskWorkspaceReclaimOccupancyProbe } from './task-workspace-reclamation.js'
 export type SetupStep = ApprovedSetupStep
 
 export type TaskWorkspaceServiceOptions = {
@@ -72,6 +80,7 @@ export type TaskWorkspaceServiceOptions = {
   artifacts?: TaskWorkspaceArtifacts
   /** Git override for the read-only integrate preview (tests). */
   git?: typeof workspaceGit
+  reclaimGit?: ReclaimGit
 }
 
 /** Shape this service needs from `.kun/project.json`. */
@@ -91,7 +100,10 @@ export class TaskWorkspaceService {
   private readonly nowIso: () => string
   private readonly newId: () => string
   private readonly worktreeRoot: string
+  private readonly reclamation: TaskWorkspaceReclamationService
+  private readonly reclaimGit: ReclaimGit
   private readonly repoLocks = new Map<string, Promise<void>>()
+  private readonly provisionedHere = new Set<string>()
   private readonly controllers = new Map<string, AbortController>()
   private readonly listeners = new Set<(record: TaskWorkspaceRecord) => void>()
 
@@ -103,6 +115,28 @@ export class TaskWorkspaceService {
       (() => `tws_${randomBytes(9).toString('base64url').toLowerCase().replace(/[^a-z0-9]/g, '0')}`)
     this.worktreeRoot =
       options.worktreeRoot ?? join(homedir(), '.kun', 'worktrees', 'tasks')
+    this.reclaimGit = options.reclaimGit ?? {
+      collect: async (record, mode) => {
+        if (!record.reclaimGitIdentity || !record.reclaimGitEnvironment) return undefined
+        const proof = TaskWorkspaceDeliveryEvidenceSchema.safeParse(
+          await collectDeliveryEvidence(record, mode, { worktreeRoot: await realpath(this.worktreeRoot) }))
+        return proof.success && proof.data.kind === mode ? proof.data : undefined
+      },
+      evaluate: async (record, mode) => {
+        if (!record.reclaimGitEnvironment) {
+          return { classification: 'attention', reason: 'Missing durable pre-setup workspace baseline', fingerprint: '' }
+        }
+        return evaluateReclaimGit(record, { worktreeRoot: await realpath(this.worktreeRoot), mode })
+      },
+      execute: async (record, evaluation, mode) => executeReclaimGit(record, evaluation, { worktreeRoot: await realpath(this.worktreeRoot), mode })
+    }
+    this.reclamation = new TaskWorkspaceReclamationService({
+      store: options.store,
+      git: this.reclaimGit,
+      nowIso: this.nowIso,
+      emit: (workspaceId) => this.emit(workspaceId),
+      withGitWrite: (repoRoot, operation) => this.withRepoLock(repoRoot, () => this.withWriteContext(operation))
+    })
   }
 
   /** creating/setting-up records from a previous process are stale. */
@@ -118,6 +152,7 @@ export class TaskWorkspaceService {
         recovered += 1
       }
     }
+    this.reclamation.recover()
     return recovered
   }
 
@@ -134,8 +169,92 @@ export class TaskWorkspaceService {
     return this.options.store.list(filter)
   }
 
+  async registerAdeOwnership(
+    workspaceId: string,
+    owner?: Omit<TaskWorkspaceAdeOwnership, 'closedAt'>
+  ): Promise<TaskWorkspaceRecord> {
+    const record = this.get(workspaceId)
+    if (!record) throw new TaskWorkspaceError('not_found', 'task workspace not found')
+    // Reusing an existing checkout must not promote history to auto-reclaim.
+    if (!record.adeOwnership && !this.provisionedHere.has(workspaceId)) return record
+    const registered = await this.reclamation.register(workspaceId, owner ?? {
+      kind: record.unitId ? 'worker' : 'dispatch', ownerId: record.unitId ?? record.ownerThreadId
+    })
+    this.provisionedHere.delete(workspaceId)
+    return registered
+  }
+
+  setReclaimOccupancyProbe(probe: TaskWorkspaceReclaimOccupancyProbe): void {
+    this.reclamation.setProbe(probe)
+  }
+
+  /** Host only: establish a fresh no-change proof before making a closed checkout eligible. */
+  async recordReclaimClosureEvidence(workspaceId: string, report?: { path: string; oid: string }): Promise<void> {
+    const initial = this.get(workspaceId)
+    if (!initial?.repositoryRoot || !initial.reclaimGitIdentity || !initial.reclaimGitEnvironment ||
+        !initial.adeOwnership || initial.deliveryEvidence || !['ready', 'captured'].includes(initial.state)) return
+    await this.withReclaimUse(workspaceId, () => this.withRepoLock(initial.repositoryRoot!, async () => {
+      const record = this.get(workspaceId)
+      if (!record?.reclaimGitIdentity || !record.reclaimGitEnvironment || record.deliveryEvidence ||
+          !['ready', 'captured'].includes(record.state)) return
+      // A cached empty capture is not a host zero-change result. Check the
+      // live allocation baseline before asking the engine to verify raw data.
+      let proof: TaskWorkspaceRecord['deliveryEvidence']
+      try {
+        if (!report && ((await workspaceGit(record.path, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim() !== record.baseRevision ||
+          (await workingTreeChangedFiles(record.path)).length !== 0)) return
+        const root = report ? await realpath(record.sourceRoot) : undefined
+        const reportPath = report && root ? resolve(root, report.path) : undefined
+        if (report && (!root || !reportPath || !/^\.kun\/research\/.+\.md$/i.test(report.path) ||
+            relative(root, reportPath).split('\\').join('/') !== report.path)) return
+        const parsed = TaskWorkspaceDeliveryEvidenceSchema.parse(await collectNoChangeReclaimEvidence(
+          record, { worktreeRoot: await realpath(this.worktreeRoot) }, reportPath))
+        if (report ? parsed.kind !== 'research' || parsed.report.oid !== report.oid : parsed.kind !== 'no-change') return
+        proof = parsed
+      } catch {
+        // Unknown or changed work remains in the checkout.
+        return
+      }
+      if (this.get(workspaceId) !== record) return
+      this.options.store.update(workspaceId, { deliveryEvidence: proof, updatedAt: this.nowIso() })
+      try {
+        await this.options.store.flush()
+      } catch (error) {
+        this.options.store.update(workspaceId, { deliveryEvidence: undefined })
+        throw error
+      }
+      this.emit(workspaceId)
+    }))
+  }
+
+  noteReclaimClosure(workspaceId: string): Promise<TaskWorkspaceRecord> {
+    return this.reclamation.noteClosure(workspaceId)
+  }
+
+  reevaluateReclaim(workspaceId: string): Promise<TaskWorkspaceRecord> {
+    return this.reclamation.reevaluate(workspaceId)
+  }
+
+  withReclaimUse<T>(workspaceId: string, operation: () => T | Promise<T>): Promise<T> {
+    return this.reclamation.withUse(workspaceId, operation)
+  }
+
+  previewReclaim(workspaceId: string): Promise<TaskWorkspaceReclaimPreview> {
+    return this.reclamation.preview(workspaceId)
+  }
+
+  reclaim(workspaceId: string, version: string): Promise<TaskWorkspaceRecord> {
+    return this.reclamation.reclaim(workspaceId, version)
+  }
+
+  setReclaimKeep(workspaceId: string, keep: boolean): Promise<TaskWorkspaceRecord> {
+    return this.reclamation.keep(workspaceId, keep)
+  }
+
   /** Rebind an existing workspace to a different execution unit. */
   bindUnit(workspaceId: string, unitId: string): TaskWorkspaceRecord | undefined {
+    if (!this.get(workspaceId)) return undefined
+    this.reclamation.assertAvailable(workspaceId)
     const record = this.options.store.update(workspaceId, {
       unitId,
       updatedAt: this.nowIso()
@@ -159,7 +278,11 @@ export class TaskWorkspaceService {
 
   create(input: CreateTaskWorkspaceRequest, callerSignal?: AbortSignal): TaskWorkspaceRecord {
     const existing = existingTaskWorkspaceOwner(this.list({ ownerThreadId: input.ownerThreadId }), input)
-    if (existing) return existing
+    if (existing) {
+      this.reclamation.assertAvailable(existing.workspaceId)
+      this.provisionedHere.delete(existing.workspaceId)
+      return existing
+    }
     const now = this.nowIso()
     const record = this.options.store.insert({
       workspaceId: this.newId(),
@@ -182,6 +305,7 @@ export class TaskWorkspaceService {
       else callerSignal.addEventListener('abort', () => controller.abort(), { once: true })
     }
     this.controllers.set(record.workspaceId, controller)
+    if (record.isolation === 'worktree') this.provisionedHere.add(record.workspaceId)
     void this.runCreate(record.workspaceId, input, controller.signal)
     return record
   }
@@ -237,8 +361,10 @@ export class TaskWorkspaceService {
 
   /** Capture committed + uncommitted worktree changes into a patch artifact. */
   async capture(workspaceId: string): Promise<TaskWorkspaceRecord> {
-    const { record } = await captureTaskWorkspace(this.integrationContext(), workspaceId)
-    return record
+    return this.withReclaimUse(workspaceId, async () => {
+      const { record } = await captureTaskWorkspace(this.integrationContext(), workspaceId)
+      return record
+    })
   }
 
   /**
@@ -254,7 +380,8 @@ export class TaskWorkspaceService {
       patchArtifactId?: string
     }
   }> {
-    const { record, patch } = await captureTaskWorkspace(this.integrationContext(), workspaceId)
+    const { record, patch } = await this.withReclaimUse(workspaceId, () =>
+      captureTaskWorkspace(this.integrationContext(), workspaceId))
     return {
       record,
       stat: {
@@ -279,7 +406,8 @@ export class TaskWorkspaceService {
     ) {
       return undefined
     }
-    return this.options.lifecycle.snapshot(record.path).catch(() => undefined)
+    return this.withReclaimUse(workspaceId, () => this.options.lifecycle.snapshot(record.path))
+      .catch(() => undefined)
   }
 
   /** Diff stats between a snapshotBaseline() sha and the live worktree. */
@@ -295,8 +423,8 @@ export class TaskWorkspaceService {
     ) {
       return undefined
     }
-    const diff = await this.options.lifecycle
-      .diffSince({ path: record.path, baseTree })
+    const diff = await this.withReclaimUse(workspaceId, () => this.options.lifecycle
+      .diffSince({ path: record.path, baseTree }))
       .catch(() => undefined)
     if (!diff) return undefined
     return { changedFiles: diff.changedFiles.length, ...patchDiffStats(diff.patch) }
@@ -321,8 +449,9 @@ export class TaskWorkspaceService {
     ) {
       return undefined
     }
-    const diff = await this.options.lifecycle
-      .diffSince({ path: record.path, baseTree: record.baseRevision })
+    const baseTree = record.baseRevision
+    const diff = await this.withReclaimUse(workspaceId, () => this.options.lifecycle
+      .diffSince({ path: record.path, baseTree }))
       .catch(() => undefined)
     if (!diff) return undefined
     return { record, changedFiles: diff.changedFiles, patch: diff.patch }
@@ -330,26 +459,28 @@ export class TaskWorkspaceService {
 
   /**
    * Read-only integrate preview: reports which modes the Review
-   * panel may enable. Never stages, writes, or locks.
+   * panel may enable. Never stages or writes.
    */
   async integratePreview(workspaceId: string): Promise<TaskWorkspaceIntegratePreview> {
-    const preview = await taskWorkspaceIntegratePreview(
-      { store: this.options.store, git: this.options.git },
-      workspaceId
-    )
+    const deps = { store: this.options.store, git: this.options.git }
     const record = this.options.store.get(workspaceId)
-    if (!record || record.isolation !== 'worktree' ||
-        !['ready', 'captured', 'conflict'].includes(record.state)) return preview
-    const revisions = await captureIntegrateReviewRevisions(record)
-    if (revisions.previewToken) return { ...preview, ...revisions }
-    const reason = 'review revision is incomplete; refresh when both checkouts are stable'
-    return {
-      ...preview, ...revisions,
-      canApplyPatch: false,
-      applyBlockReason: preview.applyBlockReason ?? reason,
-      canMergeBranch: false,
-      mergeBlockReason: preview.mergeBlockReason ?? reason
+    if (!record || record.reclamation?.status === 'reclaiming' || record.reclamation?.status === 'reclaimed') {
+      return taskWorkspaceIntegratePreview(deps, workspaceId)
     }
+    return this.withReclaimUse(workspaceId, async () => {
+      const preview = await taskWorkspaceIntegratePreview(deps, workspaceId)
+      if (record.isolation !== 'worktree' || !['ready', 'captured', 'conflict'].includes(record.state)) return preview
+      const revisions = await captureIntegrateReviewRevisions(record)
+      if (revisions.previewToken) return { ...preview, ...revisions }
+      const reason = 'review revision is incomplete; refresh when both checkouts are stable'
+      return {
+        ...preview, ...revisions,
+        canApplyPatch: false,
+        applyBlockReason: preview.applyBlockReason ?? reason,
+        canMergeBranch: false,
+        mergeBlockReason: preview.mergeBlockReason ?? reason
+      }
+    })
   }
 
   /** Integrate into the source repository; serialized per repo. */
@@ -358,17 +489,23 @@ export class TaskWorkspaceService {
     mode: 'apply-patch' | 'merge-branch' = 'apply-patch',
     previewToken?: string
   ): Promise<TaskWorkspaceIntegrateResult> {
-    return integrateTaskWorkspace(this.integrationContext(), workspaceId, mode, previewToken)
+    return this.withReclaimUse(workspaceId, () =>
+      integrateTaskWorkspace(this.integrationContext(), workspaceId, mode, previewToken))
   }
 
-  /** Preview without confirm; force-removes worktree + branch with it. */
-  async discard(workspaceId: string, confirm: boolean): Promise<TaskWorkspaceRecord> {
-    return discardTaskWorkspace(this.integrationContext(), workspaceId, confirm)
+  /** Permanent discard requires confirmation of a fresh, item-specific preview. */
+  async discard(workspaceId: string, confirm: boolean, version?: string): Promise<TaskWorkspaceRecord> {
+    return this.reclamation.discard(workspaceId, confirm, version)
   }
 
-  /** Non-force cleanup after integrate; unmerged branches are preserved. */
-  async cleanupIntegrated(workspaceId: string): Promise<TaskWorkspaceRecord> {
-    return cleanupIntegratedTaskWorkspace(this.integrationContext(), workspaceId)
+  /** The legacy cleanup route cannot bypass a fresh reclaim preview. */
+  async cleanupIntegrated(workspaceId: string, version?: string): Promise<TaskWorkspaceRecord> {
+    const record = this.get(workspaceId)
+    if (!record) throw new TaskWorkspaceError('not_found', 'task workspace not found')
+    if (record.state !== 'integrated' || !version) {
+      throw new TaskWorkspaceError('conflict', 'refresh the reclaim preview and submit its version')
+    }
+    return this.reclaim(workspaceId, version)
   }
 
   async preservedBranches(repoRoot: string) {
@@ -383,7 +520,9 @@ export class TaskWorkspaceService {
       nowIso: this.nowIso,
       withRepoLock: (repoRoot, operation) => this.withRepoLock(repoRoot, operation),
       withWriteContext: (operation) => this.withWriteContext(operation),
-      emit: (workspaceId) => this.emit(workspaceId)
+      emit: (workspaceId) => this.emit(workspaceId),
+      collectDelivery: this.reclaimGit.collect,
+      onIntegrated: (record) => this.reclamation.integrated(record)
     }
   }
 
@@ -442,7 +581,8 @@ export class TaskWorkspaceService {
         await this.progress(workspaceId, 'resolve', start.warning.slice(0, 256))
       }
       await this.progress(workspaceId, 'worktree', 'Creating worktree')
-      const path = this.worktreePath(repo.root, workspaceId)
+      const root = await this.ensureWorktreeRoot()
+      const path = expectedReclaimWorktreePath(root, repo.root, workspaceId)
       const config = this.options.projectConfig
         ? await this.options.projectConfig(repo.root)
         : null
@@ -451,23 +591,27 @@ export class TaskWorkspaceService {
         input.label ?? 'task',
         workspaceId
       )
-      await this.withRepoLock(repo.root, () =>
-        this.withWriteContext(() =>
-          this.options.lifecycle.create({
-            repositoryRoot: repo.root,
-            path,
-            startRevision: start.sha,
-            branch
-          })))
       const targetBranch = await this.resolveTargetBranch(repo.root, input.startFrom, start, signal)
-      this.options.store.update(workspaceId, {
-        repositoryRoot: repo.root,
-        path,
-        baseRevision: start.sha,
-        branch,
-        ...(targetBranch ? { targetBranch } : {}),
-        updatedAt: this.nowIso()
-      })
+      await this.withRepoLock(repo.root, () => this.withWriteContext(async () => {
+        await this.options.lifecycle.create({ repositoryRoot: repo.root, path, startRevision: start.sha, branch })
+        const allocated = this.options.store.update(workspaceId, {
+          repositoryRoot: repo.root, path, baseRevision: start.sha, branch,
+          ...(targetBranch ? { targetBranch } : {}), updatedAt: this.nowIso()
+        })
+        if (!allocated) throw new Error('Allocated worktree record is missing')
+        try {
+          const reclaimGitIdentity = TaskWorkspaceReclaimGitIdentitySchema.parse(
+            await captureReclaimGitIdentity(allocated, { worktreeRoot: root, signal })
+          )
+          this.options.store.update(workspaceId, { reclaimGitIdentity })
+          await this.options.store.flush()
+        } catch (error) {
+          // Identity must be captured once, before any setup, and durably recorded.
+          this.options.store.update(workspaceId, { reclaimGitIdentity: undefined })
+          signal.throwIfAborted()
+          console.warn(`[kun] Worktree ${workspaceId} retained without a verified allocation identity:`, boundedError(error))
+        }
+      }))
       if (this.options.environmentFill) {
         await this.progress(workspaceId, 'share', 'Linking shared directories')
         const fill = await this.options.environmentFill({
@@ -488,9 +632,21 @@ export class TaskWorkspaceService {
           `shared ${fill.shared.length}, copied ${fill.copied.length}, skipped ${fill.skipped.length}`
         await this.progress(workspaceId, 'copy', `Local files: ${summary}`.slice(0, 256))
       }
+      const allocated = this.get(workspaceId)
+      if (allocated?.reclaimGitIdentity) {
+        try {
+          const reclaimGitEnvironment = await captureReclaimGitEnvironment(allocated, { worktreeRoot: root, signal })
+          this.options.store.update(workspaceId, { reclaimGitEnvironment })
+          await this.options.store.flush()
+        } catch (error) {
+          this.options.store.update(workspaceId, { reclaimGitIdentity: undefined, reclaimGitEnvironment: undefined })
+          signal.throwIfAborted()
+          console.warn(`[kun] Worktree ${workspaceId} retained without a durable pre-setup baseline:`, boundedError(error))
+        }
+      }
       await this.runSettingUp(workspaceId, repo.root, path, signal)
     } catch (error) {
-      await this.rollbackWorktree(workspaceId)
+      // Provisioning may have populated user files. Keep the checkout for retry or reviewed discard.
       return this.fail(workspaceId, signal.aborted ? 'cancelled' : boundedError(error))
     }
   }
@@ -544,6 +700,7 @@ export class TaskWorkspaceService {
         )
       }
     }
+    signal.throwIfAborted()
     this.finish(workspaceId, {
       state: setup.status === 'failed' ? 'failed' : 'ready',
       setup
@@ -587,22 +744,9 @@ export class TaskWorkspaceService {
     }
   }
 
-  private worktreePath(repoRoot: string, workspaceId: string): string {
-    const name = basename(repoRoot).replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-|-$/g, '') || 'repo'
-    const hash = createHash('sha256').update(repoRoot).digest('hex').slice(0, 8)
-    return join(this.worktreeRoot, `${name}-${hash}`, workspaceId)
-  }
-
-  private async rollbackWorktree(workspaceId: string): Promise<void> {
-    const record = this.options.store.get(workspaceId)
-    if (!record?.repositoryRoot || record.path === record.sourceRoot) return
-    const exists = await stat(record.path).then(() => true, () => false)
-    if (!exists) return
-    await this.withWriteContext(() =>
-      this.options.lifecycle.remove(
-        { repositoryRoot: record.repositoryRoot as string, path: record.path },
-        { force: true }
-      )).catch(() => undefined)
+  private async ensureWorktreeRoot(): Promise<string> {
+    await mkdir(this.worktreeRoot, { recursive: true })
+    return realpath(this.worktreeRoot)
   }
 
   private withRepoLock<T>(repoRoot: string, operation: () => Promise<T>): Promise<T> {
@@ -670,6 +814,7 @@ export class TaskWorkspaceService {
             state: record.state,
             ...(record.progress ? { progress: record.progress } : {}),
             setup: record.setup,
+            ...(record.reclamation ? { reclamation: record.reclamation } : {}),
             workspace: {
               path: record.path,
               sourceRoot: record.sourceRoot,

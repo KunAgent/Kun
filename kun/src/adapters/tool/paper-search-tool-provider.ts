@@ -5,7 +5,6 @@ import { createProxyFetch } from '../model/proxy-fetch.js'
 import {
   DEFAULT_PAPER_SEARCH_SOURCES,
   PAPER_SEARCH_SOURCES,
-  PAPER_SEARCH_SOURCE_LABELS,
   PaperSearchCache,
   PaperRateLimiter,
   buildPaperSearchMeta,
@@ -462,7 +461,3 @@ export function buildPaperSearchToolProvider(options: PaperSearchToolOptions): C
   }]
 }
 
-/** Test/helper hook: shared process-wide state used by both registration paths. */
-export function paperSearchSharedState(): SharedPaperState {
-  return defaultSharedState()
-}

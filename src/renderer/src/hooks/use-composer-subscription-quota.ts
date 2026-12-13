@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ComposerSubscriptionQuotaRequest } from '@shared/composer-subscription-quota'
 import {
   composerSubscriptionQuotaCache,
@@ -23,6 +23,10 @@ export function useComposerSubscriptionQuota(selection: ComposerSubscriptionQuot
   requestRef.current = selection
   const key = selection ? subscriptionQuotaSelectionKey(selection) : ''
   const entry = useQuotaCacheEntry(composerSubscriptionQuotaCache, key)
+  const failed = useSyncExternalStore(composerSubscriptionQuotaCache.subscribe,
+    () => composerSubscriptionQuotaCache.readState(key)?.failedAt !== undefined, () => false)
+  const cacheRevision = useSyncExternalStore(composerSubscriptionQuotaCache.subscribe,
+    composerSubscriptionQuotaCache.invalidationRevision, composerSubscriptionQuotaCache.invalidationRevision)
   const [activity, setActivity] = useState<Activity>(IDLE)
   const runRef = useRef<(force: boolean) => Promise<void>>(async () => undefined)
 
@@ -39,8 +43,7 @@ export function useComposerSubscriptionQuota(selection: ComposerSubscriptionQuot
       try {
         await readComposerSubscriptionQuota(request, { force })
       } catch {
-        // An account that cannot be read is not shown from an older answer.
-        composerSubscriptionQuotaCache.drop(key)
+        // Shared failure state hides this snapshot here without dropping it for exact-account consumers.
       } finally {
         if (active && revision === generation) setActivity({ key, fetching: false, manual: false })
       }
@@ -57,7 +60,7 @@ export function useComposerSubscriptionQuota(selection: ComposerSubscriptionQuot
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [key, routeKey])
+  }, [key, routeKey, cacheRevision])
 
   // Another surface forced a refresh: what is held is older than what Kun has now.
   const stale = entry?.stale ?? false
@@ -67,7 +70,7 @@ export function useComposerSubscriptionQuota(selection: ComposerSubscriptionQuot
   const revalidate = useCallback(() => { void runRef.current(false) }, [])
   const current = activity.key === key ? activity : IDLE
   return {
-    result: entry?.value ?? null,
+    result: failed ? null : entry?.value ?? null,
     refreshing: current.fetching && current.manual,
     /** Only while there is nothing to show: a held answer is shown, not hidden, as it is re-read. */
     verifyingIdentity: current.fetching && !entry,

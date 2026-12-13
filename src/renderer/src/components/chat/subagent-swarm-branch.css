@@ -1,0 +1,68 @@
+.ds-swarm-branch {
+  position: absolute;
+  inset-block: 0 -1px;
+  inset-inline-start: 0;
+  width: 12px;
+  pointer-events: none;
+  color: var(--ds-text-faint);
+}
+
+.ds-swarm-branch svg {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+.ds-swarm-branch .ds-swarm-trunk {
+  width: 100%;
+  height: 100%;
+  stroke: var(--ds-text-faint);
+  opacity: 0.3;
+}
+
+.ds-swarm-branch .ds-swarm-arm { opacity: 0.65; }
+.ds-swarm-branch .ds-swarm-node { fill: currentColor; }
+.ds-swarm-branch[data-swarm-branch='queued'] .ds-swarm-node { fill: var(--ds-surface-card); }
+.ds-swarm-branch[data-swarm-branch='unrecorded'] svg:not(.ds-swarm-trunk) { opacity: 0.4; }
+.ds-swarm-branch[data-swarm-branch='running'] { color: var(--ds-accent); }
+.ds-swarm-branch[data-swarm-branch='awaiting-permission'] { color: var(--ds-warning); }
+.ds-swarm-branch[data-swarm-branch='failed'] { color: var(--ds-danger); }
+.ds-swarm-branch[data-swarm-branch='done'] { color: color-mix(in srgb, var(--ds-accent) 38%, var(--ds-text-faint)); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-swarm-branch[data-branch-motion='dispatch'] .ds-swarm-arm {
+    stroke-dasharray: 1;
+    animation: ds-swarm-branch-grow 175ms ease-out both;
+  }
+
+  .ds-swarm-branch[data-branch-motion='dispatch'] .ds-swarm-node {
+    animation: ds-swarm-branch-glow 120ms ease-out 160ms both;
+  }
+
+  .ds-swarm-branch .ds-swarm-settle {
+    stroke: var(--ds-accent);
+    animation: ds-swarm-branch-fade 280ms ease-out both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-swarm-branch .ds-swarm-settle { display: none; }
+}
+
+@keyframes ds-swarm-branch-grow {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes ds-swarm-branch-glow {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ds-swarm-branch-fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}

@@ -1,6 +1,12 @@
 {
   "artifactsNav": "Артефакты",
   "artifactsTitle": "Артефакты",
+  "turnArtifactsTitle": "Артефакты ответа",
+  "turnArtifactsCount": "{{kind}} × {{count}}",
+  "turnArtifactBoards_one": "{{count}} доска",
+  "turnArtifactBoards_few": "{{count}} доски",
+  "turnArtifactBoards_many": "{{count}} досок",
+  "turnArtifactBoards_other": "{{count}} доски",
   "artifactsSubtitle": "Макеты, документы, презентации и доски, которые Kun сделал в ваших проектах. Откройте, чтобы посмотреть, доработать или продолжить разговор.",
   "artifactsClose": "Закрыть артефакты",
   "artifactsRefresh": "Обновить",

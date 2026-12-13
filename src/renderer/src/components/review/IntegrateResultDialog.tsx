@@ -2,12 +2,13 @@ import type { ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, CheckCircle2, Loader2, TerminalSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
 import type {
   TaskWorkspaceIntegrateMode,
   TaskWorkspaceIntegrateResponse,
   TaskWorkspaceRecord
 } from '@shared/task-workspace'
-import { cleanupWorkspace, useReviewStore } from '../../store/review-store'
+import { cleanupWorkspace, isTaskWorkspacePathUnavailable, useReviewStore } from '../../store/review-store'
 import { openTerminalAt } from '../terminal/terminal-open'
 
 /**
@@ -71,10 +72,10 @@ export function IntegrateResultDialog({
         ) : null}
 
         <div className="mt-3 flex items-center justify-end gap-2">
-          {!done && binding.path ? (
+          {!done && binding.path && !taskWorkspacePathUnavailable(binding) && !taskWorkspacePathUnavailable(response.record) ? (
             <button
               type="button"
-              onClick={() => openTerminalAt(binding.path)}
+              onClick={() => { if (!isTaskWorkspacePathUnavailable(binding.workspaceId)) openTerminalAt(binding.path) }}
               className="mr-auto inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-ds-border-muted px-2.5 text-[11.5px] text-ds-muted hover:text-ds-ink"
             >
               <TerminalSquare className="h-3.5 w-3.5" strokeWidth={1.8} />
@@ -86,7 +87,7 @@ export function IntegrateResultDialog({
               type="button"
               disabled={cleaningUp}
               onClick={() => {
-                void cleanupWorkspace(binding.workspaceId).then(() => onClose())
+                void cleanupWorkspace(binding.workspaceId).then((record) => { if (record) onClose() })
               }}
               className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-ds-border-muted px-2.5 text-[11.5px] text-ds-muted hover:text-ds-ink disabled:opacity-50"
             >

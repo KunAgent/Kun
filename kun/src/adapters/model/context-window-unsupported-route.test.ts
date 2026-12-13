@@ -4,7 +4,7 @@ import type { ModelCapabilityMetadata } from '../../contracts/capabilities.js'
 import type { ModelRoutePoolConfig } from '../../contracts/model-route-pool.js'
 import type { ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
 import { resolveCompatModelCapabilities } from './compat-capabilities.js'
-import { RoutePoolHealthStore, RoutePoolModelClient } from './route-pool-model-client.js'
+import { RoutePoolModelClient } from './route-pool-model-client.js'
 
 /**
  * Tool support is a route capability, not an endpoint-format detail: every

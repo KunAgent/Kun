@@ -4,6 +4,7 @@ import type { ThreadDetail, ThreadEventSink } from '../../agent/provider-types'
 import { getProvider } from '../../agent/registry'
 import { formatRuntimeError } from '../../lib/format-runtime-error'
 import { noteThreadLiveActivity } from '../../store/thread-live-activity'
+import { threadSnapshotLooksRunning } from '../../store/chat-store-runtime-helpers'
 
 function mergeBlocks(older: ChatBlock[], latest: ChatBlock[]): ChatBlock[] {
   const byId = new Map(older.map((block) => [block.id, block]))
@@ -13,13 +14,14 @@ function mergeBlocks(older: ChatBlock[], latest: ChatBlock[]): ChatBlock[] {
 
 /** A visible inspector owns exactly one cancellable worker subscription. */
 export function useWorkerTranscript(workerId: string, activityStamp: string | undefined) {
-  const [snapshot, setSnapshot] = useState<{ workerId: string; detail: ThreadDetail } | null>(null)
+  const [snapshot, setSnapshot] = useState<{ workerId: string; detail: ThreadDetail; predictionTurnId?: string } | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [refresh, setRefresh] = useState(0)
   const generation = useRef(0)
   const scope = useRef<AbortController | null>(null)
+  const refreshLive = useRef<() => void>(() => undefined)
   const history = useRef<ChatBlock[]>([])
   const historyPage = useRef<Pick<ThreadDetail, 'historyCursor' | 'hasMoreHistory'> | null>(null)
   const historyScope = useRef('')
@@ -40,21 +42,34 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
     let refreshTimer: ReturnType<typeof setTimeout> | undefined
     let reading = false
     let again = false
+    let previous: ThreadDetail | undefined
+    let terminal: { id: string; seq?: number } | undefined
+    let latestObservedTurn: { id: string; seq?: number } | undefined
     setLoading(true)
     setLoadingOlder(false)
     setError(null)
     const alive = (): boolean => !controller.signal.aborted && current === generation.current
+    const superseded = (id: string, seq: number): boolean => Boolean(latestObservedTurn && latestObservedTurn.id !== id &&
+      (latestObservedTurn.seq === undefined || seq < latestObservedTurn.seq))
     const read = async (): Promise<ThreadDetail | undefined> => {
       if (reading) { again = true; return }
       reading = true
       try {
         const detail = await provider.getThreadDetail(workerId, { signal: controller.signal, priority: 'background' })
         if (!alive()) return
-        setSnapshot({ workerId, detail: {
+        const lastTurn = detail.latestTurnId
+        const completed = detail.latestTurnStatus === 'completed' && !workerTurnRunning(detail) && lastTurn
+        const observedCompletion = terminal?.id === lastTurn && (terminal?.seq === undefined || detail.latestSeq >= terminal.seq)
+        const transitioned = previous && workerTurnRunning(previous) &&
+          (previous.activeTurn?.id ?? previous.latestTurnId) === lastTurn
+        setSnapshot((current) => ({ workerId, detail: {
           ...detail,
           blocks: mergeBlocks(history.current, detail.blocks),
           ...historyPage.current
-        } })
+        }, predictionTurnId: completed && !superseded(completed, detail.latestSeq) &&
+          (observedCompletion || transitioned || (current?.workerId === workerId && current.predictionTurnId === completed))
+          ? completed : undefined }))
+        previous = detail
         setError(null)
         return detail
       } catch (cause) {
@@ -72,6 +87,11 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
       if (!alive() || refreshTimer) return
       refreshTimer = setTimeout(() => { refreshTimer = undefined; void read() }, 600)
     }
+    refreshLive.current = () => {
+      clearTimeout(refreshTimer)
+      refreshTimer = undefined
+      if (alive()) void read()
+    }
     // Keep the current transcript on screen until the refetch replaces it;
     // only its stale paging cursor is dropped so "load earlier" cannot mix
     // pre-reset history into the new snapshot.
@@ -79,7 +99,7 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
       if (!alive()) return
       history.current = []
       historyPage.current = null
-      setSnapshot((previous) => previous?.workerId === workerId ? { workerId, detail: {
+      setSnapshot((previous) => previous?.workerId === workerId ? { ...previous, detail: {
         ...previous.detail, hasMoreHistory: false, historyCursor: undefined
       } } : previous)
       schedule()
@@ -87,12 +107,32 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
     const sink: ThreadEventSink = {
       // The live row's "no new output" notice reads this thread's last event.
       onSeq: () => noteThreadLiveActivity(workerId), onDeltas: schedule, onAssistantItem: schedule,
-      onUserMessage: schedule, onTool: schedule,
+      onUserMessage: (event, seq) => {
+        if (!alive()) return
+        if (event.turnId && (seq === undefined || seq > (previous?.latestSeq ?? 0))) {
+          latestObservedTurn = { id: event.turnId, seq }
+          setSnapshot((current) => current?.workerId === workerId && current.predictionTurnId &&
+            current.predictionTurnId !== event.turnId ? { ...current, predictionTurnId: undefined } : current)
+        }
+        schedule()
+      },
+      onTool: schedule,
       onCompaction: resetHistory,
       onThreadUpdated: resetHistory,
       onApproval: schedule, onApprovalStatus: schedule, onUserInput: schedule,
       onUserInputStatus: schedule, onGoal: schedule, onRuntimeStatus: schedule,
-      onTurnComplete: schedule, onError: (cause) => { if (alive()) setError(formatRuntimeError(cause)) }
+      onTurnComplete: (event) => {
+        if (!alive()) return
+        if (event && (event.child || (event.threadId && event.threadId !== workerId))) return
+        if (event?.turnId && (event.seq === undefined || event.seq > (previous?.latestSeq ?? 0))) {
+          if (event.seq === undefined || latestObservedTurn?.seq === undefined || event.seq >= latestObservedTurn.seq) {
+            latestObservedTurn = { id: event.turnId, seq: event.seq }
+          }
+          terminal = event.status === 'completed' ? { id: event.turnId, seq: event.seq } : undefined
+        }
+        schedule()
+      },
+      onError: (cause) => { if (alive()) setError(formatRuntimeError(cause)) }
     }
     void read().then((detail) => {
       if (!detail || !alive() || !provider.subscribeThreadEvents) return
@@ -101,6 +141,7 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
     return () => {
       controller.abort()
       clearTimeout(refreshTimer)
+      refreshLive.current = () => undefined
       generation.current += 1
     }
   }, [workerId, refresh, fallbackStamp, provider])
@@ -117,7 +158,7 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
       if (current !== generation.current) return
       history.current = mergeBlocks(older.blocks, detail.blocks)
       historyPage.current = { historyCursor: older.historyCursor, hasMoreHistory: older.hasMoreHistory }
-      setSnapshot((previous) => previous?.workerId === workerId ? { workerId, detail: {
+      setSnapshot((previous) => previous?.workerId === workerId ? { ...previous, detail: {
         ...previous.detail, blocks: mergeBlocks(older.blocks, previous.detail.blocks),
         historyCursor: older.historyCursor, hasMoreHistory: older.hasMoreHistory
       } } : previous)
@@ -128,5 +169,13 @@ export function useWorkerTranscript(workerId: string, activityStamp: string | un
     }
   }, [detail, loadingOlder, provider, workerId])
 
-  return { detail, loading, loadingOlder, error, loadOlder, refresh: () => { setSnapshot(null); setRefresh((value) => value + 1) } }
+  const predictionTurnId = snapshot?.workerId === workerId ? snapshot.predictionTurnId : undefined
+  return { detail, predictionTurnId, loading, loadingOlder, error, loadOlder, refreshLive: () => refreshLive.current(),
+    refresh: () => { setSnapshot(null); setRefresh((value) => value + 1) } }
+}
+
+export function workerTurnRunning(detail: ThreadDetail): boolean {
+  return detail.activeTurn !== undefined
+    ? Boolean(detail.activeTurn)
+    : threadSnapshotLooksRunning(detail.blocks, detail.threadStatus, detail.latestTurnStatus)
 }

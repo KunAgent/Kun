@@ -4,9 +4,9 @@ import { bindWorkAnalyticsTurn, noteWorkSubmissionOutcome } from '../product-ana
 import { confirmQueueAdmission } from './queue-admission-recovery'
 import type { AgentProvider } from '../agent/types'
 import type { AttachmentReference } from '../agent/types'
-import type { ChatState, ChatStoreGet, ChatStoreSet, QueuedUserMessage, SendMessageOverrides } from './chat-store-types'
+import type { ChatStoreGet, ChatStoreSet, QueuedUserMessage, SendMessageOverrides } from './chat-store-types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
-import { describeRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
+import { describeRuntimeError } from '../lib/format-runtime-error'
 import { currentCodeWorkspaceRoot } from './chat-store-current-workspace'
 import { runtimePromptForSurface } from './chat-store-send-prompt'
 import { startWorkspaceCheckpointSnapshot } from './chat-store-thread-send-checkpoint'
@@ -46,7 +46,7 @@ export type RuntimeQueueSendInput = {
   userModelChip: string | undefined
   displayText: string | undefined
   reasoningEffort: string | undefined
-  serviceTier: 'priority' | undefined
+  serviceTier: 'priority' | 'ultrafast' | undefined
   subagentResume: QueuedUserMessage['subagentResume']
   messageSource: QueuedUserMessage['messageSource']
   persona: SendMessageOverrides['persona']

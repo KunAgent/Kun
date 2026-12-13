@@ -27,9 +27,8 @@ import type {
   ClawImPlatformCredentialV1,
   ClawImProvider,
   ClawImSettingsV1,
-  ClawModel,
   CodeAgentPresetV1,
-  ModelReasoningEffort,
+  TurnReasoningEffort,
   SandboxMode
 } from '@shared/app-settings'
 import type { ModelProviderModelGroup, ModelProviderModelSelection } from '@shared/kun-gui-api'
@@ -224,6 +223,8 @@ export type ChatState = {
   threadHistoryCursor: string | null
   threadHasMoreHistory: boolean
   threadHistoryLoading: boolean
+  /** Identifies the UI request that committed the last older page. */
+  threadHistoryPrependToken?: symbol
   /** 最近一次在 Code 工作台(chat 路由)选中的会话,供从设置/其他工作区/Connect Phone 返回时恢复。 */
   lastCodeThreadId: string | null
   /** 旧 ADE 会话的兼容记忆;打开时进入统一 Code 工作台。 */
@@ -320,7 +321,7 @@ export type ChatState = {
   composerRouteExplicitWorkspaceRoot: string
   /** A user collaboration toggle takes priority over the project default. */
   composerProjectCollaborationExplicitWorkspaceRoot: string
-  composerReasoningEffort: ModelReasoningEffort
+  composerReasoningEffort: TurnReasoningEffort
   /**
    * ADE harness id for the next turn/thread. Empty = thread/runtime default.
    * Persisted per thread via `ThreadComposerSelection` in the Code workbench.
@@ -340,6 +341,8 @@ export type ChatState = {
   composerWorktreeStartFrom?: import('@shared/task-workspace').TaskWorkspaceStartFrom
   /** User preference; effective only for eligible ChatGPT subscription models. */
   composerFastMode: boolean
+  /** Codex speed. `priority` keeps `composerFastMode` on; Ultrafast does not. */
+  composerSpeedTier: 'standard' | 'priority' | 'ultrafast'
   composerPickList: string[]
   composerModelGroups: ModelProviderModelGroup[]
   /** Configured Kun default from the catalog, independent of the active Agent. */
@@ -389,6 +392,14 @@ export type ChatState = {
   } | null) => void
   setComposerOrchestration: (mode: 'direct' | 'graph') => void
   setComposerModel: (modelId: string, providerId?: string, source?: 'user' | 'settings') => void
+  /** Changes the unsent draft route without updating the next draft's defaults. */
+  setDraftComposerSource: (selection: {
+    harnessId: string
+    credentialMode: string
+    modelId: string
+    providerId: string
+    gatewayBinding?: HarnessGatewayBinding
+  }) => boolean
   /**
    * ADE-only: switch the harness (and optional credential mode) used by the
    * next turn or next new thread. Confirmed switches on a non-empty thread
@@ -410,8 +421,9 @@ export type ChatState = {
     threadId: string,
     startFrom?: import('@shared/task-workspace').TaskWorkspaceStartFrom
   ) => Promise<boolean>
-  setComposerReasoningEffort: (effort: ModelReasoningEffort) => void
+  setComposerReasoningEffort: (effort: TurnReasoningEffort) => void
   setComposerFastMode: (enabled: boolean) => void
+  setComposerSpeedTier: (tier: 'standard' | 'priority' | 'ultrafast') => void
   setComposerAgentId: (agentId: string) => void
   setComposerPersonaId: (presetId: string) => void
   loadComposerModels: () => Promise<void>
@@ -573,7 +585,7 @@ export type ChatState = {
     /** Ignore this selection when a newer renderer navigation intent wins. */
     selectionGuard?: () => boolean
   }) => Promise<void>
-  loadEarlierThreadHistory: () => Promise<boolean>
+  loadEarlierThreadHistory: (prependToken?: symbol) => Promise<boolean>
   /**
    * 打开 SSE 订阅一条 thread(不预先拉 getThreadDetail)。
    * 用于:onClawChannelActivity 自动切到 bot thread,让流式 deltas 立即可见。

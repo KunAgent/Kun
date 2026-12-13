@@ -16,9 +16,9 @@ export type DirectMailHold = z.infer<typeof DirectMailHoldSchema>
 
 export const directMailHoldId = (roomId: string) => 'agent-direct-hold:' + roomId
 
-/** Background wakes (workbench outcomes, reminders, handoffs) yield while a room is rate-limit held. */
-export function isBackgroundPrivateRequest(request: Pick<RoomRequestState, 'privateContinuation' | 'privateReminder' | 'handoffReturnId'>): boolean {
-  return Boolean(request.privateContinuation || request.privateReminder || request.handoffReturnId)
+/** Background wakes (workbench outcomes, reminders, inbound triggers, handoffs) yield while a room is rate-limit held. */
+export function isBackgroundPrivateRequest(request: Pick<RoomRequestState, 'privateContinuation' | 'privateReminder' | 'privateInboundTrigger' | 'handoffReturnId'>): boolean {
+  return Boolean(request.privateContinuation || request.privateReminder || request.privateInboundTrigger || request.handoffReturnId)
 }
 
 export async function readDirectMailHold(

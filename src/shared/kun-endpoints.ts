@@ -66,16 +66,13 @@ export const KUN_GATEWAY_CREDENTIAL_STATUS_TEMPLATE = '/v1/model-gateway/credent
 export const KUN_GATEWAY_CREDENTIAL_ENSURE_TEMPLATE = '/v1/model-gateway/credential/ensure'
 export const KUN_GATEWAY_CREDENTIAL_ROTATE_TEMPLATE = '/v1/model-gateway/credential/rotate'
 export const KUN_GATEWAY_CREDENTIAL_REVOKE_TEMPLATE = '/v1/model-gateway/credential'
-export const KUN_GATEWAY_CREDENTIAL_REVEAL_TEMPLATE = '/v1/model-gateway/credential/reveal'
 export const KUN_MODEL_ROUTE_TEST_TEMPLATE = '/v1/model-routes/{id}/test'
 export const KUN_MODEL_ROUTE_RETRY_TEMPLATE = '/v1/model-routes/{id}/retry'
 export function kunModelRouteTestPath(poolId: string): string {
   return `/v1/model-routes/${encodeURIComponent(poolId)}/test`
 }
 
-export const KUN_SUPPLY_CHAIN_AUDIT_PATH = '/v1/supply-chain/audit'
 export const KUN_SUPPLY_CHAIN_AUDIT_TEMPLATE = '/v1/supply-chain/audit'
-export const KUN_SUPPLY_CHAIN_UPDATE_CHECK_PATH = '/v1/supply-chain/update-check'
 export const KUN_SUPPLY_CHAIN_UPDATE_CHECK_TEMPLATE = '/v1/supply-chain/update-check'
 
 export const KUN_APP_CATALOG_TEMPLATE = '/v1/apps/catalog'
@@ -274,7 +271,6 @@ export const KUN_ACTIVITY_EVENTS_TEMPLATE = '/v1/activity/events'
 export const KUN_ACTIVITY_FOREGROUND_PATH = '/v1/activity/foreground'
 export const KUN_APPROVALS_PATH = '/v1/approvals'
 export const KUN_ACTIVITY_FOREGROUND_TEMPLATE = '/v1/activity/foreground'
-export const KUN_ACTIVITY_UNIT_TEMPLATE = '/v1/activity/{id}/{action}'
 export const KUN_TASK_WORKSPACES_PATH = '/v1/task-workspaces'
 export const KUN_TASK_WORKSPACES_TEMPLATE = '/v1/task-workspaces'
 export const KUN_TASK_WORKSPACE_TEMPLATE = '/v1/task-workspaces/{id}'
@@ -360,7 +356,6 @@ export function kunHarnessModelsPath(harnessId: string, credentialMode?: string,
   return query.size ? `${base}?${query}` : base
 }
 
-export const KUN_THREADS_PATH = '/v1/threads'
 export const KUN_THREADS_TEMPLATE = '/v1/threads'
 
 export const KUN_THREAD_STATES_PATH = '/v1/threads/states'
@@ -479,10 +474,6 @@ export function kunThreadTodosSyncPlanPath(threadId: string): string {
 }
 
 export const KUN_THREAD_TODO_TEMPLATE = '/v1/threads/{id}/todos/{id}'
-export function kunThreadTodoPath(threadId: string, todoId: string): string {
-  return `${kunThreadTodosPath(threadId)}/${encodeURIComponent(todoId)}`
-}
-
 export const KUN_THREAD_COMPACT_TEMPLATE = '/v1/threads/{id}/compact'
 export function kunThreadCompactPath(threadId: string): string {
   return `${kunThreadPath(threadId)}/compact`
@@ -554,7 +545,6 @@ export function kunThreadToolOutputPath(threadId: string, turnId: string, callId
   return `${kunThreadTurnPath(threadId, turnId)}/tool-calls/${encodeURIComponent(callId)}/output`
 }
 
-export const KUN_THREAD_EVENTS_TEMPLATE = '/v1/threads/{id}/events'
 export function kunThreadEventsPath(threadId: string): string {
   return `${kunThreadPath(threadId)}/events`
 }
@@ -565,10 +555,6 @@ export function kunThreadCanvasReceiptsPath(threadId: string): string {
 }
 
 export const KUN_THREAD_MODEL_REQUESTS_TEMPLATE = '/v1/threads/{id}/model-requests'
-export function kunThreadModelRequestsPath(threadId: string): string {
-  return `${kunThreadPath(threadId)}/model-requests`
-}
-
 export const KUN_THREAD_TRAJECTORY_TEMPLATE = '/v1/threads/{id}/trajectory'
 export const KUN_THREAD_TRAJECTORY_SUMMARY_TEMPLATE = '/v1/threads/{id}/trajectory/summary'
 export const KUN_THREAD_TRAJECTORY_DETAIL_TEMPLATE =
@@ -584,11 +570,6 @@ export function kunThreadTrajectoryDetailPath(threadId: string, recordId: string
 }
 
 export const KUN_APPROVALS_TEMPLATE = '/v1/approvals'
-export const KUN_APPROVAL_TEMPLATE = '/v1/approvals/{id}'
-export function kunApprovalPath(approvalId: string): string {
-  return `/v1/approvals/${encodeURIComponent(approvalId)}`
-}
-
 export const KUN_USER_INPUT_TEMPLATE = '/v1/user-inputs/{id}'
 export function kunUserInputPath(inputId: string): string {
   return `/v1/user-inputs/${encodeURIComponent(inputId)}`
@@ -604,10 +585,8 @@ export function kunSessionResumeMetadataPath(sessionId: string): string {
   return `/v1/sessions/${encodeURIComponent(sessionId)}/resume-metadata`
 }
 
-export const KUN_USAGE_PATH = '/v1/usage'
 export const KUN_USAGE_TEMPLATE = '/v1/usage'
 
-export const KUN_DEBUG_LLM_ROUNDS_PATH = '/v1/debug/llm-rounds'
 export const KUN_DEBUG_LLM_ROUNDS_TEMPLATE = '/v1/debug/llm-rounds'
 
 export const KUN_BACKGROUND_SHELLS_PATH = '/v1/background-shells'
@@ -625,12 +604,6 @@ export function kunBackgroundShellStdinPath(sessionId: string): string {
 
 /** Thread mode shared with the Kun contract. */
 export type KunThreadMode = 'agent' | 'plan'
-
-const THREAD_MODES: ReadonlySet<KunThreadMode> = new Set<KunThreadMode>(['agent', 'plan'])
-
-export function isKunThreadMode(value: unknown): value is KunThreadMode {
-  return typeof value === 'string' && (THREAD_MODES as Set<string>).has(value)
-}
 
 export function normalizeThreadMode(value: unknown): KunThreadMode {
   return value === 'plan' ? 'plan' : 'agent'

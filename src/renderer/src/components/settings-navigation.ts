@@ -161,7 +161,7 @@ export const SETTINGS_NAVIGATION_GROUPS: SettingsNavigationGroup[] = [
     items: [
       {
         category: 'agents', labelKey: 'settingsIaAssistant', icon: Bot, tone: 'blue',
-        searchKeys: ['kunProvider', 'kunModel', 'codePromptPrefix', 'kunPromptOptimization', 'autoStart']
+        searchKeys: ['kunProvider', 'kunModel', 'codePromptPrefix', 'kunPromptOptimization', 'kunComposerPrediction', 'browserUseSettingsTitle', 'autoStart']
       },
       {
         category: 'permissions', labelKey: 'settingsIaPermissions', icon: ShieldCheck, tone: 'green',
@@ -231,7 +231,7 @@ export const SETTINGS_NAVIGATION_GROUPS: SettingsNavigationGroup[] = [
     items: [
       {
         category: 'laboratory', labelKey: 'settingsIaLabs', icon: FlaskConical, tone: 'green',
-        searchKeys: ['computerUseTitle', 'browserUseSettingsTitle', 'graphSettingsTitle', 'labProjectBoardTitle', 'labContextCompressionTitle', 'labAutoPlanBuildTitle']
+        searchKeys: ['computerUseTitle', 'graphSettingsTitle', 'labProjectBoardTitle', 'labContextCompressionTitle', 'labAutoPlanBuildTitle']
       },
       {
         category: 'agentRuntime', labelKey: 'settingsIaRuntime', icon: SlidersHorizontal, tone: 'slate',

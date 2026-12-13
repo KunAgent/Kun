@@ -37,8 +37,8 @@ export type WorkRenderHtmlOptions = {
    * compute it asynchronously (e.g. shiki) and pass the map in.
    */
   highlightedCode?: Record<string, string>
-  /** Rewrite resource URLs (images) before serialization. */
-  resolveResource?: (src: string) => string
+  /** Rewrite resource URLs (images and links) before serialization; return undefined to drop the attribute. */
+  resolveResource?: (src: string, elementTag?: 'img' | 'a') => string | undefined
 }
 
 type LooseNode = Node & {
@@ -206,7 +206,14 @@ function workPostProcess(slots: string[], codeSlots: ReadonlyMap<number, string>
         const key = element.tagName === 'img' ? 'src' : 'href'
         const value = element.properties?.[key]
         if (typeof value === 'string' && value) {
-          element.properties = { ...element.properties, [key]: options.resolveResource(value) }
+          const resolved = options.resolveResource(value, element.tagName)
+          if (resolved === undefined) {
+            const next = { ...element.properties }
+            delete next[key]
+            element.properties = next
+          } else {
+            element.properties = { ...element.properties, [key]: resolved }
+          }
         }
       }
       for (const child of element.children ?? []) visit(child)

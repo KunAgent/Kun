@@ -89,6 +89,7 @@ export function PaperResearchStage({
         <div className="shrink-0 px-4 pb-4 pt-2">
           <div className="mx-auto w-full max-w-[760px]">
             <FloatingComposer
+              predictionContext={{ threadId: child.viewingChildThread ? null : assistant.activeThreadId, blocks: assistant.blocks }}
               agentSwitcher
               {...referenceProps}
               workspaceRootOverride={workspaceRoot}

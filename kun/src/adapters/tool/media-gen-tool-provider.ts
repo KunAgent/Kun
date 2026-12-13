@@ -5,11 +5,7 @@ import type { KunCapabilitiesConfig } from '../../contracts/capabilities.js'
 import { detectImage } from '../../attachments/attachment-store.js'
 import type { ToolExecutionUpdate, ToolHostContext } from '../../ports/tool-host.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
-import {
-  ImageGenHttpError,
-  describeNetworkError,
-  type ProviderCredentialResolver
-} from './image-gen-tool-provider.js'
+import { type ProviderCredentialResolver } from './image-gen-tool-provider.js'
 import { resolveWorkspacePath } from './builtin-tool-utils.js'
 import { LocalToolHost } from './local-tool-host.js'
 import {

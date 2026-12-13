@@ -33,7 +33,7 @@ import { searchPubMed } from './paper-search-pubmed.js'
 import { searchZenodo } from './paper-search-zenodo.js'
 import { PaperSearchCache, paperSourceCacheKey } from './paper-search-cache.js'
 import { PaperRateLimiter, PaperRateLimitError } from './paper-search-rate-limit.js'
-import { jaccardSimilarity, titleKey, titleTokens } from './paper-search-text.js'
+import { jaccardSimilarity, normalizeArxivId, titleKey, titleTokens } from './paper-search-text.js'
 
 export * from './paper-search-types.js'
 export { PaperSearchCache, PaperRateLimiter, PaperRateLimitError }
@@ -150,9 +150,16 @@ async function runSource(
   }
 }
 
+function canonicalArxivKey(hit: Pick<PaperSearchHit, 'arxivId' | 'doi'>): string | undefined {
+  if (hit.arxivId) return normalizeArxivId(hit.arxivId) ?? hit.arxivId.trim().toLowerCase()
+  const doi = hit.doi?.trim().toLowerCase()
+  return doi?.startsWith('10.48550/arxiv.') ? normalizeArxivId(doi) : undefined
+}
+
 function mergeKey(hit: Pick<PaperSearchHit, 'doi' | 'arxivId' | 'coolId' | 'title'>): string {
-  if (hit.doi) return `doi:${hit.doi}`
-  if (hit.arxivId) return `arxiv:${hit.arxivId}`
+  if (hit.doi) return `doi:${hit.doi.toLowerCase()}`
+  const arxiv = canonicalArxivKey(hit)
+  if (arxiv) return `arxiv:${arxiv}`
   if (hit.coolId) return `cool:${hit.coolId}`
   return `title:${titleKey(hit.title)}`
 }
@@ -209,12 +216,15 @@ export function mergePaperSearchResults(
   const merged: PaperSearchHit[] = []
   const mergedTokens: Array<Set<string>> = []
   const index = new Map<string, PaperSearchHit>()
-  const lookupKeys = (hit: PaperSourceHit): string[] => [
-    ...(hit.doi ? [`doi:${hit.doi}`] : []),
-    ...(hit.arxivId ? [`arxiv:${hit.arxivId}`] : []),
-    ...(hit.coolId ? [`cool:${hit.coolId}`] : []),
-    `title:${titleKey(hit.title)}`
-  ]
+  const lookupKeys = (hit: PaperSourceHit): string[] => {
+    const arxiv = canonicalArxivKey(hit)
+    return [
+      ...(hit.doi ? [`doi:${hit.doi.toLowerCase()}`] : []),
+      ...(arxiv ? [`arxiv:${arxiv}`] : []),
+      ...(hit.coolId ? [`cool:${hit.coolId}`] : []),
+      `title:${titleKey(hit.title)}`
+    ]
+  }
   for (const { source, hits } of lists) {
     hits.forEach((hit, rank) => {
       const keys = lookupKeys(hit)

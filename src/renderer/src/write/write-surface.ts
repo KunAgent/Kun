@@ -9,10 +9,6 @@ export type WriteWorkSurface = 'docs' | 'papers'
 
 let currentSurface: WriteWorkSurface = 'docs'
 
-export function getWriteWorkSurface(): WriteWorkSurface {
-  return currentSurface
-}
-
 export function setWriteWorkSurfaceValue(next: WriteWorkSurface): void {
   currentSurface = next === 'papers' ? 'papers' : 'docs'
 }

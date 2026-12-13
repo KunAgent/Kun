@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { TFunction } from 'i18next'
 import { resolveKeyboardShortcutBindings } from '@shared/keyboard-shortcuts'
 import { ExtensionContributionsSchema } from '@kun/extension-api'
@@ -181,11 +181,21 @@ describe('collectPaletteSources', () => {
       .map((entry) => entry.activation.kind === 'route' ? entry.activation.route : null)
       .filter((route): route is AppRoute => Boolean(route))
     expect(routes.sort()).toEqual([
-      'artifacts', 'board', 'chat', 'claw', 'colab', 'design', 'extensions', 'papers', 'plugins', 'schedule', 'settings', 'wardrobe', 'workflow', 'write'
+      'artifacts', 'board', 'chat', 'claw', 'colab', 'design', 'extensions', 'papers', 'plugins', 'schedule', 'settings', 'workflow', 'write'
     ])
     expect(entries.find((entry) => entry.id === 'route:artifacts')?.title).toBe('artifactsNav')
     expect(entries.find((entry) => entry.id === 'route:workflow')?.title).toBe('workflowCreate')
-    expect(entries.find((entry) => entry.id === 'route:wardrobe')?.title).toBe('roomsWardrobeMine')
+    expect(entries.some((entry) => entry.id === 'route:wardrobe')).toBe(false)
+  })
+
+  it('preserves the wardrobe command for remote web', () => {
+    vi.stubGlobal('window', { kunGui: { isRemoteWeb: true } })
+    try {
+      expect(collectPaletteSources(baseInput()).find((entry) => entry.id === 'route:wardrobe')?.title)
+        .toBe('roomsWardrobeMine')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('hides the board route while the Laboratory project board switch is off', () => {

@@ -5,7 +5,12 @@ import type {
   ReactElement,
   ReactNode
 } from 'react'
-import { ChevronRight, Command, ListTodo, PanelLeft, Search, X } from 'lucide-react'
+import { ChevronRight, Command, X } from 'lucide-react'
+import {
+  KubaiListTodo as ListTodo,
+  KubaiPanelLeft as PanelLeft,
+  KubaiSearch as Search
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { triggerDailyNotesEntry, useDailyNotesDockState } from '../../daily-notes/dock-state'
 import { useToastStore } from '../../toast/toast-store'
@@ -19,6 +24,7 @@ type SidebarFrameProps = {
   title: string
   children: ReactNode
   footer?: ReactNode
+  showDailyNotes?: boolean
   onCollapse?: () => void
   className?: string
 }
@@ -55,6 +61,7 @@ export function SidebarFrame({
   title,
   children,
   footer,
+  showDailyNotes = true,
   onCollapse,
   className
 }: SidebarFrameProps): ReactElement {
@@ -87,7 +94,7 @@ export function SidebarFrame({
 
       {footer ? (
         <div className="ds-sidebar-footer ds-no-drag mt-2 border-t border-[var(--ds-sidebar-divider)] px-1 pt-3">
-          {desktopNotes && <SidebarCommandRow
+          {showDailyNotes && desktopNotes && <SidebarCommandRow
             icon={<ListTodo className="h-4 w-4" strokeWidth={1.75} />}
             label={t('dailyNotes.title')}
             active={dock.open}

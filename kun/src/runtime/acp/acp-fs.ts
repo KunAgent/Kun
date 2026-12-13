@@ -17,15 +17,6 @@ import { ACP_RPC_ERROR, AcpError } from './acp-schema.js'
 /** Returned content is capped; the read itself caps at the same bound. */
 export const ACP_FS_MAX_CONTENT_BYTES = 2 * 1024 * 1024
 
-export type AcpFsRequest = {
-  sessionId: string
-  path: string
-  line?: number | null
-  limit?: number | null
-}
-
-export type AcpWriteRequest = AcpFsRequest & { content: string }
-
 /**
  * Resolve `rawPath` to a real filesystem path that lives inside one of
  * `roots` (already physical). Relative paths resolve against the first root.

@@ -4,6 +4,7 @@ import { jsonResponse, type JsonResponse } from '../response.js'
 import { readJsonBody } from '../read-json-body.js'
 import { ERRORS } from './runtime-error.js'
 import type { ServerRuntime } from './server-runtime.js'
+import { errorMessage } from '../../shared/value-utils.js'
 
 /**
  * A 10 MiB decoded file is the largest built-in attachment allowance. Keep a
@@ -215,10 +216,6 @@ export async function attachmentDiagnostics(
     return jsonResponse({ enabled: false, rootDir: '', count: 0, totalBytes: 0 })
   }
   return jsonResponse(await store.diagnostics())
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 export const _internal = { decodeBase64, decodedBase64ByteLength }

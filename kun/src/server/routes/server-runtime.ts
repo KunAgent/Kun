@@ -481,7 +481,7 @@ export type ServerRuntime = {
     model?: string
     providerId?: string
     accountId?: string
-    reasoningEffort?: 'auto' | 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+    reasoningEffort?: import('../../contracts/turn-reasoning.js').TurnReasoningEffort
   }): Promise<'completed' | 'failed' | 'aborted'> | void
   /** Canonical private runtime/config authorities excluded from remote project browsing. */
   remoteProtectedPaths?: string[]

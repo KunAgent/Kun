@@ -6,7 +6,8 @@ import {
   handlers,
   registerOptions,
   resetAppIpcHandlerTestState,
-  settings
+  settings,
+  trustedWorkbenchFixture
 } from './register-app-ipc-handlers.test-support'
 import {
   afterEach,
@@ -237,8 +238,9 @@ describe('registerAppIpcHandlers UI plugins and runtime', () => {
 
   it('accepts checkpoint cleanup settings patches', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
+    const wb = trustedWorkbenchFixture()
 
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
 
     const payload = {
       checkpointCleanup: {
@@ -246,26 +248,28 @@ describe('registerAppIpcHandlers UI plugins and runtime', () => {
       }
     }
     const handler = handlers.get('settings:set')
-    await expect(handler?.({}, payload)).resolves.toEqual(settings())
+    await expect(handler?.(wb.trustedEvent, payload)).resolves.toEqual(settings())
     expect(applySettingsPatch).toHaveBeenCalledWith(payload)
   })
 
   it('rejects unsupported checkpoint cleanup intervals', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
+    const wb = trustedWorkbenchFixture()
 
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
 
     const handler = handlers.get('settings:set')
     await expect(
-      handler?.({}, { checkpointCleanup: { intervalDays: 4 } })
+      handler?.(wb.trustedEvent, { checkpointCleanup: { intervalDays: 4 } })
     ).rejects.toThrow(/Invalid payload for settings:set/)
     expect(applySettingsPatch).not.toHaveBeenCalled()
   })
 
   it('accepts telegram phone connection settings patches', async () => {
     const applySettingsPatch = vi.fn(async () => settings())
+    const wb = trustedWorkbenchFixture()
 
-    registerAppIpcHandlers(registerOptions({ applySettingsPatch }))
+    registerAppIpcHandlers(registerOptions({ applySettingsPatch, getMainWindow: wb.getMainWindow }))
 
     const payload = {
       claw: {
@@ -303,19 +307,20 @@ describe('registerAppIpcHandlers UI plugins and runtime', () => {
     }
 
     const handler = handlers.get('settings:set')
-    await expect(handler?.({}, payload)).resolves.toEqual(settings())
+    await expect(handler?.(wb.trustedEvent, payload)).resolves.toEqual(settings())
     expect(applySettingsPatch).toHaveBeenCalledWith(payload)
   })
 
   it('passes Telegram proxy settings through the token verification IPC boundary', async () => {
-    registerAppIpcHandlers(registerOptions())
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
     const payload = {
       botToken: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi',
       allowedChatIds: '123456789',
       proxy: { enabled: true, url: 'socks5://user:pass@127.0.0.1:1080' }
     }
 
-    await expect(handlers.get('claw:im-install:telegram-token')?.({}, payload)).resolves.toMatchObject({
+    await expect(handlers.get('claw:im-install:telegram-token')?.(wb.trustedEvent, payload)).resolves.toMatchObject({
       ok: true,
       botUsername: 'kun_test_bot'
     })
@@ -323,9 +328,10 @@ describe('registerAppIpcHandlers UI plugins and runtime', () => {
   })
 
   it('rejects oversized Telegram proxy URLs before token verification', async () => {
-    registerAppIpcHandlers(registerOptions())
+    const wb = trustedWorkbenchFixture()
+    registerAppIpcHandlers(registerOptions({ getMainWindow: wb.getMainWindow }))
 
-    await expect(handlers.get('claw:im-install:telegram-token')?.({}, {
+    await expect(handlers.get('claw:im-install:telegram-token')?.(wb.trustedEvent, {
       botToken: '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi',
       proxy: { enabled: true, url: `socks5://${'a'.repeat(5_000)}` }
     })).rejects.toThrow(/Invalid payload for claw:im-install:telegram-token/)
@@ -508,9 +514,10 @@ describe('registerAppIpcHandlers UI plugins and runtime', () => {
     writeFileSync(join(sdkRoot, 'active.json'), serializeActivePointer(manifest, manifestBytes))
 
     try {
-      registerAppIpcHandlers(registerOptions({ restartKunServe }))
+      const wb = trustedWorkbenchFixture()
+      registerAppIpcHandlers(registerOptions({ restartKunServe, getMainWindow: wb.getMainWindow }))
 
-      await expect(handlers.get('claude-subscription:sdk-install')?.({})).resolves.toMatchObject({
+      await expect(handlers.get('claude-subscription:sdk-install')?.(wb.trustedEvent)).resolves.toMatchObject({
         status: 'restarting'
       })
       await Promise.resolve()
@@ -522,7 +529,9 @@ describe('registerAppIpcHandlers UI plugins and runtime', () => {
   })
 
   it('returns the current Runtime settings synchronization status', async () => {
+    const wb = trustedWorkbenchFixture()
     registerAppIpcHandlers(registerOptions({
+      getMainWindow: wb.getMainWindow,
       getRuntimeSettingsSyncStatus: () => ({
         state: 'failed',
         generation: 7,
@@ -531,7 +540,7 @@ describe('registerAppIpcHandlers UI plugins and runtime', () => {
       })
     }))
 
-    expect(handlers.get('runtime:settings-sync-status:get')?.({})).toEqual({
+    expect(handlers.get('runtime:settings-sync-status:get')?.(wb.trustedEvent)).toEqual({
       state: 'failed',
       generation: 7,
       message: 'hot apply failed',

@@ -101,4 +101,29 @@ describe('visible worker transcript subscription', () => {
     expect(provider.subscribeThreadEvents).toHaveBeenCalledTimes(1)
     expect(provider.subscribeThreadEvents.mock.calls[0][0]).toBe('new-worker')
   })
+
+  it('publishes only a live successful completion for the visible worker', async () => {
+    const settled = (id: string, latestSeq: number) => ({ blocks: [], latestSeq,
+      latestTurnId: id, latestTurnStatus: 'completed', activeTurn: null })
+    provider.getThreadDetail.mockResolvedValue(settled('historical', 7))
+    await mount()
+    expect(current.predictionTurnId).toBeUndefined()
+    await act(async () => {
+      sink.onTurnComplete({ threadId: 'worker', turnId: 'historical', status: 'completed', seq: 7 })
+      sink.onTurnComplete({ threadId: 'other', turnId: 'historical', status: 'completed', seq: 8 })
+      await vi.advanceTimersByTimeAsync(600)
+    })
+    expect(current.predictionTurnId).toBeUndefined()
+
+    provider.getThreadDetail.mockResolvedValue(settled('new', 9))
+    await act(async () => {
+      sink.onTurnComplete({ threadId: 'worker', turnId: 'new', status: 'completed', seq: 9 })
+      await vi.advanceTimersByTimeAsync(600)
+    })
+    expect(current.predictionTurnId).toBe('new')
+    provider.getThreadDetail.mockResolvedValue({ ...settled('newer', 10), latestTurnStatus: 'running' })
+    await act(async () => { sink.onDeltas([]); await vi.advanceTimersByTimeAsync(600) })
+    expect(current.predictionTurnId).toBeUndefined()
+  })
+
 })

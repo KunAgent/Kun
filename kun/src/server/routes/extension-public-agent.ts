@@ -1,115 +1,28 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { basename, isAbsolute, resolve } from 'node:path'
 import { z } from 'zod'
 import {
   AccountSchema,
   AgentCreateRunRequestSchema,
-  AgentRunEventSchema,
   AgentRunStateSchema,
-  AgentRunSchema,
   AgentSteerRequestSchema,
-  ExtensionContributionsSchema,
-  ExtensionIdSchema,
-  EXTENSION_VIEW_SAFE_METHODS,
-  HostMessageSchema,
-  JsonValueSchema,
-  LocaleSchema,
-  MANIFEST_CONTRIBUTION_PERMISSION_REQUIREMENTS,
-  ManifestLocaleTagSchema,
-  MediaMetadataSchema,
-  ProviderBindingSchema,
-  ThemeSchema,
-  hasPermission,
-  resolveExtensionManifestLocale,
-  type AgentRun,
-  type AgentRunEvent,
-  type ExtensionContributions,
-  type ExtensionManifest,
-  type JsonValue,
-  type ModelProviderDeclaration,
-  type ProviderModel
+  type AgentRunEvent
 } from '@kun/extension-api'
-import { redactSecretText } from '../../config/secret-redaction.js'
-import type { ExtensionProviderDefinition } from '../../contracts/extension-providers.js'
-import type {
-  DevelopmentExtensionRecord,
-  ExtensionRegistryEntry,
-  InstalledExtensionVersion
-} from '../../extensions/index.js'
-import {
-  extensionProviderBindingScope,
-  extensionProviderId
-} from '../../services/extension-provider-account-store.js'
-import { requiredExtensionBrokerPermission } from '../../services/extension-host-broker.js'
-import { ExtensionConfigurationConflictError } from '../../services/extension-configuration-service.js'
-import {
-  ExtensionMediaHandleError,
-  type MediaHandleProjection
-} from '../../services/extension-media-handle-service.js'
+import { extensionProviderBindingScope } from '../../services/extension-provider-account-store.js'
 import {
   ExtensionBrokerError,
-  type ExtensionAgentEvent,
-  type ExtensionAgentRun,
-  type ExtensionAgentSubscription,
-  type ExtensionOwnedThread,
   type ExtensionPrincipal
 } from '../../services/extension-agent-service.js'
-import {
-  ExtensionViewSessionError,
-  type ExtensionViewSessionEvent,
-  type ExtensionViewSessionTarget
-} from '../../services/extension-view-session-service.js'
-import { bearerToken, isRuntimeTokenAuthorized } from '../auth.js'
-import { readJsonBody } from '../read-json-body.js'
 import { jsonResponse, type JsonResponse } from '../response.js'
-import { Router, type RouteContext, type RouteHandler } from '../router.js'
-import type { ExtensionPlatformRuntime, ServerRuntime } from './server-runtime.js'
-import { ERRORS } from './runtime-error.js'
+import { type RouteContext } from '../router.js'
+import type { ExtensionPlatformRuntime } from './server-runtime.js'
 import {
-  EXTENSION_SESSION_ID_HEADER,
-  EXTENSION_SESSION_NONCE_HEADER,
   MAX_EXTENSION_VIEW_BODY_BYTES,
   MAX_EXTENSION_AGENT_BODY_BYTES,
-  DEFAULT_EVENT_LIMIT,
-  MAX_EVENT_LIMIT,
-  HEARTBEAT_INTERVAL_MS,
-  SessionIdSchema,
   RunIdSchema,
   ThreadIdSchema,
   ProviderIdSchema,
-  LocalProviderIdSchema,
   AccountIdSchema,
   WorkspaceRootSchema,
-  CreateViewSessionSchema,
-  QualifiedSettingContributionSchema,
-  ConfigurationSnapshotRequestSchema,
-  ConfigurationUpdateRequestSchema,
-  WorkbenchEnvironmentSchema,
-  ViewBrokerRequestSchema,
-  ViewRequestIdSchema,
-  InvokeExtensionCommandSchema,
-  ManagedAccountSessionSchema,
-  ManagedProviderCatalogQuerySchema,
-  ManagedProviderModelsQuerySchema,
-  ManagedProviderBindingSchema,
-  ManagedAccountSessionActionSchema,
-  ManagedAccountSessionCompletionSchema,
-  ManagedApiKeyAccountSchema,
-  ManagedDeleteAccountSchema,
-  ManagedRenameAccountSchema,
-  ManagedReplaceApiKeyAccountSchema,
-  SecretRevealDecisionSchema,
-  WorkbenchNotificationResponseSchema,
-  WorkbenchNotificationIdSchema,
-  ProtectedMediaViewBindingSchema,
-  ProtectedMediaSelectionRegistrationSchema,
-  ProtectedMediaLeaseResolutionSchema,
-  ProtectedArtifactResolutionSchema,
-  VIEW_BROKER_METHODS,
-  ProviderProbeSchema,
-  WORKBENCH_CONTRIBUTION_KEYS,
-  VIEW_CONTRIBUTION_KEYS,
-  SelectedExtension
+  ProviderProbeSchema
 } from './extension-public-schemas.js'
 import {
   assertOwnedAccount,

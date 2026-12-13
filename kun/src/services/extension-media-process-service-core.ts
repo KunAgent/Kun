@@ -1,15 +1,4 @@
-import { createHash } from 'node:crypto'
-import { access, realpath, stat } from 'node:fs/promises'
-import { delimiter, isAbsolute, join } from 'node:path'
-import { constants } from 'node:fs'
-import { spawn, type ChildProcessByStdio } from 'node:child_process'
-import type { Readable } from 'node:stream'
-import { terminateSpawnTree } from '../adapters/tool/builtin-tool-utils.js'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
-import {
-  ExtensionMediaHandleService,
-  type ResolvedMediaHandle
-} from './extension-media-handle-service.js'
 import { BEAT_MAX_ANALYSIS_MICROS, BEAT_PCM_SAMPLE_RATE, EXTENSION_MEDIA_INPUT_FORMAT_WHITELIST, EXTENSION_MEDIA_INPUT_PROTOCOL_WHITELIST, type ExtensionAudioAnalysisCapabilities, type ExtensionBeatGridAnalysis, ExtensionMediaProcessError, type ExtensionSilenceAnalysis, type ExtensionSyncFeatureSeries, type ExtensionVisualFrameAnalysis, type ExtensionVisualFrameSample, type MediaCapabilities, type MediaCapability, type MediaExecutableName, type MediaProbeMetadata, type MediaProcessOptions, SYNC_FEATURE_SAMPLE_RATE, VISUAL_FRAME_BYTES, VISUAL_FRAME_HEIGHT, VISUAL_FRAME_WIDTH } from './extension-media-process-service-contracts.js'
 import { assertSafeAnalysisInput, audioDurationMicros, boundedDecimal, defaultMediaDiscoveryDirectories, type DiscoveredExecutable, discoverExecutable, inspectFfmpegFeatures, microsSeconds, microsSeekSeconds, runBoundedProcess, scrubbedEnvironment, sourceEvidence, visualDurationMicros } from './extension-media-process-service-process-discovery.js'
 import { beatPcmByteLimit, detectBeatGridFromPcm, parseSilenceIntervals, pcmEnergyFeatures, syncPcmByteLimit, visualFeaturesFromRgb24 } from './extension-media-process-service-analysis.js'

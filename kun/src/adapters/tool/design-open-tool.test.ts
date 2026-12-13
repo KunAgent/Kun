@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -171,5 +171,21 @@ describe('design_open tool', () => {
     const second = designOpenRequestId(codeContext({ activeToolCallId: 'call_2' }), 'doc')
     expect(first).toMatch(/^design_[0-9a-f]{16}$/)
     expect(first).not.toBe(second)
+  })
+
+  it('rejects delegated write symlink escape from .kun-design', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-design-open-scope-'))
+    try {
+      await mkdir(join(workspace, 'src'), { recursive: true })
+      await symlink('src', join(workspace, '.kun-design'), 'dir')
+      const result = await createDesignOpenTool().execute(
+        { title: 'Escaped', screens: [{ name: 'Home', html: '<p>x</p>' }] },
+        codeContext({ workspace, allowedReadPaths: ['.'], allowedWritePaths: ['.kun-design'] })
+      )
+      expect(result.isError).toBe(true)
+      expect(String((result.output as { error: string }).error)).toContain('resolves outside')
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
   })
 })

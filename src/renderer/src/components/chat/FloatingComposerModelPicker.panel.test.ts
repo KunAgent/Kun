@@ -10,7 +10,7 @@ import {
   composerReasoningLevels,
   initialExpandedModelGroups
 } from './floating-composer-model-panel'
-import { resolveComposerReasoningSelection } from './floating-composer-model-picker-logic'
+import { composerModelDisplayName, resolveComposerReasoningSelection } from './floating-composer-model-picker-logic'
 
 const CODEX: ModelProviderModelGroup = {
   providerId: 'codex-2',
@@ -253,17 +253,55 @@ describe('composer model and reasoning control', () => {
     expect(onReasoning).toHaveBeenLastCalledWith('auto')
   })
 
-  it('shows Fast on the trigger and toggles it inside the panel', async () => {
+  it('shows Fast on the trigger and switches it back to Standard inside the panel', async () => {
     const onFast = vi.fn()
     const trigger = await renderPicker({ composerModel: 'gpt-5.4', composerProviderId: 'codex-2', composerModelGroups: [CODEX],
       composerFastMode: true, onComposerFastModeChange: onFast })
     expect(trigger.querySelector('.lucide-zap')).not.toBeNull()
     expect(trigger.getAttribute('aria-label')).toContain('Fast mode on')
     await act(async () => trigger.click())
-    const fast = document.querySelector<HTMLButtonElement>('button[aria-label="Fast mode on"]')!
-    expect(fast.getAttribute('aria-pressed')).toBe('true')
-    await act(async () => fast.click())
+    expect(document.querySelector('.ds-composer-panel-toggle.is-fast')).toBeNull()
+    const fast = document.querySelector<HTMLButtonElement>('[data-composer-speed="priority"]')!
+    expect(fast.getAttribute('aria-checked')).toBe('true')
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-composer-speed="standard"]')!.click())
     expect(onFast).toHaveBeenCalledWith(false)
+  })
+
+  it('offers Ultrafast only when that Codex model catalog lists it', async () => {
+    const onSpeed = vi.fn()
+    const tier = (id: string, name: string, description: string) => ({ id, name, description })
+    const group: ModelProviderModelGroup = {
+      providerId: 'ade-cred:native-login', label: 'Codex', nativeHarnessId: 'codex',
+      modelIds: ['gpt-6.2-sol', 'gpt-6-luna'],
+      modelInfo: {
+        'gpt-6.2-sol': { id: 'gpt-6.2-sol', serviceTiers: [
+          tier('priority', 'Fast', '2x speed, increased usage'),
+          tier('ultrafast', 'Ultrafast', 'The fastest available responses for latency-sensitive work.')
+        ] },
+        'gpt-6-luna': { id: 'gpt-6-luna', serviceTiers: [tier('priority', 'Fast', '1.5x speed')] }
+      }
+    }
+    const trigger = await renderPicker({
+      composerModel: 'gpt-6.2-sol', composerProviderId: group.providerId, composerModelGroups: [group],
+      composerSpeedTier: 'ultrafast', onComposerSpeedTierChange: onSpeed, onComposerFastModeChange: vi.fn()
+    })
+    expect(trigger.querySelector('[data-composer-speed-active="ultrafast"]')?.textContent).toBe('Ultrafast')
+    await act(async () => trigger.click())
+    expect([...document.querySelectorAll('[data-composer-speed]')].map((node) => node.getAttribute('data-composer-speed')))
+      .toEqual(['standard', 'priority', 'ultrafast'])
+    expect(document.querySelector('[data-composer-speed="ultrafast"]')?.textContent).toContain('latency-sensitive')
+    expect(document.querySelector('[data-composer-speed="ultrafast"]')?.getAttribute('aria-checked')).toBe('true')
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-composer-speed="priority"]')!.click())
+    expect(onSpeed).toHaveBeenCalledWith('priority')
+
+    await act(async () => root.render(createElement(FloatingComposerModelPicker, {
+      compact: false, mode: 'select', composerModel: 'gpt-6-luna', composerProviderId: group.providerId,
+      composerPickList: [], composerModelGroups: [group], canChangeModel: true, onComposerModelChange: vi.fn(),
+      composerSpeedTier: 'ultrafast', onComposerSpeedTierChange: onSpeed, onComposerFastModeChange: vi.fn()
+    })))
+    expect([...document.querySelectorAll('[data-composer-speed]')].map((node) => node.getAttribute('data-composer-speed')))
+      .toEqual(['standard', 'priority'])
+    expect(document.querySelector('[data-composer-speed="standard"]')?.getAttribute('aria-checked')).toBe('true')
   })
 
   it.each([
@@ -335,5 +373,55 @@ describe('composer model and reasoning control', () => {
     await act(async () => buttonWithText('Open provider settings')!.click())
     expect(onConfigure).toHaveBeenCalled()
     expect(panel()).toBeNull()
+  })
+
+  it('hides the leading models/ resource prefix in the composer trigger, effort popover, and menu while keeping wire ids', async () => {
+    const onModel = vi.fn()
+    const group: ModelProviderModelGroup = {
+      providerId: 'gemini-api',
+      presetSource: 'gemini-api',
+      label: 'Google Gemini API',
+      modelIds: ['models/gemini-4-neon', 'models/gemini-4-hydrogen'],
+      modelInfo: {
+        'models/gemini-4-neon': { id: 'models/gemini-4-neon', displayName: 'models/gemini-4-neon' }
+      },
+      modelProfiles: {
+        'models/gemini-4-neon': {
+          inputModalities: ['text', 'image'],
+          outputModalities: ['text'],
+          supportsToolCalling: true,
+          messageParts: ['text', 'image_url'],
+          reasoning: { supportedEfforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high', requestProtocol: 'openai-chat-completions' }
+        }
+      }
+    }
+    const trigger = await renderPicker({
+      composerModel: 'models/gemini-4-neon',
+      composerProviderId: 'gemini-api',
+      composerModelGroups: [group],
+      composerReasoningEffort: 'high',
+      quickEffort: true,
+      onComposerModelChange: onModel
+    })
+    expect(trigger.querySelector('.ds-composer-model-trigger-model')?.textContent).toBe('gemini-4-neon')
+    expect(trigger.title).toContain('models/gemini-4-neon')
+
+    const effortTrigger = host.querySelector<HTMLButtonElement>('[data-composer-effort-trigger]')!
+    await act(async () => effortTrigger.click())
+    expect(document.querySelector('.ds-composer-effort-model')?.textContent).toBe('gemini-4-neon')
+
+    await act(async () => trigger.click())
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+    expect(rows.map((row) => row.querySelector('span')?.textContent)).toEqual(['gemini-4-neon', 'gemini-4-hydrogen'])
+    expect(rows.map((row) => row.getAttribute('title'))).toEqual(['models/gemini-4-neon', 'models/gemini-4-hydrogen'])
+    await act(async () => rows[1]!.click())
+    expect(onModel).toHaveBeenCalledWith('models/gemini-4-hydrogen', 'gemini-api')
+  })
+
+  it('keeps the models/ prefix when stripping would collide and leaves vendor prefixes intact', () => {
+    expect(composerModelDisplayName('models/gemini-4-neon', undefined, ['models/gemini-4-neon', 'gemini-4-neon'])).toBe('models/gemini-4-neon')
+    expect(composerModelDisplayName('models/gemini-4-neon', 'Gemini 4 Neon')).toBe('Gemini 4 Neon')
+    expect(composerModelDisplayName('google/gemini-4-neon')).toBe('google/gemini-4-neon')
+    expect(composerModelDisplayName('models/')).toBe('models/')
   })
 })

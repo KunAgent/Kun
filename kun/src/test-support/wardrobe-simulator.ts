@@ -1,7 +1,7 @@
 /** Test fixture only. Never imported by production runtime or renderer. */
 import { KUN_AVATAR_RARITIES, kunAvatarRarity, type KunAvatarRarity } from '../contracts/kun-avatar-catalog.js'
 import { KUN_AVATAR_PRESETS } from '../contracts/kun-avatar-presets.js'
-import { kunWardrobeLocalDate,kunWardrobeItems,kunWardrobeLitCards,type KunWardrobe,type KunWardrobeDrop,type KunWardrobeItemKey } from '../contracts/kun-wardrobe.js'
+import { kunWardrobeLocalDate, kunWardrobeItems, kunWardrobeLitCards, type KunWardrobe, type KunWardrobeDrop } from '../contracts/kun-wardrobe.js'
 export const KUN_WARDROBE_RULES = {
   /** Chance that a counted Agent turn drops a bottle. */
   dropRate: 0.12,

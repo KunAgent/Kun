@@ -11,10 +11,10 @@ let admission: AbortController | undefined
  * and keeps the turn resumable, while a bare DOMException `TimeoutError` reads
  * like a stalled model request and fails the turn outright.
  */
-export function managerRequestTimeoutError(timeoutMs: number): ServiceManagerTransportError {
+export function managerRequestTimeoutError(timeoutMs: number, detail = ''): ServiceManagerTransportError {
   return new ServiceManagerTransportError(
     'timeout',
-    `Kun Service Manager connection failed (timeout; ${Math.max(0, Math.round(timeoutMs))}ms).`
+    `Kun Service Manager connection failed (timeout; ${Math.max(0, Math.round(timeoutMs))}ms).${detail}`
   )
 }
 
@@ -52,7 +52,7 @@ export type ManagerRequestSignalHandle = {
 export function openManagerRequestSignal(
   signal?: AbortSignal,
   timeoutMs = 5_000,
-  options: { admission?: boolean } = {}
+  options: { admission?: boolean; operation?: string; attempt?: () => number } = {}
 ): ManagerRequestSignalHandle {
   const controller = new AbortController()
   const sources = [
@@ -60,8 +60,11 @@ export function openManagerRequestSignal(
     ...(signal ? [signal] : [])
   ]
   const detach: Array<() => void> = []
+  const started = Date.now()
   const timer = setTimeout(() => {
-    controller.abort(managerRequestTimeoutError(timeoutMs))
+    const detail = options.operation
+      ? ` ${options.operation} elapsed=${Date.now() - started}ms attempt=${options.attempt?.() ?? 1}` : ''
+    controller.abort(managerRequestTimeoutError(timeoutMs, detail))
   }, timeoutMs)
   timer.unref?.()
   const dispose = (): void => {
@@ -89,9 +92,10 @@ export function openManagerRequestSignal(
 export async function withManagerRequestSignal<T>(
   signal: AbortSignal | undefined,
   run: (signal: AbortSignal) => Promise<T>,
-  timeoutMs = 5_000
+  timeoutMs = 5_000,
+  operation?: string
 ): Promise<T> {
-  const request = openManagerRequestSignal(signal, timeoutMs)
+  const request = openManagerRequestSignal(signal, timeoutMs, { operation })
   try {
     return await run(request.signal)
   } finally {

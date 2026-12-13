@@ -2,18 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Clock3,
   Logs,
   MessageSquare,
   PencilLine,
-  Play,
   Plus,
   Power,
   RefreshCw,
-  Trash2,
-  X
+  Trash2
 } from 'lucide-react'
-import { mergeScheduleSettings, type AppSettingsV1 } from '@shared/app-settings'
+import { mergeScheduleSettings } from '@shared/app-settings'
 import { KUN_THREAD_GUARDIAN_PATH } from '@shared/kun-endpoints'
 import type {
   ClawImChannelV1,
@@ -24,7 +21,6 @@ import type {
   SessionDaemonV1
 } from '@shared/app-settings'
 import { confirmDialog } from '../../lib/confirm-dialog'
-import { compactHomePathForSettingsDisplay } from '../../lib/settings-home-paths'
 import { useChatStore } from '../../store/chat-store'
 import { ListExitRow } from '../sidebar/ListExitRow'
 import { useListExitMotion } from '../sidebar/use-list-exit-motion'

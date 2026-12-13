@@ -1,7 +1,6 @@
 import type { PetOverlayLayout } from '../../../shared/pets'
 
 export type PetSurfaceSize = { width: number; height: number }
-export type PetSurfaceRect = PetSurfaceSize & { left: number; top: number }
 const GAP = 8
 const MARGIN = 8
 

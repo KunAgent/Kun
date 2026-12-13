@@ -6,14 +6,6 @@ export type BackgroundSubagentCompletionNotice = {
   error?: string
 }
 
-function escapeXml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
 function unescapeXml(text: string): string {
   return text
     .replace(/&quot;/g, '"')
@@ -26,23 +18,6 @@ function readXmlTag(xml: string, tag: string): string | null {
   const match = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))
   if (!match) return null
   return unescapeXml(match[1].trim())
-}
-
-export function formatBackgroundSubagentCompletionNotice(input: BackgroundSubagentCompletionNotice): string {
-  const lines = [
-    '<background_subagent_completed>',
-    `<child_id>${escapeXml(input.childId)}</child_id>`,
-    `<label>${escapeXml(input.label)}</label>`,
-    `<status>${input.status}</status>`
-  ]
-  if (input.summary?.trim()) {
-    lines.push(`<summary>${escapeXml(input.summary.trim())}</summary>`)
-  }
-  if (input.error?.trim()) {
-    lines.push(`<error>${escapeXml(input.error.trim())}</error>`)
-  }
-  lines.push('</background_subagent_completed>')
-  return lines.join('\n')
 }
 
 export function parseBackgroundSubagentCompletionNotice(text: string): BackgroundSubagentCompletionNotice | null {

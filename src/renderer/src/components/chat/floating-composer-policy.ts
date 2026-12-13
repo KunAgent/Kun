@@ -1,4 +1,3 @@
-import type { ReactElement } from 'react'
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
 import type { KunSpeechToTextSettingsV1, CodeAgentPresetV1 } from '@shared/app-settings'
 import { isSpeechToTextConfigured } from '@shared/speech-to-text'
@@ -13,7 +12,7 @@ import type {
 } from './FloatingComposerExecutionPicker'
 import type { AdeHarnessRow } from '@shared/ade-harnesses'
 import type { ComposerReasoningEffort } from './FloatingComposerModelPicker'
-import type { PendingUserInputBlock, ResolveUserInput } from './use-composer-user-input'
+import type { ResolveUserInput } from './use-composer-user-input'
 import type { DesignTaskComposerProfile } from './FloatingComposerTaskProfile'
 import type { ComposerTaskSurface } from './FloatingComposerTaskSurfacePicker'
 import { queuedMessageGuidancePayload } from '../../store/queued-message-guidance'
@@ -192,6 +191,8 @@ export type SideAgentControls = {
 export type { DesignComposerContext } from '../../design/design-composer-context'
 
 export type FloatingComposerProps = {
+  /** Only the thread whose messages and reply field this host is displaying. */
+  predictionContext?: { threadId: string | null | undefined; blocks: readonly ChatBlock[] }
   variant?: 'default' | 'compact' | 'side'
   workspaceRootOverride?: string
   /** Bind compact or side composers to the thread they render. */
@@ -251,6 +252,7 @@ export type FloatingComposerProps = {
   composerModelGroups?: ModelProviderModelGroup[]
   composerReasoningEffort?: string
   composerFastMode?: boolean
+  composerSpeedTier?: 'standard' | 'priority' | 'ultrafast'
   /** Selected Code-persona preset id; undefined hides the picker (non-Code surfaces). */
   composerPersonaId?: string
   codeAgentPresets?: readonly CodeAgentPresetV1[]
@@ -258,6 +260,7 @@ export type FloatingComposerProps = {
   onComposerModelChange: (modelId: string, providerId?: string) => void
   onComposerReasoningEffortChange?: (effort: ComposerReasoningEffort) => void
   onComposerFastModeChange?: (enabled: boolean) => void
+  onComposerSpeedTierChange?: (tier: 'standard' | 'priority' | 'ultrafast') => void
   onComposerPersonaChange?: (presetId: string) => void
   onConfigureProviders?: () => void
   hideModelPicker?: boolean

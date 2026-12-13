@@ -9,8 +9,6 @@ import { clampPercentage, isoDateValue, numberValue, optionalRecord, stringValue
 
 export const DEFAULT_DEVIN_API_SERVER_URL = 'https://server.codeium.com'
 export const DEVIN_QUOTA_ALLOWED_HOSTS = ['server.codeium.com', 'server-beta.codeium.com'] as const
-export const DEVIN_DASHBOARD_URL = 'https://app.devin.ai/settings/usage'
-
 const LOCAL_LOGIN_CACHE_TTL_MS = 15_000
 const ONE_DAY_SECONDS = 86_400
 const ONE_WEEK_SECONDS = 7 * ONE_DAY_SECONDS

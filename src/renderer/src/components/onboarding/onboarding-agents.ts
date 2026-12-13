@@ -12,7 +12,6 @@ export const ONBOARDING_FEATURED_AGENT_IDS = [
   'claude-code',
   'codex',
   'opencode',
-  'cursor',
   'cursor-cli',
   'devin',
   'kimi',

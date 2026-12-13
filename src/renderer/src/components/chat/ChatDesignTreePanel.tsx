@@ -2,12 +2,14 @@ import type { TFunction } from 'i18next'
 import {
   ChevronDown,
   ChevronRight,
-  FileCode2,
-  Folder,
-  FolderOpen,
-  Layers,
-  Plus
+  FileCode2
 } from 'lucide-react'
+import {
+  KubaiFolder as Folder,
+  KubaiFolderOpen as FolderOpen,
+  KubaiLayers as Layers,
+  KubaiPlus as Plus
+} from '../icons/kubai-main-icons'
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import type { DesignArtifact, DesignDocument } from '../../design/design-types'
 import { artifactDirOf } from '../../design/design-artifact-persistence'

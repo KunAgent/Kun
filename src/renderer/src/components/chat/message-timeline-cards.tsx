@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle2, ChevronDown, ChevronRight, FileEdit, ListTodo, MessageSquareQuote, SearchCode, TriangleAlert } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronRight, MessageSquareQuote, SearchCode } from 'lucide-react'
+import { KubaiAlertTriangle as TriangleAlert, KubaiFileDiff as FileEdit, KubaiListTodo as ListTodo } from '../icons/kubai-main-icons'
 import type { ReviewBlock } from '../../agent/types'
 import type {
   WritePromptDisplay,
@@ -45,24 +46,25 @@ export function ReviewPlanCard({
     <div
       data-review-plan-card
       title={relativePath}
-      className="flex w-full flex-col gap-3.5 rounded-[22px] border border-ds-border-muted/80 bg-ds-card/95 px-4 pb-4 pt-4 shadow-[0_12px_32px_rgba(20,47,95,0.05)] dark:border-white/[0.08] dark:bg-ds-card/90"
+      className="ds-review-plan-card flex w-full min-w-0 flex-col gap-3.5 rounded-card border border-ds-border bg-ds-card p-[18px]"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-3.5 px-1.5">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-accent-soft/80 text-accent">
-          <ListTodo className="h-5 w-5" strokeWidth={1.8} />
+      <div className="ds-review-plan-head grid min-w-0 items-center gap-x-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] bg-accent-soft text-accent">
+          <ListTodo className="h-5 w-5" strokeWidth={1.8} aria-hidden />
         </div>
-        <div className="min-w-[220px] flex-1">
-          <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-accent">
+        <div className="min-w-0">
+          <div className="ds-review-plan-status flex items-center gap-1 text-[11.5px] font-semibold">
+            <CheckCircle2 className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
             <span>{t('reviewPlanCardStatus')}</span>
           </div>
-          <div className="mt-0.5 break-words text-[15px] font-medium text-ds-ink">{title}</div>
+          <div className="mt-0.5 break-words text-[17px] font-semibold leading-snug text-ds-ink">{title}</div>
           <div className="mt-0.5 text-[12px] text-ds-muted">{t('reviewPlanCardHint')}</div>
         </div>
         {onOpen ? (
           <button
             type="button"
             onClick={onOpen}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-ds-card-muted/70 px-3.5 text-[12.5px] font-medium text-ds-ink transition hover:bg-ds-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+            className="ds-review-plan-open inline-flex h-[34px] w-fit max-w-full items-center gap-1.5 rounded-[9px] border border-ds-border bg-ds-card px-2.5 text-left text-[12.5px] font-medium leading-tight text-ds-ink transition hover:bg-ds-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint/40"
           >
             <FileEdit className="h-3.5 w-3.5" strokeWidth={1.8} />
             {t('reviewPlanOpen')}

@@ -109,6 +109,12 @@ export function DatePicker({
     return noteDate(day).toLocaleDateString(locale, sameYear ? { month: 'short', day: 'numeric' } : { dateStyle: 'short' })
   }
 
+  const parts = dateParts ?? (compact ? {
+    label: noteDate(selected).toLocaleDateString(locale, selected.slice(0, 4) === today.slice(0, 4)
+      ? { month: 'short', day: 'numeric' }
+      : { dateStyle: 'medium' }),
+    weekday: noteDate(selected).toLocaleDateString(locale, { weekday: 'short' })
+  } : undefined)
   const DateLabel = compact ? 'div' : 'h1'
   return (
     <div className={'note-date-picker' + (compact ? ' is-compact' : '')} ref={root}
@@ -119,11 +125,11 @@ export function DatePicker({
         <button type="button" ref={trigger} className="note-title-button" disabled={disabled}
           aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? popoverId : undefined} aria-label={copy.chooseDate + ': ' + title}
           data-selected-day={selected} onClick={toggle}>
-          {dateParts ? <>
-            <span className="ct-date-day">{dateParts.label}</span>
-            <span className="ct-date-week">{dateParts.weekday}</span>
+          {parts ? <>
+            <span className="ct-date-day">{parts.label}</span>
+            <span className="ct-date-week">{parts.weekday}</span>
           </> : <span>{title}</span>}
-          <ChevronDown size={20} aria-hidden />
+          <ChevronDown size={compact ? 14 : 20} aria-hidden />
         </button>
       </DateLabel>
       {open && <div id={popoverId} className="note-popover" role="dialog" aria-label={copy.chooseDate} data-month={month}>

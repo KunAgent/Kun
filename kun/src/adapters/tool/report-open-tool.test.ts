@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -112,5 +112,23 @@ describe('report_open tool', () => {
   it('refuses to run outside a GUI turn', async () => {
     const result = await createReportOpenTool().execute(report, guiContext({ clientSurface: 'tui' }))
     expect(result.isError).toBe(true)
+  })
+
+  it('rejects delegated write symlink escape from .kun-reports', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-report-scope-'))
+    try {
+      await mkdir(join(workspace, 'src'), { recursive: true })
+      await symlink('src', join(workspace, '.kun-reports'), 'dir')
+      const result = await createReportOpenTool().execute(
+        report,
+        guiContext({ workspace, allowedReadPaths: ['.'], allowedWritePaths: ['.kun-reports'] })
+      )
+      expect(result.isError).toBe(true)
+      expect(String((result.output as { error: string }).error)).toContain('resolves outside')
+      const reportId = dataReportId('thread_1', report.title)
+      await expect(readFile(join(workspace, 'src', `${reportId}.json`), 'utf8')).rejects.toThrow()
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
   })
 })

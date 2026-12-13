@@ -146,11 +146,6 @@ export function describeColor(input: string): ColorInfo | null {
   return null
 }
 
-/** True when a color is effectively grey/neutral (low channel spread). */
-export function isNeutral(c: Rgb): boolean {
-  return Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 24
-}
-
 /** WCAG relative luminance of an sRGB color. */
 export function relativeLuminance(c: Rgb): number {
   const ch = (v: number): number => {

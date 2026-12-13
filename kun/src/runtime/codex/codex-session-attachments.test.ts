@@ -81,7 +81,7 @@ function turnInput(overrides: Partial<HarnessTurnInput> = {}): HarnessTurnInput 
     fileReferences: [],
     workspacePath: '/repo',
     model: 'gpt-5',
-    kunPermissionMode: 'default',
+    kunPermissionMode: 'ask-for-approval',
     approvalPolicy: 'on-request',
     sandboxMode: 'workspace-write',
     ...overrides

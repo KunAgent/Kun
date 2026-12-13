@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { FileText } from 'lucide-react'
+import { KubaiFileText as FileText } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { WritePromptDisplayOfficeDocument } from '../../write/quoted-selection'
 

@@ -58,19 +58,128 @@ export function stripBom(content: string): { bom: string; text: string } {
   return content.startsWith('\uFEFF') ? { bom: '\uFEFF', text: content.slice(1) } : { bom: '', text: content }
 }
 
-export function normalizeForFuzzyMatch(text: string): string {
+function replaceFuzzyChars(text: string): string {
   return text
-    .normalize('NFKC')
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .join('\n')
     .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
     .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
     .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, '-')
     .replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, ' ')
 }
 
-export function fuzzyFindText(content: string, oldText: string): FuzzyMatchResult {
+export function normalizeForFuzzyMatch(text: string): string {
+  return replaceFuzzyChars(
+    text
+      .normalize('NFKC')
+      .split('\n')
+      .map((line) => line.trimEnd())
+      .join('\n')
+  )
+}
+
+interface FuzzyIndexMap {
+  normalized: string
+  starts: number[]
+  ends: number[]
+}
+
+function mapNormalizedLine(
+  origLine: string,
+  lineStart: number
+): { normalized: string; starts: number[]; ends: number[] } {
+  const lineNfkc = origLine.normalize('NFKC')
+  const lineTrimmed = lineNfkc.trimEnd()
+  const normalized = replaceFuzzyChars(lineTrimmed)
+  const starts = new Array<number>(normalized.length)
+  const ends = new Array<number>(normalized.length)
+  if (lineNfkc === origLine) {
+    for (let k = 0; k < normalized.length; k += 1) {
+      starts[k] = lineStart + k
+      ends[k] = lineStart + k + 1
+    }
+    return { normalized, starts, ends }
+  }
+  let normPos = 0
+  let origPos = 0
+  while (origPos < origLine.length && normPos < normalized.length) {
+    let clusterEnd = origPos + ((origLine.codePointAt(origPos) ?? 0) > 0xffff ? 2 : 1)
+    while (clusterEnd < origLine.length) {
+      const nextCp = origLine.codePointAt(clusterEnd) ?? 0
+      const nextLen = nextCp > 0xffff ? 2 : 1
+      const piece = origLine.slice(origPos, clusterEnd).normalize('NFKC')
+      if (nextCp < 0x0300) {
+        if (lineNfkc.startsWith(piece, normPos)) break
+      } else {
+        const combined = origLine.slice(origPos, clusterEnd + nextLen).normalize('NFKC')
+        const nextPiece = origLine.slice(clusterEnd, clusterEnd + nextLen).normalize('NFKC')
+        if (lineNfkc.startsWith(piece, normPos) && combined === piece + nextPiece) break
+      }
+      clusterEnd += nextLen
+    }
+    const piece = origLine.slice(origPos, clusterEnd).normalize('NFKC')
+    if (!lineNfkc.startsWith(piece, normPos)) {
+      for (let k = normPos; k < normalized.length; k += 1) {
+        starts[k] = lineStart + origPos
+        ends[k] = lineStart + origLine.length
+      }
+      break
+    }
+    const mappedEnd = Math.min(normalized.length, normPos + piece.length)
+    for (let k = normPos; k < mappedEnd; k += 1) {
+      starts[k] = lineStart + origPos
+      ends[k] = lineStart + clusterEnd
+    }
+    normPos += piece.length
+    origPos = clusterEnd
+  }
+  return { normalized, starts, ends }
+}
+
+function buildFuzzyIndexMap(content: string): FuzzyIndexMap {
+  const parts: string[] = []
+  const starts: number[] = []
+  const ends: number[] = []
+  let lineStart = 0
+  while (lineStart <= content.length) {
+    const newlineIndex = content.indexOf('\n', lineStart)
+    const lineEnd = newlineIndex === -1 ? content.length : newlineIndex
+    const mapped = mapNormalizedLine(content.slice(lineStart, lineEnd), lineStart)
+    parts.push(mapped.normalized)
+    for (let k = 0; k < mapped.starts.length; k += 1) {
+      starts.push(mapped.starts[k]!)
+      ends.push(mapped.ends[k]!)
+    }
+    if (newlineIndex === -1) break
+    parts.push('\n')
+    starts.push(newlineIndex)
+    ends.push(newlineIndex + 1)
+    lineStart = newlineIndex + 1
+  }
+  return { normalized: parts.join(''), starts, ends }
+}
+
+function isSplitFuzzyCluster(map: FuzzyIndexMap, fuzzyStart: number, fuzzyEnd: number): boolean {
+  if (
+    fuzzyStart > 0 &&
+    map.starts[fuzzyStart] === map.starts[fuzzyStart - 1] &&
+    map.ends[fuzzyStart] === map.ends[fuzzyStart - 1]
+  ) {
+    return true
+  }
+  if (
+    fuzzyEnd < map.normalized.length &&
+    map.starts[fuzzyEnd - 1] === map.starts[fuzzyEnd] &&
+    map.ends[fuzzyEnd - 1] === map.ends[fuzzyEnd]
+  ) {
+    return true
+  }
+  return false
+}
+
+function fuzzyFindWithMap(
+  content: string,
+  oldText: string,
+  getMap: () => FuzzyIndexMap
+): FuzzyMatchResult {
   const exactIndex = content.indexOf(oldText)
   if (exactIndex !== -1) {
     return {
@@ -82,10 +191,8 @@ export function fuzzyFindText(content: string, oldText: string): FuzzyMatchResul
     }
   }
 
-  const fuzzyContent = normalizeForFuzzyMatch(content)
   const fuzzyOldText = normalizeForFuzzyMatch(oldText)
-  const fuzzyIndex = fuzzyContent.indexOf(fuzzyOldText)
-  if (fuzzyIndex === -1) {
+  if (fuzzyOldText.length === 0) {
     return {
       found: false,
       index: -1,
@@ -95,19 +202,53 @@ export function fuzzyFindText(content: string, oldText: string): FuzzyMatchResul
     }
   }
 
+  const map = getMap()
+  const fuzzyIndex = map.normalized.indexOf(fuzzyOldText)
+  if (fuzzyIndex === -1) {
+    return {
+      found: false,
+      index: -1,
+      matchLength: 0,
+      usedFuzzyMatch: false,
+      contentForReplacement: content
+    }
+  }
+  const fuzzyEnd = fuzzyIndex + fuzzyOldText.length
+  if (isSplitFuzzyCluster(map, fuzzyIndex, fuzzyEnd)) {
+    return {
+      found: false,
+      index: -1,
+      matchLength: 0,
+      usedFuzzyMatch: false,
+      contentForReplacement: content
+    }
+  }
+
+  const origStart = map.starts[fuzzyIndex]!
+  const origEnd = map.ends[fuzzyEnd - 1]!
   return {
     found: true,
-    index: fuzzyIndex,
-    matchLength: fuzzyOldText.length,
+    index: origStart,
+    matchLength: origEnd - origStart,
     usedFuzzyMatch: true,
-    contentForReplacement: fuzzyContent
+    contentForReplacement: content
   }
 }
 
-function countOccurrences(content: string, oldText: string): number {
-  const fuzzyContent = normalizeForFuzzyMatch(content)
-  const fuzzyOldText = normalizeForFuzzyMatch(oldText)
-  return fuzzyContent.split(fuzzyOldText).length - 1
+export function fuzzyFindText(content: string, oldText: string): FuzzyMatchResult {
+  return fuzzyFindWithMap(content, oldText, () => buildFuzzyIndexMap(content))
+}
+
+function countExactOccurrences(content: string, needle: string): number {
+  if (needle.length === 0) return 0
+  let count = 0
+  let fromIndex = 0
+  while (true) {
+    const found = content.indexOf(needle, fromIndex)
+    if (found === -1) return count
+    count += 1
+    fromIndex = found + needle.length
+  }
 }
 
 function getNotFoundError(path: string, editIndex: number, totalEdits: number): Error {
@@ -162,19 +303,23 @@ export function applyEditsToNormalizedContent(
     }
   }
 
-  const initialMatches = normalizedEdits.map((edit) => fuzzyFindText(normalizedContent, edit.oldText))
-  const baseContent = initialMatches.some((match) => match.usedFuzzyMatch)
-    ? normalizeForFuzzyMatch(normalizedContent)
-    : normalizedContent
+  let cachedFuzzyMap: FuzzyIndexMap | undefined
+  const getFuzzyMap = (): FuzzyIndexMap => {
+    cachedFuzzyMap ??= buildFuzzyIndexMap(normalizedContent)
+    return cachedFuzzyMap
+  }
 
+  const baseContent = normalizedContent
   const matchedEdits: MatchedEdit[] = []
   for (let index = 0; index < normalizedEdits.length; index += 1) {
     const edit = normalizedEdits[index]!
-    const matchResult = fuzzyFindText(baseContent, edit.oldText)
+    const matchResult = fuzzyFindWithMap(baseContent, edit.oldText, getFuzzyMap)
     if (!matchResult.found) {
       throw getNotFoundError(path, index, normalizedEdits.length)
     }
-    const occurrences = countOccurrences(baseContent, edit.oldText)
+    const occurrences = matchResult.usedFuzzyMatch
+      ? countExactOccurrences(getFuzzyMap().normalized, normalizeForFuzzyMatch(edit.oldText))
+      : countExactOccurrences(baseContent, edit.oldText)
     if (occurrences > 1) {
       throw getDuplicateError(path, index, normalizedEdits.length, occurrences)
     }

@@ -1,5 +1,8 @@
 import type { ReactElement } from 'react'
-import { FilePlus2, SquarePen } from 'lucide-react'
+import {
+  KubaiFilePlus as FilePlus2,
+  KubaiSquarePen as SquarePen
+} from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import '../chat/sidebar-code-nav.css'
 import './work-sidebar.css'

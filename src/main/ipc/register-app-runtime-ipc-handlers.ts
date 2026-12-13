@@ -2,7 +2,8 @@ import { scheduleTasksBulkInputSchema, type ScheduleTasksBulkResult } from '../.
 import { captureDesktopAnalytics } from '../product-analytics/report'
 import {
   ipcMain,
-  shell
+  shell,
+  type IpcMainInvokeEvent
 } from 'electron'
 import {
   resolve
@@ -30,6 +31,8 @@ import {
   type WorkflowRuntimeStatus
 } from '../../shared/app-settings'
 import {
+  composerPredictionCancelPayloadSchema,
+  composerPredictionPayloadSchema,
   clawMirrorPayloadSchema,
   clawImInstallPollPayloadSchema,
   clawImTelegramTokenPayloadSchema,
@@ -70,6 +73,7 @@ import type { ModelProviderProfileV1 } from '../../shared/app-settings'
 import {
   requestRuntimeProviderQuotas
 } from '../runtime-provider-quota'
+import { ProviderQuotaTargetIdSchema } from '../../../kun/src/contracts/provider-quota.js'
 import { observeProviderQuotasForReminders } from '../services/provider-quota-reminder-service'
 import {
   verifyTelegramBotToken
@@ -92,6 +96,7 @@ import {
   cancelPromptOptimization,
   optimizePrompt
 } from '../services/prompt-optimization-service'
+import { cancelComposerPrediction, predictComposerMessage } from '../services/composer-prediction-service'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
 import { assertTrustedWorkbenchSender, parseIpcPayload } from './app-ipc-handler-utils'
 
@@ -111,6 +116,15 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     pollWeixinInstall
   } = options
   const withRegistryCredentials = options.withRegistryCredentials ?? (async (settings) => settings)
+  const handleTrusted = <TArgs extends unknown[], TResult>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+  ): void => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedWorkbenchSender(event, getMainWindow)
+      return listener(event, ...(args as TArgs))
+    })
+  }
   const scheduleRuntime = getScheduleRuntime()
   if (typeof scheduleRuntime?.subscribeStatus === 'function') {
     scheduleRuntime.subscribeStatus((status) => {
@@ -131,9 +145,9 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
       useProxy: selection.useProxy
     })
   }
-  ipcMain.handle('upstream:models', async () => fetchUpstreamModels())
+  handleTrusted('upstream:models', async () => fetchUpstreamModels())
 
-  ipcMain.handle('provider:probe', async (event, payload: unknown) => {
+  handleTrusted('provider:probe', async (event, payload: unknown) => {
     const report = captureDesktopAnalytics(event)
     const request = parseIpcPayload('provider:probe', providerProbePayloadSchema, payload)
     const started = Date.now()
@@ -154,8 +168,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     verifyModel: z.string().min(1).max(512).optional(),
     useProxy: z.boolean().optional()
   }).strict()
-  ipcMain.handle('provider:detect-protocol', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('provider:detect-protocol', async (_, payload: unknown) => {
     const request = parseIpcPayload('provider:detect-protocol', detectProtocolPayloadSchema, payload)
     const response = await runtimeRequest(
       '/v1/model-connections/detect-protocol',
@@ -182,19 +195,19 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
   })
 
   const quotaListPayloadSchema = z.object({
-    forceRefresh: z.boolean().optional()
+    forceRefresh: z.boolean().optional(),
+    providerId: ProviderQuotaTargetIdSchema.optional()
   }).strict().optional()
-  ipcMain.handle('provider:quota:list', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('provider:quota:list', async (_, payload: unknown) => {
     options.assertRendererRuntimeReady()
     const request = parseIpcPayload('provider:quota:list', quotaListPayloadSchema, payload)
-    const result = await requestRuntimeProviderQuotas(runtimeRequest, request?.forceRefresh === true)
-    // The same list drives allowance reminders, so they never need a request of their own here.
-    observeProviderQuotasForReminders(result)
+    const result = await requestRuntimeProviderQuotas(runtimeRequest, request?.forceRefresh === true, request?.providerId)
+    // Only complete snapshots can schedule global allowance reminders.
+    if (request?.providerId === undefined) observeProviderQuotasForReminders(result)
     return result
   })
 
-  ipcMain.handle('provider:models-dev-catalog', async (_, payload: unknown) => {
+  handleTrusted('provider:models-dev-catalog', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'provider:models-dev-catalog',
       modelsDevCatalogPayloadSchema,
@@ -216,8 +229,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
   // Read-only scan of other tools' config. Credentials never leave the main
   // process: results carry hasKey/masked hints, and the commit step re-reads
   // the source file itself.
-  ipcMain.handle('provider:external-scan', async (event) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('provider:external-scan', async () => {
     const settings = await store.load()
     return withRegistryCredentialFingerprints(runtimeRequest, (credentialFingerprints) =>
       scanExternalProviders(settings, { credentialFingerprints }))
@@ -236,8 +248,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     })
   }
 
-  ipcMain.handle('provider:external-import', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('provider:external-import', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'provider:external-import',
       externalImportPayloadSchema,
@@ -251,8 +262,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
 
   // kun://import paste fallback. The staged key stays main-side; the renderer
   // only sees the sanitized draft + token until it commits.
-  ipcMain.handle('provider:import-link:stage', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('provider:import-link:stage', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'provider:import-link:stage',
       z.object({ link: z.string().min(8).max(8192) }).strict(),
@@ -261,8 +271,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return stageProviderImportLink(request.link)
   })
 
-  ipcMain.handle('provider:import-link:commit', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('provider:import-link:commit', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'provider:import-link:commit',
       z.object({ token: z.string().min(1).max(64) }).strict(),
@@ -274,8 +283,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return { ok: true, providerId: result.profile.id, ...(result.unchanged ? { unchanged: true } : {}) }
   })
 
-  ipcMain.handle('provider:icon:import', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('provider:icon:import', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'provider:icon:import',
       z.object({
@@ -289,8 +297,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return result
   })
 
-  ipcMain.handle('provider:icon:data', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('provider:icon:data', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'provider:icon:data',
       z.object({ iconId: z.string().min(1).max(128) }).strict(),
@@ -299,7 +306,17 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return { dataUrl: await providerIconDataUrl(request.iconId) }
   })
 
-  ipcMain.handle('prompt:optimize', async (_, payload: unknown) => {
+  handleTrusted('composer:predict', (event, payload: unknown) => {
+    const request = composerPredictionPayloadSchema.safeParse(payload)
+    if (!request.success) return { suggestion: null }
+    return predictComposerMessage(event.sender.id, request.data, () => store.load())
+  })
+  handleTrusted('composer:predict-cancel', (event, payload: unknown) => {
+    const { requestId } = parseIpcPayload('composer:predict-cancel', composerPredictionCancelPayloadSchema, payload)
+    cancelComposerPrediction(event.sender.id, requestId)
+  })
+
+  handleTrusted('prompt:optimize', async (_, payload: unknown) => {
     const request = parseIpcPayload('prompt:optimize', promptOptimizationPayloadSchema, payload)
     return optimizePrompt(await withRegistryCredentials(await store.load()), request.text, {
       requestId: request.requestId,
@@ -309,12 +326,12 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     })
   })
 
-  ipcMain.handle('prompt:optimize-cancel', (_, payload: unknown) => {
+  handleTrusted('prompt:optimize-cancel', (_, payload: unknown) => {
     const request = parseIpcPayload('prompt:optimize-cancel', promptOptimizationCancelPayloadSchema, payload)
     cancelPromptOptimization(request.requestId)
   })
 
-  ipcMain.handle('claw:status', async (): Promise<ClawRuntimeStatus> =>
+  handleTrusted('claw:status', async (): Promise<ClawRuntimeStatus> =>
     getClawRuntime()?.status() ?? {
       imServerRunning: false,
       imUrl: '',
@@ -322,7 +339,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   )
 
-  ipcMain.handle('claw:task:run', async (_, taskId: unknown): Promise<ScheduleRunResult> => {
+  handleTrusted('claw:task:run', async (_, taskId: unknown): Promise<ScheduleRunResult> => {
     options.assertRendererRuntimeReady()
     const normalizedTaskId = parseIpcPayload('claw:task:run', streamIdSchema, taskId)
     const scheduleRuntime = getScheduleRuntime()
@@ -330,7 +347,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return scheduleRuntime.runTask(normalizedTaskId)
   })
 
-  ipcMain.handle('schedule:status', async (): Promise<ScheduleRuntimeStatus> =>
+  handleTrusted('schedule:status', async (): Promise<ScheduleRuntimeStatus> =>
     getScheduleRuntime()?.status() ?? {
       internalServerRunning: false,
       internalUrl: '',
@@ -341,7 +358,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   )
 
-  ipcMain.handle('schedule:task:create', async (_, payload: unknown): Promise<ScheduleTaskMutationResult> => {
+  handleTrusted('schedule:task:create', async (_, payload: unknown): Promise<ScheduleTaskMutationResult> => {
     try {
       const input = parseIpcPayload('schedule:task:create', scheduleTaskCreatePayloadSchema, payload) as ScheduleTaskCreateInput
       const scheduleRuntime = getScheduleRuntime()
@@ -353,7 +370,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   })
 
-  ipcMain.handle('schedule:task:update', async (_, payload: unknown): Promise<ScheduleTaskMutationResult> => {
+  handleTrusted('schedule:task:update', async (_, payload: unknown): Promise<ScheduleTaskMutationResult> => {
     try {
       const input = parseIpcPayload('schedule:task:update', scheduleTaskUpdatePayloadSchema, payload) as ScheduleTaskUpdateInput
       const scheduleRuntime = getScheduleRuntime()
@@ -371,7 +388,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   })
 
-  ipcMain.handle('schedule:tasks:bulk', async (_, payload: unknown): Promise<ScheduleTasksBulkResult> => {
+  handleTrusted('schedule:tasks:bulk', async (_, payload: unknown): Promise<ScheduleTasksBulkResult> => {
     try {
       const input = parseIpcPayload('schedule:tasks:bulk', scheduleTasksBulkInputSchema, payload)
       const runtime = getScheduleRuntime()
@@ -382,7 +399,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   })
 
-  ipcMain.handle('schedule:task:delete', async (_, taskId: unknown): Promise<ScheduleTaskDeleteResult> => {
+  handleTrusted('schedule:task:delete', async (_, taskId: unknown): Promise<ScheduleTaskDeleteResult> => {
     try {
       const normalizedTaskId = parseIpcPayload('schedule:task:delete', streamIdSchema, taskId)
       const scheduleRuntime = getScheduleRuntime()
@@ -395,7 +412,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   })
 
-  ipcMain.handle('schedule:task:run', async (_, taskId: unknown): Promise<ScheduleRunResult> => {
+  handleTrusted('schedule:task:run', async (_, taskId: unknown): Promise<ScheduleRunResult> => {
     options.assertRendererRuntimeReady()
     const normalizedTaskId = parseIpcPayload('schedule:task:run', streamIdSchema, taskId)
     const scheduleRuntime = getScheduleRuntime()
@@ -403,14 +420,14 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return scheduleRuntime.runTask(normalizedTaskId)
   })
 
-  ipcMain.handle('daemon:status', async (): Promise<DaemonRuntimeStatus> =>
+  handleTrusted('daemon:status', async (): Promise<DaemonRuntimeStatus> =>
     getDaemonRuntime()?.status() ?? {
       items: [],
       powerSaveBlockerActive: false
     }
   )
 
-  ipcMain.handle('daemon:restart', async (_, payload: unknown): Promise<DaemonActionResult> => {
+  handleTrusted('daemon:restart', async (_, payload: unknown): Promise<DaemonActionResult> => {
     options.assertRendererRuntimeReady()
     const daemonId = parseIpcPayload('daemon:restart', streamIdSchema, payload)
     const daemonRuntime = getDaemonRuntime()
@@ -418,14 +435,14 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return daemonRuntime.restart(daemonId)
   })
 
-  ipcMain.handle('daemon:logs', async (_, payload: unknown): Promise<DaemonLogPage> => {
+  handleTrusted('daemon:logs', async (_, payload: unknown): Promise<DaemonLogPage> => {
     const request = parseIpcPayload('daemon:logs', daemonLogsPayloadSchema, payload)
     const daemonRuntime = getDaemonRuntime()
     if (!daemonRuntime) return { lines: [], eof: true }
     return daemonRuntime.readLogs(request.id, { cursor: request.cursor, limit: request.limit })
   })
 
-  ipcMain.handle('workflow:status', async (): Promise<WorkflowRuntimeStatus> =>
+  handleTrusted('workflow:status', async (): Promise<WorkflowRuntimeStatus> =>
     getWorkflowRuntime()?.status() ?? {
       runningWorkflowIds: [],
       nodeStatus: {},
@@ -435,7 +452,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   )
 
-  ipcMain.handle('workflow:run', async (_, workflowId: unknown, input?: unknown): Promise<WorkflowRunResult> => {
+  handleTrusted('workflow:run', async (_, workflowId: unknown, input?: unknown): Promise<WorkflowRunResult> => {
     options.assertRendererRuntimeReady()
     const normalizedId = parseIpcPayload('workflow:run', streamIdSchema, workflowId)
     const workflowRuntime = getWorkflowRuntime()
@@ -444,14 +461,14 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return workflowRuntime.runWorkflow(normalizedId, input)
   })
 
-  ipcMain.handle('workflow:stop', async (_, workflowId: unknown): Promise<WorkflowRunResult> => {
+  handleTrusted('workflow:stop', async (_, workflowId: unknown): Promise<WorkflowRunResult> => {
     const normalizedId = parseIpcPayload('workflow:stop', streamIdSchema, workflowId)
     const workflowRuntime = getWorkflowRuntime()
     if (!workflowRuntime) return { ok: false, message: 'Workflow runtime is not initialized.' }
     return workflowRuntime.stopWorkflow(normalizedId)
   })
 
-  ipcMain.handle('workflow:node:run', async (_, payload: unknown): Promise<WorkflowRunResult> => {
+  handleTrusted('workflow:node:run', async (_, payload: unknown): Promise<WorkflowRunResult> => {
     options.assertRendererRuntimeReady()
     const request = parseIpcPayload('workflow:node:run', workflowRunNodePayloadSchema, payload)
     const workflowRuntime = getWorkflowRuntime()
@@ -459,14 +476,14 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return workflowRuntime.runSingleNode(request.workflowId, request.nodeId)
   })
 
-  ipcMain.handle('workflow:node:test', async (_, payload: unknown): Promise<WorkflowNodeTestResult> => {
+  handleTrusted('workflow:node:test', async (_, payload: unknown): Promise<WorkflowNodeTestResult> => {
     const request = parseIpcPayload('workflow:node:test', workflowTestNodePayloadSchema, payload)
     const workflowRuntime = getWorkflowRuntime()
     if (!workflowRuntime) return { ok: false, message: 'Workflow runtime is not initialized.' }
     return workflowRuntime.testNode(request.workflowId, request.nodeId, request.mockJson)
   })
 
-  ipcMain.handle('workflow:approval:resolve', async (_, payload: unknown): Promise<{ ok: boolean }> => {
+  handleTrusted('workflow:approval:resolve', async (_, payload: unknown): Promise<{ ok: boolean }> => {
     options.assertRendererRuntimeReady()
     const request = parseIpcPayload('workflow:approval:resolve', workflowResolveApprovalPayloadSchema, payload)
     const workflowRuntime = getWorkflowRuntime()
@@ -474,12 +491,12 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return { ok: workflowRuntime.resolveApproval(request.token, request.decision) }
   })
 
-  ipcMain.handle('workflow:code:check', async (_, payload: unknown): Promise<WorkflowCodeCheckResult> => {
+  handleTrusted('workflow:code:check', async (_, payload: unknown): Promise<WorkflowCodeCheckResult> => {
     const request = parseIpcPayload('workflow:code:check', workflowCodeCheckPayloadSchema, payload)
     return checkWorkflowCode(request.language, request.code)
   })
 
-  ipcMain.handle(
+  handleTrusted(
     'claw:channel:mirror',
     async (_, payload: unknown) => {
       const request = parseIpcPayload('claw:channel:mirror', clawMirrorPayloadSchema, payload)
@@ -493,7 +510,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   )
 
-  ipcMain.handle(
+  handleTrusted(
     'claw:channel:mirror-to-feishu',
     async (_, payload: unknown) => {
       const request = parseIpcPayload('claw:channel:mirror-to-feishu', clawMirrorPayloadSchema, payload)
@@ -507,7 +524,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   )
 
-  ipcMain.handle(
+  handleTrusted(
     'claw:task:create-from-text',
     async (_, payload: unknown): Promise<ClawTaskFromTextResult> => {
       const request = parseIpcPayload(
@@ -532,7 +549,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   )
 
-  ipcMain.handle(
+  handleTrusted(
     'schedule:task:create-from-text',
     async (_, payload: unknown): Promise<ScheduleTaskFromTextResult> => {
       const request = parseIpcPayload(
@@ -553,16 +570,16 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   )
 
-  ipcMain.handle('personal-agent:im', async (event, payload: unknown) => {
-    assertTrustedWorkbenchSender(event, getMainWindow)
+  handleTrusted('personal-agent:im', async (_, payload: unknown) => {
+    const { imControlSchema } = await import('../personal-im-commands')
     const request = z.object({ action: z.enum(['start', 'poll', 'cancel', 'status', 'disconnect']),
       roomId: z.string().min(1).max(128), cardId: z.string().min(1).max(128),
-      attemptId: z.string().uuid().optional(), isLark: z.boolean().optional() }).strict().parse(payload)
+      attemptId: z.string().uuid().optional(), isLark: z.boolean().optional() }).strict().or(imControlSchema).or(z.object({ action: z.literal('progress'), connectionId: z.string().uuid(), roomId: z.string().min(1).max(128), cardId: z.string().min(1).max(128), progress: z.boolean() }).strict()).or(z.object({ action: z.literal('targets') }).strict()).parse(payload)
     const service = getClawRuntime()?.personalIm
     return service ? service.handle(request) : { status: 'error', message: 'Keep the Kun desktop open to connect IM' }
   })
 
-  ipcMain.handle(
+  handleTrusted(
     'claw:im-install:qrcode',
     async (_, payload: unknown) => {
       const request = parseIpcPayload(
@@ -577,7 +594,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   )
 
-  ipcMain.handle(
+  handleTrusted(
     'claw:im-install:poll',
     async (_, payload: unknown) => {
       const request = parseIpcPayload('claw:im-install:poll', clawImInstallPollPayloadSchema, payload)
@@ -588,7 +605,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   )
 
-  ipcMain.handle(
+  handleTrusted(
     'claw:im-install:telegram-token',
     async (_, payload: unknown) => {
       const request = parseIpcPayload(
@@ -600,12 +617,12 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     }
   )
 
-  ipcMain.handle('codex:auth:start', async (_, payload: unknown) => {
+  handleTrusted('codex:auth:start', async (_, payload: unknown) => {
     const proxyUrl = await resolveAuthProxyUrl(payload)
     return startCodexDeviceAuth({ fetcher: fetchWithOptionalProxy, proxyUrl })
   })
 
-  ipcMain.handle('codex:auth:poll', async (_, payload: unknown) => {
+  handleTrusted('codex:auth:poll', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'codex:auth:poll',
       z.object({
@@ -626,14 +643,14 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     })
   })
 
-  ipcMain.handle('codex:auth:browser', async (_, payload: unknown) => {
+  handleTrusted('codex:auth:browser', async (_, payload: unknown) => {
     const proxyUrl = await resolveAuthProxyUrl(payload)
     return startCodexBrowserAuth(async (url: string) => {
       await shell.openExternal(url)
     }, { fetcher: fetchWithOptionalProxy, proxyUrl })
   })
 
-  ipcMain.handle('grok:auth:browser', async (_, payload: unknown) => {
+  handleTrusted('grok:auth:browser', async (_, payload: unknown) => {
     const proxyUrl = await resolveAuthProxyUrl(payload)
     const result = await startGrokBrowserAuth(async (url: string) => {
       await shell.openExternal(url)
@@ -649,7 +666,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return result
   })
 
-  ipcMain.handle('grok:auth:browser:paste', async (_, payload: unknown) => {
+  handleTrusted('grok:auth:browser:paste', async (_, payload: unknown) => {
     const request = parseIpcPayload(
       'grok:auth:browser:paste',
       z.object({ code: z.string().min(1) }).strict(),
@@ -658,7 +675,7 @@ export function registerAppRuntimeIpcHandlers(options: RegisterAppIpcHandlersOpt
     return submitGrokBrowserAuthCode(request.code)
   })
 
-  ipcMain.handle('grok:auth:browser:cancel', async () => {
+  handleTrusted('grok:auth:browser:cancel', async () => {
     cancelGrokBrowserAuth()
     return { ok: true as const }
   })

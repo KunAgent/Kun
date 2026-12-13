@@ -96,13 +96,13 @@ export function isConversationWorkspacePath(path?: string, root?: string): boole
 
 // 仅供路径前缀比较:把 ~ 展开成 home(渲染层没有 node:os,这里用 window.kunGui.homeDir)。
 // 与主进程的 expandHomePath 行为一致;拿不到 homeDir 时退化为不展开,仍能匹配绝对路径。
-function expandHomeForMatch(value: string): string {
+export function expandHomeForMatch(value: string): string {
   if (!value.startsWith('~')) return value
   const home = typeof window !== 'undefined' && window.kunGui?.homeDir ? window.kunGui.homeDir : ''
   if (!home) return value
   if (value === '~') return home
   if (value.startsWith('~/') || value.startsWith('~\\')) {
-    return `${home}/${value.slice(2).replace(/\\/g, '/')}`
+    return `${home.replace(/[\\/]+$/, '')}/${value.slice(2).replace(/\\/g, '/')}`
   }
   return value
 }

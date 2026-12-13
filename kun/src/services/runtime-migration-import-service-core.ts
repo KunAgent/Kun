@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream } from 'node:fs'
 import { appendFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { AttachmentStore } from '../attachments/attachment-store.js'
@@ -20,7 +19,6 @@ import {
 import { ThreadSchema, type ThreadRecord } from '../contracts/threads.js'
 import { MemoryCreateRequest, MemoryRecord } from '../contracts/memory.js'
 import { AttachmentMetadata as AttachmentMetadataSchema, type AttachmentMetadata } from '../contracts/attachments.js'
-import type { AgentSession } from '../domain/session.js'
 import type { MemoryStore } from '../memory/memory-store.js'
 import type { ScopedMigrationMaintenanceLock } from '../ports/migration-maintenance-lock.js'
 import type { SessionStore } from '../ports/session-store.js'
@@ -33,7 +31,7 @@ import type { HistoryReferenceStore } from '../history/history-reference-store.j
 import { addHistoryMigrationReference, preflightHistoryReferences, parseHistoryMigrationState, importHistoryReferences, verifyHistoryReferences, rollbackHistoryReferences } from './runtime-migration-history-references.js'
 import { canonicalMemoryHash } from '../memory/memory-record-normalizer.js'
 
-import { MAX_IMPORT_RECORD_BYTES, MAX_IMPORT_RECORDS, MAX_IMPORT_CONTENT_BYTES, type ImportState, type PendingChunkedContent } from './runtime-migration-import-types.js'
+import { MAX_IMPORT_RECORD_BYTES, MAX_IMPORT_RECORDS, type ImportState, type PendingChunkedContent } from './runtime-migration-import-types.js'
 export { MAX_IMPORT_RECORD_BYTES, MAX_IMPORT_RECORDS, MAX_IMPORT_CONTENT_BYTES, type ImportState, type PendingChunkedContent, type ChunkedContentDescriptor } from './runtime-migration-import-types.js'
 
 export class RuntimeMigrationImportService {

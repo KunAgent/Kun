@@ -41,7 +41,7 @@ import {
 import { getActiveAgentApiKey, getKunRuntimeSettings } from './app-settings-kun'
 import { getModelProviderProfile, resolveModelProviderBaseUrl } from './app-settings-provider'
 import { resolveProviderEndpointBaseUrl } from './model-provider-endpoints'
-import { compactStrings } from './app-settings-normalizers'
+import { compactWorkspacePaths } from './app-settings-normalizers'
 import {
   PAPER_INTERPRET_TEMPLATE_MAX_CHARS,
   PAPER_PAPERS_DIR_MAX_CHARS
@@ -102,10 +102,6 @@ export function defaultWriteSelectionAssistSettings(): WriteSelectionAssistSetti
     prototypePrompt: '',
     quickActions: defaultWriteQuickActions()
   }
-}
-
-export function isBuiltinWriteQuickActionId(id: string): boolean {
-  return (WRITE_QUICK_ACTION_BUILTIN_IDS as readonly string[]).includes(id)
 }
 
 /**
@@ -531,7 +527,7 @@ export function normalizeWriteSettings(input: WriteSettingsPatchV1 | undefined):
     typeof source.activeWorkspaceRoot === 'string' && source.activeWorkspaceRoot.trim()
       ? source.activeWorkspaceRoot.trim()
       : defaultWorkspaceRoot
-  const workspaces = compactStrings([
+  const workspaces = compactWorkspacePaths([
     defaultWorkspaceRoot,
     activeWorkspaceRoot,
     ...(Array.isArray(source.workspaces) ? source.workspaces : [])

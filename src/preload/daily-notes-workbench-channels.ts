@@ -20,6 +20,7 @@ export const DAILY_NOTES_WORKBENCH_IPC = {
   workbenchRead: 'daily-notes:wb-read',
   workbenchSave: 'daily-notes:wb-save',
   workbenchRollover: 'daily-notes:wb-rollover',
+  workbenchMoveTask: 'daily-notes:wb-move-task',
   workbenchAppendTask: 'daily-notes:wb-append-task',
   workbenchSetDone: 'daily-notes:wb-set-done',
   workbenchGetTaskStatus: 'daily-notes:wb-task-status',

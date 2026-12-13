@@ -55,9 +55,7 @@ export function buildProviderModelImportEntries(
   catalogResult: ModelsDevCatalogResult
 ): ProviderModelImportEntry[] {
   const catalogModels = catalogResult.status === 'ok' ? catalogResult.models : []
-  const catalogById = new Map(
-    catalogModels.map((model) => [modelKey(model.id), model] as const)
-  )
+  const findCatalog = indexCatalogModels(catalogModels, catalogResult.status === 'ok' ? catalogResult.providerKey : undefined)
   const rows = new Map<string, {
     modelId: string
     sources: ProviderModelCatalogSource[]
@@ -92,7 +90,10 @@ export function buildProviderModelImportEntries(
     const modelId = rawId.trim()
     const key = modelKey(modelId)
     if (!key || rows.has(key)) continue
-    const catalog = catalogById.get(key)
+    const matchedCatalog = findCatalog(modelId)
+    const catalog = matchedCatalog && !matchedCatalog.providerKey && catalogResult.status === 'ok' && catalogResult.providerKey === 'google'
+      ? { ...matchedCatalog, providerKey: 'google' }
+      : matchedCatalog
     rows.set(key, {
       modelId,
       sources: catalog ? ['provider-api', 'models-dev'] : ['provider-api'],
@@ -204,7 +205,7 @@ export function enrichProviderModelProfiles(
   catalogModels: readonly ModelsDevCatalogModel[],
   discoveredAliases: Readonly<Record<string, readonly string[]>> = {}
 ): Record<string, ModelProviderModelProfileV1> {
-  const catalogById = new Map(catalogModels.map((model) => [modelKey(model.id), model] as const))
+  const findCatalog = indexCatalogModels(catalogModels)
   const aliasesById = new Map(
     Object.entries(discoveredAliases)
       .map(([modelId, aliases]) => [modelKey(modelId), normalizeAliases(aliases)] as const)
@@ -217,7 +218,7 @@ export function enrichProviderModelProfiles(
 
   for (const rawModelId of selectedChatModelIds) {
     const normalizedId = modelKey(rawModelId)
-    const catalog = catalogById.get(normalizedId)
+    const catalog = findCatalog(rawModelId)
     const aliases = aliasesById.get(normalizedId) ?? []
     if (!catalog && aliases.length === 0) continue
     const existingKey = profileKeyById.get(normalizedId)
@@ -419,6 +420,30 @@ function existingKeysFor(provider: ModelProviderProfileV1): Set<string> {
     existing.add(providerModelImportEntryKey(kind, modelKey(modelId)))
   }
   return existing
+}
+
+function indexCatalogModels(
+  catalogModels: readonly ModelsDevCatalogModel[],
+  fallbackProviderKey?: string
+): (modelId: string) => ModelsDevCatalogModel | undefined {
+  const byId = new Map<string, ModelsDevCatalogModel>()
+  const googleById = new Map<string, ModelsDevCatalogModel>()
+  for (const model of catalogModels) {
+    const key = modelKey(model.id)
+    if (!key) continue
+    byId.set(key, model)
+    if ((model.providerKey ?? fallbackProviderKey) === 'google') {
+      googleById.set(key, model)
+    }
+  }
+  return (modelId: string) => {
+    const key = modelKey(modelId)
+    if (!key) return undefined
+    const direct = byId.get(key)
+    if (direct) return direct
+    // Google's OpenAI-compatible /models endpoint returns `models/<id>`, while models.dev keys `google` by `<id>`.
+    return key.startsWith('models/') ? googleById.get(key.slice('models/'.length)) : undefined
+  }
 }
 
 function modelKey(modelId: string): string {

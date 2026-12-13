@@ -8,6 +8,8 @@ export type AntigravityQuotaLaunch = {
   command?: string
   executableIdentity: string
   env: NodeJS.ProcessEnv
+  /** Set when desktop proxy rules fail closed (e.g. SOCKS-only or split PAC rules). */
+  networkError?: string
 }
 
 type CliQuota = Pick<ProviderQuotaEntry, 'status' | 'metrics' | 'message'>
@@ -15,18 +17,52 @@ type CliQuota = Pick<ProviderQuotaEntry, 'status' | 'metrics' | 'message'>
 // Before 1.1.11, print mode could send /usage to a model as ordinary text.
 const MIN_READ_ONLY_USAGE_VERSION = '1.1.11'
 const USAGE_SUBCOMMAND_VERSION = '1.5.22'
+// Exceeds the 5s Windows owned-launcher readiness window and covers cold antivirus scans.
+export const ANTIGRAVITY_VERSION_TIMEOUT_MS = 10_000
+// agy spawns and tears down an embedded language server for every CLI invocation
+// (7-13s healthy baseline, slower on Windows cold starts and proxied networks).
+export const ANTIGRAVITY_QUOTA_TIMEOUT_MS = 45_000
+// After flushing a complete JSON report, give agy a short window to exit cleanly
+// before reclaiming lingering language-server / Windows Job descendants.
+export const ANTIGRAVITY_COMPLETE_EXIT_GRACE_MS = 1_500
 const MAX_METRICS = 24
 const SIGN_IN_REQUIRED: CliQuota = { status: 'missing_credentials', metrics: [],
   message: 'Sign in with Google in the official Antigravity CLI, then refresh quota.' }
+const VERIFY_ACCOUNT: CliQuota = { status: 'error', metrics: [],
+  message: 'Verify your Google account in Antigravity, then refresh quota.' }
+const INTERACTIVE_LOGIN_PATTERN = /\b(?:authentication required|not authenticated)\b/i
+const TIMEOUT_AUTH_PATTERN = /\b(?:authentication required|not authenticated|unauthenticated|invalid_grant|(?:please|must|need to)\s+(?:sign|log)[ -]?in|(?:sign|log)[ -]?in\s+required)\b/i
+const FAILURE_AUTH_PATTERN = /\b(?:authentication required|not authenticated|unauthenticated|invalid_grant|sign[ -]?in|log[ -]?in)\b/i
+const PROXY_ERROR_PATTERN = /\b(?:proxyconnect|407 proxy|proxy authentication required|bad proxy|invalid proxy|proxy (?:error|refused|timeout|timed out|failed|unreachable))\b/i
+const TLS_ERROR_PATTERN = /\b(?:x509:|tls handshake|ssl certificate|certificate (?:signed by unknown authority|verify failed|has expired|is not valid)|unable to verify the first certificate|self[- ]signed certificate)\b/i
+const NETWORK_ERROR_PATTERN = /\b(?:econnrefused|econnreset|etimedout|enetunreach|ehostunreach|enotfound|no such host|dial tcp|connectex|connection refused|connection reset|context deadline exceeded|i\/o timeout)\b/i
+const LAUNCHER_TIMEOUT_PATTERN = /windows owned launcher timed out|owned process guard did not become ready/i
+const RATE_LIMIT_PATTERN = /\b(?:429|too many requests|rate[- ]?limit(?:ed| exceeded)?|resource[_ ]exhausted)\b/i
+const ACTIVE_PROXY_ENV_KEYS = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'GRPC_PROXY_EXP', 'GRPC_PROXY'])
 
 export async function readAntigravityCliQuota(
   launch: AntigravityQuotaLaunch,
   spawn: SpawnCaptured = spawnCaptured
 ): Promise<CliQuota> {
+  if (launch.networkError) return { status: 'error', metrics: [], message: launch.networkError }
   if (!launch.command) return { status: 'unsupported', metrics: [], message: 'Install the official Antigravity CLI to read quota.' }
   const options = { cwd: tmpdir(), env: { ...launch.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } }
-  const versionResult = await spawn(launch.command, ['--version'], { ...options, timeoutMs: 4_000 })
-  if (versionResult.timedOut) return { status: 'error', metrics: [], message: 'Checking the Antigravity CLI version timed out.' }
+  const versionSeconds = Math.round(ANTIGRAVITY_VERSION_TIMEOUT_MS / 1_000)
+  const versionResult = await spawn(launch.command, ['--version'], {
+    ...options, timeoutMs: ANTIGRAVITY_VERSION_TIMEOUT_MS
+  }).catch(() => undefined)
+  if (!versionResult) {
+    return { status: 'error', metrics: [], message: 'The Antigravity CLI could not be started to check its version.' }
+  }
+  if (versionResult.timedOut) {
+    return { status: 'error', metrics: [],
+      message: `Checking the Antigravity CLI version timed out after ${versionSeconds}s. The CLI may still be cold-starting or blocked by security software; retry in a moment.` }
+  }
+  if (versionResult.exitCode === null) {
+    return LAUNCHER_TIMEOUT_PATTERN.test(versionResult.stderr)
+      ? { status: 'error', metrics: [], message: 'The Antigravity CLI process did not finish starting while checking its version (cold start or launcher timeout). Retry in a moment.' }
+      : { status: 'error', metrics: [], message: 'The Antigravity CLI could not be started to check its version.' }
+  }
   const version = versionResult.exitCode === 0 && semver.valid(versionResult.stdout.trim())
   if (!version || semver.lt(version, MIN_READ_ONLY_USAGE_VERSION)) {
     return { status: 'unsupported', metrics: [], message: 'Update the official Antigravity CLI to read quota.' }
@@ -34,26 +70,123 @@ export async function readAntigravityCliQuota(
   const args = semver.gte(version, USAGE_SUBCOMMAND_VERSION)
     ? ['usage', '--json']
     : ['--output-format', 'json', '--print', '/usage']
-  const loginPrompt = new AbortController()
-  const result = await spawn(launch.command, args, { ...options, timeoutMs: 12_000, signal: loginPrompt.signal,
-    // Older CLIs wait for login in print mode when the user is signed out.
-    onStderr: (stderr) => { if (/authentication required/i.test(stderr)) loginPrompt.abort() }
-  }).catch(() => undefined)
-  if (loginPrompt.signal.aborted) return SIGN_IN_REQUIRED
+  const stop = new AbortController()
+  let stopReason: 'login' | 'complete' | undefined
+  let earlyMetrics: ProviderQuotaMetric[] | undefined
+  let exitGraceTimer: ReturnType<typeof setTimeout> | undefined
+  const clearExitGrace = (): void => {
+    if (!exitGraceTimer) return
+    clearTimeout(exitGraceTimer)
+    exitGraceTimer = undefined
+  }
+  let result: Awaited<ReturnType<SpawnCaptured>> | undefined
+  try {
+    result = await spawn(launch.command, args, {
+      ...options,
+      timeoutMs: ANTIGRAVITY_QUOTA_TIMEOUT_MS,
+      signal: stop.signal,
+      onStdout: (stdout) => {
+        if (earlyMetrics || !stdout.trimEnd().endsWith('}')) return
+        const parsed = parseAntigravityCliQuota(parseReport(stdout))
+        if (!parsed.length) return
+        earlyMetrics = parsed
+        exitGraceTimer = setTimeout(() => {
+          if (stop.signal.aborted) return
+          stopReason = 'complete'
+          stop.abort()
+        }, ANTIGRAVITY_COMPLETE_EXIT_GRACE_MS)
+        exitGraceTimer.unref?.()
+      },
+      // Older CLIs wait for login in print mode when the user is signed out.
+      onStderr: (stderr) => {
+        if (stop.signal.aborted || !INTERACTIVE_LOGIN_PATTERN.test(stderr)) return
+        clearExitGrace()
+        stopReason = 'login'
+        stop.abort()
+      }
+    }).catch(() => undefined)
+  } finally {
+    clearExitGrace()
+  }
+  if (stopReason === 'login') return SIGN_IN_REQUIRED
+  if (stopReason === 'complete' && earlyMetrics?.length) return { status: 'available', metrics: earlyMetrics }
   if (!result) return { status: 'error', metrics: [], message: 'The Antigravity CLI could not be started to read quota.' }
-  if (result.timedOut) return { status: 'error', metrics: [], message: 'The Antigravity CLI quota request timed out.' }
 
   const report = parseReport(result.stdout)
-  const failure = `${stringValue(report?.error)}\n${result.stderr}`
-  if (result.exitCode !== 0 || report?.status === 'ERROR') {
-    if (/verify your account/i.test(failure)) return { status: 'error', metrics: [], message: 'Verify your Google account in Antigravity, then refresh quota.' }
-    if (/authentication required|not authenticated|sign[ -]?in|log[ -]?in/i.test(failure)) return SIGN_IN_REQUIRED
-    return { status: 'error', metrics: [], message: 'The Antigravity CLI could not read quota. Check its connection and try again.' }
-  }
   const metrics = parseAntigravityCliQuota(report)
+  const failure = `${stringValue(report?.error)}\n${result.stderr}`
+  if (result.timedOut) {
+    // A complete quota report printed before agy finished shutting down still counts.
+    if (metrics.length) return { status: 'available', metrics }
+    return diagnoseTimeout(launch.env, failure)
+  }
+  if (result.exitCode !== 0 || report?.status === 'ERROR') {
+    return diagnoseFailure(failure)
+  }
   return metrics.length ? { status: 'available', metrics } : {
     status: 'error', metrics: [], message: 'The Antigravity CLI returned no usable quota windows.'
   }
+}
+
+function hasActiveProxyEnv(env: NodeJS.ProcessEnv): boolean {
+  return Object.entries(env).some(([key, value]) =>
+    ACTIVE_PROXY_ENV_KEYS.has(key.toUpperCase()) && Boolean(value?.trim())
+  )
+}
+
+function diagnoseTimeout(env: NodeJS.ProcessEnv, failure: string): CliQuota {
+  if (/verify your account/i.test(failure)) return VERIFY_ACCOUNT
+  if (TIMEOUT_AUTH_PATTERN.test(failure)) return SIGN_IN_REQUIRED
+  const seconds = Math.round(ANTIGRAVITY_QUOTA_TIMEOUT_MS / 1_000)
+  const proxyConfigured = hasActiveProxyEnv(env)
+  if (PROXY_ERROR_PATTERN.test(failure)) {
+    return { status: 'error', metrics: [],
+      message: `The Antigravity CLI quota request timed out after ${seconds}s while connecting through the proxy. Verify your proxy is running and retry.` }
+  }
+  if (TLS_ERROR_PATTERN.test(failure)) {
+    return { status: 'error', metrics: [],
+      message: `The Antigravity CLI quota request timed out after ${seconds}s due to a TLS/certificate error. Check your proxy or CA certificate settings and retry.` }
+  }
+  if (LAUNCHER_TIMEOUT_PATTERN.test(failure)) {
+    return { status: 'error', metrics: [],
+      message: `The Antigravity CLI quota request timed out after ${seconds}s while starting the CLI process (cold start or launcher timeout). Retry once the system is idle.` }
+  }
+  if (NETWORK_ERROR_PATTERN.test(failure)) {
+    return { status: 'error', metrics: [],
+      message: proxyConfigured
+        ? `The Antigravity CLI quota request timed out after ${seconds}s while reaching Google services (proxy configured). Check that your proxy forwards Google traffic and retry.`
+        : `The Antigravity CLI quota request timed out after ${seconds}s while reaching Google services (no proxy detected in CLI environment). Check your network or system/environment proxy settings and retry.` }
+  }
+  return { status: 'error', metrics: [],
+    message: proxyConfigured
+      ? `The Antigravity CLI quota request timed out after ${seconds}s (proxy configured). The CLI language server may still be cold-starting, or the proxy may not be forwarding Google requests. Retry or run \`agy usage\` in a terminal.`
+      : `The Antigravity CLI quota request timed out after ${seconds}s (no proxy detected in CLI environment). This can happen during CLI cold start or when a system/environment proxy is required to reach Google services. Retry or verify your proxy settings.` }
+}
+
+function diagnoseFailure(failure: string): CliQuota {
+  if (/verify your account/i.test(failure)) return VERIFY_ACCOUNT
+  if (FAILURE_AUTH_PATTERN.test(failure)) return SIGN_IN_REQUIRED
+  if (LAUNCHER_TIMEOUT_PATTERN.test(failure)) {
+    return { status: 'error', metrics: [],
+      message: 'The Antigravity CLI process did not finish starting (cold start or launcher timeout). Retry once the system is idle.' }
+  }
+  if (PROXY_ERROR_PATTERN.test(failure)) {
+    return { status: 'error', metrics: [],
+      message: 'The Antigravity CLI could not read quota because the proxy connection failed. Check your proxy configuration and try again.' }
+  }
+  if (TLS_ERROR_PATTERN.test(failure)) {
+    return { status: 'error', metrics: [],
+      message: 'The Antigravity CLI could not read quota due to a TLS/certificate error. Check your proxy or CA certificate settings and try again.' }
+  }
+  if (NETWORK_ERROR_PATTERN.test(failure)) {
+    return { status: 'error', metrics: [],
+      message: 'The Antigravity CLI could not reach Google services to read quota. Check your network or proxy settings and try again.' }
+  }
+  if (RATE_LIMIT_PATTERN.test(failure)) {
+    return { status: 'error', metrics: [],
+      message: 'The Antigravity CLI quota request was rate-limited. Wait a moment and try again.' }
+  }
+  return { status: 'error', metrics: [], message: 'The Antigravity CLI could not read quota. Check its connection and try again.' }
 }
 
 function parseReport(stdout: string) {

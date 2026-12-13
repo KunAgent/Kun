@@ -7,6 +7,7 @@ const { tmpdir } = require('node:os')
 const { dirname, join } = require('node:path')
 const test = require('node:test')
 const { buildApp, outputs } = require('./build-app.cjs')
+const { buildServiceManagerHelper } = require('./build-service-manager-helper.cjs')
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'kun-build-reuse-'))
@@ -37,6 +38,14 @@ test('an unchanged second build reuses all verified outputs without executing th
   const stamp = JSON.parse(readFileSync(join(f.root, '.cache/app-build.json'), 'utf8'))
   assert.match(stamp.input, /^[a-f0-9]{64}$/)
   assert.match(stamp.output, /^[a-f0-9]{64}$/)
+})
+
+test('a production POSIX helper build fails clearly without Cargo; Windows does not need Cargo', () => {
+  const env = { CARGO: join(tmpdir(), 'nonexistent-kun-cargo', 'cargo') }
+  for (const platform of ['darwin', 'linux']) {
+    assert.throws(() => buildServiceManagerHelper({ platform, env, optional: false }), /Cargo is required to build the bundled kun-service-manager helper/)
+  }
+  assert.doesNotThrow(() => buildServiceManagerHelper({ platform: 'win32', env, optional: false }))
 })
 
 test('only emitted workspace outputs are required; the source-only scaffold CLI has no dist', () => {

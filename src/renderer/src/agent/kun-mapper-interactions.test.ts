@@ -1,19 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import {
-  chatBlockFromItem,
-  dispatchKunRuntimeEvent,
-  dispatchKunRuntimeEvents,
-  mergeChatBlocks,
-  runtimeProjectionActionsFromEvent,
-  threadFromCore
-} from './kun-mapper'
-import type { CoreRuntimeEventJson, CoreTurnItemJson } from './kun-contract'
-import type { ThreadErrorOptions, ThreadEventSink } from './types'
-import {
-  PRESENTATION_STUDIO_EXTENSION_ID,
-  presentationStudioCanonicalToolId,
-  presentationStudioModelAlias
-} from '@shared/presentation-artifact'
+import { chatBlockFromItem, dispatchKunRuntimeEvent, mergeChatBlocks } from './kun-mapper'
+import type { CoreTurnItemJson } from './kun-contract'
+import type { ThreadEventSink } from './types'
 
 function makeSink(): ThreadEventSink {
   return {
@@ -138,7 +126,7 @@ describe('component prototype mapping', () => {
     }, sink, async () => undefined)
 
     expect(captured).toMatchObject({
-      itemId: 'tool_call_component',
+      itemId: chatBlockFromItem(item('running'))!.id,
       status: 'running',
       meta: {
         toolName: 'design_component',
@@ -602,9 +590,11 @@ describe('tool block merging', () => {
     expect(blocks).toHaveLength(1)
     expect(blocks[0]).toMatchObject({
       kind: 'tool',
-      id: 'tool_call_1',
+      turnId: 'turn_1',
       status: 'success',
       meta: {
+        callId: 'call_1',
+        sourceItemIds: ['item_call', 'item_result'],
         sourceItemKind: 'tool_result'
       }
     })

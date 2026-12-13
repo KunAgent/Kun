@@ -1,4 +1,5 @@
-import { lstat, mkdir, readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { lstat, mkdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { atomicWriteFile } from '../adapters/file/atomic-write.js'
 import { isPathBelowDirectory } from '../adapters/file/path-containment.js'
@@ -45,6 +46,9 @@ export function isResearchArtifactRelativeFile(relativePath: string): boolean {
 export type ResearchArtifactSyncResult = {
   artifactPath: string
   synced: boolean
+  contentVerified?: boolean
+  /** Git-format SHA-256 blob ID of the exact copied bytes. */
+  verifiedOid?: string
   source: 'worktree_file' | 'fallback_summary' | 'none'
   unexpectedSourceFiles: string[]
   error?: string
@@ -86,7 +90,7 @@ export async function syncResearchArtifact(input: {
     }
   }
 
-  let content: string | null = null
+  let content: Buffer | undefined
   let source: ResearchArtifactSyncResult['source'] = 'none'
 
   if (input.worktreePath && resolve(input.worktreePath) !== resolve(input.sourceRoot)) {
@@ -104,7 +108,11 @@ export async function syncResearchArtifact(input: {
         }
       }
       if (statResult?.isFile()) {
-        content = await readFile(srcPath, 'utf8')
+        const [workspace, actual] = await Promise.all([realpath(input.worktreePath), realpath(srcPath)])
+        if (actual !== resolve(workspace, artifactPath) || workspace === await realpath(input.sourceRoot)) {
+          return { artifactPath, synced: false, source: 'none', unexpectedSourceFiles, error: 'Research artifact escapes the worktree' }
+        }
+        content = await readFile(actual)
         source = 'worktree_file'
       }
     }
@@ -115,17 +123,32 @@ export async function syncResearchArtifact(input: {
     }
   }
 
-  if (content === null && input.summary?.trim()) {
-    content = `# ${input.title.trim()}\n\n${input.summary.trim()}\n`
+  if (!content?.toString('utf8').trim() && input.summary?.trim()) {
+    content = Buffer.from(`# ${input.title.trim()}\n\n${input.summary.trim()}\n`)
     source = 'fallback_summary'
   }
 
-  if (content === null) {
+  if (!content || !content.toString('utf8').trim()) {
     return { artifactPath, synced: false, source: 'none', unexpectedSourceFiles }
   }
 
-  await mkdir(dirname(destPath), { recursive: true })
-  const destStat = await lstat(destPath).catch(() => null)
+  const canonicalSource = await realpath(input.sourceRoot)
+  const parent = dirname(artifactPath)
+  let safeParent = canonicalSource
+  for (const segment of parent.split(/[\\/]+/)) {
+    safeParent = resolve(safeParent, segment)
+    await mkdir(safeParent).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error
+    })
+    if (!(await lstat(safeParent)).isDirectory()) {
+      return { artifactPath, synced: false, source: 'none', unexpectedSourceFiles, error: 'Destination research directory is not a real directory' }
+    }
+  }
+  const canonicalDestination = resolve(canonicalSource, artifactPath)
+  const destStat = await lstat(canonicalDestination).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    return undefined
+  })
   if (destStat?.isSymbolicLink()) {
     return {
       artifactPath,
@@ -135,6 +158,12 @@ export async function syncResearchArtifact(input: {
       error: 'Destination research artifact path is a symbolic link'
     }
   }
-  await atomicWriteFile(destPath, content, { durable: true, allowDirectWriteFallback: false })
-  return { artifactPath, synced: true, source, unexpectedSourceFiles }
+  await atomicWriteFile(canonicalDestination, content, { durable: true, allowDirectWriteFallback: false })
+  const copied = await readFile(canonicalDestination).catch(() => null)
+  if (!copied?.equals(content) || await realpath(canonicalDestination).catch(() => undefined) !== canonicalDestination) {
+    return { artifactPath, synced: false, source, unexpectedSourceFiles, error: 'Could not verify copied research content' }
+  }
+  const contentVerified = source === 'worktree_file'
+  return { artifactPath, synced: true, contentVerified, source, unexpectedSourceFiles,
+    ...(contentVerified ? { verifiedOid: createHash('sha256').update(`blob ${content.length}\0`).update(content).digest('hex') } : {}) }
 }

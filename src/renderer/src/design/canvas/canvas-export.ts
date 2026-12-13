@@ -9,6 +9,7 @@ import {
   type CanvasShape,
   type Rect
 } from './canvas-types'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export type CanvasExportFormat = 'svg' | 'png'
 
@@ -96,10 +97,6 @@ export function canvasRasterScale(bounds: Pick<Rect, 'width' | 'height'>): numbe
 function safeFileName(value: string): string {
   const normalized = value.replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '')
   return normalized || 'kun-whiteboard'
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 export function extractCanvasAgentExportRequest(value: unknown): CanvasAgentExportRequest | null {

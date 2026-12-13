@@ -16,24 +16,8 @@
  *   the verbatim source slice so escapes inside the brackets survive.
  */
 import { findAndReplace } from 'mdast-util-find-and-replace'
-import type { Node, Parent } from 'unist'
+import type { Node } from 'unist'
 import type { PhrasingContent, RootContent, Text } from 'mdast'
-
-export type WorkCalloutNode = Parent & {
-  type: 'callout'
-  calloutType: string
-  calloutTypeRaw: string
-  title?: string
-}
-
-export type WorkWikiLinkNode = Node & {
-  type: 'wikiLink'
-  raw: string
-  target: string
-  heading?: string
-  alias?: string
-  embed: boolean
-}
 
 type LooseParent = {
   type: string

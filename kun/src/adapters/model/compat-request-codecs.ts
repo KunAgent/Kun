@@ -11,6 +11,7 @@ export const COMPAT_HISTORY_CONTEXT = Symbol('compat-history-context')
 export const COMPAT_ANTHROPIC_THINKING = Symbol('compat-anthropic-thinking')
 export const COMPAT_TOOL_RESULT_ERROR = Symbol('compat-tool-result-error')
 export const COMPAT_RESPONSES_REASONING = Symbol('compat-responses-reasoning')
+export const COMPAT_GEMINI_THOUGHT_SIGNATURE = Symbol('compat-gemini-thought-signature')
 
 export type CompatChatMessage = {
   role: 'system' | 'user' | 'assistant' | 'tool'
@@ -33,6 +34,9 @@ export type CompatChatMessage = {
      * chat-completions body.
      */
     [COMPAT_RESPONSES_REASONING]?: Array<Record<string, unknown>>
+    /** Opaque Gemini thought signature lifted into extra_content only on the official Gemini OpenAI host. */
+    [COMPAT_GEMINI_THOUGHT_SIGNATURE]?: string
+    extra_content?: { google: { thought_signature: string } }
   }>
 }
 
@@ -41,6 +45,22 @@ export type CompatChatMessageContentPart =
   | { type: 'image_url'; image_url: { url: string } }
 
 type ReasoningCapability = ModelCapabilityMetadata['reasoning']
+
+// Scope guidance to this request, never to saved history or subsequent turns.
+function persistentInstructions({ request, reasoning }: CompatRequestCodecInput): string {
+  const guidance = 'Persistent mode: keep working on the requested task through recoverable setbacks. ' +
+    'Try alternative approaches, verify the result against the user’s requirements and fix remaining gaps. ' +
+    'Finish when verified or genuinely blocked. Respect all permission, plan, runtime and stop limits.'
+  const budget = reasoning?.persistentBudget
+  if (!budget) return guidance
+  const start = Date.parse(request.persistentTurnStartedAt ?? '')
+  if (!Number.isFinite(start)) return guidance
+  const interval = (budget.refreshSeconds ?? 0) * 1000
+  const elapsed = Math.max(0, Date.now() - start)
+  const renewed = interval ? Math.floor(elapsed / interval) * interval : 0
+  const deadline = new Date(start + renewed + budget.seconds * 1000)
+  return Number.isFinite(deadline.getTime()) ? `${guidance} Task deadline: ${deadline.toISOString()}.` : guidance
+}
 
 export type CompatRequestCodecInput = {
   request: ModelRequest
@@ -57,7 +77,7 @@ export type CompatRequestCodecInput = {
   maxTokens?: number
   isCodex: boolean
   isCodexLite: boolean
-  serviceTiers?: readonly ('priority' | 'flex')[]
+  serviceTiers?: readonly ('priority' | 'flex' | 'ultrafast')[]
   codexNativeImageGeneration: boolean
   /**
    * Drop function_call/tool-result rounds that carry no replayable reasoning
@@ -89,7 +109,7 @@ export type CompatRequestCodecDeps = {
   responsesReasoning: (
     effort: string | undefined,
     reasoning: ReasoningCapability,
-    options: { maxEffort: 'high' | 'xhigh'; includeSummary: boolean }
+    options: { maxEffort: 'high' | 'xhigh'; includeSummary: boolean; isCodex: boolean }
   ) => Record<string, unknown> | null
   applyAnthropicReasoning: (
     body: Record<string, unknown>,
@@ -146,19 +166,20 @@ export class CompatRequestCodecs {
   }
 
   private chatCompletions(input: CompatRequestCodecInput): Record<string, unknown> {
+    const nativeDeepSeekHost = isDeepSeekHost(input.baseUrl)
+    const geminiOpenAiHost = isGeminiOpenAiHost(input.baseUrl)
+    const projectedMessages = this.deps.splitOpenAiMessages(input.messages)
     const body: Record<string, unknown> = {
       model: input.wireModel ?? input.model,
       stream: input.stream,
-      messages: this.deps.splitOpenAiMessages(input.messages),
+      messages: geminiOpenAiHost ? attachGeminiThoughtSignatures(projectedMessages) : projectedMessages,
       ...((input.request.gatewayRouting || input.request.paperReadOnly ||
-        (input.request.googleWorkspaceData && !isDeepSeekHost(input.baseUrl))) ? { store: false } : {})
+        (input.request.googleWorkspaceData && !nativeDeepSeekHost)) ? { store: false } : {})
     }
     if (input.maxTokens !== undefined) body.max_tokens = input.maxTokens
     applySamplingParams(body, input)
     if (input.request.responseFormat === 'json_object') body.response_format = { type: 'json_object' }
     if (input.stream && input.includeStreamUsage !== false) body.stream_options = { include_usage: true }
-    const nativeDeepSeekHost = isDeepSeekHost(input.baseUrl)
-    const geminiOpenAiHost = isGeminiOpenAiHost(input.baseUrl)
     const includeThinking = !isAzureOpenAiEndpoint(input.baseUrl) && !geminiOpenAiHost
     const requiredToolChoice = namedToolChoice(input)
     // DeepSeek V4 can call tools while thinking, but its Chat Completions API
@@ -216,6 +237,14 @@ export class CompatRequestCodecs {
       .map((message) => this.deps.plainText(message.content).trim())
       .filter(Boolean)
       .join('\n\n')
+    const reasoning = this.deps.responsesReasoning(
+      input.request.reasoningEffort,
+      input.reasoning,
+      { maxEffort: input.isCodex ? 'xhigh' : 'high', includeSummary: input.isCodex, isCodex: input.isCodex }
+    )
+    if (input.isCodex && input.request.reasoningEffort === 'persistent' && reasoning?.effort === 'disabled') {
+      instructions = [instructions, persistentInstructions(input)].filter(Boolean).join('\n\n')
+    }
     // Responses otherwise tries to strict-normalize schemas (making optional
     // fields required), which can make discriminated action unions unsatisfiable.
     // Keep the canonical schemas; ToolHost still validates arguments locally.
@@ -246,7 +275,7 @@ export class CompatRequestCodecs {
       model: input.wireModel ?? input.model,
       stream: input.stream,
       input: input.isCodexLite ? [...litePrefix, ...responseInput] : responseInput,
-      ...((input.request.gatewayRouting || input.request.paperReadOnly || input.request.googleWorkspaceData) ? { store: false } : {}),
+      ...((input.request.gatewayRouting || input.request.privateModelUtility || input.request.paperReadOnly || input.request.googleWorkspaceData) ? { store: false } : {}),
       ...(input.isCodexLite
         ? {
             store: false,
@@ -266,20 +295,16 @@ export class CompatRequestCodecs {
         : {})
     }
     if (input.maxTokens !== undefined && !input.isCodex) body.max_output_tokens = input.maxTokens
+    const serviceTier = input.request.serviceTier
     if (
       input.isCodex &&
-      input.request.serviceTier === 'priority' &&
-      input.serviceTiers?.includes('priority')
+      (serviceTier === 'priority' || serviceTier === 'ultrafast') &&
+      input.serviceTiers?.includes(serviceTier)
     ) {
-      body.service_tier = 'priority'
+      body.service_tier = serviceTier
     }
     applySamplingParams(body, input)
     if (input.request.responseFormat === 'json_object') body.text = { format: { type: 'json_object' } }
-    const reasoning = this.deps.responsesReasoning(
-      input.request.reasoningEffort,
-      input.reasoning,
-      { maxEffort: input.isCodex ? 'xhigh' : 'high', includeSummary: input.isCodex }
-    )
     if (reasoning || input.isCodexLite) {
       body.reasoning = input.isCodexLite ? { ...(reasoning ?? {}), context: 'all_turns' } : reasoning!
     }
@@ -288,7 +313,7 @@ export class CompatRequestCodecs {
     // when the resolved model advertises no explicit reasoning control.
     if (input.isCodex) body.include = ['reasoning.encrypted_content']
     if (!input.isCodexLite && responseTools.length) body.tools = responseTools
-    if (!input.request.gatewayRouting && !input.isCodexLite && input.isCodex && input.codexNativeImageGeneration) {
+    if (!input.request.gatewayRouting && !input.request.privateModelUtility && !input.isCodexLite && input.isCodex && input.codexNativeImageGeneration) {
       body.tools = [...((body.tools ?? []) as Record<string, unknown>[]), { type: 'image_generation' }]
     }
     if (!input.isCodexLite && input.request.parallelToolCalls !== undefined && input.tools.length) body.parallel_tool_calls = input.request.parallelToolCalls
@@ -401,6 +426,24 @@ function isAzureOpenAiEndpoint(baseUrl: string): boolean {
   } catch {
     return /\.openai\.azure\.com\b|\.cognitiveservices\.azure\.com\b/i.test(baseUrl)
   }
+}
+
+function attachGeminiThoughtSignatures(messages: CompatChatMessage[]): CompatChatMessage[] {
+  let changed = false
+  const mapped = messages.map((message) => {
+    if (!message.tool_calls?.some((call) => call[COMPAT_GEMINI_THOUGHT_SIGNATURE])) return message
+    changed = true
+    return {
+      ...message,
+      tool_calls: message.tool_calls.map((call) => {
+        const signature = call[COMPAT_GEMINI_THOUGHT_SIGNATURE]
+        return signature
+          ? { ...call, extra_content: { google: { thought_signature: signature } } }
+          : call
+      })
+    }
+  })
+  return changed ? mapped : messages
 }
 
 function isThinkingProducerModel(model: string): boolean {

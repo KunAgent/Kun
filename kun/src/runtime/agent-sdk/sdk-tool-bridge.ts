@@ -16,6 +16,7 @@
  */
 import { z } from 'zod'
 import type { SdkApi, SdkMcpServerInstance } from './sdk-protocol.js'
+import { asRecord } from '../../shared/value-utils.js'
 
 /** Structural view of a kun LocalTool (decoupled from kun's tool internals). */
 export interface BridgeableTool {
@@ -209,12 +210,6 @@ function jsonSchemaToZodValue(value: unknown, depth = 0): z.ZodTypeAny {
       base = z.any()
   }
   return typeof prop.description === 'string' ? base.describe(prop.description) : base
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 function asStringArray(value: unknown): string[] {

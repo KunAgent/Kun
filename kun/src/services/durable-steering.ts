@@ -136,12 +136,20 @@ export async function admitDurableSteering(service: TurnService, input: DurableS
  * Returns the guidance this call delivered, in admission order.
  */
 export async function flushDurableSteering(service: TurnService, threadId: string, turnId: string): Promise<SteeringEntry[]> {
+  const { threadStore: store, steering } = service['deps']
+  const read = () => store.getMetadata?.(threadId) ?? store.get(threadId)
+  // Model steps normally have nothing to flush. The in-memory flag alone
+  // cannot rule out persisted receipts after recovery. Never clear it from
+  // an unlocked snapshot: an admission may have started during the read.
+  if (!steering.hasDurablePending(turnId)) {
+    const snapshot = await read()
+    const turn = snapshot?.turns.find((entry) => entry.id === turnId)
+    if (!turn?.steeringDeliveries?.some((entry) => !entry.delivered) &&
+      !steering.hasDurablePending(turnId)) return []
+  }
   const delivered: SteeringEntry[] = []
   await service['withQueueDataMutation'](threadId, async () => {
-    // Every settle checks this; only steering fields are read, so avoid
-    // hydrating (and over Manager HTTP, downloading) the whole item history.
-    const store = service['deps'].threadStore
-    const thread = await (store.getMetadata?.(threadId) ?? store.get(threadId))
+    const thread = await read()
     const turn = thread?.turns.find((entry) => entry.id === turnId)
     if (!thread || !turn) { service['deps'].steering.clearDurablePending(turnId); return }
     for (const entry of turn.steeringDeliveries ?? []) {

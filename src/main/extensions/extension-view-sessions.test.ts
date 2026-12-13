@@ -410,7 +410,50 @@ describe('ExtensionViewSessionRegistry', () => {
 
     webContentsCreated?.({} as never, existingWorkbench as never)
     expect(on).toHaveBeenCalledTimes(3)
-    expect(setWindowOpenHandler).toHaveBeenCalledOnce()
+    expect(setWindowOpenHandler).not.toHaveBeenCalled()
+  })
+
+  it('preserves window setWindowOpenHandler and installs a deny-by-default handler only for webviews', () => {
+    const registry = new ExtensionViewSessionRegistry()
+    let webContentsCreated: ((...args: never[]) => void) | undefined
+    installWebviewSecurityGuards({
+      app: {
+        on: vi.fn((_event: string, listener: (...args: never[]) => void) => {
+          webContentsCreated = listener
+        })
+      } as never,
+      sessions: registry,
+      extensionPreloadPath: '/kun/extension-view.cjs',
+      assertExtensionPartitionPrepared: vi.fn(),
+      isPreparedExtensionNavigation: () => false,
+      isTrustedWorkbench: () => true,
+      isAllowedDevPreviewUrl: (url) => url === 'http://127.0.0.1:4173/app',
+      isAuthorizedPrototypeFileUrl: () => false
+    })
+
+    const mainWindowContents = {
+      id: 10,
+      on: vi.fn(),
+      setWindowOpenHandler: vi.fn(),
+      getType: () => 'window'
+    }
+    webContentsCreated?.({} as never, mainWindowContents as never)
+    expect(mainWindowContents.setWindowOpenHandler).not.toHaveBeenCalled()
+
+    let webviewOpenHandler: ((details: { url: string }) => { action: string }) | undefined
+    const webviewContents = {
+      id: 25,
+      on: vi.fn(),
+      setWindowOpenHandler: vi.fn((handler: (details: { url: string }) => { action: string }) => {
+        webviewOpenHandler = handler
+      }),
+      getType: () => 'webview'
+    }
+    webContentsCreated?.({} as never, webviewContents as never)
+    webContentsCreated?.({} as never, webviewContents as never)
+    expect(webviewContents.setWindowOpenHandler).toHaveBeenCalledOnce()
+    expect(webviewOpenHandler?.({ url: 'https://evil.example' })).toEqual({ action: 'deny' })
+    expect(webviewOpenHandler?.({ url: 'http://127.0.0.1:4173/app' })).toEqual({ action: 'allow' })
   })
 
   it('denies and disposes the View Session when isolated protocol setup fails', () => {

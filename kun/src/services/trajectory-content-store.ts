@@ -12,13 +12,13 @@ import {
 import { applyPosixMode } from '../security/posix-permissions.js'
 import { redactBrowserUseDebugContent } from './llm-debug-recorder-support.js'
 import { redactModelTraceValues } from './model-request-trace-safety.js'
+import { isRecord } from '../shared/value-utils.js'
 
 const compress = promisify(brotliCompress)
 const decompress = promisify(brotliDecompress)
 
 export const TRAJECTORY_MAX_TOTAL_DETAIL_BYTES = 512 * 1024 * 1024
 export const TRAJECTORY_MAX_THREAD_DETAIL_BYTES = 64 * 1024 * 1024
-export const TRAJECTORY_INLINE_PREVIEW_BYTES = 16 * 1024
 export const TRAJECTORY_SEARCH_PREVIEW_BYTES = 2 * 1024
 export const TRAJECTORY_MAX_BLOB_BYTES = 8 * 1024 * 1024
 export const TRAJECTORY_BLOB_HEAD_BYTES = 512 * 1024
@@ -459,10 +459,6 @@ function looksLikeLargeBase64(value: string): boolean {
 
 function sensitiveKey(value: string): boolean {
   return /authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|password|cookie|secret|private[_-]?key|credential/i.test(value)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function isMissing(error: unknown): boolean {

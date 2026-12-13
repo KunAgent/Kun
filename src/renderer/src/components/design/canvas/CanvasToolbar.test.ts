@@ -1,9 +1,11 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CanvasToolbar, canvasToolbarSlots } from './CanvasToolbar'
 import { useCanvasInspectorStore } from '../../../design/canvas/canvas-inspector-store'
+import { useCanvasSelectionStore } from '../../../design/canvas/canvas-selection-store'
+import { useCanvasShapeStore } from '../../../design/canvas/canvas-shape-store'
 import { useCanvasViewportStore } from '../../../design/canvas/canvas-viewport-store'
 
 function menuItemLabels(renderer: ReactTestRenderer, role: string): string[] {
@@ -14,6 +16,11 @@ function menuItemLabels(renderer: ReactTestRenderer, role: string): string[] {
 }
 
 describe('CanvasToolbar', () => {
+  beforeEach(() => {
+    useCanvasShapeStore.getState().resetDocument()
+    useCanvasSelectionStore.setState({ selectedIds: new Set<string>() })
+  })
+
   it('lays tools out in one top row with grouped pen, shape and image tools', () => {
     expect(canvasToolbarSlots(true).map((slot) => slot.kind === 'tool' ? slot.tool.id : slot.id)).toEqual([
       'select', 'hand', 'text', 'board', 'sticky', 'pen', 'shape', 'image'

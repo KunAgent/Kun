@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { TrajectoryJsonTree } from './TrajectoryJsonTree'
 import { trajectorySourceTypeLabel } from './trajectory-source-label'
 import styles from './TrajectoryMessageSource.module.css'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export function TrajectoryMessageSource({ content }: { content: unknown }): ReactElement {
   const { t } = useTranslation('common')
@@ -87,6 +88,3 @@ function looksLikeBase64(value: string): boolean {
   return value.length > 4_096 && value.length % 4 === 0 && /^[A-Za-z0-9+/=]+$/.test(value)
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}

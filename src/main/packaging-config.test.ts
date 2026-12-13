@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { builtinModules, createRequire } from 'node:module'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -21,79 +21,6 @@ function tempRoot(): string {
   const root = mkdtempSync(join(tmpdir(), 'ds-gui-packaging-'))
   tempRoots.push(root)
   return root
-}
-
-function touch(path: string): void {
-  mkdirSync(join(path, '..'), { recursive: true })
-  writeFileSync(path, '{}\n', 'utf8')
-}
-
-function preloadSourceFiles(dir = join(process.cwd(), 'src/preload')): string[] {
-  return readdirSync(dir).flatMap((entry) => {
-    const path = join(dir, entry)
-    const stat = statSync(path)
-    if (stat.isDirectory()) return preloadSourceFiles(path)
-    if (
-      path.endsWith('.d.ts') ||
-      path.endsWith('.test.ts') ||
-      path.endsWith('.spec.ts')
-    ) {
-      return []
-    }
-    return path.endsWith('.ts') ? [path] : []
-  })
-}
-
-function forbiddenPreloadImports(source: string): string[] {
-  const builtins = new Set(builtinModules.map((moduleName) => moduleName.replace(/^node:/, '')))
-  const imports = source.matchAll(/(?:from\s+|import\s*\(|require\s*\()\s*['"]([^'"]+)['"]/g)
-  return [...imports]
-    .map((match) => match[1])
-    .filter((specifier) => {
-      const moduleName = specifier.replace(/^node:/, '')
-      return specifier.startsWith('node:') ||
-        builtins.has(moduleName) ||
-        builtins.has(moduleName.split('/')[0] ?? moduleName)
-    })
-}
-
-async function visiblePixelBounds(path: string): Promise<{
-  left: number
-  top: number
-  right: number
-  bottom: number
-  width: number
-  height: number
-} | undefined> {
-  const { data, info } = await sharp(path)
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true })
-  let left = info.width
-  let top = info.height
-  let right = -1
-  let bottom = -1
-
-  for (let y = 0; y < info.height; y += 1) {
-    for (let x = 0; x < info.width; x += 1) {
-      const alpha = data[(y * info.width + x) * info.channels + 3] ?? 0
-      if (alpha === 0) continue
-      left = Math.min(left, x)
-      top = Math.min(top, y)
-      right = Math.max(right, x)
-      bottom = Math.max(bottom, y)
-    }
-  }
-
-  if (right < left || bottom < top) return undefined
-  return {
-    left,
-    top,
-    right,
-    bottom,
-    width: right - left + 1,
-    height: bottom - top + 1
-  }
 }
 
 function loadBuilderConfigWithEnv(env: Record<string, string | undefined>): typeof builderConfig {
@@ -138,20 +65,6 @@ function createMacPackContext(root: string): {
       appInfo: {
         productFilename: 'Kun'
       }
-    }
-  }
-}
-
-function createWindowsPackContext(root: string, signIf: (path: string) => Promise<boolean>) {
-  return {
-    appOutDir: join(root, 'win-unpacked'),
-    electronPlatformName: 'win32',
-    arch: 'x64',
-    packager: {
-      appInfo: {
-        productFilename: 'Kun'
-      },
-      signIf
     }
   }
 }

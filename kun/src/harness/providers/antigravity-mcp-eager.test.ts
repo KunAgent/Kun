@@ -66,13 +66,15 @@ describe('selectAntigravityMcpToolList', () => {
       ...smallSecondary,
       mcpCall,
       designComponent,
-      designOpen
+      designOpen,
+      tool('rollover_daily_note_tasks', { providerKind: 'built-in' })
     ]
     const wire = selectAntigravityMcpToolList(catalog)
     const names = wire.map((entry) => entry.name)
     const totalBytes = wire.reduce((sum, entry) => sum + estimateAntigravityMcpToolBytes(entry), 0)
 
     expect(names).toContain('design_open')
+    expect(names).toContain('rollover_daily_note_tasks')
     expect(names).toContain('design_component')
     expect(names).toContain('mcp_kun_canvas_canvas_create')
     expect(names).toContain('mcp_call')

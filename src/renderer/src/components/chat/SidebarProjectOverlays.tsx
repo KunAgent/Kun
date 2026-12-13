@@ -2,22 +2,24 @@ import { useEffect, type FormEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Archive,
-  Bot,
   ClipboardCopy,
   ExternalLink,
-  Eye,
-  Folder,
-  FolderPlus,
   MoveRight,
-  PencilLine,
   Pin,
   PinOff,
-  Plus,
   RotateCcw,
   ScrollText,
   Trash2,
   X
 } from 'lucide-react'
+import {
+  KubaiBot as Bot,
+  KubaiEye as Eye,
+  KubaiFolder as Folder,
+  KubaiFolderPlus as FolderPlus,
+  KubaiPlus as Plus,
+  KubaiSquarePen as PencilLine
+} from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { workspaceLabelFromPath } from '../../lib/workspace-label'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'

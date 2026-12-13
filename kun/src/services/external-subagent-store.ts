@@ -25,6 +25,7 @@ export type ExternalSubagentStoreDeps = {
 const SOURCE_HARNESS: Record<ExternalSubagentSource, string> = {
   opencode: 'opencode',
   opencode2: 'opencode2',
+  antigravity: 'antigravity',
   codemaker: 'codemaker',
   codex: 'codex',
   'claude-code': 'claude-code',
@@ -58,8 +59,9 @@ export class ExternalSubagentStore {
   async syncParentItem(item: TurnItem): Promise<void> {
     if (item.kind !== 'tool_call' && item.kind !== 'tool_result') return
     const presentation = readExternalSubagent(item.meta)
-    const key = presentation?.childThreadId ?? presentation?.nativeId
-    if (!presentation || !key) return
+    if (!presentation) return
+    // ACP may reveal a session id only on completion, or never for summary-only calls.
+    const key = JSON.stringify([item.threadId, item.turnId, item.callId])
     if (isTerminalExternalSubagentStatus(presentation.status)) this.openParents.delete(key)
     else this.openParents.set(key, item)
     const childThreadId = presentation.childThreadId

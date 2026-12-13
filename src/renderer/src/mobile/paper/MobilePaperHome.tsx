@@ -9,8 +9,9 @@ import { MobileSheet } from '../sheets/MobileSheet'
 import type { PaperLibraryEntry, PaperLibraryFilter, PaperLibrarySort } from '@shared/paper/paper-library-types'
 import type { MobilePage } from '../navigation/mobile-page'
 import { rememberMobilePaperRoute } from './mobile-paper-route'
-import { mobilePaperLibraryRoot, setMobilePaperLibraryRoot } from './mobile-paper-library-root'
+import { matchMobilePaperLibrary, mobilePaperLibraryRoot, setMobilePaperLibraryRoot } from './mobile-paper-library-root'
 import { ensurePaperSpace, paperSpaceReadingSettings } from '../../paper/paper-space'
+import { dedupePaperSpaceRoots } from '../../paper/paper-space-store'
 import './mobile-paper.css'
 
 type Props = {
@@ -24,9 +25,9 @@ export function MobilePaperHome({ navigate, onDocuments, onBusyChange }: Props) 
   const { paperMode, paperReading } = useWriteWorkspaceStore(useShallow((state) => ({
     paperMode: state.paperMode, paperReading: state.paperReading
   })))
+  const libraries = useMemo(() => dedupePaperSpaceRoots(paperMode.libraries), [paperMode.libraries])
   const [preferredRoot, setPreferredRoot] = useState('')
-  const root = preferredRoot && paperMode.libraries.includes(preferredRoot) ? preferredRoot
-    : mobilePaperLibraryRoot(paperMode.libraries, paperMode.activeLibrary)
+  const root = matchMobilePaperLibrary(libraries, preferredRoot) || mobilePaperLibraryRoot(libraries, paperMode.activeLibrary)
   const { listing, loading, error: listError, refresh } = useMobilePaperLibraryIndex(root, paperReading.papersDir)
   const [filter, setFilter] = useState<PaperLibraryFilter>(emptyPaperLibraryFilter)
   const [sort, setSort] = useState<PaperLibrarySort>(PAPER_DEFAULT_SORT)
@@ -37,6 +38,7 @@ export function MobilePaperHome({ navigate, onDocuments, onBusyChange }: Props) 
   const [progress, setProgress] = useState('')
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   useEffect(() => { onBusyChange(busy); return () => onBusyChange(false) }, [busy, onBusyChange])
   const [selected, setSelected] = useState<PaperLibraryEntry | null>(null)
   const [selectedRoot, setSelectedRoot] = useState('')
@@ -66,12 +68,14 @@ export function MobilePaperHome({ navigate, onDocuments, onBusyChange }: Props) 
   const filtered = useMemo(() => sortPaperEntries(filterPaperEntries(listing?.entries ?? [], filter), sort),
     [listing, filter, sort])
   const runImport = async (): Promise<void> => {
-    const targetRoot = await ensurePaperSpace().catch((cause: unknown) => { setActionError(String(cause)); return '' })
-    if (!targetRoot || busy || (!file && !input.trim())) return
+    if (busyRef.current || busy || (!file && !input.trim())) return
+    busyRef.current = true
     setBusy(true); setActionError(''); setProgress(t('mobileWorkPaperUploading'))
     const requestId = crypto.randomUUID()
     requestRef.current = requestId
     try {
+      const targetRoot = await ensurePaperSpace()
+      if (!targetRoot) return
       if (bibtex && !file) {
         const result = await window.kunGui.paperImportBibtex({ workspaceRoot: targetRoot, bibtex: input,
           parentDir: paperSpaceReadingSettings().papersDir, downloadPdfs: false, requestId })
@@ -86,7 +90,7 @@ export function MobilePaperHome({ navigate, onDocuments, onBusyChange }: Props) 
       }
       setFile(null); setInput(''); setImportOpen(false); reload()
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : String(cause)) }
-    finally { requestRef.current = null; setBusy(false); setProgress('') }
+    finally { requestRef.current = null; busyRef.current = false; setBusy(false); setProgress('') }
   }
   const pickFile = (event: ChangeEvent<HTMLInputElement>): void => {
     const next = event.currentTarget.files?.[0] ?? null
@@ -96,7 +100,7 @@ export function MobilePaperHome({ navigate, onDocuments, onBusyChange }: Props) 
     event.currentTarget.value = ''
   }
   const updateMeta = async (): Promise<void> => {
-    if (!selected || selectedRoot !== root || !paperMode.libraries.includes(root) || busy) return
+    if (!selected || selectedRoot !== root || !matchMobilePaperLibrary(libraries, root) || busy) return
     setBusy(true); setActionError('')
     try {
       const result = await window.kunGui.paperUpdateMeta({ workspaceRoot: root,
@@ -126,10 +130,10 @@ export function MobilePaperHome({ navigate, onDocuments, onBusyChange }: Props) 
     {!root ? <p role="status" className="kun-mobile-paper-list">{t('mobileWorkPaperNoLibrary')}</p> : null}
     <div className="kun-mobile-paper-actions"><span>{root.split(/[\\/]/).filter(Boolean).at(-1) || t('mobileWorkPaperLibrary')} · {t('mobileWorkPaperCount', { count: listing?.counts.total ?? 0 })}</span>
       <button type="button" disabled={!root || busy} onClick={() => navigate({ mode: 'work', kind: 'discover' })}>{t('mobileWorkPaperDiscover')}</button></div>
-    {paperMode.libraries.length > 1 ? <label className="kun-mobile-field kun-mobile-paper-library">{t('mobileWorkPaperLibrary')}
-      <select value={root} disabled={busy} onChange={(event) => { setMobilePaperLibraryRoot(event.target.value, paperMode.libraries)
+    {libraries.length > 1 ? <label className="kun-mobile-field kun-mobile-paper-library">{t('mobileWorkPaperLibrary')}
+      <select value={root} disabled={busy} onChange={(event) => { setMobilePaperLibraryRoot(event.target.value, libraries)
         setPreferredRoot(event.target.value); setSelected(null); setLimit(60) }}>
-        {paperMode.libraries.map((value) => <option value={value} key={value}>{value.split(/[\\/]/).filter(Boolean).at(-1) || value}</option>)}
+        {libraries.map((value) => <option value={value} key={value}>{value.split(/[\\/]/).filter(Boolean).at(-1) || value}</option>)}
       </select></label> : null}
     <label className="kun-mobile-field kun-mobile-paper-search">{t('mobileWorkPaperSearchPapers')}
       <input type="search" value={filter.query} onChange={(event) => setFilter((current) => ({ ...current, query: event.target.value }))}

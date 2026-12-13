@@ -27,10 +27,6 @@ export function artifactDirPath(docId: string, artifactId: string): string {
   return `${DESIGN_DIR}/${docId}/${artifactId}`
 }
 
-export function artifactMetaPath(docId: string, artifactId: string): string {
-  return `${artifactDirPath(docId, artifactId)}/meta.json`
-}
-
 export function artifactDesignMdPath(docId: string, artifactId: string): string {
   return `${artifactDirPath(docId, artifactId)}/DESIGN.md`
 }
@@ -258,6 +254,7 @@ export function parseArtifactMeta(raw: string, dirId: string, actualArtifactDir?
           return {
             id: versionIdForRelativePath(id, versionPath),
             relativePath: versionPath,
+            ...(isStr(v.patternHash) && /^[a-f0-9]{8}$/.test(v.patternHash) ? { patternHash: v.patternHash } : {}),
             createdAt: isStr(v.createdAt) ? v.createdAt : createdAt,
             summary: isStr(v.summary) ? v.summary : ''
           }

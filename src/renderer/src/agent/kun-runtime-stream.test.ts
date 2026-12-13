@@ -12,16 +12,9 @@ import {
   type AppSettingsV1
 } from '@shared/app-settings'
 import { KunRuntimeProvider } from './kun-runtime'
-import { getProvider, resetProviderCacheForTests } from './registry'
 import { rendererRuntimeClient } from './runtime-client'
 import type { ThreadEventSink } from './types'
 import { resubscribeAllRemoteStreams } from '../lib/remote-stream-resubscribers'
-
-const DEFAULT_EXECUTION_SETTINGS = {
-  approvalPolicy: 'auto',
-  sandboxMode: 'danger-full-access',
-  approvalReviewer: 'user'
-} as const
 
 function settings(): AppSettingsV1 {
   return {
@@ -394,7 +387,8 @@ describe('KunRuntimeProvider', () => {
 
     expect(sink.onTool).toHaveBeenCalledTimes(1)
     expect(sink.onTool).toHaveBeenCalledWith(expect.objectContaining({
-      itemId: 'tool_call_1',
+      turnId: 'turn_1',
+      meta: expect.objectContaining({ callId: 'call_1' }),
       status: 'success'
     }))
     expect(sink.onApproval).not.toHaveBeenCalled()
@@ -613,7 +607,8 @@ describe('KunRuntimeProvider', () => {
 
     expect(replayTool).toHaveBeenCalledOnce()
     expect(replayTool).toHaveBeenCalledWith(expect.objectContaining({
-      itemId: 'tool_call_retry',
+      turnId: 'turn_1',
+      meta: expect.objectContaining({ callId: 'call_retry' }),
       status: 'success'
     }))
     expect(replaySink.onSeq).toHaveBeenCalledWith(201)

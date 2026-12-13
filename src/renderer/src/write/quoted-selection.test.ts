@@ -378,9 +378,24 @@ describe('write markdown preview resources', () => {
     )
   })
 
-  it('keeps explicit external URLs unchanged', () => {
+  it('keeps allowlisted explicit external URLs unchanged and blocks unsafe protocols and UNC paths', () => {
     expect(resolveWriteMarkdownResource('https://example.com/a.png', '/tmp/workspace/docs/draft.md')).toBe('https://example.com/a.png')
+    expect(resolveWriteMarkdownResource('http://example.com/a.png', '/tmp/workspace/docs/draft.md')).toBe('http://example.com/a.png')
+    expect(resolveWriteMarkdownResource('blob:https://example.com/id', '/tmp/workspace/docs/draft.md')).toBe('blob:https://example.com/id')
+    expect(resolveWriteMarkdownResource('data:image/png;base64,AA==', '/tmp/workspace/docs/draft.md')).toBe('data:image/png;base64,AA==')
+    expect(resolveWriteMarkdownResource('data:image/svg+xml;utf8,<svg/>', '/tmp/workspace/docs/draft.md')).toBeUndefined()
+    expect(resolveWriteMarkdownResource('#section-1', '/tmp/workspace/docs/draft.md')).toBe('#section-1')
+    expect(resolveWriteMarkdownResource('/%2fserver/share/%ZZ.png', '/tmp/workspace/docs/draft.md')).toBeUndefined()
     expect(resolveWriteMarkdownResourcePath('https://example.com/a.png', '/tmp/workspace/docs/draft.md')).toBeUndefined()
+    expect(resolveWriteMarkdownResource('data:text/html,<script>alert(1)</script>', '/tmp/workspace/docs/draft.md')).toBeUndefined()
+    expect(resolveWriteMarkdownResource('javascript:alert(1)', '/tmp/workspace/docs/draft.md')).toBeUndefined()
+    expect(resolveWriteMarkdownResource('smb://server/share/a.png', '/tmp/workspace/docs/draft.md')).toBeUndefined()
+    expect(resolveWriteMarkdownResource('ftp://example.com/a.png', '/tmp/workspace/docs/draft.md')).toBeUndefined()
+    expect(resolveWriteMarkdownResource('custom+proto:invalid[', '/tmp/workspace/docs/draft.md')).toBeUndefined()
+    expect(resolveWriteMarkdownResource('\\\\server\\share\\a.png', '/tmp/workspace/docs/draft.md')).toBeUndefined()
+    expect(resolveWriteMarkdownResource('//server/share/a.png', '/tmp/workspace/docs/draft.md')).toBeUndefined()
+    expect(resolveWriteMarkdownResourcePath('\\\\server\\share\\a.png', '/tmp/workspace/docs/draft.md')).toBeUndefined()
+    expect(resolveWriteMarkdownResourcePath('//server/share/a.png', '/tmp/workspace/docs/draft.md')).toBeUndefined()
   })
 
   it('does not pass through explicit file URLs from markdown content', () => {

@@ -12,6 +12,7 @@ import { normalizeAccountId, resolveWeixinAccount } from './weixin-bridge-storag
 import type { WeixinBridgeSendResult } from './weixin-bridge-state'
 
 export type WeixinOutboundSend = {
+    stillAuthorized?: () => boolean
   accountId: string
   to: string
   text?: string
@@ -74,6 +75,7 @@ async function sendQueued(input: WeixinOutboundSend): Promise<WeixinBridgeSendRe
       await restoreAccountOnce(account.accountId)
       // Read only after this conversation reaches the head of the outbound
       // queue, so a token rolled by inbound polling while waiting is observed.
+      if (input.stillAuthorized && !input.stillAuthorized()) return { ok: false, message: 'Connection revoked' }
       const contextToken = getContextToken(account.accountId, to)
       let messageId = ''
       if (text) {

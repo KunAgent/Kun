@@ -17,6 +17,7 @@ import {
   type ClawRuntimeDeps
 } from './claw-runtime-helpers'
 import { currentImModelResolution, imKunErrorText } from './claw-im-model-support'
+import { resolveClawAccess, recheckClawAccess } from './claw-conversation-registry'
 import { ClawRuntimeInbound } from './claw-runtime-inbound'
 import type { TelegramInboundPayload } from './telegram-runtime'
 import { handleTelegramInbound } from './telegram-inbound-coordinator'
@@ -230,25 +231,21 @@ export class ClawRuntime extends ClawRuntimeInbound {
       const sender = extractSenderLabel(payload)
       const provider = extractIncomingProvider(payload, im.provider)
       const incomingChannelId = extractIncomingChannelId(payload)
-      const channel = incomingChannelId
-        ? settings.claw.channels.find(
-            (item) => item.enabled && item.id === incomingChannelId
-          ) ?? settings.claw.channels.find(
-            (item) => item.enabled && item.provider === provider
-          )
-        : settings.claw.channels.find(
-            (item) => item.enabled && item.provider === provider
-          )
-      const remoteSession = extractIncomingRemoteSession(payload) ??
-        this.imTransport.legacyRemoteSession(provider, payload, sender)
-      if (channel && remoteSession) await this.rememberImRemoteSession(settings, channel, remoteSession)
-      const conversation =
-        channel && remoteSession
-          ? this.findChannelConversation(channel, {
-              chatId: remoteSession.chatId,
-              threadId: remoteSession.threadId
-            })
-          : undefined
+      const channels = settings.claw.channels.filter((item) => item.enabled && item.provider === provider &&
+        (!incomingChannelId || item.id === incomingChannelId))
+      const remote = extractIncomingRemoteSession(payload)
+      // Feishu and Telegram authenticate private events through their native coordinators.
+      // A display name or last recipient from an old webhook is not proof of identity.
+      const access = provider === 'weixin' && channels.length === 1 && remote &&
+        !remote.chatId.endsWith('@chatroom') && ![payload.chatType, payload.chat_type].some(
+          (kind) => kind !== undefined && kind !== 'private' && kind !== 'p2p')
+        ? resolveClawAccess(settings, channels[0], remote) : undefined
+      if (!access) {
+        writeJson(res, 403, { ok: false, message: 'Kun: Private chat identity required.' })
+        return
+      }
+      const { channel, conversation, session: remoteSession } = access
+      await this.rememberImRemoteSession(settings, channel, remoteSession)
       // First inbound message on a freshly connected channel: push the
       // intro over the WeChat bridge when possible (it lands before the
       // model reply), otherwise prepend it to this response.
@@ -278,6 +275,7 @@ export class ClawRuntime extends ClawRuntimeInbound {
         writeJson(res, 200, { ok: true, reply: `${welcomePrefix}${commandReply}` })
         return
       }
+      recheckClawAccess(await this.deps.store.load(), access)
       const modelResolution = currentImModelResolution(settings, channel, conversation)
       const taskCreation = await this.deps.createScheduledTaskFromText?.(prompt, {
         workspaceRoot: this.resolveChannelWorkspaceRoot(settings, channel),
@@ -348,6 +346,7 @@ export class ClawRuntime extends ClawRuntimeInbound {
             }
           )
         : []
+      if (conversation?.homeThreadId !== undefined) recheckClawAccess(await this.deps.store.load(), access)
       const replyBody = result.text?.trim() || result.message?.trim() || IM_COMPLETED_NO_TEXT_REPLY
       writeJson(res, 200, { ...result, files, reply: `${welcomePrefix}${replyBody}` })
     } catch (error) {

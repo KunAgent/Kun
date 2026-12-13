@@ -4,7 +4,12 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { assertPersonalImSecretStorage, protectPersonalImSecret, unprotectPersonalImSecret } from './personal-agent-im-secrets'
 
+import { imEvidenceSchema, imPolicySchema, imReceiptSchema } from './personal-im-commands'
+
 export const PersonalImConnectionSchema = z.object({
+  progress: z.boolean().optional(), sentAt: z.number().optional(), receivedAt: z.number().optional(), errorAt: z.number().optional(),
+  evidence: imEvidenceSchema.optional(),
+  policy: imPolicySchema.optional(), receipts: z.array(imReceiptSchema).optional(),
   id: z.string(), roomId: z.string(), cardId: z.string(), agentId: z.string(), ownerId: z.string(),
   provider: z.enum(['feishu', 'weixin']), enabled: z.boolean(), pendingPairing: z.boolean().optional(),
   appId: z.string().optional(), appSecret: z.string().optional(), domain: z.string().optional(), accountId: z.string().optional(),

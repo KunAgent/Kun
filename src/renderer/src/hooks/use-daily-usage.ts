@@ -15,6 +15,8 @@ export type DailyUsageBucket = {
   totalTokens: number
   costUsd: number
   costCny: number | null
+  reportedCostUsd?: number
+  reportedCostCny?: number
   valueEstimateUsd: number
   valueEstimateCny: number | null
   valueEstimateCoverage: 'complete' | 'partial' | 'unavailable'
@@ -59,6 +61,8 @@ type RawDailyUsageBucket = {
   total_tokens?: unknown
   cost_usd?: unknown
   cost_cny?: unknown
+  reported_cost_usd?: unknown
+  reported_cost_cny?: unknown
   value_estimate_usd?: unknown
   value_estimate_cny?: unknown
   value_estimate_coverage?: unknown
@@ -167,6 +171,8 @@ function normalizeBucket(raw: RawDailyUsageBucket): DailyUsageBucket {
     totalTokens,
     costUsd: usageNumber(raw.cost_usd),
     costCny: usageOptionalNumber(raw.cost_cny),
+    ...(typeof raw.reported_cost_usd === 'number' ? { reportedCostUsd: raw.reported_cost_usd } : {}),
+    ...(typeof raw.reported_cost_cny === 'number' ? { reportedCostCny: raw.reported_cost_cny } : {}),
     valueEstimateUsd: usageNumber(raw.value_estimate_usd),
     valueEstimateCny: usageOptionalNumber(raw.value_estimate_cny),
     valueEstimateCoverage: usageEstimateCoverage(raw.value_estimate_coverage),
@@ -271,7 +277,8 @@ export function useDailyUsageState(
       })
       if (!cached.stale && !explicitRefresh) return
     } else {
-      setState((current) => ({ ...current, loading: true, error: null }))
+      // The previous period/scope must not appear under the new selection.
+      setState({ usage: null, loading: true, loaded: false, error: null, stale: false })
     }
     void loadDailyUsage(range, String(refreshKey))
       .then((usage) => {

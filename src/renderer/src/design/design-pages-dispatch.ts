@@ -30,7 +30,7 @@ export type DesignPagesDispatchOptions = {
   providerId?: string
   labels?: RunDesignPagesDeps['labels']
   reasoningEffort?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   expectedThreadId?: string
   designProfile?: DesignTaskProfileInput
   designDocumentTarget?: DesignDocumentTarget

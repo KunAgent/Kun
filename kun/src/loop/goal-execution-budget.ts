@@ -5,6 +5,13 @@ import type { ThreadGoal, ThreadRecord } from '../contracts/threads.js'
 export const ROOM_GOAL_MAX_TOKENS = 250_000
 export const ROOM_GOAL_MAX_TIME_SECONDS = 3_600
 export const ROOM_GOAL_MAX_NO_PROGRESS_TOOLS = 32
+// Allow longer research/debugging phases outside private rooms. This is a
+// rolling stall guard, not a cap on the duration or total cost of a goal.
+export const GOAL_MAX_NO_PROGRESS_TOOLS = 64
+
+export function goalProgressLimit(thread: ThreadRecord): number {
+  return isPrivateRoomGoal(thread) ? ROOM_GOAL_MAX_NO_PROGRESS_TOOLS : GOAL_MAX_NO_PROGRESS_TOOLS
+}
 
 export function isPrivateRoomGoal(thread: ThreadRecord): boolean {
   return thread.roomContext?.kind === 'conversation'

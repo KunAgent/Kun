@@ -1,8 +1,11 @@
 import type { TurnItem } from '../contracts/items.js'
+import { ContextEstimator } from './context-estimator.js'
 import {
   IMAGE_TOOL_RESULT_TOKEN_ESTIMATE,
   isModelVisibleImageOutput
 } from './tool-result-image.js'
+
+const hygieneTokenEstimator = new ContextEstimator(4)
 
 export type RequestHistoryHygieneOptions = {
   maxToolResultLines?: number
@@ -375,12 +378,14 @@ function compactToolResultText(
 ): CompactResult<string> {
   const originalBytes = Buffer.byteLength(text, 'utf8')
   const originalLines = countLines(text)
-  const originalTokens = estimateTokens(text)
-  if (
+  const withinBytesAndLines =
     originalBytes <= limits.maxToolResultBytes &&
-    originalLines <= limits.maxToolResultLines &&
-    originalTokens <= limits.maxToolResultTokens
-  ) {
+    originalLines <= limits.maxToolResultLines
+  if (withinBytesAndLines && text.length <= limits.maxToolResultTokens) {
+    return { value: text, changed: false }
+  }
+  const originalTokens = estimateTokens(text)
+  if (withinBytesAndLines && originalTokens <= limits.maxToolResultTokens) {
     return { value: text, changed: false }
   }
 
@@ -597,26 +602,5 @@ function isRecord(value: unknown): value is JsonRecord {
 
 export function estimateTokens(text: string): number {
   if (!text) return 0
-  let asciiRun = 0
-  let tokens = 0
-  const flushAscii = () => {
-    if (asciiRun > 0) {
-      tokens += Math.ceil(asciiRun / 4)
-      asciiRun = 0
-    }
-  }
-  for (const char of text) {
-    if (char.charCodeAt(0) <= 0x7f) {
-      asciiRun += 1
-      continue
-    }
-    flushAscii()
-    tokens += isCombiningMark(char) ? 0 : 1
-  }
-  flushAscii()
-  return Math.max(1, tokens)
-}
-
-function isCombiningMark(char: string): boolean {
-  return /[\u0300-\u036f\ufe00-\ufe0f]/u.test(char)
+  return Math.max(1, hygieneTokenEstimator.estimateText(text))
 }

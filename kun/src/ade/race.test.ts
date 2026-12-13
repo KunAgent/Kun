@@ -268,7 +268,7 @@ describe('decideRace + discardRaceOthers', () => {
     expect(decided.race?.winnerDispatchId).toBe('dsp_1')
   })
 
-  it('discards non-winner workspaces only after a confirmed decide', async () => {
+  it('requires per-workspace previews and preserves the race decision', async () => {
     const { deps, teams } = await harness()
     await teams.ensure(TEAM)
     await teams.upsertWorker(TEAM, worker({ workerId: 'wrk_1', taskWorkspaceId: 'tws_win' }))
@@ -277,8 +277,7 @@ describe('decideRace + discardRaceOthers', () => {
     const full = {
       ...deps,
       taskWorkspaces: {
-        discard: async (workspaceId: string, confirm: boolean) => {
-          expect(confirm).toBe(true)
+        discard: async (workspaceId: string) => {
           discarded.push(workspaceId)
           return {} as never
         }
@@ -295,11 +294,12 @@ describe('decideRace + discardRaceOthers', () => {
     })
     expect((await discardRaceOthers(full, 'race_1', false)).refusal).toBe('confirm_required')
     const result = await discardRaceOthers(full, 'race_1', true)
-    expect(result.ok).toBe(true)
-    expect(discarded).toEqual(['tws_lose'])
+    expect(result).toMatchObject({ ok: false, refusal: 'workspace_preview_required' })
+    expect(discarded).toEqual([])
     expect(result.discarded).toEqual([
-      { dispatchId: 'dsp_2', workspaceId: 'tws_lose', ok: true }
+      { dispatchId: 'dsp_2', workspaceId: 'tws_lose', ok: false }
     ])
+    expect(await deps.races.get(TEAM, 'race_1')).toMatchObject({ state: 'decided', winnerDispatchId: 'dsp_1' })
   })
 })
 

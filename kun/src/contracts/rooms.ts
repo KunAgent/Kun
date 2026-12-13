@@ -156,7 +156,7 @@ export const RoomMessageSchema = z.object({
   handoffId: RoomIdSchema.optional(),
   displayThreadRootId: RoomIdSchema.optional(),
   replyCount: z.number().int().nonnegative().optional(),
-  presentationKind: z.enum(['poll', 'choice', 'setup', 'proposal', 'reminder', 'app_connection', 'workbench_task']).optional(),
+  presentationKind: z.enum(['poll', 'choice', 'setup', 'proposal', 'reminder', 'app_connection', 'workbench_task', 'github_patrol', 'github_patrol_event']).optional(),
   /** Public delivery meaning; message status still tracks persistence/streaming. */
   deliveryPhase: z.enum(['start', 'progress', 'final']).optional(),
   appConnection: z.object({

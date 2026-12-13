@@ -72,6 +72,7 @@ export function TerminalPaneView({
   const ptySessionId = ptySessionIdFor(scope.workspaceRoot, pane)
   const status = useTerminalDockStore((state) => state.status[ptySessionId])
   const viewportRef = useRef<HTMLDivElement>(null)
+  const hostSlotRef = useRef<HTMLDivElement>(null)
   const pointerRef = useRef<{ x: number; y: number } | null>(null)
   const [selection, setSelection] = useState('')
   const [markMenu, setMarkMenu] = useState<MarkMenu | null>(null)
@@ -86,7 +87,7 @@ export function TerminalPaneView({
       const process = useKunProcessStore.getState().processes.find((candidate) => candidate.id === processId)
       if (process) feedKunProcess(ptySessionId, process.output ?? '', process.status === 'running', process.exitCode)
     }
-    const container = viewportRef.current
+    const container = hostSlotRef.current
     if (!container) return
     return attachTerminal(ptySessionId, container)
     // The instance outlives this view; only identity changes re-attach.
@@ -183,6 +184,8 @@ export function TerminalPaneView({
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
       >
+        {/* Dedicated empty leaf host so imperative xterm nodes never mix with React overlays. */}
+        <div ref={hostSlotRef} className="kun-terminal-host-slot" />
         {status?.phase === 'error' ? <TerminalErrorOverlay message={status.error ?? ''} onRestart={restart} t={t} /> : null}
         {findOpen ? <TerminalFindBar key={findRequest?.seq ?? 0} ptySessionId={ptySessionId} initialQuery={findSeed} onClose={closeFind} t={t} /> : null}
         {selection && focused && !findOpen ? (

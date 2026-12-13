@@ -1,19 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import {
-  chatBlockFromItem,
-  dispatchKunRuntimeEvent,
-  dispatchKunRuntimeEvents,
-  mergeChatBlocks,
-  runtimeProjectionActionsFromEvent,
-  threadFromCore
-} from './kun-mapper'
+import { chatBlockFromItem, dispatchKunRuntimeEvent } from './kun-mapper'
 import type { CoreRuntimeEventJson, CoreTurnItemJson } from './kun-contract'
 import type { ThreadErrorOptions, ThreadEventSink } from './types'
-import {
-  PRESENTATION_STUDIO_EXTENSION_ID,
-  presentationStudioCanonicalToolId,
-  presentationStudioModelAlias
-} from '@shared/presentation-artifact'
 
 function makeSink(): ThreadEventSink {
   return {
@@ -221,7 +209,8 @@ describe('create_plan tool mapping', () => {
     }, sink, async () => undefined)
 
     expect(captured).toMatchObject({
-      itemId: 'tool_call_delegate',
+      turnId: 'turn_1',
+      meta: { callId: 'call_delegate' },
       status: 'running'
     })
     expect(JSON.parse((captured as { detail: string }).detail)).toMatchObject({

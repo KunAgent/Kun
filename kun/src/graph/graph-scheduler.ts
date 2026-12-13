@@ -1,5 +1,4 @@
 import {
-  GRAPH_CONTRACT_VERSION,
   type GraphDomainEventV1,
   type GraphNodeAttemptV1,
   type GraphNodeProjectionV1,
@@ -14,16 +13,12 @@ import {
   findAttempt,
   GRAPH_HOST_SHUTDOWN_ATTEMPT_FAILURE,
   hasPendingExternalReview,
-  isTerminalRunStatus,
   reviewDisposition,
   rotate,
   terminalRequiredFailure,
   validationFailureSummary
 } from './graph-scheduler-policy.js'
-import {
-  loopGateHandlesNodeOutcome,
-  loopGateWaivesIncompleteNode
-} from './graph-loop-policy.js'
+import { loopGateHandlesNodeOutcome } from './graph-loop-policy.js'
 import { evaluateGraphLoopGates } from './graph-loop-gate-evaluator.js'
 import { finishGraphRun, isGraphRunCompletionFinalizing, tryCompleteGraphRun } from './graph-run-completion.js'
 import { reconcileGraphReadiness } from './graph-readiness-reconciler.js'

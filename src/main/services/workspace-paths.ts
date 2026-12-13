@@ -1,5 +1,5 @@
 import { type Dirent } from 'node:fs'
-import { access, readdir, realpath, stat } from 'node:fs/promises'
+import { access, lstat, readdir, readlink, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { WorkspaceDirectoryTarget } from '../../shared/workspace-file'
@@ -139,14 +139,40 @@ function isWithinWorkspace(workspaceRoot: string, targetPath: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
-async function canonicalPathThroughExistingParent(targetPath: string): Promise<string> {
+const MAX_SYMLINK_DEPTH = 40
+
+async function lstatOrNull(targetPath: string) {
+  try {
+    return await lstat(targetPath)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    throw error
+  }
+}
+
+async function canonicalPathThroughExistingParent(
+  targetPath: string,
+  depth = 0
+): Promise<string> {
+  if (depth > MAX_SYMLINK_DEPTH) {
+    throw new Error('Too many symbolic links while resolving path.')
+  }
   const missingSegments: string[] = []
   let existing = resolve(targetPath)
-  while (!(await pathExists(existing))) {
+  let info = await lstatOrNull(existing)
+  while (!info) {
     const parent = dirname(existing)
     if (parent === existing) break
     missingSegments.unshift(basename(existing))
     existing = parent
+    info = await lstatOrNull(existing)
+  }
+  if (info?.isSymbolicLink()) {
+    const linkTarget = await readlink(existing)
+    const resolvedParent = await canonicalPathThroughExistingParent(dirname(existing), depth + 1)
+    const redirected = resolve(resolvedParent, linkTarget, ...missingSegments)
+    return canonicalPathThroughExistingParent(redirected, depth + 1)
   }
   const canonicalParent = await canonicalPath(existing)
   return resolve(canonicalParent, ...missingSegments)
@@ -170,7 +196,7 @@ async function enforceWorkspaceBoundary(targetPath: string, workspaceRoot?: stri
   const workspacePath = await canonicalPath(resolve(expandHomePath(rawWorkspace)))
   const canonicalTarget = await canonicalPath(targetPath)
   if (!isWithinWorkspace(workspacePath, canonicalTarget)) {
-    throw new Error('Path must stay within the selected workspace.')
+    throw Object.assign(new Error('Path must stay within the selected workspace.'), { code: 'OUTSIDE_WORKSPACE' })
   }
   return canonicalTarget
 }

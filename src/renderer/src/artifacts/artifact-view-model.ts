@@ -1,3 +1,4 @@
+import { artifactRootKey } from './artifact-index'
 import type { LibraryArtifact, LibraryArtifactKind } from './artifact-types'
 
 export type ArtifactKindFilter = 'all' | LibraryArtifactKind
@@ -22,9 +23,10 @@ export const ARTIFACT_KIND_LABEL_KEYS: Record<LibraryArtifactKind, string> = {
 
 export function filterArtifacts(items: readonly LibraryArtifact[], filter: ArtifactFilter): LibraryArtifact[] {
   const query = filter.query.trim().toLowerCase()
+  const projectKey = filter.project ? artifactRootKey(filter.project) : ''
   const matched = items.filter((item) =>
     (filter.kind === 'all' || item.kind === filter.kind) &&
-    (!filter.project || item.workspaceRoot === filter.project) &&
+    (!projectKey || artifactRootKey(item.workspaceRoot) === projectKey) &&
     (!query || item.title.toLowerCase().includes(query) || item.path.toLowerCase().includes(query))
   )
   return filter.sort === 'name'
@@ -41,10 +43,12 @@ export function countByKind(items: readonly LibraryArtifact[]): Record<ArtifactK
 }
 
 export function projectOptions(items: readonly LibraryArtifact[]): Array<{ root: string; name: string }> {
-  const seen = new Map<string, string>()
-  for (const item of items) if (!seen.has(item.workspaceRoot)) seen.set(item.workspaceRoot, item.projectName)
-  return [...seen.entries()]
-    .map(([root, name]) => ({ root, name }))
+  const seen = new Map<string, { root: string; name: string }>()
+  for (const item of items) {
+    const key = artifactRootKey(item.workspaceRoot) || item.workspaceRoot
+    if (!seen.has(key)) seen.set(key, { root: item.workspaceRoot, name: item.projectName })
+  }
+  return [...seen.values()]
     .sort((left, right) => left.name.localeCompare(right.name))
 }
 

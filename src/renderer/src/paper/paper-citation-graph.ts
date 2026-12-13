@@ -3,6 +3,7 @@
  * paper sits at the center; neighbors are placed on an ellipse ring, ordered
  * so resolvable (doi/arxivId) and in-library items come first.
  */
+import { arxivIdFromDoi, stripArxivVersion } from '@shared/paper/paper-ids'
 import type { PaperLibraryEntry, PaperReferenceItem } from '@shared/paper/paper-library-types'
 
 export type CitationGraphNeighbor = {
@@ -28,11 +29,17 @@ export function pickCitationGraphNeighbors(
   entries: readonly PaperLibraryEntry[],
   max = CITATION_GRAPH_MAX_NODES
 ): CitationGraphNeighbor[] {
-  const inLibraryFor = (ref: PaperReferenceItem): PaperLibraryEntry | null =>
-    entries.find((entry) =>
-      (ref.arxivId && entry.meta.arxivId === ref.arxivId)
-      || (ref.doi && entry.meta.doi?.toLowerCase() === ref.doi.toLowerCase())
-    ) ?? null
+  const arxivKey = (arxivId: string | undefined, doi: string | undefined): string =>
+    arxivId ? stripArxivVersion(arxivId).toLowerCase() : (arxivIdFromDoi(doi)?.toLowerCase() ?? '')
+  const inLibraryFor = (ref: PaperReferenceItem): PaperLibraryEntry | null => {
+    const wantArxiv = arxivKey(ref.arxivId, ref.doi)
+    const wantDoi = ref.doi?.toLowerCase()
+    return entries.find((entry) => {
+      const entryArxiv = arxivKey(entry.meta.arxivId, entry.meta.doi)
+      return (Boolean(wantArxiv) && entryArxiv === wantArxiv)
+        || (Boolean(wantDoi) && entry.meta.doi?.toLowerCase() === wantDoi)
+    }) ?? null
+  }
   const scored = items.map((ref, index) => ({
     neighbor: {
       key: ref.doi ?? ref.arxivId ?? `n${ref.n}`,

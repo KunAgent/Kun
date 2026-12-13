@@ -83,6 +83,7 @@ const PROFILE_MATCHES: Record<string, ModelsDevProviderMatch> = {
   'stepfun-token-plan': catalogMatch('stepfun-step-plan'),
   codex: catalogMatch('openai', 'enrichment-only'),
   'claude-subscription': catalogMatch('anthropic', 'enrichment-only'),
+  'gemini-api': catalogMatch('google'),
   'gemini-subscription': catalogMatch('google', 'enrichment-only'),
   'gemini-cli-subscription': catalogMatch('google', 'enrichment-only'),
   ollama: catalogMatch('ollama-cloud', 'enrichment-only'),
@@ -141,6 +142,7 @@ const ENRICHMENT_ONLY_URL_MATCHES = new Map<string, ModelsDevProviderMatch>([
 // id and are excluded here.
 const UNAMBIGUOUS_URL_MATCHES = urlMatchMap({
   'https://api.deepseek.com': 'deepseek',
+  'https://generativelanguage.googleapis.com/v1beta/openai': 'google',
   'https://api.longcat.chat/openai': 'longcat',
   'https://open.bigmodel.cn/api/coding/paas/v4': 'zhipuai-coding-plan',
   'https://open.bigmodel.cn/api/coding/paas/v4/chat/completions': 'zhipuai-coding-plan',

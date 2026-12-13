@@ -4,6 +4,7 @@ import { RuntimeFlavorSchema, type RuntimeFlavor } from '../contracts/runtime-fl
 import { isInPhysicalManagerScope } from './physical-owner-context.js'
 import type { ManagerResourceFence } from './resource-lease-state.js'
 import { openManagerRequestSignal } from './manager-client-lifetime.js'
+import { fetchManagerData } from './in-process-manager-transport.js'
 import { waitForManagerPersistence } from './manager-persistence-retry.js'
 import { managerErrorCode, ServiceManagerHttpError } from './usage-errors.js'
 import {
@@ -126,6 +127,10 @@ async function withManagerDataMutexLocked<T>(
       return
     }
     const expiresAtMs = Date.parse(expiresAt)
+    if (expiresAtMs <= Date.now()) {
+      fail(new Error(`shared data resource ${kind} expired: ${resource}`))
+      return
+    }
     if (!Number.isFinite(expiresAtMs)) {
       fail(new Error(`shared data resource ${kind} has invalid deadline: ${resource}`))
       return
@@ -178,6 +183,7 @@ async function withManagerDataMutexLocked<T>(
     commitTimer.unref?.()
     if (begun.commitExpiresAt) setDeadline('commit', begun.commitExpiresAt)
     try {
+      controller.signal.throwIfAborted()
       return await runWithManagerDataCommitId(commitId, () => commit(commitId))
     } finally {
       clearInterval(commitTimer)
@@ -224,8 +230,10 @@ async function withManagerDataMutexLocked<T>(
   }, 3_000)
   renewTimer.unref?.()
 
-  const operationPromise = Promise.resolve().then(() =>
-    runWithManagerDataMutexContext(context, () => operation(context)))
+  const operationPromise = Promise.resolve().then(() => {
+    controller.signal.throwIfAborted()
+    return runWithManagerDataMutexContext(context, () => operation(context))
+  })
   operationPromise.catch(() => undefined)
 
   try {
@@ -316,9 +324,11 @@ async function managerRequest(
 ): Promise<unknown> {
   // Lease renewals run every few seconds; a disposable signal is released as
   // soon as the request settles instead of when its 5 s timer would fire.
-  const request = openManagerRequestSignal(signal, timeoutMs, { admission: false })
+  const action = url.slice(url.lastIndexOf('/') + 1)
+  const operation = `POST /v1/leases/resources/:resource/${url.includes('/commits/') ? 'commits/:id/' : ''}${action}`
+  const request = openManagerRequestSignal(signal, timeoutMs, { admission: false, operation })
   try {
-    const response = await fetch(url, {
+    const response = await fetchManagerData(url, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${token}`,
@@ -326,7 +336,7 @@ async function managerRequest(
       },
       body: JSON.stringify(body),
       signal: request.signal
-    })
+    }, token)
     if (!response.ok) {
       const detail = await response.text().catch(() => '')
       const message = `Kun Service Manager data mutex failed with HTTP ${response.status}: ${detail.slice(0, 512)}`

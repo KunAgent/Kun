@@ -74,7 +74,8 @@ describe('paper search parsing', () => {
   it('normalizes ids', () => {
     expect(normalizeDoi('https://doi.org/10.1145/ABC.12.')).toBe('10.1145/abc.12')
     expect(normalizeArxivId('https://arxiv.org/pdf/2401.12345v3')).toBe('2401.12345')
-    expect(normalizeArxivId('hep-th/9901001v1')).toBe('hep-th/9901001')
+    expect(normalizeArxivId('2401.12345V4')).toBe('2401.12345')
+    expect(normalizeArxivId('HEP-TH/9901001V2')).toBe('hep-th/9901001')
   })
 })
 
@@ -105,6 +106,38 @@ describe('mergePaperSearchResults', () => {
       citations: 9,
       sources: ['arxiv', 'openalex', 'semantic_scholar']
     })
+  })
+
+  it('merges mixed-case DOIs, old-style arXiv ids, and 10.48550/arXiv DOIs', () => {
+    const merged = mergePaperSearchResults([
+      {
+        source: 'arxiv',
+        hits: [
+          { title: 'Preprint A', authors: ['A'], arxivId: '2401.00009' },
+          { title: 'Legacy B', authors: ['B'], arxivId: 'HEP-TH/9901001v1' }
+        ]
+      },
+      {
+        source: 'crossref',
+        hits: [
+          { title: 'Renamed A', authors: ['A'], doi: '10.48550/ARXIV.2401.00009V2' },
+          { title: 'Renamed B', authors: ['B'], arxivId: 'hep-th/9901001' }
+        ]
+      },
+      {
+        source: 'openalex',
+        hits: [
+          { title: 'Case DOI 1', authors: ['C'], doi: '10.1000/XYZ' },
+          { title: 'Case DOI 2', authors: ['C'], doi: '10.1000/xyz' }
+        ]
+      }
+    ])
+    expect(merged).toHaveLength(3)
+    expect(merged.every((hit) => hit.sources.length >= 1)).toBe(true)
+    const a = merged.find((hit) => hit.title === 'Preprint A')
+    expect(a?.sources).toEqual(['arxiv', 'crossref'])
+    const b = merged.find((hit) => hit.title === 'Legacy B')
+    expect(b?.sources).toEqual(['arxiv', 'crossref'])
   })
 })
 

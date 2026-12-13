@@ -8,11 +8,7 @@ import { acpLaunchArgs } from '../../harness/acp-launch-args.js'
 import { intersectCapabilities } from '../../harness/effective-capabilities.js'
 import type { HarnessCapabilities } from '../../contracts/harness-capabilities.js'
 import type { Turn } from '../../contracts/turns.js'
-import type {
-  HarnessDefinition,
-  HarnessId,
-  HarnessRoute
-} from '../../contracts/harness.js'
+import type { HarnessDefinition, HarnessId } from '../../contracts/harness.js'
 import type { SessionStore } from '../../ports/session-store.js'
 import type { TurnService } from '../../services/turn-service.js'
 import type { AttachmentStore } from '../../attachments/attachment-store.js'
@@ -42,7 +38,11 @@ import {
   type AcpSessionFacts
 } from './acp-capabilities.js'
 import { acpLegacyCapabilities } from './acp-runtime-support.js'
-import type { RuntimeEventRecorder } from '../../services/runtime-event-recorder.js'
+import type { RuntimeEventDraft, RuntimeEventRecorder } from '../../services/runtime-event-recorder.js'
+import { nativeAgentsFromAcpModes } from '../../contracts/harness-native-agents.js'
+import { makeAssistantTextItem } from '../../domain/item.js'
+import { acpSessionModeSelector } from './acp-session-modes.js'
+import { acpSessionSettings } from './acp-session-settings.js'
 
 /** Connections whose unexpected exit already invalidates hosted session bindings. */
 const watchedConnections = new WeakSet<AcpConnection>()
@@ -353,4 +353,86 @@ export async function recordAcpDelegatedRuntime(
     },
     capabilitiesV2
   })
+}
+
+/** Initial `harness_session_state` draft combining modes, settings, and early/replayed commands. */
+export function initialAcpSessionStateDraft(input: {
+  threadId: string
+  turnId: string
+  definition: HarnessDefinition
+  session: AcpSessionHandle
+  nativeDefaultCatalog: boolean
+}): RuntimeEventDraft | undefined {
+  const modeSelector = acpSessionModeSelector(input.session)
+  const nativeAgents = input.definition.nativeAgents === 'session-modes' ? nativeAgentsFromAcpModes(modeSelector) : []
+  const settings = acpSessionSettings(input.session.configOptions, input.definition.acpPermission?.configOptionId)
+  const commands = input.session.availableCommands
+  if (!nativeAgents.length && !settings.length && commands === undefined && !input.nativeDefaultCatalog) {
+    return undefined
+  }
+  return {
+    kind: 'harness_session_state',
+    threadId: input.threadId,
+    turnId: input.turnId,
+    harnessId: input.definition.id,
+    ...(commands !== undefined ? { commands } : {}),
+    ...(nativeAgents.length ? { agents: nativeAgents } : {}),
+    ...(settings.length ? { settings } : {}),
+    ...(nativeAgents.length && modeSelector?.currentModeId ? { currentModeId: modeSelector.currentModeId } : {})
+  }
+}
+
+/** Update the session manager's observed window map when `usage_update` carries a positive `size`. */
+export function observeAcpUsageWindow(
+  sessions: AcpSessionManager,
+  harnessId: string,
+  model: string | undefined,
+  update: { sessionUpdate: string; size?: number },
+  session?: Pick<AcpSessionHandle, 'sawUsageTelemetry'>
+): void {
+  if (update.sessionUpdate !== 'usage_update') return
+  const size = Math.trunc(update.size ?? 0)
+  if (size > 0) {
+    if (session) session.sawUsageTelemetry = true
+    sessions.observeModelWindow(harnessId, model, size)
+  }
+}
+
+const FRESH_SESSION_COMPACT_MESSAGE =
+  'Session context is already fresh; prior history will be carried as a compact handoff brief on the next message.'
+
+/** Settle a standalone `/compact` that landed on a brand-new / just-rebased session without wrapping `/compact` into the handoff prompt. */
+export async function completeFreshAcpCompact(input: {
+  threadId: string
+  turnId: string
+  itemId: string
+  createdAt?: string
+  emitter: { emitAll(drafts: readonly RuntimeEventDraft[]): Promise<void>; flush(): Promise<void> }
+  turns: Pick<TurnService, 'finishTurn'>
+}): Promise<'completed'> {
+  await input.emitter.emitAll([
+    {
+      kind: 'compaction_completed',
+      threadId: input.threadId,
+      turnId: input.turnId,
+      auto: false,
+      summary: FRESH_SESSION_COMPACT_MESSAGE
+    },
+    {
+      kind: 'item_created',
+      threadId: input.threadId,
+      turnId: input.turnId,
+      item: makeAssistantTextItem({
+        id: input.itemId,
+        threadId: input.threadId,
+        turnId: input.turnId,
+        text: FRESH_SESSION_COMPACT_MESSAGE,
+        status: 'completed',
+        ...(input.createdAt ? { createdAt: input.createdAt } : {})
+      })
+    }
+  ])
+  await input.emitter.flush()
+  await input.turns.finishTurn({ threadId: input.threadId, turnId: input.turnId, status: 'completed' })
+  return 'completed'
 }

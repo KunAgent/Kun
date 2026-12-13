@@ -177,6 +177,30 @@ describe('background thread checkpoints', () => {
     expect(h.read).not.toHaveBeenCalled()
   })
 
+  it.each(['service_manager_unavailable', 'thread_read_overloaded'])('backs off all warmups on %s, then recovers', async (code) => {
+    const read = vi.fn(async (id: string) => detail(id))
+      .mockRejectedValueOnce(new Error(JSON.stringify({ code })))
+    const h = setup([thread('active'), thread('a'), thread('b'), thread('c')], read)
+    await flush()
+    h.changed()
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(read.mock.calls.map(([id]) => id)).toEqual(['a', 'b'])
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(read.mock.calls[2]?.[0]).toBe('c')
+  })
+
+  it('does not refill a slow slot immediately even if the read succeeds', async () => {
+    const pending = deferred<ThreadDetail>()
+    const read = vi.fn(async (id: string) => detail(id)).mockReturnValueOnce(pending.promise).mockReturnValueOnce(pending.promise)
+    setup([thread('active'), thread('a'), thread('b'), thread('c')], read)
+    await vi.advanceTimersByTimeAsync(3_000)
+    pending.resolve(detail('a'))
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(read).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(read.mock.calls[2]?.[0]).toBe('c')
+  })
+
   it('bounds retained owners and shares the two request slots fairly', async () => {
     const pending = new Map<string, ReturnType<typeof deferred<ThreadDetail>>>()
     const read = vi.fn((id: string) => {

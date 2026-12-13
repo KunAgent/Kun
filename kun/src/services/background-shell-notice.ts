@@ -5,6 +5,7 @@ export type BackgroundShellCompletionNotice = {
   command: string
   exitCode: number
   outputPreview: string
+  outputFile?: string
   hint: string
 }
 
@@ -62,11 +63,12 @@ export function parseBackgroundShellCompletionNotice(text: string): BackgroundSh
   const command = readXmlTag(trimmed, 'command')
   const exitCodeRaw = readXmlTag(trimmed, 'exit_code')
   const outputPreview = readXmlTag(trimmed, 'output_preview')
+  const outputFile = readXmlTag(trimmed, 'output_file') ?? undefined
   const hint = readXmlTag(trimmed, 'hint')
   if (!sessionId || !command || exitCodeRaw === null || outputPreview === null || !hint) return null
   const exitCode = Number.parseInt(exitCodeRaw, 10)
   if (!Number.isFinite(exitCode)) return null
-  return { sessionId, command, exitCode, outputPreview, hint }
+  return { sessionId, command, exitCode, outputPreview, ...(outputFile ? { outputFile } : {}), hint }
 }
 
 export function backgroundShellNoticeDisplayText(sessionId: string): string {

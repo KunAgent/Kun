@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { TFunction } from 'i18next'
-import { Check, Cpu, Search, Sparkles } from 'lucide-react'
+import { Check, Cpu } from 'lucide-react'
+import { KubaiSearch as Search, KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
 import { AgentIcon } from '../agent-icon'
 import { ProviderIcon } from '../provider-icon'
 import { ModelCapabilityBadge } from './floating-composer-model-picker-rows'

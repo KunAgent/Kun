@@ -1,10 +1,13 @@
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, toNamespacedPath } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import {
   assertSucceeded, cleanupTransactionFixtures, fixture, powershell, windowsOnly
 } from './windows-installer-migration.transaction.fixture'
 
+const require = createRequire(import.meta.url)
+const { writeRuntimeIntegrityManifest } = require('../../scripts/after-pack-runtime-integrity.cjs')
 const quote = (value: string) => `'${value.replace(/'/g, "''")}'`
 const build = join(process.cwd(), 'build')
 function check(command: string) {
@@ -108,6 +111,40 @@ windowsOnly('Windows PowerShell 5.1 runtime integrity literal long paths', () =>
     const publicCheck = check(`Assert-NonEmptyPayloadFile ${quote(entry === 'manifest' ? f.manifest : f.file)} 'runtime'`)
     expect(publicCheck.status, String(publicCheck.stderr)).toBe(1)
     expect(String(publicCheck.stderr)).toMatch(/reparse point/i)
+  }, 30_000)
+
+  it('checks chunks in the manifest written by after-pack', () => {
+    const { target } = fixture(false, true)
+    const resources = join(target, 'resources')
+    const dist = 'app.asar.unpacked/kun/dist'
+    const transitive = `${dist}/chunks/lazy-entry.js`
+    for (const [path, contents] of Object.entries({
+      [`${dist}/cli/serve-entry.js`]: 'export*from"./serve.js";',
+      [`${dist}/cli/serve.js`]: 'import"../chunks/chunk-shared.js";',
+      [`${dist}/manager/manager-entry.js`]: 'import"../chunks/chunk-shared.js";',
+      [`${dist}/chunks/chunk-shared.js`]: 'import"example";export const lazy=()=>import("./lazy-entry.js");',
+      [transitive]: 'export const loaded=true;',
+      [`${dist}/runtime-build.json`]: '{"buildId":"split-runtime"}',
+      'app.asar.unpacked/kun/package.json': '{"name":"kun"}',
+      'app.asar.unpacked/kun/node_modules/example/package.json': '{"name":"example"}'
+    })) {
+      const file = join(resources, path)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, contents)
+    }
+    writeRuntimeIntegrityManifest({ electronPlatformName: 'win32', arch: 'x64' }, resources)
+    assertSucceeded(check(`Assert-PackagedRuntimeIntegrity ${quote(target)}`), 'generated split runtime manifest')
+
+    const chunk = join(resources, transitive)
+    writeFileSync(chunk, 'truncated')
+    const truncated = check(`Assert-PackagedRuntimeIntegrity ${quote(target)}`)
+    expect(truncated.status).toBe(1)
+    expect(String(truncated.stderr)).toContain(`truncated: ${transitive}`)
+
+    rmSync(chunk)
+    const missing = check(`Assert-PackagedRuntimeIntegrity ${quote(target)}`)
+    expect(missing.status).toBe(1)
+    expect(String(missing.stderr)).toContain(`missing a packaged file: ${transitive}`)
   }, 30_000)
 
   it('keeps only a genuinely absent manifest optional for older installs', () => {

@@ -61,6 +61,7 @@ export function DailyNotesDockedColumn() {
       listDays: scope => bridge.listDays(scope),
       read: (day,scope) => bridge.read(day,scope),
       save: (day, markdown, expectedRevision,scope) => bridge.save(day, markdown, expectedRevision,scope),
+      moveTask: bridge.moveTask,
       setPinned: async () => false,
       onCloseRequest: () => () => undefined,
       rollover: (fromDay, toDay,scope) => bridge.rollover(fromDay, toDay,scope),

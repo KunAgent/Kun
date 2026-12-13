@@ -133,6 +133,7 @@ export function registerAppPaperLibraryIpcHandlers(
         })
         return {
           ok: true,
+          workspaceRoot: workspacePath,
           entries,
           counts,
           tags: [...tags].sort((a, b) => a.localeCompare(b)),

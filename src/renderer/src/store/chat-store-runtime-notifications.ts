@@ -1,85 +1,13 @@
-import type {
-  AgentProvider,
-  ChatBlock,
-  CompactionBlock,
-  NormalizedThread,
-  ReviewBlock,
-  ReviewEventPayload,
-  RuntimeStatusEventPayload,
-  ThreadEventSink,
-  ToolBlock,
-  ToolEventPayload,
-  UserInputQuestion
-} from '../agent/types'
-import { getProvider } from '../agent/registry'
+import type { ChatBlock, NormalizedThread, UserInputQuestion } from '../agent/types'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import i18n from '../i18n'
-import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
-import {
-  isClawWorkspacePath,
-  isInternalDeepSeekGuiWorkspace,
-  isInternalTemporaryWorkspace,
-  normalizeWorkspaceRoot
-} from '../lib/workspace-path'
-import type { ClawImChannelV1 } from '@shared/app-settings'
+import { describeRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
+import { normalizeWorkspaceRoot } from '../lib/workspace-path'
 import type { TurnCompleteNotificationSource } from '@shared/kun-gui-api'
-import { isBackgroundShellNoticeUserMessage } from '@shared/background-shell-notice'
+import type { AppSettingsV1 } from '@shared/app-settings'
 import type { ChatState, WriteAssistantMessageContext } from './chat-store-types'
-import { isPendingQueuedMessage } from './queued-message-persistence'
-import { hydrateBlockModelLabels, isClawThread } from './chat-store-helpers'
-import {
-  collectAssistantTextForTurn,
-  isOptimisticUserBlockId,
-  reconcileOptimisticUserBlock,
-  settlePendingRuntimeWorkAfterInterrupt,
-  threadLooksRunning,
-  threadSnapshotLooksRunning,
-  upsertUserBlock
-} from './chat-store-runtime-helpers'
-import {
-  clearUnreadCompletion,
-  completionIsCurrentlyVisible,
-  markUnreadCompletion
-} from './unread-completions'
 import { activityFeedCoversThread } from './activity-store'
 import { isAutoPlanIntermediatePlanCompletion } from '../plan/auto-plan-build-intents'
-import { invalidateThreadSnapshot } from './thread-snapshot-cache'
-import {
-  isWriteAssistantThread,
-  type WriteThreadRegistry
-} from '../write/write-thread-registry'
-import {
-  isSddAssistantThread,
-  type SddThreadRegistry
-} from '../sdd/sdd-thread-registry'
-import { isDesignThreadId, type DesignThreadRegistry } from '../design/design-thread-registry'
-import { readThreadWorktreeRegistry, saveThreadWorktreeRegistry, forgetThreadWorktree } from '../lib/thread-worktree-registry'
-import { notifySddChatTranscriptMirror } from '../sdd/sdd-chat-transcript'
-import { notifyDesignChatTranscriptMirror } from '../design/design-chat-transcript'
-import { useWriteWorkspaceStore } from '../write/write-workspace-store'
-import {
-  flushLiveProjection,
-  mergeToolProjectionEvents,
-  reduceChatProjection,
-  toolBlockChildId,
-  toolEventChildId
-} from './chat-projection-reducer'
-import {
-  completionProjectionEffects,
-  terminalFailureProjectionEffects,
-  type ChatProjectionEffect
-} from './chat-projection-effects'
-import {
-  receiveGraphChildRuntimeEvent,
-  receiveGraphPlanningRuntimeEvent,
-  receiveGraphRuntimeEvent
-} from '../graph/graph-store'
-import {
-  armBusyWatchdog as armBusyWatchdogImpl,
-  clearBusyWatchdog,
-  resetBusyRecoveryAttempts,
-  syncTurnCompletionPoll as syncTurnCompletionPollImpl
-} from './chat-store-schedulers'
 
 export const BUSY_WATCHDOG_MS = 180_000
 export const MAX_BUSY_RECOVERY_ATTEMPTS = 3
@@ -245,15 +173,32 @@ export function isInterruptSettledError(error: unknown, message: string): boolea
     lowered.includes('canceled')
 }
 
+function activeWriteWorkspace(write: AppSettingsV1['write'], fallbackWorkspaceRoot: string): string {
+  return normalizeWorkspaceRoot(
+    write.activeWorkspaceRoot || write.defaultWorkspaceRoot || write.workspaces[0] || fallbackWorkspaceRoot
+  )
+}
+
+function writeWorkspaceRoots(write: AppSettingsV1['write']): string[] {
+  return [...new Set([write.defaultWorkspaceRoot, write.activeWorkspaceRoot, ...write.workspaces]
+    .map(normalizeWorkspaceRoot).filter(Boolean))]
+}
+
+export async function readWriteWorkspaceSelection(fallbackWorkspaceRoot: string): Promise<{
+  selectedWorkspace: string
+  writeWorkspaceRoots: string[]
+}> {
+  try {
+    const { write } = await rendererRuntimeClient.getSettings()
+    return { selectedWorkspace: activeWriteWorkspace(write, fallbackWorkspaceRoot), writeWorkspaceRoots: writeWorkspaceRoots(write) }
+  } catch {
+    return { selectedWorkspace: normalizeWorkspaceRoot(fallbackWorkspaceRoot), writeWorkspaceRoots: [] }
+  }
+}
+
 export async function readActiveWriteWorkspace(fallbackWorkspaceRoot: string): Promise<string> {
   try {
-    const settings = await rendererRuntimeClient.getSettings()
-    return normalizeWorkspaceRoot(
-      settings.write.activeWorkspaceRoot ||
-      settings.write.defaultWorkspaceRoot ||
-      settings.write.workspaces[0] ||
-      fallbackWorkspaceRoot
-    )
+    return activeWriteWorkspace((await rendererRuntimeClient.getSettings()).write, fallbackWorkspaceRoot)
   } catch {
     return normalizeWorkspaceRoot(fallbackWorkspaceRoot)
   }
@@ -275,15 +220,7 @@ export async function resolveSendWorkspaceRoot(
 
 export async function readWriteWorkspaceRoots(): Promise<string[]> {
   try {
-    const settings = await rendererRuntimeClient.getSettings()
-    const roots = [
-      settings.write.defaultWorkspaceRoot,
-      settings.write.activeWorkspaceRoot,
-      ...settings.write.workspaces
-    ]
-      .map((workspaceRoot) => normalizeWorkspaceRoot(workspaceRoot))
-      .filter(Boolean)
-    return [...new Set(roots)]
+    return writeWorkspaceRoots((await rendererRuntimeClient.getSettings()).write)
   } catch {
     return []
   }

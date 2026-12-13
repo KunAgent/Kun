@@ -1,5 +1,4 @@
 export const LOCAL_WHISPER_PROVIDER_ID = 'local-whisper'
-export const LOCAL_WHISPER_PROTOCOL = 'local-whisper'
 export const LOCAL_WHISPER_BASE_MODEL_ID = 'whisper-base-q5_1'
 export const LOCAL_WHISPER_SMALL_MODEL_ID = 'whisper-small-q5_1'
 export const LOCAL_WHISPER_MEDIUM_MODEL_ID = 'whisper-medium-q5_0'

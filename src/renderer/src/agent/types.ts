@@ -1,10 +1,4 @@
-import type {
-  CoreAttachmentContentResponseJson, CoreAttachmentMetadataJson,
-  CoreAttachmentTextFallbackJson, CoreMemoryDiagnosticsJson,
-  CoreChildLauncher, CoreChildRuntimeMetadataJson, CoreMemoryRecordJson, CoreMcpOAuthDiagnosticJson, CoreRuntimeInfoJson,
-  CoreRuntimeSkillJson, CoreRuntimeToolDiagnosticsJson
-} from './kun-contract'
-import type { ApprovalPolicy, ApprovalReviewer, SandboxMode } from '@shared/app-settings'
+import type { CoreChildLauncher, CoreChildRuntimeMetadataJson } from './kun-contract'
 import type { MemoryRelationAnnotation } from '@shared/memory-working-context'
 import type { NormalizedThread } from './types-thread'
 export type { NormalizedThread } from './types-thread'
@@ -199,6 +193,7 @@ export type RuntimeDisclosureMetadata = {
   messageSource?: 'background_shell' | 'background_subagent' | 'graph_runtime' | 'subagent_resume' | 'design_continuation' | 'worker_update' // client-only rendering hint
   turnId?: string
   workspaceCheckpointId?: string
+  turnChangedPaths?: string[]
   attachmentIds?: string[]
   attachments?: AttachmentReference[]
   fileReferences?: UserFileReference[]

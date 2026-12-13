@@ -6,7 +6,10 @@ import { InMemoryThreadStore } from '../../adapters/in-memory-thread-store.js'
 import { createThreadRecord } from '../../domain/thread.js'
 import { RoomMessageSchema, type RoomMessage } from '../../contracts/rooms.js'
 import { RoomRunRecordSchema } from '../../contracts/room-runs.js'
+import { ROOM_REMINDER_LIMITS } from '../../contracts/room-reminders.js'
+import { cancelRoomReminder, createRoomReminder, fireDueRoomReminders, readRoomReminder } from '../../rooms/room-reminders.js'
 import { RoomService, putRoomDocument } from '../../rooms/room-service.js'
+import { roomRunSegmentMessageId } from '../../rooms/room-run-segments.js'
 import { SqliteRoomStore } from '../../rooms/room-store-sqlite.js'
 import { setRoomAppConnectionStatus } from '../../rooms/room-app-connections.js'
 import type { RoomRuntime } from '../../rooms/room-runtime.js'
@@ -17,12 +20,19 @@ import type { RoomRequestState } from '../../rooms/room-runtime-types.js'
 import { bindGmailThreadDataProtection } from '../../gmail/thread-data-state.js'
 
 const cleanup: Array<() => Promise<void>> = []
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
+afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanup.splice(0).reverse()) await close() })
+
+type DeliveryPage = {
+  messages: Array<{ id: string; text: string; seq: number; phase?: RoomMessage['deliveryPhase']; reminder?: boolean }>
+  cursor: number
+  attention: string[]
+}
 
 async function fixture(serverId = 'im.feishu') {
   const directory = await mkdtemp(join(tmpdir(), 'room-app-route-'))
-  const store = new SqliteRoomStore({ path: join(directory, 'rooms.sqlite') })
-  const service = new RoomService(store, () => {})
+  const path = join(directory, 'rooms.sqlite')
+  let store = new SqliteRoomStore({ path })
+  let service = new RoomService(store, () => {})
   const member = { id: 'agent-member', displayName: 'Bot', participantAgentId: 'agent-1',
     presetId: 'general', role: 'developer' as const, roleNotes: '', enabled: true,
     revision: 0, allowedRepositoryIds: [] }
@@ -55,7 +65,8 @@ async function fixture(serverId = 'im.feishu') {
     try { return await action() } finally { locked = false }
   }
   const unbind = bindRoomContinuationDispatcher(threads, async () => { await exclusive(async () => {}); return 'queued' })
-  const approvals = { pending: vi.fn(() => []) }, inputs = { pending: vi.fn(() => []) }
+  const pending = () => vi.fn((_threadId: string): Array<{ id: string; turnId: string; detail?: string }> => [])
+  const approvals = { pending: pending() }, inputs = { pending: pending() }
   const rooms = { service, deps: { store, threadStore: threads, approvals, inputs },
     exclusive } as unknown as RoomRuntime
   const call = (suffix: string, data?: unknown, extra: Record<string, string> = {}, query = '') => {
@@ -68,7 +79,55 @@ async function fixture(serverId = 'im.feishu') {
   const send = (overrides = {}) => call('im-connections/:connectionId/messages', {
     senderId: 'owner-1', chatId: 'dm-1', messageId: 'event-1', text: 'Do this task', ...overrides })
   cleanup.push(async () => { unbind(); await store.close(); await rm(directory, { recursive: true, force: true }) })
-  return { store, service, room, call, connect, send, approvals, inputs, threads }
+  const delivery = (cursor = 0, connectionId = 'connection-1') => call('im-connections/:connectionId/delivery',
+    undefined, { connectionId }, '?cursor=' + cursor) as Promise<DeliveryPage>
+  const connectSecond = async () => {
+    const original = (await store.get<RoomMessage>('message', 'card-1'))!.value
+    await putRoomDocument(store, 'message', 'card-2', room.id, { ...original, id: 'card-2',
+      appConnection: { serverId: 'im.feishu', status: 'requested', resumed: false } }, null)
+    await call('im-cards/:messageId/complete', { connectionId: 'connection-2', ownerId: 'owner-2' }, { messageId: 'card-2' })
+  }
+  const updateRequest = async (id: string, patch: Partial<RoomRequestState>) => {
+    const row = (await store.get<RoomRequestState>('request', id))!
+    await putRoomDocument(store, 'request', id, room.id, { ...row.value, ...patch }, row)
+  }
+  const reply = (id: string, rootRequestId: string, patch: Partial<RoomMessage> = {}) =>
+    putRoomDocument(store, 'message', id, room.id, {
+      ...RoomMessageSchema.parse({ id, roomId: room.id, messageSeq: 1, authorKind: 'member',
+        authorMemberId: member.id, authorLabelSnapshot: 'Bot', body: id, mentionMemberIds: [],
+        attachmentIds: [], bodyRevision: 0, status: 'final', createdAt: new Date().toISOString() }),
+      rootRequestId, ...patch
+    }, null)
+  const publishWakeReply = async (requestId: string, text: string) => {
+    const runId = 'wake-run-' + requestId
+    const now = new Date().toISOString()
+    const id = roomRunSegmentMessageId(runId, 'final-reply')
+    await putRoomDocument(store, 'room_run', runId, room.id, RoomRunRecordSchema.parse({
+      id: runId, roomId: room.id, memberId: member.id, memberLabel: 'Bot', phase: 'conversation',
+      attempt: 1, rootRequestId: requestId, requestId, clientRequestId: runId, turnId: 'wake-turn',
+      threadId: 'conv-thread', input: '', status: 'running', createdAt: now, updatedAt: now
+    }), null)
+    await service.publishSegment(room.id, { messageId: id, runId, itemId: 'final-reply', body: text,
+      status: 'final', deliveryPhase: 'final', memberId: member.id, createdAt: now })
+    return id
+  }
+  const schedule = async (id: string, fireAt: string, options: Partial<Parameters<typeof createRoomReminder>[1]> = {}) => {
+    if (!await store.get('agent_identity', 'agent-1')) {
+      await store.commit({ requestId: 'fixture-agent', checks: [{ kind: 'agent_identity', id: 'agent-1', expectedRevision: null }], puts: [{ kind: 'agent_identity', id: 'agent-1', value: { id: 'agent-1' } }] })
+    }
+    return createRoomReminder(store, { clientRequestId: id, roomId: room.id, participantAgentId: 'agent-1',
+      memberId: member.id, note: 'Desktop reminder note', fireAt, chainDepth: 0, createdByRunId: 'run-1',
+      clientSurface: 'im', imConnectionId: 'connection-1', ...options })
+  }
+  const tick = (now: string) => fireDueRoomReminders(rooms.deps, service, now)
+  const reopenStore = async () => {
+    await store.close()
+    store = new SqliteRoomStore({ path })
+    service = new RoomService(store, () => {})
+    Object.assign(rooms, { service, deps: { ...rooms.deps, store } })
+  }
+  return { get store() { return store }, get service() { return service }, room, call, connect, send,
+    approvals, inputs, threads, delivery, connectSecond, updateRequest, reply, publishWakeReply, schedule, tick, reopenStore }
 }
 
 describe('private Agent IM runtime boundary', () => {
@@ -140,10 +199,7 @@ describe('private Agent IM runtime boundary', () => {
   it('isolates two IM connections sharing a private room, including later background results', async () => {
     const f = await fixture(); await f.connect()
     const first = await f.send() as { requestId: string }
-    const original = (await f.store.get<RoomMessage>('message', 'card-1'))!.value
-    await putRoomDocument(f.store, 'message', 'card-2', f.room.id, { ...original, id: 'card-2',
-      appConnection: { serverId: 'im.feishu', status: 'requested', resumed: false } }, null)
-    await f.call('im-cards/:messageId/complete', { connectionId: 'connection-2', ownerId: 'owner-2' }, { messageId: 'card-2' })
+    await f.connectSecond()
     const second = await f.call('im-connections/:connectionId/messages', { senderId: 'owner-2', chatId: 'dm-2', messageId: 'event-2', text: 'Second task' }, { connectionId: 'connection-2' }) as { requestId: string }
     const gui = await f.service.send(f.room.id, { clientRequestId: 'gui-only', body: 'Private desktop task' })
     const now = new Date().toISOString()
@@ -161,6 +217,128 @@ describe('private Agent IM runtime boundary', () => {
       mentionMemberIds: [], attachmentIds: [], body: 'Worker finished later', bodyRevision: 0, status: 'final', createdAt: now }), null)
     const later = await f.call('im-connections/:connectionId/delivery', undefined, {}, '?cursor=' + page.cursor) as typeof page
     expect(later.messages.map((item) => item.id)).toEqual(['background-result'])
+  })
+
+  it('preserves phases across polls and does not return progress after a final result', async () => {
+    const f = await fixture(); await f.connect()
+    const { requestId } = await f.send() as { requestId: string }
+    await f.reply('first-start', requestId, { deliveryPhase: 'start' })
+    await f.reply('first-progress', requestId, { deliveryPhase: 'progress' })
+    await f.reply('stale-start', requestId, { deliveryPhase: 'start' })
+    await f.reply('streaming', requestId, { status: 'streaming', deliveryPhase: 'final' })
+    await f.reply('first-final', requestId, { deliveryPhase: 'final' })
+    const page = await f.delivery()
+    expect(page.messages.map(({ id, phase }) => [id, phase])).toEqual([
+      ['first-start', 'start'], ['first-progress', 'progress'], ['first-final', 'final']
+    ])
+    await f.reply('late-progress', requestId, { deliveryPhase: 'progress' })
+    await f.reply('late-result', requestId)
+    const later = await f.delivery(page.cursor)
+    expect(later.messages.map(({ id, phase, reminder }) => [id, phase, reminder])).toEqual([
+      ['late-result', 'final', undefined]
+    ])
+    expect(later.cursor).toBeGreaterThan(page.cursor)
+  })
+
+  it('returns only opaque attention IDs for the matching IM turn and never treats an IM reply as approval', async () => {
+    const f = await fixture(); await f.connect(); await f.connectSecond()
+    const { requestId } = await f.send() as { requestId: string }
+    await f.updateRequest(requestId, { threadId: 'conv-thread', turnId: 'turn-1', status: 'needs_input' })
+    const approvals = [{ id: 'mine', turnId: 'turn-1', detail: 'sensitive approval detail' }, { id: 'gui', turnId: 'gui-turn' }]
+    f.approvals.pending.mockImplementation((id) => id === 'conv-thread' ? approvals : [])
+    f.inputs.pending.mockImplementation((id) => id === 'conv-thread' ? [{ id: 'input-1', turnId: 'turn-1' }] : [])
+    const page = await f.delivery()
+    expect(page.messages).toEqual([])
+    expect(page.attention).toEqual(['approval:mine', 'input:input-1', 'request:' + requestId])
+    expect((await f.delivery(0, 'connection-2')).attention).toEqual([])
+    expect(await f.send({ messageId: 'event-agree', text: '同意' })).not.toMatchObject({ requestId })
+    expect((await f.delivery(page.cursor)).attention).toEqual(page.attention)
+  })
+
+  it('keeps Gmail-sensitive continuation output and attention on the desktop even when the root is not sensitive', async () => {
+    const f = await fixture(); await f.connect()
+    const { requestId } = await f.send() as { requestId: string }
+    const root = (await f.store.get<RoomRequestState>('request', requestId))!.value
+    await putRoomDocument(f.store, 'request', 'private-continuation', f.room.id, { ...root, id: 'private-continuation',
+      threadId: 'sensitive-thread', turnId: 'sensitive-turn', status: 'needs_input' }, null)
+    bindGmailThreadDataProtection(f.threads, { hasGoogleData: async (id) => id === 'thread:sensitive-thread',
+      captureModelSharingFence: () => () => undefined,
+      markGoogleData: async () => {}, status: async () => ({ configured: true, connected: true,
+        reconnectRequired: false, scopes: [], allowModelSharing: true }) })
+    f.approvals.pending.mockReturnValue([{ id: 'private-approval', turnId: 'sensitive-turn' }])
+    await f.reply('safe-reply', requestId)
+    await f.reply('private-result', requestId, { sourceRequestId: 'private-continuation' })
+    const page = await f.delivery()
+    expect(page.messages.map(({ id }) => id)).toEqual(['safe-reply'])
+    expect(page.attention).toEqual([])
+  })
+
+  it('delivers each committed reminder occurrence only to its original connection after reopening SQLite', async () => {
+    const f = await fixture(); await f.connect(); await f.connectSecond()
+    const firstTime = Date.now() - 7200_000
+    const now = new Date(firstTime).toISOString()
+    const reminder = await f.schedule('weekly-report', now, { timezone: 'UTC', recurrence: { kind: 'interval', everySeconds: 3600 } })
+    expect((await f.tick(now)).fired).toBe(1)
+    const first = await readRoomReminder(f.store, f.room.id, reminder.reminderId)
+    const firstReply = await f.publishWakeReply(first.firedRequestId!, 'First reminder result')
+    const firstPage = await f.delivery()
+    expect(firstPage.messages).toMatchObject([{ id: firstReply, phase: 'final', reminder: true }])
+    await f.reopenStore()
+    const later = new Date(firstTime + 3600_000).toISOString()
+    expect((await f.tick(later)).fired).toBe(1)
+    expect((await f.tick(later)).fired).toBe(0)
+    const second = await readRoomReminder(f.store, f.room.id, reminder.reminderId)
+    expect(second).toMatchObject({ occurrence: 2, firedRequestId: first.firedRequestId + ':1' })
+    const secondReply = await f.publishWakeReply(second.firedRequestId!, 'Second reminder result')
+    const secondPage = await f.delivery(firstPage.cursor)
+    expect(secondPage.messages).toMatchObject([{ id: secondReply, phase: 'final', reminder: true }])
+    expect((await f.delivery(secondPage.cursor)).messages).toEqual([])
+    expect((await f.delivery(0, 'connection-2')).messages).toEqual([])
+    expect((await f.delivery()).messages.map(({ id }) => id)).toEqual([firstReply, secondReply])
+  })
+
+  it.each(['cancelled', 'expired', 'too late', 'gui-only', 'duplicate'] as const)(
+    'keeps a %s reminder result off IM', async (scenario) => {
+      const f = await fixture(); await f.connect()
+      const at = Date.now() - 1000
+      const now = new Date(at).toISOString()
+      const expiry = at + 120_000
+      const reminder = await f.schedule('test-reminder', now, {
+        ...(scenario === 'cancelled' ? { timezone: 'UTC', recurrence: { kind: 'interval', everySeconds: 3600 } } : {}),
+        ...(scenario === 'expired' ? { expiresAt: new Date(expiry).toISOString() } : {}),
+        ...(scenario === 'gui-only' ? { clientSurface: 'gui', imConnectionId: undefined } : {})
+      })
+      expect((await f.tick(now)).fired).toBe(1)
+      const fired = await readRoomReminder(f.store, f.room.id, reminder.reminderId)
+      let rootId = fired.firedRequestId!
+      if (scenario === 'cancelled') await cancelRoomReminder(f.store, f.room.id, reminder.reminderId,
+        { clientRequestId: 'cancel-wake', reason: 'user_cancelled' })
+      if (scenario === 'expired') vi.spyOn(Date, 'now').mockReturnValue(expiry)
+      if (scenario === 'too late') vi.spyOn(Date, 'now').mockReturnValue(at + (ROOM_REMINDER_LIMITS.maxLatenessSec + 1) * 1000)
+      if (scenario === 'duplicate') {
+        const wake = (await f.store.get<RoomRequestState>('request', rootId))!.value
+        rootId = 'duplicate-wake'
+        await putRoomDocument(f.store, 'request', rootId, f.room.id, { ...wake, id: rootId, rootRequestId: rootId }, null)
+      }
+      await f.updateRequest(rootId, { status: 'needs_input' })
+      await f.reply('desktop-result', rootId)
+      expect(await f.delivery()).toMatchObject({ messages: [], attention: [] })
+      expect((await f.store.get<RoomMessage>('message', 'desktop-result'))?.value.body).toBe('desktop-result')
+    })
+
+  it('rejects polling a disconnected origin after reopening SQLite and never redirects a late reminder', async () => {
+    const f = await fixture(); await f.connect()
+    const now = new Date().toISOString()
+    const reminder = await f.schedule('disconnected-reminder', now)
+    await f.call('im-connections/:connectionId/disconnect', {})
+    await f.reopenStore()
+    await f.connectSecond()
+    expect((await f.tick(now)).fired).toBe(1)
+    const fired = await readRoomReminder(f.store, f.room.id, reminder.reminderId)
+    await f.reply('offline-result', fired.firedRequestId!)
+    await expect(f.delivery()).rejects.toThrow('disconnected')
+    expect((await f.delivery(0, 'connection-2')).messages).toEqual([])
+    expect((await f.store.get<RoomMessage>('message', 'offline-result'))?.value.body).toBe('offline-result')
   })
 
   it('announces native connection and task cards without exporting control data', async () => {
@@ -187,4 +365,15 @@ describe('private Agent IM runtime boundary', () => {
     const next = await f.call('im-connections/:connectionId/delivery', undefined, {}, '?cursor=' + first.cursor)
     expect(next).toMatchObject({ hasMore: false, messages: [] })
   })
+})
+
+it('rejects unverified owners and caller-provided paths before IM knowledge lookup', async () => {
+  const f = await fixture()
+  await f.connect()
+  const path = 'im-connections/:connectionId/knowledge'
+  const data = { query: 'question', senderId: 'owner-1', mountIds: ['a'.repeat(64)] }
+  await expect(f.call(path, { ...data, senderId: 'other' })).rejects.toThrow()
+  await expect(f.call(path, { ...data, root: '/tmp' })).rejects.toThrow()
+  await expect(f.call(path, data)).rejects.toThrow()
+  expect(await f.call('im-connections/:connectionId/libraries')).toEqual({ libraries: [] })
 })

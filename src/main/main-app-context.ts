@@ -121,23 +121,10 @@ import {
   createAppEnvironmentInfo,
   resolveAppFlavor
 } from '../shared/app-environment'
-import {
-  isTrustedRendererUrl,
-  normalizeRendererPathname
-} from './renderer-trust-policy'
 import { mainBundleDirectory } from './main-bundle-path'
 import { widgetAppFromArg } from '../shared/widget-apps'
 
 export const __dirname = mainBundleDirectory(import.meta.url)
-
-/** Compare only the immutable renderer origin and entry document; query/hash are UI state. */
-export function isTrustedWorkbenchUrl(candidate: string, trustedRendererUrl: string): boolean {
-  return isTrustedRendererUrl(candidate, trustedRendererUrl)
-}
-
-export function normalizeWorkbenchPathname(pathname: string): string {
-  return normalizeRendererPathname(pathname)
-}
 
 export function developmentRendererUrl(): string | undefined {
   return devServerHintUrl(app.isPackaged)
@@ -336,7 +323,6 @@ if (!runningClawScheduleMcpServer && process.platform === 'win32') {
   app.setAppUserModelId(appIdentity.appId)
 }
 
-
 export type GuiUpdaterModule = typeof import('./gui-updater')
 
 export const nativeDialogCoordinator = new NativeDialogCoordinator()
@@ -355,6 +341,7 @@ export const mainState = {
   scheduleRuntime: null as ScheduleRuntime | null,
   daemonRuntime: null as DaemonRuntime | null,
   stopDesktopServicesForRecovery: undefined as (() => Promise<void>) | undefined,
+  managerRecoveryPending: false,
   pauseDesktopServicesForManagerRecovery: undefined as (() => Promise<void>) | undefined,
   resumeDesktopServicesForManagerRecovery: undefined as (() => Promise<void>) | undefined,
   powerSaveController: null as PowerSaveController | null,
@@ -375,7 +362,10 @@ export const mainState = {
   protectedCredentialSurface: null as ProtectedCredentialSurfaceController | null,
   bindExtensionMainWindow: undefined as ((window: BrowserWindow) => void) | undefined,
   shutdownDesktopResourceLeases: null as (() => Promise<void>) | null,
+  stopLocalSimulator: null as (() => Promise<void>) | null,
   waitForRuntimeOperationsIdle: null as (() => Promise<void>) | null,
+  markRuntimeAwake: null as (() => void) | null,
+  disposeRuntimeIdleController: null as (() => void) | null,
   terminalPtyController: null as TerminalPtyController | null,
   remoteSshController: null as RemoteSshController | null,
   activeServiceManager: null as ServiceManagerConnection | null,

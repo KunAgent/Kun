@@ -1,7 +1,8 @@
 import type { AdeDispatchRecord } from '@shared/ade-teams'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, CircleSlash, Loader2, Pause, TriangleAlert, UserCheck } from 'lucide-react'
+import { Check, CircleSlash, Loader2, Pause, UserCheck } from 'lucide-react'
+import { KubaiAlertTriangle as TriangleAlert } from '../icons/kubai-main-icons'
 import type { AgentDispatchIntentView } from '@shared/agent-dispatch'
 import { dispatchReviewState, dispatchCountdown, dispatchPhase, formatDispatchClock } from './agent-dispatch-card-model'
 

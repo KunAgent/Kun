@@ -223,6 +223,36 @@ describe('GoalTurnCoordinator', () => {
     unbind()
   })
 
+  it('does not execute or settle stale work after a goal is replaced', async () => {
+    const h = harness()
+    const thread = activeThread()
+    await h.threadStore.upsert(thread)
+    const timer = await h.coordinator.begin(threadId)
+    expect(timer).not.toBeNull()
+    await h.threadStore.upsert({ ...thread, goal: { ...thread.goal!, objective: 'New objective' } })
+    await h.coordinator.recordUsage(threadId, 10)
+    expect((await h.threadStore.get(threadId))?.goal?.tokensUsed).toBe(0)
+    expect(await h.coordinator.checkProgressBudget(threadId, turnId, timer!.revision)).toBe(false)
+    h.coordinator.suppressResume(turnId, 'stalled')
+    await h.coordinator.afterTerminal({ threadId, turnId, finalStatus: 'completed', timer })
+    expect((await h.threadStore.get(threadId))?.goal?.status).toBe('active')
+    expect(h.timers).toHaveLength(0)
+  })
+
+  it('honors a user stop recorded during resume backoff', async () => {
+    const h = harness()
+    const thread = activeThread()
+    await h.threadStore.upsert(thread)
+    await h.coordinator.afterTerminal({ threadId, turnId, finalStatus: 'completed', timer: null })
+    expect(h.timers).toHaveLength(1)
+    await h.threadStore.upsert({ ...thread, queueControl: {
+      reason: 'user_stop', sourceTurnId: turnId, pausedAt: '2026-07-11T00:00:01.000Z'
+    } })
+    h.timers[0]!.fn()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(h.startTurn).not.toHaveBeenCalled()
+  })
+
   it('consumes progress and deliberate-stop state before cleanup', async () => {
     const progressing = harness()
     await progressing.threadStore.upsert(activeThread())
@@ -244,7 +274,7 @@ describe('GoalTurnCoordinator', () => {
       expect(progressing.startTurn).toHaveBeenCalledWith(expect.objectContaining({
         threadId,
         request: expect.objectContaining({ clientSurface: 'tui' })
-      }))
+      }), { expectedGoalRevision: expect.stringMatching(/^goal-v1:/) })
     })
 
     const suppressed = harness()
@@ -287,7 +317,7 @@ describe('GoalTurnCoordinator', () => {
     expect(h.startTurn).toHaveBeenCalledOnce()
     expect(h.startTurn).toHaveBeenCalledWith(
       expect.objectContaining({ threadId }),
-      { expectedLatestFailedTurnId: turnId }
+      { expectedLatestFailedTurnId: turnId, expectedGoalRevision: expect.stringMatching(/^goal-v1:/) }
     )
 
     const raced = harness()
@@ -361,7 +391,7 @@ describe('goal restart with queued inputs', () => {
     } })
     expect(await h.coordinator.resumeInterruptedGoals([{ threadId, turnId }])).toBe(1)
     expect(h.startTurn).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ clientSurface: 'tui' }) }),
-      { expectedLatestFailedTurnId: turnId })
+      { expectedLatestFailedTurnId: turnId, expectedGoalRevision: expect.stringMatching(/^goal-v1:/) })
     h.coordinator.shutdown()
   })
 
@@ -390,5 +420,52 @@ describe('goal restart with queued inputs', () => {
     expect(h.timers.length).toBeGreaterThanOrEqual(2)
     expect(h.timers.at(-1)?.cancelled).toBe(false)
     h.coordinator.shutdown()
+  })
+
+  it('does not infinitely defer room goal resume on permanent dispatch errors, while still deferring on capacity', async () => {
+    const { TurnCapacityError } = await import('../services/turn-service.js')
+    const roomContext = {
+      roomId: 'room-err',
+      memberId: 'member-err',
+      kind: 'conversation' as const,
+      blockedToolNames: [],
+      blockedProviderIds: [],
+      blockedSkillIds: []
+    }
+
+    const perm = harness()
+    await perm.threadStore.upsert({ ...activeThread(), roomContext })
+    const unbindPerm = bindRoomContinuationDispatcher(perm.threadStore, async () => {
+      throw new Error('room permanently deleted')
+    })
+    try {
+      await perm.coordinator.afterTerminal({ threadId, turnId, finalStatus: 'completed', timer: null })
+      expect(perm.timers).toHaveLength(1)
+      perm.timers[0]!.cancelled = true
+      perm.timers[0]!.fn()
+      for (let i = 0; i < 10; i += 1) await Promise.resolve()
+      expect(perm.timers).toHaveLength(1)
+    } finally {
+      perm.coordinator.shutdown()
+      unbindPerm()
+    }
+
+    const cap = harness()
+    await cap.threadStore.upsert({ ...activeThread(), roomContext })
+    const unbindCap = bindRoomContinuationDispatcher(cap.threadStore, async () => {
+      throw new TurnCapacityError(4)
+    })
+    try {
+      await cap.coordinator.afterTerminal({ threadId, turnId, finalStatus: 'completed', timer: null })
+      expect(cap.timers).toHaveLength(1)
+      cap.timers[0]!.cancelled = true
+      cap.timers[0]!.fn()
+      for (let i = 0; i < 10; i += 1) await Promise.resolve()
+      expect(cap.timers).toHaveLength(2)
+      expect(cap.timers[1]!.cancelled).toBe(false)
+    } finally {
+      cap.coordinator.shutdown()
+      unbindCap()
+    }
   })
 })

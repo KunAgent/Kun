@@ -1,6 +1,7 @@
 import type { AgentSession } from '../domain/session.js'
 import type { ContextSnapshotEvent } from '../contracts/context-snapshot.js'
-import type { RuntimeEvent } from '../contracts/events.js'
+import type { HarnessSessionStateEvent } from '../contracts/harness-session-state.js'
+import type { RuntimeEvent, UsageEvent } from '../contracts/events.js'
 import type { TurnItem } from '../contracts/items.js'
 import type { UsageSnapshot } from '../contracts/usage.js'
 import type { ThreadRelation } from '../contracts/threads.js'
@@ -17,11 +18,15 @@ export type SessionUsageQueryOptions = {
   toExclusive?: string
 }
 
+export type UsageCheckpointRecord = Pick<UsageEvent, 'seq' | 'providerId' | 'accountId' | 'harnessId' | 'usageCheckpoint' | 'usage'>
+
 export type SessionUsageRecord = {
   threadId: string
   turnId?: string
   model?: string
   providerId?: string
+  accountId?: string
+  workspace?: string
   relation?: ThreadRelation
   /** Origin of the record; absent means native loop usage. */
   source?: 'native' | 'harness-gateway' | 'harness-reported' | 'public-gateway' | 'utility'
@@ -237,6 +242,8 @@ export interface SessionStore {
   setEventIndexRebuildWake?(wake: () => void): void
   /** Latest main-agent context telemetry at the hydration replay boundary. */
   loadLatestContextSnapshot?(threadId: string, maxSeq: number): Promise<ContextSnapshotEvent | null>
+  /** Latest merged main-agent `harness_session_state` at the hydration replay boundary. */
+  loadLatestHarnessSessionState?(threadId: string, maxSeq: number): Promise<HarnessSessionStateEvent | null>
   loadEventsSince(threadId: string, sinceSeq: number): Promise<RuntimeEvent[]>
   /** Bounded replay page used by cross-process stores and long backlogs. */
   loadEventPage?(threadId: string, options: EventHistoryPageOptions): Promise<EventHistoryPage>
@@ -293,10 +300,13 @@ export interface SessionStore {
   /** Run a bounded usage aggregation without returning the full fact history. */
   aggregateUsage?(
     query: SessionUsageAggregateQuery,
-    liveRecords?: SessionUsageRecord[]
+    liveRecords?: SessionUsageRecord[],
+    signal?: AbortSignal
   ): Promise<SessionUsageAggregateResponse>
   /** Optional indexed latest cumulative usage snapshot query. */
   loadLatestUsageSnapshots?(options?: { threadIds?: string[] }): Promise<SessionLatestUsageSnapshot[]>
+  /** Restore provider identities from the existing usage index, never conversation text. */
+  loadUsageCheckpoints?(threadId: string, sinceSeq: number): Promise<UsageCheckpointRecord[]>
   /** Forget the per-thread in-memory state without touching disk. */
   resetMemory(): Promise<void>
   /** Forget cached state for a deleted thread without recreating its files. */

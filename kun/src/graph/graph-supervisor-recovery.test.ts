@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  GraphReviewResultV1Schema,
   GraphRunSummaryV1Schema,
   type GraphDomainEventV1,
   type GraphNodeAttemptV1,
@@ -11,7 +10,6 @@ import { applyGraphEvent } from './graph-reducer.js'
 import { GraphSupervisor } from './graph-supervisor.js'
 import {
   testAssignmentSnapshot,
-  testCompletedChild,
   testGraphConfig,
   testGraphEnvelope,
   testGraphPlan
@@ -72,40 +70,6 @@ function failedAttempt(id: string, attemptNumber: number, failure: string): Grap
     failureClass: 'retryable',
     tokenUsage: 10,
     elapsedMs: 1_000
-  }
-}
-
-function runningRun(startedAt: string): GraphRunV1 {
-  const original = baseRun()
-  const attempt: GraphNodeAttemptV1 = {
-    version: 1,
-    id: 'attempt_running',
-    runId: original.id,
-    nodeId: 'research',
-    revision: 1,
-    attemptNumber: 1,
-    iteration: 0,
-    commandId: 'command_running',
-    idempotencyKey: 'attempt_running',
-    status: 'running',
-    assignment: testAssignmentSnapshot(),
-    childThreadId: 'child_running',
-    queuedAt: startedAt,
-    startedAt,
-    tokenUsage: 0,
-    elapsedMs: 0
-  }
-  return {
-    ...original,
-    status: 'running',
-    nodes: {
-      ...original.nodes,
-      research: {
-        ...original.nodes.research,
-        status: 'running',
-        attempts: [attempt]
-      }
-    }
   }
 }
 

@@ -41,6 +41,8 @@ export function codeProjectDefaultsPatch(
     reason: i18n.t(`common:codeDefaultAgentReason.${resolved.error}`)
   }) : undefined
   const previousError = state.composerProjectDefaults?.routeError
+  const inheritedRoute = resolved?.route ?? (!userSelectedRoute ? route : undefined)
+  const keepKunUltra = state.composerReasoningEffort === 'kun-ultra' && inheritedRoute?.harnessId === 'kun'
   return {
     ...(state.composerIsolationExplicitWorkspaceRoot !== projectPath ? {
       composerIsolation: snapshot.value.isolation === 'worktree' ? 'worktree' as const : 'local' as const,
@@ -64,7 +66,7 @@ export function codeProjectDefaultsPatch(
       composerModel: resolved.route.model,
       composerProviderId: resolved.route.providerId,
       composerGatewayBinding: resolved.route.gatewayBinding,
-      composerReasoningEffort: composerReasoningEffortForSelection(
+      composerReasoningEffort: keepKunUltra ? 'kun-ultra' : composerReasoningEffortForSelection(
         state.composerModelGroups, resolved.route.model, resolved.route.providerId,
         { nativeAgent: isNativeAgentRoute(resolved.route.harnessId, resolved.route.credentialMode) }
       )
@@ -75,7 +77,7 @@ export function codeProjectDefaultsPatch(
       composerModel: route.model,
       composerProviderId: route.providerId ?? '',
       composerGatewayBinding: route.gatewayBinding,
-      composerReasoningEffort: composerReasoningEffortForSelection(
+      composerReasoningEffort: keepKunUltra ? 'kun-ultra' : composerReasoningEffortForSelection(
         state.composerModelGroups, route.model, route.providerId ?? '',
         { nativeAgent: isNativeAgentRoute(route.harnessId, route.credentialMode) }
       )

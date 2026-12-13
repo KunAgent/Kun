@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MODEL_REASONING_EFFORTS, type ModelReasoningEffort } from './app-settings-types-provider'
+import { TurnReasoningEffortSchema, type TurnReasoningEffort } from './app-settings-types-provider'
 
 /** Lightweight HTTP mirror of Kun's dispatch contract, independent of its loop types. */
 export type AgentDispatchPermissionMode = 'ask-for-approval' | 'approve-for-me' | 'full-access'
@@ -9,7 +9,7 @@ export type AgentDispatchAssignmentRoute = {
   agentId: string; model?: string; providerId?: string; credentialMode?: AgentDispatchCredentialMode
   /** Agent roster role the worker plays; absent = the engine alone. */
   profileId?: string
-  reasoningEffort?: ModelReasoningEffort
+  reasoningEffort?: TurnReasoningEffort
 }
 export type AgentDispatchAssignmentView = AgentDispatchAssignmentRoute & {
   label: string; agentName?: string
@@ -34,6 +34,7 @@ export type AgentDispatchIntentView = {
   }
   recommendation: {
     title: string; task: string; agentId: string; agentName?: string; model?: string; workspace?: string
+    taskKind?: 'research' | 'implement'; artifactPath?: string; parentTaskSeq?: number
     acceptanceCriteria?: string[]; permissionMode: AgentDispatchPermissionMode
     effectivePermissionMode?: AgentDispatchPermissionMode; agentSelection: 'user' | 'auto'
     assignments?: AgentDispatchAssignmentView[]
@@ -61,7 +62,7 @@ export type AgentDispatchTargetView = {
 const permission = z.enum(['ask-for-approval', 'approve-for-me', 'full-access'])
 const assignment = z.object({ label: z.string().min(1).max(64), agentId: z.string().min(1).max(512),
   profileId: z.string().min(1).max(128).optional(),
-  reasoningEffort: z.enum(MODEL_REASONING_EFFORTS).optional(),
+  reasoningEffort: TurnReasoningEffortSchema.optional(),
   workspaceIsolation: z.enum(['local', 'worktree']).optional(),
   agentName: z.string().max(512).optional(), model: z.string().max(512).optional(),
   providerId: z.string().min(1).max(128).optional(),
@@ -84,7 +85,9 @@ export const AgentDispatchIntentPublicSchema: z.ZodType<AgentDispatchIntentView>
     approvalReviewer: z.enum(['user', 'agent']) }).strict(),
   recommendation: z.object({ title: z.string().min(1).max(512), task: z.string().min(1).max(128_000),
     agentId: z.string().min(1).max(512), agentName: z.string().max(512).optional(), model: z.string().max(512).optional(),
-    workspace: z.string().max(4096).optional(), acceptanceCriteria: z.array(z.string().max(4096)).max(100).optional(),
+    workspace: z.string().max(4096).optional(), taskKind: z.enum(['research', 'implement']).optional(),
+    artifactPath: z.string().min(1).max(260).optional(), parentTaskSeq: z.number().int().positive().optional(),
+    acceptanceCriteria: z.array(z.string().max(4096)).max(100).optional(),
     permissionMode: permission, effectivePermissionMode: permission.optional(), agentSelection: z.enum(['user', 'auto']),
     assignments: z.array(assignment).min(1).max(16).optional() }).strict(),
   startRequestId: z.string().min(1), batchId: z.string().optional(), deadline: z.string().datetime().optional(),

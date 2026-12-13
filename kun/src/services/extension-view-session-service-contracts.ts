@@ -1,18 +1,5 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { resolve } from 'node:path'
-import {
-  HostMessageSchema,
-  LocaleSchema,
-  NotificationOptionsSchema,
-  ThemeSchema,
-  type HostMessage,
-  type JsonValue,
-  type Locale,
-  type NotificationOptions,
-  type Theme
-} from '@kun/extension-api'
-import type { ExtensionPrincipal } from './extension-agent-service.js'
-import { extensionWorkspaceKey } from '../extensions/paths.js'
+import { type JsonValue } from '@kun/extension-api'
 
 export const DEFAULT_EXTENSION_VIEW_SESSION_TTL_MS = 2 * 60 * 60_000
 

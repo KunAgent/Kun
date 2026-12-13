@@ -23,6 +23,7 @@
   --ds-duration-functional: 150ms;
 
   --ds-bg-main: var(--bg-app);
+  --kl-bg: var(--ds-bg-main);
   --ds-bg-sidebar: var(--bg-sidebar);
   --ds-bg-canvas: var(--bg-canvas);
   --ds-surface-card: var(--surface-1);
@@ -146,6 +147,7 @@
   --text-placeholder: #999ba0;
 
   --ds-bg-main: var(--bg-app);
+  --kl-bg: var(--ds-bg-main);
   --ds-bg-sidebar: var(--bg-sidebar);
   --ds-bg-canvas: var(--bg-canvas);
   --ds-surface-card: var(--surface-1);

@@ -434,7 +434,7 @@ export function InitialSetupDialog(): ReactElement {
     model: step === 'welcome' || (step === 'model' && modelPhase === 'pick') ? t('onboarding.steps.model.detail') : providerName,
     permission: step === 'ready' || step === 'agents' ? permissionLabel : t('onboarding.steps.permission.detail'),
     agents: connectedAgents.length ? t('onboarding.agents.connectedCount', { count: connectedAgents.length }) : t('onboarding.steps.agents.detail'),
-    account: accountUser?.email || t('onboarding.steps.account.detail'),
+    account: accountUser?.email || t(window.kunGui?.isRemoteWeb ? 'onboarding.steps.account.detail' : 'onboarding.optional'),
     ready: t('onboarding.steps.ready.detail')
   }
 
@@ -445,8 +445,9 @@ export function InitialSetupDialog(): ReactElement {
           ? t(agentLists.installed.length === 0 && !agentLists.detecting ? 'onboarding.bubble.agentsEmpty'
             : connectedAgents.length >= 2 ? 'onboarding.bubble.agentsMany' : 'onboarding.bubble.agents')
           : step === 'account'
-            ? t(accountUser ? 'onboarding.bubble.accountSignedIn' : account.state.status === 'authorizing' ? 'onboarding.bubble.accountWaiting' : 'onboarding.bubble.account',
-              { name: accountUser?.name || accountUser?.email })
+            ? account.state.status === 'authorizing' ? t('onboarding.bubble.accountWaiting')
+              : window.kunGui?.isRemoteWeb ? t(accountUser ? 'onboarding.bubble.accountSignedIn' : 'onboarding.bubble.account',
+                { name: accountUser?.name || accountUser?.email }) : ''
             : t('onboarding.bubble.ready')
 
   const back = (): void => {
@@ -626,7 +627,7 @@ export function InitialSetupDialog(): ReactElement {
     )
   } else if (step === 'account') {
     title = t(accountUser ? 'onboarding.account.titleSignedIn' : 'onboarding.account.title')
-    subtitle = t('onboarding.account.subtitle')
+    if (window.kunGui?.isRemoteWeb) subtitle = t('onboarding.account.subtitle')
     body = <OnboardingAccountStep state={account.state} busy={account.busy} platform={window.kunGui?.platform ?? ''} onAction={(action) => { void account.run(action) }} />
     footer = (
       <>

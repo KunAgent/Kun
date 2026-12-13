@@ -243,10 +243,6 @@ export function presetUid(): string {
   return uid('preset')
 }
 
-export function moduleUid(): string {
-  return uid('module')
-}
-
 /** A blank custom module with a starter script. */
 export function createCustomModule(name: string): WorkflowCustomModuleV1 {
   return {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SqliteRoomStore } from '../../rooms/room-store-sqlite.js'
 import type { RoomRuntime } from '../../rooms/room-runtime.js'
-import { RemoteReceipts, receiptKey } from './receipts.js'
+import { RemoteReceipts } from './receipts.js'
 import { Envelope } from '../contracts.js'
 import { RemoteNoEffect } from './rejections.js'
 const envelope = () =>

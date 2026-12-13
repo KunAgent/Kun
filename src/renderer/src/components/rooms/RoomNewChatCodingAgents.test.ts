@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { RoomNewChat } from './RoomNewChat'
 import type { AgentIdentity } from '@shared/rooms-api'
-import type { CodingAgentEntry } from './coding-agent-client'
+import { codingRouteKey, loadCodingAgentCatalog, type CodingAgentEntry } from './coding-agent-client'
+import { agentIconId } from '../../lib/agent-icon-aliases'
+import { useChatStore } from '../../store/chat-store'
 
 const api = vi.hoisted(() => ({ request: vi.fn(), create: vi.fn(), agents: [] as AgentIdentity[], coding: [] as CodingAgentEntry[] }))
 vi.mock('./RoomModal', () => ({
@@ -82,5 +84,28 @@ describe('coding Agents in the new chat picker', () => {
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ defaultMemberId: 'agent-1',
       members: [expect.objectContaining({ participantAgentId: 'agent-codex' }), expect.objectContaining({ participantAgentId: 'agent-1' })] }),
     expect.any(String))
+  })
+
+  it('closes the new chat modal before opening agent harness settings and primes derived icon aliases', async () => {
+    const onClose = vi.fn()
+    const openSettings = vi.fn()
+    const origOpen = useChatStore.getState().openSettings
+    useChatStore.setState({ openSettings })
+    try {
+      await act(async () => { renderer = create(createElement(RoomNewChat, { onClose, onOpen: vi.fn(), onAgent: vi.fn() })) })
+      const manage = renderer.root.findAllByType('button')
+        .find((b) => b.findAllByType('span').some((s) => s.children.includes('Manage / Custom')))!
+      await act(async () => { manage.props.onClick() })
+      expect(onClose).toHaveBeenCalledOnce()
+      expect(openSettings).toHaveBeenCalledWith('agentsHarnesses')
+    } finally {
+      useChatStore.setState({ openSettings: origOpen })
+    }
+
+    api.request.mockResolvedValueOnce({
+      agents: [{ harnessId: 'opencode-work', derivedFrom: 'opencode', displayName: 'OpenCode Work', available: true, models: [] }]
+    })
+    await loadCodingAgentCatalog()
+    expect(agentIconId('opencode-work')).toBe('opencode')
   })
 })

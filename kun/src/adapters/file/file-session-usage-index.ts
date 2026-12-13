@@ -4,15 +4,17 @@ import type { Stats } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import type { UsageEvent } from '../../contracts/events.js'
+import { UsageCheckpointSchema, type UsageEvent } from '../../contracts/events.js'
 import { emptyUsageSnapshot, UsageSnapshotSchema, type UsageSnapshot } from '../../contracts/usage.js'
 import { diffUsage, hasUsage } from '../../domain/usage.js'
 import type {
   SessionLatestUsageSnapshot,
+  UsageCheckpointRecord,
   SessionUsageQueryOptions,
   SessionUsageRecord
 } from '../../ports/session-store.js'
 import { atomicWriteFile } from './atomic-write.js'
+import { setBoundedMap } from '../../shared/bounded-collection.js'
 import {
   appendUsageIndexHashes,
   hashUsageIndexFile,
@@ -23,6 +25,7 @@ import {
 
 const DEFAULT_INDEX_MAX_RECORD_BYTES = 4 * 1024 * 1024
 const USAGE_INDEX_STATE_VERSION = 2
+const USAGE_INDEX_SNAPSHOT_MAX_THREADS = 256
 
 type UsageIndexCorruptionKind = 'invalid-json' | 'invalid-schema' | 'record-too-large'
 
@@ -50,6 +53,8 @@ const UsageIndexRowSchema = z.discriminatedUnion('type', [
     turnId: z.string().optional(),
     model: z.string().optional(),
     providerId: z.string().optional(),
+    accountId: z.string().optional(),
+    usageCheckpoint: UsageCheckpointSchema.optional(),
     source: z.enum(['native', 'harness-gateway', 'harness-reported', 'public-gateway', 'utility']).optional(),
     harnessId: z.string().optional(),
     usage: UsageSnapshotSchema,
@@ -135,7 +140,27 @@ export class FileSessionUsageIndex {
     }
     const next = appendRowsForEvent(event, state)
     const metadata = await this.appendRows(threadId, next.rows, next.state, snapshot.metadata)
-    this.snapshots.set(threadId, { statSignature: await this.currentIndexSignature(threadId), snapshot: { state: next.state, metadata } })
+    setBoundedMap(
+      this.snapshots,
+      threadId,
+      { statSignature: await this.currentIndexSignature(threadId), snapshot: { state: next.state, metadata } },
+      USAGE_INDEX_SNAPSHOT_MAX_THREADS
+    )
+  }
+
+  async loadUsageCheckpoints(threadId: string, sinceSeq: number): Promise<UsageCheckpointRecord[]> {
+    const snapshot = await this.ensureCurrent(threadId)
+    if (snapshot.state.lastSeq <= sinceSeq) return []
+    const records: UsageCheckpointRecord[] = []
+    let last: UsageCheckpointRecord | undefined
+    await this.streamRows(threadId, 0, (row) => {
+      if (row.type !== 'delta' || row.seq <= sinceSeq) return
+      last = { seq: row.seq, providerId: row.providerId, accountId: row.accountId,
+        harnessId: row.harnessId as UsageEvent['harnessId'], usageCheckpoint: row.usageCheckpoint, usage: row.cumulative }
+      if (row.usageCheckpoint) records.push(last)
+    })
+    if (last && records.at(-1) !== last) records.push(last)
+    return records
   }
 
   async loadUsageRecords(
@@ -165,6 +190,7 @@ export class FileSessionUsageIndex {
         ...(row.turnId ? { turnId: row.turnId } : {}),
         ...(row.model ? { model: row.model } : {}),
         ...(row.providerId ? { providerId: row.providerId } : {}),
+        ...(row.accountId ? { accountId: row.accountId } : {}),
         ...(row.source ? { source: row.source } : {}),
         ...(row.harnessId ? { harnessId: row.harnessId } : {}),
         completedAt: row.timestamp,
@@ -246,12 +272,17 @@ export class FileSessionUsageIndex {
 
     const backfilled = await this.buildRowsFromEvents(threadId, snapshot.state)
     if (backfilled.rows.length === 0) {
-      this.snapshots.set(threadId, { statSignature, snapshot })
+      setBoundedMap(this.snapshots, threadId, { statSignature, snapshot }, USAGE_INDEX_SNAPSHOT_MAX_THREADS)
       return snapshot
     }
     const metadata = await this.appendRows(threadId, backfilled.rows, backfilled.state, snapshot.metadata)
     const current = { state: backfilled.state, metadata }
-    this.snapshots.set(threadId, { statSignature: await this.currentIndexSignature(threadId), snapshot: current })
+    setBoundedMap(
+      this.snapshots,
+      threadId,
+      { statSignature: await this.currentIndexSignature(threadId), snapshot: current },
+      USAGE_INDEX_SNAPSHOT_MAX_THREADS
+    )
     return current
   }
 
@@ -274,7 +305,12 @@ export class FileSessionUsageIndex {
     const metadata = metadataFromRows(rebuilt.rows)
     const completeMetadata = await this.replaceRowsAndState(threadId, rebuilt.rows, rebuilt.state, metadata)
     const snapshot = { state: rebuilt.state, metadata: completeMetadata }
-    this.snapshots.set(threadId, { statSignature: await this.currentIndexSignature(threadId), snapshot })
+    setBoundedMap(
+      this.snapshots,
+      threadId,
+      { statSignature: await this.currentIndexSignature(threadId), snapshot },
+      USAGE_INDEX_SNAPSHOT_MAX_THREADS
+    )
     return snapshot
   }
 
@@ -448,6 +484,8 @@ function appendRowsForEvent(
     ...(event.turnId ? { turnId: event.turnId } : {}),
     ...(event.model ? { model: event.model } : {}),
     ...(event.providerId ? { providerId: event.providerId } : {}),
+    ...(event.accountId ? { accountId: event.accountId } : {}),
+    ...(event.usageCheckpoint ? { usageCheckpoint: event.usageCheckpoint } : {}),
     ...(event.source ? { source: event.source } : {}),
     ...(event.harnessId ? { harnessId: event.harnessId } : {}),
     usage: diffUsage(event.usage, state.cumulative),

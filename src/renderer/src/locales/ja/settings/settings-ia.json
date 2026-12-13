@@ -65,5 +65,5 @@
   "settingsIaLabsEnabledCount": "{{total}} 件中 {{count}} 件オン",
   "settingsIaLabsGroupConversation": "会話とコンテキスト",
   "settingsIaLabsGroupAutomation": "自動化",
-  "settingsIaLabsGroupControl": "コンピューターとブラウザーの操作"
+  "settingsIaLabsGroupControl": "コンピューターの操作"
 }

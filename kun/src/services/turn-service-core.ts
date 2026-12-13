@@ -5,27 +5,19 @@ import type { NativeFollowUpAdmission } from '../contracts/native-followup-reque
 import type { ThreadAgentSurface, ThreadRecord, ThreadStatus } from '../contracts/threads.js'
 export { fingerprintStartTurnRequest, canonicalizeFingerprintValue } from '../domain/turn-request-fingerprint.js'
 import type {
-  CompactRequest,
-  CompactResponse,
-  RewindThreadResponse,
   StartTurnRequest,
   StartTurnResponse,
-  SteeringEntry,
   Turn,
   GraphPlanningLifecycle,
   TurnStatus
 } from '../contracts/turns.js'
-import type { TurnItem, UserMessageSource } from '../contracts/items.js'
+import type { TurnItem } from '../contracts/items.js'
 import type { WriteTurnContext } from '../contracts/write-turn-context.js'
-import type { RuntimeErrorSeverity } from '../contracts/errors.js'
 import type { ThreadExecutionLease } from '../contracts/runtime-flavor.js'
 import type { SessionStore } from '../ports/session-store.js'
 import type { ThreadStore } from '../ports/thread-store.js'
 import type { MigrationMaintenanceLock } from '../ports/migration-maintenance-lock.js'
-import {
-  ThreadExecutionBusyError,
-  type ThreadExecutionLeasePort
-} from '../ports/thread-execution-lease.js'
+import { type ThreadExecutionLeasePort } from '../ports/thread-execution-lease.js'
 import type { IdGenerator } from '../ports/id-generator.js'
 import type { ModelClient } from '../ports/model-client.js'
 import type { ImmutablePrefix } from '../cache/immutable-prefix.js'
@@ -35,34 +27,12 @@ import type { SteeringQueue } from '../loop/steering-queue.js'
 import type { ModelCapabilityMetadata } from '../contracts/capabilities.js'
 import type { ContextWindowTurnModes } from './context-window-turn-modes.js'
 import type { ContextWindowService } from './context-window-service.js'
-import { ContextCompactor, extractSkillPins } from '../loop/context-compactor.js'
-import {
-  effectiveHistoryAfterLatestCompaction,
-  insertCompactionIntoVisibleHistory
-} from '../loop/compaction-history.js'
-import {
-  resolveCoherentProviderAccount,
-  resolveCompactionModel,
-  summarizeCompactionWithModel
-} from '../loop/compaction-summary.js'
+import { ContextCompactor } from '../loop/context-compactor.js'
 import type { ContextCompactionConfig } from '../loop/model-context-profile.js'
-import { reserveExtensionModelRequest } from '../loop/turn-budget-gate.js'
-import { makeGoalContextItem, makeUserItem, makeErrorItem } from '../domain/item.js'
-import { appendTurnItem, createTurnRecord, finishTurn, replaceTurnItem, startTurn as startTurnRecord } from '../domain/turn.js'
-import { finalizeTurnItems } from '../domain/turn-item-finalization.js'
-import { touchThread } from '../domain/thread.js'
 import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
 import type { UsageService } from './usage-service.js'
-import { createImmutablePrefix } from '../cache/immutable-prefix.js'
-import { rewriteItemHistoryWithRetry } from './history-commit-coordinator.js'
-import { withThreadStoreMutation } from './thread-mutation-coordinator.js'
 import type { ThreadLifecycleFence } from './thread-lifecycle-fence.js'
 import { ThreadItemProjectionService } from './thread-item-projection.js'
-import { ComposerContextAttachmentSchema } from '../contracts/composer-context.js'
-import {
-  goalContextInstruction,
-  goalContextKey
-} from '../loop/continuation-instructions.js'
 import { installServiceOperations } from './service-operation-install.js'
 import { turnServiceAdmissionOperations } from './turn-service-admission-operations.js'
 import { turnServiceSteeringOperations } from './turn-service-steering-operations.js'
@@ -78,6 +48,8 @@ import { turnServiceItemPersistenceOperations } from './turn-service-item-persis
 import type { TurnServiceOperations } from './turn-service-operations-contract.js'
 
 export type TurnServiceDeps = {
+  /** Hold workspace admission until the queued or running turn is durable. */
+  withWorkspaceAdmission?: <T>(threadId: string, operation: () => Promise<T>) => Promise<T>
   /** Manager serializes this operation against stop/takeover, not just a preflight read. */
   withFollowUpAdmission?: <T>(input: { thread: ThreadRecord; admission: NativeFollowUpAdmission; stage: 'enqueue' | 'promote' }, operation: () => Promise<T>) => Promise<T>
   threadStore: ThreadStore
@@ -296,6 +268,26 @@ export type TurnCapacitySnapshot = {
  */
 export class TurnService {
   private deps: TurnServiceDeps
+  // Detached shells can settle concurrently with one another or the turn.
+  private readonly pathUpdates = new Map<string, Promise<void>>()
+
+  async mergeTurnPaths(threadId: string, turnId: string, paths: string[]): Promise<void> {
+    const prior = this.pathUpdates.get(turnId) ?? Promise.resolve()
+    const update = prior.catch(() => undefined).then(async () => {
+      const items = await this.deps.sessionStore.loadItems(threadId)
+      const anchor = items.find(item => item.turnId === turnId && item.kind === 'user_message')
+      if (anchor?.kind !== 'user_message') return
+      const merged = new Set([...(anchor.turnChangedPaths ?? []), ...paths])
+      if (merged.size > (anchor.turnChangedPaths?.length ?? 0)) {
+        await this.updateItem(threadId, anchor.id, { turnChangedPaths: [...merged] })
+      }
+    })
+    this.pathUpdates.set(turnId, update)
+    try { await update } finally {
+      if (this.pathUpdates.get(turnId) === update) this.pathUpdates.delete(turnId)
+    }
+  }
+
   private readonly leasedTurns = new Map<string, ThreadExecutionLease>()
   private readonly inflightTurns = new Map<string, AbortController>()
   private readonly pendingTurnAborts = new Map<string, unknown>()

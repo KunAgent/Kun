@@ -8,14 +8,12 @@ import { setWindowsInstallerUpdateSource } from './gui-updater-support'
 import { handoffFailureKind } from './runtime/kun-handoff-failure'
 import {
   finalizeUpdateTransactionAndCleanup,
-  runUpdateTransactionHelper,
   scheduleUpdateRollbackAfterExit
 } from './update-transaction-helper'
 import {
   GUI_UPDATE_BACKUP_GRACE_MS,
   GUI_UPDATE_HEALTH_RETRY_MS,
   GUI_UPDATE_MAX_HEALTH_ATTEMPTS,
-  clearGuiUpdateRecovery,
   clearPendingUpdate,
   clearPendingUpdateResult,
   cleanupPendingUpdateBackup,

@@ -127,12 +127,6 @@ function detail(blocks: ThreadDetail['blocks'] = [], model = ''): ThreadDetail {
   }
 }
 
-async function flushAsyncWork(): Promise<void> {
-  await Promise.resolve()
-  await Promise.resolve()
-  await Promise.resolve()
-}
-
 function expectComposerState(
   state: ChatState,
   expected: {
@@ -422,6 +416,16 @@ describe('thread composer state restoration', () => {
     expect(restored.composerHarnessId).toBe('codex')
     expect(restored.composerModel).toBe('gpt-6.1-sol')
     expect(restored.composerReasoningEffort).toBe('auto')
+  })
+
+  it('restores Kun Ultra only for the conversation that selected it', () => {
+    const { state } = buildHarness()
+    state.composerModelGroups = [{ providerId: 'api', label: 'API', modelIds: ['shared'] }]
+    state.composerPickList = ['shared']
+    const selected = { ...thread('thread-a'), model: 'shared', providerId: 'api', harnessId: 'kun' }
+    rememberThreadComposerSelection(selected.id, selected.model, selected.providerId, 'user', { harnessId: 'kun', credentialMode: 'provider' }, 'kun-ultra')
+    expect(resolveThreadComposerState(state, selected).composerReasoningEffort).toBe('kun-ultra')
+    expect(resolveThreadComposerState(state, { ...selected, id: 'fresh' }).composerReasoningEffort).not.toBe('kun-ultra')
   })
 
   it('restores the level picked in an external Agent thread together with its model', () => {

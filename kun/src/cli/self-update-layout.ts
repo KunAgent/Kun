@@ -104,13 +104,6 @@ export async function discoverBestReleaseDir(base: string): Promise<string | nul
   return best?.dir ?? null
 }
 
-/** Detect an un-migrated legacy install: release.json directly under the base. */
-export async function isLegacyStandaloneLayout(base: string): Promise<boolean> {
-  if (await stat(tuiReleasesDir(base)).then(() => true).catch(() => false)) return false
-  if (await stat(tuiPointerPath(base)).then(() => true).catch(() => false)) return false
-  return releaseDirHasMetadata(base)
-}
-
 /** Resolve the active release directory for a base, with launcher fallback. */
 export async function resolveStandaloneTuiLayout(base: string): Promise<StandaloneTuiLayout | null> {
   const pointerDir = await resolvePointerReleaseDir(base)

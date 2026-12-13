@@ -14,7 +14,7 @@ export async function recoverModelContextOverflow(input: {
   model: string
   providerId?: string
   accountId?: string
-  serviceTier?: 'priority'
+  serviceTier?: 'priority' | 'ultrafast'
   signal: AbortSignal
   threadId: string
   turnId: string

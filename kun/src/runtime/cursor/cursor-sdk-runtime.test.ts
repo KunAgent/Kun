@@ -1,7 +1,4 @@
 import { describe, expect, test, vi } from 'vitest'
-import { mkdtemp } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type {
   AgentOptions,
   Run,
@@ -9,29 +6,14 @@ import type {
   SDKAgent,
   SDKMessage
 } from '@cursor/sdk'
-import type { RuntimeEvent } from '../../contracts/events.js'
 import type { TurnItem } from '../../contracts/items.js'
-import {
-  applyRuntimeEvent,
-  createRuntimeEventProjection
-} from '../../domain/runtime-event-reducer.js'
 import { LlmDebugRecorder } from '../../services/llm-debug-recorder.js'
 import {
   CursorSdkRuntime,
-  cursorSdkCapabilities,
-  cursorAgentExecutionOptions,
-  sanitizeCursorSdkError,
   type CursorSdkApi,
   type CursorKunTurnContext,
   type CursorSdkRuntimeDeps
 } from './cursor-sdk-runtime.js'
-import {
-  DelegatedSessionCoordinator,
-  FileDelegatedSessionBindingStore,
-  delegatedCapabilityFingerprint,
-  delegatedCredentialIdentity,
-  delegatedHistoryDigest
-} from '../delegated-session-binding.js'
 import { goalContextKey } from '../../loop/continuation-instructions.js'
 import { setHarnessTimingClock } from '../harness-turn-timing.js'
 

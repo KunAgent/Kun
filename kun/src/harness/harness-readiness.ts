@@ -20,10 +20,8 @@ import { raceProbeAbort } from './probe-abort.js'
 import { effectiveReadinessProvider, harnessProfile, harnessProfileKey, nativeHasKey,
   readinessFingerprint, type ReadinessOptions } from './harness-readiness-profile.js'
 import { readinessProbeEnvironment } from './harness-readiness-env.js'
-import { probeCursorSdkReadiness } from './cursor-sdk-readiness.js'
 import { cursorAccountListedModel } from './cursor-subscription-catalog.js'
-import { spawnCaptured } from './harness-detector.js'
-import { AGY_MODELS_TIMEOUT_MS, agyModelsHandshake } from './antigravity-readiness-probe.js'
+import { AGY_MODELS_TIMEOUT_MS, agyModelsHandshake, runAgyModelsProbe } from './antigravity-readiness-probe.js'
 import { harnessTurnPermissionMode } from './harness-turn-permissions.js'
 import { HarnessReadinessProofFile, type PersistedReadinessProof } from './harness-readiness-store.js'
 
@@ -238,8 +236,7 @@ export class HarnessReadinessService {
         login: status.login, requireEvidence: providerModule(definition.id)?.credentials?.requireEvidence === true })
       authentication = credentials.authentication
       checks.push({ id: 'credentials', ok: credentials.ok, detail: credentials.detail })
-      const localSdk = definition.transport === 'cursor-sdk' && handshake?.protocol === 'cursor-sdk-local-api'
-      const protocol = terminalLaunch || definition.transport === 'native-loop' || (handshake?.ok === true && (handshake.supported || localSdk) && (route.credentialMode !== 'native-login' || handshake.authRequired !== true))
+      const protocol = terminalLaunch || definition.transport === 'native-loop' || (handshake?.ok === true && handshake.supported && (route.credentialMode !== 'native-login' || handshake.authRequired !== true))
       const modelMatches = terminalLaunch || route.credentialMode !== 'native-login' || (handshake?.models === undefined
         ? definition.transport === 'acp' || route.model === 'default'
         : handshake.models.length > 0 && (route.model === 'default' || handshake.models.includes(route.model)))
@@ -652,11 +649,13 @@ export class HarnessReadinessService {
       case 'agent-sdk': {
         return await this.deps.sdkHandshake?.(definition, env, signal) ?? { ok: false, supported: true, protocol: 'agent-sdk' }
       }
-      case 'cursor-sdk': return probeCursorSdkReadiness(signal)
       case 'antigravity-cli': {
         const modelsTimeoutMs = Math.min(timeoutMs, AGY_MODELS_TIMEOUT_MS)
-        const result = await spawnCaptured(command, ['models'], { timeoutMs: modelsTimeoutMs, signal,
-          env: { ...nativeAgentNetworkEnv(definition, process.env, env), ...env } })
+        const result = await runAgyModelsProbe(command, {
+          timeoutMs: modelsTimeoutMs,
+          signal,
+          env: { ...nativeAgentNetworkEnv(definition, process.env, env), ...env }
+        })
         return agyModelsHandshake(result, modelsTimeoutMs)
       }
       default: return { ok: false, supported: false, detail: 'No supported non-inference readiness check for this transport' }

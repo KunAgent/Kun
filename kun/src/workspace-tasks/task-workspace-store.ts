@@ -26,7 +26,8 @@ function pruneTaskWorkspaceRecords(records: readonly TaskWorkspaceRecord[]): Tas
   const drop = new Set(
     records
       .map((record, index) => ({ record, index }))
-      .filter(({ record }) => TERMINAL_WORKSPACE_STATES.has(record.state))
+      .filter(({ record }) => TERMINAL_WORKSPACE_STATES.has(record.state) &&
+        ((!record.adeOwnership && !record.reclamation) || record.reclamation?.status === 'reclaimed'))
       .sort((a, b) => a.record.updatedAt.localeCompare(b.record.updatedAt) || a.index - b.index)
       .slice(0, excess)
       .map((entry) => entry.index)
@@ -66,7 +67,8 @@ export class TaskWorkspaceStore {
   constructor(options: { dataDir: string; flushDelayMs?: number }) {
     this.file = new AtomicJsonFile(
       join(options.dataDir, 'ade', 'task-workspaces.json'),
-      parseFile
+      parseFile,
+      false
     )
     this.flushDelayMs = options.flushDelayMs ?? 1_000
   }
@@ -95,6 +97,11 @@ export class TaskWorkspaceStore {
 
   insert(record: TaskWorkspaceRecord): TaskWorkspaceRecord {
     const parsed = TaskWorkspaceRecordSchema.parse(record)
+    if (this.records.length >= MAX_RECORDS && !this.records.some((row) =>
+      TERMINAL_WORKSPACE_STATES.has(row.state) &&
+      ((!row.adeOwnership && !row.reclamation) || row.reclamation?.status === 'reclaimed'))) {
+      throw new Error('task workspace store is full; no inactive records can be pruned')
+    }
     this.records.push(parsed)
     if (this.records.length > MAX_RECORDS) {
       this.records = pruneTaskWorkspaceRecords(this.records)
@@ -121,15 +128,17 @@ export class TaskWorkspaceStore {
       clearTimeout(this.flushTimer)
       this.flushTimer = undefined
     }
-    this.writeChain = this.writeChain.then(async () => {
+    const write = this.writeChain.then(async () => {
       const count = this.mutationCount
       if (count === this.writtenCount) return
       const snapshot: TaskWorkspaceFile = { version: 1, records: [...this.records] }
-      await withManagerDataMutex(STORE_MUTEX_RESOURCE, () => this.file.write(snapshot))
+      await withManagerDataMutex(STORE_MUTEX_RESOURCE, (context) =>
+        context.withCommit(() => this.file.write(snapshot, { signal: context.signal })))
       this.writtenCount = count
-      if (this.mutationCount !== this.writtenCount) this.scheduleFlush()
     })
-    return this.writeChain.catch(() => undefined)
+    // Keep the queue usable after failure without hiding it from durable callers.
+    this.writeChain = write.catch(() => undefined)
+    return write
   }
 
   private scheduleFlush(): void {
@@ -137,7 +146,9 @@ export class TaskWorkspaceStore {
     if (this.flushTimer) return
     this.flushTimer = setTimeout(() => {
       this.flushTimer = undefined
-      void this.flush()
+      void this.flush().catch((error: unknown) => {
+        console.warn('[kun] could not persist task workspaces', error)
+      })
     }, this.flushDelayMs)
     this.flushTimer.unref?.()
   }

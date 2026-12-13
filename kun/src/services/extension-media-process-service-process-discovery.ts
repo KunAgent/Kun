@@ -5,11 +5,7 @@ import { constants } from 'node:fs'
 import type { ChildProcessByStdio } from 'node:child_process'
 import { spawnOwnedProcess, stopOwnedProcess } from '../process/owned-process.js'
 import type { Readable } from 'node:stream'
-import type { ExtensionPrincipal } from './extension-agent-service.js'
-import {
-  ExtensionMediaHandleService,
-  type ResolvedMediaHandle
-} from './extension-media-handle-service.js'
+import { type ResolvedMediaHandle } from './extension-media-handle-service.js'
 import { type ExtensionAudioSourceEvidence, ExtensionMediaProcessError, type MediaCapability, type MediaExecutableName, type MediaProbeMetadata, type RunResult } from './extension-media-process-service-contracts.js'
 
 export async function inspectFfmpegFeatures(

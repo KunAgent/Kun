@@ -5,11 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ExtensionCredentialStore } from './extension-credential-store.js'
 import { configureManagerAtomicJsonClient } from '../extensions/atomic-json.js'
 import {
-  isModelConnectionCredentialSourceId,
   ModelConnectionConflictError,
   ModelConnectionRegistry
 } from './model-connection-registry.js'
-import { CodexOAuthCredentialRefresher } from './codex-oauth-credential-refresher.js'
 
 const roots: string[] = []
 
@@ -108,41 +106,6 @@ function deepseekConnection(expectedRevision = 0) {
     probe: false,
     select: true
   }
-}
-
-async function registry(
-  modelCapabilities?: ConstructorParameters<typeof ModelConnectionRegistry>[0]['modelCapabilities'],
-  retireLegacyCredentialSource?: (sourceId: string) => Promise<void>,
-  resolveCredentialSource?: ConstructorParameters<typeof ModelConnectionRegistry>[0]['resolveCredentialSource'],
-  inspectCredentialSource?: ConstructorParameters<typeof ModelConnectionRegistry>[0]['inspectCredentialSource'],
-  credentialFenceTtlMs?: number,
-  beforeCredentialFenceInstall?: ConstructorParameters<
-    typeof ModelConnectionRegistry
-  >[0]['beforeCredentialFenceInstall'],
-  afterCredentialCommitWrite?: ConstructorParameters<
-    typeof ModelConnectionRegistry
-  >[0]['afterCredentialCommitWrite']
-) {
-  const dataDir = await mkdtemp(join(tmpdir(), 'kun-model-connections-'))
-  roots.push(dataDir)
-  const credentials = new ExtensionCredentialStore({ dataDir, profileId: 'test' })
-  const applied: string[] = []
-  const value = new ModelConnectionRegistry({
-    dataDir,
-    credentials,
-    ...(modelCapabilities ? { modelCapabilities } : {}),
-    ...(retireLegacyCredentialSource ? { retireLegacyCredentialSource } : {}),
-    ...(resolveCredentialSource ? { resolveCredentialSource } : {}),
-    inspectCredentialSource: inspectCredentialSource ?? (async () => 'ready'),
-    ...(credentialFenceTtlMs ? { credentialFenceTtlMs } : {}),
-    ...(beforeCredentialFenceInstall ? { beforeCredentialFenceInstall } : {}),
-    ...(afterCredentialCommitWrite ? { afterCredentialCommitWrite } : {}),
-    onChanged: (connections) => {
-      if (connections.selected) applied.push(`${connections.selected.profile.id}/${connections.selected.model}`)
-    }
-  })
-  await value.initialize()
-  return { dataDir, value, applied, credentials }
 }
 
 describe('ModelConnectionRegistry', () => {

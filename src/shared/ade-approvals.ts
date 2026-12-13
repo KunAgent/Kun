@@ -12,6 +12,3 @@ export type PendingApprovalItem = {
   action?: import('../../kun/src/contracts/approvals').ApprovalActionEnvelope
 }
 
-export type PendingApprovalListResponse = {
-  approvals: PendingApprovalItem[]
-}

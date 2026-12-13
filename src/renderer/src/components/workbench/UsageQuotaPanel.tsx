@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react'
+import { AlertTriangle, LayoutGrid, List, RefreshCw } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { relativeTime } from '../usage/quota-view-model'
@@ -48,10 +48,13 @@ export function UsageQuotaPanel({ activeThreadId, active = true }: Props): React
   const [activeTab, setActiveTab] = useState<UsageQuotaTab>(readTab)
   const [usageRefreshKey, setUsageRefreshKey] = useState(0)
   const [quotaRefreshKey, setQuotaRefreshKey] = useState(0)
+  const [detailed, setDetailed] = useState(false)
+  const viewLabel = t(detailed ? 'usagePanelLayoutCompact' : 'usagePanelLayoutCards')
   const [usageStatus, setUsageStatus] = useState<SidebarUsagePanelStatus>(LOADING_STATUS)
   const [quotaStatus, setQuotaStatus] = useState<ProviderQuotaPanelStatus>(LOADING_STATUS)
   const activeStatus = activeTab === 'usage' ? usageStatus : quotaStatus
   const quotaRefreshing = activeTab === 'quota' && quotaStatus.refreshing === true
+  const quotaStale = activeTab === 'quota' && quotaStatus.hasError === true
   const spinRefresh = activeTab === 'usage' ? usageStatus.loading : quotaRefreshing
   const now = useNow()
 
@@ -116,8 +119,15 @@ export function UsageQuotaPanel({ activeThreadId, active = true }: Props): React
           {Number.isFinite(updated) ? (
             <span
               className="usage-quota-refreshed-at"
+              data-stale={quotaStale ? 'true' : undefined}
               title={new Intl.DateTimeFormat(i18n.resolvedLanguage, { dateStyle: 'medium', timeStyle: 'short' }).format(updated)}
             >
+              {quotaStale ? (
+                <>
+                  <AlertTriangle aria-hidden="true" strokeWidth={1.9} />
+                  {t('usagePanelRefreshFailedShort')} ·{' '}
+                </>
+              ) : null}
               {t('usagePanelUpdated', {
                 time: now - updated < 60_000 ? t('usagePanelJustNow') : relativeTime(updated - now, i18n.resolvedLanguage)
               })}
@@ -125,6 +135,18 @@ export function UsageQuotaPanel({ activeThreadId, active = true }: Props): React
           ) : null}
           {quotaRefreshing ? (
             <span className="usage-quota-refreshing" role="status">{t('usageQuotaRefreshing')}</span>
+          ) : null}
+          {activeTab === 'quota' ? (
+            <button
+              type="button"
+              className="kq-icon-button"
+              data-quota-view={detailed ? 'detailed' : 'summary'}
+              aria-label={viewLabel}
+              title={viewLabel}
+              onClick={() => setDetailed((value) => !value)}
+            >
+              {detailed ? <List aria-hidden="true" /> : <LayoutGrid aria-hidden="true" />}
+            </button>
           ) : null}
           <button
             type="button"
@@ -164,6 +186,7 @@ export function UsageQuotaPanel({ activeThreadId, active = true }: Props): React
           )}>
             <ProviderQuotaPanel
               active={active}
+              detailed={detailed}
               refreshKey={quotaRefreshKey}
               onStatusChange={handleQuotaStatus}
             />

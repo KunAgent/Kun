@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { link, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -9,6 +9,7 @@ import * as yazl from 'yazl'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import { buildOfficeCliLocalTools } from './office-cli-tool-provider.js'
+import { assertCommittedFileIdentity, captureFileIdentity } from './office-cli-tool-support.js'
 
 const roots: string[] = []
 
@@ -406,5 +407,180 @@ describe('OfficeCLI controlled tools', () => {
     expect(error.length).toBeLessThan(3_000)
     expect(error).not.toContain('defect 5')
     expect(await readFile(filePath)).toEqual(source)
+  })
+
+  it('enforces delegated physical write scope on office_edit', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-office-scope-'))
+    roots.push(workspace)
+    await mkdir(join(workspace, 'docs'), { recursive: true })
+    await mkdir(join(workspace, 'private'), { recursive: true })
+    const secretDoc = join(workspace, 'private', 'secret.docx')
+    const source = Buffer.from('secret doc')
+    await writeFile(secretDoc, source)
+    await symlink('../private', join(workspace, 'docs', 'linked'), 'dir')
+    const run = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }))
+    const edit = buildOfficeCliLocalTools({ run })[1]!
+
+    const result = await edit.execute(
+      {
+        path: 'docs/linked/secret.docx',
+        expectedSha256: sha256(source),
+        operations: [{ type: 'remove', target: '/body/p[1]' }]
+      },
+      { ...context(workspace), allowedReadPaths: ['.'], allowedWritePaths: ['docs'] }
+    )
+
+    expect(result.isError).toBe(true)
+    expect(String((result.output as { error: string }).error)).toContain('resolves outside')
+    expect(run).not.toHaveBeenCalled()
+    expect(await readFile(secretDoc)).toEqual(source)
+  })
+
+  it('rejects external office_edit when target inode changes after approval and supports aborting mutation queue', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-office-ext-ws-'))
+    const outside = await mkdtemp(join(tmpdir(), 'kun-office-ext-out-'))
+    roots.push(workspace, outside)
+    const extPath = join(outside, 'book.xlsx')
+    const source = Buffer.from('external workbook')
+    await writeFile(extPath, source)
+    const physicalExt = await realpath(extPath)
+    const physicalParent = await realpath(outside)
+    const originalStat = await stat(physicalExt, { bigint: true })
+    const parentStat = await stat(physicalParent, { bigint: true })
+
+    // Swap file with identical content so SHA-256 still matches, only inode changed.
+    await rm(extPath)
+    await writeFile(extPath, source)
+    const swappedStat = await stat(physicalExt, { bigint: true })
+    const approvedInode = swappedStat.ino === originalStat.ino ? originalStat.ino + 1n : originalStat.ino
+
+    const run = vi.fn(async () => ({ stdout: '{"valid":true}', stderr: '', exitCode: 0 }))
+    const edit = buildOfficeCliLocalTools({ run })[1]!
+    const mismatched = await edit.execute(
+      {
+        path: physicalExt,
+        expectedSha256: sha256(source),
+        operations: [{ type: 'set', target: '/Sheet1/A1', props: { value: '1' } }]
+      },
+      {
+        ...context(workspace),
+        allowHostReads: true,
+        approvedExternalWriteTargets: [{
+          path: physicalExt,
+          device: originalStat.dev,
+          inode: approvedInode,
+          parentDevice: parentStat.dev,
+          parentInode: parentStat.ino
+        }]
+      }
+    )
+    expect(mismatched.isError).toBe(true)
+    expect(String((mismatched.output as { error: string }).error)).toContain('changed before execution')
+    expect(run).not.toHaveBeenCalled()
+
+    // Already-aborted signal fails fast inside withFileMutationQueue.
+    const abortController = new AbortController()
+    abortController.abort(new Error('caller cancelled'))
+    const aborted = await edit.execute(
+      {
+        path: physicalExt,
+        expectedSha256: sha256(source),
+        operations: [{ type: 'set', target: '/Sheet1/A1', props: { value: '1' } }]
+      },
+      {
+        ...context(workspace),
+        abortSignal: abortController.signal,
+        approvedExternalWriteTargets: [{
+          path: physicalExt,
+          device: swappedStat.dev,
+          inode: swappedStat.ino,
+          parentDevice: parentStat.dev,
+          parentInode: parentStat.ino
+        }]
+      }
+    )
+    expect(aborted.isError).toBe(true)
+    expect(String((aborted.output as { error: string }).error)).toContain('caller cancelled')
+    expect(run).not.toHaveBeenCalled()
+
+    // Matching approved external write target succeeds.
+    const okRun = vi.fn(async (args: readonly string[]) => {
+      if (args[0] === 'batch') await writeFile(args[1]!, 'updated external')
+      return { stdout: '{"valid":true}', stderr: '', exitCode: 0 }
+    })
+    const okEdit = buildOfficeCliLocalTools({ run: okRun })[1]!
+    const succeeded = await okEdit.execute(
+      {
+        path: physicalExt,
+        expectedSha256: sha256(source),
+        operations: [{ type: 'set', target: '/Sheet1/A1', props: { value: '2' } }]
+      },
+      {
+        ...context(workspace),
+        allowHostReads: true,
+        approvedExternalWriteTargets: [{
+          path: physicalExt,
+          device: swappedStat.dev,
+          inode: swappedStat.ino,
+          parentDevice: parentStat.dev,
+          parentInode: parentStat.ino
+        }]
+      }
+    )
+    expect(succeeded.isError).not.toBe(true)
+    expect(await readFile(extPath, 'utf8')).toBe('updated external')
+  })
+
+  it('blocks unapproved office_edit symlink escape when allowHostReads is true', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-office-hl-ws-'))
+    const outside = await mkdtemp(join(tmpdir(), 'kun-office-hl-out-'))
+    roots.push(workspace, outside)
+    const extPath = join(outside, 'secret.docx')
+    const source = Buffer.from('untouched')
+    await writeFile(extPath, source)
+    await symlink(extPath, join(workspace, 'escape.docx'))
+    const run = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }))
+    const edit = buildOfficeCliLocalTools({ run })[1]!
+
+    const result = await edit.execute(
+      {
+        path: 'escape.docx',
+        expectedSha256: sha256(source),
+        operations: [{ type: 'remove', target: '/body/p[1]' }]
+      },
+      { ...context(workspace), allowHostReads: true }
+    )
+    expect(result.isError).toBe(true)
+    expect(run).not.toHaveBeenCalled()
+    expect(await readFile(extPath)).toEqual(source)
+  })
+
+  it('rejects post-commit identity mismatch when parent or staged inode diverges', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'kun-office-commit-id-'))
+    roots.push(workspace)
+    const filePath = join(workspace, 'book.xlsx')
+    await writeFile(filePath, 'committed')
+    const current = await captureFileIdentity(filePath)
+
+    await expect(assertCommittedFileIdentity(
+      filePath,
+      { device: current.device, inode: current.inode },
+      { parentDevice: current.parentDevice, parentInode: current.parentInode },
+      current.physicalPath
+    )).resolves.toBeUndefined()
+
+    await expect(assertCommittedFileIdentity(
+      filePath,
+      { device: current.device, inode: current.inode + 1n },
+      { parentDevice: current.parentDevice, parentInode: current.parentInode },
+      current.physicalPath
+    )).rejects.toThrow(/changed during commit/)
+
+    await expect(assertCommittedFileIdentity(
+      filePath,
+      { device: current.device, inode: current.inode },
+      { parentDevice: current.parentDevice, parentInode: current.parentInode + 1n },
+      current.physicalPath
+    )).rejects.toThrow(/changed during commit/)
   })
 })

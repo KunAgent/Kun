@@ -68,15 +68,20 @@ function setup(
   extra: { resolveKunCli?: () => Promise<{ binDir: string; cliPath: string } | null> } = {}
 ) {
   const handlers = new Map<string, (...args: never[]) => unknown>()
+  const mainFrame = { processId: 10, routingId: 20, detached: false, url: 'http://127.0.0.1:5173/index.html' }
   const sender = Object.assign(new EventEmitter(), {
+    id: 7,
+    mainFrame,
     isDestroyed: (): boolean => false,
     send: vi.fn()
   })
+  const mainWindow = { isDestroyed: () => false, webContents: sender }
   registerTerminalPtyIpc({
     ipcMain: {
       handle: (name: string, handler: (...args: never[]) => unknown) => handlers.set(name, handler)
     } as never,
-    getMainWindow: () => null,
+    getMainWindow: () => mainWindow as never,
+    getTrustedRendererUrl: () => 'http://127.0.0.1:5173/index.html',
     logError: vi.fn(),
     runtimeFetch,
     loadPty: async () => ptyModule,
@@ -84,9 +89,11 @@ function setup(
   })
   return {
     sender,
+    mainFrame,
     ptyModule,
+    handlers,
     call: (name: string, args: unknown) =>
-      handlers.get(name)!({ sender } as never, args as never)
+      handlers.get(name)!({ sender, senderFrame: mainFrame } as never, args as never)
   }
 }
 
@@ -334,6 +341,15 @@ describe('terminal agent PTY launch', () => {
     const { ptyModule, call } = setup(runtime)
     expect(await call('terminal:create', { sessionId: 'missing-admission', agent: { harnessId: 'claude-code', title: 't' } }))
       .toMatchObject({ ok: false, message: expect.stringContaining('checked terminal Agent command') })
+    expect(ptyModule.spawnArgs).toBeUndefined()
+  })
+
+  it('rejects untrusted senders across terminal:create, write, resize, and dispose before payload validation', async () => {
+    const { handlers, mainFrame, ptyModule } = setup(fakeRuntime([]))
+    const untrusted = { sender: { id: 99 }, senderFrame: mainFrame } as never
+    for (const channel of ['terminal:create', 'terminal:write', 'terminal:resize', 'terminal:dispose']) {
+      await expect(handlers.get(channel)!(untrusted, null as never)).rejects.toThrow(/trusted workbench frame/)
+    }
     expect(ptyModule.spawnArgs).toBeUndefined()
   })
 })

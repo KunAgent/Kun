@@ -166,6 +166,7 @@ export type DesignWorkspaceState = {
   /** Rename an artifact's title (persisted to its meta.json sidecar). */
   renameArtifact: (artifactId: string, title: string) => void
   /** Overwrite a version's summary with the agent's actual end-of-turn description. */
+  setVersionPattern: (artifactId: string, relativePath: string, hash: string) => void
   setVersionSummary: (artifactId: string, versionId: string, summary: string) => void
   /** Update renderer preview lifecycle for an HTML or SVG artifact. */
   setArtifactPreviewStatus: (

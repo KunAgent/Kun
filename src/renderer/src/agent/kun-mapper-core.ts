@@ -1,53 +1,24 @@
 import { parseMemoryRelationMetadata } from './memory-relation-metadata'
 import type {
-  ApprovalStatusPayload,
-  ApprovalReviewEventPayload,
-  ChatBlock,
-  CompactionEventPayload,
-  ComponentPrototypeMetadata,
-  DelegatedRuntimeState,
   GeneratedFileReference,
   NormalizedThread,
-  ReviewBlock,
-  ReviewEventPayload,
-  ReviewOutput,
-  ReviewTarget,
-  RequestContextSnapshot,
   RuntimeChildMetadata,
-  RuntimeErrorEventPayload,
-  RuntimeStatusEventPayload,
   ThreadGoal,
   ThreadTodoList,
-  UserInputRequestPayload,
-  UserMessageEventPayload,
-  ThreadDeltaEvent,
-  ThreadEventSink,
-  ThreadUsageSnapshot,
-  ToolBlock,
-  ToolEventPayload,
-  UserInputAnswer,
-  UserInputQuestion
+  ToolBlock
 } from './types'
-import { normalizeKunRuntimeEvent, type KunEventNormalizerDeps } from './kun-event-normalizer'
-import type { RuntimeProjectionAction } from './runtime-projection-actions'
-import { redactSecrets, redactSecretText } from '@shared/secret-redaction'
 import { applyClientUserMessageSourceMeta } from '@shared/background-shell-notice'
 import {
-  PRESENTATION_STUDIO_EXTENSION_ID,
   PRESENTATION_STUDIO_WRITE_TOOL_NAMES,
   presentationStudioCanonicalToolId,
   presentationStudioModelAlias
 } from '@shared/presentation-artifact'
 import type {
   CoreChildRuntimeMetadataJson,
-  CoreRuntimeEventJson,
   CoreThreadGoalJson,
   CoreThreadTodoListJson,
   CoreThreadSummaryJson,
-  CoreTurnItemJson,
-  CoreReviewOutputJson,
-  CoreReviewTargetJson,
-  CoreUsageSnapshotJson
+  CoreTurnItemJson
 } from './kun-contract'
 import {
   ComposerContextAttachmentSchema,
@@ -199,8 +170,14 @@ export function outputText(value: unknown): string {
   }
 }
 
+/** Harness call IDs may restart at each turn; the timeline key must not. */
+export function toolCallBlockId(turnId: string | undefined, callId: string): string {
+  return turnId ? `tool:${JSON.stringify([turnId, callId])}` : `tool_${callId}`
+}
+
 export function toolBlockId(item: CoreTurnItemJson): string {
-  return item.callId?.trim() ? `tool_${item.callId}` : item.id
+  const callId = item.callId?.trim()
+  return callId ? toolCallBlockId(item.turnId, callId) : item.id
 }
 
 export function stringArray(value: unknown): string[] | undefined {
@@ -468,6 +445,8 @@ export function applyRuntimeDisclosureMeta(
   if (typeof item.workspaceCheckpointId === 'string' && item.workspaceCheckpointId.trim()) {
     meta.workspaceCheckpointId = item.workspaceCheckpointId.trim()
   }
+  const changedPaths = item.kind === 'user_message' ? stringArray(item.turnChangedPaths) : undefined
+  if (changedPaths) meta.turnChangedPaths = changedPaths
   const attachmentIds = stringArray(item.attachmentIds)
   const activeSkillIds = stringArray(item.activeSkillIds)
   const injectedMemoryIds = stringArray(item.injectedMemoryIds)

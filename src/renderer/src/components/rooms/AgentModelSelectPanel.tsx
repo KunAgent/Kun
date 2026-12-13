@@ -1,6 +1,7 @@
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactElement, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, CircleDashed, Search, Settings2 } from 'lucide-react'
+import { Check, CircleDashed } from 'lucide-react'
+import { KubaiSearch as Search, KubaiSliders as Settings2 } from '../icons/kubai-main-icons'
 import { ProviderIcon } from '../provider-icon'
 import type { AgentModelGroup, AgentModelRow, AgentModelRowNote, AgentModelSections } from './agent-model-select-logic'
 

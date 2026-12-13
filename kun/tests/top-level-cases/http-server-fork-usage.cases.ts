@@ -1,17 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { dispatchRequest } from '../../src/server/http-server.js'
-import { createApprovalRequest } from '../../src/domain/approval.js'
-import { makeAssistantTextItem, makeToolCallItem, makeToolResultItem } from '../../src/domain/item.js'
 import { encodeSseEvent } from '../../src/server/sse.js'
-import { buildHarness, readJson, readSseEvents, usageSnapshot } from '../http-server-test-harness.js'
-import type { TurnItem } from '../../src/contracts/items.js'
-import {
-  createApprovalConsentToken,
-  KUN_APPROVAL_CONSENT_HEADER
-} from '../../src/server/approval-consent.js'
+import { buildHarness, readJson, usageSnapshot } from '../http-server-test-harness.js'
+import { createApprovalConsentToken } from '../../src/server/approval-consent.js'
 
 describe('HTTP server', () => {
   let dataDir = ''
@@ -21,14 +15,6 @@ describe('HTTP server', () => {
   afterEach(async () => {
     await rm(dataDir, { recursive: true, force: true })
   })
-
-  const approvalConsent = (approvalId: string, decision: 'allow' | 'deny') =>
-    createApprovalConsentToken({
-      runtimeToken: 'tok-1',
-      approvalId,
-      decision,
-      expiresAt: Date.now() + 30_000
-    })
 
   it('forks a thread with copied history and lineage metadata', async () => {
     const h = buildHarness()

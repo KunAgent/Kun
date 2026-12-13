@@ -1,3 +1,4 @@
+import { isRecord } from '../shared/value-utils.js'
 export const FAULT_INJECTION_KINDS = [
   'disk-full',
   'permission-denied',
@@ -58,10 +59,6 @@ export function shouldInjectFault(spec: unknown, activationCount: number): boole
   if (!normalized.ok || !normalized.value.enabled ||
       !Number.isSafeInteger(activationCount) || activationCount < 0) return false
   return !normalized.value.once || activationCount === 0
-}
-
-function isRecord(input: unknown): input is Record<string, unknown> {
-  return typeof input === 'object' && input !== null && !Array.isArray(input)
 }
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {

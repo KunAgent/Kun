@@ -1,20 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatBlock, NormalizedThread, ThreadGoal, ThreadGoalStatus } from '../agent/types'
-import type {
-  ChatState,
-  ChatStoreGet,
-  ChatStoreSet,
-  CreateDesignThreadOptions,
-  SendMessageOverrides
-} from './chat-store-types'
-import type { BrowserStorageLike } from '../lib/browser-storage'
-import {
-  emptyDesignThreadRegistry,
-  isDesignThreadId,
-  markDesignThread,
-  readDesignThreadRegistry,
-  saveDesignThreadRegistry
-} from '../design/design-thread-registry'
+import type { ChatBlock } from '../agent/types'
+import type { ChatState } from './chat-store-types'
 import { clearDesignChatHistoryMutationsForTests } from '../design/design-chat-transcript'
 
 const registryMock = vi.hoisted(() => ({
@@ -26,225 +12,17 @@ vi.mock('../agent/registry', () => ({
 }))
 
 import {
-  createMaintenanceActions,
-  type MaintenanceActionDependencies
-} from './chat-store-maintenance-actions'
+  createMaintenanceHarness,
+  maintenanceDeferred as deferred
+} from './chat-store-maintenance-test-support'
 
-type GoalPatch = {
-  objective?: string
-  status?: ThreadGoalStatus
-  tokenBudget?: number | null
-}
-
-type Harness = {
-  actions: ReturnType<typeof createMaintenanceActions>
-  createDesignThread: ReturnType<typeof vi.fn>
-  createThread: ReturnType<typeof vi.fn>
-  drainQueuedMessages: ReturnType<typeof vi.fn>
-  get: ChatStoreGet
-  provider: {
-    deleteThread: ReturnType<typeof vi.fn>
-    getThreadDetail: ReturnType<typeof vi.fn>
-    setThreadGoal: ReturnType<typeof vi.fn>
-    clearThreadGoal: ReturnType<typeof vi.fn>
-    interruptTurn: ReturnType<typeof vi.fn>
-    submitApprovalDecision: ReturnType<typeof vi.fn>
-    forkThread: ReturnType<typeof vi.fn>
-    rewindThread: ReturnType<typeof vi.fn>
-  }
-  recoverActiveTurn: ReturnType<typeof vi.fn>
-  refreshThreads: ReturnType<typeof vi.fn>
-  selectThread: ReturnType<typeof vi.fn>
-  sendMessage: ReturnType<typeof vi.fn>
-  sseAbortRef: { current: AbortController | null }
-  state: ChatState
-}
-
-class MemoryStorage implements BrowserStorageLike {
-  private readonly values = new Map<string, string>()
-
-  getItem(key: string): string | null {
-    return this.values.get(key) ?? null
-  }
-
-  setItem(key: string, value: string): void {
-    this.values.set(key, value)
-  }
-}
-
-function deferred<T>(): {
-  promise: Promise<T>
-  resolve: (value: T) => void
-  reject: (reason?: unknown) => void
-} {
-  let resolve!: (value: T) => void
-  let reject!: (reason?: unknown) => void
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise
-    reject = rejectPromise
-  })
-  return { promise, resolve, reject }
-}
-
-function thread(id: string, goal: ThreadGoal | null = null): NormalizedThread {
-  return {
-    id,
-    title: id,
-    updatedAt: '2026-06-04T00:00:00.000Z',
-    model: 'deepseek-v4-pro',
-    mode: 'agent',
-    workspace: '/workspace/deepseek-gui',
-    status: 'idle',
-    goal
-  }
-}
-
-function goal(
-  threadId: string,
-  objective = 'ship goal mode',
-  status: ThreadGoalStatus = 'active'
-): ThreadGoal {
-  return {
-    threadId,
-    objective,
-    status,
-    tokenBudget: null,
-    tokensUsed: 0,
-    timeUsedSeconds: 0,
-    createdAt: '2026-06-04T00:00:00.000Z',
-    updatedAt: '2026-06-04T00:01:00.000Z'
-  }
-}
-
-function buildHarness(options: {
-  activeThreadId?: string | null
-  createDesignThreadSucceeds?: boolean
-  createThreadSucceeds?: boolean
-  initialGoal?: ThreadGoal | null
-  maintenanceDependencies?: MaintenanceActionDependencies
-} = {}): Harness {
-  const activeThreadId = options.activeThreadId === undefined ? 'thr_existing' : options.activeThreadId
-  const createThreadSucceeds = options.createThreadSucceeds ?? true
-  const createDesignThreadSucceeds = options.createDesignThreadSucceeds ?? true
-  const initialGoal = options.initialGoal ?? null
-  let state: ChatState
-
-  const provider = {
-    deleteThread: vi.fn(async (_threadId: string) => undefined),
-    getThreadDetail: vi.fn(async (threadId: string) => ({
-      thread: thread(threadId),
-      blocks: [],
-      threadStatus: 'idle'
-    })),
-    setThreadGoal: vi.fn(async (threadId: string, patch: GoalPatch) =>
-      goal(
-        threadId,
-        patch.objective ?? state.activeThreadGoal?.objective ?? initialGoal?.objective ?? 'ship goal mode',
-        patch.status ?? state.activeThreadGoal?.status ?? initialGoal?.status ?? 'active'
-      )
-    ),
-    clearThreadGoal: vi.fn(async () => true),
-    interruptTurn: vi.fn(async () => undefined),
-    submitApprovalDecision: vi.fn(async () => 'submitted' as const),
-    rewindThread: vi.fn(async () => undefined),
-    forkThread: vi.fn(async (
-      threadId: string,
-      options?: { turnId?: string }
-    ) => ({
-      ...thread('thr_forked'),
-      title: 'Forked',
-      forkedFromThreadId: threadId,
-      forkedFromTitle: 'Parent',
-      forkedAt: '2026-06-04T00:02:00.000Z',
-      forkedFromTurnCount: options?.turnId ? 1 : 2
-    }))
-  }
-  registryMock.getProvider.mockReturnValue(provider)
-
-  const createThread = vi.fn(async () => {
-    if (!createThreadSucceeds) return
-    const created = thread('thr_created')
-    state.activeThreadId = created.id
-    state.threads = [created, ...state.threads]
-  })
-  const createDesignThread = vi.fn(async (
-    workspaceRoot?: string,
-    docId?: string,
-    createOptions?: CreateDesignThreadOptions
-  ) => {
-    if (!createDesignThreadSucceeds) return null
-    const created = thread('thr_design_recreated')
-    saveDesignThreadRegistry(markDesignThread(
-      workspaceRoot ?? state.workspaceRoot,
-      docId ?? '',
-      created.id
-    ))
-    if (createOptions?.activate !== false) state.activeThreadId = created.id
-    state.threads = [created, ...state.threads]
-    return created.id
-  })
-  const refreshThreads = vi.fn(async () => undefined)
-  const selectThread = vi.fn(async (id: string) => {
-    state.activeThreadId = id
-  })
-  const drainQueuedMessages = vi.fn(async () => undefined)
-  const recoverActiveTurn = vi.fn(async () => false)
-  const sendMessage = vi.fn(async (
-    _text: string,
-    _mode?: string,
-    _overrides?: SendMessageOverrides
-  ) => true)
-
-  state = {
-    activeThreadGoal: initialGoal,
-    activeThreadId,
-    createDesignThread,
-    createThread,
-    error: null,
-    drainQueuedMessages,
-    recoverActiveTurn,
-    refreshThreads,
-    selectThread,
-    runtimeConnection: 'ready',
-    sendMessage,
-    settingsSection: 'general',
-    workspaceRoot: '/workspace/deepseek-gui',
-    threads: activeThreadId ? [thread(activeThreadId, initialGoal)] : []
-  } as unknown as ChatState
-
-  const set: ChatStoreSet = (partial) => {
-    const update = typeof partial === 'function' ? partial(state) : partial
-    Object.assign(state, update)
-  }
-  const get: ChatStoreGet = () => state
-  const sseAbortRef = { current: null as AbortController | null }
-  const actions = createMaintenanceActions({
-    set,
-    get,
-    sseAbortRef
-  }, options.maintenanceDependencies)
-
-  return {
-    actions,
-    createDesignThread,
-    createThread,
-    drainQueuedMessages,
-    get,
-    provider,
-    recoverActiveTurn,
-    refreshThreads,
-    selectThread,
-    sendMessage,
-    sseAbortRef,
-    state
-  }
-}
+const buildHarness = (options?: Parameters<typeof createMaintenanceHarness>[1]) =>
+  createMaintenanceHarness(registryMock.getProvider, options)
 
 afterEach(() => {
   clearDesignChatHistoryMutationsForTests()
   vi.unstubAllGlobals()
 })
-
 describe('chat-store-maintenance-actions rewind and resend', () => {
   beforeEach(() => {
     registryMock.getProvider.mockReset()
@@ -302,7 +80,8 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
       'agent',
       {
         displayText: '\u7ed9\u6211\u8bbe\u8ba1\u4e00\u4e2a\u5f53\u524d\u76ee\u5f55\u7684\u67b6\u6784\u56fe',
-        guiDesignCanvas: true
+        guiDesignCanvas: true,
+        expectedThreadId: 'thr_existing'
       }
     )
   })
@@ -339,7 +118,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
 
     expect(provider.rewindThread).toHaveBeenCalledWith('thr_existing', 'turn_1')
     expect(requestCodeCanvasPanelOpen).not.toHaveBeenCalled()
-    expect(sendMessage).toHaveBeenCalledWith('Refactor this module')
+    expect(sendMessage).toHaveBeenCalledWith('Refactor this module', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
   })
 
   it('preserves image attachments when editing and resending a user message', async () => {
@@ -385,6 +166,7 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
 
     expect(provider.rewindThread).toHaveBeenCalledWith('thr_existing', 'turn_1')
     expect(sendMessage).toHaveBeenCalledWith('Redesign this reference', undefined, {
+      expectedThreadId: 'thr_existing',
       attachmentIds: ['att_image_1'],
       attachments: [attachment]
     })
@@ -418,6 +200,7 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     await actions.rewindAndResend('user_1', 'Inspect this image again')
 
     expect(sendMessage).toHaveBeenCalledWith('Inspect this image again', undefined, {
+      expectedThreadId: 'thr_existing',
       attachmentIds: ['att_image_1']
     })
   })
@@ -459,6 +242,7 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     await actions.rewindAndResend('user_1', 'Explain this slide again')
 
     expect(sendMessage).toHaveBeenCalledWith('Explain this slide again', undefined, {
+      expectedThreadId: 'thr_existing',
       composerContexts: [composerContext]
     })
   })
@@ -484,12 +268,15 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     }
 
     expect(await resend()).toHaveBeenCalledWith('Check @src/a.ts and @docs/', undefined, {
+      expectedThreadId: 'thr_existing',
       fileReferences: [original]
     })
     expect(await resend({ fileReferences: [original, added] })).toHaveBeenCalledWith(
-      'Check @src/a.ts and @docs/', undefined, { fileReferences: [original, added] }
+      'Check @src/a.ts and @docs/', undefined, { expectedThreadId: 'thr_existing', fileReferences: [original, added] }
     )
-    expect(await resend({ fileReferences: [] })).toHaveBeenCalledWith('Check @src/a.ts and @docs/')
+    expect(await resend({ fileReferences: [] })).toHaveBeenCalledWith('Check @src/a.ts and @docs/', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
   })
 
   const AGENT_SHA = 'a'.repeat(64)
@@ -545,7 +332,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     })
     expect(restoreGitCheckpoint).not.toHaveBeenCalled()
     expect(provider.rewindThread).toHaveBeenCalledWith('thr_existing', 'turn_1')
-    expect(sendMessage).toHaveBeenCalledWith('Retry release review')
+    expect(sendMessage).toHaveBeenCalledWith('Retry release review', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
     expect(state.error).toBeNull()
   })
 
@@ -563,7 +352,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     expect(undoTurnFiles).not.toHaveBeenCalled()
     expect(restoreGitCheckpoint).not.toHaveBeenCalled()
     expect(provider.rewindThread).toHaveBeenCalledOnce()
-    expect(sendMessage).toHaveBeenCalledWith('Conversation only')
+    expect(sendMessage).toHaveBeenCalledWith('Conversation only', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
   })
 
   it('falls back to resetting the conversation when a file is unsafe', async () => {
@@ -582,7 +373,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     await actions.rewindAndResend('user_1', 'Edited prompt', { resetFiles: true })
 
     expect(provider.rewindThread).toHaveBeenCalledOnce()
-    expect(sendMessage).toHaveBeenCalledWith('Edited prompt')
+    expect(sendMessage).toHaveBeenCalledWith('Edited prompt', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
     expect(state.error).toBeTruthy()
   })
 
@@ -607,7 +400,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     expect(provider.rewindThread).toHaveBeenCalledOnce()
     expect(provider.rewindThread).toHaveBeenCalledWith('thr_existing', 'turn_1')
     expect(sendMessage).toHaveBeenCalledOnce()
-    expect(sendMessage).toHaveBeenCalledWith('Edited once')
+    expect(sendMessage).toHaveBeenCalledWith('Edited once', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
   })
 
   it('releases the resend guard when the file reset fails', async () => {
@@ -627,7 +422,9 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
     await actions.rewindAndResend('user_1', 'Edited prompt', { resetFiles: true })
     expect(undoTurnFiles).toHaveBeenCalledTimes(2)
     expect(provider.rewindThread).toHaveBeenCalledOnce()
-    expect(sendMessage).toHaveBeenCalledWith('Edited prompt')
+    expect(sendMessage).toHaveBeenCalledWith('Edited prompt', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
   })
 
   it('recovers canonical turn state and releases the guard after rewind fails', async () => {
@@ -683,6 +480,62 @@ describe('chat-store-maintenance-actions rewind and resend', () => {
 
     expect(provider.rewindThread).toHaveBeenCalledTimes(2)
     expect(sendMessage).toHaveBeenCalledOnce()
-    expect(sendMessage).toHaveBeenCalledWith('Retry after recovery')
+    expect(sendMessage).toHaveBeenCalledWith('Retry after recovery', undefined, {
+      expectedThreadId: 'thr_existing'
+    })
+  })
+
+  it('aborts without touching thread B when activeThreadId changes during resetFilesForRewind, prepareCanvasResend, or rewindThread (H46b)', async () => {
+    // 1. Switch during resetFilesForRewind
+    const resetGate = deferred<typeof undone>()
+    vi.stubGlobal('window', { kunGui: { undoTurnFiles: vi.fn(() => resetGate.promise) } })
+    const h1 = buildHarness({ maintenanceDependencies: { prepareCodeCanvasResend: vi.fn(async () => null) } })
+    Object.assign(h1.state, resendState(checkpointedBlocks()))
+    const streamB1 = new AbortController()
+    const p1 = h1.actions.rewindAndResend('user_1', 'Edited 1', { resetFiles: true })
+    h1.state.activeThreadId = 'thr_other'
+    h1.sseAbortRef.current = streamB1
+    resetGate.resolve(undone)
+    await p1
+    expect(streamB1.signal.aborted).toBe(false)
+    expect(h1.provider.rewindThread).not.toHaveBeenCalled()
+    expect(h1.sendMessage).not.toHaveBeenCalled()
+
+    // 2. Switch during prepareCanvasResend
+    const canvasGate = deferred<null>()
+    const openPanel = vi.fn()
+    const h2 = buildHarness({
+      maintenanceDependencies: {
+        prepareCodeCanvasResend: vi.fn(() => canvasGate.promise),
+        requestCodeCanvasPanelOpen: openPanel
+      }
+    })
+    Object.assign(h2.state, resendState(checkpointedBlocks()))
+    const streamB2 = new AbortController()
+    const p2 = h2.actions.rewindAndResend('user_1', 'Edited 2')
+    h2.state.activeThreadId = 'thr_other'
+    h2.sseAbortRef.current = streamB2
+    canvasGate.resolve(null)
+    await p2
+    expect(streamB2.signal.aborted).toBe(false)
+    expect(openPanel).not.toHaveBeenCalled()
+    expect(h2.provider.rewindThread).not.toHaveBeenCalled()
+    expect(h2.sendMessage).not.toHaveBeenCalled()
+
+    // 3. Switch during rewindThread
+    const rewindGate = deferred<void>()
+    const h3 = buildHarness({ maintenanceDependencies: { prepareCodeCanvasResend: vi.fn(async () => null) } })
+    Object.assign(h3.state, resendState(checkpointedBlocks()))
+    const threadBBlocks: ChatBlock[] = [{ kind: 'user', id: 'user_b', text: 'Thread B prompt' }]
+    h3.provider.rewindThread.mockImplementationOnce(() => rewindGate.promise)
+    const p3 = h3.actions.rewindAndResend('user_1', 'Edited 3')
+    await vi.waitFor(() => expect(h3.provider.rewindThread).toHaveBeenCalledOnce())
+    h3.state.activeThreadId = 'thr_other'
+    h3.state.blocks = threadBBlocks
+    rewindGate.resolve()
+    await p3
+    expect(h3.state.blocks).toBe(threadBBlocks)
+    expect(h3.sendMessage).not.toHaveBeenCalled()
   })
 })
+

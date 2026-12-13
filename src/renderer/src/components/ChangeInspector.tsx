@@ -2,19 +2,14 @@ import type { ReactElement } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FileEdit, PanelRightClose } from 'lucide-react'
-import type { ChatBlock, ToolBlock } from '../agent/types'
-import {
-  countDiffStats,
-  extractDiffFilePath,
-  extractUnifiedDiffText,
-  formatFilePathForDisplay,
-} from '../lib/diff-stats'
+import type { ChatBlock } from '../agent/types'
+import { countDiffStats } from '../lib/diff-stats'
+import { conversationFileChanges } from '../lib/conversation-file-changes'
 import { useChatStore } from '../store/chat-store'
 import { DiffView } from './DiffView'
 
 /**
- * Right-side change inspector — file_change items only.
- * Selecting a row reveals the unified patch in the bottom panel.
+ * Selecting a changed file reveals its patch when one was recorded.
  */
 export function ChangeInspector({
   blocks,
@@ -38,24 +33,7 @@ export function ChangeInspector({
   const selectInspectorItem = isolated ? setLocalSelectedId : sharedSelectItem
   const workspaceRoot = workspaceRootOverride ?? sharedWorkspaceRoot
 
-  const fileChanges = useMemo<ToolBlock[]>(() => {
-    return blocks.flatMap((block): ToolBlock[] => {
-      if (!(block.kind === 'tool' && block.toolKind === 'file_change')) {
-        return []
-      }
-
-      const detailText = extractUnifiedDiffText(block.detail)
-      if (!detailText) return []
-
-      return [
-        {
-          ...block,
-          detail: detailText,
-          filePath: extractDiffFilePath(detailText, block.filePath)
-        }
-      ]
-    })
-  }, [blocks])
+  const fileChanges = useMemo(() => conversationFileChanges(blocks, workspaceRoot), [blocks, workspaceRoot])
 
   useEffect(() => {
     if (fileChanges.length === 0 && selectedId !== null) {
@@ -112,7 +90,6 @@ export function ChangeInspector({
               <ul className="divide-y divide-ds-border-muted/60">
                 {fileChanges.map((b) => {
                   const stats = countDiffStats(b.detail)
-                  const displayPath = formatFilePathForDisplay(b.filePath, workspaceRoot)
                   return (
                     <li key={b.id}>
                       <button
@@ -132,7 +109,7 @@ export function ChangeInspector({
                         />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-[12px] text-ds-ink">
-                            {displayPath ?? t('toolActionFile')}
+                            {b.filePath ?? t('toolActionFile')}
                           </div>
                           {stats ? (
                             <div className="mt-0.5 flex gap-2 text-[10px] font-mono">
@@ -162,7 +139,7 @@ export function ChangeInspector({
                 <DiffView patch={active.detail} maxHeight={9999} className="h-full min-w-0 rounded-none border-0" />
               ) : (
                 <div className="ds-surface-soft flex h-full items-center justify-center border border-dashed border-ds-border-muted px-4 py-6 text-center text-[11px] leading-6 text-ds-muted">
-                  {t('inspectorSelectHint')}
+                  {active ? t('changesDiffEmpty') : t('inspectorSelectHint')}
                 </div>
               )}
             </div>

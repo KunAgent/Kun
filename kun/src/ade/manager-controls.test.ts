@@ -1,14 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AdeStores } from './manager-controls-test-support.js'
 import {
   busyWorker,
-  commandAction,
-  fileAction,
-  INTERVAL_STAT,
   makeHarness,
   managerCtx,
-  pendingApproval,
-  seedDispatch,
   seedWorker,
   setupAdeStores,
   teardownAdeStores,
@@ -115,7 +110,8 @@ describe('worker_stop / worker_release', () => {
     expect(result.ok).toBe(true)
     expect(result.workspaceKept).toBe(true)
     expect(result.workspacePath).toBe('/repo/.worktrees/fix-login')
-    expect(result.userReport).toContain('unmerged changes')
+    expect(result.userReport).toContain('task workspace was kept')
+    expect(taskWorkspaces.noteReclaimClosure).not.toHaveBeenCalled()
     expect(taskWorkspaces.discard).not.toHaveBeenCalled()
     expect((await stores.teams.get('thr_mgr'))!.workers[0]!.state).toBe('released')
     expect(activity.apply).toHaveBeenCalledWith('wrk_1',
@@ -123,18 +119,35 @@ describe('worker_stop / worker_release', () => {
     expect((await stores.notices.pending('thr_mgr'))[0]!.kind).toBe('worker_released')
   })
 
-  it('release discards a clean workspace and cancels queued dispatches', async () => {
-    const { controls, taskWorkspaces, delegation, activity } = makeHarness(stores)
+  it('release closes a registered workspace without discarding it and cancels queued dispatches', async () => {
+    const { controls, taskWorkspaces, delegation, activity } = makeHarness(stores, {
+      workspace: { adeOwnership: { kind: 'worker', ownerId: 'wrk_1' } }
+    })
     await busyWorker(stores)
     await controls.workerSend(managerCtx(), { workerId: 'wrk_1', task: 'queued' })
     const result = await controls.workerRelease(managerCtx(), { workerId: 'wrk_1', archive: true })
     expect(result.ok).toBe(true)
-    expect(result.workspaceKept).toBeUndefined()
-    expect(taskWorkspaces.discard).toHaveBeenCalledWith('tws_1', true)
+    expect(result.workspaceKept).toBe(true)
+    expect(taskWorkspaces.discard).not.toHaveBeenCalled()
+    expect(taskWorkspaces.noteReclaimClosure).toHaveBeenCalledWith('tws_1')
+    expect(taskWorkspaces.reevaluateReclaim).toHaveBeenCalledWith('tws_1')
     expect((await stores.dispatches.list('thr_mgr'))[0]!.state).toBe('cancelled')
     expect(activity.apply).toHaveBeenCalledWith('wrk_1',
       expect.objectContaining({ visibility: 'archived' }), 'runtime')
     expect(delegation.abortChild).toHaveBeenCalledWith('wrk_1')
+  })
+})
+
+describe('release after takeover', () => {
+  it('keeps the user-controlled worker and never requests reclaim', async () => {
+    const { controls, taskWorkspaces, delegation } = makeHarness(stores, {
+      workspace: { adeOwnership: { kind: 'worker', ownerId: 'wrk_1' } }
+    })
+    await seedWorker(stores, { control: 'user' })
+    expect((await controls.workerRelease(managerCtx(), { workerId: 'wrk_1' })).ok).toBe(false)
+    expect(taskWorkspaces.noteReclaimClosure).not.toHaveBeenCalled()
+    expect(delegation.abortChild).not.toHaveBeenCalled()
+    expect(await stores.teams.worker('thr_mgr', 'wrk_1')).toMatchObject({ state: 'active', control: 'user' })
   })
 })
 

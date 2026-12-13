@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { developmentRendererUrl, mainState } from './main-app-context'
 import { registerDailyNotesIpc } from './daily-notes/window'
+import { assertTrustedWorkbenchSender } from './ipc/app-ipc-handler-utils'
 import type { DailyNotesAppearance } from '../shared/daily-notes'
 
 /**
@@ -26,7 +27,8 @@ export function registerShellIpc({ locale, theme }: DailyNotesAppearance): void 
     }
   })
   ipcMain.handle('startup:state:get', () => mainState.startupState.payload())
-  ipcMain.handle('log:open-dir', async () => {
+  ipcMain.handle('log:open-dir', async (event) => {
+    assertTrustedWorkbenchSender(event, () => mainState.mainWindow)
     const dir = mainState.logDir ?? join(app.getPath('userData'), 'logs')
     try {
       await mkdir(dir, { recursive: true })

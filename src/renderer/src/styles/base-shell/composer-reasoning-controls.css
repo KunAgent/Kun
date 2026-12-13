@@ -316,6 +316,11 @@
   background: var(--ds-surface-hover);
 }
 
+.ds-composer-reasoning-segments:has(> :nth-child(7)) > .ds-composer-reasoning-segment {
+  padding-inline: 0;
+  font-size: 11.5px;
+}
+
 .ds-composer-reasoning-segment:focus-visible {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-accent) 35%, transparent);
 }

@@ -1,25 +1,13 @@
 import { metadataEvidence } from '../../kun/src/contracts/model-metadata-evidence.js'
 import type {
-  ImageGenerationProtocol,
-  MusicGenerationProtocol,
   ModelEndpointFormat,
   ModelProviderImageCapabilityV1,
   ModelProviderMusicCapabilityV1,
   ModelProviderModelProfileV1,
-  ModelProviderPresetMode,
-  ModelProviderProfileV1,
   ModelProviderReasoningCapabilityV1,
   ModelProviderSpeechCapabilityV1,
   ModelProviderTextToSpeechCapabilityV1,
-  ModelProviderVideoCapabilityV1,
-  SpeechToTextProtocol,
-  TextToSpeechProtocol,
-  VideoGenerationProtocol
-} from './app-settings-types'
-import {
-  DEFAULT_MODEL_REQUEST_RETRY_HTTP_STATUS_CODES,
-  DEFAULT_MODEL_REQUEST_RETRY_INITIAL_DELAY_MS,
-  DEFAULT_MODEL_REQUEST_RETRY_MAX_ATTEMPTS
+  ModelProviderVideoCapabilityV1
 } from './app-settings-types'
 import {
   CODEX_RESPONSES_REASONING,
@@ -28,10 +16,8 @@ import {
   MINIMAX_M3_REASONING,
   ModelProviderPreset,
   ModelProviderTokenPlanPreset,
-  TOKEN_PLAN_PROVIDER_ID_SUFFIX,
   XIAOMI_REASONING
 } from './model-provider-preset-types'
-import { MODEL_PROVIDER_PRESETS } from './model-provider-preset-catalog'
 
 export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -133,6 +119,7 @@ export function codexLiteVisionChatProfile(contextWindowTokens: number): ModelPr
   }
 }
 
+/** Fast (`priority`) is the static fallback. Ultrafast comes from the account catalog, not this preset. */
 export function withPriorityServiceTier(
   profile: ModelProviderModelProfileV1
 ): ModelProviderModelProfileV1 {

@@ -1,3 +1,4 @@
+import type { LocalImagePreviewResult } from '@shared/workspace-file'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
@@ -516,6 +517,27 @@ describe('JSON workspace preview', () => {
     expect(isJsonPreviewPath('/repo/config.json.bak')).toBe(false)
   })
 
+  it('opens a newly created empty file in the built-in editor only once', async () => {
+    const readWorkspaceFile = vi.fn(async () => ({
+      ok: true as const, path: '/repo/.env', content: '', size: 0, truncated: false
+    }))
+    vi.stubGlobal('window', {
+      kunGui: { platform: 'linux', readWorkspaceFile }, clearTimeout, setTimeout,
+      requestAnimationFrame: vi.fn(), cancelAnimationFrame: vi.fn()
+    })
+    const target = { path: '/repo/.env', workspaceRoot: '/repo', editRequest: { kind: 'create' as const } }
+    const render = () => createElement(WorkspaceFilePreviewPanel, { target, workspaceRoot: '/repo', onClose: () => undefined })
+    let renderer!: ReactTestRenderer
+    await act(async () => { renderer = create(render()) })
+    expect(readWorkspaceFile).toHaveBeenCalledWith(expect.objectContaining({ path: target.path, workspaceRoot: '/repo' }))
+    expect(readWorkspaceFile.mock.calls[0]).not.toEqual([expect.objectContaining({ editRequest: expect.anything() })])
+    expect(renderer.root.findByType('textarea').props.value).toBe('')
+    await act(async () => renderer.unmount())
+    await act(async () => { renderer = create(render()) })
+    expect(renderer.root.findAllByType('textarea')).toHaveLength(0)
+    await act(async () => renderer.unmount())
+  })
+
   it('edits JSON through the shared text editor and saves with its disk version', async () => {
     const writeWorkspaceFile = vi.fn(async (payload: { path: string }) => ({
       ok: true as const,
@@ -587,20 +609,28 @@ describe('SVG workspace preview', () => {
 })
 
 describe('local PNG preview in sidebar', () => {
-  it('reads explicit local PNG files outside the selected workspace while keeping workspace boundaries for relative paths', async () => {
-    const readWorkspaceImage = vi.fn(async (payload: { path: string; workspaceRoot?: string }) => ({
+  it('previews an external PNG only after confirmation and still reads workspace-relative images normally', async () => {
+    const outsidePath = '/tmp/fast-context-light.png'
+    const image = (path: string) => ({
       ok: true as const,
-      path: payload.path,
-      dataUrl: 'data:image/png;base64,iVBORw==',
+      path,
+      dataUrl: path === outsidePath ? 'data:image/png;base64,iVBORw==' : 'data:image/png;base64,abcd',
       mimeType: 'image/png',
       size: 4
-    }))
+    })
+    const readWorkspaceImage = vi.fn(async ({ path }: { path: string; workspaceRoot?: string }) =>
+      path === outsidePath || path === '../outside.png'
+        ? { ok: false as const, code: 'outside_workspace', message: 'Path must stay within the selected workspace.' }
+        : image(path))
+    const confirmLocalImagePreview = vi.fn(async (): Promise<LocalImagePreviewResult> => image(outsidePath))
+      .mockResolvedValueOnce({ ok: false, canceled: true })
     const openWorkspaceFileInSystem = vi.fn(async () => ({ ok: true as const }))
     const revealWorkspaceFileInFolder = vi.fn(async () => ({ ok: true as const }))
     vi.stubGlobal('window', {
       kunGui: {
         platform: 'darwin',
         readWorkspaceImage,
+        confirmLocalImagePreview,
         openWorkspaceFileInSystem,
         revealWorkspaceFileInFolder
       },
@@ -615,36 +645,54 @@ describe('local PNG preview in sidebar', () => {
       setTimeout
     })
 
-    let renderer!: ReactTestRenderer
-    await act(async () => {
-      renderer = create(createElement(WorkspaceFilePreviewPanel, {
-        target: { path: '/tmp/colab-kun-sidebar.png', workspaceRoot: '/repo' },
-        workspaceRoot: '/repo',
-        onClose: () => undefined
-      }))
+    const outside = { path: outsidePath, workspaceRoot: '/repo' }
+    const inside = { path: 'img/inside.png', workspaceRoot: '/repo' }
+    const render = (target: typeof outside, openTargets = [target]) => createElement(WorkspaceFilePreviewPanel, {
+      target, openTargets, workspaceRoot: '/repo', onClose: () => undefined
     })
+    let renderer!: ReactTestRenderer
+    await act(async () => { renderer = create(render(outside)) })
 
-    expect(readWorkspaceImage).toHaveBeenCalledWith({ path: '/tmp/colab-kun-sidebar.png' })
+    expect(readWorkspaceImage).toHaveBeenCalledWith({
+      path: outsidePath,
+      workspaceRoot: '/repo'
+    })
+    expect(confirmLocalImagePreview).not.toHaveBeenCalled()
+    expect(renderer.root.findByProps({ children: 'filePreviewLocalImageTitle' })).toBeDefined()
+    expect(renderer.root.findAllByProps({ role: 'alert' })).toHaveLength(0)
+    const consentButton = () => renderer.root.findByProps({ children: 'filePreviewConfirmLocalImage' })
+    await act(async () => consentButton().props.onClick())
+    expect(renderer.root.findAllByType('img')).toHaveLength(0)
+    await act(async () => consentButton().props.onClick())
+    expect(confirmLocalImagePreview).toHaveBeenLastCalledWith({ path: outsidePath })
     expect(renderer.root.findByType('img').props.src).toBe('data:image/png;base64,iVBORw==')
 
     const tab = renderer.root.findByProps({ role: 'tab' })
     await act(async () => tab.props.onDoubleClick())
     expect(openWorkspacePathInEditor).toHaveBeenCalledWith(
-      { path: '/tmp/colab-kun-sidebar.png', line: undefined, column: undefined },
+      { path: outsidePath, line: undefined, column: undefined },
       undefined
     )
 
-    await act(async () => {
-      renderer.update(createElement(WorkspaceFilePreviewPanel, {
-        target: { path: 'img/inside.png', workspaceRoot: '/repo' },
-        workspaceRoot: '/repo',
-        onClose: () => undefined
-      }))
-    })
-    expect(readWorkspaceImage).toHaveBeenLastCalledWith({
-      path: 'img/inside.png',
-      workspaceRoot: '/repo'
-    })
+    await act(async () => renderer.update(render(inside, [outside, inside])))
+    expect(readWorkspaceImage).toHaveBeenLastCalledWith(inside)
+    expect(renderer.root.findByType('img').props.src).toBe('data:image/png;base64,abcd')
+
+    await act(async () => renderer.update(render(outside, [outside, inside])))
+    expect(renderer.root.findByType('img').props.src).toBe('data:image/png;base64,iVBORw==')
+    expect(readWorkspaceImage).toHaveBeenCalledTimes(2)
+    expect(confirmLocalImagePreview).toHaveBeenCalledTimes(2)
+
+    // Close the external tab while the workspace image is open, then reopen it.
+    await act(async () => renderer.update(render(inside)))
+    await act(async () => renderer.update(render(outside, [outside, inside])))
+    expect(renderer.root.findAllByType('img')).toHaveLength(0)
+    expect(consentButton()).toBeDefined()
+    expect(readWorkspaceImage).toHaveBeenLastCalledWith(outside)
+
+    await act(async () => renderer.update(render({ path: '../outside.png', workspaceRoot: '/repo' })))
+    expect(renderer.root.findAllByProps({ children: 'filePreviewConfirmLocalImage' })).toHaveLength(0)
+    expect(confirmLocalImagePreview).toHaveBeenCalledTimes(2)
     await act(async () => renderer.unmount())
   })
 })

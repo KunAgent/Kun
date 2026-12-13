@@ -2,10 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ProviderQuotaMetric } from '../contracts/provider-quota.js'
 import { GeminiCliOAuthSource } from '../adapters/model/gemini-cli-oauth.js'
-import {
-  codexCliUserAgent,
-  geminiCliRequestHeaders
-} from '../adapters/model/provider-cli-identity.js'
+import { geminiCliRequestHeaders } from '../adapters/model/provider-cli-identity.js'
 import {
   isStoredCodexCredentialExpired,
   parseStoredCodexOAuthCredentials,
@@ -18,21 +15,8 @@ import {
   refreshStoredGrokOAuthCredentials,
   type StoredGrokOAuthCredentials
 } from './grok-oauth-credential-refresher.js'
-import {
-  readOpenCodeGoLocalQuota,
-  type OpenCodeGoLocalQuotaResult
-} from './opencode-go-local-quota.js'
-import {
-  fetchOpenCodeGoWebQuota as fetchOpenCodeGoWebQuotaImpl,
-  filterOpenCodeGoCookieHeader,
-  OpenCodeGoWebQuotaError,
-  type OpenCodeGoWebQuotaResult
-} from './opencode-go-web-quota.js'
-import {
-  listChromiumCookieDatabaseCandidates,
-  readChromiumCookiesForDomainsWithDiagnosis,
-  type ChromiumCookieDatabaseCandidate
-} from './chromium-browser-cookies.js'
+import { readOpenCodeGoLocalQuota } from './opencode-go-local-quota.js'
+import { fetchOpenCodeGoWebQuota as fetchOpenCodeGoWebQuotaImpl } from './opencode-go-web-quota.js'
 import { type CodexCredential, codexQuotaCredentialCache, type CursorSession, execFileAsync, type GrokCredential, grokQuotaCredentialCache, parseGoogleCodeAssistQuota, parseGrokSubscriptionQuota, type ProbeContext, ProviderQuotaAuthorizationError, type ProviderQuotaProbeProfile, type SubscriptionQuotaRuntime } from './provider-subscription-quota-service.js'
 import { assertGrokGrpcStatus, boundedResponseBytes, grpcWebTrailerFields, requestJson, requestResponse } from './provider-subscription-quota-transport.js'
 import { appStateDbPath, claudeAccessToken, googleSetupSummary, validClaudeToken } from './provider-subscription-quota-metrics.js'

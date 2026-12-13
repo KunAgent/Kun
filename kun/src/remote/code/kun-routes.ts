@@ -1,6 +1,7 @@
 import type { ServerRuntime } from '../../server/routes/server-runtime.js'
 import type { ModelConnectionSnapshot } from '../../contracts/model-connections.js'
 import { LOCAL_MODEL_GATEWAY_PROVIDER_ID } from '../../contracts/model-route-pool.js'
+import { harnessOwnsAccountKind } from '../../contracts/harness-accounts.js'
 import { PROVIDER_MODULES } from '../../harness/providers/registry.js'
 import { providerModelIds } from '../../server/routes/model-gateway-core.js'
 import { checkedProfiles, modelProfile, routeProfiles } from './model-profiles.js'
@@ -23,7 +24,8 @@ export function usableProvider(provider: Pick<Provider, 'configured' | 'enabled'
  * turn admission and the desktop Code picker decide.
  */
 function runsOnKun(provider: Pick<Provider, 'kind'>) {
-  return !PROVIDER_MODULES.some((module) => module.nativeAccount?.kind === provider.kind)
+  return !harnessOwnsAccountKind(provider.kind) &&
+    !PROVIDER_MODULES.some((module) => module.nativeAccount?.kind === provider.kind)
 }
 
 /**

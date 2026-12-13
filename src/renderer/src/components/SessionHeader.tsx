@@ -1,6 +1,14 @@
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Activity, ChevronRight, CircleHelp, FileText, Folder, GitBranch, GitFork } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
+import {
+  KubaiActivity as Activity,
+  KubaiCircleHelp as CircleHelp,
+  KubaiFileText as FileText,
+  KubaiFolder as Folder,
+  KubaiGitBranch as GitBranch,
+  KubaiGitFork as GitFork
+} from './icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { useActiveThreadMayHaveUsage, useChatStore } from '../store/chat-store'
 import { hasLivePendingUserInput } from '../store/chat-store-runtime-helpers'

@@ -52,6 +52,7 @@ import {
 import { createExtensionWorkbenchEnvironment } from './extensions/extension-workbench-environment'
 import { registerWidgetAppIpc } from './widget-apps/ipc'
 import { registerBrowserUseIpc } from './browser-use/register-browser-use-ipc'
+import { registerLocalSimulatorIpc } from './local-simulator/register'
 import { updateComputerUseHostSettings } from './computer-use/computer-use-host'
 import { browserUseCleanupForRuntimeRequest } from './browser-use/thread-lifecycle'
 import { configureLogger, logError, logInfo, logWarn } from './logger'
@@ -71,7 +72,6 @@ import {
 import {
   loadGuiUpdaterModule,
   readGuiUpdateState,
-  runtimeShutdown,
   syncCheckpointCleanupTimer
 } from './main-lifecycle'
 import {
@@ -100,6 +100,7 @@ import {
   syncTray
 } from './main-tray'
 import type { MainServices } from './main-ready-services'
+import { trustedWorkbenchRendererUrl } from './main-window'
 import { registerMissionControlPopoutIpc } from './mission-control-popout'
 import { registerProviderMutationBarrierIpc } from './provider-mutation-barrier'
 
@@ -415,6 +416,9 @@ export function registerMainIpc(services: MainServices): void {
       })
     })
     registerDevPreviewCaptureIpc({ getMainWindow: () => mainState.mainWindow })
+    mainState.stopLocalSimulator = registerLocalSimulatorIpc({
+      ipcMain, getMainWindow: () => mainState.mainWindow, getTrustedRendererUrl: trustedWorkbenchRendererUrl
+    })
     const disposeBrowserUseIpc = registerBrowserUseIpc({
       ipcMain,
       manager: browserUseManager,
@@ -519,16 +523,18 @@ export function registerMainIpc(services: MainServices): void {
 
     registerRuntimeSseIpc({
       ipcMain,
+      getMainWindow: () => mainState.mainWindow,
       store: mainState.store,
       ensureRuntime,
       assertRendererRuntimeReady: () => mainState.startupState.assertReady(),
       logError
     })
-    registerCliInstallIpc(ipcMain)
+    registerCliInstallIpc(ipcMain, () => mainState.mainWindow)
 
     mainState.terminalPtyController = registerTerminalPtyIpc({
       ipcMain,
       getMainWindow: () => mainState.mainWindow,
+      getTrustedRendererUrl: trustedWorkbenchRendererUrl,
       logError,
       getTerminalColorMode: async () => resolveTerminalColorMode(await mainState.store.load()),
       shellIntegrationDir: join(app.getPath('userData'), 'terminal-shell-integration'),
@@ -558,10 +564,11 @@ export function registerMainIpc(services: MainServices): void {
         } as RequestInit)
       }
     })
-    registerTerminalDockIpc(ipcMain, mainState.terminalPtyController)
+    registerTerminalDockIpc(ipcMain, mainState.terminalPtyController, () => mainState.mainWindow)
 
     registerRemoteAccessIpc({
       ipcMain,
+      getMainWindow: () => mainState.mainWindow,
       service: remoteAccessService,
       applySettingsPatch,
       getSettings: () => mainState.store.load()

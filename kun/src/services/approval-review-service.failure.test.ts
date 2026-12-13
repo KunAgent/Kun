@@ -8,13 +8,8 @@ import {
   createApprovalActionEnvelope,
   createApprovalRequest
 } from '../domain/approval.js'
-import { emptyUsageSnapshot } from '../contracts/usage.js'
 import { UsageService } from './usage-service.js'
-import {
-  APPROVAL_REVIEW_SYSTEM_PROMPT,
-  ApprovalReviewService,
-  parseApprovalReviewDecision
-} from './approval-review-service.js'
+import { ApprovalReviewService } from './approval-review-service.js'
 
 function stream(chunks: readonly ModelStreamChunk[]): AsyncIterable<ModelStreamChunk> {
   return (async function* () {
@@ -58,24 +53,6 @@ function approval() {
     action,
     createdAt: '2026-07-29T00:00:00.000Z'
   })
-}
-
-function reviewDataPayload(request: ModelRequest): {
-  text: string
-  payload: Record<string, unknown>
-} {
-  const item = request.history[0]
-  if (!item || item.kind !== 'user_message') {
-    throw new Error('expected reviewer user message')
-  }
-  const match = item.text.match(
-    /^<REVIEW_DATA untrusted="true">\n([\s\S]+)\n<\/REVIEW_DATA>$/
-  )
-  if (!match?.[1]) throw new Error('expected delimited review data')
-  return {
-    text: match[1],
-    payload: JSON.parse(match[1]) as Record<string, unknown>
-  }
 }
 
 function service(input: {

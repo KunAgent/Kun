@@ -1,17 +1,5 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
-import {
-  HostMessageSchema,
-  LocaleSchema,
-  NotificationOptionsSchema,
-  ThemeSchema,
-  type HostMessage,
-  type JsonValue,
-  type Locale,
-  type NotificationOptions,
-  type Theme
-} from '@kun/extension-api'
-import type { ExtensionPrincipal } from './extension-agent-service.js'
 import { extensionWorkspaceKey } from '../extensions/paths.js'
 import { type ExtensionViewSessionEvent, type ExtensionViewSessionTarget, type StoredEvent } from './extension-view-session-service-contracts.js'
 

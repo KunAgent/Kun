@@ -46,7 +46,12 @@ export async function main(): Promise<number> {
   const controlDir = process.env.KUN_MANAGER_CONTROL_DIR?.trim() || defaultKunControlDir()
   const managerToken = process.env.KUN_MANAGER_TOKEN?.trim() || randomBytes(32).toString('base64url')
   const instanceId = process.env.KUN_MANAGER_INSTANCE_ID?.trim() || randomUUID()
-  const startedAt = new Date().toISOString()
+  const rawStartedAt = process.env.KUN_MANAGER_STARTED_AT?.trim()
+  const startedAt = rawStartedAt &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/u.test(rawStartedAt) &&
+    !Number.isNaN(Date.parse(rawStartedAt))
+    ? rawStartedAt
+    : new Date().toISOString()
   const dataDir = process.env.KUN_MANAGER_DATA_DIR?.trim() || join(homedir(), '.kun', 'data')
   const settingsPath = process.env.KUN_MANAGER_SETTINGS_PATH?.trim() || defaultProductionSettingsPath()
   const buildId = RuntimeBuildIdSchema.safeParse(process.env.KUN_RUNTIME_BUILD_ID?.trim())
@@ -61,6 +66,9 @@ export async function main(): Promise<number> {
     ...(appOwner ? { appOwner, reservationPath: process.env[KUN_APP_SESSION_RESERVATION_ENV] } : {}),
     ...(process.env.KUN_MANAGER_LOG_PATH?.trim()
       ? { logPath: process.env.KUN_MANAGER_LOG_PATH.trim() }
+      : {}),
+    ...(process.env.KUN_MANAGER_SKIP_DISCOVERY === '1'
+      ? { skipDiscovery: true }
       : {})
   })
   process.title = 'kun-service-manager'

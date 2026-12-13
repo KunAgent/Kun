@@ -1,4 +1,26 @@
 import { z } from 'zod'
+import { designPatternHash } from './design-pattern-hash.js'
+
+const patternId = z.string().max(64).regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/)
+const patternList = z.array(patternId).min(1).max(24).refine(items => new Set(items).size === items.length)
+const patternText = z.string().min(1).refine(text => Boolean(text.trim()) && !text.includes('\0'))
+export const DesignPatternSnapshotSchema = z.object({
+  version: z.literal(1),
+  mode: z.enum(['auto', 'manual']),
+  scope: z.literal('html'),
+  hash: z.string().regex(/^[a-f0-9]{8}$/),
+  cards: z.array(z.object({
+    id: patternId,
+    revision: z.number().int().positive().max(1_000_000),
+    body: patternText.max(1500),
+    checks: patternList,
+    states: patternList,
+    reason: patternText.max(256)
+  }).strict()).min(1).max(2)
+}).strict().refine(snapshot =>
+  new Set(snapshot.cards.map(card => card.id)).size === snapshot.cards.length &&
+  snapshot.cards.reduce((sum, card) => sum + card.body.length, 0) <= 1500 &&
+  snapshot.hash === designPatternHash(snapshot), 'invalid pattern snapshot')
 
 export const DesignOutputMediumSchema = z.enum(['html', 'image'])
 export type DesignOutputMedium = z.infer<typeof DesignOutputMediumSchema>
@@ -110,10 +132,14 @@ export const DesignTaskProfileInputSchema = z.object({
   presetSource: DesignPresetSourceSchema.optional(),
   /** Immutable parsed projection of the root DESIGN.md selected by Auto. */
   styleSnapshot: DesignStyleSnapshotSchema.optional(),
+  patternSnapshot: DesignPatternSnapshotSchema.optional(),
   /** Renderer for the bound drawing. Missing means the legacy Kun canvas. */
   canvasEngine: z.enum(['kun', 'excalidraw']).optional(),
   context: DesignContextSnapshotSchema
 }).strict().superRefine((value, ctx) => {
+  if (value.patternSnapshot && (value.outputMedium !== 'html' || value.canvasEngine === 'excalidraw')) {
+    ctx.addIssue({ code: 'custom', path: ['patternSnapshot'], message: 'patterns require HTML output' })
+  }
   if (value.styleSnapshot && value.presetSource !== 'root-design-md') {
     ctx.addIssue({
       code: 'custom',

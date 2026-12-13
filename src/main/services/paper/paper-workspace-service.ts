@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
+import { workspacePathDedupeKey } from '../../../shared/app-settings-normalizers'
 import { normalizeWritePaperModeSettings, PAPER_MODE_MAX_LIBRARIES } from '../../../shared/app-settings-paper-mode'
 import type { AppSettingsV1 } from '../../../shared/app-settings'
 import type { WritePaperModeSettingsV1 } from '../../../shared/app-settings-types-paper-mode'
@@ -23,6 +24,10 @@ class WorkspaceError extends Error {
 
 function selection(settings: AppSettingsV1): WritePaperModeSettingsV1 {
   return normalizeWritePaperModeSettings(settings.write.paperMode)
+}
+
+function sameLibraryRoot(a: string, b: string): boolean {
+  return a === b || workspacePathDedupeKey(a) === workspacePathDedupeKey(b)
 }
 
 function sameSelection(a: WritePaperModeSettingsV1, b: WritePaperModeSettingsV1): boolean {
@@ -134,7 +139,7 @@ export function createPaperWorkspaceEnsurer(
         if (!root) {
           return failure(new WorkspaceError('unconfigured', 'Choose a paper workspace folder to continue.'), root, defaultWorkspaceRoot)
         }
-        if (!snapshot.libraries.includes(root) && snapshot.libraries.length >= PAPER_MODE_MAX_LIBRARIES) {
+        if (!snapshot.libraries.some((item) => sameLibraryRoot(item, root)) && snapshot.libraries.length >= PAPER_MODE_MAX_LIBRARIES) {
           return failure(new WorkspaceError('library-limit', 'The paper workspace list is full. Remove an unused workspace before adding this folder.'), root, defaultWorkspaceRoot)
         }
 
@@ -157,7 +162,7 @@ export function createPaperWorkspaceEnsurer(
           (current) => sameSelection(snapshot, selection(current)),
           (current) => {
             const paperMode = selection(current)
-            const libraries = paperMode.libraries.includes(selectedRoot)
+            const libraries = paperMode.libraries.some((item) => sameLibraryRoot(item, selectedRoot))
               ? paperMode.libraries
               : [selectedRoot, ...paperMode.libraries]
             if (paperMode.activeLibrary === selectedRoot && paperMode.workspaceInitialized &&

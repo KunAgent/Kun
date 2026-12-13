@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { rm, stat, type FileHandle } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import { RuntimeEvent as RuntimeEventSchema, type RuntimeEvent } from '../../contracts/events.js'
 import { type TurnItem } from '../../contracts/items.js'
 import { yieldToEventLoop } from '../hybrid/hybrid-thread-support.js'
 import { renameFileWithRetry } from './atomic-write.js'
+import { keepsUsageEventDetail } from './file-session-usage-debt.js'
 import { scanJsonlLines, type JsonlLine } from './jsonl-line-scanner.js'
 import { writeJsonlLines, type CreateJsonlWriteStream } from './jsonl-write-stream.js'
 
@@ -16,22 +17,6 @@ const DEFAULT_ITEM_HISTORY_MAX_RECORD_BYTES = 16 * 1024 * 1024
 export const DEFAULT_EVENT_REPLAY_MAX_RECORD_BYTES = 4 * 1024 * 1024
 /** Let lease/heartbeat timers run while parsing large append-only logs. */
 const YIELD_EVERY_LINES = 64
-
-export function compactUsageEvents(
-  events: RuntimeEvent[],
-  options: { nowIso: string; retentionDays: number }
-): RuntimeEvent[] {
-  const cutoffMs = Date.parse(options.nowIso) - options.retentionDays * MS_PER_DAY
-  if (!Number.isFinite(cutoffMs)) return events
-  const usageByIndex = new Map<number, RuntimeEvent>()
-  for (let index = 0; index < events.length; index += 1) {
-    const event = events[index]
-    if (event?.kind === 'usage') usageByIndex.set(index, event)
-  }
-  if (usageByIndex.size === 0) return events
-  const keepUsage = retainedUsageIndexes(usageByIndex, cutoffMs)
-  return events.filter((event, index) => event.kind !== 'usage' || keepUsage.has(index))
-}
 
 /**
  * Compact usage rows in an events.jsonl without materializing the whole file.
@@ -105,6 +90,12 @@ function retainedUsageIndexes(
   const latestUsageIndexByBucket = new Map<string, number>()
   for (const index of usageIndexes) {
     const event = usageByIndex.get(index)!
+    // These rows carry per-call details or the only durable provider checkpoint.
+    // Coalescing them by model/day would lose identity and misattribute deltas.
+    if (event.kind === 'usage' && keepsUsageEventDetail(event)) {
+      keep.add(index)
+      continue
+    }
     if (!shouldRetainUsageEvent(event, index, {
       cutoffMs,
       latestUsageIndex,
@@ -387,17 +378,21 @@ export async function* iterateRuntimeEventsJsonl(
  * only treat the result as a continuation when they verified the file is the
  * same incarnation that produced `startByte` (inode / append-only growth).
  */
-export async function readJsonlTail(
+/**
+ * Streams complete newline-terminated records beyond `startByte`, invoking
+ * `onLine` for each line without retaining the full tail array in memory.
+ */
+export async function forEachJsonlTailLine(
   path: string,
   startByte: number,
+  onLine: (line: string, bytes: number) => void,
   options: { maxRecordBytes?: number; chunkBytes?: number } = {}
-): Promise<{ lines: string[]; endOffset: number }> {
+): Promise<number> {
   const maxRecordBytes = Math.max(
     1,
     Math.floor(options.maxRecordBytes ?? DEFAULT_ITEM_HISTORY_MAX_RECORD_BYTES)
   )
   const start = Math.max(0, Math.floor(startByte))
-  const lines: string[] = []
   let endOffset = start
   try {
     for await (const { line, bytes, trailing } of scanJsonlLines(path, {
@@ -409,15 +404,27 @@ export async function readJsonlTail(
     })) {
       if (trailing) break
       if (bytes > maxRecordBytes) throw new Error(`jsonl record exceeds ${maxRecordBytes} bytes`)
-      lines.push(line)
+      onLine(line, bytes)
       endOffset += bytes + 1
     }
   } catch (error) {
     if ((error as { code?: string }).code === 'ENOENT') {
-      return { lines: [], endOffset: start }
+      return start
     }
     throw error
   }
+  return endOffset
+}
+
+export async function readJsonlTail(
+  path: string,
+  startByte: number,
+  options: { maxRecordBytes?: number; chunkBytes?: number } = {}
+): Promise<{ lines: string[]; endOffset: number }> {
+  const lines: string[] = []
+  const endOffset = await forEachJsonlTailLine(path, startByte, (line) => {
+    lines.push(line)
+  }, options)
   return { lines, endOffset }
 }
 

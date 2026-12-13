@@ -14,7 +14,6 @@ import {
   TERMINAL_MAX_SESSION_ID_LENGTH
 } from '../../../shared/terminal'
 import {
-  MAX_BODY_BYTES,
   MAX_CHANNEL_TEXT_LENGTH,
   MAX_DEVICE_CODE_LENGTH,
   MAX_ID_LENGTH,
@@ -28,7 +27,6 @@ import {
 } from './common'
 import {
   clawImProviderSchema,
-  clawRunModeSchema,
   localSanottsDownloadSourceSchema,
   localSanottsVoiceIdSchema,
   localWhisperDownloadSourceSchema,

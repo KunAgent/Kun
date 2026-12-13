@@ -1,0 +1,103 @@
+.ds-tool-trace {
+  display: block;
+  position: relative;
+  min-width: 0;
+  --trace-ease: cubic-bezier(.22, 1, .36, 1);
+}
+
+.ds-trace-content > .ds-work-stack {
+  margin: 0;
+  border-left: none;
+  padding-left: 0;
+}
+
+.ds-trace-preview {
+  margin-top: 3px;
+  width: min(100%, 19rem);
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds-trace-preview:hover { background: color-mix(in srgb, var(--ds-surface-hover) 46%, transparent); }
+.ds-trace-preview:focus-visible { outline: 2px solid var(--ds-focus-ring); }
+
+.ds-trace-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px 0 5px;
+  font-size: 12.5px;
+  color: var(--ds-text-muted);
+}
+
+.ds-trace-preview-row > svg { flex-shrink: 0; opacity: .8; }
+.ds-trace-preview-row[data-state='running'] { color: var(--ds-text); }
+.ds-trace-status {
+  margin-left: auto;
+  color: var(--ds-text-faint);
+  white-space: nowrap;
+  font-size: 11px;
+}
+.ds-trace-preview-row[data-state='running'] .ds-trace-status { color: var(--ds-accent-strong); }
+.ds-trace-preview-row[data-state='failed'] .ds-trace-status { color: var(--ds-warning); }
+
+.ds-trace-rail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+  color: var(--ds-accent);
+}
+
+.ds-trace-rail [data-lane='2'] { color: var(--ds-skill); }
+.ds-trace-rail [data-lane='3'] { color: color-mix(in srgb, var(--ds-success) 75%, var(--ds-accent)); }
+.ds-trace-rail [data-lane='4'] { color: var(--ds-accent-strong); }
+.ds-trace-rail [data-state='completed'] { opacity: .76; }
+.ds-trace-rail [data-state='context'],
+.ds-trace-rail [data-state='pending'],
+.ds-trace-rail [data-state='canceled'] { color: var(--ds-text-faint); }
+.ds-trace-rail [data-state='failed'] { color: var(--ds-warning); }
+.ds-trace-line { stroke-width: 1.5; opacity: .52; }
+.ds-trace-tip { stroke-width: 2.25; opacity: 0; }
+.ds-trace-dot { fill: currentColor; stroke: currentColor; stroke-width: 1.4; }
+.ds-trace-rail :is([data-state='running'], [data-state='pending']) .ds-trace-dot { fill: var(--ds-bg-main); }
+.ds-trace-sign { fill: none; stroke: var(--ds-bg-main); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-trace-rail [data-lane], .ds-trace-point, .ds-trace-dot, .ds-trace-preview-row, .ds-trace-status {
+    transition: opacity 180ms, fill 180ms, color 180ms;
+  }
+  .ds-trace-draw .ds-trace-in { --trace-delay: var(--fork-delay); }
+  .ds-trace-merge .ds-trace-join { --trace-delay: calc(var(--join-delay) + var(--trace-wait, 0ms)); }
+  .ds-trace-draw .ds-trace-in .ds-trace-line,
+  .ds-trace-merge .ds-trace-join .ds-trace-line {
+    stroke-dasharray: 1 2;
+    animation: ds-trace-grow var(--trace-duration) var(--trace-ease) var(--trace-delay) backwards;
+  }
+  .ds-trace-draw .ds-trace-in .ds-trace-tip,
+  .ds-trace-merge .ds-trace-join .ds-trace-tip {
+    stroke-dasharray: .16 2;
+    filter: drop-shadow(0 0 2px currentColor);
+    animation: ds-trace-glint var(--trace-duration) var(--trace-ease) var(--trace-delay) backwards;
+  }
+  .ds-trace-draw .ds-trace-point {
+    animation: ds-trace-arrive 190ms var(--trace-ease) calc(var(--trace-duration) + var(--fork-delay)) backwards;
+  }
+}
+
+@keyframes ds-trace-grow {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes ds-trace-glint {
+  from { stroke-dashoffset: .16; opacity: 0; }
+  16% { opacity: 1; }
+  to { stroke-dashoffset: -.84; opacity: 0; }
+}
+@keyframes ds-trace-arrive {
+  from { transform: scale(.4); opacity: 0; }
+  65% { transform: scale(1.12); opacity: 1; }
+  to { transform: scale(1); }
+}

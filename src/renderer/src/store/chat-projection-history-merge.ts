@@ -39,7 +39,11 @@ export function prependOlderHistoryBlocks(
     const existing = currentNonToolById.get(block.id)
     if (existing) {
       relocatedNonToolIds.add(block.id)
-      nextOlder.push(existing)
+      if (existing.kind === 'user' && block.kind === 'user' && block.meta?.turnChangedPaths && !existing.meta?.turnChangedPaths) {
+        nextOlder.push({ ...existing, meta: { ...existing.meta, turnChangedPaths: block.meta.turnChangedPaths } })
+      } else {
+        nextOlder.push(existing)
+      }
     } else {
       nextOlder.push(block)
     }
@@ -74,7 +78,7 @@ function isSyntheticOptimisticBlock(block: ChatBlock): boolean {
 
 /**
  * Match a server `/timeline` pagination cursor (`TurnItem.id`) against a mapped
- * `ChatBlock`, including coalesced tool blocks whose `block.id` is `tool_${callId}`.
+ * `ChatBlock`, including tool calls and results coalesced under a single display ID.
  */
 export function blockMatchesHistoryCursor(block: ChatBlock, cursor: string): boolean {
   if (!cursor) return false

@@ -38,6 +38,7 @@ export const dailyNotesWorkbenchApi: DailyNotesWorkbenchBridge = {
   read: (day, scope) => ipcRenderer.invoke(channels.workbenchRead, day, scope),
   save: (day, markdown, expectedRevision, scope) => ipcRenderer.invoke(channels.workbenchSave, day, markdown, expectedRevision, scope),
   rollover: (fromDay, toDay, scope) => ipcRenderer.invoke(channels.workbenchRollover, fromDay, toDay, scope),
+  moveTask: (fromDay, toDay, task, revision, scope) => ipcRenderer.invoke(channels.workbenchMoveTask, fromDay, toDay, task, revision, scope),
   appendTask: input => ipcRenderer.invoke(channels.workbenchAppendTask, input),
   setTaskDone: input => ipcRenderer.invoke(channels.workbenchSetDone, input),
   getTaskStatus: input => ipcRenderer.invoke(channels.workbenchGetTaskStatus, input),

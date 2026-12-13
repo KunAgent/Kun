@@ -2,9 +2,11 @@ import { useTeamWorkers } from '../workers/use-team-workers'
 import { useChatStore } from '../../store/chat-store'
 import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Columns3, GitBranch, ShieldCheck, Timer } from 'lucide-react'
-import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
-import { useProjectBoardStore } from '../../project-board/project-board-store'
+import { Check, ChevronDown, ShieldCheck, Timer } from 'lucide-react'
+import { DispatchWorktreeStatus } from './AgentDispatchAssignmentList'
+import { AgentDispatchRouteLabel } from './AgentDispatchRoutePicker'
+import { KubaiColumns as Columns3, KubaiGitBranch as GitBranch } from '../icons/kubai-main-icons'
+import { useConversationBoard } from '../../project-board/conversation-board-store'
 import { requestOpenProjectBoardPanel } from '../../topic-brief/topic-brief-types'
 import {
   AgentDispatchIntentPublicSchema,
@@ -51,12 +53,12 @@ function AgentDispatchResult({ intent, count }: { intent: AgentDispatchIntentVie
   const [expanded, setExpanded] = useState(false)
   const summary = intent.resultSummary?.replace(/\r\n?/g, '\n').trim() ?? ''
   if (!summary && intent.state !== 'completed') return null
-  const preview = summary.split('\n').slice(0, 8).join('\n').slice(0, 800).trimEnd()
+  const preview = summary.split('\n').slice(0, 3).join('\n').slice(0, 260).trimEnd()
   const canExpand = preview.length < summary.length
   const text = canExpand && !expanded ? `${preview}\n…` : summary
-  return <section className="min-w-0 space-y-2 border-t border-ds-border-muted px-4 py-3"
+  return <section className="min-w-0 space-y-1 border-t border-ds-border-muted bg-ds-subtle/40 px-4 py-2"
     data-dispatch-result data-result-state={expanded ? 'expanded' : 'preview'} aria-labelledby={`${id}-title`}>
-    <h5 id={`${id}-title`} className="text-[13px] font-semibold text-ds-ink">
+    <h5 id={`${id}-title`} className={count > 1 ? 'text-[12px] font-medium text-ds-muted' : 'sr-only'}>
       {t(count > 1 ? 'dispatchIntent.resultBatch' : 'dispatchIntent.result')}
     </h5>
     <div id={`${id}-body`}>
@@ -85,18 +87,18 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
   const { overview, loadFailed, reload } = useTeamWorkers(intent?.source.threadId ?? null,
     Boolean(intent?.target?.dispatchIds?.length), intent?.target?.dispatchIds)
   const [draft, setDraft] = useState<Draft>()
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const detailsId = useId()
   const [saveError, setSaveError] = useState('')
   const [routeFailed, setRouteFailed] = useState(false)
+  const [submittingRoutes, setSubmittingRoutes] = useState<AgentDispatchAssignmentRoute[]>()
   const hold = useDispatchInteractionHold(intent, act, (ok) => setRouteFailed(!ok))
   const intentState = intent?.state
   // The editor belongs to a paused card; any other transition (resume elsewhere, cancel) closes it.
   useEffect(() => { if (intentState && intentState !== 'paused') setDraft(undefined) }, [intentState])
-  const normalizedWorkspace = normalizeWorkspaceRoot(intent?.recommendation.workspace)
-  const boardCard = useProjectBoardStore((state) => {
-    if (!normalizedWorkspace) return null
-    return state.snapshotByWorkspace[normalizedWorkspace]?.cards.find(
-      (card) => card.id === `dispatch:${id}` || card.source.dispatchIntentId === id
-    ) ?? null
+  const boardCard = useConversationBoard(state => {
+    if (!intent || intent.source.threadId !== activeThreadId || state.scope?.threadId !== activeThreadId) return null
+    return state.snapshot?.cards.find(card => card.source.dispatchIntentId === id) ?? null
   })
   if (!intent) return <section className="rounded-2xl border border-ds-border bg-ds-card p-4 text-[13px] text-ds-muted" role="status">
     {error || t('dispatchIntent.loading')}
@@ -107,7 +109,7 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
   const locked = readOnly || activeThreadId !== intent.source.threadId
   // Older batch cards carry one shared route that Kun keeps fixed.
   const canEditRoutes = !locked && dispatchRoutesEditable(intent) && (Boolean(recommendation.assignments) || !batch)
-  const localRoutes = draft?.routes ?? hold.routes
+  const localRoutes = draft?.routes ?? hold.routes ?? (intent.state === 'paused' ? submittingRoutes : undefined)
   const shown = localRoutes ? assignments.map((assignment, index) => ({ label: assignment.label, ...localRoutes[index],
     ...(sameAssignmentRoute(localRoutes[index], assignment) ? { workspaceIsolation: assignment.workspaceIsolation } : {}),
     ...(localRoutes[index].agentId === assignment.agentId && assignment.agentName ? { agentName: assignment.agentName } : {}) }))
@@ -122,6 +124,18 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
     if (sameAssignmentRoute(assignments[index], route)) return
     void act('update', { recommendation: { assignments: replaceAssignmentRoute(assignments, index, route) } })
       .then((next) => setRouteFailed(!next))
+  }
+  const confirmPaused = async () => {
+    if (busy || hold.picking || locked) return
+    const held = hold.release()
+    setRouteFailed(false)
+    if (held?.some((route, index) => !sameAssignmentRoute(route, assignments[index]))) {
+      setSubmittingRoutes(held)
+      await act('update', { recommendation: { assignments: held } }, true)
+      setSubmittingRoutes(undefined)
+    } else {
+      await act('resume', undefined, true)
+    }
   }
   const startEdit = (paused: AgentDispatchIntentView) => {
     const held = hold.release()
@@ -138,11 +152,30 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
   }
   const workspaceName = recommendation.workspace?.split(/[\\/]/).filter(Boolean).pop()
   const autoStarted = intent.decision?.decision === 'allow' && intent.decision.reason.startsWith('Started automatically')
-  return <section className="min-w-0 overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-sm"
+  const pending = dispatchRoutesEditable(intent)
+  const isolated = shown.every((assignment) => assignment.workspaceIsolation === 'worktree')
+  const board = <button type="button" data-dispatch-open-board disabled={activeThreadId !== intent.source.threadId}
+    onClick={() => requestOpenProjectBoardPanel({
+      threadId: intent.source.threadId,
+      highlightCardId: `dispatch:${id}`,
+      ...(boardCard?.source.seq !== undefined ? { highlightSeq: boardCard.source.seq } : {})
+    })}
+    className="inline-flex shrink-0 items-center gap-1 rounded bg-ds-subtle px-1.5 py-0.5 font-mono text-[11px] font-medium text-ds-muted hover:bg-ds-hover hover:text-accent"
+    title={t('conversationBoardOpen')}>
+    <Columns3 size={11} aria-hidden />
+    {boardCard?.source.seq !== undefined ? `#${boardCard.source.seq}` : t('rightPanelBoard', { defaultValue: 'Board' })}
+  </button>
+  const controls = !draft ? <AgentDispatchIntentControls intentId={id} initial={intent} readOnly={locked} showStatus={false} pausable
+    compact={!pending} saving={busy} picking={hold.picking} onStart={intent.state === 'paused' ? confirmPaused : undefined}
+    onEdit={locked ? undefined : startEdit} onTakeover={() => { if (workerIds[0]) openWorker(workerIds[0]) }} /> : null
+  const permission = <span className="inline-flex items-center gap-1" title={t('dispatchIntent.permissionLabel')}>
+    <ShieldCheck size={12} aria-hidden />{t(`dispatchIntent.permission.${recommendation.effectivePermissionMode ?? recommendation.permissionMode}`)}
+  </span>
+  return <section className="min-w-0 overflow-hidden rounded-2xl border border-ds-border bg-ds-card"
     data-agent-dispatch-card data-intent-id={id} data-state={intent.state}>
     <AgentDispatchWorkerGroup key={`${id}:workers`} intent={intent} dispatches={overview?.dispatches} assignments={shown}
-      editable={canEditRoutes} busy={busy && !hold.holding} onRouteChange={changeRoute} onInteract={hold.touch}
-      onPendingChange={hold.setPending} onOpenWorker={openWorker}
+      readOnly={locked} editable={canEditRoutes} busy={busy && !hold.holding} onRouteChange={changeRoute} onInteract={hold.touch}
+      onPendingChange={hold.setPending} onOpenWorker={openWorker} board={board}
       status={<AgentDispatchStatusBadge intent={intent} dispatches={overview?.dispatches} />} />
     {loadFailed || loadError ? <div role="status" className="flex items-center gap-2 border-t border-ds-border-muted px-4 py-2 text-[12px] text-ds-status-warning">
       <span className="min-w-0 flex-1">{t('dispatchIntent.group.stale')}</span>
@@ -160,46 +193,46 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
         placeholder={batch ? t('dispatchIntent.batchTaskHint') : undefined}
         onChange={(event) => setDraft({ ...draft, task: event.target.value })} className={`${fieldClass} text-[12.5px] leading-5`} />
     </div> : null}
-    <footer className="space-y-2.5 border-t border-ds-border-muted px-4 py-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ds-faint">
-        <button
-          type="button"
-          data-dispatch-open-board
-          onClick={() => requestOpenProjectBoardPanel({
-            highlightCardId: `dispatch:${id}`,
-            ...(boardCard?.source.seq !== undefined ? { highlightSeq: boardCard.source.seq } : {})
-          })}
-          className="inline-flex items-center gap-1 rounded bg-ds-subtle px-1.5 py-0.5 font-mono text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover hover:text-accent"
-          title={t('projectBoardOpen', { defaultValue: 'Open in board' })}
-        >
-          <Columns3 size={11} aria-hidden />
-          <span>
-            {boardCard?.source.seq !== undefined
-              ? `#${boardCard.source.seq}`
-              : t('rightPanelBoard', { defaultValue: 'Board' })}
-          </span>
-        </button>
-        {workspaceName ? <span className="inline-flex min-w-0 items-center gap-1" title={recommendation.workspace}>
-          <GitBranch size={12} className="shrink-0" aria-hidden /><span className="truncate">{workspaceName}</span>
-        </span> : null}
-        <span className="inline-flex items-center gap-1" title={t('dispatchIntent.permissionLabel')}>
-          <ShieldCheck size={12} aria-hidden />
-          {t(`dispatchIntent.permission.${recommendation.effectivePermissionMode ?? recommendation.permissionMode}`)}
-        </span>
-        {autoStarted ? <span className="inline-flex items-center gap-1"><Timer size={12} aria-hidden />{t('dispatchIntent.autoStarted')}</span> : null}
-        {hold.holding ? <span className="min-w-0 text-ds-muted" data-dispatch-hold role="status">
-          {t('dispatchIntent.holdHint', { seconds: hold.secondsLeft })}</span>
-          : canEditRoutes && !draft ? <span className="min-w-0">{t('dispatchIntent.routeHint')}</span> : null}
+    <footer className={`px-4 pb-2 text-[12px] text-ds-muted ${batch || pending ? 'border-t border-ds-border-muted pt-2' : ''}`}>
+      {hold.holding ? <p className="mb-2" data-dispatch-hold role="status">
+        {t('dispatchIntent.holdHint', { seconds: hold.secondsLeft })}</p>
+        : canEditRoutes && !draft ? <p className="mb-2">{t('dispatchIntent.routeHint')}</p> : null}
+      <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 ${pending ? 'flex-col !items-stretch' : ''}`}>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          {batch ? board : !canEditRoutes ? <span className="flex min-w-0 max-w-full overflow-hidden">
+            <AgentDispatchRouteLabel compact route={shown[0]} agentName={shown[0].agentName} />
+          </span> : null}
+          {(batch || pending) && workspaceName ? <span className="max-w-40 truncate" title={recommendation.workspace}>{workspaceName}</span> : null}
+          {pending ? permission : isolated ? <span className="inline-flex items-center gap-1" title={t('dispatchIntent.isolatedWorkspaceHint')}>
+            <GitBranch size={12} aria-hidden />{t('dispatchIntent.isolated')}</span> : null}
+          <button type="button" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(!detailsOpen)}
+            className="inline-flex h-7 items-center gap-1 rounded px-1 hover:bg-ds-hover hover:text-ds-ink focus-visible:ring-2 focus-visible:ring-accent">
+            {t(pending ? 'dispatchIntent.details' : detailsOpen ? 'dispatchIntent.hideDetails' : 'dispatchIntent.showDetails')}
+            <ChevronDown size={13} aria-hidden className={detailsOpen ? 'rotate-180' : ''} />
+          </button>
+        </div>
+        {controls}
       </div>
-      <details className="text-[12px] text-ds-muted">
-        <summary className="w-fit cursor-pointer select-none hover:text-ds-ink">{t('dispatchIntent.details')}</summary>
+      <div id={detailsId} hidden={!detailsOpen} className="mt-2 border-t border-ds-border-muted py-2">
+        <h5 className="font-medium text-ds-ink">{t('dispatchIntent.details')}</h5>
         <p className="mt-2 whitespace-pre-wrap break-words leading-5">{recommendation.task}</p>
         {recommendation.acceptanceCriteria?.length ? <ul className="mt-2 space-y-1">
           {recommendation.acceptanceCriteria.map((criterion, index) => <li key={index} className="flex gap-1.5">
             <Check size={12} className="mt-1 shrink-0 text-ds-faint" aria-hidden /><span className="break-words">{criterion}</span>
           </li>)}
         </ul> : null}
-      </details>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+          {!pending && !batch && workspaceName ? <span className="truncate" title={recommendation.workspace}>{workspaceName}</span> : null}
+          {!pending ? permission : null}
+          {autoStarted ? <span className="inline-flex items-center gap-1"><Timer size={12} aria-hidden />{t('dispatchIntent.autoStarted')}</span> : null}
+        </div>
+        {detailsOpen && !pending ? shown.map((assignment, index) => <div key={index} className="mt-2 min-w-0 break-words">
+          {batch ? <span className="mr-2 font-medium">{assignment.label}</span> : null}
+          {batch || assignment.profileId ? <AgentDispatchRouteLabel route={assignment} agentName={assignment.agentName} /> : null}
+          {assignment.workspaceIsolation === 'worktree' ? <p className="mt-1">{t('dispatchIntent.isolatedWorkspaceHint')}</p> : null}
+          <DispatchWorktreeStatus intent={intent} dispatches={overview?.dispatches} index={index} readOnly={locked} />
+        </div>) : null}
+      </div>
       {draft ? <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
         <button type="button" disabled={busy || !draft.title.trim() || !draft.task.trim()} onClick={() => void save()}
           className="inline-flex h-8 items-center rounded-lg bg-accent px-3 font-medium text-white transition hover:brightness-110 disabled:opacity-50">
@@ -209,9 +242,8 @@ function AgentDispatchCard({ block, readOnly }: { block: ToolBlock; readOnly: bo
           className="inline-flex h-8 items-center rounded-lg px-2.5 text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50">
           {t('dispatchIntent.keepRecommendation')}
         </button>
-      </div> : <AgentDispatchIntentControls intentId={id} initial={intent} readOnly={locked} showStatus={false} pausable
-        onEdit={locked ? undefined : startEdit} onTakeover={() => { if (workerIds[0]) openWorker(workerIds[0]) }} />}
-      {saveError || (draft && error) ? <p role="alert" className="break-words text-xs text-red-600 dark:text-red-300">{saveError || error}</p> : null}
+      </div> : null}
+      {saveError || (!routeFailed && error && !loadError) ? <p role="alert" className="break-words text-xs text-red-600 dark:text-red-300">{saveError || error}</p> : null}
       {!draft && routeFailed && error ? <p role="alert" className="break-words text-xs text-red-600 dark:text-red-300">
         {t('dispatchIntent.routeUpdateFailed', { message: error })}</p> : null}
       {intent.replacementReason ? <p className="break-words text-xs text-ds-muted">{intent.replacementReason}</p> : null}

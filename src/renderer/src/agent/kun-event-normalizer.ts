@@ -1,3 +1,4 @@
+import type { AdeHarnessSessionState } from '@shared/ade-harnesses'
 import type { CoreChildRuntimeMetadataJson, CoreRuntimeEventJson, CoreTurnItemJson } from './kun-contract'
 import type {
   ApprovalStatusPayload,
@@ -239,40 +240,8 @@ function normalizeKunRuntimeEventPayload(
       return state ? [{ type: 'harness_runtime_received', payload: state }] : []
     }
     case 'harness_session_state': {
-      const threadId = event.threadId?.trim()
-      const harnessId = event.harnessId?.trim()
-      if (!threadId || !harnessId) return []
-      const commands = Array.isArray(event.commands)
-        ? event.commands
-            .map((entry) => (entry && typeof entry === 'object'
-              ? entry as { name?: unknown; description?: unknown; inputHint?: unknown }
-              : null))
-            .filter((entry): entry is NonNullable<typeof entry> =>
-              Boolean(entry && typeof entry.name === 'string' && entry.name.trim()))
-            .map((entry) => ({
-              name: (entry.name as string).trim(),
-              ...(typeof entry.description === 'string' && entry.description.trim()
-                ? { description: entry.description.trim() }
-                : {}),
-              ...(typeof entry.inputHint === 'string' && entry.inputHint.trim()
-                ? { inputHint: entry.inputHint.trim() }
-                : {})
-            }))
-        : undefined
-      return [{
-        type: 'harness_session_state_received',
-        payload: {
-          threadId,
-          ...(event.turnId?.trim() ? { turnId: event.turnId.trim() } : {}),
-          harnessId,
-          ...(commands !== undefined ? { commands } : {}),
-          ...(typeof event.currentModeId === 'string' && event.currentModeId.trim()
-            ? { currentModeId: event.currentModeId.trim() }
-            : {}),
-          ...nativeAgentsField((event as { agents?: unknown }).agents),
-          ...sessionSettingsField(event.settings)
-        }
-      }]
+      const payload = normalizeHarnessSessionStateEvent(event)
+      return payload ? [{ type: 'harness_session_state_received', payload }] : []
     }
     case 'task_workspace': {
       const payload = event.taskWorkspace
@@ -405,6 +374,44 @@ function turnTerminalPayload(
     ...(event.threadId ? { threadId: event.threadId } : {}),
     ...(event.turnId ? { turnId: event.turnId } : {}),
     ...(typeof event.seq === 'number' ? { seq: event.seq } : {})
+  }
+}
+
+/** Normalize a raw `harness_session_state` runtime event into the renderer payload shape. */
+export function normalizeHarnessSessionStateEvent(
+  event: CoreRuntimeEventJson | null | undefined
+): AdeHarnessSessionState | null {
+  if (!event || event.kind !== 'harness_session_state') return null
+  const threadId = event.threadId?.trim()
+  const harnessId = event.harnessId?.trim()
+  if (!threadId || !harnessId) return null
+  const commands = Array.isArray(event.commands)
+    ? event.commands
+        .map((entry) => (entry && typeof entry === 'object'
+          ? entry as { name?: unknown; description?: unknown; inputHint?: unknown }
+          : null))
+        .filter((entry): entry is NonNullable<typeof entry> =>
+          Boolean(entry && typeof entry.name === 'string' && entry.name.trim()))
+        .map((entry) => ({
+          name: (entry.name as string).trim(),
+          ...(typeof entry.description === 'string' && entry.description.trim()
+            ? { description: entry.description.trim() }
+            : {}),
+          ...(typeof entry.inputHint === 'string' && entry.inputHint.trim()
+            ? { inputHint: entry.inputHint.trim() }
+            : {})
+        }))
+    : undefined
+  return {
+    threadId,
+    ...(event.turnId?.trim() ? { turnId: event.turnId.trim() } : {}),
+    harnessId,
+    ...(commands !== undefined ? { commands } : {}),
+    ...(typeof event.currentModeId === 'string' && event.currentModeId.trim()
+      ? { currentModeId: event.currentModeId.trim() }
+      : {}),
+    ...nativeAgentsField((event as { agents?: unknown }).agents),
+    ...sessionSettingsField(event.settings)
   }
 }
 

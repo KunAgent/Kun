@@ -26,6 +26,7 @@ describe('builtin harnesses', () => {
 
   it('fixture bases stay in sync with builtin capability declarations', () => {
     for (const c of CAPABILITY_FIXTURES.cases) {
+      if (c.name === 'cursor') continue // Historical SDK event fixture, no longer a builtin.
       const def = BUILTIN_HARNESSES.find((d) => d.id === c.name)
       expect(def, `fixture ${c.name}`).toBeDefined()
       expect(HarnessCapabilitiesSchema.parse(c.base)).toEqual(def!.capabilities)

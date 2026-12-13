@@ -2,6 +2,7 @@ import type { AgentProvider } from '../agent/provider-types'
 import type { ChatState } from './chat-store-types'
 import { reduceChatProjection } from './chat-projection-reducer'
 import { hydrateBlockModelLabels } from './chat-store-helpers'
+import { recordComposerPredictionTurn } from './composer-prediction-turns'
 import { settlePendingRuntimeWorkAfterInterrupt, threadSnapshotLooksRunning } from './chat-store-runtime-helpers'
 import {
   clearRuntimeStreamRecoveringError,
@@ -50,6 +51,7 @@ export async function reconcileCompletedTurnFromThreadDetail(input: {
       hasMoreHistory
     } = await input.loadThreadDetail(threadId)
     const loaded = hydrateBlockModelLabels(threadId, rawBlocks)
+    const before = input.get()
 
     input.set((state) => reduceChatProjection(state, {
       type: 'thread_snapshot_reconciled',
@@ -85,6 +87,12 @@ export async function reconcileCompletedTurnFromThreadDetail(input: {
       settlePendingRuntimeWork: settlePendingRuntimeWorkAfterInterrupt,
       threadSnapshotLooksRunning
     }))
+    const after = input.get()
+    if (latestTurnStatus === 'completed' && latestTurnId &&
+        before.activeThreadId === threadId && before.busy && before.currentTurnId === latestTurnId &&
+        after.activeThreadId === threadId && !after.busy) {
+      recordComposerPredictionTurn(threadId, latestTurnId)
+    }
   } catch (error) {
     if (typeof window === 'undefined') return
     void window.kunGui?.logError?.('turn-completion-reconcile', 'Failed to reconcile completed turn', {

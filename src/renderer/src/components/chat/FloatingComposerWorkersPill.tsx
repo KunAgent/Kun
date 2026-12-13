@@ -4,10 +4,12 @@ import {
   CircleAlert,
   CircleCheck,
   CircleDashed,
-  CircleHelp,
   ClipboardCheck,
   Loader2
 } from 'lucide-react'
+import {
+  KubaiCircleHelp as CircleHelp
+} from '../icons/kubai-main-icons'
 import { useActivityStore } from '../../store/activity-store'
 import { selectWorkerRowsForParent } from '../../store/activity-selectors'
 import {

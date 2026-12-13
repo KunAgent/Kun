@@ -23,6 +23,7 @@ export async function projectWorkbenchReplacement(bridge: WorkbenchBridge, inten
     }
     return { status: 'awaiting_confirmation', request,
       threadId: undefined, turnId: undefined, taskWorkspaceId: undefined, clientRequestId: undefined,
+      disconnectTurnIds: undefined, restartWaitUntil: undefined,
       admissionAttempted: false, reported: undefined, outcomeRequestId: undefined, result: undefined, error: undefined,
       finishedAt: undefined, confirmedAt: undefined, attention: undefined, activity: undefined,
       dispatchReplacementCount: intent.replacementCount, dispatchReplacementReason: intent.replacementReason?.slice(0, 2000) }

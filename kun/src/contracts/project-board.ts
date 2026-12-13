@@ -50,8 +50,11 @@ export type ProjectBoardCategory = z.infer<typeof ProjectBoardCategorySchema>
 const ProjectBoardTitleSchema = z.string().trim().min(1).max(PROJECT_BOARD_MAX_TITLE_CHARS)
 const ProjectBoardDescriptionSchema = z.string().max(PROJECT_BOARD_MAX_DESCRIPTION_CHARS)
 
+const BoardThreadIdSchema = z.string().trim().min(1).max(256)
+
 export const ManualProjectBoardCardSchema = z.object({
   id: z.string().min(1),
+  threadId: BoardThreadIdSchema.optional(),
   title: ProjectBoardTitleSchema,
   description: ProjectBoardDescriptionSchema,
   status: ProjectBoardStatusSchema,
@@ -124,6 +127,9 @@ export const ProjectBoardCardSchema = z.object({
     artifactPath: z.string().optional(),
     parentSeq: z.number().int().positive().optional(),
     waitingOnYou: z.boolean().optional(),
+    question: z.string().optional(),
+    questionWorkerId: z.string().optional(),
+    sourceTurnId: z.string().optional(),
     gateReason: ProjectBoardGateReasonSchema.optional(),
     integrated: z.boolean().optional()
   }).strict()
@@ -230,6 +236,7 @@ const BoardMutationBaseSchema = z.object({
 })
 
 export const CreateManualProjectBoardCardRequestSchema = BoardMutationBaseSchema.extend({
+  threadId: BoardThreadIdSchema.optional(),
   title: ProjectBoardTitleSchema,
   description: ProjectBoardDescriptionSchema.optional().default(''),
   status: ProjectBoardStatusSchema,
@@ -239,6 +246,7 @@ export const CreateManualProjectBoardCardRequestSchema = BoardMutationBaseSchema
 export type CreateManualProjectBoardCardRequest = z.infer<typeof CreateManualProjectBoardCardRequestSchema>
 
 export const PatchManualProjectBoardCardRequestSchema = BoardMutationBaseSchema.extend({
+  threadId: BoardThreadIdSchema.optional(),
   title: ProjectBoardTitleSchema.optional(),
   description: ProjectBoardDescriptionSchema.optional(),
   status: ProjectBoardStatusSchema.optional(),
@@ -259,6 +267,7 @@ export const DeleteManualProjectBoardCardRequestSchema = BoardMutationBaseSchema
 export type DeleteManualProjectBoardCardRequest = z.infer<typeof DeleteManualProjectBoardCardRequestSchema>
 
 export const PatchProjectBoardTodoOverlayRequestSchema = BoardMutationBaseSchema.extend({
+  threadId: BoardThreadIdSchema.optional(),
   category: ProjectBoardCategorySchema.nullable().optional(),
   priority: ProjectBoardPrioritySchema.optional(),
   description: ProjectBoardDescriptionSchema.optional(),
@@ -272,6 +281,7 @@ export const PatchProjectBoardTodoOverlayRequestSchema = BoardMutationBaseSchema
 export type PatchProjectBoardTodoOverlayRequest = z.infer<typeof PatchProjectBoardTodoOverlayRequestSchema>
 
 export const PatchProjectBoardDispatchOverlayRequestSchema = BoardMutationBaseSchema.extend({
+  threadId: BoardThreadIdSchema.optional(),
   archived: z.boolean()
 }).strict()
 export type PatchProjectBoardDispatchOverlayRequest = z.infer<

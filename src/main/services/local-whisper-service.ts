@@ -566,10 +566,6 @@ export async function shutdownLocalWhisperService(): Promise<void> {
   if (stopFailures.length) throw new AggregateError(stopFailures.map((result) => result.reason), 'Whisper process cleanup failed')
 }
 
-export function localWhisperAvailableModels(): typeof LOCAL_WHISPER_MODELS {
-  return LOCAL_WHISPER_MODELS
-}
-
 export const _internals = {
   fileSha256,
   checkLocalWhisperDownloadSource,

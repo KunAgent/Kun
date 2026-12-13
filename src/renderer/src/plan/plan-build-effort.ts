@@ -1,4 +1,5 @@
 import type { ModelProviderModelGroup } from '@shared/kun-gui-api'
+import { isKunModelProviderGroup } from '../lib/kun-model-provider-groups'
 import {
   LEGACY_REASONING_EFFORTS,
   REASONING_OPTIONS,
@@ -16,7 +17,7 @@ import {
  * without levels gets none. An empty list hides the control.
  */
 export function planBuildEffortChoices(
-  group: Pick<ModelProviderModelGroup, 'modelProfiles' | 'nativeHarnessId' | 'kind'> | undefined,
+  group: Partial<Pick<ModelProviderModelGroup, 'modelProfiles' | 'nativeHarnessId' | 'kind' | 'providerId' | 'presetSource'>> | undefined,
   model: string,
   external: boolean,
   /** The Agent's own catalog entry, the same source the composer reads. */
@@ -25,14 +26,18 @@ export function planBuildEffortChoices(
   if (!model.trim() || isManagedAntigravityBudget(group, model)) return []
   if (group?.nativeHarnessId === 'antigravity') return reportedReasoningChoices(nativeInfo?.reasoningEfforts)
   const profile = modelProfileForModel(group, model)
-  const levels: string[] = nativeInfo ? agentModelReasoningChoices(nativeInfo)
+  const levels: string[] = nativeInfo ? agentModelReasoningChoices(nativeInfo, group?.nativeHarnessId)
     : external ? profile ? (profile.reasoning?.supportedEfforts ?? []) : LEGACY_REASONING_EFFORTS
-      : reasoningOptionsForModel(profile).map((option) => option.id)
+      : reasoningOptionsForModel(profile, group).map((option) => option.id)
   const ordered = REASONING_OPTIONS.map((option) => option.id as string)
-    .filter((id) => id !== 'auto' && levels.includes(id))
+    .filter((id) => id !== 'auto' && levels.includes(id) &&
+      (id !== 'persistent' || !external || group?.nativeHarnessId === 'codex'))
+  if (!external && !group?.nativeHarnessId && (!group || isKunModelProviderGroup(group))) ordered.push('kun-ultra')
   return ordered.length ? ['auto', ...ordered] : []
 }
 
 export function planBuildEffortLabelKey(effort: string): string {
+  if (effort === 'kun-ultra') return 'composerReasoningUltra'
+  if (effort === 'max') return 'composerReasoningNativeMax'
   return REASONING_OPTIONS.find((option) => option.id === effort)?.labelKey ?? 'composerReasoningAuto'
 }

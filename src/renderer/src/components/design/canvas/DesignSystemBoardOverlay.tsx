@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type CSSProperties, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import type { CanvasDocument, Rect, ViewBox } from '../../../design/canvas/canvas-types'
 import { PROJECT_DESIGN_MD_PATH } from '../../../design/design-md/design-md-paths'
 import type { ProjectDesignMdSyncStatus } from '../../../design/design-md/design-md-types'
@@ -9,8 +9,7 @@ import {
 } from '../../../design/design-md/design-md-specimen-model'
 import { parseProjectDesignMd } from '../../../design/design-md/design-md-adapter'
 import {
-  commitDesignSystemBoardRect,
-  defaultDesignSystemBoardRect,
+  resolveDesignSystemBoardRect,
   setDesignSystemBoardRect,
   storedDesignSystemBoardRect,
   translateDesignSystemBoardRect,
@@ -39,16 +38,18 @@ export function DesignSystemBoardOverlay({ workspaceRoot, documentKey, document:
   const setInspectorOpen = useProjectDesignSystemStore((state) => state.setInspectorOpen)
   const dragRef = useRef<DragState | null>(null)
   const liveRect = useDesignSystemBoardLayoutStore((state) => state.rects[documentKey])
-  const initialRect = useMemo(
-    () => storedDesignSystemBoardRect(documentKey) ?? defaultDesignSystemBoardRect(canvasDocument, viewBox),
-    [canvasDocument, documentKey, viewBox]
+  const [preview, setPreview] = useState<Rect | null>(null)
+  const visible = Boolean(design) && shouldRenderDesignSystemBoard(status)
+  const settled = useMemo(
+    () => resolveDesignSystemBoardRect(canvasDocument, viewBox, liveRect ?? storedDesignSystemBoardRect(documentKey)),
+    [canvasDocument, documentKey, liveRect, viewBox]
   )
-  const rect = liveRect ?? initialRect
+  const rect = preview ?? settled
   useEffect(() => {
-    if (!liveRect) setDesignSystemBoardRect(documentKey, initialRect)
-  }, [documentKey, initialRect, liveRect])
+    if (visible && settled !== liveRect) setDesignSystemBoardRect(documentKey, settled)
+  }, [documentKey, settled, liveRect, visible])
   const draftParse = useMemo(() => draft?.content ? parseProjectDesignMd(draft.content) : null, [draft?.content])
-  if (!design || !shouldRenderDesignSystemBoard(status)) return null
+  if (!design || !visible) return null
   const displayDesign = draftParse?.ok && draftParse.document ? draftParse.document : design
 
   const model = buildDesignMdSpecimenModel(displayDesign)
@@ -59,9 +60,10 @@ export function DesignSystemBoardOverlay({ workspaceRoot, documentKey, document:
   const style = { '--ds-surface': surface, '--ds-on-surface': onSurface, '--ds-primary': primary, '--ds-secondary': secondary } as CSSProperties
 
   const beginDrag = (event: React.PointerEvent<HTMLElement>): void => {
+    if (event.button !== 0 || dragRef.current) return
     event.preventDefault()
     event.stopPropagation()
-    const svg = event.currentTarget.closest('foreignObject')?.ownerSVGElement
+    const svg = event.currentTarget.closest('svg')
     const bounds = svg?.getBoundingClientRect()
     if (!bounds || bounds.width <= 0 || bounds.height <= 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -79,17 +81,25 @@ export function DesignSystemBoardOverlay({ workspaceRoot, documentKey, document:
     if (!drag || drag.pointerId !== event.pointerId) return
     event.preventDefault()
     event.stopPropagation()
-    setDesignSystemBoardRect(documentKey, translateDesignSystemBoardRect(
+    setPreview(translateDesignSystemBoardRect(
       drag.origin,
       { x: event.clientX - drag.clientX, y: event.clientY - drag.clientY },
       { x: drag.scaleX, y: drag.scaleY }
-    ), { persist: false })
+    ))
   }
   const endDrag = (event: React.PointerEvent<HTMLElement>): void => {
-    if (dragRef.current?.pointerId !== event.pointerId) return
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
     event.stopPropagation()
     dragRef.current = null
-    commitDesignSystemBoardRect(documentKey)
+    setPreview(null)
+    if (event.type !== 'pointerup') return
+    const drop = translateDesignSystemBoardRect(
+      drag.origin,
+      { x: event.clientX - drag.clientX, y: event.clientY - drag.clientY },
+      { x: drag.scaleX, y: drag.scaleY }
+    )
+    setDesignSystemBoardRect(documentKey, resolveDesignSystemBoardRect(canvasDocument, viewBox, drop))
   }
 
   return (
@@ -104,6 +114,7 @@ export function DesignSystemBoardOverlay({ workspaceRoot, documentKey, document:
         onPointerMove={moveDrag}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
         onDoubleClick={(event) => { event.stopPropagation(); setInspectorOpen(true) }}
       >
         <header

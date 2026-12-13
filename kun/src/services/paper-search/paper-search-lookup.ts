@@ -4,7 +4,7 @@ import type {
   PaperSourceHit
 } from './paper-search-types.js'
 import { PaperSourceHttpError } from './paper-search-api-sources.js'
-import { cleanText, normalizeArxivId, normalizeDoi, yearOf } from './paper-search-text.js'
+import { cleanText, normalizeArxivId, normalizeDoi } from './paper-search-text.js'
 
 /**
  * Seed-paper lookups for `paper_citations` / `paper_details`. Semantic Scholar

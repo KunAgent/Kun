@@ -5,7 +5,6 @@ import {
   prepareImplementDesignTurn
 } from './design-code-roundtrip'
 import type { DesignArtifact } from './design-types'
-import { createProjectDesignSystem, serializeProjectDesignSystem } from './canvas/project-design-system'
 
 const now = '2026-07-02T00:00:00.000Z'
 

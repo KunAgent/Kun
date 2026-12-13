@@ -4,9 +4,12 @@ export const THREAD_RIGHT_PANEL_EXPANSION_KEY =
   'kun.layout.codeRightPanelExpansionByThread.v1'
 export const MAX_THREAD_RIGHT_PANEL_EXPANSION_ENTRIES = 500
 
+export type ThreadWhiteboardTab = 'open' | 'active'
+
 export type ThreadRightPanelExpansionRegistry = {
   version: 1
   threads: Record<string, boolean>
+  whiteboardTabs?: Record<string, ThreadWhiteboardTab>
 }
 
 export function emptyThreadRightPanelExpansionRegistry(): ThreadRightPanelExpansionRegistry {
@@ -29,7 +32,7 @@ export function normalizeThreadRightPanelExpansionRegistry(
   value: unknown
 ): ThreadRightPanelExpansionRegistry {
   if (!value || typeof value !== 'object') return emptyThreadRightPanelExpansionRegistry()
-  const source = value as { version?: unknown; threads?: unknown }
+  const source = value as { version?: unknown; threads?: unknown; whiteboardTabs?: unknown }
   if (source.version !== 1 || !source.threads || typeof source.threads !== 'object') {
     return emptyThreadRightPanelExpansionRegistry()
   }
@@ -41,7 +44,22 @@ export function normalizeThreadRightPanelExpansionRegistry(
     delete threads[threadId]
     threads[threadId] = expanded
   }
-  return { version: 1, threads: trimThreadEntries(threads) }
+  const retainedThreads = trimThreadEntries(threads)
+  const whiteboardEntries = source.whiteboardTabs && typeof source.whiteboardTabs === 'object'
+    ? Object.entries(source.whiteboardTabs)
+    : []
+  const whiteboardTabs: Record<string, ThreadWhiteboardTab> = {}
+  for (const [key, tab] of whiteboardEntries) {
+    const id = normalizeThreadId(key)
+    if (Object.hasOwn(retainedThreads, id) && (tab === 'open' || tab === 'active')) {
+      whiteboardTabs[id] = tab
+    }
+  }
+  return {
+    version: 1,
+    threads: retainedThreads,
+    ...(Object.keys(whiteboardTabs).length ? { whiteboardTabs } : {})
+  }
 }
 
 export function readThreadRightPanelExpansionRegistry(
@@ -82,14 +100,18 @@ export function threadRightPanelExpanded(
 export function rememberThreadRightPanelExpansion(
   threadId: string,
   expanded: boolean,
-  registry: ThreadRightPanelExpansionRegistry = readThreadRightPanelExpansionRegistry()
+  registry: ThreadRightPanelExpansionRegistry = readThreadRightPanelExpansionRegistry(),
+  whiteboardTab?: ThreadWhiteboardTab | null
 ): ThreadRightPanelExpansionRegistry {
   const id = normalizeThreadId(threadId)
   if (!id) return normalizeThreadRightPanelExpansionRegistry(registry)
   const threads = { ...registry.threads }
   delete threads[id]
   threads[id] = expanded
-  return normalizeThreadRightPanelExpansionRegistry({ version: 1, threads })
+  const whiteboardTabs = { ...registry.whiteboardTabs }
+  if (whiteboardTab === null) delete whiteboardTabs[id]
+  else if (whiteboardTab) whiteboardTabs[id] = whiteboardTab
+  return normalizeThreadRightPanelExpansionRegistry({ version: 1, threads, whiteboardTabs })
 }
 
 export function forgetThreadRightPanelExpansion(
@@ -102,7 +124,7 @@ export function forgetThreadRightPanelExpansion(
   }
   const threads = { ...registry.threads }
   delete threads[id]
-  return normalizeThreadRightPanelExpansionRegistry({ version: 1, threads })
+  return normalizeThreadRightPanelExpansionRegistry({ ...registry, threads })
 }
 
 export function forgetStoredThreadRightPanelExpansion(

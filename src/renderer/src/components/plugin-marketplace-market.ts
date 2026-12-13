@@ -131,13 +131,6 @@ export function mcpConfigFromMarketPlan(plan: MarketMcpInstallPlan): Record<stri
     : buildMcpConfig(plan.id, plan.command, plan.args, { env })
 }
 
-export function marketPlanPermissions(plan: MarketMcpInstallPlan): SupplyChainPermission[] {
-  return mcpPermissions({
-    ...plan,
-    ...(plan.transport === 'remote' && plan.requiredHeaderNames ? { requiredHeaderNames: plan.requiredHeaderNames } : {})
-  })
-}
-
 /** The curated filter combines built-in picks and approved Hub items. */
 export type MarketSourceFilter = 'all' | 'builtin' | string
 

@@ -31,7 +31,7 @@ export type ItemIndexViewStats = {
 
 const ROW_OVERHEAD_BYTES = 480
 const DEFAULT_MAX_ENTRIES = 4
-const DEFAULT_MAX_BYTES = 256 * 1024 * 1024
+const DEFAULT_MAX_BYTES = 16 * 1024 * 1024
 
 export class ItemIndexView {
   readonly latest = new Map<string, ItemIndexRow>()
@@ -105,6 +105,7 @@ export class ItemIndexViewCache {
   private readonly entries = new Map<string, {
     identity: ItemIndexSourceIdentity
     view: ItemIndexView
+    lastAccessedAt: number
   }>()
   private readonly inflight = new Map<string, Promise<ItemIndexView | null>>()
   private resetGeneration = 0
@@ -116,12 +117,14 @@ export class ItemIndexViewCache {
 
   constructor(
     private readonly maxEntries = DEFAULT_MAX_ENTRIES,
-    private readonly maxBytes = DEFAULT_MAX_BYTES
+    private readonly maxBytes = DEFAULT_MAX_BYTES,
+    private readonly now: () => number = Date.now
   ) {}
 
   get(sourcePath: string, identity: ItemIndexSourceIdentity, rowCount: number): ItemIndexView | undefined {
     const entry = this.entries.get(sourcePath)
     if (!entry || !sameIdentity(entry.identity, identity) || entry.view.rowCount !== rowCount) return undefined
+    entry.lastAccessedAt = this.now()
     this.entries.delete(sourcePath)
     this.entries.set(sourcePath, entry)
     this.hits += 1
@@ -166,7 +169,7 @@ export class ItemIndexViewCache {
     if (expectedGeneration !== this.currentGeneration(sourcePath)) return
     this.entries.delete(sourcePath)
     if (view.estimatedBytes > this.maxBytes) return
-    this.entries.set(sourcePath, { identity, view })
+    this.entries.set(sourcePath, { identity, view, lastAccessedAt: this.now() })
     this.evictOverflow()
   }
 
@@ -189,6 +192,7 @@ export class ItemIndexViewCache {
     }
     entry.view.applyRow(input.row)
     entry.identity = input.after
+    entry.lastAccessedAt = this.now()
     this.entries.delete(input.sourcePath)
     this.entries.set(input.sourcePath, entry)
     this.incrementalUpdates += 1
@@ -198,6 +202,15 @@ export class ItemIndexViewCache {
   clearSource(sourcePath: string): void {
     this.sourceGenerations.set(sourcePath, (this.sourceGenerations.get(sourcePath) ?? 0) + 1)
     this.entries.delete(sourcePath)
+  }
+
+  evictIdle(maxIdleMs: number, now = this.now()): void {
+    for (const [sourcePath, entry] of [...this.entries]) {
+      if (maxIdleMs <= 0 || now - entry.lastAccessedAt >= maxIdleMs) {
+        this.entries.delete(sourcePath)
+        this.evictions += 1
+      }
+    }
   }
 
   clear(): void {

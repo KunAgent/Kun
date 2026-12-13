@@ -13,7 +13,7 @@ const byId = new Map(expanded.map((definition) => [definition.id, definition]))
 const SOURCE_TO_HARNESS = {
   claude: 'claude-code', 'claude-desktop': 'claude-desktop', codex: 'codex',
   agy: 'antigravity', opencode: 'opencode', openchamber: 'openchamber', mimocode: 'mimocode',
-  pi: 'pi', aside: 'aside', omo: 'omo', goose: 'goose', cursor: 'cursor',
+  pi: 'pi', aside: 'aside', omo: 'omo', goose: 'goose', cursor: 'cursor-cli',
   'cursor-local': 'cursor-local', zed: 'zed', vscode: 'vscode', air: 'air', copilot: 'copilot',
   crush: 'crush', dsh: 'deepseek-harness', commandcode: 'commandcode', fx: 'fx', omp: 'omp',
   devin: 'devin', hermes: 'hermes', morph: 'morph', kimi: 'kimi', muse: 'muse', empryo: 'empryo',
@@ -29,7 +29,7 @@ describe('expanded Agent catalog', () => {
     expect(byId.get(id)?.permissionModes.map((mode) => mode.id)).toEqual(['default', 'bypass_permissions'])
     expect(byId.get(id)?.permissionModes[1]?.kunPermissionMode).toBe('full-access')
   })
-  it('covers the fixed 42 products and separately exposes the Cursor CLI', () => {
+  it('covers the fixed 42 products with Cursor on ACP', () => {
     const all = new Set(BUILTIN_HARNESSES.map((definition) => definition.id))
     expect(all.size).toBe(BUILTIN_HARNESSES.length)
     expect(Object.keys(SOURCE_TO_HARNESS)).toHaveLength(42)

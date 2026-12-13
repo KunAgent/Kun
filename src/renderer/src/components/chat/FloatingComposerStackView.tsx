@@ -6,7 +6,7 @@ import { ComposerTrayHost } from './composer-tray/ComposerTrayHost'
 import type { TrayKindId } from './composer-tray/tray-kind'
 import { FloatingComposerGoalPanel } from './FloatingComposerGoalPanel'
 import { FloatingComposerSurfaceView } from './FloatingComposerSurfaceView'
-import { TopicBriefCapsule } from './TopicBriefCapsule'
+import { useTopicBriefCapsule } from './TopicBriefCapsule'
 
 /**
  * The whole composer stack: popover menus (absolutely positioned above it),
@@ -50,6 +50,11 @@ export function FloatingComposerStackView({
     />
   ) : null
   const [openTrayKind, setOpenTrayKind] = useState<TrayKindId | null>(null)
+  const topic = useTopicBriefCapsule({
+    activeThreadId, workspaceRoot: context.effectiveWorkspaceRoot, route, side: context.side
+  })
+  // Interrupts replace the editor, so keep topic actions accessible above the tray then.
+  const toolbarVisible = context.runtimeReady && !context.composerInterrupt
   // The kind hooks live in the host so their updates re-render only the tray.
   const tray = <ComposerTrayHost context={context} queue={queue} onOpenKindChange={setOpenTrayKind} />
   return (
@@ -84,16 +89,10 @@ export function FloatingComposerStackView({
       <FloatingComposerSurfaceView
         context={context}
         openTrayKind={openTrayKind}
+        topicControls={toolbarVisible ? topic?.controls : null}
         aboveInput={(
           <FloatingComposerAboveInputStack
-            flowPanels={(
-              <TopicBriefCapsule
-                activeThreadId={activeThreadId}
-                workspaceRoot={context.effectiveWorkspaceRoot}
-                route={route}
-                side={context.side}
-              />
-            )}
+            flowPanels={<>{topic?.sheet}{!toolbarVisible && topic?.controls}</>}
             tray={tray}
           />
         )}

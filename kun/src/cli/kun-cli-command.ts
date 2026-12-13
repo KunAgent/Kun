@@ -19,6 +19,7 @@ Commands:
   extension <command>        Create, validate, pack, install, and manage extensions
   gateway <command>          Local model gateway: status, models, client keys, middleware
   agents <command>           Point coding agents (Claude Code, Codex, ...) at the gateway
+  room <command>             Headless Rooms & 小 Kun: list, send, look-around, export/import, trigger
   quota [wait <provider>]    Balances and allowance windows; wait for one to renew
   provider list|models|test  Connected providers, their models, and a one-request check
 
@@ -32,7 +33,7 @@ Common options:
   --approval-policy <p>      on-request | untrusted | never | auto | suggest
   --approval-reviewer <r>    user | agent
   --prompt-file <path|->     Read the run prompt from a UTF-8 file or stdin
-  --reasoning-effort <e>     auto | off | low | medium | high | max
+  --reasoning-effort <e>     auto | off | low | medium | high | xhigh | max | kun-ultra
   --service-tier <tier>      priority
   --max-steps <n>            Maximum model steps for this run
   --max-wall-time-ms <n>     Maximum wall time for this run

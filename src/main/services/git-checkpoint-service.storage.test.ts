@@ -1,16 +1,10 @@
 import { setAvailableDiskSpaceForTest } from '../../../kun/tests/support/disk-space-test-support'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, normalize } from 'node:path'
-import {
-  cleanupUnusedGitCheckpoints,
-  cleanupUnusedGitCheckpointsIfDue,
-  createGitCheckpoint,
-  restoreGitCheckpoint,
-  testResolvePathWithinRepository
-} from './git-checkpoint-service'
+import { join } from 'node:path'
+import { createGitCheckpoint, restoreGitCheckpoint } from './git-checkpoint-service'
 
 let sandbox = ''
 let repoRoot = ''

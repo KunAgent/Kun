@@ -42,6 +42,7 @@ import {
   memoryInjectionMetadata
 } from './model-step-preparation-memory.js'
 import { modelCapabilitiesForModel } from './model-context-profile.js'
+import { highestSupportedModelEffort, kunUltraInstruction } from './kun-ultra.js'
 import {
   resolvePlanModeToolSpecs,
   turnHasUnverifiedSourceChanges,
@@ -54,7 +55,6 @@ import { svgArtifactCompletionState } from './svg-artifact-completion.js'
 import { imageGenerationReferenceInstructions } from './turn-attachment-service.js'
 import { resolveTurnModeContext } from './turn-context-resolver.js'
 import { resolveModelContextUpdate } from './model-context-history.js'
-import type { ModelRoundOutcome } from './turn-execution-types.js'
 import { buildTurnModeInstruction } from './turn-mode-instruction.js'
 import {
   detectVolatilePrefixContent
@@ -80,7 +80,8 @@ import {
   prefixVolatilityStageDetails,
   requiredWorkflowToolGate,
   tokenEconomyContextBlocks,
-  toolCatalogPolicyScope
+  toolCatalogPolicyScope,
+  workerReportBudget
 } from './model-step-preparation-helpers.js'
 import { failRequiredToolConstraint } from './model-step-failure.js'
 import { recordRetrieved } from '../memory/memory-retrieval-feedback.js'
@@ -91,17 +92,18 @@ export abstract class ModelStepPreparationService {
     threadId: string,
     turnId: string,
     signal: AbortSignal,
-    stepIndex: number
+    stepIndex: number,
+    options?: { reserveModelRequest?: boolean }
   ) {
     if (shouldVerifyImmutablePrefix()) {
       verifyImmutablePrefix(this.deps.prefix)
     }
-    const [thread, turn] = await Promise.all([
+    const thread = await (
       this.deps.threadStore.getMetadata
         ? this.deps.threadStore.getMetadata(threadId)
-        : this.deps.threadStore.get(threadId),
-      this.deps.turns.getTurn(threadId, turnId)
-    ])
+        : this.deps.threadStore.get(threadId)
+    )
+    const turn = thread?.turns.find((candidate) => candidate.id === turnId) ?? null
     // A delete/interrupt can win while a model step is waiting for its prior
     // I/O. Do not fall back to empty workspace/default settings: that would
     // let a stale continuation issue a new request or dispatch a tool after
@@ -115,7 +117,9 @@ export abstract class ModelStepPreparationService {
     })
     const { dedicatedSvgTurn, activePlanContext } = modeContext
     await this.deps.recordPipelineStage(threadId, turnId, 'input_received', { stepIndex })
-    const budgetGate = await this.deps.budgetGate.check(thread, threadId, turnId)
+    const budgetGate = options?.reserveModelRequest === false
+      ? await this.deps.budgetGate.check(thread, threadId, turnId, { reserveModelRequest: false })
+      : await this.deps.budgetGate.check(thread, threadId, turnId)
     // A deadline, lease loss, or explicit interruption can win while an
     // asynchronous budget check is settling. Do not materialize internal
     // history (or perform any further model preparation) for that aborted
@@ -151,11 +155,9 @@ export abstract class ModelStepPreparationService {
       await this.deps.turns.ensureGoalContext(threadId, turnId, signal)
     }
     if (signal.aborted) return 'aborted'
-    const loadedItems = await this.deps.sessionStore.loadItems(threadId)
-    // Heal (and possibly rewrite) on-disk history once per turn: within a
-    // turn the loop only appends well-formed items, and healing's deep
-    // change detection costs two full-history stringifies per call.
-    let historyItems: TurnItem[] = loadedItems
+    // Heal (and possibly rewrite) on-disk history once per turn via
+    // `loadItemSnapshot`, avoiding a discarded `loadItems` read on step 0.
+    let historyItems: TurnItem[]
     if (stepIndex === 0) {
       const healing = await rewriteItemHistoryWithRetry({
         sessionStore: this.deps.sessionStore,
@@ -178,6 +180,8 @@ export abstract class ModelStepPreparationService {
           await this.deps.sessionStore.loadItems(threadId)
         ).items
       }
+    } else {
+      historyItems = await this.deps.sessionStore.loadItems(threadId)
     }
     // Keep historical goal records durable without replaying an instruction
     // for a goal that has since paused, ended, been cleared, or been replaced.
@@ -228,10 +232,12 @@ export abstract class ModelStepPreparationService {
     })
     const routeProviderId = turn.actingModelRoute?.providerId ?? inheritedProviderAccount.providerId
     const routeAccountId = turn.actingModelRoute?.accountId ?? inheritedProviderAccount.accountId
-    const modelRoute = turn.actingModelRoute
+    const kunUltra = turn.reasoningEffort === 'kun-ultra'
+    const requestedEffort = kunUltra ? undefined : turn.reasoningEffort
+    const selectedRoute = turn.actingModelRoute
       ? {
           model: turn.actingModelRoute.model,
-          ...(turn.reasoningEffort ? { reasoningEffort: turn.reasoningEffort } : {})
+          ...(requestedEffort ? { reasoningEffort: requestedEffort } : {})
         }
       : await this.deps.modelRouting.resolve({
           threadId,
@@ -241,11 +247,11 @@ export abstract class ModelStepPreparationService {
           signal,
           ...(routeProviderId ? { providerId: routeProviderId } : {}),
           ...(routeAccountId ? { accountId: routeAccountId } : {}),
-          reasoningEffort: turn?.reasoningEffort,
+          reasoningEffort: requestedEffort,
           candidates: [turn?.model, thread?.model, this.deps.model.model]
         })
     const actingModelRoute = turn.actingModelRoute ?? {
-      model: modelRoute.model,
+      model: selectedRoute.model,
       ...(routeProviderId ? { providerId: routeProviderId } : {}),
       ...(routeAccountId ? { accountId: routeAccountId } : {})
     }
@@ -253,7 +259,7 @@ export abstract class ModelStepPreparationService {
     const routeSelectionDeferred =
       !turn.actingModelRoute &&
       this.deps.model.selectsRouteTargetDuringStream?.({
-        model: modelRoute.model,
+        model: selectedRoute.model,
         ...(routeProviderId ? { providerId: routeProviderId } : {})
       }) === true
     if (!turn.actingModelRoute && !routeSelectionDeferred) {
@@ -261,11 +267,7 @@ export abstract class ModelStepPreparationService {
     }
     const providerId = actingModelRoute.providerId
     const accountId = actingModelRoute.accountId
-    await this.deps.recordPipelineStage(threadId, turnId, 'input_routed', {
-      model: modelRoute.model,
-      ...(modelRoute.reasoningEffort ? { reasoningEffort: modelRoute.reasoningEffort } : {})
-    })
-    const model = modelRoute.model
+    const model = selectedRoute.model
     // `default` is the explicit turn pin for the runtime's implicit provider.
     // Capability resolvers historically receive that provider as `undefined`;
     // keep that contract while still sending the explicit alias to the model
@@ -275,11 +277,16 @@ export abstract class ModelStepPreparationService {
       : providerId
     const modelCapabilities =
       this.deps.modelCapabilities?.(model, capabilityProviderId) ?? modelCapabilitiesForModel(model)
-    const serviceTier =
-      turn?.serviceTier === 'priority' &&
-      modelCapabilities.serviceTiers?.includes('priority')
-        ? 'priority' as const
-        : undefined
+    const modelRoute = kunUltra ? { model, reasoningEffort: highestSupportedModelEffort(modelCapabilities) } : selectedRoute
+    await this.deps.recordPipelineStage(threadId, turnId, 'input_routed', {
+      model,
+      ...(kunUltra ? { agentMode: 'kun-ultra' } : {}),
+      ...(modelRoute.reasoningEffort ? { reasoningEffort: modelRoute.reasoningEffort } : {})
+    })
+    const requestedTier = turn?.serviceTier === 'priority' || turn?.serviceTier === 'ultrafast'
+      ? turn.serviceTier : undefined
+    const serviceTier = requestedTier && modelCapabilities.serviceTiers?.includes(requestedTier)
+      ? requestedTier : undefined
     const prepared = await this.deps.turnContextResolver.resolve({
       threadId,
       turnId,
@@ -390,7 +397,7 @@ export abstract class ModelStepPreparationService {
       })
     }
     if (turn) {
-      await this.deps.turns.updateTurnMetadata(threadId, turnId, {
+      const metadataPatch = {
         activeSkillIds: skillResolution.activeSkillIds,
         skillInjectionBytes: skillResolution.injectedBytes,
         ...memoryInjectionMetadata({ memories, directives: memoryDirectives, relationContext: memoryRelationContext }),
@@ -399,7 +406,10 @@ export abstract class ModelStepPreparationService {
         toolCatalogFingerprint: toolCatalog.fingerprint,
         toolCatalogToolCount: toolCatalog.toolCount,
         toolCatalogDrift: toolCatalogDrift.kind !== 'none'
-      })
+      }
+      if (hasTurnMetadataChanges(turn as Record<string, unknown>, metadataPatch)) {
+        await this.deps.turns.updateTurnMetadata(threadId, turnId, metadataPatch)
+      }
     }
     const toolKinds = new Map(toolSpecs.map((tool) => [tool.name, tool.toolKind]))
     const createPlanSatisfied = planTurnActive
@@ -429,9 +439,9 @@ export abstract class ModelStepPreparationService {
       toolSpecs.some((tool) => tool.name === GRAPH_DEFINE_PLAN_TOOL_NAME)
         ? GRAPH_DEFINE_PLAN_TOOL_NAME
         : undefined
-    const suggestVerification =
+    const unverifiedSourceChanges =
       !planTurnActive &&
-      toolSpecs.some((tool) => tool.name === VERIFY_CHANGES_TOOL_NAME) &&
+      (kunUltra || toolSpecs.some((tool) => tool.name === VERIFY_CHANGES_TOOL_NAME)) &&
       turnHasUnverifiedSourceChanges(historyItems, turnId)
     const effectiveToolSpecs = resolvePlanModeToolSpecs(toolSpecs, {
       planTurnActive,
@@ -459,9 +469,14 @@ export abstract class ModelStepPreparationService {
     const imPublicationRecoveryStep = this.deps.roundOutcome.imPublicationRecoverySteps(turnId)
     const planningToolSpecs = graphPlanningStepTools(effectiveToolSpecs,
       turn.orchestration === 'graph' && !graphCreateSatisfied)
-    // Bounded internal agents reserve a final model step for synthesis so
-    // they cannot spend their whole model-request budget on tools.
-    const boundedFinalSynthesis = (toolContext.fastContext === true && stepIndex >= 3) ||
+    // Only managed read-only workers may trade their last discovery step
+    // for a report. A takeover or a mandatory workflow keeps its own rules.
+    const reportBudget = this.deps.readOnlyChild && thread.executionUnit?.control === 'manager' &&
+      !hardRequiredToolName && !forceFinalAnswerRecovery && turn.orchestration !== 'graph'
+      ? workerReportBudget(this.deps.turnLimits, stepIndex, turn.startedAt, this.deps.nowIso())
+      : undefined
+    const boundedFinalSynthesis = reportBudget?.final === true ||
+      (toolContext.fastContext === true && stepIndex >= 3) ||
       stepIndex >= (this.deps.finalAnswerOnlyStep ?? Number.POSITIVE_INFINITY)
     const { delivery, communicationRequired, finalResponseRequired, gate: deliveryGate,
       requiredToolName: effectiveHardRequiredToolName, requestToolSpecs } = await preparePrivateDelivery({
@@ -511,6 +526,7 @@ export abstract class ModelStepPreparationService {
         buildClientSurfaceInstruction(prepared.clientSurface)
       ),
       ...tokenEconomyContextBlocks(this.deps.tokenEconomy),
+      ...(reportBudget ? [kunContextBlock('worker-report-budget', 'runtime', reportBudget.instruction)] : []),
       ...(runtimeContextInstruction
         ? [kunContextBlock('runtime-context', 'runtime', runtimeContextInstruction)]
         : []),
@@ -618,7 +634,10 @@ export abstract class ModelStepPreparationService {
       ...(requestToolSpecs.some((tool) => tool.name === 'bash')
         ? [kunContextBlock('shell-runtime', 'runtime', shellRuntimeInstruction())]
         : []),
-      ...(!forceFinalAnswerRecovery && suggestVerification
+      ...(kunUltra ? [kunContextBlock('kun-ultra', 'runtime', kunUltraInstruction({
+        turnId, history: historyItems, tools: modelCapabilities.supportsToolCalling ? requestToolSpecs : [], unverifiedSourceChanges
+      }))] : []),
+      ...(!kunUltra && !forceFinalAnswerRecovery && unverifiedSourceChanges
         ? [kunContextBlock('verification', 'runtime', verificationSuggestionInstruction())]
         : []),
       ...(toolCatalogDriftMessage
@@ -690,4 +709,24 @@ export abstract class ModelStepPreparationService {
     }
   }
 
+}
+
+function hasTurnMetadataChanges(
+  turn: Record<string, unknown>,
+  patch: Record<string, unknown>
+): boolean {
+  for (const [key, nextValue] of Object.entries(patch)) {
+    const currentValue = turn[key]
+    if (Object.is(currentValue, nextValue)) continue
+    if (
+      Array.isArray(currentValue) &&
+      Array.isArray(nextValue) &&
+      currentValue.length === 0 &&
+      nextValue.length === 0
+    ) {
+      continue
+    }
+    if (JSON.stringify(currentValue) !== JSON.stringify(nextValue)) return true
+  }
+  return false
 }

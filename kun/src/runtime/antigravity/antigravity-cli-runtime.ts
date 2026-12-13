@@ -1,9 +1,11 @@
 import { sessionInstructions } from '../../session/session-instructions.js'
 import {
+  antigravityModelContextWindow,
   buildAntigravityContextSnapshot,
   loadCarriedAntigravityOccupancy,
   type AntigravityContextProfile
 } from './antigravity-context-snapshot.js'
+import { shouldRebaseForShrinkingWindow } from '../shrinking-window-rebase.js'
 import { parseAntigravityResult } from './antigravity-result.js'
 import {
   finishAntigravityTrace,
@@ -14,10 +16,7 @@ import { AntigravityTurnStream, persistAntigravityText } from './antigravity-tur
 import type { spawn } from 'node:child_process'
 import type { HarnessRoute } from '../../contracts/harness.js'
 import type { ServeProviderConfig } from '../../config/kun-config.js'
-import type {
-  ActingTurnModelRoute,
-  TurnReasoningEffort
-} from '../../contracts/turns.js'
+import type { ActingTurnModelRoute } from '../../contracts/turns.js'
 import type { AttachmentStore } from '../../attachments/attachment-store.js'
 import { goalContextTexts } from '../../contracts/items.js'
 import { resolveAntigravityTurnInput } from './antigravity-attachments.js'
@@ -275,6 +274,22 @@ export class AntigravityCliRuntime implements DelegatedTurnRuntime {
     const provider = selectedProvider?.kind === 'antigravity-cli' ? selectedProvider : undefined
     const capabilities = antigravityCapabilities()
     const coordinator = this.deps.sessionCoordinator
+    const rebaseProfile = this.deps.contextProfile?.(model, resolvedProviderId)
+    const targetWindow = rebaseProfile?.contextWindowKnown
+      ? rebaseProfile.contextWindowTokens
+      : (antigravityModelContextWindow(model) ?? rebaseProfile?.contextWindowTokens)
+    const rebaseForWindow = coordinator
+      ? await shouldRebaseForShrinkingWindow({
+          threadId,
+          providerKind: 'antigravity-cli',
+          providerId: resolvedProviderId,
+          requestedModel: model,
+          targetWindow,
+          store: coordinator.store,
+          loadLatestContextSnapshot: () =>
+            this.deps.sessionStore.loadLatestContextSnapshot?.(threadId, Number.MAX_SAFE_INTEGER) ?? Promise.resolve(null)
+        })
+      : false
     let preparation = coordinator
       ? await coordinator.prepare({
           threadId,
@@ -288,7 +303,7 @@ export class AntigravityCliRuntime implements DelegatedTurnRuntime {
             }),
             workspace: thread.workspace,
             model,
-            modelScope: 'session',
+            modelScope: rebaseForWindow ? 'pinned' : 'session',
             // Effort, plan mode, approval policy and sandbox are CLI flags
             // evaluated per process invocation; keep capabilityFingerprint
             // tied to boundary-affecting controls only (not effort) so model

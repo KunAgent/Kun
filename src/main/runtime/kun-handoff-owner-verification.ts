@@ -7,6 +7,7 @@ import {
   commandLooksLikeExpectedManager,
   identityMatchesExpectedManager,
   identityMatchesExpectedRuntime,
+  isNativeManagerCommand,
   looksLikeRuntimeExecutable
 } from '../kun-process-identity'
 import type { ProcessIdentity } from '../kun-process-ports'
@@ -64,6 +65,9 @@ export async function verifyManagerOwner(
 ): Promise<OwnerVerification> {
   const identity = await readIdentity(record.pid, deps)
   if (identity !== 'unreadable') {
+    if (isNativeManagerCommand(identity.commandLine) && !identity.executablePath) {
+      return crossVerifyManagerOwner(record, deps)
+    }
     return identityMatchesExpectedManager(identity, record)
       ? 'verified_owner'
       : 'verified_mismatch'

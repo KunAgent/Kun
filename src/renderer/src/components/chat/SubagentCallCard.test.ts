@@ -6,6 +6,10 @@ import { SubagentCallCard, SubagentGroup } from './SubagentCallCard'
 
 const selectThread = vi.fn(async () => undefined)
 
+vi.mock('../../agent/registry', () => ({
+  getProvider: () => ({ getThreadDetail: async () => ({ fastContextSteps: [] }) })
+}))
+
 vi.mock('../../store/chat-store', () => ({
   useChatStore: (selector: (state: { selectThread: typeof selectThread }) => unknown) =>
     selector({ selectThread })
@@ -21,6 +25,7 @@ vi.mock('react-i18next', () => {
     subagentStatusRunning: 'Running',
     subagentStatusDone: 'Done',
     subagentStatusFailed: 'Failed',
+    subagentStatusStopped: 'Stopped',
     subagentStatusAwaiting: 'Awaiting approval',
     subagentOpenSession: 'Open sub-session',
     subagentOpenSessionShort: 'Open',
@@ -49,6 +54,9 @@ vi.mock('react-i18next', () => {
         }
         if (typeof fallback === 'object' && fallback && 'count' in fallback && key === 'subagentSteps') {
           return `${fallback.count} steps`
+        }
+        if (typeof fallback === 'object' && fallback?.count != null && labels[key]) {
+          return labels[key].replace('{{count}}', String(fallback.count))
         }
         return labels[key] ?? (typeof fallback === 'string' ? fallback : fallback?.defaultValue) ?? key
       }
@@ -190,6 +198,23 @@ describe('SubagentCallCard route metadata', () => {
     expect(instanceText(metadata)).not.toContain('Model')
   })
 
+  it('times overlapping children by wall clock and separates failed and stopped outcomes', async () => {
+    const blocks = [
+      childBlock({ attemptDurationMs: 60_000 }, {}, 'first'),
+      childBlock({ attemptStartedAt: '2026-07-22T00:00:10Z', attemptDurationMs: 58_000, childStatus: 'failed' }, {}, 'second'),
+      childBlock({ childStatus: 'aborted', childTerminationReason: 'user_stop' }, {}, 'third')
+    ]
+    await act(async () => { renderer = create(createElement(SubagentGroup, { blocks })) })
+    const toggle = renderer!.root.findByProps({ 'data-testid': 'subagent-group-toggle' })
+    expect(instanceText(toggle)).toContain('1 done · 1 Failed · 1 Stopped')
+    expect(instanceText(toggle)).toContain('1m 08s')
+    await act(async () => renderer!.update(createElement(SubagentGroup, {
+      blocks: [...blocks, childBlock({}, { durationMs: undefined }, 'unknown')]
+    })))
+    expect(instanceText(toggle)).not.toContain('1m 08s')
+    expect(instanceText(toggle)).toContain('+1')
+  })
+
   it('shows independently comparable route metadata for every grouped child row', async () => {
     await act(async () => {
       renderer = create(createElement(SubagentGroup, {
@@ -214,11 +239,15 @@ describe('SubagentCallCard route metadata', () => {
       }))
     })
 
+    const toggle = renderer!.root.findByProps({ 'data-testid': 'subagent-group-toggle' })
+    expect(toggle.props['aria-expanded']).toBe(false)
+    expect(instanceText(toggle)).toContain('2 done')
+    await act(async () => toggle.props.onClick())
     const rows = renderer!.root.findAllByProps({ 'data-testid': 'subagent-route-metadata' })
     expect(rows).toHaveLength(2)
     expect(rows.map((row) => row.props['data-agent-id'])).toEqual(['general', 'explore'])
     expect(rows.map((row) => row.props['data-model'])).toEqual(['gpt-5.6-sol', 'gpt-5.6-terra'])
-    expect(focusDecorationCount(renderer!.root)).toBe(3)
+    expect(focusDecorationCount(renderer!.root)).toBe(2)
   })
 
   it('renders an all-explore cluster as independent full cards without a subagent swarm header', async () => {
@@ -248,7 +277,7 @@ describe('SubagentCallCard route metadata', () => {
     const text = instanceText(renderer!.root)
     expect(renderer!.root.findByProps({ 'data-testid': 'explore-independent-stack' })).toBeTruthy()
     expect(renderer!.root.findAllByProps({ 'data-testid': 'subagent-call-card' })).toHaveLength(2)
-    expect(focusDecorationCount(renderer!.root)).toBe(2)
+    expect(focusDecorationCount(renderer!.root)).toBe(0)
     expect(text).toContain('Packaging config')
     expect(text).toContain('Release workflow')
     expect(text).not.toContain('subagents')
@@ -282,8 +311,10 @@ describe('SubagentCallCard route metadata', () => {
     expect(text).toContain('Done')
     expect(text).toContain('Running')
     expect(text).toContain('Failed')
-    expect(text).toContain('4 steps')
+    expect(text).not.toContain('4 steps')
     expect(text).not.toContain('subagents')
+    await act(async () => cards[0]!.findByProps({ 'data-testid': 'fast-context-footer-toggle' }).props.onClick())
+    expect(instanceText(cards[0]!)).toContain('4 steps')
 
     const openButtons = renderer!.root.findAllByProps({ 'data-testid': 'explore-open-process-button' })
     await act(async () => {
@@ -334,7 +365,7 @@ describe('SubagentCallCard route metadata', () => {
       }))
     })
 
-    expect(instanceText(renderer!.root)).toContain('Explore')
+    expect(instanceText(renderer!.root)).toContain('Fast Context')
     expect(instanceText(renderer!.root)).toContain('Voice transcription flow')
     expect(instanceText(renderer!.root)).toContain('Reading tool timeline UI · read')
     expect(instanceText(renderer!.root)).not.toContain('fast_context')
@@ -344,7 +375,7 @@ describe('SubagentCallCard route metadata', () => {
     expect(card.props['data-explore']).toBe('true')
   })
 
-  it('keeps the conclusion collapsed by default and opens it only on explicit toggle', async () => {
+  it('shows a summary-only Fast Context result while keeping step history collapsed', async () => {
     selectThread.mockClear()
     const onOpenChildThread = vi.fn()
     const conclusion = [
@@ -390,21 +421,14 @@ describe('SubagentCallCard route metadata', () => {
     })
 
     const card = renderer!.root.findByProps({ 'data-testid': 'subagent-call-card' })
-    expect(card.props['data-conclusion-expanded']).toBe('false')
     expect(instanceText(renderer!.root)).toContain('已找到完整链路')
-    expect(instanceText(renderer!.root)).toContain('Show conclusion')
-    expect(renderer!.root.findAllByProps({ 'data-testid': 'subagent-conclusion-body' })).toHaveLength(0)
-
-    const clickable = card.findAll((node) => node.props?.role === 'button')[0]
-    await act(async () => {
-      clickable.props.onClick()
-    })
-    expect(onOpenChildThread).not.toHaveBeenCalled()
-    expect(
-      renderer!.root.findByProps({ 'data-testid': 'subagent-call-card' }).props['data-conclusion-expanded']
-    ).toBe('true')
     expect(instanceText(renderer!.root)).toContain('ProviderRetryConfig')
-    expect(renderer!.root.findAllByProps({ 'data-testid': 'subagent-conclusion-body' })).toHaveLength(1)
+    const toggle = card.findByProps({ 'data-testid': 'fast-context-footer-toggle' })
+    expect(toggle.props['aria-expanded']).toBe(false)
+    await act(async () => toggle.props.onClick())
+    expect(toggle.props['aria-expanded']).toBe(true)
+    expect(instanceText(renderer!.root)).toContain('No retrieval steps recorded.')
+    expect(onOpenChildThread).not.toHaveBeenCalled()
 
     const openProcess = renderer!.root.findByProps({ 'data-testid': 'explore-open-process-button' })
     await act(async () => {
@@ -436,10 +460,9 @@ describe('SubagentCallCard route metadata', () => {
     })
 
     const text = instanceText(renderer!.root)
-    expect(text).toContain('Explore')
+    expect(text).toContain('Fast Context')
     expect(text).toContain('Located save-tokens rendering in FloatingComposer.tsx')
     expect(text).not.toMatch(/(^|[^a-z_])fast_context([^a-z_]|$)/i)
-    expect(text).toContain('Repository Explorer')
     expect(text).not.toContain('Not recorded')
   })
 

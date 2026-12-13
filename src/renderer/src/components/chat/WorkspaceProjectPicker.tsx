@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { Check, ChevronDown, Folder, FolderPlus, Loader2, Search, X } from 'lucide-react'
+import { Check, ChevronDown, Loader2, X } from 'lucide-react'
+import { KubaiFolder as Folder, KubaiFolderPlus as FolderPlus, KubaiSearch as Search } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chat-store'
 import { extraRootsForPrimary, codeWorkspaceProjectDisplayName, codeWorkspaceProjectFolderCount, type CodeWorkspaceFolderSetsRegistry } from '../../lib/code-workspace-folder-sets'

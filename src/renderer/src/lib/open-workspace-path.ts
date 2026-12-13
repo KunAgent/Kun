@@ -48,8 +48,6 @@ export async function openWorkspacePathInEditor(
   })
 }
 
-export const openWorkspacePath = openWorkspacePathInEditor
-
 export async function openWorkspaceFileWithSystemDefault(
   targetPath: string,
   workspaceRoot: string,

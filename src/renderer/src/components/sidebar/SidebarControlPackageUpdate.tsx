@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Radio, X } from 'lucide-react'
+import { X } from 'lucide-react'
+import { KubaiRadio as Radio } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import type { ControlPackageApi, ControlPackageStatus } from '@shared/control-package'
 import { hasKunAccountSession } from '@shared/kun-account'

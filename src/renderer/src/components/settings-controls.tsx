@@ -99,35 +99,6 @@ export function SecretInput({
   )
 }
 
-export function SectionJumpButton({
-  label,
-  onClick,
-  active = false,
-  controls
-}: {
-  label: string
-  onClick: () => void
-  active?: boolean
-  controls?: string
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      aria-controls={controls}
-      onClick={onClick}
-      className={`ds-settings-jump rounded-full border px-3 py-1.5 text-[12px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 ${
-        active
-          ? 'border-transparent bg-[var(--ds-control)] text-[var(--ds-control-foreground)]'
-          : 'border-ds-border bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
-      }`}
-    >
-      {label}
-    </button>
-  )
-}
-
 export type SettingsTabItem<T extends string> = {
   id: T
   label: string

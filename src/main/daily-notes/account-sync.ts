@@ -14,8 +14,8 @@ import type { ArtAccountAccess } from '../art-assets/account-access'
 import { readAccountEntitlements } from '../account-entitlements'
 import { DailyNoteFiles } from '../../../kun/src/adapters/file/daily-note-files'
 import { dailyNoteAttachmentIds } from '../../../kun/src/contracts/daily-notes-attachments'
-import { AccountNotebook } from './account-notebook'
-import { projectMarkdown, type PageText } from './account-markdown'
+import { AccountNotebook } from '../../../kun/src/adapters/file/account-notes/account-notebook'
+import { projectMarkdown, type PageText } from '../../../kun/src/adapters/file/account-notes/account-markdown'
 import { DailyNoteAttachmentStore } from './attachments'
 import type { DailyCloudStatus, DailyCloudAction } from '../../shared/daily-notes'
 import type { DailyNoteAttachment } from '../../shared/daily-notes-attachments'
@@ -57,12 +57,11 @@ export function officialTodoHeaders(
     return { 'X-Kun-Todo-Session': nonce }
   return undefined
 }
+export function notebookIdentity(): string {
+  return (owner ?? 'guest') + ':' + generation + ':' + (bound ? 'account' : 'local')
+}
 export function verifyNotebookScope(expected?: string) {
-  if (
-    expected !== undefined &&
-    expected !== (owner ?? 'guest') + ':' + generation + ':' + (bound ? 'account' : 'local')
-  )
-    throw Error('ACCOUNT_CHANGED')
+  if (expected !== undefined && expected !== notebookIdentity()) throw Error('ACCOUNT_CHANGED')
 }
 export function activeNotebook() {
   return bound ? notebook : undefined
@@ -170,7 +169,7 @@ export async function cloudStatus(): Promise<DailyCloudStatus> {
   await identityReady
   const book = notebook
   const base = {
-    identity: (owner ?? 'guest') + ':' + generation + ':' + (bound ? 'account' : 'local'),
+    identity: notebookIdentity(),
     scope: bound && owner ? draftScope : 'local',
     removedDraftScopes: await removedDraftScopes(root()),
     signedIn: !!owner,

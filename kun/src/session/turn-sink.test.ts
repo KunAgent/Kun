@@ -5,7 +5,10 @@ import { ApprovalEvent } from '../contracts/events.js'
 import type { ActingTurnModelRoute } from '../contracts/turns.js'
 import type { ApprovalRequest } from '../domain/approval.js'
 import { InMemoryApprovalGate } from '../adapters/in-memory-approval-gate.js'
+import { InMemorySessionStore } from '../adapters/in-memory-session-store.js'
+import { InMemoryUserInputGate } from '../adapters/in-memory-user-input-gate.js'
 import { makeDelegatedAwaitApproval } from '../ade/delegated-approval.js'
+import { SequentialIdGenerator } from '../ports/id-generator.js'
 import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js'
 
 function fixture(emitAll: (drafts: unknown) => Promise<void>) {
@@ -184,4 +187,199 @@ it('emits a schema-valid approval_requested event through the delegated approval
   expect(recorded).toHaveLength(1)
   gate.decide('approval-1', 'allow')
   await expect(pending).resolves.toEqual({ decision: 'accept' })
+})
+
+it('allocates unique itemIds, persists user_input item/events, and settles select responses as answers.value', async () => {
+  const gate = new InMemoryUserInputGate()
+  const sessionStore = new InMemorySessionStore()
+  const ids = new SequentialIdGenerator()
+  const applied: unknown[] = []
+  const updated: unknown[] = []
+  const recorded: Array<Record<string, unknown>> = []
+  const turns = {
+    applyItem: vi.fn(async (_threadId: string, item: unknown) => { applied.push(item) }),
+    updateItem: vi.fn(async (_threadId: string, itemId: string, patch: unknown) => {
+      updated.push({ itemId, patch })
+      return null
+    })
+  }
+  const events = {
+    record: vi.fn(async (draft: Record<string, unknown>) => {
+      const event = { ...draft, seq: recorded.length + 1, timestamp: '2026-12-08T00:00:00.000Z' }
+      recorded.push(event)
+      await sessionStore.appendEvent('thread-1', event as never)
+      return event
+    })
+  } as unknown as RuntimeEventRecorder
+
+  const sink = new KunTimelineTurnSink({
+    emitter: { emitAll: vi.fn() } as never,
+    approve: async () => 'deny',
+    userInputGate: gate,
+    turns,
+    events,
+    sessionStore,
+    nowIso: () => '2026-12-08T00:00:01.000Z',
+    threadId: 'thread-1',
+    turnId: 'turn-1',
+    workspace: '/repo',
+    ids
+  })
+
+  const first = sink.requestUserInput({
+    kind: 'select',
+    prompt: 'Pick one',
+    options: [{ id: 'a', label: 'a' }, { id: 'b', label: 'b' }]
+  })
+  await vi.waitFor(() => expect(recorded).toHaveLength(1))
+  const [req1] = gate.pending('thread-1')
+  expect(req1).toBeDefined()
+  expect(req1!.itemId).not.toBe('item_turn-1_user')
+  expect(req1!.questions).toEqual([{
+    header: 'Pick one',
+    id: 'value',
+    question: 'Pick one',
+    selectionMode: 'single',
+    options: [
+      { label: 'a', description: '' },
+      { label: 'b', description: '' }
+    ]
+  }])
+  expect(applied[0]).toMatchObject({ kind: 'user_input', id: req1!.itemId, inputId: req1!.id, status: 'pending' })
+  expect(recorded[0]).toMatchObject({ kind: 'user_input_requested', itemId: req1!.itemId, inputId: req1!.id })
+
+  gate.resolve(req1!.id, {
+    status: 'submitted',
+    answers: [{ id: 'value', label: 'b', value: 'b' }]
+  })
+  await expect(first).resolves.toEqual({ answers: { value: 'b' } })
+  expect(updated[0]).toMatchObject({
+    itemId: req1!.itemId,
+    patch: { status: 'submitted', answers: [{ id: 'value', label: 'b', value: 'b' }] }
+  })
+  expect(recorded[1]).toMatchObject({ kind: 'user_input_resolved', itemId: req1!.itemId, status: 'submitted' })
+  expect(gate.pending('thread-1')).toEqual([])
+
+  const second = sink.requestUserInput({ kind: 'input', prompt: 'Second prompt' })
+  await vi.waitFor(() => expect(gate.pending('thread-1')).toHaveLength(1))
+  const [req2] = gate.pending('thread-1')
+  expect(req2!.itemId).not.toBe(req1!.itemId)
+  expect(req2!.itemId).not.toBe('item_turn-1_user')
+  gate.resolve(req2!.id, { status: 'cancelled' })
+  await expect(second).resolves.toEqual({ cancelled: true })
+})
+
+it('cancels pending user_input gate entries on abort and dispose without leaking', async () => {
+  const gate = new InMemoryUserInputGate()
+  const sessionStore = new InMemorySessionStore()
+  const controller = new AbortController()
+  const recorded: Array<Record<string, unknown>> = []
+  const turns = {
+    applyItem: vi.fn(async () => undefined),
+    updateItem: vi.fn(async () => null)
+  }
+  const events = {
+    record: vi.fn(async (draft: Record<string, unknown>) => {
+      const event = { ...draft, seq: recorded.length + 1, timestamp: '2026-12-08T00:00:00.000Z' }
+      recorded.push(event)
+      await sessionStore.appendEvent('thread-abort', event as never)
+      return event
+    })
+  } as unknown as RuntimeEventRecorder
+
+  const abortSink = new KunTimelineTurnSink({
+    emitter: { emitAll: vi.fn() } as never,
+    approve: async () => 'deny',
+    userInputGate: gate,
+    turns,
+    events,
+    sessionStore,
+    signal: controller.signal,
+    threadId: 'thread-abort',
+    turnId: 'turn-1',
+    workspace: '/repo',
+    ids: new SequentialIdGenerator()
+  })
+  const abortedReq = abortSink.requestUserInput({ kind: 'input', prompt: 'Wait for abort' })
+  await vi.waitFor(() => expect(gate.pending('thread-abort')).toHaveLength(1))
+  controller.abort(new Error('turn stopped'))
+  await expect(abortedReq).resolves.toEqual({ cancelled: true })
+  expect(gate.pending('thread-abort')).toEqual([])
+  await vi.waitFor(() => {
+    expect(recorded.some((e) => e.kind === 'user_input_resolved' && e.status === 'cancelled')).toBe(true)
+  })
+
+  const disposeSink = new KunTimelineTurnSink({
+    emitter: { emitAll: vi.fn(), dispose: vi.fn() } as never,
+    approve: async () => 'deny',
+    userInputGate: gate,
+    turns,
+    events,
+    sessionStore,
+    threadId: 'thread-dispose',
+    turnId: 'turn-2',
+    workspace: '/repo',
+    ids: new SequentialIdGenerator()
+  })
+  const disposedReq = disposeSink.requestUserInput({ kind: 'input', prompt: 'Wait for dispose' })
+  await vi.waitFor(() => expect(gate.pending('thread-dispose')).toHaveLength(1))
+  disposeSink.dispose()
+  await expect(disposedReq).resolves.toEqual({ cancelled: true })
+  expect(gate.pending('thread-dispose')).toEqual([])
+  await expect(disposeSink.requestUserInput({ kind: 'input', prompt: 'After dispose' }))
+    .resolves.toEqual({ cancelled: true })
+  expect(gate.pending('thread-dispose')).toEqual([])
+})
+
+it('does not overwrite a user_input item to cancelled when abort races with a claimed submission', async () => {
+  const gate = new InMemoryUserInputGate()
+  const sessionStore = new InMemorySessionStore()
+  const controller = new AbortController()
+  const updated: Array<{ itemId: string; patch: unknown }> = []
+  const recorded: Array<Record<string, unknown>> = []
+  const turns = {
+    applyItem: vi.fn(async () => undefined),
+    updateItem: vi.fn(async (_threadId: string, itemId: string, patch: unknown) => {
+      updated.push({ itemId, patch })
+      return null
+    })
+  }
+  const events = {
+    record: vi.fn(async (draft: Record<string, unknown>) => {
+      const event = { ...draft, seq: recorded.length + 1, timestamp: '2026-12-08T00:00:00.000Z' }
+      recorded.push(event)
+      await sessionStore.appendEvent('thread-claim', event as never)
+      return event
+    })
+  } as unknown as RuntimeEventRecorder
+
+  const sink = new KunTimelineTurnSink({
+    emitter: { emitAll: vi.fn() } as never,
+    approve: async () => 'deny',
+    userInputGate: gate,
+    turns,
+    events,
+    sessionStore,
+    signal: controller.signal,
+    threadId: 'thread-claim',
+    turnId: 'turn-1',
+    workspace: '/repo',
+    ids: new SequentialIdGenerator()
+  })
+
+  const pending = sink.requestUserInput({ kind: 'input', prompt: 'Claim race' })
+  await vi.waitFor(() => expect(gate.pending('thread-claim')).toHaveLength(1))
+  const [req] = gate.pending('thread-claim')
+  const claim = gate.claimResolution(req!.id)
+  expect(claim).toBeDefined()
+
+  controller.abort(new Error('turn aborted mid-submit'))
+  await expect(pending).resolves.toEqual({ cancelled: true })
+  expect(updated).toEqual([])
+  expect(recorded.filter((event) => event.kind === 'user_input_resolved')).toEqual([])
+
+  expect(claim!.resolve({
+    status: 'submitted',
+    answers: [{ id: 'answer', label: 'Yes', value: 'Yes' }]
+  })).toBe(true)
 })

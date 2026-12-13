@@ -5,6 +5,7 @@ import type {
   TrajectoryRequestRecord
 } from '../contracts/trajectory.js'
 import { redactSecrets } from '../config/secret-redaction.js'
+import { isRecord } from '../shared/value-utils.js'
 
 const DETAIL_CONTENT_LIMIT = 16_384
 const MAX_SANITIZE_DEPTH = 32
@@ -272,10 +273,6 @@ function isInlineBinary(value: string): boolean {
 
 function looksLikeLargeBase64(value: string): boolean {
   return value.length > 4_096 && value.length % 4 === 0 && /^[A-Za-z0-9+/=]+$/.test(value)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function missingReference(): MessageDetailProjection {

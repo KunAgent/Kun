@@ -87,7 +87,12 @@ export type MemoryConsolidation = z.infer<typeof MemoryConsolidation>
 export const MemoryRevisionOperation = z.enum([
   'create', 'update', 'disable', 'restore', 'forget', 'rollback', 'supersede'
 ])
+const factFields = {
+  factKey: z.string().trim().min(1).max(512).optional(),
+  normalizedValue: z.string().trim().min(1).max(4000).optional()
+}
 export const MemoryRevisionSnapshot = z.object({
+  ...factFields,
   content: z.string().min(1),
   tags: z.array(z.string()),
   type: MemoryType,
@@ -112,6 +117,7 @@ export const MemoryRevision = z.object({
 export type MemoryRevision = z.infer<typeof MemoryRevision>
 
 const MemoryRecordInput = z.object({
+  ...factFields,
   revision: z.number().int().positive().default(1),
   history: z.array(MemoryRevision).max(20).default([]),
   agentContext: AgentMemoryOwnershipSchema.optional(),
@@ -166,6 +172,7 @@ const MemorySourceEvidenceInputList = z.array(MemorySourceEvidenceInput)
   .superRefine(reportDuplicateSourceIds)
 
 export const MemoryCreateRequest = z.object({
+  ...factFields,
   agentContext: AgentMemoryOwnershipSchema.optional(),
   content: z.string().min(1),
   scope: MemoryScope.default('workspace'),
@@ -196,6 +203,7 @@ export const MemoryCreateRequest = z.object({
 export type MemoryCreateRequest = z.input<typeof MemoryCreateRequest>
 
 export const MemoryUpdateRequest = z.object({
+  ...factFields,
   expectedRevision: z.number().int().positive().optional(),
   agentContext: AgentMemoryOwnershipSchema.optional(),
   content: z.string().min(1).optional(),

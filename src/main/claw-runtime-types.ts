@@ -1,6 +1,5 @@
 import type {
   AppSettingsV1,
-  ClawGeneratedFileV1,
   ClawImChannelV1,
   ClawRunMode,
   ScheduleReasoningEffort,
@@ -24,6 +23,7 @@ export type ClawRuntimeDeps = {
   logError: (category: string, message: string, detail?: unknown) => void
   notifyChannelActivity?: (payload: { channelId: string; threadId: string }) => void
   sendWeixinBridgeMessage?: (options: {
+    stillAuthorized?: () => boolean
     accountId: string
     to: string
     text?: string

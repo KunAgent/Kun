@@ -30,9 +30,8 @@ const makeRouter = (over: Partial<ConstructorParameters<typeof HarnessRouter>[0]
   new HarnessRouter({
     enabled: () => true,
     catalog: new HarnessCatalog({ custom: () => [], enabledProfiles: () => [
-      ...['claude-code', 'codex', 'antigravity', 'opencode', 'pi', 'devin'].map((harnessId) => ({ harnessId, credentialMode: 'native-login' as const })),
-      ...['sub', 'other'].map((providerId) => ({ harnessId: 'claude-code', credentialMode: 'native-login' as const, providerId })),
-      ...['default', 'cur-1'].map((providerId) => ({ harnessId: 'cursor', credentialMode: 'provider' as const, providerId }))
+      ...['claude-code', 'codex', 'antigravity', 'opencode', 'pi', 'devin', 'cursor-cli'].map((harnessId) => ({ harnessId, credentialMode: 'native-login' as const })),
+      ...['sub', 'other'].map((providerId) => ({ harnessId: 'claude-code', credentialMode: 'native-login' as const, providerId }))
     ] }),
     readiness: { configurationSignature: () => 'fixture', prepareTurn: async () => undefined, releaseTurn: () => undefined },
     runtimes: () => ({}),
@@ -56,10 +55,9 @@ describe('HarnessRouter', () => {
   it('rejects extra workspace roots on transports that cannot enforce them', () => {
     const router = makeRouter({ runtimes: () => ({
       acp: stubRuntime(),
-      'cursor-sdk': stubRuntime(),
       'agent-sdk': stubRuntime({ capabilities: () => agentSdkCapabilities() })
     }) })
-    for (const harnessId of ['opencode2', 'cursor']) {
+    for (const harnessId of ['opencode2', 'cursor-cli']) {
       const result = router.resolve(
         thread({ additionalWorkspaces: ['/repo/api'] }),
         turn({ harnessId, credentialMode: 'native-login', providerId: undefined })
@@ -143,14 +141,14 @@ describe('HarnessRouter', () => {
 
   it('prefers the frozen turn harness over thread and provider inference', () => {
     const runtime = stubRuntime({ handlesProvider: () => true })
-    const router = makeRouter({ runtimes: () => ({ 'cursor-sdk': runtime }) })
+    const router = makeRouter({ runtimes: () => ({ acp: runtime }) })
     const result = router.resolve(
-      thread({ harnessId: 'kun' as never }),
-      turn({ harnessId: 'cursor' as never, providerId: 'cur-1' })
+      thread({ harnessId: 'kun' }),
+      turn({ harnessId: 'cursor-cli', credentialMode: 'native-login', providerId: undefined })
     )
     expect(result.ok).toBe(true)
     if (result.ok) {
-      expect(result.resolved.route.harnessId).toBe('cursor')
+      expect(result.resolved.route.harnessId).toBe('cursor-cli')
       expect(result.runtime?.handlesProvider(undefined)).toBe(runtime.handlesProvider(undefined))
     }
   })
@@ -189,9 +187,20 @@ describe('HarnessRouter', () => {
     }
   })
 
+  it('does not silently run an old Cursor SDK route on ACP or Kun', () => {
+    const router = makeRouter({ runtimes: () => ({ acp: stubRuntime() }),
+      providerKinds: () => kinds({ byId: { 'old-cursor-account': 'cursor-sdk' } }) })
+    const old = thread({ harnessId: 'cursor' })
+    for (const result of [router.resolve(old, turn()),
+      router.resolve(thread(), turn({ providerId: 'old-cursor-account' }))]) {
+      expect(result).toMatchObject({ ok: false, error: { code: 'harness_unknown', message: expect.stringContaining('Cursor CLI (ACP)') } })
+    }
+    expect(router.resolve(old, turn({ harnessId: 'cursor-cli', credentialMode: 'native-login', providerId: undefined })).ok).toBe(true)
+  })
+
   it('fails with harness_unavailable when no runtime owns the transport', () => {
     const router = makeRouter()
-    const result = router.resolve(thread(), turn({ harnessId: 'cursor' as never }))
+    const result = router.resolve(thread(), turn({ harnessId: 'cursor-cli' }))
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.code).toBe('harness_unavailable')
   })
@@ -229,8 +238,8 @@ describe('HarnessRouter', () => {
       handlesProvider: () => true,
       resolveProvider: () => inner
     })
-    const router = makeRouter({ runtimes: () => ({ 'cursor-sdk': outer }) })
-    const result = router.resolve(thread(), turn({ harnessId: 'cursor' as never }))
+    const router = makeRouter({ runtimes: () => ({ 'agent-sdk': outer }) })
+    const result = router.resolve(thread(), turn({ harnessId: 'claude-code' }))
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.runtime?.handlesProvider(undefined)).toBe(inner.handlesProvider(undefined))
   })
@@ -246,9 +255,10 @@ describe('HarnessRouter', () => {
   it('reads the runtime map live so hot swaps apply to the next resolve', () => {
     const map = new HarnessRuntimeMap({})
     const router = makeRouter({ runtimes: () => map.get() })
-    expect(router.resolve(thread(), turn({ harnessId: 'cursor' as never })).ok).toBe(false)
-    map.replace({ 'cursor-sdk': stubRuntime() })
-    expect(router.resolve(thread(), turn({ harnessId: 'cursor' as never })).ok).toBe(true)
+    const cursor = turn({ harnessId: 'cursor-cli', credentialMode: 'native-login', providerId: undefined })
+    expect(router.resolve(thread(), cursor).ok).toBe(false)
+    map.replace({ acp: stubRuntime() })
+    expect(router.resolve(thread(), cursor).ok).toBe(true)
   })
 
   it('fails closed without explicit opt-in even when router preference is off or provider inference selects an engine', () => {

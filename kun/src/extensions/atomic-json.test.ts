@@ -12,12 +12,37 @@ function validateCounter(value: unknown): { count: number } {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   configureManagerAtomicJsonClient(null)
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
 
 describe('AtomicJsonFile manager data plane', () => {
+  it.each(['ack', 'cancel', 'timeout'])('does not replay a slow atomic mutation on %s', async (outcome) => {
+    vi.useFakeTimers()
+    configureManagerAtomicJsonClient({ baseUrl: 'http://127.0.0.1:19001', token: 'test', dataDir: '/tmp/kun-main-data' })
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ snapshot: { revision: 0, value: null } }))
+      .mockImplementation((_url, init) => new Promise<Response>((resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+        if (outcome === 'ack') setTimeout(() => resolve(Response.json({ snapshot: { revision: 1, value: { count: 1 } } })), 16_900)
+      }))
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+    const file = new AtomicJsonFile('/tmp/kun-main-data/state.json', validateCounter)
+    const result = file.write({ count: 1 }, { signal: controller.signal }).catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(fetchMock.mock.calls[1]?.[1]?.signal?.aborted).toBe(false)
+    if (outcome === 'cancel') controller.abort(new Error('lease lost'))
+    await vi.advanceTimersByTimeAsync(15_000)
+    if (outcome === 'ack') expect(await result).toBeUndefined()
+    if (outcome === 'cancel') expect(await result).toBe(controller.signal.reason)
+    if (outcome === 'timeout') expect(await result).toMatchObject({
+      kind: 'timeout', message: expect.stringContaining('PUT /v1/data/atomic-json/write')
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it('uses an in-memory Main client override without mutating process.env', async () => {
     vi.stubEnv('KUN_MANAGER_BASE_URL', '')
     vi.stubEnv('KUN_MANAGER_TOKEN', '')

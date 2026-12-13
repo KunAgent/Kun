@@ -74,8 +74,6 @@ test('every repository example resolves validate and pack through the helper', a
     'agent-assistant',
     'direct-dom',
     'hello-sidebar',
-    'kun-video-editor',
-    'presentation-studio',
     'streaming-model-provider',
     'tool-provider',
     'workspace-dashboard'

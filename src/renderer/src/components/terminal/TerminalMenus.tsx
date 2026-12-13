@@ -195,8 +195,8 @@ export function TerminalCloseConfirm({
         <p>{count > 1 ? t('termDockCloseManyBody') : t('termDockCloseBody')}</p>
         <label><input type="checkbox" onChange={(event) => { dontAsk.current = event.target.checked }} style={{ margin: 0, accentColor: 'var(--ds-accent)' }} />{t('termDockDontAsk')}</label>
         <div className="kun-terminal-dialog-actions">
-          <button type="button" className="kun-terminal-button" onClick={onCancel}>{t('termDockCancel')}</button>
-          <button type="button" className="kun-terminal-button" data-tone="danger" autoFocus onClick={() => onConfirm(dontAsk.current)}>{t('termDockEndAndClose')}</button>
+          <button type="button" className="kun-terminal-button" autoFocus onClick={onCancel}>{t('termDockCancel')}</button>
+          <button type="button" className="kun-terminal-button" data-tone="danger" onClick={() => onConfirm(dontAsk.current)}>{t('termDockEndAndClose')}</button>
         </div>
       </div>
     </div>

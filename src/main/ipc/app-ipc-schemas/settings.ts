@@ -10,8 +10,6 @@ import {
 import { COLOR_PALETTE_IDS } from '../../../shared/app-settings-color-palette'
 import { GUI_UPDATE_CHANNELS } from '../../../shared/gui-update'
 import { KEYBOARD_SHORTCUT_COMMANDS } from '../../../shared/keyboard-shortcuts'
-import { kunGraphPatchSchema } from './settings-graph'
-import { kunLabPatchSchema } from './settings-lab'
 import { writePaperModePatchSchema } from './settings-paper-mode'
 import {
   MAX_BODY_BYTES,
@@ -20,11 +18,9 @@ import {
   MAX_PATH_LENGTH,
   MAX_URL_LENGTH,
   defaultPathSchema,
-  optionalTrimmedString,
   trimmedString
 } from './common'
 import {
-  approvalPolicySchema,
   chatContentMaxWidthSchema,
   clawImProviderSchema,
   clawRunModeSchema,
@@ -35,7 +31,6 @@ import {
   localeSchema,
   modelIdSchema,
   modelProviderPatchSchema,
-  optionalModelIdSchema,
   scheduleReasoningEffortSchema,
   themeSchema,
   uiFontScaleSchema,
@@ -306,7 +301,17 @@ const clawImPatchSchema = z.object({
   model: modelIdSchema.optional(),
   mode: clawRunModeSchema.optional(),
   responseTimeoutMs: z.number().int().min(5_000).max(600_000).optional(),
-  recentThreadListLimit: z.number().int().min(1).max(50).optional()
+  recentThreadListLimit: z.number().int().min(1).max(50).optional(),
+  desktopThreadGrants: z.array(z.object({
+    id: z.string().uuid(),
+    channelId: trimmedString(MAX_ID_LENGTH),
+    provider: clawImProviderSchema,
+    conversationId: trimmedString(MAX_ID_LENGTH),
+    chatId: trimmedString(MAX_ID_LENGTH),
+    remoteThreadId: z.string().max(MAX_ID_LENGTH),
+    senderId: trimmedString(MAX_ID_LENGTH),
+    threadId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/)
+  }).strict()).max(50).optional()
 }).strict()
 
 const clawImAgentProfilePatchSchema = z.object({
@@ -364,6 +369,7 @@ const clawImConversationPatchSchema = z.object({
   senderId: z.string().max(MAX_ID_LENGTH).optional(),
   senderName: z.string().max(512).optional(),
   localThreadId: z.string().max(MAX_ID_LENGTH).optional(),
+  homeThreadId: z.string().max(MAX_ID_LENGTH).optional(),
   workspaceRoot: defaultPathSchema,
   providerId: z.string().trim().max(64).optional(),
   model: z.string().trim().max(128).optional(),

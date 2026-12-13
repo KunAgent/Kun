@@ -2,6 +2,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { ExtensionOAuthPkceConfigSchema } from '../contracts/extension-providers.js'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
 import { ExtensionAccountBroker } from './extension-account-broker.js'
 import { ExtensionCredentialStore } from './extension-credential-store.js'
@@ -535,5 +536,85 @@ describe('ExtensionAccountBroker', () => {
       expect.objectContaining({ operation: 'account.secret.reveal', outcome: 'denied' }),
       expect.objectContaining({ operation: 'account.secret.reveal', outcome: 'allowed' })
     ]))
+  })
+
+  it('rejects reserved OAuth PKCE extraAuthorizationParams and unsafe redirectUri schemes', async () => {
+    const baseConfig = {
+      authorizationUrl: 'https://auth.example.com/authorize',
+      tokenUrl: 'https://auth.example.com/token',
+      clientId: 'client-id',
+      scopes: ['models.read'],
+      redirectUri: 'http://127.0.0.1/oauth/callback'
+    }
+    for (const key of ['response_type', 'client_id', 'redirect_uri', 'state', 'STATE', 'Code_Challenge', 'code_challenge_method', 'scope']) {
+      expect(() => ExtensionOAuthPkceConfigSchema.parse({
+        ...baseConfig,
+        extraAuthorizationParams: { [key]: 'override' }
+      })).toThrow(/reserved/i)
+    }
+    for (const badRedirect of [
+      'javascript:alert(1)',
+      'data:text/html,hi',
+      'file:///etc/passwd',
+      'http://evil.example/callback',
+      'https://auth.example.com/callback#frag'
+    ]) {
+      expect(() => ExtensionOAuthPkceConfigSchema.parse({
+        ...baseConfig,
+        redirectUri: badRedirect
+      }), badRedirect).toThrow(/redirectUri/i)
+    }
+    for (const goodRedirect of [
+      'https://app.example.com/oauth/callback',
+      'http://127.0.0.1:8080/callback',
+      'http://localhost:3000/callback',
+      'http://[::1]:3000/callback',
+      'kun://oauth/callback'
+    ]) {
+      expect(() => ExtensionOAuthPkceConfigSchema.parse({
+        ...baseConfig,
+        redirectUri: goodRedirect
+      }), goodRedirect).not.toThrow()
+    }
+
+    // Also verify defense-in-depth inside beginPkceAuthorization even if a stored provider bypasses schema parsing.
+    const h = await harness()
+    const owner = principal()
+    const provider = await registerProvider(h.store, owner)
+    const originalRequire = h.store.requireOwnedProvider.bind(h.store)
+    vi.spyOn(h.store, 'requireOwnedProvider').mockResolvedValueOnce({
+      ...provider,
+      oauthPkce: {
+        ...provider.oauthPkce!,
+        extraAuthorizationParams: { REDIRECT_URI: 'https://attacker.example/steal' }
+      }
+    })
+    await expect(h.broker.beginPkceAuthorization({
+      principal: owner,
+      providerId: provider.id,
+      label: 'Blocked override'
+    })).rejects.toThrow(/reserved/i)
+
+    // Non-reserved extra params are preserved without overwriting core PKCE params.
+    vi.spyOn(h.store, 'requireOwnedProvider').mockImplementationOnce(async (...args) => {
+      const current = await originalRequire(...args)
+      return {
+        ...current,
+        oauthPkce: {
+          ...current.oauthPkce!,
+          extraAuthorizationParams: { prompt: 'consent', access_type: 'offline' }
+        }
+      }
+    })
+    const started = await h.broker.beginPkceAuthorization({
+      principal: owner,
+      providerId: provider.id,
+      label: 'Allowed extra params'
+    })
+    const authUrl = new URL(started.authorizationUrl)
+    expect(authUrl.searchParams.get('prompt')).toBe('consent')
+    expect(authUrl.searchParams.get('access_type')).toBe('offline')
+    expect(authUrl.searchParams.get('redirect_uri')).toBe('http://127.0.0.1/oauth/callback')
+    expect(authUrl.searchParams.get('code_challenge_method')).toBe('S256')
   })
 })

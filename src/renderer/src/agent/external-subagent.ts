@@ -1,10 +1,11 @@
+import { asRecord } from '../../../../kun/src/shared/value-utils'
 /**
  * Renderer view of `meta.externalSubagent` (kun/src/contracts/external-subagent.ts):
  * a subagent spawned by an external Agent. It is mapped onto the same
  * `meta.child` shape Kun's own subagents use, so the timeline renders it with
  * the existing subagent card, preview and side-session view.
  */
-export type ExternalSubagentSource = 'opencode' | 'opencode2' | 'codemaker' | 'codex' | 'claude-code' | 'devin'
+export type ExternalSubagentSource = import('../../../../kun/src/contracts/external-subagent').ExternalSubagentSource
 export type ExternalSubagentStatus = 'queued' | 'running' | 'awaiting' | 'completed' | 'failed' | 'aborted'
 
 export type ExternalSubagentView = {
@@ -34,6 +35,7 @@ export type ExternalSubagentView = {
 export const EXTERNAL_SUBAGENT_SOURCE_LABELS: Record<ExternalSubagentSource, string> = {
   opencode: 'OpenCode',
   opencode2: 'OpenCode2',
+  antigravity: 'Antigravity',
   codemaker: 'CodeMaker',
   codex: 'Codex',
   'claude-code': 'Claude Code',
@@ -42,11 +44,6 @@ export const EXTERNAL_SUBAGENT_SOURCE_LABELS: Record<ExternalSubagentSource, str
 
 const SOURCES = new Set(Object.keys(EXTERNAL_SUBAGENT_SOURCE_LABELS))
 const STATUSES = new Set(['queued', 'running', 'awaiting', 'completed', 'failed', 'aborted'])
-
-/** Side threads created for external subagents carry the source Agent as `harnessId`. */
-export function externalSubagentSourceForHarness(harnessId: string | undefined | null): ExternalSubagentSource | undefined {
-  return harnessId && SOURCES.has(harnessId) ? harnessId as ExternalSubagentSource : undefined
-}
 
 export function readExternalSubagentMeta(meta: unknown): ExternalSubagentView | undefined {
   const record = asRecord(asRecord(meta)?.externalSubagent)
@@ -103,10 +100,6 @@ export function externalSubagentChildMeta(
       ? { activity: { phase: 'tool', label: view.activity, startedAt: now, updatedAt: now } }
       : {})
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
 const knownChildSources = new Map<string, ExternalSubagentSource>()

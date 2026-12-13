@@ -1,70 +1,19 @@
 import { latestExecutedTurn, threadStatusForRecord } from '../domain/queue-execution-state.js'
 import { flushDurableSteering } from './durable-steering.js'
-import { createHash } from 'node:crypto'
-import type { ThreadRecord, ThreadStatus } from '../contracts/threads.js'
-import { StartTurnRequest as StartTurnRequestSchema } from '../contracts/turns.js'
-import type {
-  CompactRequest,
-  CompactResponse,
-  RewindThreadResponse,
-  StartTurnRequest,
-  StartTurnResponse,
-  SteeringEntry,
-  Turn,
-  GraphPlanningLifecycle,
-  TurnStatus
-} from '../contracts/turns.js'
-import type {
-  InterruptionNoteTurnItem,
-  TurnItem,
-  UserMessageSource
-} from '../contracts/items.js'
-import type { RuntimeErrorSeverity } from '../contracts/errors.js'
+import type { ThreadRecord } from '../contracts/threads.js'
+import type { Turn } from '../contracts/turns.js'
+import type { InterruptionNoteTurnItem, TurnItem } from '../contracts/items.js'
 import type { RestartRecoverySource } from '../loop/restart-recovery-source.js'
 import { runWithTurnMutationFence } from '../manager/turn-mutation-context.js'
-import type { SessionStore } from '../ports/session-store.js'
-import type { ThreadStore } from '../ports/thread-store.js'
-import type { MigrationMaintenanceLock } from '../ports/migration-maintenance-lock.js'
-import {
-  ThreadExecutionBusyError,
-  type ThreadExecutionLeasePort
-} from '../ports/thread-execution-lease.js'
-import type { IdGenerator } from '../ports/id-generator.js'
-import type { ModelClient } from '../ports/model-client.js'
-import type { ImmutablePrefix } from '../cache/immutable-prefix.js'
-import type { AttachmentStore } from '../attachments/attachment-store.js'
-import type { InflightTracker } from '../loop/inflight-tracker.js'
-import type { SteeringQueue } from '../loop/steering-queue.js'
-import { ContextCompactor, extractSkillPins } from '../loop/context-compactor.js'
-import {
-  effectiveHistoryAfterLatestCompaction,
-  insertCompactionIntoVisibleHistory
-} from '../loop/compaction-history.js'
-import {
-  resolveCoherentProviderAccount,
-  resolveCompactionModel,
-  summarizeCompactionWithModel
-} from '../loop/compaction-summary.js'
-import type { ContextCompactionConfig } from '../loop/model-context-profile.js'
-import { reserveExtensionModelRequest } from '../loop/turn-budget-gate.js'
-import { makeGoalContextItem, makeUserItem, makeErrorItem, makeInterruptionNoteItem } from '../domain/item.js'
-import { appendTurnItem, createTurnRecord, finishTurn, replaceTurnItem, startTurn as startTurnRecord } from '../domain/turn.js'
-import { finalizeTurnItems } from '../domain/turn-item-finalization.js'
-import { touchThread } from '../domain/thread.js'
-import type { RuntimeEventRecorder } from './runtime-event-recorder.js'
-import type { UsageService } from './usage-service.js'
-import { createImmutablePrefix } from '../cache/immutable-prefix.js'
+import { makeGoalContextItem, makeInterruptionNoteItem } from '../domain/item.js'
+import { finishTurn } from '../domain/turn.js'
 import { rewriteItemHistoryWithRetry } from './history-commit-coordinator.js'
-import { withThreadStoreMutation } from './thread-mutation-coordinator.js'
-import type { ThreadLifecycleFence } from './thread-lifecycle-fence.js'
-import { ThreadItemProjectionService } from './thread-item-projection.js'
-import { ComposerContextAttachmentSchema } from '../contracts/composer-context.js'
 import {
   goalContextInstruction,
   goalContextKey,
   buildInterruptionNoteText
 } from '../loop/continuation-instructions.js'
-import { type TurnService, type TurnServiceDeps, TurnConflictError, TurnCapacityError, type TerminalTurnStatus, type TurnSettlement, type GraphLeadSuspensionResult, type GraphLeadResumeResult, HOST_SHUTDOWN_TURN_SUSPENSION_CODE, hostShutdownTurnSuspensionReason, isHostShutdownTurnSuspension, DEFAULT_MAX_CONCURRENT_TURNS, fingerprintStartTurnRequest, canonicalizeFingerprintValue, isActiveTurn, terminalStatus, threadStatusFromTurns, threadStatusAfterTurnTransition, normalizeMaxConcurrentTurns, firstNonBlank, modelForManualCompaction } from './turn-service-core.js'
+import { type TurnService } from './turn-service-core.js'
 
 import { reconcilePendingQueueAdmission } from './queue-admission.js'
 import { scanThreadMetadata, scannedThreadMetadata, type ThreadMetadataScan } from './thread-metadata-scan.js'
@@ -403,7 +352,10 @@ async ensureGoalContext(this: TurnService, threadId: string, turnId: string, sig
       // is cancelled. Check again inside the serialized section so an aborted
       // turn never gains model-only history after that wait.
       if (signal?.aborted) return
-      const current = await this['deps'].threadStore.get(threadId)
+      const threadStore = this['deps'].threadStore
+      const current = threadStore.getMetadata
+        ? await threadStore.getMetadata(threadId)
+        : await threadStore.get(threadId)
       const turn = current?.turns.find((candidate) => candidate.id === turnId)
       if (!current || !turn || (turn.status !== 'queued' && turn.status !== 'running')) return
       const text = goalContextInstruction(current.goal)

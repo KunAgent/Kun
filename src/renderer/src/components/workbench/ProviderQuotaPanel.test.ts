@@ -132,7 +132,9 @@ describe('ProviderQuotaPanel', () => {
       renderer = createRenderer(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { onStatusChange }))
     })
     expect(text(renderer)).toContain('正在加载额度…')
-    expect(renderer.root.findAllByProps({ className: 'kq-card provider-quota-placeholder' })).toHaveLength(2)
+    const placeholders = renderer.root.findAllByProps({ className: 'kq-summary-placeholder' })
+    expect(placeholders.map((group) => group.findAllByProps({ className: 'kq-meter' }).length)).toEqual([3, 2])
+    expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(0)
     expect(renderer.root.findByProps({ role: 'status' })).toBeTruthy()
     expect(onStatusChange).toHaveBeenLastCalledWith({ loading: true })
 
@@ -179,17 +181,18 @@ describe('ProviderQuotaPanel', () => {
     // Every window is visible at once, no card to expand first.
     const meters = renderer.root.findAllByProps({ role: 'progressbar' })
     expect(meters).toHaveLength(2)
-    expect(meters.map((meter) => meter.props['aria-valuenow'])).toEqual([20, 100])
+    expect(meters.map((meter) => meter.props['aria-valuenow'])).toEqual([80, 0])
     expect(renderer.root.findByProps({ 'data-quota-metric': 'secondary', className: 'kq-meter' })
       .props['data-severity']).toBe('danger')
     const html = text(renderer)
     expect(html).toContain('5-hour')
     expect(html).toContain('7-day')
     expect(html).toContain('Plus')
-    expect(html).toContain('20% used')
+    expect(html).toContain('80% left')
+    expect(renderer.root.findByProps({ className: 'kq-summary-columns' })).toBeTruthy()
     expect(html).toContain('in 2 hr.')
 
-    expect(renderer.root.findByProps({ className: 'kq-balance', 'data-quota-provider': 'deepseek-work' }))
+    expect(renderer.root.findByProps({ className: 'kq-summary-provider', 'data-quota-provider': 'deepseek-work' }))
       .toBeTruthy()
     expect(html).toContain('¥12.50')
 
@@ -208,9 +211,10 @@ describe('ProviderQuotaPanel', () => {
 
   it('turns every meter between used and left from one toggle', async () => {
     stubWindow(vi.fn(async () => result))
+    window.localStorage.setItem('kun.quota.displayMode', 'used')
     let renderer!: ReactTestRenderer
     await act(async () => {
-      renderer = createRenderer(createElement(ProviderQuotaPanel))
+      renderer = createRenderer(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { detailed: true }))
     })
 
     act(() => renderer.root.findByProps({ 'data-quota-mode': 'left' }).props.onClick())
@@ -434,7 +438,7 @@ describe('ProviderQuotaPanel', () => {
     act(() => renderer.unmount())
   })
 
-  it('renders Antigravity Gemini Models and Claude and GPT models with Weekly/5h limits and circular progress rings', async () => {
+  it('renders Antigravity model pools with unified horizontal progress bars following the active display mode', async () => {
     const antigravityResult: ProviderQuotaListResult = {
       refreshedAt: '2027-01-15T08:00:00.000Z',
       entries: [
@@ -480,6 +484,7 @@ describe('ProviderQuotaPanel', () => {
       ]
     }
     stubWindow(vi.fn(async () => antigravityResult))
+    window.localStorage.setItem('kun.quota.displayMode', 'used')
     let renderer!: ReactTestRenderer
     await act(async () => {
       renderer = createRenderer(createElement(ProviderQuotaPanel))
@@ -490,18 +495,122 @@ describe('ProviderQuotaPanel', () => {
     expect(html).toContain('Claude and GPT models')
     expect(html).toContain('Weekly limit')
     expect(html).toContain('5h limit')
-    expect(html).toContain('Resets in 6d 6h')
-    expect(html).toContain('Resets in 4h 25m')
-    expect(html).toContain('90% left')
-    expect(html).toContain('98% left')
-    expect(html).toContain('100% left')
+    expect(html).toContain('6d 6h')
+    expect(html).toContain('4h 25m')
+    expect(html).toContain('10% used')
+    expect(html).toContain('2% used')
+    expect(html).toContain('0% used')
     expect(renderer.root.findAllByProps({ role: 'progressbar' })).toHaveLength(4)
 
-    // Clicking a grouped row toggles immediately to 'used' on the very first click.
-    const firstRowButton = renderer.root.findAllByProps({ className: 'kq-meter-value kq-grouped-row-value' })[0]!
+    // Clicking any grouped meter's figure switches every meter to remaining share.
+    const firstRowButton = renderer.root.findAllByProps({ className: 'kq-meter-value' })[0]!
     await act(async () => firstRowButton.props.onClick())
-    expect(text(renderer)).toContain('10% used')
-    expect(text(renderer)).toContain('2% used')
+    expect(text(renderer)).toContain('90% left')
+    expect(text(renderer)).toContain('98% left')
+    expect(text(renderer)).toContain('100% left')
+
+    // Localizes Antigravity groups, window labels, and compound reset countdowns in Chinese.
+    await act(async () => {
+      await i18n.changeLanguage('zh')
+    })
+    const zhHtml = text(renderer)
+    expect(zhHtml).toContain('Gemini · 7天')
+    expect(zhHtml).toContain('Claude/GPT · 5小时')
+    expect(zhHtml).toContain('剩余额度')
+    expect(zhHtml).toContain('6 天 6 小时')
+    act(() => renderer.unmount())
+  })
+
+  it('shows the low-quota overview with balances, supports compact layout collapsing, and renders stale error bars', async () => {
+    await i18n.changeLanguage('zh')
+    const boardResult: ProviderQuotaListResult = {
+      refreshedAt: '2027-01-15T08:00:00.000Z',
+      entries: [
+        {
+          providerId: 'chatgpt',
+          providerName: 'ChatGPT',
+          status: 'available',
+          summary: 'Pro',
+          metrics: [{
+            id: 'primary',
+            label: '1-week usage',
+            unit: 'percent',
+            usedPercent: 90,
+            windowSeconds: 7 * 86_400,
+            resetsAt: '2027-01-16T04:00:00.000Z'
+          }]
+        },
+        {
+          providerId: 'minimax',
+          providerName: 'MiniMax Token Plan',
+          status: 'available',
+          metrics: [
+            { id: 'interval-0', label: 'general interval quota', unit: 'percent', usedPercent: 0 },
+            { id: 'weekly-0', label: 'general weekly quota', unit: 'percent', usedPercent: 0, windowSeconds: 7 * 86_400 }
+          ]
+        },
+        {
+          providerId: 'stepthesis',
+          providerName: 'StepFun StepThesis',
+          presetId: 'stepthesis',
+          status: 'available',
+          metrics: [{ id: 'stepthesis-usage', label: 'Usage · total', unit: 'CNY', remaining: 4949, limit: 5000 }]
+        },
+        {
+          providerId: 'deepseek',
+          providerName: 'deepseek',
+          status: 'available',
+          metrics: [{ id: 'balance', label: 'Balance', unit: 'CNY', remaining: 69.61 }]
+        },
+        {
+          providerId: 'timeout-vendor',
+          providerName: 'Timeout Vendor',
+          status: 'error',
+          updatedAt: '2027-01-15T07:42:00.000Z',
+          message: 'timeout 10s',
+          metrics: [{ id: 'interval', label: 'general interval quota', unit: 'percent', usedPercent: 0 }]
+        }
+      ]
+    }
+    stubWindow(vi.fn(async () => boardResult))
+    window.localStorage.setItem('kun.quota.displayMode', 'left')
+    let renderer!: ReactTestRenderer
+    await act(async () => {
+      renderer = createRenderer(createElement<ProviderQuotaPanelProps>(ProviderQuotaPanel, { detailed: true }))
+    })
+
+    const overview = renderer.root.findByProps({ 'data-quota-overview': true })
+    const readText = (node: unknown): string => {
+      if (typeof node === 'string' || typeof node === 'number') return String(node)
+      if (Array.isArray(node)) return node.map(readText).join('')
+      if (node && typeof node === 'object' && 'children' in node) {
+        return readText((node as { children: unknown }).children)
+      }
+      return ''
+    }
+    const overviewText = readText(overview)
+    expect(overviewText).toContain('需要关注')
+    expect(overviewText).toContain('1 项低于 30%')
+    expect(overviewText).toContain('¥69.61')
+    const html = text(renderer)
+    expect(html).toContain('区间额度')
+    expect(html).toContain('总额度')
+    expect(html).not.toContain('1 · 7 天')
+    expect(html).toContain('额度条落后于竖线 = 消耗偏快')
+    expect(renderer.root.findByProps({ className: 'kq-problem-stale' })).toBeTruthy()
+
+    // Switch to compact mode and collapse the healthy section.
+    act(() => renderer.root.findByProps({ 'data-quota-layout': 'compact' }).props.onClick())
+    expect(window.localStorage.getItem('kun.quota.layoutMode')).toBe('compact')
+    expect(renderer.root.findByProps({ 'data-quota-compact-list': true })).toBeTruthy()
+    const healthyToggle = renderer.root.findByProps({ 'data-quota-healthy-toggle': true })
+    expect(readText(healthyToggle)).toContain('额度充足')
+    act(() => healthyToggle.props.onClick())
+    expect(renderer.root.findAllByProps({ 'data-quota-provider': 'minimax' })).toHaveLength(0)
+
+    // Clicking the alert highlights and ensures the target row is expanded in compact mode.
+    act(() => renderer.root.findByProps({ 'data-quota-alert': 'chatgpt:primary' }).props.onClick())
+    expect(renderer.root.findByProps({ 'data-quota-provider': 'chatgpt' }).props['data-open']).toBe('true')
     act(() => renderer.unmount())
   })
 })

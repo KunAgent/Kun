@@ -1,23 +1,16 @@
-import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve, sep } from 'node:path'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import {
-  UI_PLUGIN_BACKGROUND_SLOTS,
-  UI_PLUGIN_BACKGROUND_THEMES,
   UI_PLUGIN_LIMITS,
   UI_PLUGIN_MANIFEST_FILENAME,
-  UI_PLUGIN_SCENE_ARTWORK_SLOTS,
   isSafeUiPluginBackgroundPath,
   isSafeUiPluginFigurePath,
   normalizeUiPluginManifest,
-  type UiPluginBackgroundSlot,
-  type UiPluginBackgroundTheme,
   type UiPluginFigureSlot,
   type UiPluginListItem,
-  type UiPluginManifestV1,
   type UiPluginRuntimeBackgrounds,
   type UiPluginRuntimeFigures,
-  type UiPluginRuntimeSceneAssets,
-  type UiPluginSceneArtworkSlot
+  type UiPluginRuntimeSceneAssets
 } from '../../shared/ui-plugin'
 
 import {

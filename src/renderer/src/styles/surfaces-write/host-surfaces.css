@@ -381,6 +381,7 @@
 }
 
 .ds-sidebar-shell {
+  --kl-bg: var(--ds-bg-sidebar);
   background: var(--ds-sidebar-gradient);
   border-color: var(--ds-sidebar-border);
   border-style: solid;

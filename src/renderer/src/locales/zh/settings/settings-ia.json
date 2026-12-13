@@ -65,5 +65,5 @@
   "settingsIaLabsEnabledCount": "已开启 {{count}} / {{total}}",
   "settingsIaLabsGroupConversation": "对话与上下文",
   "settingsIaLabsGroupAutomation": "自动化",
-  "settingsIaLabsGroupControl": "操控电脑与浏览器"
+  "settingsIaLabsGroupControl": "操控电脑"
 }

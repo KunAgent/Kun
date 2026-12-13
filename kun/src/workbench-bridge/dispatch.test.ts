@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { kunToolPermissionModeSettings } from '../contracts/policy.js'
 import type { WorkbenchLink } from '../contracts/workbench-links.js'
 import { confirmWorkbenchLink, requestWorkbenchCancel } from './actions.js'
+import { effectiveDispatchAuthority } from './dispatch-authority.js'
 import { reconcileWorkbench } from './reconcile.js'
 import { dispatchFixture as fixture } from './dispatch-test-support.js'
 
@@ -227,5 +228,83 @@ describe('private conversation Code dispatch', () => {
     expect(created.dispatchIntentId).toBeUndefined()
     expect(created.status).toBe('awaiting_confirmation')
     expect(await f.service.list()).toHaveLength(0)
+  })
+
+  it('narrows non-canonical high-privilege combinations independently on every axis', async () => {
+    const f = await fixture('ask-for-approval')
+    // Non-canonical combinations previously collapsed to ask-for-approval rank 0 and escaped narrowing.
+    await expect(effectiveDispatchAuthority(f.bridge, f.room.id, 'agent-member', {
+      approvalPolicy: 'auto',
+      sandboxMode: 'workspace-write',
+      approvalReviewer: 'user'
+    })).resolves.toEqual({
+      approvalPolicy: 'on-request',
+      sandboxMode: 'workspace-write',
+      approvalReviewer: 'user'
+    })
+    await expect(effectiveDispatchAuthority(f.bridge, f.room.id, 'agent-member', {
+      approvalPolicy: 'auto',
+      sandboxMode: 'danger-full-access',
+      approvalReviewer: 'agent'
+    })).resolves.toEqual({
+      approvalPolicy: 'on-request',
+      sandboxMode: 'workspace-write',
+      approvalReviewer: 'user'
+    })
+    await expect(effectiveDispatchAuthority(f.bridge, f.room.id, 'agent-member', {
+      approvalPolicy: 'on-request',
+      sandboxMode: 'danger-full-access',
+      approvalReviewer: 'agent'
+    })).resolves.toEqual({
+      approvalPolicy: 'on-request',
+      sandboxMode: 'workspace-write',
+      approvalReviewer: 'user'
+    })
+    // Restrictive legacy policies are preserved instead of widened.
+    await expect(effectiveDispatchAuthority(f.bridge, f.room.id, 'agent-member', {
+      approvalPolicy: 'never',
+      sandboxMode: 'read-only',
+      approvalReviewer: 'user'
+    })).resolves.toEqual({
+      approvalPolicy: 'never',
+      sandboxMode: 'read-only',
+      approvalReviewer: 'user'
+    })
+    await expect(effectiveDispatchAuthority(f.bridge, f.room.id, 'agent-member', {
+      approvalPolicy: 'always',
+      sandboxMode: 'workspace-write',
+      approvalReviewer: 'user'
+    })).resolves.toEqual({
+      approvalPolicy: 'always',
+      sandboxMode: 'workspace-write',
+      approvalReviewer: 'user'
+    })
+
+    // Inside a full-access room, selecting approve-for-me stays approve-for-me (not forced to user reviewer),
+    // while narrowing a full-access source against a live approve-for-me room yields approve-for-me.
+    const fullRoom = await fixture('full-access')
+    await expect(effectiveDispatchAuthority(
+      fullRoom.bridge,
+      fullRoom.room.id,
+      'agent-member',
+      kunToolPermissionModeSettings('approve-for-me')
+    )).resolves.toEqual(kunToolPermissionModeSettings('approve-for-me'))
+    const agentRoom = await fixture('approve-for-me')
+    await expect(effectiveDispatchAuthority(
+      agentRoom.bridge,
+      agentRoom.room.id,
+      'agent-member',
+      kunToolPermissionModeSettings('full-access')
+    )).resolves.toEqual(kunToolPermissionModeSettings('approve-for-me'))
+    // Non-canonical auto + workspace-write + user still requires user reviewer (e.g. Bash approvals).
+    await expect(effectiveDispatchAuthority(agentRoom.bridge, agentRoom.room.id, 'agent-member', {
+      approvalPolicy: 'auto',
+      sandboxMode: 'workspace-write',
+      approvalReviewer: 'user'
+    })).resolves.toEqual({
+      approvalPolicy: 'on-request',
+      sandboxMode: 'workspace-write',
+      approvalReviewer: 'user'
+    })
   })
 })

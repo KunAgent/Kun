@@ -9,12 +9,14 @@ type ProviderQuotaRuntimeRequest = (
 
 export async function requestRuntimeProviderQuotas(
   runtimeRequest: ProviderQuotaRuntimeRequest,
-  forceRefresh = false
+  forceRefresh = false,
+  providerId?: string
 ): Promise<ProviderQuotaListResult> {
-  const response = await runtimeRequest(
-    forceRefresh ? '/v1/provider-quotas?refresh=1' : '/v1/provider-quotas',
-    'GET'
-  )
+  const params = new URLSearchParams()
+  if (forceRefresh) params.set('refresh', '1')
+  if (providerId !== undefined) params.set('providerId', providerId)
+  const query = params.toString()
+  const response = await runtimeRequest(`/v1/provider-quotas${query ? `?${query}` : ''}`, 'GET')
   let payload: unknown
   try {
     payload = JSON.parse(response.body)

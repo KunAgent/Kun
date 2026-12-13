@@ -157,6 +157,35 @@ describe('RoomDirectHeader session sidebar button', () => {
     await act(async () => { renderer.root.findByProps({ 'data-conversation-action': 'agent' }).props.onClick() })
     expect(onRemove).toHaveBeenCalledWith('agent')
   })
+
+  it('surfaces Memory, Routines, and connected app status pills directly in the private header', async () => {
+    const onMemory = vi.fn()
+    const onAutomations = vi.fn()
+    const onApps = vi.fn()
+    await act(async () => {
+      renderer = create(createElement(RoomDirectHeader, {
+        ...baseProps(),
+        embedded: true,
+        onMemory,
+        memoryOpen: true,
+        pendingMemoryCount: 2,
+        onAutomations,
+        onApps,
+        appsStatus: { connected: 2, needsAuth: 1 }
+      }))
+    })
+    const memoryBtn = renderer.root.findByProps({ 'data-header-tool': 'memory' })
+    const routinesBtn = renderer.root.findByProps({ 'data-header-tool': 'automations' })
+    const appsPill = renderer.root.findByProps({ className: 'direct-connectors-pill is-attention' })
+    expect(memoryBtn.props['aria-pressed']).toBe(true)
+    expect(memoryBtn.findByProps({ className: 'direct-header-badge' }).children).toEqual(['2'])
+    act(() => memoryBtn.props.onClick())
+    act(() => routinesBtn.props.onClick())
+    act(() => appsPill.props.onClick())
+    expect(onMemory).toHaveBeenCalledOnce()
+    expect(onAutomations).toHaveBeenCalledOnce()
+    expect(onApps).toHaveBeenCalledOnce()
+  })
 })
 
 const directState = (overrides: {

@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { InMemoryThreadStore } from '../../src/adapters/in-memory-thread-store.js'
 import { InMemoryArtifactStore } from '../../src/artifacts/artifact-store.js'
-import type { GraphRuntimeConfig } from '../../src/config/kun-config.js'
 import {
   GRAPH_CONTRACT_VERSION,
   GraphNodeAttemptV1Schema,
@@ -12,7 +11,6 @@ import {
 } from '../../src/contracts/graph.js'
 import { createThreadRecord } from '../../src/domain/thread.js'
 import { createTurnRecord } from '../../src/domain/turn.js'
-import { GraphRunConflictError } from '../../src/graph/graph-run-store.js'
 import {
   testAssignmentSnapshot,
   testGraphConfig,
@@ -289,17 +287,6 @@ function spyResumeRun(runtime: GraphRuntimeComposition) {
   const original = runtime.scheduler.resumeRun.bind(runtime.scheduler)
   return vi.spyOn(runtime.scheduler, 'resumeRun').mockImplementation(async (runId) =>
     original(runId))
-}
-
-async function expectNoCancelledTransition(
-  runtime: GraphRuntimeComposition,
-  runId: string
-): Promise<void> {
-  expect(
-    (await runtime.store.events(runId, 0)).some((envelope) =>
-      envelope.event.type === 'run_status_changed' &&
-      envelope.event.payload.to === 'cancelled')
-  ).toBe(false)
 }
 
 describe('GraphRuntimeComposition source-turn terminal semantics (#1071)', () => {

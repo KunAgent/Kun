@@ -9,19 +9,18 @@ export type CompactToolbarCopy = {
     chooseDate: string
     viewGroup: string
     dateNavigation: string
-    listCaption: string
+    sectionGroup: string
+    tasks: string
+    notes: string
+    more: string
     listLabel: string
-    viewList: string
     viewQuadrants: string
     viewCalendar: string
     pin: string
     unpin: string
     dock: string
     openDesktop: string
-    expandShort: string
     collapse: string
-    original: string
-    originalAria: string
     closeSync: string
     toolbarLabel: string
   }
@@ -90,19 +89,18 @@ const zh: CompactToolbarCopy = {
     chooseDate: '选择日期',
     viewGroup: '切换视图',
     dateNavigation: '日期导航',
-    listCaption: '待办',
+    sectionGroup: '切换待办和笔记',
+    tasks: '待办',
+    notes: '笔记',
+    more: '更多操作',
     listLabel: '清单',
-    viewList: '列表',
     viewQuadrants: '四象限',
     viewCalendar: '日历',
     pin: '窗口置顶',
     unpin: '取消置顶',
     dock: '停靠到工作台',
     openDesktop: '展开桌面待办',
-    expandShort: '展开',
     collapse: '收起速记',
-    original: '日记原文',
-    originalAria: '查看日记原文',
     closeSync: '关闭同步状态',
     toolbarLabel: '日记待办工具栏'
   },
@@ -207,19 +205,18 @@ const en: CompactToolbarCopy = {
     chooseDate: 'Choose a date',
     viewGroup: 'Switch view',
     dateNavigation: 'Date navigation',
-    listCaption: 'To-dos',
+    sectionGroup: 'Switch between to-dos and notes',
+    tasks: 'To-dos',
+    notes: 'Notes',
+    more: 'More actions',
     listLabel: 'List',
-    viewList: 'List',
     viewQuadrants: 'Quadrants',
     viewCalendar: 'Calendar',
     pin: 'Keep window on top',
     unpin: 'Stop keeping window on top',
     dock: 'Dock beside the sidebar',
     openDesktop: 'Open desktop to-dos',
-    expandShort: 'Expand',
     collapse: 'Collapse quick notes',
-    original: 'Note source',
-    originalAria: 'Open the note source',
     closeSync: 'Close sync status',
     toolbarLabel: 'Daily notes toolbar'
   },

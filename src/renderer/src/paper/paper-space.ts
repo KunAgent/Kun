@@ -1,16 +1,31 @@
-import { normalizeWorkspaceRoot } from '../lib/workspace-path'
+import type { PaperLibraryEntry } from '@shared/paper/paper-library-types'
+import { normalizeWorkspaceRoot, workspaceRootScopeKey } from '../lib/workspace-path'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import { usePaperModeStore } from './paper-mode-store'
-import { paperSpaceItems, patchPaperSpaceItem, usePaperSpaceStore, type PaperSpaceItem, type PaperSpaceView } from './paper-space-store'
+import {
+  dedupePaperSpaceRoots,
+  paperSpaceItemKey,
+  paperSpaceItems,
+  paperSpaceRootKey,
+  patchPaperSpaceItem,
+  resolvePaperSpaceRoot,
+  usePaperSpaceStore,
+  type PaperSpaceItem,
+  type PaperSpaceView
+} from './paper-space-store'
 
 let ensuring: Promise<string> | undefined
 let refreshGeneration = 0
 
+function rootDedupeKey(root: string): string {
+  return paperSpaceRootKey(root) || workspaceRootScopeKey(root)
+}
+
 async function readPaperSpaceRegistration(workspaceRoot: string) {
   const { write } = await rendererRuntimeClient.getSettings({ forceRefresh: true })
-  const libraryRoots = [...new Set(write.paperMode.libraries.map(normalizeWorkspaceRoot).filter(Boolean))]
-  const sourceRoots = [...new Set([workspaceRoot, ...libraryRoots, ...write.workspaces].map(normalizeWorkspaceRoot).filter(Boolean))]
+  const libraryRoots = dedupePaperSpaceRoots(write.paperMode.libraries)
+  const sourceRoots = dedupePaperSpaceRoots([workspaceRoot, ...libraryRoots, ...write.workspaces])
   return { libraryRoots, sourceRoots, paperReading: write.paperReading, autoMarkReading: write.paperMode.autoMarkReading }
 }
 
@@ -67,16 +82,53 @@ export async function refreshPaperSpace(): Promise<void> {
     }))
     if (request !== refreshGeneration) return
     usePaperSpaceStore.setState((state) => {
-      const entriesByRoot = Object.fromEntries(Object.entries(state.entriesByRoot).filter(([root]) => sourceRoots.includes(root)))
-      const errorsByRoot: Record<string, string> = {}
-      for (const { root, result } of results) {
-        if (result.ok) entriesByRoot[root] = result.entries
-        else errorsByRoot[root] = result.message
+      const priorByKey = new Map<string, PaperLibraryEntry[]>()
+      for (const [cachedRoot, cachedEntries] of Object.entries(state.entriesByRoot)) {
+        const key = rootDedupeKey(cachedRoot)
+        if (!priorByKey.has(key)) priorByKey.set(key, cachedEntries)
       }
-      const items = paperSpaceItems(entriesByRoot)
+      const priorCanonicalByKey = new Map<string, string>()
+      for (const [cachedRoot, canonical] of Object.entries(state.canonicalKeyByRoot)) {
+        const key = rootDedupeKey(cachedRoot)
+        if (!priorCanonicalByKey.has(key)) priorCanonicalByKey.set(key, canonical)
+      }
+      const entriesByRoot: Record<string, PaperLibraryEntry[]> = {}
+      const canonicalKeyByRoot: Record<string, string> = {}
+      for (const root of sourceRoots) {
+        const key = rootDedupeKey(root)
+        const cached = state.entriesByRoot[root] ?? priorByKey.get(key)
+        if (cached) entriesByRoot[root] = cached
+        const canonical = state.canonicalKeyByRoot[root] ?? priorCanonicalByKey.get(key)
+        if (canonical) canonicalKeyByRoot[root] = canonical
+      }
+      const errorsByRoot: Record<string, string> = {}
+      const seenCanonical = new Set<string>()
+      for (const { root, result } of results) {
+        if (result.ok) {
+          const canonicalKey = rootDedupeKey(result.workspaceRoot ?? root)
+          canonicalKeyByRoot[root] = canonicalKey
+          if (seenCanonical.has(canonicalKey)) {
+            delete entriesByRoot[root]
+            continue
+          }
+          seenCanonical.add(canonicalKey)
+          for (const existingRoot of Object.keys(entriesByRoot)) {
+            if (
+              existingRoot !== root &&
+              (rootDedupeKey(existingRoot) === canonicalKey || canonicalKeyByRoot[existingRoot] === canonicalKey)
+            ) {
+              delete entriesByRoot[existingRoot]
+            }
+          }
+          entriesByRoot[root] = result.entries
+        } else {
+          errorsByRoot[root] = result.message
+        }
+      }
+      const items = paperSpaceItems(entriesByRoot, canonicalKeyByRoot)
       const keys = new Set(items.map((item) => item.key))
       return {
-        ...registration, status: 'ready', error: null, entriesByRoot, errorsByRoot, items, loading: false, loaded: true,
+        ...registration, status: 'ready', error: null, entriesByRoot, canonicalKeyByRoot, errorsByRoot, items, loading: false, loaded: true,
         openReaderKeys: state.openReaderKeys.filter((key) => keys.has(key)),
         readerKey: state.readerKey && keys.has(state.readerKey) ? state.readerKey : null,
         selection: new Set([...state.selection].filter((key) => keys.has(key)))
@@ -107,24 +159,34 @@ export async function openPaperSpace(view: PaperSpaceView = 'library', importing
 export async function openPaperSpaceItem(item: PaperSpaceItem): Promise<void> {
   const { preparePaperNotesForNavigation } = await import('./paper-notes-draft')
   if (!(await preparePaperNotesForNavigation())) return
+  let resolvedRoot = item.libraryRoot
   usePaperSpaceStore.setState((state) => {
-    const entries = state.entriesByRoot[item.libraryRoot] ?? []
-    const entriesByRoot = entries.some((entry) => entry.unitDir === item.entry.unitDir) ? state.entriesByRoot
-      : { ...state.entriesByRoot, [item.libraryRoot]: [...entries, item.entry] }
-    return { readerKey: item.key, openReaderKeys: state.openReaderKeys.includes(item.key) ? state.openReaderKeys : [...state.openReaderKeys, item.key],
-      entriesByRoot, items: paperSpaceItems(entriesByRoot) }
+    const existingRoot = resolvePaperSpaceRoot(state, item.libraryRoot) ?? item.libraryRoot
+    resolvedRoot = existingRoot
+    const resolvedKey = paperSpaceItemKey(existingRoot, item.entry.unitDir)
+    const targetUnit = item.entry.unitDir.replace(/\\/g, '/').replace(/\/+$/, '')
+    const entries = state.entriesByRoot[existingRoot] ?? []
+    const entriesByRoot = entries.some((entry) => entry.unitDir.replace(/\\/g, '/').replace(/\/+$/, '') === targetUnit)
+      ? state.entriesByRoot
+      : { ...state.entriesByRoot, [existingRoot]: [...entries, item.entry] }
+    return {
+      readerKey: resolvedKey,
+      openReaderKeys: state.openReaderKeys.includes(resolvedKey) ? state.openReaderKeys : [...state.openReaderKeys, resolvedKey],
+      entriesByRoot,
+      items: paperSpaceItems(entriesByRoot, state.canonicalKeyByRoot)
+    }
   })
   const { useChatStore } = await import('../store/chat-store')
   useChatStore.setState({ route: 'papers' })
   const now = new Date().toISOString()
   void window.kunGui.paperLocalStateWrite?.({
-    libraryRoot: item.libraryRoot, unitRelDir: item.entry.unitDir, patch: { lastOpenedAt: now }
+    libraryRoot: resolvedRoot, unitRelDir: item.entry.unitDir, patch: { lastOpenedAt: now }
   }).catch(() => undefined)
   const autoMarkReading = usePaperSpaceStore.getState().autoMarkReading ?? useWriteWorkspaceStore.getState().paperMode.autoMarkReading
   if (autoMarkReading && (item.entry.meta.status ?? 'unread') === 'unread') {
     const result = await window.kunGui.paperUpdateMeta({
-      workspaceRoot: item.libraryRoot, unitDir: item.entry.unitDir, patch: { status: 'reading' }
+      workspaceRoot: resolvedRoot, unitDir: item.entry.unitDir, patch: { status: 'reading' }
     }).catch(() => null)
-    if (result?.ok) patchPaperSpaceItem(item.libraryRoot, item.entry.unitDir, { meta: result.meta })
+    if (result?.ok) patchPaperSpaceItem(resolvedRoot, item.entry.unitDir, { meta: result.meta })
   }
 }

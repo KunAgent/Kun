@@ -15,12 +15,6 @@ import type { PaperWorkbenchChrome } from './paper-chrome-context'
 
 export type PaperReaderLayoutPreset = 'read' | 'notes' | 'assistant'
 
-export const PAPER_READER_LAYOUT_PRESETS: readonly PaperReaderLayoutPreset[] = [
-  'read',
-  'notes',
-  'assistant'
-]
-
 const STORAGE_KEY = 'kun.paper.readerLayout'
 const NOTES_SPLIT_RATIO = 0.55
 

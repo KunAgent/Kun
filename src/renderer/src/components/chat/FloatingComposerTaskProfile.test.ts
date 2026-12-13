@@ -8,6 +8,7 @@ import {
 } from './FloatingComposerTaskProfile'
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: vi.fn() },
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
@@ -51,6 +52,7 @@ describe('FloatingComposerTaskProfile', () => {
     expect(html).toContain('data-task-surface="design"')
     expect(html).toContain('ds-design-profile-summary')
     expect(html).toContain('designConfiguration')
+    expect(html).toContain('data-design-pattern="off"')
     expect(html).toContain('designOutputHtml')
     expect(html).toContain('designStyleAuto')
   })
@@ -71,6 +73,7 @@ describe('FloatingComposerTaskProfile', () => {
     expect(html).toContain('data-task-surface-locked="true"')
     expect(html).not.toContain('role="radiogroup"')
     expect(html).toContain('ds-design-profile-summary')
+    expect(html).not.toContain('data-design-pattern')
     expect(html).toContain('designConfigureImageGeneration')
   })
 

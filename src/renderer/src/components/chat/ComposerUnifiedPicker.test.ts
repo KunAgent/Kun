@@ -106,6 +106,53 @@ describe('unified composer capsule: reasoning hot zone', () => {
     expect(document.activeElement).toBe(effortTrigger())
   })
 
+  it('follows the real Codex stops when switching between Max, Persistent and Ultra', async () => {
+    const onChange = vi.fn()
+    const renderLevel = (composerReasoningEffort: string) => renderPicker({
+      composerModel: 'gpt', composerProviderId: 'native', composerReasoningEffort,
+      composerModelGroups: [{ providerId: 'native', label: 'Codex', modelIds: ['gpt'], nativeHarnessId: 'codex',
+        modelInfo: { gpt: { id: 'gpt', reasoningEfforts: ['high', 'max', 'persistent', 'ultra'] } } }],
+      onComposerReasoningEffortChange: onChange
+    })
+    await renderLevel('max')
+    expect(effortTrigger().dataset.effortLook).toBeUndefined()
+    await act(async () => effortTrigger().click())
+    const slider = effortSlider()
+    expect(effortStops()).toEqual(['auto', 'high', 'max', 'persistent', 'ultra'])
+    await act(async () => setSliderValue(3))
+    expect(onChange).toHaveBeenLastCalledWith('persistent')
+    await renderLevel('persistent')
+    expect(effortTrigger().dataset.effortLook).toBe('persistent')
+    expect(popover()?.dataset.effortLook).toBe('persistent')
+    expect(popover()?.querySelector('.ds-effort-glint')).not.toBeNull()
+    expect(popover()?.querySelector('[data-at-end]')).toBeNull()
+    expect(slider.getAttribute('aria-valuetext')).toBe('Persistent')
+    await renderLevel('ultra')
+    expect(effortTrigger().dataset.effortLook).toBe('ultra')
+    expect(popover()?.dataset.effortLook).toBe('ultra')
+    expect(popover()?.querySelector('.ds-effort-glint, [role="tooltip"]')).toBeNull()
+    expect(popover()?.querySelector('[data-at-end]')).not.toBeNull()
+    await renderLevel('high')
+    expect(popover()?.dataset.effortLook).toBeUndefined()
+    expect(document.activeElement).toBe(slider)
+  })
+
+  it('keeps the localized Ultra label and describes only Kun Ultra with the usage hint', async () => {
+    await renderPicker({ composerReasoningEffort: 'max' })
+    await act(async () => effortTrigger().click())
+    expect(popover()?.querySelector('[data-effort-value]')?.textContent).toBe('Ultra')
+    expect(popover()?.dataset.effortLook).toBe('ultra')
+    expect(effortSlider().hasAttribute('aria-describedby')).toBe(false)
+    await renderPicker({ agentHarnessId: 'kun', composerReasoningEffort: 'kun-ultra' })
+    expect(effortTrigger().dataset.effortLook).toBe('ultra')
+    const hint = popover()!.querySelector('[role="tooltip"]')!
+    expect(hint.textContent).toContain('independent checks')
+    expect(effortSlider().getAttribute('aria-describedby')).toBe(hint.id)
+    await renderPicker({ agentHarnessId: 'kun', composerReasoningEffort: 'max' })
+    expect(popover()?.dataset.effortLook).toBeUndefined()
+    expect(popover()?.querySelector('[role="tooltip"]')).toBeNull()
+  })
+
   it('restores the Codex default from the Chinese quick picker', async () => {
     await i18n.changeLanguage('zh')
     const onReasoning = vi.fn()
@@ -136,7 +183,7 @@ describe('unified composer capsule: reasoning hot zone', () => {
     expect(popover()).toBeNull()
     const row = document.querySelector('[data-model-row-effort]')!
     const steps = [...row.querySelectorAll('[role="radio"]')]
-    expect(steps.map((step) => step.getAttribute('aria-label'))).toEqual(['默认', '低', '中', '高', '超高'])
+    expect(steps.map((step) => step.getAttribute('aria-label'))).toEqual(['默认', '低', '中', '高', 'Max'])
     expect(steps[0]!.getAttribute('aria-checked')).toBe('true')
     await act(async () => effortTrigger().click())
     expect(popover()).not.toBeNull()
@@ -145,7 +192,7 @@ describe('unified composer capsule: reasoning hot zone', () => {
     expect(popover()).toBeNull()
   })
 
-  it('preserves Fast controls and does not change settings while locked', async () => {
+  it('keeps catalog speed choices in the model panel and locks the quick slider', async () => {
     const onReasoning = vi.fn()
     const onFast = vi.fn()
     const model = 'gpt'
@@ -160,17 +207,25 @@ describe('unified composer capsule: reasoning hot zone', () => {
     }
     await renderPicker(props)
     await act(async () => effortTrigger().click())
-    const fast = () => popover()!.querySelector<HTMLButtonElement>('[data-effort-fast]')!
-    expect(popover()?.querySelector('.ds-composer-effort-model')?.textContent).toBe('GPT Test Model')
-    expect(fast().getAttribute('aria-pressed')).toBe('false')
+    expect(popover()?.querySelector('[data-effort-fast]')).toBeNull()
+    const modelButton = popover()!.querySelector<HTMLButtonElement>('.ds-composer-effort-model')!
+    expect(modelButton.textContent).toBe('GPT Test Model')
+    await act(async () => modelButton.click())
+    const fast = () => document.querySelector<HTMLButtonElement>('[data-composer-speed="priority"]')!
+    expect(fast().getAttribute('aria-checked')).toBe('false')
     await act(async () => fast().click())
     expect(onFast).toHaveBeenCalledExactlyOnceWith(true)
+    await renderPicker({ ...props, composerFastMode: true })
+    expect(fast().getAttribute('aria-checked')).toBe('true')
     await renderPicker({ ...props, canChangeModel: false, composerFastMode: true })
+    await act(async () => effortTrigger().click())
+    expect(popover()?.querySelector('.ds-composer-effort-model')?.textContent).toBe('GPT Test Model')
+    expect(modelTrigger().disabled).toBe(true)
     expect(effortSlider().disabled).toBe(true)
     expect(effortReset()?.disabled).toBe(true)
-    expect(fast().getAttribute('aria-pressed')).toBe('true')
-    expect(fast().getAttribute('aria-disabled')).toBe('true')
-    await act(async () => { setSliderValue(0); effortReset()!.click(); fast().click() })
+    expect(popover()?.querySelector('[data-effort-fast]')).toBeNull()
+    expect(popover()?.querySelector<HTMLButtonElement>('.ds-composer-effort-model')?.disabled).toBe(true)
+    await act(async () => { setSliderValue(0); effortReset()!.click(); modelTrigger().click() })
     expect(onReasoning).not.toHaveBeenCalled()
     expect(onFast).toHaveBeenCalledTimes(1)
   })

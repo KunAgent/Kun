@@ -100,11 +100,21 @@ describe('conversation info boards', () => {
     let removed = false
     mocks.runtimeRequest.mockReset().mockResolvedValueOnce(reply({}, 503)).mockImplementation(async (url, method, body) => {
       if (method === 'GET') return reply({ entries: removed ? [] : [entry] })
-      expect(url).toBe(path + '/memory-1')
       const patch = JSON.parse(body)
+      if (method === 'POST') {
+        if (url === '/v1/agents/alpha/memories/memory-1/impact-preview') {
+          expect(patch).toEqual({ conversationId: 'dm', action: 'forget', extent: 'record_and_descendants' })
+          return reply({ previewToken: 'token', affectedIds: [entry.id], affectedCount: 1 })
+        }
+        expect(url).toBe('/v1/agents/alpha/memory-operations/confirm')
+        expect(patch).toEqual({ conversationId: 'dm', previewToken: 'token', clientRequestId: expect.any(String),
+          confirmation: { memoryId: entry.id, irreversible: true } })
+        removed = true
+        return reply({ ok: true })
+      }
+      expect(url).toBe(path + '/memory-1')
       expect(patch.expectedFingerprint).toBe(entry.fingerprint)
-      if (patch.forget) removed = true
-      else entry = { ...entry, content: patch.content, fingerprint: 'second' }
+      entry = { ...entry, content: patch.content, fingerprint: 'second' }
       return reply({ ok: true })
     })
     const click = async (key: string) => act(async () => {
@@ -143,11 +153,13 @@ describe('conversation info boards', () => {
     expect(host.querySelector('summary')?.textContent).toBe('Corrected fixture')
     await expand()
     await click('conversationMemoryDelete')
-    expect(document.activeElement?.textContent).toBe('conversationMemoryCancel')
-    await click('conversationMemoryCancel')
+    expect(document.activeElement?.textContent).toBe('roomsCancel')
+    await click('roomsCancel')
     expect(removed).toBe(false)
     await click('conversationMemoryDelete')
-    await click('conversationMemoryConfirm')
+    await click('memoryImpactPreviewForget')
+    expect(removed).toBe(false)
+    await click('memoryForgetConfirm')
     expect(removed).toBe(true)
     expect(host.textContent).toContain('conversationMemoryEmpty')
   })

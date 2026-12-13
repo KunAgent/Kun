@@ -1,12 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { rm } from 'node:fs/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildRuntimeCapabilityManifest } from '../../src/contracts/capabilities.js'
 import { ThreadSchema } from '../../src/contracts/threads.js'
-import { publishRuntimeDiscovery } from '../../src/server/runtime-discovery.js'
-import { KunTuiClient, TuiClientError, resolveTuiConnection } from '../../src/tui/client.js'
-import { testTuiGraphRun } from '../../src/tui/graph-mode.test-support.js'
+import { KunTuiClient } from '../../src/tui/client.js'
 import type { TuiOptions } from '../../src/tui/options.js'
 
 const roots: string[] = []
@@ -14,63 +10,6 @@ const roots: string[] = []
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
-
-function runtimeInfo(overrides: Record<string, unknown> = {}) {
-  return {
-    host: '127.0.0.1',
-    port: 18899,
-    dataDir: '/tmp/kun-data',
-    model: 'model-a',
-    approvalPolicy: 'on-request',
-    sandboxMode: 'workspace-write',
-    insecure: false,
-    instanceId: 'gui-runtime',
-    serviceVersion: '0.1.0',
-    launchMode: 'gui',
-    startedAt: '2026-07-22T00:00:00.000Z',
-    pid: process.pid,
-    capabilities: buildRuntimeCapabilityManifest({
-      model: {
-        id: 'model-a',
-        inputModalities: ['text'],
-        outputModalities: ['text'],
-        supportsToolCalling: true,
-        messageParts: ['text']
-      }
-    }),
-    ...overrides
-  }
-}
-
-function thread(overrides: Record<string, unknown> = {}) {
-  return ThreadSchema.parse({
-    id: 'thr_1',
-    title: 'Terminal thread',
-    workspace: '/tmp/project',
-    model: 'model-a',
-    mode: 'agent',
-    status: 'idle',
-    approvalPolicy: 'on-request',
-    sandboxMode: 'workspace-write',
-    relation: 'primary',
-    createdAt: '2026-07-22T00:00:00.000Z',
-    updatedAt: '2026-07-22T00:00:00.000Z',
-    turns: [],
-    ...overrides
-  })
-}
-
-function options(overrides: Partial<TuiOptions> = {}): TuiOptions {
-  return {
-    runtimeToken: 'runtime-secret',
-    dataDir: '/tmp/kun-data',
-    workspace: '/tmp/project',
-    continueLatest: false,
-    noStart: false,
-    help: false,
-    ...overrides
-  }
-}
 
 function modelSnapshot(revision = 1) {
   return {

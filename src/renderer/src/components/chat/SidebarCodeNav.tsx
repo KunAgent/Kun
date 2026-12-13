@@ -1,5 +1,9 @@
 import type { ReactElement, ReactNode } from 'react'
-import { Check, ChevronRight, MessageCirclePlus, SquarePen } from 'lucide-react'
+import { Check, ChevronRight } from 'lucide-react'
+import {
+  KubaiMessagePlus as MessageCirclePlus,
+  KubaiSquarePen as SquarePen
+} from '../icons/kubai-main-icons'
 import { RoomPopover } from '../rooms/RoomPopover'
 import { openAgentChatDialog } from '../rooms/agent-chat-picker'
 import './sidebar-code-nav.css'

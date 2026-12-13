@@ -1,29 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
-import type { TurnItem } from '../../src/contracts/items.js'
-import { makeToolCallItem, makeToolResultItem } from '../../src/domain/item.js'
+import { describe, expect, it } from 'vitest'
 import { createTurnRecord } from '../../src/domain/turn.js'
-import { SequentialIdGenerator } from '../../src/ports/id-generator.js'
 import type { ToolHostContext } from '../../src/ports/tool-host.js'
-import type { RuntimeEventRecorder } from '../../src/services/runtime-event-recorder.js'
-import type { TurnService } from '../../src/services/turn-service.js'
 import { CREATE_PLAN_TOOL_NAME } from '../../src/adapters/tool/create-plan-tool.js'
 import { GRAPH_DEFINE_PLAN_TOOL_NAME } from '../../src/adapters/tool/graph-define-plan-tool.js'
-import type { ModelRoundStreamResult } from '../../src/loop/model-round-engine.js'
 import {
-  GRAPH_CREATE_RUN_TOOL_NAME,
-  MAX_GRAPH_CREATE_RUN_RECOVERY_STEPS,
-  RoundOutcomeCoordinator,
-  type RoundOutcomeInput
+  GRAPH_CREATE_RUN_TOOL_NAME
 } from '../../src/loop/round-outcome-coordinator.js'
 import { svgArtifactCompletionState } from '../../src/loop/svg-artifact-completion.js'
-import type {
-  PreparedTurnContext,
-  ToolDispatchInput,
-  ToolDispatchOutcome
-} from '../../src/loop/turn-execution-types.js'
 import {
   completed,
-  failedToolResult,
   harness,
   input,
   prepared,
@@ -110,7 +95,7 @@ describe('RoundOutcomeCoordinator', () => {
       .resolves.toBe('stop')
     expect(h.coordinator.toolSuppressionRecoverySteps(turnId)).toBe(0)
     expect(h.failures).toEqual([])
-    expect(h.suppressGoalResume).toHaveBeenCalledWith(turnId)
+    expect(h.suppressGoalResume).toHaveBeenCalledWith(turnId, 'stalled')
   })
 
   it('fails with tool_loop_suppressed when final-answer recovery is still empty', async () => {
@@ -137,7 +122,7 @@ describe('RoundOutcomeCoordinator', () => {
     expect(h.items).toContainEqual(
       expect.objectContaining({ kind: 'error', code: 'tool_loop_suppressed' })
     )
-    expect(h.suppressGoalResume).toHaveBeenCalledWith(turnId)
+    expect(h.suppressGoalResume).toHaveBeenCalledWith(turnId, 'stalled')
   })
 
   it('suppresses provider-emitted tool calls during final-answer recovery', async () => {

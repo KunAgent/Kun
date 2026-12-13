@@ -18,11 +18,19 @@ function stableKeychainAttributes(stdout: string): string {
     .join('\n')
 }
 
+function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === lower && value) return value
+  }
+  return undefined
+}
+
 /** Native agy storage, distinct from Gemini CLI OAuth. Presence is not authentication. */
 export async function antigravityCredentialEvidence(env: NodeJS.ProcessEnv = process.env, deps: {
   platform?: NodeJS.Platform; home?: string; spawn?: SpawnCaptured; signal?: AbortSignal
 } = {}): Promise<Evidence> {
-  const home = env.HOME || env.USERPROFILE || homedir()
+  const home = envValue(env, 'HOME') || envValue(env, 'USERPROFILE') || homedir()
   const tokenPath = join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token')
   let file: Awaited<ReturnType<typeof open>> | undefined
   try {

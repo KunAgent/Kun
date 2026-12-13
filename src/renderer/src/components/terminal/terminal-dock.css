@@ -40,12 +40,12 @@
 .kun-terminal-resize[data-axis='x']::after { display: none; }
 
 .kun-terminal-header {
-  display: flex; height: 38px; flex-shrink: 0; align-items: center; gap: 8px;
+  display: flex; height: 48px; flex-shrink: 0; align-items: center; gap: 8px;
   padding: 0 8px 0 10px; border-bottom: 1px solid var(--ds-border-muted); background: var(--kun-term-chrome);
 }
 .kun-terminal-header-title { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; font-size: 13px; }
 .kun-terminal-header-title strong { font-weight: 500; white-space: nowrap; }
-.kun-terminal-header-title span { overflow: hidden; color: var(--ds-text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.kun-terminal-header-title > span:not(.kun-terminal-split-button) { overflow: hidden; color: var(--ds-text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .kun-terminal-tabs { display: flex; min-width: 0; flex: 1; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .kun-terminal-tabs::-webkit-scrollbar { display: none; }
 .kun-terminal-actions { display: flex; flex-shrink: 0; align-items: center; gap: 2px; }
@@ -68,11 +68,10 @@
   background: var(--ds-surface-card); color: var(--ds-text); font-size: 12px; outline: none;
 }
 .kun-terminal-tab-close {
-  display: inline-flex; width: 18px; height: 18px; flex-shrink: 0; align-items: center; justify-content: center; margin-right: 5px;
-  border: 0; border-radius: 5px; background: transparent; color: var(--ds-text-muted); cursor: pointer; opacity: 0;
+  display: inline-flex; width: 24px; height: 24px; flex-shrink: 0; align-items: center; justify-content: center; margin-right: 3px;
+  border: 0; border-radius: 5px; background: transparent; color: var(--ds-text-muted); cursor: pointer;
 }
-.kun-terminal-tab:hover .kun-terminal-tab-close, .kun-terminal-tab[data-active='true'] .kun-terminal-tab-close { opacity: 1; }
-.kun-terminal-tab-close:hover { background: var(--ds-border); color: var(--ds-text); }
+.kun-terminal-tab-close:hover { background: var(--kun-term-band); color: var(--kun-term-danger-ink); }
 
 .kun-terminal-icon { position: relative; display: inline-flex; width: 15px; height: 15px; flex-shrink: 0; align-items: center; justify-content: center; }
 .kun-terminal-kun-mark { color: var(--ds-accent); }
@@ -111,6 +110,7 @@
 .kun-terminal-pane-header span { overflow: hidden; color: var(--ds-text-muted); text-overflow: ellipsis; white-space: nowrap; }
 .kun-terminal-pane-divider { width: 1px; flex-shrink: 0; background: var(--ds-border); }
 .kun-terminal-viewport { position: relative; min-height: 0; flex: 1; overflow: hidden; padding: 6px 10px 4px 22px; }
+.kun-terminal-host-slot { width: 100%; height: 100%; }
 .kun-terminal-host { width: 100%; height: 100%; }
 .kun-terminal-host .xterm { height: 100%; }
 .kun-terminal-host .xterm .xterm-viewport { background-color: transparent !important; }
@@ -256,7 +256,7 @@
 .kun-terminal-rail-row small[data-tone='warn'] { color: var(--kun-term-warn-ink); font-weight: 500; }
 .kun-terminal-rail-row small[data-tone='ok'] { color: var(--kun-term-ok-ink); }
 .kun-terminal-rail-row small[data-tone='danger'] { color: var(--kun-term-danger-ink); }
-.kun-terminal-session-select { display: inline-flex; height: 28px; max-width: 260px; align-items: center; gap: 7px; padding: 0 8px 0 9px; border: 0; border-radius: 8px; background: var(--kun-term-tab-active); color: var(--ds-text); font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.kun-terminal-session-select { display: inline-flex; height: 30px; width: 100%; white-space: nowrap; align-items: center; gap: 7px; padding: 0 8px 0 9px; border: 0; border-radius: 8px; background: var(--kun-term-tab-active); color: var(--ds-text); font-size: 12.5px; font-weight: 500; cursor: pointer; }
 
 .kun-terminal-dialog-backdrop { position: fixed; inset: 0; z-index: 1001; display: flex; align-items: center; justify-content: center; background: rgba(20, 24, 34, 0.32); }
 :root[data-theme='dark'] .kun-terminal-dialog-backdrop { background: rgba(0, 0, 0, 0.55); }

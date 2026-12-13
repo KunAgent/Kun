@@ -15,6 +15,7 @@ export type MobileLinkStatus = {
   grants: Array<{ id: string; controllerId: string; name?: string; scopes?: MobileLinkScope[]; purpose?: 'desktop' }>
 }
 export type MobileLinkApi = {
+  accountComputers?: import('./account-computers').AccountComputersApi
   htmlSync?: import('./html-file-sync').HtmlSyncApi
   computers?: import('./computer-access').ComputerAccessApi
   controlPackage?: import('./control-package').ControlPackageApi

@@ -42,6 +42,18 @@ export async function resolveRegistryProfileMetadata(registry: ModelConnectionRe
   } catch { /* Missing credentials preserve preferences, not account validation. */ }
   const modelCapabilities: Record<string, ModelCapabilityMetadata> = {}
   const modelIds = new Set([...profile.models, ...Object.keys(profile.modelCapabilities ?? {})])
+  // The saved ChatGPT subscription list often predates the model that
+  // actually advertises Ultrafast. Keep that model in the runtime capability
+  // map without rewriting the user's saved model list.
+  if (catalog?.source === 'provider' && chatGptSubscriptionInScope(profile)) {
+    const known = new Set([...modelIds].map((model) => model.toLowerCase()))
+    for (const [rawId, live] of Object.entries(catalog.modelProfiles ?? {})) {
+      const id = rawId.trim()
+      if (!id || known.has(id.toLowerCase()) || !live?.serviceTiers?.includes('ultrafast')) continue
+      known.add(id.toLowerCase())
+      modelIds.add(id)
+    }
+  }
   for (const model of modelIds) {
     const stored = profile.modelCapabilities?.[model] ?? profile.modelCapabilities?.[model.toLowerCase()]
     const derived = registry['options'].modelCapabilities?.(model, profile)
@@ -111,4 +123,13 @@ export async function resolveRegistryDocumentMetadata(registry: ModelConnectionR
     }
   }))
   return { ...document, profiles }
+}
+
+function chatGptSubscriptionInScope(profile: StoredProfile): boolean {
+  const source = profile.presetSource?.trim().toLowerCase()
+  const id = profile.id.trim().toLowerCase()
+  // The account catalog is the entitlement, including when an older profile
+  // still has the pre-migration Codex URL. A renamed endpoint keeps its own
+  // catalog; only the ChatGPT subscription identity opts into this projection.
+  return source === 'codex' || (source === undefined && /^codex(?:-\d+)?$/u.test(id))
 }

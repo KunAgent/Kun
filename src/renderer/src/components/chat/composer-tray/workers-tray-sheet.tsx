@@ -1,6 +1,14 @@
 import { useCallback, type ReactElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertCircle, ArrowUpRight, AtSign, Bot, Check, ChevronRight, X } from 'lucide-react'
+import {
+  AlertCircle,
+  ArrowUpRight,
+  AtSign,
+  Check,
+  ChevronRight,
+  X
+} from 'lucide-react'
+import { KubaiBot as Bot } from '../../icons/kubai-main-icons'
 import {
   toggleTrayReference,
   useCanReferenceInComposer,

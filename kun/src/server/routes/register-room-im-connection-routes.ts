@@ -1,11 +1,15 @@
+import { describePersonalImLibrary, queryPersonalImKnowledge } from '../../knowledge/personal-im-knowledge.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { RoomRuntime } from '../../rooms/room-runtime.js'
 import { RoomIdSchema, type RoomMessage } from '../../contracts/rooms.js'
+import { ROOM_REMINDER_LIMITS, type RoomReminder } from '../../contracts/room-reminders.js'
+import type { RoomRunRecord } from '../../contracts/room-runs.js'
 import type { RoomRequestState } from '../../rooms/room-runtime-types.js'
 import { RoomStoreConflictError } from '../../rooms/room-store.js'
 import { imConnectionCard, activeImConnection, type AgentImConnection } from '../../rooms/room-im-connections.js'
 import { dispatchRoomContinuation } from '../../rooms/room-continuation-dispatch.js'
+import { reminderFireRequestId } from '../../rooms/room-reminder-execution.js'
 import { markRoomAppConnectionResumed, setRoomAppConnectionStatus } from '../../rooms/room-app-connections.js'
 import type { RouteContext } from '../router.js'
 import { readJsonBody } from '../read-json-body.js'
@@ -70,6 +74,51 @@ export function registerRoomImConnectionRoutes(add: Add): void {
       events: [{ roomId: params.roomId, kind: 'im.disconnected', payload: { id: row.id } }] })
     return { disconnected: true }
   }))
+  async function sources(rooms: RoomRuntime, roomId: string, connectionId: string, senderId?: string) {
+    const { value } = await activeImConnection(rooms, roomId, connectionId)
+    const store = rooms.deps.threadStore
+    if ((senderId !== undefined && senderId !== value.ownerId) || await isBoundGmailSensitiveRoom(store, roomId)) {
+      throw new RoomStoreConflictError('IM sources unavailable')
+    }
+    const threads = await store.list({ workbenchScope: 'work', limit: 100 })
+    const mounts = new Map<string, import('../../contracts/thread-knowledge.js').KnowledgeBaseMount>()
+    for (const thread of threads) {
+      if (!thread.knowledgeBases?.length || await isBoundGmailSensitiveHistory(store, thread.id)) continue
+      const current = await (store.getMetadata?.(thread.id) ?? store.get(thread.id))
+      if (!current || current.status === 'archived' || current.status === 'deleted' || current.roomContext) continue
+      for (const mount of current.knowledgeBases ?? []) {
+        const id = createHash('sha256').update(JSON.stringify([thread.id, mount.id, mount.root])).digest('hex')
+        mounts.set(id, mount)
+      }
+    }
+    return mounts
+  }
+  add('GET', route + '/libraries', async (rooms, _request, { params }) => {
+    const mounts = await sources(rooms, params.roomId, params.connectionId)
+    const libraries = []
+    for (const [id, mount] of mounts) libraries.push({ ...await describePersonalImLibrary(mount, rooms.deps.dataDir), id })
+    return { libraries }
+  })
+  add('POST', route + '/knowledge', async (rooms, request, { params }) => {
+    const { senderId, mountIds, query } = z.object({ senderId: z.string().min(1).max(256),
+      mountIds: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(8), query: z.string().trim().min(1).max(512) }).strict().parse(await body(request))
+    const resolve = async () => {
+      const mounts = await sources(rooms, params.roomId, params.connectionId, senderId)
+      return mountIds.map(id => {
+        const mount = mounts.get(id)
+        if (!mount) throw new RoomStoreConflictError('Source unavailable')
+        return mount
+      })
+    }
+    const selected = await resolve()
+    const answer = await queryPersonalImKnowledge(selected, query, rooms.deps.dataDir, async () => JSON.stringify(await resolve()) === JSON.stringify(selected))
+    return { ...answer, citations: answer.citations.map(ref => ({ ...ref, mountId: mountIds[selected.findIndex(m => m.id === ref.mountId)] })) }
+  })
+  add('POST', route + '/check', async (rooms, request, { params }) => {
+    const { senderId } = z.object({ senderId: z.string().min(1).max(256) }).strict().parse(await body(request))
+    const { value } = await activeImConnection(rooms, params.roomId, params.connectionId)
+    return { active: senderId === value.ownerId && !await isBoundGmailSensitiveRoom(rooms.deps.threadStore, params.roomId) }
+  })
   add('POST', route + '/messages', async (rooms, request, { params }) => {
     const input = z.object({ senderId: z.string().min(1).max(256), chatId: z.string().min(1).max(256),
       messageId: z.string().min(1).max(256), text: z.string().trim().min(1).max(16000) }).strict().parse(await body(request))
@@ -80,43 +129,125 @@ export function registerRoomImConnectionRoutes(add: Add): void {
       return rooms.service.send(params.roomId, { clientRequestId, body: input.text }, { clientSurface: 'im', imConnectionId: value.id })
     })
   })
-  add('GET', route + '/delivery', async (rooms, request, { params }) => {
-    await activeImConnection(rooms, params.roomId, params.connectionId)
-    if (await isBoundGmailSensitiveRoom(rooms.deps.threadStore, params.roomId)) {
-      throw new RoomStoreConflictError('Gmail conversation content cannot be delivered to an external messaging service')
+  add('GET', route + '/delivery', async (rooms, request, { params }) => rooms.exclusive(async () => {
+    const { roomId, connectionId } = params
+    const { store, threadStore } = rooms.deps
+    const { value: connection } = await activeImConnection(rooms, roomId, connectionId)
+    const assertRoomExportable = async () => {
+      if (await isBoundGmailSensitiveRoom(threadStore, roomId)) {
+        throw new RoomStoreConflictError('Gmail conversation content cannot be delivered to an external messaging service')
+      }
     }
+    await assertRoomExportable()
     const query = new URL(request.url).searchParams
     const cursor = z.coerce.number().int().nonnegative().parse(query.get('cursor') ?? 0)
-    const rows = await rooms.deps.store.list<RoomMessage>('message', { roomId: params.roomId,
-      afterSeq: cursor, order: 'asc', limit: 100 })
-    const messages: Array<{ id: string; text: string; hasAttachments: boolean; seq: number }> = []
+    const rows = await store.list<RoomMessage>('message', { roomId, afterSeq: cursor, order: 'asc', limit: 100 })
+    const messages: Array<{ id: string; text: string; hasAttachments: boolean; seq: number;
+      phase?: RoomMessage['deliveryPhase']; reminder?: boolean }> = []
+    const checkedThreads = new Map<string, boolean>()
+    const threadExportable = async (id?: string) => {
+      if (!id) return true
+      if (!checkedThreads.has(id)) checkedThreads.set(id, !await isBoundGmailSensitiveHistory(threadStore, id))
+      return checkedThreads.get(id)
+    }
+    const now = Date.now()
+    const readEligibleRoot = async (id: string) => {
+      const root = await store.get<RoomRequestState>('request', id)
+      // Only replies owed to this IM connection can leave the desktop.
+      if (!root || root.roomId !== roomId || root.value.clientSurface !== 'im' ||
+          root.value.imConnectionId !== connectionId || !await threadExportable(root.value.threadId)) return undefined
+      const wake = root.value.privateReminder
+      if (wake) {
+        if (id !== reminderFireRequestId(wake) || root.value.cancellationRequested ||
+            root.value.status === 'cancelled' || root.value.status === 'stopping') return undefined
+        const reminder = await store.get<RoomReminder>('room_reminder', wake.reminderId)
+        const age = now - Date.parse(wake.scheduledFor)
+        if (!reminder || reminder.roomId !== roomId || reminder.value.participantAgentId !== connection.agentId ||
+            reminder.value.clientSurface !== 'im' || reminder.value.imConnectionId !== connectionId ||
+            !['fired', 'scheduled'].includes(reminder.value.status) ||
+            (reminder.value.occurrence ?? (reminder.value.firedRequestId === id ? 1 : 0)) <= (wake.occurrence ?? 0) ||
+            (reminder.value.expiresAt && now >= Date.parse(reminder.value.expiresAt)) ||
+            !Number.isFinite(age) || age < 0 || Math.floor(age / 1000) > ROOM_REMINDER_LIMITS.maxLatenessSec) return undefined
+      }
+      return root
+    }
+    const roots = new Map<string, ReturnType<typeof readEligibleRoot>>()
+    const eligibleRoot = (id: string) => {
+      let root = roots.get(id)
+      if (!root) roots.set(id, root = readEligibleRoot(id))
+      return root
+    }
+    const messageSourceExportable = async (message: RoomMessage) => {
+      if (message.sourceRequestId && message.sourceRequestId !== message.rootRequestId) {
+        const source = await store.get<RoomRequestState>('request', message.sourceRequestId)
+        if (source && (source.roomId !== roomId || source.value.clientSurface !== 'im' ||
+            source.value.imConnectionId !== connectionId || !await threadExportable(source.value.threadId))) return false
+      }
+      const run = message.originRunId ? await store.get<RoomRunRecord>('room_run', message.originRunId) : null
+      return !run || (run.roomId === roomId && await threadExportable(run.value.threadId))
+    }
+    // Before a nonterminal bubble, check durable earlier messages, not the
+    // run's last-phase receipt (which can itself have been overwritten).
+    const lastPhase = new Map<string, 'progress' | 'final' | undefined>()
+    const phaseOf = (message: RoomMessage) => message.presentationKind ? undefined : message.deliveryPhase ?? 'final'
+    const phaseBefore = async (id: string, seq: number) => {
+      if (lastPhase.has(id)) return lastPhase.get(id)
+      let beforeSeq = seq
+      let phase: 'progress' | 'final' | undefined
+      for (;;) {
+        const previous = await store.list<RoomMessage>('message', { roomId, rootRequestId: id,
+          beforeSeq, status: 'final', order: 'desc', limit: 100 })
+        for (const { value } of previous) {
+          if (value.authorKind !== 'member') continue
+          const prior = phaseOf(value)
+          if ((prior !== 'final' && prior !== 'progress') || !await messageSourceExportable(value)) continue
+          if (prior === 'final') return 'final'
+          phase = prior
+        }
+        if (previous.length < 100) return phase
+        beforeSeq = previous.at(-1)!.seq
+      }
+    }
     for (const entry of rows) {
-      if (entry.value.authorKind !== 'member' || entry.value.status !== 'final' || !entry.value.rootRequestId) continue
-      const root = await rooms.deps.store.get<RoomRequestState>('request', entry.value.rootRequestId)
-      // Only replies owed to this IM connection can leave the desktop; GUI-only topics never do.
-      if (!root || root.roomId !== params.roomId || root.value.imConnectionId !== params.connectionId) continue
-      if (root.value.threadId && await isBoundGmailSensitiveHistory(rooms.deps.threadStore, root.value.threadId)) continue
-      const presentation = entry.value.presentationKind
-      if (presentation === 'setup') continue
-      const text = presentation === 'app_connection'
+      const message = entry.value
+      const rootId = message.rootRequestId
+      if (message.authorKind !== 'member' || message.status !== 'final' || !rootId ||
+          message.presentationKind === 'setup' || message.presentationKind === 'reminder') continue
+      const root = await eligibleRoot(rootId)
+      if (!root || !await messageSourceExportable(message)) continue
+      const phase = phaseOf(message)
+      if (phase === 'start' || phase === 'progress') {
+        const prior = await phaseBefore(rootId, entry.seq)
+        if (prior === 'final' || (prior === 'progress' && phase === 'start')) {
+          lastPhase.set(rootId, prior)
+          continue
+        }
+        lastPhase.set(rootId, phase === 'progress' ? 'progress' : prior)
+      } else if (phase === 'final') lastPhase.set(rootId, 'final')
+      const text = message.presentationKind === 'app_connection'
         ? 'Your Agent has a connection request. Open Kun to review it and continue official authorization; no new access has been granted.'
-        : presentation ? 'Your Agent has a task card or decision for you. Open this conversation in Kun to review it.' : entry.value.body
-      messages.push({ id: entry.id, text,
-        hasAttachments: entry.value.attachmentIds.length > 0 || Boolean(entry.value.references?.length), seq: entry.seq })
+        : message.presentationKind ? 'Your Agent has a task card or decision for you. Open this conversation in Kun to review it.' : message.body
+      messages.push({ id: entry.id, text, seq: entry.seq,
+        hasAttachments: !message.presentationKind && (message.attachmentIds.length > 0 || Boolean(message.references?.length)),
+        ...(phase ? { phase } : {}), ...(root.value.privateReminder ? { reminder: true } : {}) })
     }
-    const attention: string[] = []
-    const requests = await rooms.deps.store.list<RoomRequestState>('request', { roomId: params.roomId,
+    const attention = new Set<string>()
+    const requests = await store.list<RoomRequestState>('request', { roomId,
       status: ['pending', 'running', 'needs_input'], limit: 1000 })
-    for (const item of requests) {
-      if (item.value.imConnectionId !== params.connectionId) continue
-      for (const approval of rooms.deps.approvals.pending(item.value.threadId)) {
-        if (approval.turnId === item.value.turnId) attention.push('approval:' + approval.id)
+    for (const { value: item } of requests) {
+      if (item.imConnectionId !== connectionId || item.clientSurface !== 'im' || item.cancellationRequested ||
+          !await eligibleRoot(item.rootRequestId ?? item.id) || !await threadExportable(item.threadId)) continue
+      if (item.turnId) {
+        for (const approval of rooms.deps.approvals.pending(item.threadId)) {
+          if (approval.turnId === item.turnId) attention.add('approval:' + approval.id)
+        }
+        for (const input of rooms.deps.inputs.pending(item.threadId)) {
+          if (input.turnId === item.turnId) attention.add('input:' + input.id)
+        }
       }
-      for (const input of rooms.deps.inputs.pending(item.value.threadId)) {
-        if (input.turnId === item.value.turnId) attention.push('input:' + input.id)
-      }
-      if (item.value.status === 'needs_input') attention.push('request:' + item.id)
+      if (item.status === 'needs_input') attention.add('request:' + item.id)
     }
-    return { messages, cursor: rows.at(-1)?.seq ?? cursor, hasMore: rows.length === 100, attention }
-  })
+    await assertRoomExportable()
+    return { messages, cursor: rows.at(-1)?.seq ?? cursor, hasMore: rows.length === 100, attention: [...attention] }
+  }))
 }

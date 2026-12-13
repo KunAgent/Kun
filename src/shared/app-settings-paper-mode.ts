@@ -1,4 +1,4 @@
-import { compactStrings } from './app-settings-normalizers'
+import { compactStrings, compactWorkspacePaths } from './app-settings-normalizers'
 import type {
   WritePaperModeFeedV1,
   WritePaperModeSettingsPatchV1,
@@ -102,7 +102,7 @@ export function normalizeWritePaperModeSettings(
 ): WritePaperModeSettingsV1 {
   const defaults = defaultWritePaperModeSettings()
   const source = input ?? {}
-  const libraries = compactStrings(source.libraries).slice(0, PAPER_MODE_MAX_LIBRARIES)
+  const libraries = compactWorkspacePaths(source.libraries).slice(0, PAPER_MODE_MAX_LIBRARIES)
   const activeLibrary = typeof source.activeLibrary === 'string' ? source.activeLibrary.trim() : ''
   const translate = source.translate ?? {}
   const discover = source.discover ?? {}

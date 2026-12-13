@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import { harnessDisplayName } from '../../lib/harness-display-name'
 import type { WorkerRowData } from './worker-row-data'
 
 /**
@@ -125,32 +126,28 @@ export function previewLine(text: string | undefined, maxLength = 200): string {
   return cut ? `…${trimmed}` : trimmed
 }
 
-export function workerActivityText(row: WorkerRowData, t: TFunction): string {
-  const { kind } = workerStatus(row)
+export function workerActivityText(row: WorkerRowData, kind: WorkerStatusKind, t: TFunction): string {
+  const status = t(`workersStatus.${kind}`)
+  const detail = workerActivityDetail(row, kind, t)
+  return detail && detail !== status ? `${status} · ${detail}` : status
+}
+
+function workerActivityDetail(row: WorkerRowData, kind: WorkerStatusKind, t: TFunction): string {
   const activity = row.activityRow
   switch (kind) {
     case 'question':
-      return t('workersStatus.question')
     case 'approval':
-      return t('workersStatus.approval')
-    case 'failed': {
-      const reason = previewLine(row.lastMessagePreview)
-      return reason ? `${t('workersStatus.failed')} · ${reason}` : t('workersStatus.failed')
-    }
-    case 'working': {
-      if (activity?.currentTool) return workerToolActivity(activity.currentTool, t)
-      const note = previewLine(row.progressNote)
-      if (note) return note
-      if (activity?.phase) return t(`workersPhase.${activity.phase}`)
-      return t('workersStatus.working')
-    }
-    case 'waiting':
-      return previewLine(row.progressNote) || t('workersStatus.waiting')
     case 'released':
-      return t('workersStatus.released')
+      return ''
+    case 'failed':
+      return previewLine(row.lastMessagePreview)
+    case 'working':
+      if (activity?.currentTool) return workerToolActivity(activity.currentTool, t)
+      return previewLine(row.progressNote) || (activity?.phase ? t(`workersPhase.${activity.phase}`) : '')
+    case 'waiting':
+      return previewLine(row.progressNote)
     default:
-      return previewLine(row.progressNote) || previewLine(row.lastMessagePreview) ||
-        t(kind === 'done' ? 'workersStatus.done' : 'workersStatus.idle')
+      return previewLine(row.progressNote) || previewLine(row.lastMessagePreview)
   }
 }
 
@@ -198,11 +195,14 @@ export function workerTimeLabel(row: WorkerRowData, now: number, t: TFunction): 
   return workerIsLive(row) ? formatWorkerClock(now - since) : formatWorkerAgo(now - since, t)
 }
 
-/** Harness · model · tokens, skipping whatever the worker does not report. */
+export function workerEngineName(row: WorkerRowData): string | undefined {
+  const id = row.harnessId?.trim() || row.activityRow?.harnessId?.trim()
+  return id ? harnessDisplayName(id) : undefined
+}
+
+/** Model · tokens; the engine is displayed separately. */
 export function workerMetaParts(row: WorkerRowData): string[] {
   const parts: string[] = []
-  const harness = row.harnessId ?? row.activityRow?.harnessId
-  if (harness) parts.push(harness === 'kun' ? 'Kun' : harness)
   if (row.model) parts.push(row.model)
   if (typeof row.totalTokens === 'number' && row.totalTokens > 0) {
     parts.push(`${formatWorkerTokens(row.totalTokens)} tok`)

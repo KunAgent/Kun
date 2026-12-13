@@ -1,6 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlarmClock, AlertCircle, Check, ChevronDown, CircleStop, Clock, Code, ExternalLink, Eye, FilePen, FilePlus, KanbanSquare, Loader2, Play, RotateCcw, ShieldAlert } from 'lucide-react'
+import {
+  AlarmClock,
+  AlertCircle,
+  Check,
+  ChevronDown,
+  CircleStop,
+  ExternalLink,
+  KanbanSquare,
+  Loader2,
+  Play,
+  RotateCcw,
+  ShieldAlert
+} from 'lucide-react'
+import {
+  KubaiClock as Clock,
+  KubaiCode as Code,
+  KubaiEye as Eye,
+  KubaiFileDiff as FilePen,
+  KubaiFilePlus as FilePlus
+} from '../icons/kubai-main-icons'
 import type { Room, RoomMessage, WorkbenchLinkEntry, WorkbenchLinkKind } from '@shared/rooms-api'
 import { workbenchClient } from './workbench-client'
 import { openWorkbenchLinkTarget, workbenchOpenTarget } from './workbench-navigation'
@@ -13,6 +32,10 @@ import { WorkbenchSeriesRuns } from './WorkbenchSeriesRuns'
 import { RoomPopover } from './RoomPopover'
 import { AgentDispatchIntentControls } from '../chat/AgentDispatchIntentControls'
 import { agentDispatchClient, publishAgentDispatchIntent } from '../../agent/agent-dispatch-client'
+import { taskWorkspacePathUnavailable } from '@shared/task-workspace'
+import { useTaskWorktreeRecord } from '../use-task-worktree-record'
+import { TaskWorkspaceRetention } from '../TaskWorkspaceRetention'
+import { TaskWorkspaceHistory } from '../TaskWorkspaceHistory'
 import './rooms-workbench.css'
 
 const KIND_ICON: Record<WorkbenchLinkKind, typeof Code> = {
@@ -59,6 +82,9 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
   const [noteDone, setNoteDone] = useState(false)
   const [now, setNow] = useState(Date.now)
   const busyRef = useRef(false)
+  const threadId = link?.threadId
+  const taskWorkspace = useTaskWorktreeRecord(['code_task', 'schedule_series'].includes(link?.kind ?? '') ? threadId : undefined, link?.status)
+  const [historyFor, setHistoryFor] = useState<string>()
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     if (!linkId) return
@@ -114,15 +140,17 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
   if (!link) return <section className="rooms-workbench-card" aria-busy="true"><p>{message.body}</p></section>
 
   const { request, status, kind } = link
+  const reconnecting = status === 'waiting' && link.waitReason === 'disconnect'
   const Icon = KIND_ICON[kind]
   const project = basename(request.workspaceRoot)
-  const opens = workbenchOpenTarget(link)
+  const opens = taskWorkspace && taskWorkspacePathUnavailable(taskWorkspace) ? null : workbenchOpenTarget(link)
   const longRunning = kind === 'code_task' || kind === 'work_task' || kind === 'schedule_series'
   const permissionCeiling = link.dispatchAuthority ? kunToolPermissionModeFromSettings(link.dispatchAuthority) :
     room.privateExecutionPolicy ? kunToolPermissionModeFromSettings(room.privateExecutionPolicy) : 'ask-for-approval'
   const codeTask = kind === 'code_task' || kind === 'schedule_series'
   const invalidDraft = editing && (!draft?.title.trim() || !workbenchModelComplete(draft?.execution.model))
-  const showsOptions = longRunning && ['awaiting_confirmation', 'scheduled', 'active', 'paused'].includes(status)
+  const patrol = link.origin.kind === 'user' && link.origin.action === 'github_patrol'
+  const showsOptions = !patrol && longRunning && ['awaiting_confirmation', 'scheduled', 'active', 'paused'].includes(status)
   const resultText = link.result?.finalExcerpt?.trim() || link.result?.summary || ''
   const resultCollapsible = resultText.length > 450 || resultText.split('\n').length > 5
   const goal = request.goal && kind !== 'work_document' && kind !== 'work_edit' ? plainText(request.goal) : ''
@@ -157,6 +185,7 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
     setDraft(null)
   })
   const confirm = () => act(async () => {
+    if (patrol) return workbenchClient.confirm(link)
     const chosen = draft ?? initialWorkbenchTaskDraft(request)
     const edits = { title: chosen.title.trim() || request.title, goal: chosen.goal.trim(),
       ...(kind === 'code_task' || kind === 'schedule_series' ? { isolation: chosen.isolation } : {}),
@@ -177,7 +206,7 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
         {status === 'needs_attention' ? <ShieldAlert size={12} aria-hidden="true" /> : null}
         {status === 'completed' ? <Check size={12} aria-hidden="true" /> : null}
         {status === 'failed' || status === 'recovery_required' ? <AlertCircle size={12} aria-hidden="true" /> : null}
-        {link.dispatchIntentId && status === 'awaiting_confirmation' ? null : t(`roomsWorkbenchStatus_${status}`)}
+        {link.dispatchIntentId && status === 'awaiting_confirmation' ? null : t(reconnecting ? 'roomsWorkbenchReconnectPending' : `roomsWorkbenchStatus_${status}`)}
       </span>
     </header>
     {editing && draft ? <div className="rooms-workbench-edit">
@@ -224,7 +253,9 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
     {status === 'waiting' && link.waitUntil ? <p className="rooms-workbench-waiting" role="status">
       <Clock size={14} aria-hidden="true" />
       <span>
-        <strong>{t('roomsWorkbenchWaitingUntil', { time: new Date(link.waitUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</strong>
+        <strong>{t(reconnecting ? 'roomsWorkbenchReconnectAt' : 'roomsWorkbenchWaitingUntil', {
+          time: new Date(link.waitUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: reconnecting ? '2-digit' : undefined })
+        })}</strong>
         {link.waitDetail ? ` · ${link.waitDetail}` : ''}
       </span>
     </p> : null}
@@ -327,5 +358,13 @@ export function RoomWorkbenchTaskCard({ room, message }: { room: Room; message: 
         onClick={() => void openWorkbenchLinkTarget(link).catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))}>
         <ExternalLink size={14} />{t(opens === 'code' ? 'roomsWorkbenchOpenCode' : opens === 'board' ? 'roomsWorkbenchOpenBoard' : 'roomsWorkbenchOpenWork')}</button> : null}
     </div>
+    {taskWorkspace && threadId ? (
+      <>
+        <TaskWorkspaceRetention key={taskWorkspace.workspaceId} record={taskWorkspace}
+          onViewHistory={() => setHistoryFor(historyFor === taskWorkspace.workspaceId ? undefined : taskWorkspace.workspaceId)} />
+        {historyFor === taskWorkspace.workspaceId ? <TaskWorkspaceHistory key={historyFor}
+          projectPath={taskWorkspace.repositoryRoot || taskWorkspace.sourceRoot} readOnly /> : null}
+      </>
+    ) : null}
   </section>
 }

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BellOff, BellRing, Pause, Play } from 'lucide-react'
+import { BellOff, Pause, Play } from 'lucide-react'
+import { KubaiBellRing as BellRing } from '../icons/kubai-main-icons'
 import type { Room, RoomReminderEntry } from '@shared/rooms-api'
 import { useAgentResource } from './agent-client'
 import { roomsClient, roomPath } from './rooms-client'

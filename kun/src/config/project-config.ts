@@ -16,6 +16,7 @@ import {
   McpOAuthConfig,
   McpTransportKind
 } from '../contracts/capabilities.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 export const KUN_PROJECT_CONFIG_RELATIVE_PATH = '.kun/project.json'
 export const KUN_PROJECT_CONFIG_VERSION = 1
@@ -496,6 +497,3 @@ function isSameOrInside(parent: string, target: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

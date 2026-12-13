@@ -1,7 +1,6 @@
 /**
- * Review-comment re-anchoring. Pure function shared with
- * `src/shared/review-anchor.ts` — keep both copies byte-identical; behavior
- * is pinned by `kun/src/ade/__fixtures__/review-anchor.json`.
+ * Review-comment re-anchoring. Re-exported by `src/shared/review-anchor.ts`;
+ * behavior is pinned by `kun/src/ade/__fixtures__/review-anchor.json`.
  */
 
 export type ReviewAnchor = {

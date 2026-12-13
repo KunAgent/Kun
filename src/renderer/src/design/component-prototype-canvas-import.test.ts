@@ -19,7 +19,6 @@ const prototype: ComponentPrototypeMetadata = {
 const PROTOTYPE_HTML = '<!doctype html><html><body><button>Pick a date</button></body></html>'
 
 type ReadRequest = { path: string; workspaceRoot?: string }
-type WriteRequest = { path: string; workspaceRoot?: string; content: string }
 
 function resetDesignStore(): void {
   useDesignWorkspaceStore.setState({

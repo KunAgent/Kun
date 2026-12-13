@@ -1,18 +1,7 @@
 import type { ScheduledTaskHarnessV1 } from './schedule-task-harness'
-import type { AppLocale } from './app-locales'
-import type { GuiUpdateChannel } from './gui-update'
-import type { KeyboardShortcutsConfigV1 } from './keyboard-shortcuts'
 import type { LocalWhisperDownloadSourceId } from './local-whisper'
 import type { LocalSanottsDownloadSourceId } from './local-sanotts'
 import type { LocalSanottsVoiceSetting } from './local-sanotts-voices'
-import type {
-  ApprovalPolicy,
-  ApprovalReviewer,
-  SandboxMode
-} from '../../kun/src/contracts/policy.js'
-import type { ComputerUseMode } from '../../kun/src/contracts/capabilities.js'
-import type { BrowserUseMode } from './browser-use'
-import type { ModelEndpointFormat } from '../../kun/src/contracts/model-endpoint-format.js'
 import type { ToolOutputLimitsConfig } from '../../kun/src/contracts/tool-output-limits.js'
 import type { KunGitHubMcpSettingsPatchV1 } from './github-mcp-authorization'
 import type { KunColabSettingsPatchV1 } from './app-settings-colab'
@@ -133,6 +122,12 @@ export type KunTextToSpeechSettingsV1 = {
   /** Default output audio format such as mp3 or wav. */
   format: string
   timeoutMs: number
+}
+
+export type KunComposerPredictionSettingsV1 = {
+  enabled: boolean
+  providerId: string
+  model: string
 }
 
 export type KunPromptOptimizationSettingsV1 = {
@@ -317,9 +312,6 @@ export type KunSettingsEnvelopeV1 = {
   kun: KunRuntimeSettingsV1
 }
 
-/** @deprecated Use `KunSettingsEnvelopeV1`. */
-export type AgentRuntimeSettingsMapV1 = KunSettingsEnvelopeV1
-
 export type KunRuntimeTuningSettingsPatchV1 = {
   defaultsVersion?: number
   maxConcurrentTurns?: number
@@ -388,7 +380,7 @@ export type KunWorktreeSettingsPatchV1 = {
 export type KunRuntimeSettingsPatchV1 = Partial<
   Omit<
     KunRuntimeSettingsV1,
-    'mcpSearch' | 'githubMcp' | 'projectConfig' | 'storage' | 'contextCompaction' | 'runtimeTuning' | 'llmDebug' | 'tokenEconomy' | 'toolOutputLimits' | 'imageGeneration' | 'speechToText' | 'speak' | 'textToSpeech' | 'promptOptimization' | 'musicGeneration' | 'videoGeneration' | 'instructions' | 'computerUse' | 'browserUse' | 'quality' | 'modelProfiles' | 'subagents' | 'graph' | 'planExecution' | 'colab' | 'fastContext' | 'lab' | 'harnesses' | 'ade' | 'worktrees'
+    'mcpSearch' | 'githubMcp' | 'projectConfig' | 'storage' | 'contextCompaction' | 'runtimeTuning' | 'llmDebug' | 'tokenEconomy' | 'toolOutputLimits' | 'imageGeneration' | 'speechToText' | 'speak' | 'textToSpeech' | 'composerPrediction' | 'promptOptimization' | 'musicGeneration' | 'videoGeneration' | 'instructions' | 'computerUse' | 'browserUse' | 'quality' | 'modelProfiles' | 'subagents' | 'graph' | 'planExecution' | 'colab' | 'fastContext' | 'lab' | 'harnesses' | 'ade' | 'worktrees'
   >
 > & {
   mcpSearch?: Partial<KunMcpSearchSettingsV1>
@@ -404,6 +396,7 @@ export type KunRuntimeSettingsPatchV1 = Partial<
   speechToText?: Partial<KunSpeechToTextSettingsV1>
   speak?: Partial<KunSpeakSettingsV1>
   textToSpeech?: Partial<KunTextToSpeechSettingsV1>
+  composerPrediction?: Partial<KunComposerPredictionSettingsV1>
   promptOptimization?: Partial<KunPromptOptimizationSettingsV1>
   musicGeneration?: Partial<KunMusicGenerationSettingsV1>
   videoGeneration?: Partial<KunVideoGenerationSettingsV1>

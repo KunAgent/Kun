@@ -1,95 +1,22 @@
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
 import { ExtensionMediaHandleService } from './extension-media-handle-service.js'
 import {
   EXTENSION_MEDIA_INPUT_FORMAT_WHITELIST,
-  EXTENSION_MEDIA_INPUT_PROTOCOL_WHITELIST,
-  ExtensionMediaProcessService,
-  runBoundedProcess
+  EXTENSION_MEDIA_INPUT_PROTOCOL_WHITELIST
 } from './extension-media-process-service.js'
 import {
-  ExtensionMediaFfmpegService,
   validateAndSubstituteFfmpegArguments
 } from './extension-media-ffmpeg-service.js'
 
 const roots: string[] = []
 
-const MEDIA_PROCESS_TEST_TIMEOUT_MS = 15_000
-
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
-
-async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'kun-media-ffmpeg-'))
-  roots.push(root)
-  const workspace = join(root, 'workspace')
-  const dataDir = join(root, 'data')
-  const bin = join(root, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
-  await mkdir(join(workspace, 'exports'), { recursive: true })
-  await writeFile(join(workspace, 'clip.mp4'), Buffer.from('source-video'))
-  await writeFile(bin, `#!/usr/bin/env node
-const fs = require('node:fs')
-if (process.argv.includes('-version')) {
-  process.stdout.write('ffmpeg version 7.1-test\\n')
-  process.exit(0)
-}
-const target = process.argv.at(-1)
-fs.writeFileSync(target, Buffer.from('rendered-video'))
-process.stdout.write('frame=12\\nout_time_us=1250000\\ntotal_size=14\\nspeed=2.5x\\nprogress=end\\n')
-`)
-  if (process.platform !== 'win32') await chmod(bin, 0o755)
-  const principal: ExtensionPrincipal = {
-    extensionId: 'acme.video',
-    extensionVersion: '1.0.0',
-    permissions: [
-      'media.read',
-      'media.process',
-      'media.export',
-      'workspace.read',
-      'workspace.write'
-    ],
-    workspaceRoots: [workspace],
-    workspaceTrusted: true
-  }
-  const handles = new ExtensionMediaHandleService({ dataDir })
-  const input = await handles.register(principal, {
-    workspaceRoot: workspace,
-    path: 'clip.mp4',
-    mode: 'read',
-    source: 'workspace'
-  })
-  const output = await handles.register(principal, {
-    workspaceRoot: workspace,
-    path: 'exports/final.mp4',
-    mode: 'write',
-    source: 'workspace'
-  })
-  const processes = new ExtensionMediaProcessService({
-    handleService: handles,
-    ffmpegPath: bin,
-    pathEnv: process.env.PATH,
-    processRunner: (_executable, args, options) =>
-      runBoundedProcess(process.execPath, [bin, ...args], options)
-  })
-  const ffmpeg = new ExtensionMediaFfmpegService({ handleService: handles, processService: processes })
-  return {
-    root,
-    workspace,
-    dataDir,
-    bin,
-    principal,
-    handles,
-    input,
-    output,
-    ffmpeg,
-    processRunner: (_executable: string, args: string[], options: Parameters<typeof runBoundedProcess>[2]) =>
-      runBoundedProcess(process.execPath, [bin, ...args], options)
-  }
-}
 
 describe('validateAndSubstituteFfmpegArguments', () => {
   it('substitutes only exact declared resource placeholders', () => {
@@ -243,7 +170,24 @@ describe('validateAndSubstituteFfmpegArguments', () => {
       ['-i', '{{input:source}}', '-pass', '1', '{{output:video}}'],
       ['-i', '{{input:source}}', '-passlogfile:v', '{{output:video}}'],
       ['-i', '{{input:source}}', '-dump_attachment:t:0', '{{output:video}}'],
-      ['-i', '{{input:source}}', '-hls_segment_filename', '{{output:video}}']
+      ['-i', '{{input:source}}', '-hls_segment_filename', '{{output:video}}'],
+      // Double quotes are not quote delimiters in FFmpeg av_get_token().
+      ['-i', '{{input:source}}', '-vf', 'drawtext=text="a,movie=/etc/passwd":expansion=none', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'drawtext=text="a:fontfile=/etc/passwd":expansion=none', '{{output:video}}'],
+      // Inside single quotes, FFmpeg treats backslashes literally (never escaping quotes).
+      ['-i', '{{input:source}}', '-vf', "drawtext=text='a\\',movie=/etc/passwd:expansion=none", '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', "drawtext=text=\\'a\\\\\\':fontfile=/etc/passwd:expansion=none", '{{output:video}}'],
+      // Filtergraph unescaping peels single quotes without collapsing backslashes inside them.
+      ['-i', '{{input:source}}', '-vf', "drawtext=text='a\\\\':fontfile=/etc/passwd:expansion=none", '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', "drawtext=text='a:fontfile=/etc/passwd':expansion=none", '{{output:video}}'],
+      // FFmpeg 7+/8+ `/option=<filepath>` file-loading syntax across allowlisted filters.
+      ['-i', '{{input:source}}', '-vf', 'scale=/w=/etc/passwd:h=720', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'scale=1280:/h=/etc/passwd[out]', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', "scale='/w'=/etc/passwd", '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'scale=\\/w=/etc/passwd', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'scale=\\\\/w=/etc/passwd', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'drawtext=/text=/etc/passwd:expansion=none', '{{output:video}}'],
+      ['-i', '{{input:source}}', '-vf', 'eq=/brightness=/etc/passwd', '{{output:video}}']
     ])('rejects undeclared paths, protocols, response files, and Host-reserved options', (...args) => {
       expect(() => validateAndSubstituteFfmpegArguments(
         args,
@@ -251,4 +195,60 @@ describe('validateAndSubstituteFfmpegArguments', () => {
         { video: '/host/.staging.mp4' }
       )).toThrow()
     })
+
+  it('strips unquoted trailing pad labels before filter and option validation', () => {
+    expect(() => validateAndSubstituteFfmpegArguments(
+      ['-i', '{{input:source}}', '-filter_complex', '[0:v]null[out]', '-map', '[out]', '{{output:video}}'],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+    expect(() => validateAndSubstituteFfmpegArguments(
+      [
+        '-i', '{{input:source}}',
+        '-filter_complex', '[0:v]drawtext=text=Hello:expansion=none[out]',
+        '-map', '[out]', '{{output:video}}'
+      ],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+    expect(() => validateAndSubstituteFfmpegArguments(
+      [
+        '-i', '{{input:source}}',
+        '-vf', "drawtext=text='hello [world]':expansion=none",
+        '{{output:video}}'
+      ],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+  })
+
+  it('accepts valid FFmpeg single-quoted escapes and literal double quotes in drawtext', () => {
+    expect(() => validateAndSubstituteFfmpegArguments(
+      [
+        '-i', '{{input:source}}',
+        '-vf', 'drawtext=text=He said "hello":expansion=none',
+        '{{output:video}}'
+      ],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+    expect(() => validateAndSubstituteFfmpegArguments(
+      [
+        '-i', '{{input:source}}',
+        '-vf', "drawtext=text='a\\:b':font='Kun Sans':expansion=none",
+        '{{output:video}}'
+      ],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+    expect(() => validateAndSubstituteFfmpegArguments(
+      [
+        '-i', '{{input:source}}',
+        '-vf', "drawtext=text=\\'a:b\\':expansion=none",
+        '{{output:video}}'
+      ],
+      { source: '/host/source.mp4' },
+      { video: '/host/.staging.mp4' }
+    )).not.toThrow()
+  })
 })

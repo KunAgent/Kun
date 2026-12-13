@@ -196,4 +196,3 @@ export function useSideConversationAttachments(input: {
   }
 }
 
-export type SideConversationAttachmentsState = ReturnType<typeof useSideConversationAttachments>

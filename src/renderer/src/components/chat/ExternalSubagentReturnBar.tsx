@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CornerUpLeft, Lock } from 'lucide-react'
+import { CornerUpLeft } from 'lucide-react'
+import { KubaiLockKeyhole as Lock } from '../icons/kubai-main-icons'
 
 /**
  * Replaces the composer while viewing an external Agent's subagent: the side

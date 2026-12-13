@@ -232,4 +232,3 @@ export class ElectronDesktopCapture implements DesktopCapturePort {
 export function displayFingerprint(display: Electron.Display) {
   return JSON.stringify([display.id, display.bounds, display.scaleFactor, display.rotation])
 }
-export const currentDesktopDisplays = () => screen.getAllDisplays()

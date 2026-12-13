@@ -191,6 +191,7 @@ export function ArtifactChatPanel({ artifact, host, session, binding, onClose, c
             ) : null}
             <FloatingComposer
               variant="compact"
+              predictionContext={{ threadId: showing ? threadId : null, blocks: host.blocks }}
               agentSwitcher
               workspaceRootOverride={artifact.workspaceRoot}
               input={composerInput}

@@ -1,5 +1,6 @@
 import type { DomSourceBindingMatch, DomSourceSnapshot } from '../code-binding/dom-source-adapter'
 import { invocationInputRecord, type DesignToolInvocation } from './protocol-types'
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export type BindCodeInput = {
   selectedIds?: string[]
@@ -15,10 +16,6 @@ function stringArray(value: unknown): string[] | undefined {
     .map((item) => item.trim())
     .filter(Boolean)
   return ids.length > 0 ? ids : undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
 }
 
 function domMatch(value: unknown): DomSourceBindingMatch | null {

@@ -296,3 +296,151 @@
 .rooms-workspace[data-rooms-workspace][data-private-chat] .rooms-unread-boundary::after {
   opacity: 0.28;
 }
+
+.room-turn-memory-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 6px;
+}
+.room-turn-memory-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--ds-accent) 26%, var(--ds-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-accent) 5%, var(--ds-surface-card));
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+.room-turn-memory-pill > svg:first-child {
+  flex: none;
+  color: var(--ds-accent);
+}
+.room-turn-memory-pill:hover,
+.room-turn-memory-pill.is-open {
+  border-color: color-mix(in srgb, var(--ds-accent) 45%, var(--ds-border));
+  background: color-mix(in srgb, var(--ds-accent) 10%, var(--ds-surface-card));
+  color: var(--ds-text);
+}
+.room-turn-memory-chevron {
+  transition: transform .15s ease;
+}
+.room-turn-memory-pill[aria-expanded='true'] .room-turn-memory-chevron {
+  transform: rotate(90deg);
+}
+.room-turn-memory-card {
+  width: min(36rem, 100%);
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: 12px;
+  background: var(--ds-surface-card);
+  font-size: 12.5px;
+}
+.room-turn-memory-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: var(--ds-text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.room-turn-memory-journal {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--ds-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.room-turn-memory-journal:hover {
+  text-decoration: underline;
+}
+.room-turn-memory-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.room-turn-memory-item {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--ds-surface-subtle);
+}
+.room-turn-memory-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.room-turn-memory-kind {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ds-surface-card);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-muted);
+  font-size: 10.5px;
+}
+.room-turn-memory-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--ds-text-muted);
+}
+.room-turn-memory-edit:hover {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+.room-turn-memory-body {
+  margin: 0;
+  color: var(--ds-text);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.room-turn-memory-muted {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+.room-turn-memory-editor {
+  display: grid;
+  gap: 6px;
+}
+.room-turn-memory-editor textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  background: var(--ds-bg-main);
+  color: var(--ds-text);
+  font-size: 12.5px;
+  resize: vertical;
+}
+.room-turn-memory-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.room-turn-memory-editor-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--ds-border);
+  border-radius: 7px;
+  background: var(--ds-surface-card);
+  font-size: 11.5px;
+}

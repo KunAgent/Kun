@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
+import { KubaiAlertTriangle as AlertTriangle } from '../icons/kubai-main-icons'
 import type { GitTurnUndoPreflight } from '@shared/git-turn-undo'
 import { isTurnUndoAvailable, preflightTurnUndoRange } from '../../store/turn-undo-store'
 import { buildTurnUndoTarget } from '../../store/turn-undo-target'

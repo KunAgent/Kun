@@ -1,175 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
-import {
-  defaultClawSettings,
-  defaultDesignSettings,
-  defaultKeyboardShortcuts,
-  defaultKunRuntimeSettings,
-  defaultModelProviderSettings,
-  defaultScheduleSettings,
-  defaultWorkflowSettings,
-  defaultWriteSettings,
-  defaultTerminalSettings, defaultRemoteAccessSettings,
-  type AppSettingsV1,
-  type ClawImChannelV1,
-  type ClawImConversationV1,
-  type ModelProviderProfileV1
-} from '../shared/app-settings'
+import { describe, expect, it, vi } from 'vitest'
+import type { AppSettingsV1, ClawImChannelV1, ClawImConversationV1 } from '../shared/app-settings'
 import { createClawRuntime } from './claw-runtime'
-import type { RuntimeRequestFn } from './claw-runtime-helpers'
+import { buildChannel, buildSettings } from './claw-runtime.test-support'
 
-function buildSettings(): AppSettingsV1 {
-  return {
-    version: 1,
-    locale: 'en',
-    theme: 'system',
-    uiFontScale: 0.82,
-    chatContentMaxWidthPx: 896,
-    composerSendKey: 'enter',
-    provider: defaultModelProviderSettings(),
-    agents: {
-      kun: defaultKunRuntimeSettings()
-    },
-    workspaceRoot: '/tmp/workspace',
-    conversationWorkspaceRoot: '~/Documents/Kun',
-    log: { enabled: true, retentionDays: 7 },
-    checkpointCleanup: { createEnabled: false, enabled: false, intervalDays: 3 },
-    notifications: { turnComplete: true },
-    appBehavior: { openAtLogin: false, startMinimized: false, closeToTray: false },
-    keyboardShortcuts: defaultKeyboardShortcuts(),
-    write: defaultWriteSettings(),
-    schedule: defaultScheduleSettings(),
-    workflow: defaultWorkflowSettings(),
-    design: defaultDesignSettings(),
-    claw: {
-      ...defaultClawSettings(),
-      enabled: true,
-      tasks: [
-        {
-          id: 'task_1',
-          title: 'Task 1',
-          enabled: true,
-          prompt: 'Summarize changes',
-          workspaceRoot: '/tmp/workspace',
-          clawChannelId: '',
-          model: 'auto',
-          reasoningEffort: 'medium',
-          mode: 'agent',
-          schedule: { kind: 'manual', everyMinutes: 60, timeOfDay: '09:00', atTime: '' },
-          createdAt: '2026-06-02T00:00:00.000Z',
-          updatedAt: '2026-06-02T00:00:00.000Z',
-          lastRunAt: '',
-          nextRunAt: '',
-          lastStatus: 'idle',
-          lastMessage: '',
-          lastThreadId: ''
-        }
-      ]
-    },
-    terminal: defaultTerminalSettings(), remote: defaultRemoteAccessSettings(),
-    guiUpdate: { channel: 'stable' },
-    codePromptPrefix: '',
-    chatWelcomeMessage: '',
-    codeAgentPresets: [],
-    disabledSkillIds: []
-  }
-}
-
-function expectImRuntimePrompt(prompt: string | undefined, userText: string): void {
-  expect(prompt).toContain('<kun_im_context>')
-  expect(prompt).toContain('<interactive_gui_input_available>false</interactive_gui_input_available>')
-  expect(prompt).toContain('<user_message><![CDATA[')
-  expect(prompt).toContain(userText)
-  expect(prompt).toContain(']]></user_message>')
-}
-
-function buildConversation(overrides: Partial<ClawImConversationV1> = {}): ClawImConversationV1 {
-  return {
-    id: 'conv_1',
-    chatId: 'oc_chat_a',
-    remoteThreadId: '',
-    latestMessageId: 'om_previous',
-    senderId: 'ou_1',
-    senderName: 'Alice',
-    localThreadId: 'thr_old',
-    workspaceRoot: '/tmp/workspace/conversations/oc_chat_a',
-    createdAt: '2026-06-02T00:00:00.000Z',
-    updatedAt: '2026-06-02T00:00:00.000Z',
-    ...overrides
-  }
-}
-
-function buildChannel(overrides: Partial<ClawImChannelV1> = {}): ClawImChannelV1 {
-  return {
-    id: 'channel_1',
-    provider: 'feishu' as const,
-    label: 'Phone',
-    enabled: true,
-    model: 'auto',
-    threadId: 'thr_old',
-    workspaceRoot: '/tmp/workspace',
-    agentProfile: {
-      name: 'kun',
-      description: '',
-      identity: '',
-      personality: '',
-      userContext: '',
-      replyRules: ''
-    },
-    conversations: [],
-    // Most tests model an already-greeted channel; welcome tests reset
-    // this to '' to exercise the first-contact intro.
-    welcomeSentAt: '2026-06-02T00:00:00.000Z',
-    createdAt: '2026-06-02T00:00:00.000Z',
-    updatedAt: '2026-06-02T00:00:00.000Z',
-    ...overrides
-  }
-}
-
-function buildModelProvider(overrides: Partial<ModelProviderProfileV1> = {}): ModelProviderProfileV1 {
-  return {
-    id: 'minimax',
-    name: 'MiniMax',
-    apiKey: 'sk-minimax',
-    baseUrl: 'https://api.minimaxi.com/anthropic',
-    endpointFormat: 'messages',
-    useProxy: false,
-    models: ['MiniMax-M3', 'MiniMax-M2.7'],
-    modelProfiles: {},
-    ...overrides
-  }
-}
-function mutableSettingsStore(initialSettings: AppSettingsV1): {
-  current: () => AppSettingsV1
-  store: {
-    load: ReturnType<typeof vi.fn>
-    patch: ReturnType<typeof vi.fn>
-  }
-} {
-  let currentSettings = initialSettings
-  const store = {
-    load: vi.fn(async () => currentSettings),
-    patch: vi.fn(async (partial: Partial<AppSettingsV1>) => {
-      currentSettings = {
-        ...currentSettings,
-        ...partial,
-        claw: partial.claw
-          ? {
-              ...currentSettings.claw,
-              ...partial.claw,
-              im: partial.claw.im
-                ? { ...currentSettings.claw.im, ...partial.claw.im }
-                : currentSettings.claw.im
-            }
-          : currentSettings.claw
-      }
-      return currentSettings
-    })
-  }
-  return { current: () => currentSettings, store }
-}
 describe('ClawRuntime', () => {
   it('repairs legacy Feishu conversation workspaces created from an empty channel root', () => {
     const settings = buildSettings()
@@ -231,6 +64,8 @@ describe('ClawRuntime', () => {
   it('delegates reminder creation to Schedule without writing claw tasks', async () => {
     const settings = buildSettings()
     settings.claw.im.enabled = true
+    settings.claw.im.secret = 'test-secret'
+    settings.claw.channels = [buildChannel({ provider: 'weixin', workspaceRoot: settings.workspaceRoot })]
     const store = {
       load: vi.fn(async () => settings),
       patch: vi.fn(async () => settings)
@@ -248,11 +83,11 @@ describe('ClawRuntime', () => {
       logError: () => undefined,
       createScheduledTaskFromText
     })
-    const body = JSON.stringify({ text: 'Remind me tomorrow to ship the review.' })
+    const body = JSON.stringify({ provider: 'weixin', chatId: 'wx_1', senderId: 'wx_1', messageId: 'msg_1', text: 'Remind me tomorrow to ship the review.' })
     const req = {
       method: 'POST',
       url: settings.claw.im.path,
-      headers: {},
+      headers: { authorization: 'Bearer test-secret' },
       async *[Symbol.asyncIterator]() {
         yield Buffer.from(body)
       }
@@ -280,12 +115,12 @@ describe('ClawRuntime', () => {
     })
     expect(createScheduledTaskFromText).toHaveBeenCalledWith('Remind me tomorrow to ship the review.', {
       workspaceRoot: settings.workspaceRoot,
-      clawChannelId: null,
+      clawChannelId: 'channel_1',
       providerId: 'deepseek',
       modelHint: 'deepseek-v4-flash',
       mode: settings.claw.im.mode
     })
-    expect(store.patch).not.toHaveBeenCalled()
+    expect(store.patch).not.toHaveBeenCalledWith(expect.objectContaining({ claw: expect.objectContaining({ tasks: expect.anything() }) }))
     expect(settings.claw.tasks).toHaveLength(1)
   })
 

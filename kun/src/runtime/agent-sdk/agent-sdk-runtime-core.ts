@@ -25,8 +25,7 @@ import {
   AgentSdkProtocolError,
   userMessageStream,
   type SdkRuntimeDeps,
-  type SdkTurnContext,
-  type TurnStatus
+  type SdkTurnContext
 } from './agent-sdk-runtime-contracts.js'
 import type { HarnessRoute } from '../../contracts/harness.js'
 import { recordHandoffInjected } from '../../handoff/turn-handoff.js'

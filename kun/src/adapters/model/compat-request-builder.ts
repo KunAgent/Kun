@@ -1,6 +1,4 @@
-import type { ModelCapabilityMetadata } from '../../contracts/capabilities.js'
 import type { ModelToolSpec } from '../../ports/model-client.js'
-import { isDeepSeekHost } from './model-error-probe.js'
 import { repairToolArguments } from './tool-argument-repair.js'
 import {
   COMPAT_ANTHROPIC_THINKING,

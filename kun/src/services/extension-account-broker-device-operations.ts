@@ -1,25 +1,8 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import type {
-  ExtensionAccountProjection,
-  ExtensionAccountRecord,
-  ExtensionProviderDefinition
-} from '../contracts/extension-providers.js'
+import { randomUUID } from 'node:crypto'
+import type { ExtensionAccountProjection } from '../contracts/extension-providers.js'
 import type { ExtensionPrincipal } from './extension-agent-service.js'
-import {
-  assertBrokeredNetworkUrl,
-  createSafeNetworkFetch,
-  normalizedBrokerHostname
-} from '../extensions/safe-network-fetch.js'
-import {
-  ExtensionCredentialStore,
-  redactExtensionSecrets,
-  type ExtensionCredentialPayload
-} from './extension-credential-store.js'
-import {
-  ExtensionProviderAccountStore,
-  projectExtensionAccount
-} from './extension-provider-account-store.js'
-import { type ExtensionAccountBroker, type OAuthPkceTransaction, type DeviceTransaction, type ExtensionAccountAuditEvent, type ExtensionAccountBrokerOptions, injectCredential, credentialFromToken, requiredString, boundedPositiveNumber, readBoundedAuthenticationBody, timingSafeTextEqual, cancellableDelay, safeError, hasNetworkPermission, matchesHostnamePattern, requestedScopes, redactCredentialResponseHeaders } from './extension-account-broker-core.js'
+import { assertBrokeredNetworkUrl } from '../extensions/safe-network-fetch.js'
+import { type ExtensionAccountBroker, requiredString, boundedPositiveNumber, cancellableDelay, requestedScopes } from './extension-account-broker-core.js'
 
 export const extensionAccountBrokerDeviceOperations = {
 async beginDeviceAuthorization(this: ExtensionAccountBroker, input: {

@@ -6,7 +6,8 @@ import {
   type ReactElement
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, X } from 'lucide-react'
+import { KubaiSearch as Search } from '../icons/kubai-main-icons'
 import type { ChatBlock } from '../../agent/types'
 import {
   closeChatFind,

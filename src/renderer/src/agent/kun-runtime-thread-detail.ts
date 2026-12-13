@@ -6,10 +6,12 @@ import type { ThreadDetail } from './types'
 import type { CoreThreadTimelineJson } from './kun-contract'
 import { chatBlockFromItem, goalFromCore, mergeChatBlocks, todosFromCore } from './kun-mapper'
 import { contextSnapshotFromCore } from './kun-mapper-projection'
+import { normalizeHarnessSessionStateEvent } from './kun-event-normalizer'
 import { restoredThreadLiveProjection } from './kun-runtime-thread-live-projection'
 import { rendererRuntimeClient } from './runtime-client'
 import { readRuntimeError, readRuntimeJson } from './kun-runtime-services'
 import { buildTurnDurationByUserId, resolveRunningTurnStartedAtMs } from './thread-timing'
+import { projectFastContextSteps } from './fast-context-steps'
 
 export async function getKunThreadDetail(threadId: string, options: {
   before?: string
@@ -17,6 +19,7 @@ export async function getKunThreadDetail(threadId: string, options: {
   itemId?: string
   signal?: AbortSignal
   priority?: 'foreground' | 'background'
+  includeFastContextSteps?: boolean
 } = {}): Promise<ThreadDetail> {
   const historyRevision = codexReferenceRevision()
   const timelinePath = kunThreadTimelinePath(threadId, {
@@ -174,8 +177,11 @@ export async function getKunThreadDetail(threadId: string, options: {
       orchestration: thread.activeTurn.orchestration === 'graph' ? 'graph' as const : 'direct' as const
     } : null } : {}),
     blocks,
+    ...(options.includeFastContextSteps ? { fastContextSteps: projectFastContextSteps(items) } : {}),
     ...(thread.contextSnapshot !== undefined ? { contextSnapshot: thread.contextSnapshot?.threadId === threadId
       ? contextSnapshotFromCore(thread.contextSnapshot) : null } : {}),
+    ...(thread.harnessSessionState !== undefined ? { harnessSessionState: thread.harnessSessionState?.threadId === threadId
+      ? normalizeHarnessSessionStateEvent(thread.harnessSessionState) : null } : {}),
     latestSeq: thread.latestSeq ?? 0,
     ...(restoredLive.liveProjection ? { liveProjection: restoredLive.liveProjection } : {}),
     threadStatus: thread.status ?? latestTurn?.status,

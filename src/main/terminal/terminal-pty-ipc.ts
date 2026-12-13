@@ -20,7 +20,7 @@ import { spawnPtyBehindGate } from './pty-launch-gate'
 import { applyShellIntegration, detectTerminalShells } from './terminal-shell-integration'
 import { registerOwnedProcessGroup } from '../../../kun/src/process/owned-process.js'
 import { mergeProcessEnvironments } from '../../../kun/src/process/process-environment.js'
-import type { BrowserWindow, IpcMain, WebContents } from 'electron'
+import type { BrowserWindow, IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 import type { IPty } from 'node-pty'
 import { buildShellEnv, loadNodePty, resolveTerminalShellCandidates } from './pty-environment'
 export { resolveTerminalShellCandidates }
@@ -43,6 +43,7 @@ import {
   terminalSessionIdSchema,
   terminalWritePayloadSchema
 } from '../ipc/app-ipc-schemas'
+import { trustedRendererSenderIsCurrent } from '../renderer-trust-policy'
 
 type TerminalSession = {
   pty: IPty
@@ -219,6 +220,8 @@ export type RegisterTerminalPtyIpcOptions = {
   loadPty?: () => Promise<Pick<typeof import('node-pty'), 'spawn'> | null>
   /** Directory for the shell-integration hook files (OSC 633 command marks). */
   shellIntegrationDir?: string
+  /** Returns the trusted workbench renderer entry URL used to authenticate IPC senders. */
+  getTrustedRendererUrl: () => string
 }
 
 export type TerminalPtyController = {
@@ -229,7 +232,17 @@ export type TerminalPtyController = {
 }
 
 export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): TerminalPtyController {
-  const { ipcMain, getMainWindow, logError, getTerminalColorMode } = options
+  const { ipcMain, getMainWindow, getTrustedRendererUrl, logError, getTerminalColorMode } = options
+  const assertTrustedSender = (
+    event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>
+  ): void => {
+    if (!trustedRendererSenderIsCurrent(event, getMainWindow(), {
+      trustedRendererUrl: getTrustedRendererUrl(),
+      surface: 'workbench'
+    })) {
+      throw new Error('IPC sender is not the trusted workbench frame.')
+    }
+  }
   const sessions = new Map<string, TerminalSession>()
 
   let stopping = false
@@ -498,11 +511,12 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
     }
   }
 
-  ipcMain.handle('terminal:create', (event, args: unknown) => {
+  ipcMain.handle('terminal:create', async (event, args: unknown) => {
+    assertTrustedSender(event)
     const request = terminalCreatePayloadSchema.parse(args)
     const current = pendingCreates.get(request.sessionId)
     if (current) return request.env
-      ? Promise.resolve({ ok: false as const, message: 'Terminal session is already starting; open a new terminal to apply its environment.' })
+      ? { ok: false as const, message: 'Terminal session is already starting; open a new terminal to apply its environment.' }
       : current
     const pending = createSession(event, request)
     pendingCreates.set(request.sessionId, pending)
@@ -511,6 +525,7 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
   })
 
   ipcMain.handle('terminal:write', async (event, args: unknown) => {
+    assertTrustedSender(event)
     const request = terminalWritePayloadSchema.parse(args)
     const session = sessions.get(request.sessionId)
     if (stopping || !session || !session.ready || session.exited || session.cleanupPromise) return false
@@ -537,6 +552,7 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
   })
 
   ipcMain.handle('terminal:resize', async (event, args: unknown) => {
+    assertTrustedSender(event)
     const request = terminalResizePayloadSchema.parse(args)
     const session = sessions.get(request.sessionId)
     if (stopping || !session || !session.ready || session.exited || session.cleanupPromise) return false
@@ -552,7 +568,8 @@ export function registerTerminalPtyIpc(options: RegisterTerminalPtyIpcOptions): 
     }
   })
 
-  ipcMain.handle('terminal:dispose', async (_event, sessionId: unknown) => {
+  ipcMain.handle('terminal:dispose', async (event, sessionId: unknown) => {
+    assertTrustedSender(event)
     const normalized = terminalSessionIdSchema.parse(sessionId)
     return disposeSession(normalized, true)
   })

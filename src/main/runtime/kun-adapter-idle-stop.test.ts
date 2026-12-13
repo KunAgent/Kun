@@ -6,7 +6,8 @@ import { kunRuntimeAdapter } from './kun-adapter'
 const harness = vi.hoisted(() => ({
   child: { pid: 123 },
   manager: { discovery: { instanceId: 'manager' } },
-  reserve: vi.fn<() => Promise<number>>(),
+  reserve: vi.fn<() => Promise<{ expiresAt: number; release: () => Promise<void> }>>(),
+  release: vi.fn(async () => undefined),
   stop: vi.fn(async () => undefined)
 }))
 
@@ -23,7 +24,8 @@ vi.mock('./idle-runtime-stop', async (original) => ({
 describe('final automatic stop check', () => {
   const settings = normalizeAppSettings({} as AppSettingsV1)
   beforeEach(() => {
-    harness.reserve.mockReset().mockResolvedValue(Date.now() + 30_000)
+    harness.reserve.mockReset().mockResolvedValue({ expiresAt: Date.now() + 30_000, release: harness.release })
+    harness.release.mockClear()
     harness.stop.mockClear()
   })
 
@@ -36,10 +38,11 @@ describe('final automatic stop check', () => {
     harness.reserve.mockImplementationOnce(async () => {
       if (change === 'child') harness.child = { ...harness.child }
       if (change === 'manager') harness.manager.discovery = { instanceId: 'new-manager' }
-      return Date.now() + (change === 'expiry' ? 100 : 30_000)
+      return { expiresAt: Date.now() + (change === 'expiry' ? 100 : 30_000), release: harness.release }
     })
     await expect(kunRuntimeAdapter.stopSharedAndWait(settings, () => change !== 'suspend'))
       .rejects.toMatchObject({ code: 'runtime_busy' })
     expect(harness.stop).not.toHaveBeenCalled()
+    expect(harness.release).toHaveBeenCalledOnce()
   })
 })

@@ -103,6 +103,7 @@ describe('WriteAssistantPanel subagent session', () => {
       activeFilePath: '/workspace/doc.pptx',
       quotedSelections: []
     })
+    vi.stubGlobal('getComputedStyle', () => ({ lineHeight: '20px' }))
     ;(globalThis as { window?: unknown }).window = {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
@@ -124,6 +125,7 @@ describe('WriteAssistantPanel subagent session', () => {
   }, 120_000)
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     useChatStore.setState({ selectThread: originalSelectThread })
     delete (globalThis as { window?: unknown }).window
     delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT

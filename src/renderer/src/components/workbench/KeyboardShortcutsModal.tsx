@@ -1,7 +1,7 @@
 import { useDialogFocus } from '../use-dialog-focus'
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Keyboard, Search, X } from 'lucide-react'
+import { Keyboard, X } from 'lucide-react'
 import {
   KEYBOARD_SHORTCUT_COMMANDS,
   resolveKeyboardShortcutBindings

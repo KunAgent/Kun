@@ -52,9 +52,43 @@ public static class KunInstallerPayloadCopy {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool CopyFileW(string source, string destination, bool failIfExists);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool MoveFileExW(string existingPath, string newPath, uint flags);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool DeleteFileW(string path);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool RemoveDirectoryW(string path);
+  [StructLayout(LayoutKind.Sequential)]
+  struct RmUniqueProcess {
+    public int dwProcessId;
+    public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime;
+  }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct RmProcessInfo {
+    public RmUniqueProcess Process;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
+    public int ApplicationType;
+    public uint AppStatus;
+    public uint TSSessionId;
+    [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
+  }
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+  static extern int RmStartSession(out uint sessionHandle, int sessionFlags, System.Text.StringBuilder sessionKey);
+  [DllImport("rstrtmgr.dll")]
+  static extern int RmEndSession(uint sessionHandle);
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+  static extern int RmRegisterResources(
+    uint sessionHandle,
+    uint fileCount, string[] fileNames,
+    uint applicationCount, [In] RmUniqueProcess[] applications,
+    uint serviceCount, string[] serviceNames);
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+  static extern int RmGetList(
+    uint sessionHandle,
+    out uint procInfoNeeded,
+    ref uint procInfo,
+    [In, Out] RmProcessInfo[] affectedApps,
+    ref uint rebootReasons);
 
   static Exception Error(string operation, string path) {
     return new IOException(operation + ": " + path, new Win32Exception(Marshal.GetLastWin32Error()));
@@ -102,14 +136,43 @@ public static class KunInstallerPayloadCopy {
       current = Path.GetDirectoryName(current);
     }
   }
+  // Preserve the required trailing backslash on extended drive roots (\\?\D:\)
+  // and stop before stripping past a UNC share root (\\?\UNC\server\share).
+  static int ExtendedRootLength(string path) {
+    if (String.IsNullOrEmpty(path) || !path.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase)) {
+      throw new IOException("Expected an extended-length payload path: " + path);
+    }
+    if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) {
+      int serverEnd = path.IndexOf('\\', 8);
+      if (serverEnd <= 8 || serverEnd == path.Length - 1) throw new IOException("Invalid UNC payload root: " + path);
+      int shareEnd = path.IndexOf('\\', serverEnd + 1);
+      int rootLength = shareEnd < 0 ? path.Length : shareEnd;
+      if (rootLength == serverEnd + 1) throw new IOException("Invalid UNC payload root: " + path);
+      return rootLength;
+    }
+    if (path.Length >= 7 &&
+        ((path[4] >= 'A' && path[4] <= 'Z') || (path[4] >= 'a' && path[4] <= 'z')) &&
+        path[5] == ':' && path[6] == '\\') {
+      return 7;
+    }
+    throw new IOException("Invalid extended-length payload root: " + path);
+  }
   static void EnsureDirectory(string path) {
+    int rootLength = ExtendedRootLength(path);
+    while (path.Length > rootLength && path.EndsWith(@"\", StringComparison.Ordinal)) {
+      path = path.Substring(0, path.Length - 1);
+    }
     uint attributes = Attributes(path, true);
     if (attributes != Invalid) {
       if ((attributes & Directory) == 0) throw new IOException("Payload destination is not a directory: " + path);
       return;
     }
+    if (path.Length <= rootLength) {
+      throw new IOException("Payload volume root is unavailable: " + path);
+    }
     int separator = path.LastIndexOf('\\');
-    EnsureDirectory(path.Substring(0, separator));
+    string parent = separator < rootLength ? path.Substring(0, rootLength) : path.Substring(0, separator);
+    EnsureDirectory(parent);
     if (!CreateDirectoryW(path, IntPtr.Zero)) throw Error("Cannot create payload directory", path);
   }
   static int retryWaitMs;
@@ -314,6 +377,154 @@ public static class KunInstallerPayloadCopy {
     ValidateAncestors(source);
     ValidateAncestors(destination);
     CompareTree(Extended(source), Extended(destination));
+  }
+  public static void EnsureDirectoryExists(string path) {
+    ValidateAncestors(path);
+    EnsureDirectory(Extended(path));
+  }
+  public static void ValidateTreeIfPresent(string path) {
+    ValidateAncestors(path);
+    ValidateTree(Extended(path), true);
+  }
+  public static void CreateNewDirectory(string path) {
+    ValidateAncestors(path);
+    // A manual staging directory must be created here, never adopted or created recursively.
+    if (!CreateDirectoryW(Extended(path), IntPtr.Zero)) throw Error("Cannot create manual staging directory", path);
+  }
+  public static void MoveEntry(string source, string destination, int maxWaitMs) {
+    if (maxWaitMs < 0) maxWaitMs = 0;
+    if (String.Equals(source, destination, StringComparison.OrdinalIgnoreCase) ||
+        source.StartsWith(destination + @"\", StringComparison.OrdinalIgnoreCase) ||
+        destination.StartsWith(source + @"\", StringComparison.OrdinalIgnoreCase)) {
+      throw new IOException("Payload move source and destination must not overlap.");
+    }
+    ValidateAncestors(source);
+    ValidateAncestors(destination);
+    string from = Extended(source), to = Extended(destination);
+    uint attributes = Attributes(from, false);
+    bool isDirectory = (attributes & Directory) != 0;
+    if (Attributes(to, true) != Invalid) {
+      throw new IOException("Payload move destination already exists: " + destination);
+    }
+    int waited = 0, delay = 100;
+    // flags=0 forbids MOVEFILE_COPY_ALLOWED so renames stay atomic and same-volume.
+    while (!MoveFileExW(from, to, 0)) {
+      int error = Marshal.GetLastWin32Error();
+      // Directory renames fail with ERROR_ACCESS_DENIED (5) when a descendant handle
+      // or working directory is still held; cap that retry window below sharing waits.
+      int budget = (isDirectory && error == 5) ? Math.Min(maxWaitMs, 3000) : maxWaitMs;
+      bool retryable = error == 32 || error == 33 || (isDirectory && error == 5);
+      if (!retryable || waited >= budget) {
+        throw new IOException("Cannot move payload entry (win32Error=" + error + "): " + source, new Win32Exception(error));
+      }
+      int wait = Math.Min(delay, budget - waited);
+      Console.Error.WriteLine("FILE_BUSY win32Error=" + error + " retryMs=" + wait + " waitedMs=" + waited);
+      System.Threading.Thread.Sleep(wait);
+      waited += wait;
+      delay = Math.Min(1000, delay * 2);
+      Attributes(from, false);
+      if (Attributes(to, true) != Invalid) {
+        throw new IOException("Payload move destination already exists: " + destination);
+      }
+    }
+  }
+  public static void RemoveEmptyDirectory(string path, int maxWaitMs) {
+    if (maxWaitMs < 0) maxWaitMs = 0;
+    ValidateAncestors(path);
+    string target = Extended(path);
+    uint attributes = Attributes(target, true);
+    if (attributes == Invalid) return;
+    if ((attributes & Directory) == 0) throw new IOException("Payload cleanup target is not a directory: " + path);
+    if (Children(target).Count != 0) return;
+    if ((attributes & ReadOnly) != 0 && !SetFileAttributesW(target, attributes & ~ReadOnly)) {
+      throw Error("Cannot clear read-only directory", path);
+    }
+    int waited = 0, delay = 100;
+    while (!RemoveDirectoryW(target)) {
+      int error = Marshal.GetLastWin32Error();
+      if ((error != 32 && error != 33) || waited >= maxWaitMs) {
+        throw new IOException("Cannot remove empty directory (win32Error=" + error + "): " + path, new Win32Exception(error));
+      }
+      int wait = Math.Min(delay, maxWaitMs - waited);
+      Console.Error.WriteLine("FILE_BUSY win32Error=" + error + " retryMs=" + wait + " waitedMs=" + waited);
+      System.Threading.Thread.Sleep(wait);
+      waited += wait;
+      delay = Math.Min(1000, delay * 2);
+      attributes = Attributes(target, true);
+      if (attributes == Invalid || Children(target).Count != 0) return;
+    }
+  }
+  static void CollectOrdinaryFiles(string extendedPath, List<string> priority, List<string> others, int limit, ref int visited) {
+    if (priority.Count >= limit || visited >= 2048) return;
+    visited += 1;
+    uint attributes;
+    try { attributes = Attributes(extendedPath, true); } catch { return; }
+    if (attributes == Invalid) return;
+    if ((attributes & Directory) == 0) {
+      string ordinary = OrdinaryLiteralPath(extendedPath);
+      if (ordinary.Length < 260) {
+        string lower = ordinary.ToLowerInvariant();
+        if (lower.EndsWith(".exe") || lower.EndsWith(".dll") || lower.EndsWith(".node") ||
+            lower.EndsWith(".asar") || lower.EndsWith(".pak")) {
+          priority.Add(ordinary);
+        } else if (others.Count < limit) {
+          others.Add(ordinary);
+        }
+      }
+      return;
+    }
+    List<string> names;
+    try { names = Children(extendedPath); } catch { return; }
+    foreach (string name in names) {
+      if (priority.Count >= limit || visited >= 2048) return;
+      CollectOrdinaryFiles(extendedPath + @"\" + name, priority, others, limit, ref visited);
+    }
+  }
+  // Best-effort Restart Manager lookup for diagnostics only; never alters control flow.
+  public static string[] FindLockingProcesses(string path) {
+    try {
+      const int limit = 128;
+      var priority = new List<string>();
+      var others = new List<string>();
+      int visited = 0;
+      CollectOrdinaryFiles(Extended(path), priority, others, limit, ref visited);
+      var files = new List<string>(priority);
+      for (int i = 0; i < others.Count && files.Count < limit; i++) files.Add(others[i]);
+      if (files.Count == 0) return new string[0];
+      uint session;
+      var key = new System.Text.StringBuilder(64);
+      if (RmStartSession(out session, 0, key) != 0) return new string[0];
+      try {
+        if (RmRegisterResources(session, (uint)files.Count, files.ToArray(), 0, null, 0, null) != 0) {
+          return new string[0];
+        }
+        uint needed = 0, count = 0, reasons = 0;
+        int status = RmGetList(session, out needed, ref count, null, ref reasons);
+        for (int attempt = 0; attempt < 2 && status == 234 && needed > 0; attempt++) {
+          var apps = new RmProcessInfo[needed];
+          count = needed;
+          status = RmGetList(session, out needed, ref count, apps, ref reasons);
+          if (status == 0) {
+            var seen = new Dictionary<int, bool>();
+            var result = new List<string>();
+            int total = (int)Math.Min(count, (uint)apps.Length);
+            for (int i = 0; i < total; i++) {
+              int pid = apps[i].Process.dwProcessId;
+              if (seen.ContainsKey(pid)) continue;
+              seen.Add(pid, true);
+              string name = (apps[i].strAppName ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
+              result.Add("pid=" + pid + (name.Length > 0 ? " name=" + name : ""));
+            }
+            return result.ToArray();
+          }
+        }
+        return new string[0];
+      } finally {
+        RmEndSession(session);
+      }
+    } catch {
+      return new string[0];
+    }
   }
 }
 '@

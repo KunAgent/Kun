@@ -1,42 +1,28 @@
 import { createReadStream, createWriteStream } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
-import { rm, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { dirname, join } from 'node:path'
-import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import type { AppSettingsV1 } from '../../shared/app-settings'
 import {
-  DataMigrationImportPlanSchema,
-  DataMigrationEstimateSchema,
   DataMigrationInspectionSummarySchema,
-  DataMigrationOperationStatusSchema,
-  DataMigrationPackageEntrySchema,
-  DataMigrationProgressSchema,
-  DataMigrationReportSchema,
   DataMigrationSelectionSchema,
-  DataMigrationWorkspaceConflictStrategySchema,
-  type DataMigrationExportOptions,
   type DataMigrationInspectionSummary,
-  type DataMigrationOperationStatus,
   type DataMigrationProgress,
   type DataMigrationRendererRequest,
-  type DataMigrationRendererResponse,
-  type DataMigrationReport
+  type DataMigrationRendererResponse
 } from '../../shared/data-migration'
 import type { JsonSettingsStore } from '../settings-store'
 import type { KunMigrationSnapshotClient } from './export-orchestrator'
-import { DataMigrationExportOrchestrator } from './export-orchestrator'
 import {
-  DataMigrationImportOrchestrator,
   type DataMigrationPackageInspection,
   type KunRuntimeMigrationImportClient,
   type RendererMigrationStateAdapter
 } from './import-orchestrator'
-import { DataMigrationImportTransactionCoordinator, type RuntimeMigrationCommitResult } from './import-transaction'
+import { type RuntimeMigrationCommitResult } from './import-transaction'
 import type { ImportApplicationMutationStep } from './import-transaction'
-import { MigrationReportStore } from './migration-reports'
 import { MigrationJournalStore, type MigrationJournalMutation } from './transaction-journal'
 import {
   applyPortableSettingsMigration,
@@ -44,7 +30,6 @@ import {
   type RestoredRendererState
 } from './application-state-migration'
 import { portableSettingsForMigration } from './export-inventory'
-import { reconstructStagedWorkspace } from './workspace-staging'
 import { sha256File } from './kunpack-zip'
 import type { DataMigrationControllerOptions } from './data-migration-controller'
 import { trustedRendererSenderIsCurrent } from '../renderer-trust-policy'

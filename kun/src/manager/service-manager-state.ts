@@ -1,7 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { z } from 'zod'
 import {
-  RuntimeFlavorSchema,
   RuntimeRegistrationSchema,
   ThreadExecutionLeaseSchema,
   TurnMutationFenceSchema,
@@ -11,24 +10,9 @@ import {
   type TurnMutationFence
 } from '../contracts/runtime-flavor.js'
 import type { NodeHttpServerHandle } from '../server/node-http-server.js'
-import { readJsonBody } from '../server/read-json-body.js'
-import { jsonResponse, type JsonResponse } from '../server/response.js'
-import { Router } from '../server/router.js'
-import {
-  KUN_MANAGER_PROTOCOL_VERSION,
-  type ManagerDiscoveryRecord
-} from './manager-discovery.js'
-import {
-  ManagerSharedDataStore,
-  type ManagerAttachmentStoreOperation,
-  type ManagerArtifactStoreOperation,
-  type ManagerGraphStoreOperation,
-  type ManagerMemoryStoreOperation,
-  type ManagerSessionStoreOperation,
-  type ManagerThreadStoreOperation
-} from './shared-data-store.js'
+import { type ManagerDiscoveryRecord } from './manager-discovery.js'
+import { ManagerSharedDataStore } from './shared-data-store.js'
 import { MANAGER_THREAD_STORE_OPERATIONS } from './shared-data-store-contracts.js'
-import { RevisionConflictError } from './revisioned-document-store.js'
 import {
   consumeForcedRuntimeRecoveryOwners,
   forcedOwnerKey,
@@ -75,7 +59,7 @@ export const SessionStoreOperationSchema = z.enum([
   'loadEventPage', 'trimEventsFromSeq', 'eventReplayFloorSeq',
   'loadItems', 'searchItemText', 'loadItemPage', 'loadSession', 'upsertSession',
   'highestSeq', 'allocateEventSeq',
-  'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestUsageSnapshots', 'resetMemory', 'clearThreadMemory'
+  'loadUsageRecords', 'aggregateUsage', 'loadLatestContextSnapshot', 'loadLatestHarnessSessionState', 'loadLatestUsageSnapshots', 'loadUsageCheckpoints', 'resetMemory', 'clearThreadMemory'
 ])
 export const ArtifactStoreOperationSchema = z.enum([
   'put', 'releaseOwner', 'releaseOwners', 'delete', 'list', 'get', 'readRange', 'stat'
@@ -83,7 +67,7 @@ export const ArtifactStoreOperationSchema = z.enum([
 export const MemoryStoreOperationSchema = z.enum([
   'relationContext',
   'relations',
-  'distillationPending', 'commitDistillation', 'getById', 'history', 'lifecycle', 'isForgotten', 'erasureReceipt',
+  'distillationPending', 'commitDistillation', 'getById', 'history', 'lifecycle', 'isForgotten', 'erasureReceipt', 'previewImpact',
   'create', 'createWithId', 'update', 'delete', 'purge', 'list', 'listDirectives', 'retrieve', 'diagnostics',
   'feedbackReady', 'feedbackAppend', 'feedbackEvent', 'feedbackAggregate',
   'feedbackAggregates', 'feedbackDiagnostics', 'feedbackConfirm', 'feedbackCorrect'
@@ -613,6 +597,8 @@ export type ServiceManagerHandle = NodeHttpServerHandle & {
     durableLag: number
     stats: ManagerStateWriteQueueStats
   }
+  /** Registers a same-process data/heartbeat fast path for a co-hosted Runtime; returns an unregister callback. */
+  registerInProcessTransport?: () => () => void
 }
 
 export async function reconcileVerifiedForcedRuntimeRecovery(input: {

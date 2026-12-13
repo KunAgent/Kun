@@ -22,6 +22,7 @@ import {
   ExtensionWorkbenchSnapshotSchema,
   type ExtensionWorkbenchSnapshot
 } from './contribution-registry'
+import { isRecord } from '../../../../kun/src/shared/value-utils'
 
 export type ExtensionViewSession = ExtensionViewSessionDescriptor
 
@@ -664,6 +665,3 @@ function parseProviderCatalogEntry(value: unknown): ExtensionProviderCatalogEntr
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

@@ -18,6 +18,7 @@ import {
   type ExtensionJobStoreDocument,
   type StoredExtensionJob
 } from './extension-job-types.js'
+import { isRecord } from '../shared/value-utils.js'
 
 export const DEFAULT_EXTENSION_JOB_EVENTS_PER_JOB = 512
 export const DEFAULT_EXTENSION_JOB_EVENT_BYTES_PER_JOB = 4 * 1024 * 1024
@@ -590,10 +591,6 @@ function validateStoredJob(jobId: string, value: unknown): asserts value is Stor
   if (cursor === undefined || cursor.jobId !== jobId || cursor.sequence < previousSequence) {
     throw new Error('Invalid extension job cursor')
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 function isNonEmptyString(value: unknown): value is string {

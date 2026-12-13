@@ -114,6 +114,8 @@ export const UserTurnItem = TurnItemBase.extend({
   }).strict()).max(MAX_COMPOSER_CONTEXT_ATTACHMENTS).optional(),
   fileReferences: z.array(UserFileReferenceSchema).optional(),
   workspaceCheckpointId: z.string().min(1).optional(),
+  /** Display-only evidence retained on the turn anchor when tools fall off the history page. */
+  turnChangedPaths: z.array(z.string().min(1)).optional(),
   /** Durable source workspace used to keep session-only Design resumes scoped. */
   workspace: z.string().min(1).max(4096).optional(),
   /** Durable thread ownership snapshot for session-only resume recovery. */

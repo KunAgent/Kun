@@ -11,21 +11,9 @@ import {
   saveDesignThreadRegistry
 } from '../design/design-thread-registry'
 import {
-  activeWriteThreadForWorkspace,
-  emptyWriteThreadRegistry,
-  markWriteThread,
-  readWriteThreadRegistry,
-  saveWriteThreadRegistry
-} from '../write/write-thread-registry'
-import { useWriteWorkspaceStore } from '../write/write-workspace-store'
-import {
-  isSddAssistantThread,
   markSddAssistantThread,
-  readSddThreadRegistry,
-  releaseSddAssistantThread,
   showSddAssistantThreadInSidebar
 } from '../sdd/sdd-thread-registry'
-import type { SddDraft } from '../sdd/sdd-draft-store'
 import {
   emptyRemovedCodeWorkspacesRegistry,
   rememberRemovedCodeWorkspace
@@ -78,17 +66,6 @@ class MemoryStorage implements BrowserStorageLike {
   setItem(key: string, value: string): void {
     this.values.set(key, value)
   }
-}
-
-function deferred<T>(): {
-  promise: Promise<T>
-  resolve: (value: T) => void
-} {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
 }
 
 function buildHarness(overrides?: {

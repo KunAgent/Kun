@@ -9,7 +9,6 @@ import { HarnessReadinessService } from './harness-readiness.js'
 import type { HarnessDefinition } from '../contracts/harness.js'
 import type { HarnessModelCatalog } from '../contracts/harness-models.js'
 import { PROVIDER_MODULES, providerModule } from './providers/registry.js'
-import type { ServeProviderConfig } from '../config/kun-config-application.js'
 import type { KunServeRuntimeOptions } from '../server/runtime-factory-types.js'
 import { HarnessCatalog } from './harness-catalog.js'
 import { HarnessDetector, spawnCaptured } from './harness-detector.js'
@@ -184,7 +183,7 @@ export function createHarnessComposition(
     resolveSecretEnv: deps.resolveSecretEnv, onCatalog
   })
   const piModels = new PiModelProbe({ binaryPath: (id) => harnessCommandOverride(options().harnesses, id), resolveSecretEnv: deps.resolveSecretEnv, onCatalog })
-  const antigravityModels = new AntigravityModelProbe({ binaryPath: (id) => harnessCommandOverride(options().harnesses, id) ?? binaryEnvOverride(id), onCatalog })
+  const antigravityModels = new AntigravityModelProbe({ binaryPath: (id) => acpHarnessBinaryOverride(options().harnesses, options().dataDir, id), onCatalog })
   const liveProbedModels = (definition: HarnessDefinition): string[] | undefined =>
     definition.transport === 'acp'
       ? acpModels.peek(definition)

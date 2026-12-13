@@ -125,6 +125,40 @@ describe('InitialSessionUsageHeatmap', () => {
     await i18n.changeLanguage('en')
   })
 
+  it('keeps annual calendar labels stable during hover', async () => {
+    const buckets = Array.from({ length: 365 }, (_, i) =>
+      bucket(new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10), (i * 37) % 811))
+    const translate = vi.spyOn(i18n, 't')
+    const dayLabels = () => translate.mock.calls.filter(([key]) => key === 'usageHeatmapDaySummary').length
+    let renderer!: ReturnType<typeof createRenderer>
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.stubGlobal('window', { innerWidth: 980, innerHeight: 720 })
+    try {
+      const start = performance.now()
+      await act(async () => {
+        renderer = createRenderer(createElement(InitialSessionUsageHeatmapView, {
+          state: state({ usage: usage(buckets), loaded: true }), hideHero: true, embedded: true
+        }))
+      })
+      const cells = renderer.root.findAllByProps({ role: 'gridcell' })
+      expect(cells).toHaveLength(365)
+      const initialCount = dayLabels()
+      const ready = performance.now()
+      const target = { getBoundingClientRect: () => ({ left: 120, bottom: 120, width: 12 }) }
+      for (const cell of cells.slice(0, 5)) {
+        await act(async () => cell.props.onMouseEnter({ currentTarget: target }))
+      }
+      const hovered = performance.now()
+      if (process.env.KUN_BENCH === '1') console.log(`[calendar-bench] render=${Math.round(ready - start)}ms 5 hovers=${Math.round(hovered - ready)}ms labels=${initialCount}->${dayLabels()}`)
+      expect(initialCount).toBe(365)
+      expect(dayLabels()).toBe(initialCount)
+    } finally {
+      act(() => renderer?.unmount())
+      translate.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('renders populated usage with accessible day summaries without starter actions', () => {
     const html = render(state({ usage: usage(), loaded: true }))
 

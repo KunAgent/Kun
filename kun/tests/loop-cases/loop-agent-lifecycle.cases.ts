@@ -1,50 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { InMemoryEventBus } from '../../src/adapters/in-memory-event-bus.js'
+import { describe, expect, it, vi } from 'vitest'
 import { LocalToolHost, buildDefaultLocalTools } from '../../src/adapters/tool/local-tool-host.js'
 import { CapabilityRegistry } from '../../src/adapters/tool/capability-registry.js'
-import { buildBrowserUseToolProviders } from '../../src/adapters/tool/browser-use-tool-provider.js'
-import { CREATE_PLAN_TOOL_NAME } from '../../src/adapters/tool/create-plan-tool.js'
-import { GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from '../../src/adapters/tool/goal-tools.js'
-import { FileThreadStore, FileSessionStore } from '../../src/adapters/file/index.js'
-import { RuntimeEventRecorder } from '../../src/services/runtime-event-recorder.js'
 import { ContextCompactor } from '../../src/loop/context-compactor.js'
 import { COMPACTION_SYSTEM_PROMPT } from '../../src/loop/compaction-summary.js'
-import { effectiveHistoryAfterLatestCompaction } from '../../src/loop/compaction-history.js'
-import { resolveModelContextProfile } from '../../src/loop/model-context-profile.js'
 import { modelRequestContextText } from '../../src/loop/model-request-context.js'
 import { estimateModelRequestInputTokens } from '../../src/loop/model-request-estimator.js'
-import { isPlanClarifyingQuestion } from '../../src/loop/agent-loop.js'
-import { LoopTelemetry } from '../../src/loop/loop-telemetry.js'
-import {
-  makeApprovalItem,
-  makeAssistantReasoningItem,
-  makeAssistantTextItem,
-  makeGoalContextItem,
-  makeToolCallItem,
-  makeToolResultItem,
-  makeUserInputItem,
-  makeUserItem
-} from '../../src/domain/item.js'
+import { makeUserItem } from '../../src/domain/item.js'
 import { createThreadRecord } from '../../src/domain/thread.js'
-import { createImmutablePrefix, setSystemPrompt } from '../../src/cache/immutable-prefix.js'
-import { InflightTracker } from '../../src/loop/inflight-tracker.js'
-import { SteeringQueue } from '../../src/loop/steering-queue.js'
-import { SequentialIdGenerator } from '../../src/ports/id-generator.js'
-import type { SessionStore } from '../../src/ports/session-store.js'
-import { TurnService } from '../../src/services/turn-service.js'
-import type { TurnItem } from '../../src/contracts/items.js'
 import type { ModelRequest, ModelStreamChunk } from '../../src/ports/model-client.js'
-import type { BrowserController } from '../../src/ports/browser-controller.js'
-import {
-  bootstrapThread,
-  makeFakeModel,
-  makeHarness,
-  makeSilentModel,
-  resolveNextUserInput
-} from '../loop-test-harness.js'
+import { bootstrapThread, makeHarness, makeSilentModel } from '../loop-test-harness.js'
 
 describe('AgentLoop', () => {
   it('finishes a silent model run as completed', async () => {
@@ -136,7 +100,8 @@ describe('AgentLoop', () => {
     expect(request.tools.map((tool) => tool.name)).toContain('bash')
     expect(modelRequestContextText(request)).toContain('<shell_environment>')
     expect(modelRequestContextText(request)).toContain('<syntax>')
-    expect(modelRequestContextText(request)).not.toContain('Specialized MCP tools are available')
+    expect(request.tools.some((tool) => tool.providerKind === 'mcp')).toBe(false)
+    expect(modelRequestContextText(request)).not.toMatch(/source MCP tools|`mcp_semantic_find_symbol`/)
   })
 
   it('prefers specialized MCP tools only when they are advertised', async () => {
@@ -179,9 +144,10 @@ describe('AgentLoop', () => {
     const request = observedRequest as ModelRequest | null
     if (!request) throw new Error('expected model request')
     const instructions = modelRequestContextText(request)
-    expect(instructions).toContain('Specialized source-code MCP tools are available')
-    expect(instructions).toContain('`mcp_semantic_find_symbol`')
-    expect(instructions).toContain('before broad scans')
+    expect(request.tools).toContainEqual(expect.objectContaining({
+      name: 'mcp_semantic_find_symbol', providerKind: 'mcp'
+    }))
+    expect(instructions).toMatch(/MCP tools.*before broad scans.*`mcp_semantic_find_symbol`/)
     expect(instructions).toContain(
       'Use `read`, `grep`, `glob`, `ls`, `repo_map` for unsupported files'
     )

@@ -4,6 +4,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { atomicWriteFile } from '../adapters/file/atomic-write.js'
 import { isProcessAlive, withSharedMcpLock } from './runtime-mcp-lock.js'
+import { isRecord } from '../shared/value-utils.js'
 
 /**
  * Durable recovery record for cross-file MCP mutations.
@@ -326,10 +327,6 @@ function validateRecord(value: unknown): McpTransactionRecord | null {
 
 async function writeRecord(path: string, record: McpTransactionRecord): Promise<void> {
   await atomicWriteFile(path, `${JSON.stringify(record, null, 2)}\n`, { durable: true })
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function objectValue(value: unknown): Record<string, unknown> {

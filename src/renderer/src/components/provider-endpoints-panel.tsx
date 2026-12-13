@@ -1,12 +1,8 @@
-import type {
-  ModelEndpointFormat,
-  ModelProviderEndpointsV1,
-  ModelProviderProfileV1
-} from '@shared/app-settings'
+import type { ModelProviderEndpointsV1, ModelProviderProfileV1 } from '@shared/app-settings'
 import { normalizeModelProviderEndpoints } from '@shared/app-settings'
 import type { ProviderProtocolDetectResult } from '@shared/kun-gui-api'
 import { Loader2, Radar } from 'lucide-react'
-import { useEffect, useState, type ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { DetailSection, textInputClass } from './settings-section-providers-controls'
 import { ProviderBalanceEndpointField } from './provider-balance-endpoint-field'
 import { MODEL_ENDPOINT_FORMAT_LABEL_KEYS } from './settings-section-providers-profile'

@@ -87,9 +87,11 @@ function extensionLabel(path: string): string {
   return dot > 0 ? name.slice(dot + 1).toUpperCase() : ''
 }
 
+const consumedEditRequests = new WeakSet<NonNullable<WorkspaceFileTarget['editRequest']>>()
+
 export function WorkspaceFilePreviewPanel({
-  target,
-  openTargets = target ? [target] : [],
+  target: requestedTarget,
+  openTargets = requestedTarget ? [requestedTarget] : [],
   workspaceRoot,
   className,
   fileTreeOpen = false,
@@ -105,6 +107,14 @@ export function WorkspaceFilePreviewPanel({
   hostTabs
 }: Props): ReactElement {
   const { t } = useTranslation('common')
+  // Preview IPC schemas are strict; the edit request is renderer-only.
+  const target = useMemo(() => {
+    if (!requestedTarget?.editRequest) return requestedTarget
+    const { path, workspaceRoot: targetRoot, line, column } = requestedTarget
+    return { path, workspaceRoot: targetRoot, line, column }
+  }, [requestedTarget])
+  const editRequest = requestedTarget?.editRequest
+  const focusEditorFor = useRef<string | null>(null)
   const [markdownRendered, setMarkdownRendered] = useState(true)
   const [svgRendered, setSvgRendered] = useState(true)
   const [htmlRendered, setHtmlRendered] = useState(false)
@@ -143,6 +153,7 @@ export function WorkspaceFilePreviewPanel({
     result,
     setResult,
     imageResult,
+    confirmLocalImage,
     pdfResult,
     officeResult,
     officeAgentEditing,
@@ -152,6 +163,7 @@ export function WorkspaceFilePreviewPanel({
     setLoading
   } = useWorkspaceFilePreviewLoad({
     target,
+    openTargets: visibleTargets,
     workspaceRoot,
     activeTargetKey,
     previewKind,
@@ -294,6 +306,20 @@ export function WorkspaceFilePreviewPanel({
   const textEncoding = result?.ok ? result.encoding ?? 'utf-8' : null
   const nonUtf8 = Boolean(textEncoding && textEncoding !== 'utf-8')
   const editableText = Boolean(result?.ok && !result.truncated && !nonUtf8)
+  useEffect(() => {
+    if (!editRequest || consumedEditRequests.has(editRequest) || loading || !editableText || !result?.ok || !target ||
+        !resolvedPreviewPathMatchesTarget(result.path, target, workspaceRoot)) return
+    consumedEditRequests.add(editRequest)
+    focusEditorFor.current = activeTargetKey
+    setEditingText(true)
+  }, [editRequest, loading, editableText, result, target, workspaceRoot, activeTargetKey])
+  useEffect(() => {
+    if (focusEditorFor.current !== activeTargetKey || !editingText) return
+    const textarea = panelRef.current?.querySelector('textarea')
+    if (!textarea) return
+    focusEditorFor.current = null
+    textarea.focus()
+  }, [activeTargetKey, editingText, result])
   const textDirty = Boolean(result?.ok && !result.truncated && textDraft !== result.content)
   const svgDataUrl = useMemo(() => (result?.ok && isSvgFile && !result.truncated ? svgPreviewDataUrl(result.content) : ''), [isSvgFile, result])
   const lineCount = useMemo(() => (result?.ok ? countLines(result.content) : 0), [result])
@@ -567,6 +593,7 @@ export function WorkspaceFilePreviewPanel({
           handlePreviewScroll={handlePreviewScroll}
           result={result}
           imageResult={imageResult}
+          onConfirmLocalImage={confirmLocalImage}
           pdfResult={pdfResult}
           officeResult={officeResult}
           officeAgentEditing={officeAgentEditing}

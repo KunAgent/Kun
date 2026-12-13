@@ -9,8 +9,6 @@ import {
   type DesignModeWorkflowPlan
 } from './design-mode-workflow'
 
-export const DESIGN_MODE_SURFACE_RESOURCE_ID = 'design-mode-surface'
-
 export type DesignModeSurfaceId =
   | 'agent'
   | 'canvas'

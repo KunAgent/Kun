@@ -1,4 +1,5 @@
 {
+  "composerPredictionAccept": "सुझाव अपनाएँ",
   "composerPromptEnhance": "प्रॉम्प्ट बेहतर करें",
   "composerPromptEnhanceHint": "प्रॉम्प्ट बेहतर करें · {{model}} से ड्राफ़्ट दोबारा लिखें",
   "composerPromptEnhanceHintDefault": "प्रॉम्प्ट बेहतर करें · Kun के डिफ़ॉल्ट मॉडल से ड्राफ़्ट दोबारा लिखें",

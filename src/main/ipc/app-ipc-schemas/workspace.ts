@@ -70,6 +70,7 @@ export const skillListPayloadSchema = z
   .strict()
 
 export const rootPathSchema = trimmedString(MAX_PATH_LENGTH)
+export const localImagePreviewTargetPayloadSchema = z.object({ path: rootPathSchema }).strict()
 export const localPdfTextTargetPayloadSchema = z
   .object({
     path: rootPathSchema
@@ -402,7 +403,8 @@ export const workspaceFileCreatePayloadSchema = z
   .object({
     path: trimmedString(MAX_PATH_LENGTH),
     workspaceRoot: trimmedString(MAX_PATH_LENGTH),
-    content: z.string().max(MAX_BODY_BYTES).optional()
+    content: z.string().max(MAX_BODY_BYTES).optional(),
+    requireExistingParent: z.boolean().optional()
   })
   .strict()
 

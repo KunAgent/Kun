@@ -71,6 +71,17 @@ describe('WorkspaceIntegrations.integrate', () => {
     expect(awaitApproval).not.toHaveBeenCalled()
   })
 
+  it('integrates without requesting approval in interactive full access', async () => {
+    const integrations = await harness()
+    const awaitApproval = vi.fn(async () => 'deny' as const)
+    const result = await integrations.integrate(
+      managerCtx({ authority: { kunPermissionMode: 'full-access', interactive: true }, awaitApproval }),
+      { workspaceId: 'tws_1' }
+    )
+    expect(result.outcome).toBe('applied')
+    expect(awaitApproval).not.toHaveBeenCalled()
+  })
+
   it('asks the user with a file envelope targeting the source checkout', async () => {
     const integrations = await harness()
     const requests: ApprovalRequest[] = []
@@ -79,7 +90,7 @@ describe('WorkspaceIntegrations.integrate', () => {
       return 'allow' as const
     })
     const result = await integrations.integrate(
-      managerCtx({ authority: { kunPermissionMode: 'full-access', interactive: true }, awaitApproval }),
+      managerCtx({ authority: { kunPermissionMode: 'ask-for-approval', interactive: true }, awaitApproval }),
       { workspaceId: 'tws_1', mode: 'merge-branch' }
     )
     expect(result.ok).toBe(true)
@@ -99,7 +110,7 @@ describe('WorkspaceIntegrations.integrate', () => {
     const integrations = await harness({ integrate })
     const result = await integrations.integrate(
       managerCtx({
-        authority: { kunPermissionMode: 'full-access', interactive: true },
+        authority: { kunPermissionMode: 'approve-for-me', interactive: true },
         awaitApproval: vi.fn(async () => 'deny' as const)
       }),
       { workspaceId: 'tws_1' }

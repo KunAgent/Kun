@@ -1,90 +1,27 @@
-import { normalizeModelProviderModelProfile, normalizeModelReasoningCapability } from './app-settings-provider-capabilities'
+import { normalizeModelProviderModelProfile } from './app-settings-provider-capabilities'
 import {
   DEFAULT_APPROVAL_REVIEWER,
-  DEFAULT_APPROVAL_POLICY,
-  DEFAULT_DEEPSEEK_BASE_URL,
-  DEFAULT_IMAGE_GENERATION_PROTOCOL,
-  DEFAULT_IMAGE_GENERATION_RESOLUTION,
-  IMAGE_GENERATION_QUALITIES,
-  IMAGE_GENERATION_RESOLUTIONS,
   DEFAULT_KUN_DATA_DIR,
   DEFAULT_KUN_MODEL,
   DEFAULT_KUN_PORT,
-  DEFAULT_MUSIC_GENERATION_PROTOCOL,
-  DEFAULT_PROMPT_OPTIMIZATION_PROMPT,
   MIN_KUN_LOCAL_PORT,
   DEFAULT_MODEL_ENDPOINT_FORMAT,
-  DEFAULT_MODEL_REQUEST_RETRY_HTTP_STATUS_CODES,
-  DEFAULT_MODEL_REQUEST_RETRY_INITIAL_DELAY_MS,
-  DEFAULT_MODEL_REQUEST_RETRY_MAX_ATTEMPTS,
-  DEFAULT_SANDBOX_MODE,
-  DEFAULT_TOOL_OUTPUT_MAX_BYTES,
-  DEFAULT_TOOL_OUTPUT_MAX_LINES,
-  DEFAULT_SPEECH_TO_TEXT_PROTOCOL,
-  DEFAULT_TEXT_TO_SPEECH_PROTOCOL,
-  DEFAULT_VIDEO_GENERATION_PROTOCOL,
-  MODEL_REASONING_EFFORTS,
-  MODEL_REASONING_REQUEST_PROTOCOLS,
-  kunToolPermissionModeSettings,
-  normalizeModelEndpointFormat,
   type AppSettingsV1,
-  type KunComputerUseSettingsV1,
-  type KunBrowserUseSettingsV1,
-  type KunContextCompactionSettingsV1,
   type KunDesignQualitySettingsV1,
   type KunDesignQualityStrictness,
-  type KunHistoryHygieneSettingsV1,
-  type KunImageGenerationSettingsV1,
-  type KunInstructionSettingsV1,
-  type KunLabSettingsPatchV1,
-  type KunLabSettingsV1,
   type LegacyKunSubagentsSettingsInputV1,
-  type KunLlmDebugSettingsV1,
-  type ImageGenerationQuality,
-  type ImageGenerationResolution,
-  type KunMcpSearchSettingsV1,
-  type KunProjectConfigSettingsV1,
-  type KunMusicGenerationSettingsV1,
-  type KunPromptOptimizationSettingsV1,
-  type KunRuntimeTuningSettingsV1,
   type KunRuntimeSettingsPatchV1,
   type KunRuntimeSettingsV1,
   type KunSettingsEnvelopePatchV1,
   type KunSettingsEnvelopeV1,
-  type KunSpeechToTextSettingsV1,
-  type KunStorageSettingsV1,
-  type KunToolOutputLimitsSettingsV1,
-  type KunTextToSpeechSettingsV1,
-  type KunTokenEconomySettingsV1,
-  type KunVideoGenerationSettingsV1,
-  type ImageGenerationProtocol,
-  type MusicGenerationProtocol,
-  type ModelProviderInputModality,
-  type ModelProviderMessagePartSupport,
   type ModelProviderModelProfilePatchV1,
   type ModelProviderModelProfileV1,
-  type ModelProviderReasoningCapabilityV1,
-  type ModelReasoningEffort,
-  type ModelProviderSettingsV1,
-  type SpeechToTextProtocol,
-  type TextToSpeechProtocol,
-  type VideoGenerationProtocol,
-  type ApprovalPolicy,
-  type ApprovalReviewer,
-  type SandboxMode
+  type ModelProviderSettingsV1
 } from './app-settings-types'
-import {
-  defaultKunGraphSettings,
-  normalizeKunGraphSettings
-} from './app-settings-graph'
 import {
   normalizeModelProviderSettings,
   resolveKunRuntimeSettings
 } from './app-settings-provider'
-import {
-  LOCAL_WHISPER_DEFAULT_DOWNLOAD_SOURCE_ID,
-  isLocalWhisperDownloadSourceId
-} from './local-whisper'
 import { normalizeGitHubMcpSettings } from './github-mcp-authorization'
 
 import {
@@ -186,84 +123,8 @@ export function normalizeKunModelProfile(
   return normalizeModelProviderModelProfile(input)
 }
 
-export function normalizeKunReasoningCapability(
-  input: ModelProviderModelProfilePatchV1['reasoning'] | undefined
-): ModelProviderReasoningCapabilityV1 | undefined {
-  return normalizeModelReasoningCapability(input)
-}
-
-export function normalizeKunReasoningEfforts(value: unknown): ModelProviderReasoningCapabilityV1['supportedEfforts'] {
-  if (!Array.isArray(value)) return []
-  const efforts: ModelProviderReasoningCapabilityV1['supportedEfforts'] = []
-  for (const item of value) {
-    const effort = normalizeKunReasoningEffort(item)
-    if (effort && !efforts.includes(effort)) efforts.push(effort)
-  }
-  return efforts
-}
-
-export function normalizeKunReasoningEffort(value: unknown): ModelProviderReasoningCapabilityV1['defaultEffort'] | undefined {
-  if (typeof value !== 'string') return undefined
-  const normalized = value.trim().toLowerCase()
-  return MODEL_REASONING_EFFORTS.includes(normalized as ModelProviderReasoningCapabilityV1['defaultEffort'])
-    ? normalized as ModelProviderReasoningCapabilityV1['defaultEffort']
-    : undefined
-}
-
-export function normalizeKunReasoningRequestProtocol(
-  value: unknown
-): ModelProviderReasoningCapabilityV1['requestProtocol'] | undefined {
-  if (typeof value !== 'string') return undefined
-  const normalized = value.trim().toLowerCase()
-  return MODEL_REASONING_REQUEST_PROTOCOLS.includes(normalized as ModelProviderReasoningCapabilityV1['requestProtocol'])
-    ? normalized as ModelProviderReasoningCapabilityV1['requestProtocol']
-    : undefined
-}
-
 export function normalizeModelProfileId(value: string): string {
   return value.trim().slice(0, 128)
-}
-
-export function normalizeKunProfileAliases(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  const aliases: string[] = []
-  for (const item of value) {
-    if (typeof item !== 'string') continue
-    const alias = item.trim().slice(0, 128)
-    if (alias && !aliases.includes(alias)) aliases.push(alias)
-    if (aliases.length >= 50) break
-  }
-  return aliases
-}
-
-export function normalizeKunModelInputModalities(value: unknown): ModelProviderInputModality[] {
-  if (!Array.isArray(value)) return ['text']
-  const modalities: ModelProviderInputModality[] = []
-  for (const item of value) {
-    if ((item === 'text' || item === 'image') && !modalities.includes(item)) {
-      modalities.push(item)
-    }
-    if (modalities.length >= 8) break
-  }
-  return modalities.length > 0 ? modalities : ['text']
-}
-
-export function normalizeKunModelMessageParts(
-  value: unknown,
-  fallback: ModelProviderMessagePartSupport[]
-): ModelProviderMessagePartSupport[] {
-  if (!Array.isArray(value)) return [...fallback]
-  const parts: ModelProviderMessagePartSupport[] = []
-  for (const item of value) {
-    if (
-      (item === 'text' || item === 'image_url' || item === 'input_image') &&
-      !parts.includes(item)
-    ) {
-      parts.push(item)
-    }
-    if (parts.length >= 8) break
-  }
-  return parts.length > 0 ? parts : [...fallback]
 }
 
 export function withKunRuntimeSettings(

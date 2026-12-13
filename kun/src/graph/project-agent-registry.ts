@@ -1,12 +1,11 @@
 import { readdir } from 'node:fs/promises'
-import { basename, isAbsolute, resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import {
   GRAPH_CONTRACT_VERSION,
   GraphAgentEvidenceV1Schema,
   GraphAgentProfileVersionV1Schema,
   GraphAgentRoutingExplanationV1Schema,
   GraphAgentRoutingRequestV1Schema,
-  GraphAgentScoreV1Schema,
   GraphGovernanceAuditV1Schema,
   GraphLearningCandidateV1Schema,
   ProjectIdentityV1Schema,

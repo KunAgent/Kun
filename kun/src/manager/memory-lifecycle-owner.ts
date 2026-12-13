@@ -1,3 +1,4 @@
+import { confirmedImpact, ImpactExtent, previewMemoryImpact } from '../memory/memory-impact.js'
 import { MemoryErasureIncompleteError } from '../memory/memory-erasure-error.js'
 import { z } from 'zod'
 import { MemoryCreateRequest } from '../contracts/memory.js'
@@ -10,7 +11,11 @@ const Access = z.object({ workspace: z.string().optional(), project: z.string().
   projectIdentity: z.string().optional(), agent: AgentMemoryAccessSchema.optional() }).strict()
 
 export async function executeMemoryLifecycleOperation(store: MemoryStore,
-  operation: 'history' | 'lifecycle' | 'isForgotten' | 'erasureReceipt', raw: unknown): Promise<unknown> {
+  operation: 'history' | 'lifecycle' | 'isForgotten' | 'erasureReceipt' | 'previewImpact', raw: unknown): Promise<unknown> {
+  if (operation === 'previewImpact') {
+    const query = z.object({ id: z.string().min(1).max(128), extent: ImpactExtent, agent: AgentMemoryAccessSchema }).strict().parse(raw)
+    return previewMemoryImpact(store, query)
+  }
   if (operation === 'erasureReceipt') {
     const input = z.object({ operationId: z.string().min(1).max(256) }).strict().parse(raw)
     if (!store.erasureReceipt) throw new Error('memory erasure receipts unavailable')
@@ -29,7 +34,12 @@ export async function executeMemoryLifecycleOperation(store: MemoryStore,
   const input = z.object({ id: z.string().min(1), request: MemoryLifecycleRequest,
     access: Access.optional() }).strict().parse(raw)
   if (!store.lifecycle) throw new Error('memory lifecycle unavailable')
-  try { return { ok: true, result: await store.lifecycle(input.id, input.request, input.access) } }
+  const agent = input.access?.agent
+  const apply = () => store.lifecycle!(input.id, input.request, input.access)
+  try {
+    return { ok: true, result: agent?.expectedImpact
+      ? await confirmedImpact.run({ guard: agent.expectedImpact, agent }, apply) : await apply() }
+  }
   catch (error) {
     if (error instanceof MemoryErasureIncompleteError) return { ok: false, conflict: error.message, incomplete: true }
     if (error instanceof MemoryRevisionConflictError) return { ok: false, conflict: error.message }

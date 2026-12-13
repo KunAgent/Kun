@@ -8,19 +8,21 @@ import {
 import { useTranslation } from 'react-i18next'
 import {
   Archive,
-  Bot,
   CalendarClock,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
-  FolderPlus,
-  GitBranch,
   Loader2,
   Pin,
   PinOff,
   RotateCcw,
   Trash2
 } from 'lucide-react'
+import {
+  KubaiBot as Bot,
+  KubaiClipboardList as ClipboardList,
+  KubaiFolderPlus as FolderPlus,
+  KubaiGitBranch as GitBranch
+} from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { formatRelativeTime } from '../../lib/format-relative-time'
 import { threadDisplayUpdatedAt } from '../../lib/empty-thread-activation'

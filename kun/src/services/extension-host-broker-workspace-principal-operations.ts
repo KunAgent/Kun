@@ -1,123 +1,28 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { constants } from 'node:fs'
+import { open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { z } from 'zod'
-import {
-  AccountSchema,
-  ArtifactHostActionRequestSchema,
-  ArtifactHostActionResultSchema,
-  AgentCancelRequestSchema,
-  AgentCreateRunRequestSchema,
-  AgentRunEventSchema,
-  AgentRunSchema,
-  AgentSteerRequestSchema,
-  AgentSubscribeRequestSchema,
-  AuthenticatedFetchRequestSchema,
-  CreateAccountSessionRequestSchema,
-  ExtensionToolDeclarationSchema,
-  JsonObjectSchema,
-  JsonValueSchema,
-  ListAccountsRequestSchema,
-  ListOwnThreadsRequestSchema,
-  JobCancelRequestSchema,
-  JobGetRequestSchema,
-  JobListRequestSchema,
-  JobSnapshotSchema,
-  MediaAudioAnalysisCapabilitiesSchema,
-  MediaAnalyzeVisualFramesRequestSchema,
-  MediaAnalyzeVisualFramesResultSchema,
-  MediaEmbedVisualQueryRequestSchema,
-  MediaEmbedVisualQueryResultSchema,
-  MediaInstallVisualModelRequestSchema,
-  MediaMetadataSchema,
-  MediaCapabilitiesSchema,
-  MediaCreateCacheTargetRequestSchema,
-  MediaCreateCacheTargetResultSchema,
-  MediaOpenViewResourceRequestSchema,
-  MediaPickFilesRequestSchema,
-  MediaPickFilesResultSchema,
-  MediaPickSaveTargetRequestSchema,
-  MediaPickSaveTargetResultSchema,
-  MediaProbeRequestSchema,
-  MediaProbeResultSchema,
-  MediaReadTextRequestSchema,
-  MediaReadTextResultSchema,
-  MediaReleaseRequestSchema,
-  MediaResourceLeaseSchema,
-  MediaStartFfmpegJobRequestSchema,
-  MediaStartAudioAnalysisJobRequestSchema,
-  MediaStartAudioAnalysisJobResultSchema,
-  MediaStartArchiveJobRequestSchema,
-  MediaStartArchiveJobResultSchema,
-  MediaVisualModelStatusSchema,
-  ModelProviderDeclarationSchema,
-  ModelProviderStreamEventSchema,
-  NetworkRequestSchema,
-  ProviderBindingSchema,
-  RevealSecretRequestSchema,
-  ToolProgressSchema,
-  ToolResultSchema,
-  WorkspaceFileSchema,
-  type Account,
-  type AccountSession,
-  type AgentRun,
-  type AgentRunEvent,
-  type AuthenticationProviderDeclaration,
-  type CommandContribution,
-  type ExtensionManifest,
-  type JsonValue as PublicJsonValue,
-  type ModelProviderAdapter,
-  type ModelProviderRequest,
-  type ModelProviderStreamEvent,
-  type ProviderBinding
-} from '@kun/extension-api'
-import type { ExtensionModelProviderRegistry } from '../adapters/model/extension-model-provider.js'
-import type { ExtensionToolRegistry } from '../adapters/tool/extension-tool-provider.js'
-import type { ToolExecutionUpdate } from '../ports/tool-host.js'
-import type {
-  ExtensionBrokerRequest,
-  ExtensionPrincipal as HostExtensionPrincipal
-} from '../extensions/host-process.js'
-import { extensionWorkspaceKey } from '../extensions/paths.js'
+import { WorkspaceFileSchema, type ProviderBinding } from '@kun/extension-api'
 import type { JsonValue } from '../extensions/types.js'
-import type { ExtensionStateStore } from '../extensions/state-store.js'
-import {
-  assertBrokeredNetworkUrl,
-  createSafeNetworkFetch,
-  normalizedBrokerHostname
-} from '../extensions/safe-network-fetch.js'
-import {
-  extensionProviderBindingScope,
-  extensionProviderId,
-  type ExtensionProviderAccountStore
-} from './extension-provider-account-store.js'
-import type { ExtensionAccountBroker } from './extension-account-broker.js'
-import type { ExtensionCredentialStore } from './extension-credential-store.js'
-import type { ExtensionConfigurationService } from './extension-configuration-service.js'
-import type { ExtensionArtifactService } from './extension-artifact-service.js'
-import type { ExtensionMediaHandleService, MediaHandleProjection } from './extension-media-handle-service.js'
-import type { ExtensionMediaProcessService } from './extension-media-process-service.js'
-import type { ExtensionMediaJobService } from './extension-media-job-service.js'
-import type { ExtensionAudioAnalysisJobService } from './extension-audio-analysis-job-service.js'
-import type { ExtensionMediaArchiveJobService } from './extension-media-archive-job-service.js'
-import type { ExtensionVisualAnalysisService } from './extension-visual-analysis-service.js'
-import type { ExtensionJobService } from './extension-job-service.js'
-import type { ExtensionJobSubscription } from './extension-job-subscription.js'
-import type {
-  ExtensionAgentEvent,
-  ExtensionAgentRun,
-  ExtensionAgentService,
-  ExtensionAgentSubscription,
-  ExtensionOwnedThread,
-  ExtensionPrincipal
-} from './extension-agent-service.js'
-import type { ExtensionAgentProfileRegistry } from './extension-agent-profile-registry.js'
-import {
-  compileExtensionJsonSchema,
-  type ExtensionJsonSchemaValidator
-} from '../extensions/json-schema-validator.js'
-import { extensionError } from '../extensions/errors.js'
-import { type ExtensionHostBroker, RegistrationIdSchema, RegistrationRequestSchema, RunIdSchema, ThreadIdSchema, SubscriptionIdSchema, StorageRequestSchema, StorageKeysRequestSchema, StorageSetRequestSchema, ConfigurationSectionSchema, ConfigurationRequestSchema, ConfigurationUpdateRequestSchema, CommandRegisterSchema, CommandExecuteSchema, ModelStreamNotificationSchema, ModelStreamEnvelopePayloadSchema, DEFAULT_PROVIDER_STREAM_QUEUE_EVENTS, DEFAULT_PROVIDER_STREAM_QUEUE_BYTES, type ExtensionHostBrokerOptions, type ToolRegistration, type ProviderRegistration, type AgentSubscription, type JobSubscription, type CommandRegistration, type StoredAccountSession, type ExtensionBrokerDispatchRequest, type ProviderStreamEntry, requiredExtensionBrokerPermission, publicMediaMetadata, cacheFormat, publicMediaCapability, jobCaller, hostOwnsRegistration, registrationOwnedByPrincipal, normalizedRegistrationWorkspaceRoots, registrationIncludesWorkspace, sameRegistrationWorkspace, hostPrincipal, publicAgentRun, publicAgentEvent, publicOwnedThread, publicBudget, publicUsage, publicRunState, publicAccount, publicAccountSession, boundedError, providerCapabilities, resolveAuthentication, effectiveAuthenticationScopes, internalAuthenticationType, toolSideEffect, activationEventFor, requireManifestContribution, assertManifestDeclarationMatches, canonicalizeJson, expandProviderPermissions, requiredWorkspaceKey, viewStateKey, confinedWorkspacePath, verifyWorkspaceTarget, inside, assertNetworkPermission, responseProjection, readBoundedResponseBody, linkedAbortController, agentInputText, cancellationSignal, providerStreamKey, providerQueueLimitError, serializedQueueBytes, positiveQueueLimit, safeJsonObject, toPublicJson, toJson, isObject, AsyncEventQueue } from './extension-host-broker-core.js'
+import type { ExtensionPrincipal } from './extension-agent-service.js'
+import { type ExtensionHostBroker, expandProviderPermissions, confinedWorkspacePath } from './extension-host-broker-core.js'
+
+const MAX_WORKSPACE_FILE_BYTES = 8 * 1024 * 1024
+const WORKSPACE_READ_CHUNK_BYTES = 64 * 1024
+
+async function readBoundedFileHandle(handle: FileHandle, maxBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let total = 0
+  while (true) {
+    const toRead = Math.min(WORKSPACE_READ_CHUNK_BYTES, maxBytes - total + 1)
+    const buffer = Buffer.allocUnsafe(toRead)
+    const { bytesRead } = await handle.read(buffer, 0, toRead, null)
+    if (bytesRead === 0) break
+    total += bytesRead
+    if (total > maxBytes) throw new Error('workspace read exceeds 8 MiB')
+    chunks.push(bytesRead === buffer.byteLength ? buffer : buffer.subarray(0, bytesRead))
+  }
+  return Buffer.concat(chunks, total)
+}
 
 export const extensionHostBrokerWorkspacePrincipalOperations = {
 async workspace(this: ExtensionHostBroker, principal: ExtensionPrincipal, method: string, params: JsonValue) {
@@ -125,8 +30,14 @@ async workspace(this: ExtensionHostBroker, principal: ExtensionPrincipal, method
       const input = WorkspaceFileSchema.parse(params)
       const target = await confinedWorkspacePath(principal, input.path, true)
       const content = input.encoding === 'base64' ? Buffer.from(input.content, 'base64') : Buffer.from(input.content)
-      if (content.byteLength > 8 * 1024 * 1024) throw new Error('workspace write exceeds 8 MiB')
-      await writeFile(target, content)
+      if (content.byteLength > MAX_WORKSPACE_FILE_BYTES) throw new Error('workspace write exceeds 8 MiB')
+      const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0)
+      const handle = await open(target, flags, 0o600)
+      try {
+        await handle.writeFile(content)
+      } finally {
+        await handle.close()
+      }
       return null
     }
     const input = z.strictObject({
@@ -135,8 +46,16 @@ async workspace(this: ExtensionHostBroker, principal: ExtensionPrincipal, method
     }).parse(params)
     const target = await confinedWorkspacePath(principal, input.path, false)
     if (method === 'workspace.readFile') {
-      const content = await readFile(target)
-      if (content.byteLength > 8 * 1024 * 1024) throw new Error('workspace read exceeds 8 MiB')
+      const handle = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      let content: Buffer
+      try {
+        const info = await handle.stat()
+        if (!info.isFile()) throw new Error('workspace path is not a regular file')
+        if (info.size > MAX_WORKSPACE_FILE_BYTES) throw new Error('workspace read exceeds 8 MiB')
+        content = await readBoundedFileHandle(handle, MAX_WORKSPACE_FILE_BYTES)
+      } finally {
+        await handle.close()
+      }
       return {
         path: input.path,
         content: (input.encoding ?? 'utf8') === 'base64' ? content.toString('base64') : content.toString('utf8'),

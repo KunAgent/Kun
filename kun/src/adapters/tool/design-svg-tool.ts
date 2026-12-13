@@ -1,7 +1,6 @@
 import { LocalToolHost, type LocalTool } from './local-tool-host.js'
 import { withToolBoundary } from './builtin-tool-utils.js'
 import { withFileMutationQueue } from './file-mutation-queue.js'
-import { assertCanWritePath } from './sandbox-policy.js'
 import {
   safeSvgId as safeId,
   svgElementName as elementName,
@@ -10,8 +9,6 @@ import {
 import {
   DESIGN_SVG_EDIT_MAX_BATCH_OPS,
   DESIGN_SVG_EDIT_MAX_ARGUMENT_BYTES,
-  DESIGN_SVG_EDIT_MAX_ELEMENT_DEPTH,
-  DESIGN_SVG_EDIT_MAX_ELEMENTS,
   DESIGN_SVG_EDIT_MAX_STRUCTURED_NODES,
   MAX_INSPECT_ELEMENTS,
   advertised,
@@ -43,13 +40,6 @@ export const DESIGN_SVG_INSPECT_TOOL_NAME = 'design_svg_inspect'
 export const DESIGN_SVG_EDIT_TOOL_NAME = 'design_svg_edit'
 export const DESIGN_SVG_ANIMATE_TOOL_NAME = 'design_svg_animate'
 export const DESIGN_SVG_VALIDATE_TOOL_NAME = 'design_svg_validate'
-export const DESIGN_SVG_STRUCTURED_TOOL_NAMES = [
-  DESIGN_SVG_INSPECT_TOOL_NAME,
-  DESIGN_SVG_EDIT_TOOL_NAME,
-  DESIGN_SVG_ANIMATE_TOOL_NAME,
-  DESIGN_SVG_VALIDATE_TOOL_NAME
-] as const
-
 export type DesignSvgMutationToolOptions = {
   /** Test/integration seam invoked after serialization and before compare-and-write. */
   beforeCommit?: (path: string) => Promise<void>

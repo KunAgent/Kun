@@ -15,17 +15,6 @@ import { LocalToolHost } from '../../src/adapters/tool/local-tool-host.js'
 import {
   buildImageGenToolProviders,
   CodexResponsesImageClient,
-  codexResponsesImageUrl,
-  createImageGenClient,
-  mapImageSize,
-  GrokImagineImageClient,
-  MiniMaxImageClient,
-  minimaxImageDimensionFields,
-  OpenAiCompatImageClient,
-  openAiCompatImageUrl,
-  protocolSupportsImageEdit,
-  VolcengineArkImageClient,
-  volcengineArkImageUrl,
   type ImageGenClient
 } from '../../src/adapters/tool/image-gen-tool-provider.js'
 
@@ -33,12 +22,8 @@ import { FileAttachmentStore } from '../../src/attachments/attachment-store.js'
 
 import { codexModelCatalogResponse, isCodexModelCatalogRequest } from './image-gen-codex-catalog.fixture.js'
 
-import {
-  buildRuntimeCapabilityManifest,
-  KunCapabilitiesConfig
-} from '../../src/contracts/capabilities.js'
+import { KunCapabilitiesConfig } from '../../src/contracts/capabilities.js'
 
-import { modelCapabilitiesForModel } from '../../src/loop/model-context-profile.js'
 
 import type { ToolHostContext } from '../../src/ports/tool-host.js'
 

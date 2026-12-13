@@ -5,8 +5,6 @@ import type {
   WriteDocumentSession,
   WriteEditorGroupId,
   WriteEditorItem,
-  WriteEditorLayoutOrientation,
-  WritePreviewMode,
   WriteWorkspaceGet,
   WriteWorkspaceSet,
   WriteWorkspaceState
@@ -20,12 +18,10 @@ import {
   projectFocusedDocument,
   isWriteFileTab,
   isWriteVirtualTabKey,
-  tabViewMode,
   writeDocumentKey,
   writeEditorItemForKey,
   writeEditorItemKey,
-  writePaperViewTabKey,
-  writeWhiteboardIdFromTabKey
+  writePaperViewTabKey
 } from './write-editor-layout'
 import { enqueueWriteDocumentOperation } from './write-document-operations'
 import { enqueueWriteWorkspaceSave, flushWriteWorkspaceSaveQueue } from './write-save-coordinator'
@@ -677,13 +673,6 @@ export function createWriteEditorGroupActions(
       return results.every(Boolean)
     }
   }
-}
-
-export function focusedPreviewMode(state: WriteWorkspaceState): WritePreviewMode {
-  const group = focusedWriteGroup(state.editorLayout)
-  return group.activePath
-    ? tabViewMode(state.editorLayout, group.id, group.activePath)
-    : state.previewMode
 }
 
 export function pathsUnderRenamedEntry(path: string, previousPath: string, nextPath: string): string {

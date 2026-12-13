@@ -1,4 +1,3 @@
-import { startPetBottlePublisher } from './pet-bottle-publisher'
 import { startPetPresencePublisher } from './pet-presence-publisher'
 import type { ActivityRow } from '@shared/activity-row'
 import { showWorkbenchFlash } from '../components/rooms/workbench-flash'
@@ -29,15 +28,10 @@ let conversationSupplements: PetThreadSupplement[] = []
 let conversationLoadedAt = 0
 let conversationLoading = false
 
-export function petNavigationNotice(): string | null {
-  return navigationMessage
-}
-
 export function startPetActivityPublisher(): void {
   if (stopPublisher || typeof window === 'undefined' || !window.kunGui?.pets) return
   const pets = window.kunGui.pets
   const stopPresence = startPetPresencePublisher(pets)
-  const stopBottles = startPetBottlePublisher(pets)
   let ready = true
   let overlayOpen = false
   let active = true
@@ -170,7 +164,6 @@ export function startPetActivityPublisher(): void {
   openPetSettings()
   stopPublisher = () => {
     stopPresence()
-    stopBottles()
     active = false
     unsubscribeActivity()
     unsubscribeChat()

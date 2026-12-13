@@ -6,11 +6,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import type {
-  ModelProviderAdapter,
-  ModelProviderRequest,
-  ModelProviderStreamEvent
-} from '@kun/extension-api'
+import type { ModelProviderAdapter } from '@kun/extension-api'
 
 import { makeUserItem } from '../../src/domain/item.js'
 
@@ -131,16 +127,6 @@ async function collect(source: AsyncIterable<ModelStreamChunk>): Promise<ModelSt
   const chunks: ModelStreamChunk[] = []
   for await (const chunk of source) chunks.push(chunk)
   return chunks
-}
-
-function throwingStream(message: string): AsyncIterable<never> {
-  return {
-    [Symbol.asyncIterator]() {
-      return {
-        next: () => Promise.reject(new Error(message))
-      }
-    }
-  }
 }
 
 describe('ExtensionModelProviderRegistry', () => {

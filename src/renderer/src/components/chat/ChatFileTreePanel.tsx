@@ -1,8 +1,17 @@
 import type { WorkspaceEntry } from '@shared/workspace-file'
-import { ArrowDownUp, ChevronRight, ChevronsDownUp, GitBranch, RefreshCw, Search, X } from 'lucide-react'
+import { ArrowDownUp, ChevronRight, ChevronsDownUp, X } from 'lucide-react'
+import {
+  KubaiFilePlus as FilePlus,
+  KubaiFolderPlus as FolderPlus,
+  KubaiGitBranch as GitBranch,
+  KubaiRefresh as RefreshCw,
+  KubaiSearch as Search
+} from '../icons/kubai-main-icons'
+import { ChatFileTreeCreateRow, fileTreeCreateNameError, type FileTreeCreateKind, type FileTreeCreateTarget } from './ChatFileTreeCreateRow'
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,6 +24,7 @@ import type { TFunction } from 'i18next'
 import {
   COMPOSER_FILE_REFERENCE_DRAG_MIME,
   formatComposerFileMentionToken,
+  owningComposerWorkspaceRoot,
   relativeWorkspacePath
 } from '../../lib/composer-file-references'
 import { readBrowserStorageItem, writeBrowserStorageItem } from '../../lib/browser-storage'
@@ -63,13 +73,14 @@ type Props = {
   workspaceRoot: string
   extraRoots?: readonly string[]
   selectedPath?: string | null
-  onPreviewFile: (path: string, workspaceRoot?: string) => void
+  onPreviewFile: (path: string, workspaceRoot?: string, edit?: boolean) => void
   onAddReference: (reference: ChatFileTreeReference) => void
   t: TFunction
   fill?: boolean
 }
 
-type MenuTarget = { x: number; y: number; entry: WorkspaceEntry; root: string }
+type MenuTarget = { x: number; y: number; entry?: WorkspaceEntry; root?: string; path?: string; createKind?: FileTreeCreateKind; trigger: HTMLElement }
+type CreateDraft = { target: FileTreeCreateTarget; kind: FileTreeCreateKind; name: string; error?: string; busy: boolean }
 type RecentScanState = { entries: WorkspaceEntry[]; loading: boolean; error: string | null }
 
 const RECENT_OPEN_KEY = 'kun.fileTree.recentOpen'
@@ -114,6 +125,22 @@ export function ChatFileTreePanel({
   const [recentOpen, setRecentOpen] = useState(() => readBrowserStorageItem(RECENT_OPEN_KEY) !== 'false')
   const [recentScan, setRecentScan] = useState<RecentScanState>({ entries: [], loading: false, error: null })
   const [focusKey, setFocusKey] = useState<string | null>(null)
+  const [directorySelection, setDirectorySelection] = useState<FileTreeCreateTarget | null>(null)
+  const [createdFolder, setCreatedFolder] = useState<FileTreeCreateTarget | null>(null)
+  const [draft, setDraft] = useState<CreateDraft | null>(null)
+  const createTrigger = useRef<HTMLElement | null>(null)
+  const createRequest = useRef<object | null>(null)
+  const focusCreated = useRef<string | null>(null)
+  const treeRef = useRef<HTMLDivElement>(null)
+  const directoryRequests = useRef(new Map<string, object>())
+  const canCreate = typeof window.kunGui?.createWorkspaceFile === 'function' &&
+    typeof window.kunGui?.createWorkspaceDirectory === 'function'
+
+  useLayoutEffect(() => () => {
+    createRequest.current = null
+    directoryRequests.current.clear()
+    focusCreated.current = null
+  }, [rootsKey])
   const menuRef = useRef<HTMLDivElement | null>(null)
   const directoriesRef = useRef(directories)
   directoriesRef.current = directories
@@ -126,6 +153,10 @@ export function ChatFileTreePanel({
     setExpandedState(rememberedExpansion(rootsKey, multiRoot))
     setDirectories({})
     setMenu(null)
+    setDraft(null)
+    setDirectorySelection(null)
+    setCreatedFolder(null)
+    setFocusKey(null)
     setQuery('')
     setChangedOnly(false)
     setRecentScan({ entries: [], loading: false, error: null })
@@ -133,6 +164,13 @@ export function ChatFileTreePanel({
 
   const loadDirectory = useCallback((directoryPath: string, keepEntries = false): void => {
     if (typeof window.kunGui?.listWorkspaceDirectory !== 'function') return
+    const request = {}
+    directoryRequests.current.set(directoryPath, request)
+    const isLatest = (): boolean => {
+      if (directoryRequests.current.get(directoryPath) !== request) return false
+      directoryRequests.current.delete(directoryPath)
+      return true
+    }
     setDirectories((current) => ({
       ...current,
       [directoryPath]: {
@@ -144,6 +182,7 @@ export function ChatFileTreePanel({
     void window.kunGui
       .listWorkspaceDirectory({ workspaceRoot: owningChatFileTreeRoot(directoryPath, roots) || root, path: directoryPath })
       .then((result) => {
+        if (!isLatest()) return
         setDirectories((current) => ({
           ...current,
           [directoryPath]: result.ok
@@ -152,6 +191,7 @@ export function ChatFileTreePanel({
         }))
       })
       .catch((error) => {
+        if (!isLatest()) return
         setDirectories((current) => ({
           ...current,
           [directoryPath]: { entries: [], loading: false, error: error instanceof Error ? error.message : String(error) }
@@ -160,9 +200,20 @@ export function ChatFileTreePanel({
   }, [root, roots])
 
   const { rows, missing } = useMemo(
-    () => buildChatFileTreeRows({ roots, directories, expanded, sortMode }),
-    [directories, expanded, roots, sortMode]
+    () => buildChatFileTreeRows({ roots, directories, expanded, sortMode, createParent: draft?.target.path, revealPath: createdFolder?.path }),
+    [directories, expanded, roots, sortMode, draft?.target.path, createdFolder?.path]
   )
+
+  useLayoutEffect(() => {
+    if (!focusCreated.current) return
+    const path = focusCreated.current
+    const item = Array.from(treeRef.current?.querySelectorAll<HTMLButtonElement>('[data-tree-dir]') ?? [])
+      .find((node) => chatFileTreePathKey(node.dataset.treeRow ?? '') === path)
+    if (!item) return
+    focusCreated.current = null
+    item.focus()
+    item.scrollIntoView?.({ block: 'nearest' })
+  }, [rows, createdFolder])
 
   useEffect(() => {
     for (const path of missing) {
@@ -207,7 +258,10 @@ export function ChatFileTreePanel({
       setMenu(null)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setMenu(null)
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        setMenu(null)
+        if (event.key === 'Escape') menu.trigger.focus?.()
+      }
     }
     window.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
@@ -224,7 +278,7 @@ export function ChatFileTreePanel({
 
   if (!root) return null
 
-  const selectedKey = chatFileTreePathKey(selectedPath ?? '')
+  const selectedKey = chatFileTreePathKey(directorySelection?.path ?? selectedPath ?? '')
   const searching = query.trim().length > 0
   const visibleRows: ChatFileTreeRow[] = changedOnly ? changedRows : rows
   const rowKeys = searching
@@ -268,6 +322,7 @@ export function ChatFileTreePanel({
   }
 
   const refresh = (): void => {
+    directoryRequests.current.clear()
     setDirectories({})
     setRefreshNonce((value) => value + 1)
   }
@@ -284,25 +339,134 @@ export function ChatFileTreePanel({
     event.dataTransfer.setData(COMPOSER_FILE_REFERENCE_DRAG_MIME, JSON.stringify(reference))
   }
 
-  const openMenu = (event: ReactMouseEvent<HTMLElement>, entry: WorkspaceEntry, entryRoot: string): void => {
+  const rootTarget = (path: string): FileTreeCreateTarget => ({ path, root: path })
+  const toolbarTarget = (): FileTreeCreateTarget | undefined => {
+    if (directorySelection) return directorySelection
+    if (selectedPath) {
+      const matchedRoot = owningComposerWorkspaceRoot(selectedPath, roots)
+      const entryRoot = roots.find((candidate) => chatFileTreePathKey(candidate) === chatFileTreePathKey(matchedRoot))
+      if (entryRoot) {
+        const relative = relativeWorkspacePath(selectedPath, entryRoot)
+        const parent = relative.replaceAll('\\', '/').split('/').slice(0, -1).join('/')
+        if (parent) {
+          const separator = entryRoot.includes('\\') && !entryRoot.includes('/') ? '\\' : '/'
+          return { path: `${entryRoot.replace(/[\\/]+$/, '')}${separator}${parent.replaceAll('/', separator)}`, root: entryRoot }
+        }
+        return rootTarget(entryRoot)
+      }
+    }
+    return multiRoot ? undefined : rootTarget(root)
+  }
+
+  const beginCreate = (kind: FileTreeCreateKind, target: FileTreeCreateTarget, trigger: HTMLElement): void => {
+    if (draft || !canCreate) return
+    createTrigger.current = trigger
+    setMenu(null)
+    setQuery('')
+    revealInTree(target.path, target.root)
+    if (multiRoot) setExpanded((current) => new Set([...current, target.root]))
+    setDraft({ target, kind, name: '', busy: false })
+  }
+
+  const cancelCreate = (): void => {
+    if (createRequest.current) return
+    setDraft(null)
+    const trigger = createTrigger.current
+    if (trigger?.isConnected) trigger.focus()
+    else treeRef.current?.focus()
+  }
+
+  const submitCreate = async (): Promise<void> => {
+    if (!draft || createRequest.current) return
+    const { kind, name, target } = draft
+    const error = fileTreeCreateNameError(name)
+    if (error) {
+      setDraft({ ...draft, error: t(error) })
+      return
+    }
+    const request = {}
+    createRequest.current = request
+    setDraft({ ...draft, busy: true, error: undefined })
+    const relativeParent = relativeWorkspacePath(target.path, target.root)
+    const path = relativeParent ? `${relativeParent}/${name}` : name
+    try {
+      const payload = { workspaceRoot: target.root, path }
+      const result = kind === 'file'
+        ? await window.kunGui.createWorkspaceFile({ ...payload, requireExistingParent: true })
+        : await window.kunGui.createWorkspaceDirectory(payload)
+      if (createRequest.current !== request) return
+      if (!result.ok) {
+        setDraft({ ...draft, busy: false, error: t(result.code === 'already_exists' ? 'fileTreeCreateExists' : 'fileTreeCreateFailed') })
+        return
+      }
+      setDraft(null)
+      loadDirectory(target.path, true)
+      setRefreshNonce((value) => value + 1)
+      if (kind === 'directory') {
+        const folder = result.path
+        focusCreated.current = chatFileTreePathKey(folder)
+        setFocusKey(folder)
+        setCreatedFolder({ path: folder, root: target.root })
+        setDirectorySelection({ path: folder, root: target.root })
+        setExpanded((current) => new Set([...current, folder]))
+      } else {
+        setDirectorySelection(null)
+        setCreatedFolder(null)
+        onPreviewFile(result.path, target.root, true)
+      }
+    } catch {
+      if (createRequest.current === request) setDraft({ ...draft, busy: false, error: t('fileTreeCreateFailed') })
+    } finally {
+      if (createRequest.current === request) createRequest.current = null
+    }
+  }
+
+  const createItems = (target: FileTreeCreateTarget | undefined, trigger: HTMLElement, onlyKind?: FileTreeCreateKind): ChatFileTreeMenuItem[] => {
+    if (!canCreate || draft) return []
+    const kinds: FileTreeCreateKind[] = onlyKind ? [onlyKind] : ['file', 'directory']
+    if (!target && onlyKind) return roots.map((path) => ({
+      kind: 'item', label: chatFileTreeDisplayName(path) || path, detail: path,
+      onSelect: () => beginCreate(onlyKind, rootTarget(path), trigger)
+    }))
+    return kinds.map((kind) => ({
+      kind: 'item', label: t(kind === 'file' ? 'fileTreeNewFile' : 'fileTreeNewDirectory'),
+      icon: kind === 'file' ? FilePlus : FolderPlus,
+      onSelect: () => {
+        if (target) beginCreate(kind, target, trigger)
+        else setMenu((current) => current && { ...current, createKind: kind })
+      }
+    }))
+  }
+
+  const openMenu = (event: ReactMouseEvent<HTMLElement>, entry?: WorkspaceEntry, entryRoot?: string, path = entry?.path): void => {
     event.preventDefault()
-    setMenu({
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 220)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 300)),
-      entry,
-      root: entryRoot
-    })
+    event.stopPropagation()
+    if (draft) return
+    const rect = event.currentTarget.getBoundingClientRect?.()
+    setMenu({ x: event.clientX || rect?.left || 0, y: event.clientY || rect?.bottom || 0,
+      entry, root: entryRoot, path, trigger: event.currentTarget })
+  }
+
+  const startFromToolbar = (kind: FileTreeCreateKind, trigger: HTMLElement): void => {
+    const target = toolbarTarget()
+    if (target) beginCreate(kind, target, trigger)
+    else {
+      const rect = trigger.getBoundingClientRect()
+      setMenu({ x: rect.left, y: rect.bottom, createKind: kind, trigger })
+    }
   }
 
   const menuItems = (target: MenuTarget): ChatFileTreeMenuItem[] => {
     const { entry, root: entryRoot } = target
+    if (!entry || !entryRoot) return createItems(multiRoot ? undefined : rootTarget(root), target.trigger, target.createKind)
     const isFile = entry.type === 'file'
     const run = (action: () => unknown) => () => {
       setMenu(null)
       void Promise.resolve(action()).catch(() => undefined)
     }
     const copy = (value: string) => run(() => navigator.clipboard?.writeText?.(value))
-    const items: ChatFileTreeMenuItem[] = []
+    const items = !isFile ? createItems({ path: target.path ?? entry.path, root: entryRoot }, target.trigger) : []
+    if (items.length) items.push({ kind: 'separator' })
     if (isFile) items.push({ kind: 'item', label: t('fileTreeOpenFile'), shortcut: '↵', onSelect: run(() => onPreviewFile(entry.path, entryRoot)) })
     items.push(
       {
@@ -338,6 +502,22 @@ export function ChatFileTreePanel({
     const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-tree-row]')]
     const current = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>('[data-tree-row]') : null
     const index = current ? items.indexOf(current) : -1
+    if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && canCreate && !draft) {
+      event.preventDefault()
+      if (current) {
+        const row = visibleRows.find((item) => item.kind === 'entry' && item.key === current.dataset.treeRow)
+        if (row?.kind === 'entry') {
+          const rect = current.getBoundingClientRect()
+          setMenu({ x: rect.left, y: rect.bottom, entry: row.entry, root: row.root, path: row.contentPath, trigger: current })
+          return
+        }
+      }
+      if (event.target === event.currentTarget) {
+        const rect = event.currentTarget.getBoundingClientRect()
+        setMenu({ x: rect.left, y: rect.top, trigger: event.currentTarget })
+      }
+      return
+    }
     if (index < 0) return
     const focusAt = (next: number): void => {
       const item = items[Math.max(0, Math.min(items.length - 1, next))]
@@ -373,7 +553,14 @@ export function ChatFileTreePanel({
     }
   }
 
-  const renderRow = (row: ChatFileTreeRow): ReactElement => {
+  const renderRow = (row: ChatFileTreeRow): ReactElement | null => {
+    if (row.kind === 'create') {
+      if (!draft) return null
+      const destination = draft.target.path.replaceAll('\\', '/')
+      return <ChatFileTreeCreateRow key={row.key} {...draft} depth={row.depth} destination={destination.endsWith('/') ? destination : `${destination}/`}
+        t={t} onChange={(name) => setDraft((current) => current && { ...current, name, error: undefined })}
+        onCancel={cancelCreate} onSubmit={() => { void submitCreate() }} />
+    }
     if (row.kind !== 'entry') {
       return (
         <ChatFileTreeStateRow
@@ -395,19 +582,28 @@ export function ChatFileTreePanel({
         depth={row.depth}
         isDirectory={isDirectory}
         open={row.open}
-        selected={!isDirectory && chatFileTreePathKey(row.entry.path) === selectedKey}
+        selected={chatFileTreePathKey(isDirectory ? row.contentPath : row.entry.path) === selectedKey}
+        createTarget={isDirectory && (row.contentPath === draft?.target.path || row.contentPath === menu?.path)}
         focusable={row.key === focusableKey}
         dimmed={isDirectory && isChatFileTreeDimmedDirectory(row.entry.name)}
         gitStatus={git.statusFor(row.entry.path)}
         containsChanges={isDirectory && git.hasChangesUnder(row.contentPath)}
         parentKey={row.parentKey}
         onActivate={() => {
+          if (draft) return
           setFocusKey(row.key)
-          if (!isDirectory) onPreviewFile(row.entry.path, row.root)
-          else if (!changedOnly) toggleDirectory(row.togglePath)
-          else if (!row.open) revealInTree(row.entry.path, row.root)
+          if (!isDirectory) {
+            setDirectorySelection(null)
+            setCreatedFolder(null)
+            onPreviewFile(row.entry.path, row.root)
+          } else {
+            setDirectorySelection({ path: row.contentPath, root: row.root })
+            if (row.contentPath !== createdFolder?.path) setCreatedFolder(null)
+            if (!changedOnly) toggleDirectory(row.togglePath)
+            else if (!row.open) revealInTree(row.entry.path, row.root)
+          }
         }}
-        onContextMenu={(event) => openMenu(event, row.entry, row.root)}
+        onContextMenu={(event) => openMenu(event, row.entry, row.root, row.contentPath)}
         onDragStart={(event) => dragData(event, row.entry, row.root)}
       />
     )
@@ -415,15 +611,16 @@ export function ChatFileTreePanel({
 
   const changedCount = git.changed.length
   const recentNow = Date.now()
+  const currentMenuItems = menu ? menuItems(menu) : []
 
   return (
-    <div className={`ds-no-drag flex min-h-0 flex-col ${fill ? 'h-full' : ''}`}>
-      <div className="flex h-10 shrink-0 items-center gap-1.5 pl-3 pr-1.5">
+    <div className={`ds-file-tree-panel ds-no-drag flex min-h-0 flex-col ${fill ? 'h-full' : ''}`}>
+      <div className="ds-file-tree-toolbar flex h-10 shrink-0 items-center gap-1 pl-3 pr-1.5">
         <span className="min-w-0 truncate text-[13px] font-semibold text-ds-ink" title={roots.join('\n')}>
           {multiRoot ? t('fileTreeTitle') : chatFileTreeDisplayName(root)}
         </span>
         {git.branch ? (
-          <span className="inline-flex min-w-0 items-center gap-1 text-[11.5px] text-ds-muted" title={git.branch}>
+          <span className="ds-file-tree-branch inline-flex min-w-0 items-center gap-1 text-[11.5px] text-ds-muted" title={git.branch}>
             <GitBranch className="h-3 w-3 shrink-0" strokeWidth={1.8} />
             <span className="truncate">{git.branch}</span>
           </span>
@@ -433,9 +630,10 @@ export function ChatFileTreePanel({
           <button
             type="button"
             aria-pressed={changedOnly}
+            disabled={Boolean(draft)}
             onClick={() => setChangedOnly((value) => !value)}
             title={t('fileTreeChangedOnly')}
-            className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[7px] border px-2 text-[11.5px] font-semibold transition ${
+            className={`ds-file-tree-changes inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[7px] border px-2 text-[11.5px] font-semibold transition ${
               changedOnly
                 ? 'border-[color:var(--ds-git-modified)] bg-[var(--ds-file-preview-warning-bg)] text-[color:var(--ds-file-preview-warning-ink)]'
                 : 'border-ds-border bg-ds-card text-ds-muted hover:text-ds-ink'
@@ -445,6 +643,16 @@ export function ChatFileTreePanel({
             {t('fileTreeChangedCount', { count: changedCount })}
           </button>
         ) : null}
+        {canCreate ? <div className="ds-file-tree-create-tools">
+          {(['file', 'directory'] as const).map((kind) => {
+            const Icon = kind === 'file' ? FilePlus : FolderPlus
+            const label = t(kind === 'file' ? 'fileTreeNewFile' : 'fileTreeNewDirectory')
+            return <button key={kind} type="button" className="ds-file-tree-create-tool" title={label} aria-label={label}
+              aria-disabled={Boolean(draft)} onClick={(event) => { if (!draft) startFromToolbar(kind, event.currentTarget) }}>
+              <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          })}
+        </div> : null}
         <SidebarIconButton
           title={sortMode === 'modified' ? t('fileTreeSortByName') : t('fileTreeSortByModifiedTime')}
           ariaLabel={sortMode === 'modified' ? t('fileTreeSortByName') : t('fileTreeSortByModifiedTime')}
@@ -453,10 +661,10 @@ export function ChatFileTreePanel({
         >
           <ArrowDownUp className="h-3.5 w-3.5" strokeWidth={1.8} />
         </SidebarIconButton>
-        <SidebarIconButton title={t('fileTreeCollapseAll')} ariaLabel={t('fileTreeCollapseAll')} onClick={() => setExpanded(() => new Set())}>
+        <SidebarIconButton title={t('fileTreeCollapseAll')} ariaLabel={t('fileTreeCollapseAll')} disabled={Boolean(draft)} onClick={() => setExpanded(() => new Set())}>
           <ChevronsDownUp className="h-3.5 w-3.5" strokeWidth={1.8} />
         </SidebarIconButton>
-        <SidebarIconButton title={t('fileTreeRefresh')} ariaLabel={t('fileTreeRefresh')} onClick={refresh}>
+        <SidebarIconButton title={t('fileTreeRefresh')} ariaLabel={t('fileTreeRefresh')} disabled={Boolean(draft)} onClick={refresh}>
           <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.8} />
         </SidebarIconButton>
       </div>
@@ -465,6 +673,7 @@ export function ChatFileTreePanel({
           <Search className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.8} />
           <input
             value={query}
+            readOnly={Boolean(draft)}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t('fileTreeSearchWorkspace')}
             aria-label={t('fileTreeSearchWorkspace')}
@@ -483,7 +692,12 @@ export function ChatFileTreePanel({
         </label>
       </div>
       <div
+        ref={treeRef}
+        tabIndex={-1}
         role="tree"
+        onContextMenu={(event) => {
+          if (canCreate && !draft && !(event.target as HTMLElement).closest('button, input, form')) openMenu(event)
+        }}
         aria-label={multiRoot ? t('fileTreeTitle') : chatFileTreeDisplayName(root)}
         onKeyDown={onTreeKeyDown}
         className={`${fill ? 'min-h-0 flex-1' : 'max-h-[34vh] min-h-[96px]'} flex flex-col gap-px overflow-y-auto overflow-x-hidden px-1.5 pb-3`}
@@ -502,6 +716,8 @@ export function ChatFileTreePanel({
                 rootLabel={t('fileTreeWorkspaceRoot')}
                 onActivate={() => {
                   setFocusKey(hit.path)
+                  setDirectorySelection(null)
+                  setCreatedFolder(null)
                   onPreviewFile(hit.path, hit.root || owningRoot(hit.path) || root)
                 }}
                 onContextMenu={(event) => openMenu(event, { name: hit.name, path: hit.path, type: 'file', ext: '' }, hit.root || root)}
@@ -547,7 +763,12 @@ export function ChatFileTreePanel({
                     containsChanges={false}
                     meta={formatChatFileTreeAge(entry.mtimeMs, recentNow, t)}
                     parentKey={null}
-                    onActivate={() => onPreviewFile(entry.path, entryRoot)}
+                    onActivate={() => {
+                      if (draft) return
+                      setDirectorySelection(null)
+                      setCreatedFolder(null)
+                      onPreviewFile(entry.path, entryRoot)
+                    }}
                     onContextMenu={(event) => openMenu(event, entry, entryRoot)}
                     onDragStart={(event) => dragData(event, entry, entryRoot)}
                   />
@@ -559,12 +780,14 @@ export function ChatFileTreePanel({
           </>
         )}
       </div>
-      {menu ? (
+      {menu && currentMenuItems.length ? (
         <ChatFileTreeContextMenu
           x={menu.x}
           y={menu.y}
-          label={menu.entry.name}
-          items={menuItems(menu)}
+          label={menu.createKind ? t('fileTreeCreateChooseRoot') : menu.entry?.name ?? t('fileTreeWorkspaceRoot')}
+          heading={menu.createKind ? t('fileTreeCreateChooseRoot') : menu.entry?.type === 'directory' && canCreate ? t('fileTreeCreateDestination') : !menu.entry ? t('fileTreeWorkspaceRoot') : undefined}
+          detail={menu.createKind ? undefined : menu.entry ? menu.path : multiRoot ? undefined : root}
+          items={currentMenuItems}
           menuRef={menuRef}
         />
       ) : null}

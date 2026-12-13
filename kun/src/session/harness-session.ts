@@ -12,6 +12,7 @@ import type { RuntimeEventDraft } from '../services/runtime-event-recorder.js'
 import type { TurnItem, UserFileReference } from '../contracts/items.js'
 import type { TurnRunOutcome } from '../loop/turn-execution-types.js'
 import type { HarnessDefinition } from '../contracts/harness.js'
+import type { KunToolPermissionMode } from '../contracts/policy.js'
 import type { DelegatedSessionPreparation } from '../runtime/delegated-session-binding.js'
 import type { McpServer } from '../runtime/acp/acp-schema.js'
 import type { SpawnOwnedProcessOptions } from '../process/owned-process.js'
@@ -123,13 +124,18 @@ export type HarnessTurnInput = {
   workspaceRoots?: readonly string[]
   model?: string
   reasoningEffort?: string
+  /**
+   * Native Codex speed. `priority` / `ultrafast` select Fast / Ultrafast;
+   * `default` clears a tier the Codex thread already stored.
+   */
+  serviceTier?: string
   /** Deterministic handoff brief when the native session is fresh. */
   handoffBrief?: string
   /** Portable transcript when no handoff brief applies. */
   historyTranscript?: string
   clientSurfaceInstruction?: string
   /** Kun permission ceiling for approvalPolicy/sandbox mapping. */
-  kunPermissionMode: string
+  kunPermissionMode: KunToolPermissionMode
   approvalPolicy: string
   sandboxMode?: string
 }

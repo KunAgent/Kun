@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { access, mkdir, realpath, statfs } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join, normalize } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import type {
   GitBranchesResult,
@@ -331,13 +331,78 @@ export async function listGitBranchWorktrees(
   }
 }
 
+export type TaskWorkspaceRegistryRequest = (path: string, method: 'GET') => Promise<{ ok: boolean; body: string }>
+
+// Resolve ancestors as well: stale records and not-yet-created paths can sit under symlinks.
+async function canonicalWorktreePath(path: string): Promise<string> {
+  try {
+    return await realpath(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    const parent = dirname(path)
+    if (parent === path) throw error
+    return join(await canonicalWorktreePath(parent), basename(path))
+  }
+}
+
+export async function assertGenericWorktreeRemovalAllowed(
+  path: string,
+  request: TaskWorkspaceRegistryRequest
+): Promise<string> {
+  const pathKey = (value: string): string => process.platform === 'linux' ? value : value.toLowerCase()
+  const managed = new Error('Kun task workspaces cannot be removed here. Use project worktree history instead.')
+  try {
+    const canonical = await canonicalWorktreePath(path)
+    const target = pathKey(canonical)
+    const root = join(homedir(), '.kun', 'worktrees', 'tasks')
+    const managedRoot = pathKey(await canonicalWorktreePath(root))
+    const contains = (root: string, candidate: string): boolean => {
+      const diff = relative(root, candidate)
+      return !isAbsolute(diff) && diff !== '..' && !diff.startsWith(`..${sep}`)
+    }
+    if (contains(managedRoot, target) || contains(target, managedRoot) || contains(pathKey(root), pathKey(resolve(path)))) throw managed
+    const response = await request('/v1/task-workspaces', 'GET')
+    if (!response.ok) throw new Error('Registry request failed')
+    const { records } = JSON.parse(response.body)
+    if (!Array.isArray(records)) throw new Error('Invalid registry')
+    for (const record of records) {
+      if (!['worktree', 'local', 'directory'].includes(record?.isolation)) throw new Error('Invalid registry record')
+      if (record.isolation !== 'worktree') continue
+      if (typeof record.path !== 'string' || !isAbsolute(record.path)) throw new Error('Invalid registry path')
+      const owned = pathKey(await canonicalWorktreePath(record.path))
+      if (contains(owned, target) || contains(target, owned)) throw managed
+    }
+    return canonical
+  } catch (error) {
+    if (error === managed) throw error
+    throw new Error('Cannot verify task workspace ownership. Worktree was not removed.')
+  }
+}
+
 export async function removeGitBranchWorktree(params: {
   workspaceRoot: string
   worktreePath: string
-}): Promise<void> {
+  runtimeRequest: TaskWorkspaceRegistryRequest
+}, worktreeRoot?: string): Promise<void> {
   const cwd = await resolveGitCwd(params.workspaceRoot)
   if (!cwd) throw new Error('No working directory selected.')
-  await runGit(cwd, ['worktree', 'remove', '--force', params.worktreePath], 30_000)
+  const target = isAbsolute(params.worktreePath) ? params.worktreePath : `${resolve(cwd)}${sep}${params.worktreePath}`
+  const canonical = await assertGenericWorktreeRemovalAllowed(target, params.runtimeRequest)
+  // This IPC owns only the directory shape allocated for desktop branch checkouts.
+  // Resolve the root and require the verified checkout to exist without further aliases.
+  const root = await realpath(resolveBranchWorktreeRoot(worktreeRoot))
+  const relativePath = relative(root, canonical)
+  const parts = relativePath.split(sep)
+  if (isAbsolute(relativePath) || parts.length !== 2 || !/^[0-9a-f]{4}$/.test(parts[0]) ||
+    await realpath(canonical) !== canonical) {
+    throw new Error('Not a desktop branch worktree. Use task workspace reclamation instead.')
+  }
+  // Git also supports suffix matching; pass only an exact registered checkout.
+  const { stdout } = await runGit(cwd, ['worktree', 'list', '--porcelain', '-z'])
+  const registered = stdout.split('\0').some((line) =>
+    line.startsWith('worktree ') && normalize(line.slice('worktree '.length)) === normalize(canonical))
+  if (!registered) throw new Error('The specified directory is not a registered Git worktree.')
+  await runGit(cwd, ['worktree', 'remove', '--force', '--', canonical], 30_000)
 }
 
 /** Free bytes on the volume holding `path` (nearest existing ancestor); null when unreadable. */

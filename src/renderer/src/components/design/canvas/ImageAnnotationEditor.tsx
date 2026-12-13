@@ -14,7 +14,6 @@ import {
 } from 'lucide-react'
 import { loadWorkspaceImageDataUrl } from '../../../design/canvas/canvas-image-source'
 import {
-  annotationHandles,
   hitTestAnnotationHandle,
   hitTestAnnotations,
   paintAnnotation,

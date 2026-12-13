@@ -32,14 +32,14 @@ export type ExtensionVisibility = z.infer<typeof ExtensionVisibilitySchema>
  * adapters may translate these stable semantic levels to provider-specific
  * wire values (for example `max` to a Codex `xhigh` request).
  */
-export const AgentReasoningEffortSchema = z.enum(['auto', 'off', 'low', 'medium', 'high', 'max'])
+export const AgentReasoningEffortSchema = z.enum(['auto', 'off', 'low', 'medium', 'high', 'max', 'persistent'])
 export type AgentReasoningEffort = z.infer<typeof AgentReasoningEffortSchema>
 
 export const AgentModelOptionSchema = z.strictObject({
   id: z.string().min(1).max(512),
   displayName: z.string().min(1).max(512),
   selected: z.boolean(),
-  reasoningEfforts: z.array(AgentReasoningEffortSchema).max(6),
+  reasoningEfforts: z.array(AgentReasoningEffortSchema).max(AgentReasoningEffortSchema.options.length),
   defaultReasoningEffort: AgentReasoningEffortSchema.optional()
 }).superRefine((option, context) => {
   if (

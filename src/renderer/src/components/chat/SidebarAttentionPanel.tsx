@@ -1,13 +1,15 @@
 import { useId, useMemo, useState, type ReactElement } from 'react'
 import {
-  AlertTriangle,
-  BellRing,
-  CheckCheck,
   ChevronDown,
-  ChevronRight,
-  CircleHelp,
-  Mail
+  ChevronRight
 } from 'lucide-react'
+import {
+  KubaiAlertTriangle as AlertTriangle,
+  KubaiBellRing as BellRing,
+  KubaiCheckCheck as CheckCheck,
+  KubaiCircleHelp as CircleHelp,
+  KubaiMail as Mail
+} from '../icons/kubai-main-icons'
 import type { NormalizedThread } from '../../agent/types'
 import { selectAttentionItems, type AttentionItem, type AttentionItemKind } from '../../store/attention-items'
 import type { AttentionReadUndo } from '../../store/attention-read-actions'

@@ -3,8 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NormalizedThread } from '../../agent/types'
 
-const controls = vi.hoisted(() => ({ enabled: true, update: vi.fn(), enable: vi.fn() }))
-vi.mock('./enable-kun-collaboration', () => ({ enableKunCollaboration: controls.enable }))
+const controls = vi.hoisted(() => ({ enabled: true, update: vi.fn() }))
 vi.mock('../ade/use-ade-enabled', () => ({ useAdeEnabled: () => ({ enabled: controls.enabled }) }))
 vi.mock('../../agent/registry', () => ({ getProvider: () => ({ updateThreadCollaboration: controls.update }) }))
 import { useCodeCollaboration } from './use-code-collaboration'
@@ -26,7 +25,6 @@ async function mount(activeThread: NormalizedThread | null, harnessId = 'kun'): 
 beforeEach(() => {
   controls.enabled = true
   controls.update.mockReset()
-  controls.enable.mockReset()
   useChatStore.setState({
     activeThreadId: null, composerHarnessId: '', workspaceRoot: '/repo', composerModel: 'model', composerProviderId: 'provider',
     composerCollaborationEnabled: false, refreshThreads: vi.fn(async () => undefined), threads: [thread], adeThreads: [],
@@ -64,7 +62,6 @@ describe('Code collaboration intent', () => {
     await act(async () => result.toggleCollaboration())
     expect(controls.update).toHaveBeenCalledWith('task', true)
     expect(useChatStore.getState().threads[0]).toMatchObject({ harnessId: 'codex', collaboration: { enabled: true } })
-    expect(controls.enable).not.toHaveBeenCalled()
   })
 
   it('allows ordinary delegation when advanced collaboration is disabled', async () => {

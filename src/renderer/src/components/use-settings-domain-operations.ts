@@ -24,8 +24,6 @@ import {
   coerceRendererSettings
 } from './settings-utils'
 
-type InlineNotice = { tone: 'success' | 'error' | 'info'; message: string }
-
 export const DEFAULT_PROJECT_CONFIG_TEXT = `${JSON.stringify({
   version: 1,
   mcp: { servers: {} },
@@ -301,7 +299,7 @@ export function useSettingsDomainOperations(scope: Record<string, any>): Record<
   }, [category, refreshKunDiagnostics])
 
   useEffect(() => {
-    if (category !== 'laboratory' || typeof window === 'undefined') return
+    if (category !== 'agents' || typeof window === 'undefined') return
     let mounted = true
     let latestGeneration = -1
     let latestPhase: 'idle' | 'syncing' | 'terminal' | null = null

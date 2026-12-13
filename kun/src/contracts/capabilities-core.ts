@@ -28,10 +28,10 @@ export type ModelInputModality = z.infer<typeof ModelInputModality>
 export const ModelMessagePartSupport = z.enum(['text', 'image_url', 'input_image'])
 export type ModelMessagePartSupport = z.infer<typeof ModelMessagePartSupport>
 
-export const ModelReasoningEffort = z.enum(['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max'])
+export const ModelReasoningEffort = z.enum(['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max', 'persistent'])
 export type ModelReasoningEffort = z.infer<typeof ModelReasoningEffort>
 
-export const ModelServiceTier = z.enum(['priority', 'flex'])
+export const ModelServiceTier = z.enum(['priority', 'flex', 'ultrafast'])
 export type ModelServiceTier = z.infer<typeof ModelServiceTier>
 
 export const ModelReasoningRequestProtocol = z.enum([
@@ -54,6 +54,10 @@ export const ModelReasoningCapabilityMetadata = z
     requestProtocol: ModelReasoningRequestProtocol,
     nativeEfforts: z.array(z.string().min(1).max(64)).max(32).optional(),
     nativeDefaultEffort: z.string().min(1).max(64).optional(),
+    persistentBudget: z.object({
+      seconds: z.number().int().positive().max(4294967295),
+      refreshSeconds: z.number().int().positive().max(4294967295).optional()
+    }).strict().optional(),
     effortMapping: z.partialRecord(ModelReasoningEffort, z.string().min(1).max(64)).optional()
   })
   .strict()

@@ -1,0 +1,152 @@
+/* Only the open picker paints a moving surface. The capsule stays quiet. */
+[data-effort-look='ultra'] { --effort-ink: #8240eb; }
+[data-effort-look='persistent'] { --effort-ink: #c44b2a; }
+[data-theme='dark'] [data-effort-look='ultra'] { --effort-ink: #c09aff; }
+[data-theme='dark'] [data-effort-look='persistent'] { --effort-ink: #ffab86; }
+
+.ds-composer-model-picker.is-split:has(> [data-effort-look]) {
+  background: var(--ds-surface-subtle);
+}
+
+[data-effort-look] .ds-composer-effort-label,
+[data-effort-look] .ds-composer-effort-value {
+  color: var(--effort-ink);
+  font-weight: 500;
+}
+
+[data-effort-look] .ds-composer-effort-value { font-weight: 560; }
+
+/* When the toolbar drops the label, keep its signal bars as a compact target. */
+.ds-composer-effort-trigger[data-effort-look] .ds-composer-effort-bars { display: none; }
+.ds-composer-toolbar[data-fit-4] [data-effort-look] .ds-composer-effort-bars { display: inline-flex; }
+.ds-composer-effort-trigger[data-effort-look] .ds-composer-effort-bars i.is-on {
+  background: var(--effort-ink);
+}
+
+.ds-composer-effort-popover[data-effort-look] {
+  --effort-thumb-border: rgb(21 25 32 / 12%);
+  --effort-violet: var(--effort-ink);
+}
+
+[data-effort-look] .ds-composer-effort-range::-webkit-slider-thumb {
+  box-shadow: 0 1px 3px rgb(15 23 42 / 14%);
+}
+
+/* Retain the true stop coordinates and untouched part of a non-terminal rail. */
+[data-effort-look] .ds-composer-effort-stop[data-reached] { opacity: 0; }
+[data-effort-look] .ds-composer-effort-fill {
+  overflow: hidden;
+  isolation: isolate; /* Keep the glint behind the native thumb, even mid-rail. */
+}
+
+[data-effort-look='ultra'] .ds-composer-effort-fill {
+  background:
+    radial-gradient(ellipse 37% 160% at 44% 0%, #b491ff, transparent 84%),
+    radial-gradient(ellipse 34% 158% at 82% 100%, #ad86ff, transparent 91%),
+    linear-gradient(110deg, #0b43da, #6556ff 32%, #9e4dff 59%, #7659ff 92%);
+}
+
+[data-effort-look='ultra'] .ds-composer-effort-fill::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 7% 66%, #fffb .55px, transparent 1.1px),
+    radial-gradient(circle at 8% 54%, #fffa .5px, transparent 1px),
+    radial-gradient(circle at 13% 42%, #fffc .9px, transparent 1.5px),
+    radial-gradient(circle at 18% 59%, #fffb .5px, transparent 1px),
+    radial-gradient(circle at 29% 47%, #fffa .6px, transparent 1.2px),
+    radial-gradient(circle at 42% 65%, #fffc .8px, transparent 1.4px),
+    radial-gradient(circle at 47% 40%, #fffc .8px, transparent 1.4px),
+    radial-gradient(circle at 49% 52%, #fff6 .7px, transparent 1.3px),
+    radial-gradient(circle at 56% 63%, #fffb .6px, transparent 1.2px),
+    radial-gradient(circle at 59% 59%, #fffb .7px, transparent 1.3px),
+    radial-gradient(circle at 71% 53%, #fffb 1px, transparent 1.6px),
+    radial-gradient(circle at 87% 73%, #fff7 .8px, transparent 1.4px),
+    radial-gradient(circle at 88% 29%, #fff7 .5px, transparent 1.1px);
+}
+
+[data-effort-look='persistent'] .ds-composer-effort-fill {
+  background: linear-gradient(108deg, #d94035, #fc6a40 35%, #ff975c 65%, #ee4b44);
+}
+
+[data-effort-look='persistent'] .ds-composer-effort-fill::before,
+[data-effort-look='persistent'] .ds-composer-effort-fill::after {
+  content: '';
+  position: absolute;
+  inset: -28px -36px;
+}
+
+[data-effort-look='persistent'] .ds-composer-effort-fill::before {
+  background:
+    radial-gradient(ellipse 23% 48% at 30% 75%, #ffa56f, transparent 92%),
+    radial-gradient(ellipse 27% 52% at 62% 28%, #ffdf9e, transparent 94%),
+    radial-gradient(ellipse 23% 53% at 76% 69%, #ff6242, transparent 92%),
+    radial-gradient(ellipse 27% 50% at 44% 68%, #ff503e, transparent 90%);
+}
+
+[data-effort-look='persistent'] .ds-composer-effort-fill::after {
+  background:
+    radial-gradient(ellipse 32% 52% at 48% 2%, transparent 71%, #ffffff15 87%, #fff4d475 96%, transparent 100%),
+    radial-gradient(ellipse 39% 55% at 69% 107%, transparent 77%, #ffdda52b 90%, #fff5cd80 97%, transparent 100%);
+  transform: rotate(-9deg);
+  filter: blur(.8px);
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  [data-effort-look='persistent'] .ds-composer-effort-fill::before {
+    animation: ds-effort-warmth 5.5s ease-in-out infinite alternate;
+  }
+  [data-effort-look='persistent'] .ds-composer-effort-fill::after {
+    animation: ds-effort-drape 6.5s ease-in-out infinite alternate;
+  }
+  [data-effort-look='persistent'] .ds-composer-effort-fill .ds-effort-glint {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: linear-gradient(108deg, transparent 29%, #ffeedc42 44%, #fff4da9c 49%, #fff8d42b 56%, transparent 70%);
+    animation: ds-effort-glint 1.24s cubic-bezier(.19, .6, .28, 1) both;
+  }
+  [data-effort-look] .ds-composer-effort-value {
+    animation: ds-effort-land .28s ease-out;
+  }
+}
+
+@keyframes ds-effort-warmth {
+  from { transform: translateX(-19px) skewX(-13deg); }
+  to { transform: translateX(22px) skewX(-26deg); }
+}
+@keyframes ds-effort-drape {
+  from { transform: rotate(-9deg) translate(-14px, 3px); }
+  to { transform: rotate(-13deg) translate(22px, -2px); }
+}
+@keyframes ds-effort-glint {
+  0% { transform: translateX(-65%); opacity: 0; }
+  32% { opacity: .82; }
+  100% { transform: translateX(63%); opacity: 0; }
+}
+@keyframes ds-effort-land {
+  from { opacity: .45; transform: translateY(1.5px); }
+}
+
+/* Keep the slider in place when switching into Kun Ultra during a drag. */
+.ds-composer-effort-hint {
+  position: absolute;
+  inset: auto 0 calc(100% + 10px);
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--ds-text);
+  color: var(--ds-surface-card);
+  font-size: 12px;
+  line-height: 18px;
+  visibility: hidden;
+  pointer-events: none;
+}
+.ds-composer-effort-hint[data-below] {
+  top: calc(100% + 10px);
+  bottom: auto;
+}
+.ds-composer-effort-popover:has(.ds-composer-effort-value:hover, .ds-composer-effort-range:is(:hover, :focus-visible)) .ds-composer-effort-hint {
+  visibility: visible;
+}

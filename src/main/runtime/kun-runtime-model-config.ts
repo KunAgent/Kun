@@ -144,6 +144,9 @@ function modelCapabilitiesForProviderConfig(
       ...(profile.reasoning
         ? {
             reasoning: {
+              ...(profile.reasoning.nativeEfforts ? { nativeEfforts: [...profile.reasoning.nativeEfforts] } : {}),
+              ...(profile.reasoning.nativeDefaultEffort ? { nativeDefaultEffort: profile.reasoning.nativeDefaultEffort } : {}),
+              ...(profile.reasoning.effortMapping ? { effortMapping: { ...profile.reasoning.effortMapping } } : {}),
               supportedEfforts: [...profile.reasoning.supportedEfforts],
               defaultEffort: profile.reasoning.defaultEffort,
               requestProtocol: profile.reasoning.requestProtocol

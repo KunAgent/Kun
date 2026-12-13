@@ -7,7 +7,7 @@ const FILE_PATH_ATTR = 'data-kun-issue781-file-path'
 const FILE_LINE_ATTR = 'data-kun-issue781-file-line'
 const FILE_COLUMN_ATTR = 'data-kun-issue781-file-column'
 const STYLE_ID = 'kun-issue-781-document-usability-style'
-const OUTPUT_CONTAINER_SELECTOR = '.ds-markdown, .ds-code-block-html, .ds-file-preview-code-html'
+const OUTPUT_CONTAINER_SELECTOR = '.ds-code-block-html, .ds-file-preview-code-html'
 
 let installed = false
 let observer: MutationObserver | null = null
@@ -62,8 +62,33 @@ function targetFromDataset(element: HTMLElement): WorkspaceFileTarget | null {
   }
 }
 
-function linkifyTextNode(node: Text): void {
-  if (isBlockedTextNode(node)) return
+function hasReactFiberKey(node: Node): boolean {
+  return Object.keys(node).some((key) => key.startsWith('__reactFiber$'))
+}
+
+function hasReactManagedChildren(element: Element): boolean {
+  const propsKey = Object.keys(element).find((key) => key.startsWith('__reactProps$'))
+  if (!propsKey) return false
+  const props = (element as unknown as Record<string, unknown>)[propsKey]
+  if (!props || typeof props !== 'object') return false
+  const htmlProp = (props as { dangerouslySetInnerHTML?: unknown }).dangerouslySetInnerHTML
+  return !(htmlProp && typeof htmlProp === 'object')
+}
+
+function isReactManagedTextNode(node: Text, container: Element): boolean {
+  if (!node.parentNode || !container.contains(node)) return true
+  if (hasReactFiberKey(node)) return true
+  let current: Element | null = node.parentElement
+  while (current) {
+    if (current === container) return hasReactManagedChildren(container)
+    if (hasReactFiberKey(current) || hasReactManagedChildren(current)) return true
+    current = current.parentElement
+  }
+  return true
+}
+
+function linkifyTextNode(node: Text, container: Element): void {
+  if (isBlockedTextNode(node) || isReactManagedTextNode(node, container)) return
   const text = node.nodeValue ?? ''
   const matches = findFileReferences(text)
   if (matches.length === 0) return
@@ -88,10 +113,15 @@ function linkifyTextNode(node: Text): void {
   node.replaceWith(fragment)
 }
 
-function linkifyContainer(container: ParentNode): void {
+function linkifyContainer(container: Element): void {
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
-      if (!(node instanceof Text) || !node.nodeValue?.trim() || isBlockedTextNode(node)) {
+      if (
+        !(node instanceof Text) ||
+        !node.nodeValue?.trim() ||
+        isBlockedTextNode(node) ||
+        isReactManagedTextNode(node, container)
+      ) {
         return NodeFilter.FILTER_REJECT
       }
       return NodeFilter.FILTER_ACCEPT
@@ -99,7 +129,7 @@ function linkifyContainer(container: ParentNode): void {
   })
   const nodes: Text[] = []
   while (walker.nextNode()) nodes.push(walker.currentNode as Text)
-  for (const node of nodes) linkifyTextNode(node)
+  for (const node of nodes) linkifyTextNode(node, container)
 }
 
 function scanRenderedOutput(root: ParentNode = document): void {

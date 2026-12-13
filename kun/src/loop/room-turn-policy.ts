@@ -21,11 +21,25 @@ export function roomBlockedProviders(thread: ThreadRecord): string[] {
   return mergeRoomDeniedIds(ids, [...ids, ...hidden].map((id) => id.startsWith('mcp:') ? id : `mcp:${id}`))
 }
 
+export function isDesktopDailyNotesTurn(context: ToolHostContext, thread: ThreadRecord): boolean {
+  const turn = thread.turns.find(item => item.id === context.turnId)
+  return context.clientSurface === 'gui' && !thread.roomContext && !context.imContext && !context.fastContext &&
+    context.orchestration !== 'graph' && !context.messageSource && !context.subagentResume &&
+    context.allowedReadPaths === undefined && context.allowedWritePaths === undefined &&
+    (thread.relation === 'primary' || thread.relation === 'fork') && !thread.executionUnit &&
+    !thread.ownerExtensionId && !thread.workbenchOrigin && !thread.taskWorkspaceId &&
+    turn?.status === 'running' && (!turn.clientSurface || turn.clientSurface === 'gui') &&
+    !turn.messageSource && !turn.imContext && turn.orchestration !== 'graph'
+}
+
 /** Re-applied to both discovery and actual execution, never a model instruction. */
 export function applyRoomToolPolicy(context: ToolHostContext, thread: ThreadRecord): ToolHostContext {
   context = applyWorkbenchToolPolicy(context, thread)
   const policy = thread.roomContext
-  if (!policy) return context
+  if (!policy) {
+    const guiDailyNotes = isDesktopDailyNotesTurn(context, thread)
+    return guiDailyNotes || context.guiDailyNotes ? { ...context, guiDailyNotes } : context
+  }
   const readOnly = !['execution', 'conversation'].includes(policy.kind) || thread.sandboxMode === 'read-only'
   const fullAccess = policy.kind === 'conversation' && thread.sandboxMode === 'danger-full-access'
   const unattendedCodexDiscussion = policy.kind === 'discussion' && thread.harnessId === 'codex' && thread.approvalPolicy === 'never'
@@ -55,7 +69,7 @@ export function applyRoomToolPolicy(context: ToolHostContext, thread: ThreadReco
     ? [...intersected, 'send_im_message'] : intersected
   return {
     ...context,
-    roomStepKind: policy.kind, roomAgent: Boolean(policy.participantAgentId),
+    roomStepKind: policy.kind, roomAgent: Boolean(policy.participantAgentId), roomParticipantAgentId: policy.participantAgentId,
     roomPeer: peerTools.length > 0,
     // Native escalations stay denied. Only assigned, workspace-scoped file reads may cross the Kun bridge.
     unattendedRoomReads: unattendedCodexDiscussion

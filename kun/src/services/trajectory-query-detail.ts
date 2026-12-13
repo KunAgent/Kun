@@ -15,6 +15,7 @@ import {
   projectMessageRenderedDetail,
   projectMessageSourceDetail
 } from './trajectory-query-message-detail.js'
+import { isRecord } from '../shared/value-utils.js'
 
 type DetailInput = {
   recorder: LlmDebugRecorder
@@ -249,10 +250,6 @@ function boundedPreview(value: string, max: number): string {
 
 function elapsed(start: string, end: string): number {
   return Math.max(0, Date.parse(end) - Date.parse(start))
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function isItemKind(value: unknown, kind: 'tool_call' | 'tool_result'): boolean {

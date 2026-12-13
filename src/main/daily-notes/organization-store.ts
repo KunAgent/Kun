@@ -35,10 +35,6 @@ export class DailyNotesOrganizationStoreError extends Error {
   }
 }
 
-export function dailyNotesOrganizationPath(directory: string): string {
-  return join(resolve(directory), DAILY_NOTES_ORGANIZATION_FILE)
-}
-
 export class DailyNotesOrganizationStore {
   readonly directory: string
 

@@ -27,6 +27,11 @@ function fakeTransport() {
     onClose: () => () => undefined,
     write: (value: unknown) => {
       writes.push(value)
+      const record = value as { id?: unknown; type?: unknown }
+      if (record.type === 'get_session_stats' && typeof record.id === 'string') {
+        const reply = { id: record.id, type: 'response', command: 'get_session_stats', success: true, data: {} }
+        queueMicrotask(() => frames.forEach((h) => h(reply, JSON.stringify(reply))))
+      }
       return Promise.resolve()
     }
   } as unknown as JsonlTransport
@@ -498,6 +503,24 @@ describe('PiSession', () => {
     expect(permissionWrites).toEqual(['bypass'])
     emit({ type: 'agent_settled' })
     await run
+  })
+
+  it('writes auto and ask modes for approve-for-me and ask-for-approval turns', async () => {
+    const first = setup()
+    const firstRun = startRun(first.session, makeSink().sink, first.writes, first.emit, {
+      kunPermissionMode: 'approve-for-me'
+    })
+    expect(first.permissionWrites).toEqual(['auto'])
+    first.emit({ type: 'agent_settled' })
+    await firstRun
+
+    const second = setup()
+    const secondRun = startRun(second.session, makeSink().sink, second.writes, second.emit, {
+      kunPermissionMode: 'ask-for-approval'
+    })
+    expect(second.permissionWrites).toEqual(['ask'])
+    second.emit({ type: 'agent_settled' })
+    await secondRun
   })
 
   it('writes read-only mode when the sandbox is read-only', async () => {

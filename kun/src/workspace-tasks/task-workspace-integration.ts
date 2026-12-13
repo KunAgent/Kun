@@ -1,9 +1,9 @@
+import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import {
   workspaceChangeSnapshot,
   workspaceCommitGit,
-  workspaceGit,
-  workingTreeChangedFiles
+  workspaceGit
 } from './workspace-git.js'
 import type { WorktreeLifecycle } from './worktree-lifecycle.js'
 import { captureIntegrateReviewRevisions } from './review-revision.js'
@@ -36,6 +36,8 @@ export type WorkspaceIntegrationContext = {
   emit: (workspaceId: string) => void
   git?: typeof workspaceGit
   commitGit?: typeof workspaceCommitGit
+  collectDelivery?: (record: TaskWorkspaceRecord, mode: 'apply-patch' | 'merge-branch') => Promise<TaskWorkspaceRecord['deliveryEvidence']>
+  onIntegrated?: (record: TaskWorkspaceRecord) => Promise<void>
 }
 
 export type TaskWorkspaceIntegrateResult = {
@@ -147,6 +149,15 @@ export async function captureTaskWorkspace(
       `cannot capture a task workspace in state ${record.state}`
     )
   }
+  return ctx.withRepoLock(record.repositoryRoot, () => captureLocked(ctx, workspaceId))
+}
+
+async function captureLocked(ctx: WorkspaceIntegrationContext, workspaceId: string) {
+  const record = requireRecord(ctx, workspaceId)
+  requireWorktree(record)
+  if (!CAPTURABLE.has(record.state)) {
+    throw new TaskWorkspaceConflictError(`cannot capture a task workspace in state ${record.state}`)
+  }
   const captured = await ctx.withWriteContext(() =>
     ctx.lifecycle.capture({ path: record.path, baseRevision: record.baseRevision }))
   const artifact = ctx.artifacts
@@ -186,11 +197,19 @@ export async function integrateTaskWorkspace(
   const repoRoot = record.repositoryRoot as string
   return ctx.withRepoLock(repoRoot, () =>
     ctx.withWriteContext(async () => {
-      await assertPreviewToken(record, previewToken)
+      const current = requireRecord(ctx, workspaceId)
+      requireWorktree(current)
+      if (!CAPTURABLE.has(current.state)) {
+        throw new TaskWorkspaceConflictError(`cannot integrate a task workspace in state ${current.state}`)
+      }
+      await assertPreviewToken(current, previewToken)
       const result = mode === 'apply-patch'
-        ? integrateApplyPatch(ctx, record)
-        : integrateMergeBranch(ctx, record)
+        ? integrateApplyPatch(ctx, current)
+        : integrateMergeBranch(ctx, current)
       const settled = await result
+      if (settled.record.state === 'integrated') {
+        await ctx.onIntegrated?.(settled.record)
+      }
       return previewToken ? { ...settled, previewTokenValidated: true } : settled
     }))
 }
@@ -219,16 +238,8 @@ async function integrateApplyPatch(
         origin: `task-workspace:${record.workspaceId}`
       })
     : undefined
-  // Files a previously-integrated workspace already applied must not count as
-  // user-side dirty overlap.
-  const ownedPaths = new Set(
-    ctx.store.list()
-      .filter((entry) =>
-        entry.workspaceId !== record.workspaceId &&
-        entry.repositoryRoot === record.repositoryRoot &&
-        entry.state === 'integrated')
-      .flatMap((entry) => entry.changedFiles)
-  )
+  // Historical changedFiles are not ownership: a user can edit them after delivery.
+  // Treat all current overlapping checkout changes as outside this integration.
   const result = await ctx.lifecycle.applyPatch(
     {
       repositoryRoot: record.repositoryRoot as string,
@@ -236,16 +247,17 @@ async function integrateApplyPatch(
       changedFiles: captured.changedFiles,
       patch: captured.patch
     },
-    { ownedPaths, patchLabel: 'task workspace patch' }
+    { ownedPaths: new Set(), patchLabel: 'task workspace patch' }
   )
   if (result.outcome === 'applied') {
-    const next = touch(ctx, record.workspaceId, {
-      state: 'integrated',
+    const next = await recordDelivery(ctx, record, {
       changedFiles: captured.changedFiles,
       headRevision: captured.headRevision,
-      ...(artifact ? { patchArtifactId: artifact.meta.id } : {}),
-      lastError: undefined,
-      recovery: undefined
+      patchArtifactId: artifact?.meta.id,
+      delivery: {
+        mode: 'apply-patch', baseRevision: record.baseRevision as string,
+        patchDigest: createHash('sha256').update(captured.patch).digest('hex'), patchArtifactId: artifact?.meta.id
+      }
     })
     return { outcome: 'applied', record: next }
   }
@@ -279,6 +291,7 @@ async function integrateMergeBranch(
   }
   const git = ctx.git ?? workspaceGit
   const commitGit = ctx.commitGit ?? workspaceCommitGit
+  let delivered: { baseRevision: string; headRevision: string } | undefined
   try {
     // 1. Commit pending worktree changes so the branch carries them.
     await commitGit(worktree, ['add', '-A'])
@@ -291,10 +304,11 @@ async function integrateMergeBranch(
       ])
     }
     // 2. Rebase onto the target branch when it advanced past the base.
-    const targetSha = (await git(repoRoot, ['rev-parse', `${target}^{commit}`])).trim()
+    const targetRef = `refs/heads/${target}`
+    const targetSha = (await git(repoRoot, ['rev-parse', '--verify', `${targetRef}^{commit}`])).trim()
     if (targetSha !== record.baseRevision) {
       try {
-        await commitGit(worktree, ['rebase', target])
+        await commitGit(worktree, ['rebase', targetSha])
       } catch (error) {
         return conflictResult(ctx, record, 'conflict',
           `rebase onto ${target} failed: ${boundedError(error)}`,
@@ -305,14 +319,22 @@ async function integrateMergeBranch(
           ])
       }
     }
+    const headRevision = (await git(worktree, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim()
+    const branchRevision = (await git(repoRoot, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])).trim()
+    if (branchRevision !== headRevision) {
+      throw new Error('worktree HEAD no longer matches its task branch')
+    }
     // 3. Fast-forward the target only when safety allows; the source
     //    checkout's uncommitted files must be untouched on every path.
     const before = await workspaceChangeSnapshot(repoRoot)
     const checkedOut = await git(repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
       .then((out) => out.trim(), () => '')
+    if ((await git(repoRoot, ['rev-parse', '--verify', `${targetRef}^{commit}`])).trim() !== targetSha) {
+      throw new Error('target branch moved during integration; refresh and retry')
+    }
     if (checkedOut === target) {
       try {
-        await commitGit(repoRoot, ['merge', '--ff-only', branch])
+        await commitGit(repoRoot, ['merge', '--ff-only', headRevision])
       } catch (error) {
         const message = boundedError(error)
         const dirtyOverlap = /local changes|would be overwritten|untracked working tree/i.test(message)
@@ -327,7 +349,7 @@ async function integrateMergeBranch(
       // The target is not checked out: move the ref only when it stays a
       // fast-forward (target must be an ancestor of the worktree branch).
       const ancestor = await git(repoRoot, [
-        'merge-base', '--is-ancestor', target, branch
+        'merge-base', '--is-ancestor', targetSha, headRevision
       ]).then(() => true, () => false)
       if (!ancestor) {
         return conflictResult(ctx, record, 'needs_human',
@@ -337,23 +359,68 @@ async function integrateMergeBranch(
             `The worktree is preserved at ${worktree}`
           ])
       }
-      await commitGit(repoRoot, ['branch', '-f', target, branch])
+      // The expected old OID prevents overwriting a concurrent external ref update.
+      const worktrees = await git(repoRoot, ['worktree', 'list', '--porcelain', '-z'])
+      if (worktrees.split('\0').includes(`branch ${targetRef}`)) {
+        throw new Error('target branch is checked out in another worktree')
+      }
+      await commitGit(repoRoot, ['update-ref', targetRef, headRevision, targetSha])
     }
+    delivered = { baseRevision: targetSha, headRevision }
     await assertSourceUntouched(before, repoRoot)
-    const headRevision = (await git(repoRoot, ['rev-parse', `${branch}^{commit}`])).trim()
-    const next = touch(ctx, record.workspaceId, {
-      state: 'integrated',
+    const artifact = await (async () => {
+      if (!ctx.artifacts) return undefined
+      const patch = await git(repoRoot, ['diff', '--binary', '--no-ext-diff', '--no-textconv', targetSha, headRevision, '--'])
+      return ctx.artifacts.put({ content: patch, source: 'other', origin: `task-workspace:${record.workspaceId}` })
+    })().catch(() => undefined)
+    const next = await recordDelivery(ctx, record, {
+      patchArtifactId: artifact?.meta.id,
       headRevision,
-      lastError: undefined,
-      recovery: undefined
+      delivery: { mode: 'merge-branch', targetRef, baseRevision: targetSha, headRevision, patchArtifactId: artifact?.meta.id }
     })
     return { outcome: 'merged', record: next }
   } catch (error) {
+    if (delivered) {
+      // Git already moved the target. Preserve the checkout and never offer a second merge.
+      const reason = boundedError(error)
+      const next = touch(ctx, record.workspaceId, {
+        state: 'integrated', headRevision: delivered.headRevision,
+        patchArtifactId: undefined, delivery: undefined, lastError: reason
+      })
+      return { outcome: 'needs_human', record: next, reason }
+    }
     return conflictResult(ctx, record, 'needs_human', boundedError(error), [
       `Inspect ${repoRoot} and ${worktree}`,
       `The worktree is preserved at ${worktree} on branch ${branch}`
     ])
   }
+}
+
+async function recordDelivery(
+  ctx: WorkspaceIntegrationContext,
+  record: TaskWorkspaceRecord,
+  patch: Partial<TaskWorkspaceRecord> & { delivery: NonNullable<TaskWorkspaceRecord['delivery']> }
+): Promise<TaskWorkspaceRecord> {
+  const integrated = { ...record, ...patch, state: 'integrated' as const }
+  let deliveryEvidence: TaskWorkspaceRecord['deliveryEvidence']
+  try {
+    deliveryEvidence = await ctx.collectDelivery?.(integrated, patch.delivery.mode)
+    if (deliveryEvidence && patch.delivery.mode === 'apply-patch') {
+      const indexPatch = await (ctx.git ?? workspaceGit)(record.path, [
+        'diff', '--cached', '--binary', '--no-ext-diff', patch.delivery.baseRevision
+      ])
+      if (createHash('sha256').update(indexPatch).digest('hex') !== patch.delivery.patchDigest) {
+        deliveryEvidence = undefined
+      }
+    }
+  } catch {
+    deliveryEvidence = undefined
+  }
+  return touch(ctx, record.workspaceId, {
+    ...patch, state: 'integrated', deliveryEvidence,
+    lastError: ctx.collectDelivery && !deliveryEvidence ? 'integration succeeded; delivery could not be verified for reclamation' : undefined,
+    recovery: undefined
+  })
 }
 
 function conflictResult(
@@ -371,103 +438,7 @@ function conflictResult(
   return { outcome, record: next, reason, recovery }
 }
 
-/** Discard is an explicit user action; without confirm it previews damage. */
-export async function discardTaskWorkspace(
-  ctx: WorkspaceIntegrationContext,
-  workspaceId: string,
-  confirm: boolean
-): Promise<TaskWorkspaceRecord> {
-  const record = requireRecord(ctx, workspaceId)
-  requireWorktree(record)
-  if (['removed', 'integrated'].includes(record.state)) {
-    throw new TaskWorkspaceConflictError(`task workspace is already ${record.state}`)
-  }
-  const repoRoot = record.repositoryRoot as string
-  return ctx.withRepoLock(repoRoot, async () => {
-    if (!confirm) {
-      const [uncommittedFiles, unpushedCommits] = await Promise.all([
-        workingTreeChangedFiles(record.path).then((files) => files.length, () => 0),
-        unpushedCommitCount(ctx, record)
-      ])
-      throw new TaskWorkspaceDiscardPending({ uncommittedFiles, unpushedCommits })
-    }
-    await ctx.withWriteContext(() =>
-      ctx.lifecycle.remove(
-        { repositoryRoot: repoRoot, path: record.path },
-        { force: true }
-      ))
-    if (record.branch) {
-      const git = ctx.git ?? workspaceGit
-      await git(repoRoot, ['branch', '-D', record.branch]).catch(() => undefined)
-    }
-    return touch(ctx, workspaceId, { state: 'removed', lastError: undefined, recovery: undefined })
-  })
-}
-
-async function unpushedCommitCount(
-  ctx: WorkspaceIntegrationContext,
-  record: TaskWorkspaceRecord
-): Promise<number> {
-  const git = ctx.git ?? workspaceGit
-  const base = record.targetBranch ?? record.baseRevision
-  if (!base) return 0
-  return git(record.path, ['rev-list', '--count', `${base}..HEAD`])
-    .then((out) => Number.parseInt(out.trim(), 10) || 0, () => 0)
-}
-
-/** Non-destructive cleanup after integration; unmerged branches stay listed. */
-export async function cleanupIntegratedTaskWorkspace(
-  ctx: WorkspaceIntegrationContext,
-  workspaceId: string
-): Promise<TaskWorkspaceRecord> {
-  const record = requireRecord(ctx, workspaceId)
-  requireWorktree(record)
-  if (record.state !== 'integrated') {
-    throw new TaskWorkspaceConflictError(
-      `only integrated task workspaces can be cleaned (state: ${record.state})`
-    )
-  }
-  const repoRoot = record.repositoryRoot as string
-  return ctx.withRepoLock(repoRoot, async () => {
-    const removed = await ctx.withWriteContext(() =>
-      ctx.lifecycle.remove(
-        { repositoryRoot: repoRoot, path: record.path },
-        { force: false }
-      )).then(() => true, (error: unknown) => {
-        void touch(ctx, workspaceId, {
-          state: 'preserved',
-          lastError: `cleanup failed: ${boundedError(error)}`,
-          recovery: [
-            `Inspect ${record.path}; non-force removal keeps dirty data`,
-            `Remove manually with git worktree remove --force ${record.path}`
-          ]
-        })
-        return false
-      })
-    if (!removed) {
-      return ctx.store.get(workspaceId) as TaskWorkspaceRecord
-    }
-    if (record.branch) {
-      const git = ctx.git ?? workspaceGit
-      const deleted = await git(repoRoot, ['branch', '-d', record.branch])
-        .then(() => true, () => false)
-      if (!deleted) {
-        // `branch -d` refuses unmerged commits; keep the branch for review.
-        return touch(ctx, workspaceId, {
-          state: 'preserved',
-          lastError: `branch ${record.branch} has unmerged commits; preserved for review`,
-          recovery: [
-            `cd ${repoRoot} && git log ${record.targetBranch ?? 'HEAD'}..${record.branch}`,
-            `Delete manually with git branch -D ${record.branch} when reviewed`
-          ]
-        })
-      }
-    }
-    return touch(ctx, workspaceId, { state: 'removed' })
-  })
-}
-
-/** Branches kept for human review (state 'preserved'). */
+/** Legacy preserved branches and branches retained by reclamation. */
 export async function preservedBranchesForRepo(
   ctx: WorkspaceIntegrationContext,
   repoRoot: string
@@ -478,7 +449,7 @@ export async function preservedBranchesForRepo(
   const resolved = await realpath(repoRoot).catch(() => repoRoot)
   const normalized = resolved.replaceAll('\\', '/').replace(/\/+$/g, '')
   const records = ctx.store.list().filter((record) =>
-    record.state === 'preserved' &&
+    (record.state === 'preserved' || record.reclamation?.branchKept) &&
     record.branch &&
     (record.repositoryRoot ?? '').replaceAll('\\', '/').replace(/\/+$/g, '') === normalized)
   const out: PreservedBranchInfo[] = []

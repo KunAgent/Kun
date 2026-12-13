@@ -332,9 +332,3 @@ export async function removePersistedDesignDocument(input: {
   return false
 }
 
-/** Fire-and-forget delete of a 设计稿's whole on-disk dir (and all its 画布). */
-export function deleteDocumentDir(workspaceRoot: string, docId: string): Promise<void> {
-  if (!workspaceRoot) return Promise.resolve()
-  return deleteDesignWorkspaceEntry({ path: documentDirPath(docId), workspaceRoot })
-    .then(() => undefined)
-}

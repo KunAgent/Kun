@@ -21,6 +21,7 @@ import {
   type ExtensionStateVersionSwitchTransaction
 } from './state-store.js'
 import type { DevelopmentExtensionRecord, JsonValue } from './types.js'
+import { isRecord } from '../shared/value-utils.js'
 
 const VERSION_SWITCH_JOURNAL_SCHEMA_VERSION = 1 as const
 const HOST_OWNED_STATE_PREFIX = '__kun_'
@@ -550,6 +551,3 @@ async function makeTreeWritable(root: string): Promise<void> {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

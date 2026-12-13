@@ -31,6 +31,10 @@ export type ThreadUsageSummary = {
   valueEstimateCoverage?: 'complete' | 'partial' | 'unavailable'
   valueEstimatePricedRequests?: number
   valueEstimateUnpricedRequests?: number
+  reportedCostUsd?: number
+  reportedCostCny?: number
+  quotaAccount?: { providerId: string; accountId: string }
+  cacheWriteTokens?: number
   tokenEconomySavingsTokens: number
   turns: number
   avgTtftMs: number | null
@@ -132,11 +136,13 @@ function usageRate(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : null
 }
 
+const smallNumberFormat = new Intl.NumberFormat()
+
 export function formatCompactNumber(value: number): string {
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(1)}B`
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`
-  return new Intl.NumberFormat().format(value)
+  return smallNumberFormat.format(value)
 }
 
 export const USD_TO_CNY_REFERENCE_RATE = 7.2
@@ -186,7 +192,7 @@ export function summarizeThreadMoney(input: {
   valueEstimateCoverage?: 'complete' | 'partial' | 'unavailable'
   locale: string
 }): MoneySummaryItem[] {
-  const actual = formatCost(input.costUsd, input.locale, input.costCny)
+  const actual = formatCost(input.costUsd, input.locale, input.costCny, true)
   const inferredEstimateAvailable = (
     (input.valueEstimateUsd ?? 0) > 0 || (input.valueEstimateCny ?? 0) > 0
   )
@@ -296,9 +302,7 @@ export async function loadThreadUsage(
   const reasoningTokens = usageNumber(bucket.reasoning_tokens)
   const bucketCacheHitRate = usageRate(bucket.cache_hit_rate)
   const hasBucketCacheTelemetry = bucketCacheHitRate !== null
-  const cachedTokens = hasBucketCacheTelemetry
-      ? usageNumber(bucket.cached_tokens)
-      : 0
+  const cachedTokens = usageNumber(bucket.cached_tokens)
   const cacheMissTokens = hasBucketCacheTelemetry
       ? usageNumber(bucket.cache_miss_tokens)
       : 0
@@ -312,7 +316,8 @@ export async function loadThreadUsage(
   const cacheSuggestions = Array.isArray(bucket.last_cache_suggestions)
     ? bucket.last_cache_suggestions.filter((value): value is string => typeof value === 'string')
     : []
-  const totalTokens = inputTokens + outputTokens
+  const totalTokens = hasFiniteNumber(bucket, 'total_tokens') ? usageNumber(bucket.total_tokens) : inputTokens + outputTokens
+  const quotaAccount = bucket.quota_account as { provider_id?: unknown; account_id?: unknown } | undefined
   const rawCostUsd = hasFiniteNumber(bucket, 'cost_usd') ? usageNumber(bucket.cost_usd) : null
   const rawCostCny = hasFiniteNumber(bucket, 'cost_cny') ? usageNumber(bucket.cost_cny) : null
   const costUsd = rawCostUsd != null && rawCostUsd > 0 ? rawCostUsd : null
@@ -364,6 +369,11 @@ export async function loadThreadUsage(
     cacheMissReasons,
     cacheSuggestions,
     totalTokens,
+    cacheWriteTokens: usageNumber(bucket.cache_write_tokens),
+    ...(hasFiniteNumber(bucket, 'reported_cost_usd') ? { reportedCostUsd: usageNumber(bucket.reported_cost_usd) } : {}),
+    ...(hasFiniteNumber(bucket, 'reported_cost_cny') ? { reportedCostCny: usageNumber(bucket.reported_cost_cny) } : {}),
+    ...(typeof quotaAccount?.provider_id === 'string' && typeof quotaAccount.account_id === 'string'
+      ? { quotaAccount: { providerId: quotaAccount.provider_id, accountId: quotaAccount.account_id } } : {}),
     costUsd,
     costCny,
     valueEstimateUsd,

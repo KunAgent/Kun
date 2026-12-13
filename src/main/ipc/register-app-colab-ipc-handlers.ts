@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, dialog, ipcMain } from 'electron'
+import { app, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { COLAB_ACCELERATORS } from '../../shared/colab/colab-types'
 import type { RuntimeUploadProgress, RuntimeUploadResult } from '../../shared/colab/runtime-upload'
@@ -18,7 +18,7 @@ import { isJupyterSessionId, JupyterServerManager } from '../colab/jupyter-serve
 import { requestColabNotebookAssist } from '../colab/colab-notebook-assist'
 import { ColabNotebookKernel } from '../colab/colab-notebook-kernel'
 import type { RegisterAppIpcHandlersOptions } from './app-ipc-handler-options'
-import { parseIpcPayload } from './app-ipc-handler-utils'
+import { assertTrustedWorkbenchSender, parseIpcPayload } from './app-ipc-handler-utils'
 
 const ensureCliSchema = z.object({ upgrade: z.boolean().optional() }).strict().optional()
 const oauthStartSchema = z
@@ -255,6 +255,15 @@ export function registerAppColabIpcHandlers(options: RegisterAppIpcHandlersOptio
   const service = configureColabHost({
     getSettings: () => options.store.load()
   })
+  const handleTrusted = <TArgs extends unknown[], TResult>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+  ): void => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedWorkbenchSender(event, options.getMainWindow)
+      return listener(event, ...(args as TArgs))
+    })
+  }
 
   const uploads = new Map<string, { controller: AbortController; owner: number }>()
   const driveNotebooks = new ColabDriveNotebookManager(service)
@@ -265,76 +274,76 @@ export function registerAppColabIpcHandlers(options: RegisterAppIpcHandlersOptio
     }
   })
 
-  ipcMain.handle('colab:get-snapshot', async () => service.getSnapshot())
-  ipcMain.handle('colab:ensure-cli', async (_, payload: unknown) => {
+  handleTrusted('colab:get-snapshot', async () => service.getSnapshot())
+  handleTrusted('colab:ensure-cli', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:ensure-cli', ensureCliSchema, payload)
     return service.ensureCliRuntime(req)
   })
-  ipcMain.handle('colab:oauth:start', async (_, payload: unknown) => {
+  handleTrusted('colab:oauth:start', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:oauth:start', oauthStartSchema, payload)
     return service.startOAuthLogin(req)
   })
-  ipcMain.handle('colab:oauth:manual-code', async (_, payload: unknown) => {
+  handleTrusted('colab:oauth:manual-code', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:oauth:manual-code', manualCodeSchema, payload)
     return service.submitManualCode(req.flowId, req.code)
   })
-  ipcMain.handle('colab:oauth:promote-mismatch', async (_, payload: unknown) => {
+  handleTrusted('colab:oauth:promote-mismatch', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:oauth:promote-mismatch', promoteMismatchSchema, payload)
     return service.promoteMismatchedToken(req)
   })
-  ipcMain.handle('colab:oauth:cancel', async (_, payload: unknown) => {
+  handleTrusted('colab:oauth:cancel', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:oauth:cancel', flowIdSchema, payload)
     return service.cancelOAuthLogin(req.flowId)
   })
-  ipcMain.handle('colab:oauth:reopen', async (_, payload: unknown) => {
+  handleTrusted('colab:oauth:reopen', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:oauth:reopen', flowIdSchema, payload)
     return service.reopenOAuthUrl(req.flowId)
   })
-  ipcMain.handle('colab:oauth:clear-outcome', async () => service.clearLastLoginOutcome())
-  ipcMain.handle('colab:connection:select-workspace', async (_, payload: unknown) => {
+  handleTrusted('colab:oauth:clear-outcome', async () => service.clearLastLoginOutcome())
+  handleTrusted('colab:connection:select-workspace', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:connection:select-workspace', selectWsConnSchema, payload)
     return service.selectWorkspaceConnection(req.workspaceRoot, req.connectionId)
   })
-  ipcMain.handle('colab:connection:rename', async (_, payload: unknown) => {
+  handleTrusted('colab:connection:rename', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:connection:rename', renameConnSchema, payload)
     return service.renameConnection(req.connectionId, req.name)
   })
-  ipcMain.handle('colab:connection:refresh-balances', async (_, payload: unknown) => {
+  handleTrusted('colab:connection:refresh-balances', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:connection:refresh-balances', refreshSchema, payload)
     return service.refreshBalances(req)
   })
-  ipcMain.handle('colab:connection:open-browser', async (_, payload: unknown) => {
+  handleTrusted('colab:connection:open-browser', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:connection:open-browser', openBrowserSchema, payload)
     return service.openBrowser(req)
   })
-  ipcMain.handle('colab:connection:sign-out', async (_, payload: unknown) => {
+  handleTrusted('colab:connection:sign-out', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:connection:sign-out', signOutSchema, payload)
     return driveNotebooks.releaseConnection(req.connectionId, async () => service.signOutConnection(req.connectionId, req.stopRunningSessions)).then(
       (result) => 'switchedToConnectionId' in result ? result : { ...result, switchedToConnectionId: null }
     )
   })
-  ipcMain.handle('colab:workspace:inspect-sync', async (_, payload: unknown) => {
+  handleTrusted('colab:workspace:inspect-sync', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:workspace:inspect-sync', workspaceOnlySchema, payload)
     return service.inspectWorkspaceSync(req.workspaceRoot)
   })
-  ipcMain.handle('colab:workspace:save-config', async (_, payload: unknown) => {
+  handleTrusted('colab:workspace:save-config', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:workspace:save-config', saveConfigSchema, payload)
     return service.saveWorkspaceConfig(req.workspaceRoot, req.config)
   })
-  ipcMain.handle('colab:session:start', async (_, payload: unknown) => {
+  handleTrusted('colab:session:start', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:session:start', startRunSchema, payload)
     return service.startRun(req)
   })
-  ipcMain.handle('colab:session:stop', async (_, payload: unknown) => {
+  handleTrusted('colab:session:stop', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:session:stop', sessionIdSchema, payload)
     uploads.get(req.sessionId)?.controller.abort()
     return service.stopSession(req.sessionId)
   })
-  ipcMain.handle('colab:session:extend', async (_, payload: unknown) => {
+  handleTrusted('colab:session:extend', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:session:extend', extendSessionSchema, payload)
     return service.extendSession(req.sessionId, req.addMinutes)
   })
-  ipcMain.handle('colab:session:reconnect', async (_, payload: unknown) => {
+  handleTrusted('colab:session:reconnect', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:session:reconnect', sessionIdSchema, payload)
     return service.reconnectSession(req.sessionId)
   })
@@ -362,13 +371,13 @@ export function registerAppColabIpcHandlers(options: RegisterAppIpcHandlersOptio
     const win = options.getMainWindow()
     if (win && !win.isDestroyed()) win.webContents.send('colab:port-forwards-changed', forwards)
   })
-  ipcMain.handle('colab:port-forward:list', async () => portForwards.list())
-  ipcMain.handle('colab:port-forward:start', async (_, payload: unknown) =>
+  handleTrusted('colab:port-forward:list', async () => portForwards.list())
+  handleTrusted('colab:port-forward:start', async (_, payload: unknown) =>
     portForwards.startForward(
       parseIpcPayload('colab:port-forward:start', portForwardStartSchema, payload)
     )
   )
-  ipcMain.handle('colab:port-forward:stop', async (_, payload: unknown) =>
+  handleTrusted('colab:port-forward:stop', async (_, payload: unknown) =>
     portForwards.stopForward(
       parseIpcPayload('colab:port-forward:stop', portForwardStopSchema, payload).forwardId
     )
@@ -388,13 +397,13 @@ export function registerAppColabIpcHandlers(options: RegisterAppIpcHandlersOptio
       return true
     })
   )
-  ipcMain.handle('colab:notebook:agent-respond', async (_, payload: unknown) => {
+  handleTrusted('colab:notebook:agent-respond', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:notebook:agent-respond', notebookAgentResponseSchema, payload)
     getColabNotebookAgentRelay()?.respond(req)
     return { ok: true }
   })
 
-  ipcMain.handle('colab:session:upload', async ({ sender }, payload: unknown): Promise<RuntimeUploadResult> => {
+  handleTrusted('colab:session:upload', async ({ sender }, payload: unknown): Promise<RuntimeUploadResult> => {
     const { sessionId, workspaceNotebook, targetRemoteDir } = parseIpcPayload('colab:session:upload', uploadSchema, payload)
     if (uploads.has(sessionId)) return { ok: false, uploadedCount: 0, message: 'An upload is already in progress.' }
     const controller = new AbortController()
@@ -432,22 +441,22 @@ export function registerAppColabIpcHandlers(options: RegisterAppIpcHandlersOptio
       uploads.delete(sessionId)
     }
   })
-  ipcMain.handle('colab:session:cancel-upload', ({ sender }, payload: unknown) => {
+  handleTrusted('colab:session:cancel-upload', ({ sender }, payload: unknown) => {
     const { sessionId } = parseIpcPayload('colab:session:cancel-upload', sessionIdSchema, payload)
     const upload = uploads.get(sessionId)
     if (upload?.owner === sender.id) upload.controller.abort()
   })
-  ipcMain.handle('colab:session:download', async (_, payload: unknown) => {
+  handleTrusted('colab:session:download', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:session:download', downloadSchema, payload)
     return isJupyterSessionId(req.sessionId)
       ? jupyterManager.downloadFile(req.sessionId, req.remotePath)
       : service.downloadFromSession(req.sessionId, req.remotePath)
   })
-  ipcMain.handle('colab:session:prepare-terminal', async (_, payload: unknown) => {
+  handleTrusted('colab:session:prepare-terminal', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:session:prepare-terminal', prepareTerminalSchema, payload)
     return service.prepareTerminalLaunch(req)
   })
-  ipcMain.handle('colab:untracked:adopt', async (_, payload: unknown) => {
+  handleTrusted('colab:untracked:adopt', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:untracked:adopt', untrackedSchema, payload)
     return service.adoptUntrackedSession({
       connectionId: req.connectionId,
@@ -455,24 +464,24 @@ export function registerAppColabIpcHandlers(options: RegisterAppIpcHandlersOptio
       workspaceRoot: req.workspaceRoot ?? ''
     })
   })
-  ipcMain.handle('colab:untracked:stop', async (_, payload: unknown) => {
+  handleTrusted('colab:untracked:stop', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:untracked:stop', untrackedSchema, payload)
     return service.stopUntrackedSession({
       connectionId: req.connectionId,
       endpoint: req.endpoint
     })
   })
-  ipcMain.handle('colab:notebook:execute', async (_, payload: unknown) => {
+  handleTrusted('colab:notebook:execute', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:notebook:execute', notebookExecSchema, payload)
     return isJupyterSessionId(req.sessionId) ? jupyterManager.execute(req) : notebookKernel.execute(req)
   })
-  ipcMain.handle('colab:notebook:interrupt', async (_, payload: unknown) => {
+  handleTrusted('colab:notebook:interrupt', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:notebook:interrupt', notebookInterruptSchema, payload)
     return jupyterManager.hasRunningExec(req.execId)
       ? jupyterManager.interruptExec(req.execId)
       : notebookKernel.interrupt(req.execId)
   })
-  ipcMain.handle('colab:notebook:restart', async (_, payload: unknown) => {
+  handleTrusted('colab:notebook:restart', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:notebook:restart', sessionIdSchema, payload)
     if (isJupyterSessionId(req.sessionId)) return jupyterManager.restartKernel(req.sessionId)
     await notebookKernel
@@ -484,65 +493,65 @@ export function registerAppColabIpcHandlers(options: RegisterAppIpcHandlersOptio
       .catch(() => undefined)
     return { ok: true }
   })
-  ipcMain.handle('colab:notebook:list-files', async (_, payload: unknown) => {
+  handleTrusted('colab:notebook:list-files', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:notebook:list-files', notebookListSchema, payload)
     return isJupyterSessionId(req.sessionId) ? jupyterManager.listFiles(req) : notebookKernel.listFiles(req)
   })
-  ipcMain.handle('colab:notebook:variables', async (_, payload: unknown) => {
+  handleTrusted('colab:notebook:variables', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:notebook:variables', sessionIdSchema, payload)
     return isJupyterSessionId(req.sessionId) ? jupyterManager.listVariables(req) : notebookKernel.listVariables(req)
   })
-  ipcMain.handle('colab:drive:start-pull', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:start-pull', async (_, payload: unknown) =>
     driveNotebooks.startPull(parseIpcPayload('colab:drive:start-pull', drivePullStartSchema, payload)))
-  ipcMain.handle('colab:drive:list-notebooks', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:list-notebooks', async (_, payload: unknown) =>
     driveNotebooks.listNotebooks(parseIpcPayload('colab:drive:list-notebooks', pullIdSchema, payload)))
-  ipcMain.handle('colab:drive:complete-auth', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:complete-auth', async (_, payload: unknown) =>
     driveNotebooks.completeAuth(parseIpcPayload('colab:drive:complete-auth', pullIdSchema, payload)))
-  ipcMain.handle('colab:drive:open-auth', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:open-auth', async (_, payload: unknown) =>
     driveNotebooks.openAuth(parseIpcPayload('colab:drive:open-auth', pullIdSchema, payload)))
-  ipcMain.handle('colab:drive:close-pull', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:close-pull', async (_, payload: unknown) =>
     driveNotebooks.closePull(parseIpcPayload('colab:drive:close-pull', pullIdSchema, payload).pullId))
-  ipcMain.handle('colab:drive:import-notebook', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:import-notebook', async (_, payload: unknown) =>
     driveNotebooks.importDriveNotebook(parseIpcPayload('colab:drive:import-notebook', driveImportSchema, payload)))
-  ipcMain.handle('colab:drive:mount-state', async (_, payload: unknown) => {
+  handleTrusted('colab:drive:mount-state', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:drive:mount-state', driveMountStateSchema, payload)
     return driveMount.getState(req.sessionId, { probe: req.probe })
   })
-  ipcMain.handle('colab:drive:mount', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:mount', async (_, payload: unknown) =>
     driveMount.mount(parseIpcPayload('colab:drive:mount', driveMountSchema, payload)))
-  ipcMain.handle('colab:drive:complete-mount-auth', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:complete-mount-auth', async (_, payload: unknown) =>
     driveMount.completeMountAuth(parseIpcPayload('colab:drive:complete-mount-auth', sessionIdSchema, payload)))
-  ipcMain.handle('colab:drive:open-mount-auth', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:open-mount-auth', async (_, payload: unknown) =>
     driveMount.openMountAuth(parseIpcPayload('colab:drive:open-mount-auth', sessionIdSchema, payload)))
-  ipcMain.handle('colab:drive:cancel-mount', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:cancel-mount', async (_, payload: unknown) =>
     driveMount.cancelMount(parseIpcPayload('colab:drive:cancel-mount', sessionIdSchema, payload)))
-  ipcMain.handle('colab:drive:unmount', async (_, payload: unknown) =>
+  handleTrusted('colab:drive:unmount', async (_, payload: unknown) =>
     driveMount.unmount(parseIpcPayload('colab:drive:unmount', sessionIdSchema, payload)))
-  ipcMain.handle('jupyter:get-snapshot', async () => jupyterManager.getSnapshot())
-  ipcMain.handle('jupyter:save-server', async (_, payload: unknown) =>
+  handleTrusted('jupyter:get-snapshot', async () => jupyterManager.getSnapshot())
+  handleTrusted('jupyter:save-server', async (_, payload: unknown) =>
     jupyterManager.saveServer(parseIpcPayload('jupyter:save-server', jupyterSaveServerSchema, payload)))
-  ipcMain.handle('jupyter:list-notebooks', async (_, payload: unknown) =>
+  handleTrusted('jupyter:list-notebooks', async (_, payload: unknown) =>
     jupyterManager.listNotebooks(parseIpcPayload('jupyter:list-notebooks', jupyterServerIdSchema, payload)))
-  ipcMain.handle('jupyter:import-notebook', async (_, payload: unknown) =>
+  handleTrusted('jupyter:import-notebook', async (_, payload: unknown) =>
     jupyterManager.importNotebook(parseIpcPayload('jupyter:import-notebook', jupyterImportSchema, payload)))
-  ipcMain.handle('jupyter:connect', async (_, payload: unknown) => {
+  handleTrusted('jupyter:connect', async (_, payload: unknown) => {
     const req = parseIpcPayload('jupyter:connect', jupyterConnectSchema, payload)
     return jupyterManager.connect(req)
   })
-  ipcMain.handle('jupyter:disconnect', async (_, payload: unknown) => {
+  handleTrusted('jupyter:disconnect', async (_, payload: unknown) => {
     const req = parseIpcPayload('jupyter:disconnect', sessionIdSchema, payload)
     uploads.get(req.sessionId)?.controller.abort()
     return jupyterManager.disconnect(req.sessionId)
   })
-  ipcMain.handle('jupyter:remove-server', async (_, payload: unknown) => {
+  handleTrusted('jupyter:remove-server', async (_, payload: unknown) => {
     const req = parseIpcPayload('jupyter:remove-server', jupyterServerIdSchema, payload)
     return jupyterManager.removeServer(req.serverId)
   })
-  ipcMain.handle('jupyter:open-browser', async (_, payload: unknown) => {
+  handleTrusted('jupyter:open-browser', async (_, payload: unknown) => {
     const req = parseIpcPayload('jupyter:open-browser', jupyterServerIdSchema, payload)
     return jupyterManager.openBrowser(req.serverId)
   })
-  ipcMain.handle('colab:notebook:import-local', async (_, payload: unknown) => {
+  handleTrusted('colab:notebook:import-local', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:notebook:import-local', workspaceOnlySchema, payload)
     const win = options.getMainWindow()
     const dialogOpts = {
@@ -558,12 +567,12 @@ export function registerAppColabIpcHandlers(options: RegisterAppIpcHandlersOptio
       localPaths: picked.filePaths
     })
   })
-  ipcMain.handle('colab:notebook:assist', async (_, payload: unknown) => {
+  handleTrusted('colab:notebook:assist', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:notebook:assist', notebookAssistSchema, payload)
     const settings = await options.store.load()
     return requestColabNotebookAssist(settings, req)
   })
-  ipcMain.handle('colab:untracked:ignore', async (_, payload: unknown) => {
+  handleTrusted('colab:untracked:ignore', async (_, payload: unknown) => {
     const req = parseIpcPayload('colab:untracked:ignore', untrackedSchema, payload)
     return service.ignoreUntrackedSession({
       connectionId: req.connectionId,

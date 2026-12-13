@@ -65,5 +65,5 @@
   "settingsIaLabsEnabledCount": "{{count}} of {{total}} on",
   "settingsIaLabsGroupConversation": "Conversation and context",
   "settingsIaLabsGroupAutomation": "Automation",
-  "settingsIaLabsGroupControl": "Computer and browser control"
+  "settingsIaLabsGroupControl": "Computer control"
 }

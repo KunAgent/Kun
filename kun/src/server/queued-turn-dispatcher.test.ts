@@ -55,6 +55,7 @@ async function createThread(h: DispatcherHarness, id: string): Promise<void> {
 function createDispatcherHarness(options: {
   threadStore?: ThreadStore
   maxConcurrentTurns?: number
+  withWorkspaceAdmission?: import('../services/turn-service-core.js').TurnServiceDeps['withWorkspaceAdmission']
   executionLeases?: ThreadExecutionLeasePort
   runTurn?: RunTurnFn
 } = {}): DispatcherHarness {
@@ -79,7 +80,8 @@ function createDispatcherHarness(options: {
       : {}),
     ids: new SequentialIdGenerator(),
     nowIso,
-    ...(options.executionLeases ? { executionLeases: options.executionLeases } : {})
+    ...(options.executionLeases ? { executionLeases: options.executionLeases } : {}),
+    ...(options.withWorkspaceAdmission ? { withWorkspaceAdmission: options.withWorkspaceAdmission } : {})
   })
   const fallbackRunTurn: RunTurnFn = async () => undefined
   const runTurn = vi.fn(options.runTurn ?? fallbackRunTurn)
@@ -88,6 +90,18 @@ function createDispatcherHarness(options: {
   turns.setTurnQueuedHook((threadId) => dispatcher.requestDrain(threadId))
   return { turns, threadStore, dispatcher, runTurn }
 }
+
+it('does not write a turn when workspace admission refuses start or enqueue', async () => {
+  const h = createDispatcherHarness({ withWorkspaceAdmission: async () => { throw new Error('workspace reclaiming') } })
+  try {
+    await createThread(h, 'protected')
+    const request = { threadId: 'protected', request: { prompt: 'start' } }
+    await expect(h.turns.startTurn(request)).rejects.toThrow('workspace reclaiming')
+    await expect(h.turns.enqueueTurn(request)).rejects.toThrow('workspace reclaiming')
+    expect((await h.threadStore.get('protected'))?.turns).toEqual([])
+    expect(h.runTurn).not.toHaveBeenCalled()
+  } finally { await h.dispatcher.dispose() }
+})
 
 describe('QueuedTurnDispatcher queue-commit trigger', () => {
   it('promotes a turn queued onto an idle thread exactly once via the queued hook', async () => {

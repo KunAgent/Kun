@@ -82,10 +82,14 @@ const EXTENSIONS = [
   'zsh'
 ].join('|')
 
+const MAX_PATH_PREFIX_CHARS = 128
+const MAX_PATH_TAIL_CHARS = 260
+const MAX_PATH_WINDOW_BEFORE_EXT = MAX_PATH_PREFIX_CHARS + 1 + MAX_PATH_TAIL_CHARS
 const PATH_CHARS = String.raw`[\p{L}\p{N}\p{M}_@.()+=[\]{} $,;!%#~\/\\-]`
 const PATH_END = String.raw`(?=$|[\s(),.;:!?\]\u3001\u3002\uff0c\uff1b\uff08\uff09]|#L)`
+const EXTENSION_TOKEN = new RegExp(String.raw`\.(?:${EXTENSIONS})${PATH_END}`, 'giu')
 const PATH_WITH_SEPARATOR = new RegExp(
-  String.raw`${PATH_PREFIX_BOUNDARY}(?:~|\/|\.{1,2}\/|[A-Za-z]:[\\/]|[\p{L}\p{N}_@.-]+[\\/])${PATH_CHARS}*?\.(?:${EXTENSIONS})${PATH_END}`,
+  String.raw`${PATH_PREFIX_BOUNDARY}(?:~|\/|\.{1,2}\/|[A-Za-z]:[\\/]|[\p{L}\p{N}_@.-]{1,${MAX_PATH_PREFIX_CHARS}}[\\/])${PATH_CHARS}{0,${MAX_PATH_TAIL_CHARS}}?\.(?:${EXTENSIONS})${PATH_END}`,
   'giu'
 )
 const LINE_SUFFIX = /(?::(\d+)(?::(\d+))?|#L(\d+)(?:-L\d+)?|\s*[（(](?:line|lines)\s+(\d+)[）)]|\s*[（(]第\s*(\d+)\s*行[）)]|\s+line\s+(\d+)|\s+第\s*(\d+)\s*行)/iy
@@ -124,32 +128,62 @@ function trimPathMatch(raw: string): string {
   return raw.replace(TRAILING_PUNCTUATION, '')
 }
 
+function extensionScanRanges(text: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = []
+  EXTENSION_TOKEN.lastIndex = 0
+  let extMatch: RegExpExecArray | null
+  while ((extMatch = EXTENSION_TOKEN.exec(text)) !== null) {
+    const start = Math.max(0, extMatch.index - MAX_PATH_WINDOW_BEFORE_EXT)
+    const end = extMatch.index + extMatch[0].length
+    const previous = ranges.at(-1)
+    if (previous && start <= previous.end) {
+      previous.end = Math.max(previous.end, end)
+    } else {
+      ranges.push({ start, end })
+    }
+  }
+  return ranges
+}
+
 function collectMatches(text: string, regex: RegExp, requireLineSuffix: boolean): FileReferenceMatch[] {
+  const ranges = extensionScanRanges(text)
+  if (ranges.length === 0) return []
   const matches: FileReferenceMatch[] = []
-  regex.lastIndex = 0
 
-  let match: RegExpExecArray | null
-  while ((match = regex.exec(text)) !== null) {
-    const matched = match[0]
-    if (!matched || isProbablyUrl(text, match.index)) continue
+  for (const range of ranges) {
+    // Include one leading character so PATH_PREFIX_BOUNDARY lookbehind sees context,
+    // and one trailing character (or #L) so PATH_END lookahead sees the real boundary.
+    const sliceStart = Math.max(0, range.start - 1)
+    const sliceEnd = Math.min(text.length, range.end + 2)
+    const windowText = text.slice(sliceStart, sliceEnd)
+    const minLocalIndex = range.start - sliceStart
+    regex.lastIndex = minLocalIndex
 
-    const path = trimPathMatch(matched)
-    const pathEnd = match.index + path.length
-    LINE_SUFFIX.lastIndex = pathEnd
-    const suffix = LINE_SUFFIX.exec(text)
-    const lineInfo = suffix ? lineFromSuffix(suffix) : {}
-    if (requireLineSuffix && !lineInfo.line) continue
+    let match: RegExpExecArray | null
+    while ((match = regex.exec(windowText)) !== null) {
+      const matched = match[0]
+      const absIndex = sliceStart + match.index
+      if (!matched || match.index < minLocalIndex || absIndex + matched.length > range.end) continue
+      if (isProbablyUrl(text, absIndex)) continue
 
-    const end = suffix ? suffix.index + suffix[0].length : pathEnd
-    matches.push({
-      start: match.index,
-      end,
-      text: text.slice(match.index, end),
-      target: {
-        path,
-        ...lineInfo
-      }
-    })
+      const path = trimPathMatch(matched)
+      const pathEnd = absIndex + path.length
+      LINE_SUFFIX.lastIndex = pathEnd
+      const suffix = LINE_SUFFIX.exec(text)
+      const lineInfo = suffix ? lineFromSuffix(suffix) : {}
+      if (requireLineSuffix && !lineInfo.line) continue
+
+      const end = suffix ? suffix.index + suffix[0].length : pathEnd
+      matches.push({
+        start: absIndex,
+        end,
+        text: text.slice(absIndex, end),
+        target: {
+          path,
+          ...lineInfo
+        }
+      })
+    }
   }
 
   return matches
@@ -294,6 +328,31 @@ function visit(node: HastNode, blocked: boolean): void {
     }
     visit(child, nextBlocked)
   }
+}
+
+function rewriteLocalFileAnchors(node: HastNode): void {
+  if (node.tagName === 'a' && node.properties) {
+    const target = fileUrlAnchorTarget(node.properties.href)
+    if (target) {
+      node.properties = {
+        ...node.properties,
+        href: createFileReferenceHref(target)
+      }
+    }
+  }
+  const children = node.children
+  if (!children?.length) return
+  for (const child of children) {
+    rewriteLocalFileAnchors(child)
+  }
+}
+
+/**
+ * Rewrites local `file://` anchor hrefs to `deepseek-file://` so they survive
+ * HTML sanitization while remote/UNC `file://host/...` hrefs remain dropped.
+ */
+export function rehypeFileUrlAnchors() {
+  return (tree: HastNode): void => rewriteLocalFileAnchors(tree)
 }
 
 export function rehypeFileReferences() {

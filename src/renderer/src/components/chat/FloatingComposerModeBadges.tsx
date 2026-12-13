@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { Zap } from 'lucide-react'
+import { KubaiZap as Zap } from '../icons/kubai-main-icons'
 import type { FloatingComposerRenderContext } from './floating-composer-view-context'
 
 export function FloatingComposerModeBadges({

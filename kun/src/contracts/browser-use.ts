@@ -2,11 +2,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import {
   BROWSER_USE_BATCH_STEP_SCHEMAS,
-  BrowserUseExpectedTarget,
   BrowserUseRef,
   BrowserUseTabId,
   BrowserUseTopLevelUrl
 } from './browser-use-actions.js'
+import { isRecord } from '../shared/value-utils.js'
 
 export const BROWSER_USE_BRIDGE_CONTRACT_VERSION = 2 as const
 export const KUN_BROWSER_USE_BRIDGE_URL_ENV = 'KUN_BROWSER_USE_BRIDGE_URL' as const
@@ -99,9 +99,6 @@ function browserUseActionName(value: unknown): BrowserUseActionName | undefined 
     : undefined
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
-}
 export function normalizeBrowserUseActionInput(input: Record<string, unknown>): Record<string, unknown> {
   const action = browserUseActionName(input.action)
   if (!action) return input

@@ -15,6 +15,7 @@ import type {
   MouseButton,
   ScrollDirection
 } from './host-control.js'
+import { errorMessage } from '../../shared/value-utils.js'
 
 const REQUEST_TIMEOUT_MS = 120_000
 
@@ -276,6 +277,3 @@ function isLoopbackHost(hostname: string): boolean {
   return hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]' || hostname === 'localhost'
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

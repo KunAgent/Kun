@@ -4,7 +4,7 @@ import { observeRoomRepository } from '../rooms/task-workspace-service.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { AgentIdentitySchema, CreateAgentRequest, UpdateAgentRequest, AgentPageQuery,
   AgentFeaturesSchema, type AgentIdentity, type AgentPage, type AgentFeatures } from '../contracts/agent-identities.js'
-import { RoomMemberSchema, RoomSchema, type Room, type RoomMember } from '../contracts/rooms.js'
+import { RoomMemberSchema, type Room, type RoomMember } from '../contracts/rooms.js'
 import type { SubagentProfileConfig } from '../contracts/capabilities-core.js'
 import type { RoomStore, RoomStoreCommit, RoomStoreRequest } from '../rooms/room-store.js'
 import { RoomStoreConflictError } from '../rooms/room-store.js'

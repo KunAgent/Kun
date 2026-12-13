@@ -1,7 +1,8 @@
 import { app } from 'electron'
 import { join } from 'node:path'
 import { desktopProcessStack } from './runtime/desktop-process-stack'
-import { closeManagerClientAdmission } from '../../kun/src/manager/manager-client-lifetime.js'
+import { closeManagerClientAdmission, openManagerClientAdmission } from '../../kun/src/manager/manager-client-lifetime.js'
+import type { ServiceManagerConnection } from '../../kun/src/manager/manager-client.js'
 import { defaultKunControlDir } from '../../kun/src/manager/manager-discovery.js'
 import { drainKunOwnersForHandoff } from './runtime/kun-installed-build-handoff'
 import { logKunHandoffEvent } from './runtime/kun-handoff-logging'
@@ -45,9 +46,16 @@ import {
   runtimeSupervisor
 } from './main-runtime-health'
 
+// Count queued as well as active recoveries: a task can request Runtime after
+// an exit is queued but before its stop hook starts draining that very task.
+let managerRecoveries = 0
+
 export async function ensureRuntime(settings: AppSettingsV1): Promise<AppSettingsV1> {
   throwIfApplicationQuitting()
   desktopProcessStack.assertCanStart()
+  if (managerRecoveries > 0) {
+    throw runtimeJsonError('runtime_offline', 'Kun data service is recovering. Retry shortly.')
+  }
   const requested = runtimeSupervisor.latestOr(settings)
   // Availability is the durable intent, not a reward for one successful
   // launch. Arm recovery before the first attempt so a cold-start failure is
@@ -58,10 +66,13 @@ export async function ensureRuntime(settings: AppSettingsV1): Promise<AppSetting
   mainState.assertCanonicalRuntimeMigrationReady()
   const fingerprint = runtimeFingerprint(requested)
   const generation = runtimeSupervisor.lifecycleGeneration()
-  const verified = runtimeSupervisor.hasPendingOperation()
+  const verified = mainState.managerRecoveryPending || runtimeSupervisor.hasPendingOperation()
     ? null
     : recentRuntimeVerification(fingerprint, generation)
-  if (verified) return verified
+  if (verified) {
+    mainState.markRuntimeAwake?.()
+    return verified
+  }
   const ensured = await runtimeSupervisor.ensure(
     fingerprint,
     // Freeze this FIFO node to the snapshot used for its fingerprint. A later
@@ -71,9 +82,12 @@ export async function ensureRuntime(settings: AppSettingsV1): Promise<AppSetting
   )
   if (generation === runtimeSupervisor.lifecycleGeneration()) {
     rememberRuntimeVerification({ fingerprint, generation, settings: ensured })
+    mainState.markRuntimeAwake?.()
   }
   return ensured
 }
+
+let managerRetry: ReturnType<typeof setTimeout> | undefined
 
 /** Recover data service without first trying to load settings from its dead endpoint. */
 export async function recoverDesktopManagerAfterExit(): Promise<void> {
@@ -81,22 +95,53 @@ export async function recoverDesktopManagerAfterExit(): Promise<void> {
   desktopProcessStack.assertCanStart()
   const settings = mainState.settledRuntimeSettings
   if (!settings) return
+  clearTimeout(managerRetry)
+  mainState.managerRecoveryPending = true
   runtimeSupervisor.setManagedRuntimeExpected(false)
   closeManagerClientAdmission()
+  managerRecoveries += 1
   try {
     await runtimeSupervisor.replace(async () => {
       desktopProcessStack.assertCanStart()
+      // A previous operation may have finished rebinding an older generation.
+      mainState.managerRecoveryPending = true
       await mainState.pauseDesktopServicesForManagerRecovery?.()
       const manager = await desktopProcessStack.recoverManager(() => kunRuntimeAdapter.stopAndWait())
       if (!manager) return
-      mainState.activeServiceManager = configureKunManagerDataPlaneForCurrentProcess(manager)
-      if (managedKunHostCanAutoStart(settings)) await ensureKunRuntime(runtimeSupervisor.latestOr(settings))
-    })
-    desktopProcessStack.assertCanStart()
-    await mainState.resumeDesktopServicesForManagerRecovery?.()
+      await restoreDesktopManagerBinding(manager)
+      const current = runtimeSupervisor.latestOr(settings)
+      if (managedKunHostCanAutoStart(current)) await ensureKunRuntime(current)
+    }, 'manager-recovery')
   } finally {
-    if (!desktopProcessStack.isStopping()) runtimeSupervisor.setManagedRuntimeExpected(managedKunHostCanAutoStart(settings))
+    managerRecoveries -= 1
+    if (managerRecoveries === 0 && !desktopProcessStack.isStopping()) {
+      const autoStart = managedKunHostCanAutoStart(runtimeSupervisor.latestOr(settings))
+      runtimeSupervisor.setManagedRuntimeExpected(autoStart)
+      // Settings-only desktops have no Runtime watchdog, but still need the data service.
+      if (!autoStart && mainState.managerRecoveryPending) {
+        clearTimeout(managerRetry)
+        managerRetry = setTimeout(() => {
+          if (desktopProcessStack.isStopping() || !mainState.managerRecoveryPending) return
+          void recoverDesktopManagerAfterExit().catch((error) => {
+            logWarn('manager-recovery', 'Data service retry failed.', { message: String(error) })
+          })
+        }, 30_000)
+        managerRetry.unref()
+      }
+    }
   }
+}
+
+async function restoreDesktopManagerBinding(manager: ServiceManagerConnection): Promise<void> {
+  desktopProcessStack.assertCanStart()
+  mainState.activeServiceManager = configureKunManagerDataPlaneForCurrentProcess(manager)
+  if (!mainState.managerRecoveryPending) return
+  // An earlier retry may already have launched a live Manager before lease setup failed.
+  openManagerClientAdmission()
+  await mainState.resumeDesktopServicesForManagerRecovery?.()
+  desktopProcessStack.assertCanStart()
+  clearTimeout(managerRetry)
+  mainState.managerRecoveryPending = false
 }
 
 async function ensureRuntimeOnce(settings: AppSettingsV1): Promise<AppSettingsV1> {
@@ -140,7 +185,7 @@ async function resolveManagedKunPort(
   retry: number
 ): Promise<AppSettingsV1> {
   const runtime = getKunRuntimeSettings(settings)
-  const resolved = await kunRuntimeAdapter.resolveAvailablePort(runtime.port)
+  const resolved = await kunRuntimeAdapter.resolveAvailablePort(runtime.port, settings)
   if (!resolved.changed) return settings
   const result = await mainState.store.updateIf(
     (current) => getKunRuntimeSettings(current).port === runtime.port,
@@ -172,9 +217,7 @@ export async function ensureKunRuntime(settings: AppSettingsV1): Promise<AppSett
   desktopProcessStack.assertCanStart()
   desktopProcessStack.startupAttempt?.note('runtime-launch')
   const recoveredManager = await desktopProcessStack.recoverManager(() => kunRuntimeAdapter.stopAndWait())
-  if (recoveredManager) {
-    mainState.activeServiceManager = configureKunManagerDataPlaneForCurrentProcess(recoveredManager)
-  }
+  if (recoveredManager) await restoreDesktopManagerBinding(recoveredManager)
   // A queued settings snapshot can predate credential generation. Never
   // rotate or stop its live child on the strength of that stale snapshot.
   if (!getKunRuntimeSettings(settings).runtimeToken.trim() && kunRuntimeAdapter.isChildRunning()) {
@@ -244,9 +287,8 @@ export async function ensureKunRuntime(settings: AppSettingsV1): Promise<AppSett
     await adapter.ensureRunning(launchSettings)
   } catch (error) {
     if (!isRuntimePortConflict(error)) {
-      if (isClientRuntimeOwnerConflict(error)) {
-        runtimeSupervisor.setManagedRuntimeExpected(false)
-      }
+      // A busy owner vetoes this election, not the user's auto-start intent.
+      // The watchdog must still be able to elect after that owner releases.
       console.error('[kun-gui] failed to start kun:', error)
       throw error
     }
@@ -497,7 +539,6 @@ async function restartRuntimeAfterStopping(
     )
   }
 
-  const adapter = kunRuntimeAdapter
   await stop()
   desktopProcessStack.assertCanStart()
   const launchSettings = await resolveManagedKunLaunchSettings(settings, 'runtime-restart')

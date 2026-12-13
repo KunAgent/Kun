@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -57,10 +57,30 @@ const doctorFiles = [
   'src/server/memory-managed-runtime.integration.test.ts'
 ]
 
+const jsonReportDir = process.env.KUN_VITEST_JSON_DIR?.trim() || ''
+let jsonStepIndex = 0
+
+function withOptionalJsonReport(args) {
+  if (!jsonReportDir) return args
+  if (args.some((arg) => arg === '--outputFile' || arg.startsWith('--outputFile='))) return args
+  mkdirSync(jsonReportDir, { recursive: true })
+  const hasReporter = args.some((arg) => arg === '--reporter' || arg.startsWith('--reporter='))
+  const reportPath = join(jsonReportDir, `step-${++jsonStepIndex}.json`)
+  return [
+    ...args,
+    ...(hasReporter ? [] : ['--reporter=default']),
+    '--reporter=json',
+    `--outputFile=${reportPath}`
+  ]
+}
+
 function runVitest(executable, args, env = process.env) {
-  const result = spawnSync(executable, [vitest, 'run', ...args], {
+  const finalArgs = withOptionalJsonReport(args)
+  // Prevent nested child test processes from writing into the parent's report dir.
+  const childEnv = jsonReportDir ? { ...env, KUN_VITEST_JSON_DIR: '' } : env
+  const result = spawnSync(executable, [vitest, 'run', ...finalArgs], {
     cwd: process.cwd(),
-    env,
+    env: childEnv,
     stdio: 'inherit'
   })
   if (result.error) throw result.error

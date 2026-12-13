@@ -29,7 +29,6 @@ import {
   type ReactTestRenderer
 } from './settings-section-agents.test-support'
 
-
 describe('AgentsSettingsSection Kun diagnostics smoke', () => {
   describe('provider settings workspace', () => {
     const antigravityCatalog: AntigravitySubscriptionModelCatalog = {
@@ -184,48 +183,6 @@ describe('AgentsSettingsSection Kun diagnostics smoke', () => {
       const renderer = await renderProviders(ctx)
       mountedRenderers.push(renderer)
       return renderer
-    }
-
-    const installDraftRegistry = (): ReturnType<typeof vi.fn> => {
-      let revision = 0
-      let providers: Array<Record<string, unknown>> = []
-      const snapshot = () => ({
-        schemaVersion: 1,
-        revision,
-        providers,
-        defaultProviderId: providers[0]?.id,
-        defaultAccountId: providers[0]?.accountId,
-        defaultModel: providers[0]?.selectedModel,
-        proxy: { enabled: false, url: '' },
-        routePools: [],
-        localModelGateway: { enabled: false }
-      })
-      const runtimeRequest = vi.fn(async (path: string, method = 'GET', body?: string) => {
-        if (path.includes('/events?')) return new Promise<never>(() => undefined)
-        if (path === '/v1/model-connections' && method === 'GET') {
-          return { ok: true, status: 200, body: JSON.stringify(snapshot()) }
-        }
-        if (path === '/v1/model-connections/connect' && method === 'POST') {
-          const request = JSON.parse(body ?? '{}') as Record<string, unknown>
-          revision += 1
-          providers = [{
-            id: request.id,
-            accountId: `account:${String(request.id)}`,
-            name: request.name,
-            kind: request.kind,
-            authType: request.authType,
-            baseUrl: request.baseUrl,
-            endpointFormat: request.endpointFormat,
-            configured: true,
-            models: request.models,
-            selectedModel: request.selectedModel
-          }]
-          return { ok: true, status: 201, body: JSON.stringify(snapshot()) }
-        }
-        throw new Error(`Unexpected runtime request: ${method} ${path}`)
-      })
-      Object.assign(window.kunGui, { runtimeRequest })
-      return runtimeRequest
     }
 
     it('renders task tabs and keeps the selected task while switching providers', async () => {

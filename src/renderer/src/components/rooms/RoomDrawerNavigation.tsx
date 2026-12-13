@@ -4,8 +4,9 @@ import type { RoomContentReference } from '@shared/rooms-api'
 import { RoomDetailsDrawer, type RoomDetailsSection } from './RoomDetailsDrawer'
 import './rooms-replies.css'
 
+export type AgentDetailTab = 'profile' | 'models' | 'conversations' | 'memory' | 'runs'
 export type RoomDrawerTarget =
-  | { kind: 'agent'; agentId?: string }
+  | { kind: 'agent'; agentId?: string; tab?: AgentDetailTab }
   | { kind: 'handoffs'; selectedId?: string }
   | { kind: 'section'; section: RoomDetailsSection; memberId?: string; rootRequestId?: string }
   | { kind: 'task'; taskId: string }

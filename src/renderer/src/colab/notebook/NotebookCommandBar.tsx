@@ -62,10 +62,10 @@ export function NotebookCommandBar({
     <div
       data-colab-command-bar
       onMouseDown={(event) => event.stopPropagation()}
-      className="pointer-events-none sticky top-0 z-10 pb-2.5 pt-3"
+      className="pointer-events-none sticky top-0 z-10 px-7 pb-2.5 pt-4"
       style={{
         background:
-          'linear-gradient(to bottom, color-mix(in srgb, var(--ds-surface-subtle) 35%, var(--ds-bg-main)) 72%, transparent)'
+          'linear-gradient(to bottom, var(--ds-bg-canvas) 80%, transparent)'
       }}
     >
       <div className="pointer-events-auto ml-[52px] flex flex-wrap items-center gap-0.5 rounded-[12px] border border-ds-border bg-ds-card p-1 shadow-[0_1px_2px_rgba(16,18,27,0.04),0_4px_14px_rgba(16,18,27,0.04)]">

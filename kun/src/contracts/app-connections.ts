@@ -22,8 +22,9 @@ const local = z.object({ ...common, kind: z.literal('mcp_local'),
 const github = z.object({ ...common, kind: z.literal('native_github') }).strict()
 const gmail = z.object({ ...common, kind: z.literal('native_gmail') }).strict()
 const figma = z.object({ ...common, kind: z.literal('native_figma') }).strict()
+const xGrok = z.object({ ...common, kind: z.literal('native_x_grok') }).strict()
 
-export const AppPresetSchema = z.discriminatedUnion('kind', [oauth, local, github, gmail, figma])
+export const AppPresetSchema = z.discriminatedUnion('kind', [oauth, local, github, gmail, figma, xGrok])
 export type AppPreset = z.infer<typeof AppPresetSchema>
 export type AppConnectionKind = AppPreset['kind']
 
@@ -45,6 +46,7 @@ export const AppConnectionStatusSchema = z.object({
   transportStatus: z.enum(['ready', 'unreachable', 'unknown', 'not_applicable']),
   accountLabel: z.string().max(256).optional(),
   workspaceLabel: z.string().max(256).optional(),
+  pendingAttemptId: z.string().min(1).max(128).optional(),
   toolCount: z.number().int().min(0),
   errorCode: z.string().max(64).optional(),
   errorMessage: z.string().max(512).optional(),

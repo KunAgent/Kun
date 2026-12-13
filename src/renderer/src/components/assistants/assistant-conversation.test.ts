@@ -2,7 +2,7 @@
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../../i18n'
 import en from '../../locales/en/common/assistant-mailbox.json'
 import type { AssistantMailboxStatus, AssistantNoteView, AssistantTaskView, AssistantView } from '@shared/assistant-mailbox'
@@ -11,6 +11,7 @@ import { AddAssistantDialog, AddAssistantForm } from './AddAssistantDialog'
 import { AssistantConversationStage } from './AssistantConversationStage'
 import { AssistantLogo } from './AssistantLogo'
 import { AssistantThread, assistantTimeline } from './AssistantThread'
+import { assistantComposerCompletion } from './assistant-composer-prediction'
 import { JoinRequestCard } from './JoinRequestCard'
 import { isOpenAssistantTask, recentlySeen, relativeTime, taskHeadline } from './assistant-format'
 import { resetAssistantMailboxForTests, useAssistantMailboxStore } from './assistant-mailbox-store'
@@ -99,6 +100,60 @@ describe('assistant conversation', () => {
       : `${entry.update.status}${entry.askReply ? '!' : ''}`)).toEqual(['note:n-1', 'task:t-1', 'working', 'blocked!', 'note:n-2', 'task:t-2', 'done'])
     expect(entries.find((entry) => entry.type === 'note' && entry.note.id === 'n-2')).toMatchObject({ about: 'Task t-1' })
     expect(assistantTimeline('someone-else', status().tasks, status().notes)).toEqual([])
+  })
+
+  it('predicts from a new result or note without exposing unrelated tasks or historical sync', () => {
+    const input = { assistantId: assistant.id, tasks: [blocked, done], notes: status().notes,
+      visibleSince: Date.parse('2026-10-22T02:05:00Z') }
+    expect(assistantComposerCompletion(input)).toEqual({ id: `task:t-2:${done.updatedAt}`, messages: [
+      { role: 'user', text: done.body }, { role: 'assistant', text: 'Booked' }
+    ] })
+    expect(assistantComposerCompletion({ ...input, visibleSince: Date.parse('2026-10-23') })).toBeNull()
+    const reply = note('fresh', 'assistant', '2026-10-22T02:15:00Z', 't-1')
+    expect(assistantComposerCompletion({ ...input, notes: [reply] })).toEqual({ id: 'note:fresh', messages: [
+      { role: 'user', text: blocked.body }, { role: 'assistant', text: reply.body }
+    ] })
+    expect(assistantComposerCompletion({ ...input, visibleSince: 0, tasks: [blocked], notes: [] })).toBeNull()
+  })
+
+  it('adopts a mailbox suggestion with Tab without assigning or replying', async () => {
+    const host = document.createElement('div'), root = createRoot(host)
+    document.body.append(host)
+    const predict = vi.fn(async () => ({ suggestion: '再验证 Windows。' }))
+    const assign = vi.fn(), reply = vi.fn()
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    Object.assign(window.kunGui!, {
+      getSettings: async () => ({ agents: { kun: { composerPrediction: { enabled: true, providerId: 'local', model: 'fixture' } } } }),
+      composerPrediction: { predict, cancel: vi.fn(async () => undefined) }
+    })
+    Object.assign(window.kunGui!.assistantMailbox!, { assign, reply })
+    const pending = task('prediction-mailbox', 'working', [])
+    current = status({ tasks: [pending], notes: [] })
+    useAssistantMailboxStore.setState({ status: current })
+    try {
+      await act(async () => root.render(createElement(AssistantConversationStage, {
+        selection: { kind: 'assistant', id: assistant.id }, onToggleLeftSidebar: () => {}
+      })))
+      expect(predict).not.toHaveBeenCalled()
+      const at = new Date().toISOString()
+      const completed = { ...pending, status: 'done' as const, updatedAt: at,
+        updates: [{ status: 'done' as const, body: 'macOS 验证通过。', at }] }
+      await act(async () => useAssistantMailboxStore.setState({ status: status({ tasks: [completed], notes: [] }) }))
+      expect(predict).toHaveBeenCalledOnce()
+      const field = host.querySelector('textarea')!
+      expect(field.value).toBe('')
+      expect(host.querySelector('[data-composer-prediction]')?.textContent).toContain('再验证 Windows。')
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+      await act(async () => { field.dispatchEvent(tab) })
+      expect(tab.defaultPrevented).toBe(true)
+      expect(field.value).toBe('再验证 Windows。')
+      expect(assign).not.toHaveBeenCalled()
+      expect(reply).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+      focus.mockRestore()
+    }
   })
 
   it('renders task cards with progress, a reply action for the blocked task and cancel only while open', () => {

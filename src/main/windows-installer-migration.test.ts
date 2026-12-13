@@ -1,14 +1,11 @@
 import { spawnSync } from 'node:child_process'
 import {
-  copyFileSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -155,14 +152,6 @@ function makeAclUntrusted(path: string): void {
   if (result.status !== 0) {
     throw new Error(`Unable to make the test ACL untrusted: ${result.stderr || result.stdout}`)
   }
-}
-
-function unavailableDriveTarget(): string {
-  for (let code = 'Z'.charCodeAt(0); code >= 'P'.charCodeAt(0); code -= 1) {
-    const root = `${String.fromCharCode(code)}:\\`
-    if (!existsSync(root)) return `${root}Kun`
-  }
-  throw new Error('No unavailable drive letter was available for the installer helper test.')
 }
 
 function readJournal(path: string): { SchemaVersion: number; Records: Array<{ Stash: string }> } {
@@ -539,7 +528,8 @@ windowsOnly('Windows installer migration helper', () => {
     const preserved = runHelper({
       action: 'CleanupJournal', source: preservedSource, target: preservedSource, journal: preservedJournal
     })
-    expect(preserved.status, processError(preserved)).toBe(0)
+    expect(preserved.status, processError(preserved)).toBe(1)
+    expect(preserved.stderr).toContain('must be recovered before uninstalling')
     expect(existsSync(preservedJournal)).toBe(true)
   })
 

@@ -182,18 +182,6 @@ export function focusedWriteGroup(layout: WriteEditorLayoutV1): WriteEditorGroup
   return layout.groups.find((group) => group.id === layout.focusedGroupId) ?? layout.groups[0]
 }
 
-export function activePathForGroup(layout: WriteEditorLayoutV1, groupId: WriteEditorGroupId): string | null {
-  return layout.groups.find((group) => group.id === groupId)?.activePath ?? null
-}
-
-export function activeWriteEditorItem(
-  layout: WriteEditorLayoutV1,
-  groupId: WriteEditorGroupId
-): WriteEditorItem | null {
-  const group = layout.groups.find((candidate) => candidate.id === groupId)
-  return group ? writeEditorItemForKey(group, group.activePath) : null
-}
-
 export function tabViewMode(layout: WriteEditorLayoutV1, groupId: WriteEditorGroupId, path: string): WritePreviewMode {
   const key = writeDocumentKey(path)
   const tab = layout.groups.find((group) => group.id === groupId)?.tabs.find((item) => (

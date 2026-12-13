@@ -118,6 +118,7 @@ try {
     '--resources' (Join-Path $installLocation 'resources')
   Assert-True ($LASTEXITCODE -eq 0) 'The installed Kun CLI smoke failed.'
 
+  Invoke-SmokeManualOverwriteWithRestrictedParent
   Invoke-SmokeAutomaticUpdate 'same-version-automatic-update'
   Move-SmokeInstallationToActiveStageName
   Invoke-SmokeAutomaticUpdate 'active-stage-source-automatic-update'

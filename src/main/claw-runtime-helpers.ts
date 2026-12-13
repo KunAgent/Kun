@@ -4,7 +4,6 @@ import type { NormalizedMessage } from '@larksuiteoapi/node-sdk'
 import type {
   AppSettingsV1,
   ClawGeneratedFileV1,
-  ClawImChannelV1,
   ClawImProvider,
   ClawImRemoteSessionV1
 } from '../shared/app-settings'
@@ -375,10 +374,6 @@ export function asString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-export function asRawString(value: unknown): string {
-  return typeof value === 'string' ? value : ''
-}
-
 export function nestedRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -515,13 +510,6 @@ export function extractIncomingRemoteSession(
     eventSender.name
   )
   return { chatId, messageId, threadId, senderId, senderName }
-}
-
-export function buildConversationLabel(session: Pick<ClawImRemoteSessionV1, 'chatId' | 'senderName'>): string {
-  const sender = session.senderName.trim()
-  if (sender) return sender
-  const chatId = session.chatId.trim()
-  return chatId.length > 12 ? chatId.slice(0, 12) : chatId
 }
 
 export function writeJson(res: ServerResponse, status: number, body: unknown): void {

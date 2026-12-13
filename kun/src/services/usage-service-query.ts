@@ -1,20 +1,10 @@
-import { UsageCounter } from '../telemetry/usage-counter.js'
-import { CacheTelemetry } from '../telemetry/cache-telemetry.js'
-import {
-  diagnoseCacheUsage,
-  type CacheRequestSignature
-} from '../cache/cache-diagnostics.js'
-import { analyzeCacheRegression, cacheRegressionSeverityRank } from '../cache/cache-regression.js'
 import type {
   AgentUsageBucket,
   DailyUsageBucket,
   DailyUsageCounters,
-  DailyUsageResponse,
   ModelUsageBucket,
-  ModelUsageResponse,
   ModelUsageScope,
   ThreadUsageBucket,
-  ThreadUsageResponse,
   UsageSnapshot
 } from '../contracts/usage.js'
 import type { ThreadRelation } from '../contracts/threads.js'
@@ -57,6 +47,8 @@ export type ThreadUsageRecord = {
   turnId?: string
   model?: string
   providerId?: string
+  accountId?: string
+  workspace?: string
   relation?: ThreadRelation
   /** Record origin; absent records are native loop usage. */
   source?: 'native' | 'harness-gateway' | 'harness-reported' | 'public-gateway' | 'utility'
@@ -98,6 +90,8 @@ export type UsageCountersTarget = Pick<
   | 'total_tokens'
   | 'cost_usd'
   | 'cost_cny'
+  | 'reported_cost_usd'
+  | 'reported_cost_cny'
   | 'value_estimate_usd'
   | 'value_estimate_cny'
   | 'value_estimate_priced_requests'
@@ -219,8 +213,8 @@ function parseModelUsageScope(input: Record<string, unknown>): ModelUsageScope {
 
 /**
  * Map a persisted thread relation to the coarse usage scope it belongs to.
- * `primary`/`fork` (and legacy threads without a relation) are directly
- * user-visible; only `side` threads are internal subagents/tasks.
+ * Direct sessions include user-visible forks and suggested tasks, plus
+ * legacy threads without a relation. Only `side` belongs to subagents.
  */
 export function relationMatchesScope(
   scope: ModelUsageScope,
@@ -229,7 +223,7 @@ export function relationMatchesScope(
   if (scope === 'all') return true
   const effective = relation ?? 'primary'
   if (scope === 'side') return effective === 'side'
-  return effective === 'primary' || effective === 'fork'
+  return effective === 'primary' || effective === 'fork' || effective === 'task'
 }
 
 export type UsageUtcRange = {
@@ -309,15 +303,28 @@ export function resolveUsageWindow(
   }
 }
 
+const usageDayFormatters = new Map<string, Intl.DateTimeFormat>()
+
 export function formatDateInTimezone(isoTimestamp: string, timezone: string): string | null {
   const date = new Date(isoTimestamp)
   if (Number.isNaN(date.getTime())) return null
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).formatToParts(date)
+  if (timezone === 'UTC' && /^\d{4}-\d{2}-\d{2}T.*Z$/u.test(isoTimestamp)) return date.toISOString().slice(0, 10)
+  let formatter = usageDayFormatters.get(timezone)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    })
+    if (usageDayFormatters.size >= 32) usageDayFormatters.delete(usageDayFormatters.keys().next().value!)
+    usageDayFormatters.set(timezone, formatter)
+  }
+  // This locale normally emits YYYY-MM-DD. Avoid allocating date parts for
+  // every event, but fall back to named fields on runtimes with limited ICU.
+  const formatted = formatter.format(date)
+  if (DATE_RE.test(formatted)) return formatted
+  const parts = formatter.formatToParts(date)
   const year = parts.find((part) => part.type === 'year')?.value
   const month = parts.find((part) => part.type === 'month')?.value
   const day = parts.find((part) => part.type === 'day')?.value

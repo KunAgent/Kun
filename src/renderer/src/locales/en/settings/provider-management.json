@@ -110,6 +110,7 @@
   "modelProviderRefKind_fastContext": "Fast Ctx",
   "modelProviderRefKind_graph": "Graph",
   "modelProviderRefKind_promptOptimization": "Prompt",
+  "modelProviderRefKind_composerPrediction": "Suggestions",
   "modelProviderRefKind_autoPlanBuild": "Plan",
   "modelProviderRefKind_contextCompaction": "Compact",
   "modelProviderRefKind_approvalReview": "Review",

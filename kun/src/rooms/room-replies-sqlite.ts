@@ -34,24 +34,32 @@ function rootMessage(db: DatabaseSync, roomId: string, messageId: string):
 
 // Host-proven display roots are direct seeds. Only historical messages without
 // this projection need recursive ancestry. Count/filter precede LIMIT in SQLite.
-const descendants = `WITH RECURSIVE reply_tree(id,depth,path) AS (
-  SELECT id,0,',' || id || ',' FROM room_documents WHERE kind='message' AND room_id=?
-    AND (id=? OR json_extract(document,'$.displayThreadRootId')=?)
+// Split the seed via UNION and compare replyToMessageId against '' || parent.id
+// (NONE affinity) with typeof(...)='null' so SQLite uses room_message_display_thread
+// and room_message_reply_parent instead of scanning all room messages per row.
+const descendants = `WITH RECURSIVE seed(id) AS (
+  SELECT id FROM room_documents WHERE kind='message' AND room_id=? AND id=?
+  UNION
+  SELECT id FROM room_documents WHERE kind='message' AND room_id=?
+    AND json_extract(document,'$.displayThreadRootId')=?
+), reply_tree(id,depth,path) AS (
+  SELECT id,0,',' || id || ',' FROM seed
   UNION ALL
   SELECT child.id,parent.depth+1,parent.path || child.id || ','
-  FROM reply_tree parent JOIN room_documents child
-    ON json_extract(child.document,'$.replyToMessageId')=parent.id
-  WHERE child.kind='message' AND child.room_id=? AND parent.depth<${MAX_ROOM_REPLY_DEPTH}
-    AND json_extract(child.document,'$.displayThreadRootId') IS NULL
+  FROM reply_tree parent CROSS JOIN room_documents child
+  WHERE child.kind='message' AND child.room_id=?
+    AND json_extract(child.document,'$.replyToMessageId')='' || parent.id
+    AND parent.depth<${MAX_ROOM_REPLY_DEPTH}
+    AND typeof(json_extract(child.document,'$.displayThreadRootId'))='null'
     AND instr(parent.path,',' || child.id || ',')=0
 ), selected AS (
   SELECT DISTINCT message.id,message.room_id,message.seq
-  FROM room_documents message JOIN reply_tree tree ON tree.id=message.id
-  WHERE message.kind='message' AND message.room_id=? AND message.id<>?
+  FROM reply_tree tree CROSS JOIN room_documents message
+  WHERE message.kind='message' AND message.id=tree.id AND message.room_id=? AND message.id<>?
 )`
 
 function treeArgs(roomId: string, rootId: string): string[] {
-  return [roomId, rootId, rootId, roomId, roomId, rootId]
+  return [roomId, rootId, roomId, rootId, roomId, roomId, rootId]
 }
 
 export function roomReplyPage(db: DatabaseSync, input: RoomReplyPageInput): RoomReplyPage {
@@ -61,9 +69,10 @@ export function roomReplyPage(db: DatabaseSync, input: RoomReplyPageInput): Room
   const args = treeArgs(input.roomId, root.id)
   const counts = db.prepare(`${descendants} SELECT count(*) AS total FROM selected`).get(...args) as { total: number }
   const truncated = db.prepare(`${descendants} SELECT 1 AS clipped FROM reply_tree tree
-    JOIN room_documents child ON json_extract(child.document,'$.replyToMessageId')=tree.id
+    CROSS JOIN room_documents child
     WHERE tree.depth=${MAX_ROOM_REPLY_DEPTH} AND child.kind='message' AND child.room_id=?
-      AND json_extract(child.document,'$.displayThreadRootId') IS NULL
+      AND json_extract(child.document,'$.replyToMessageId')='' || tree.id
+      AND typeof(json_extract(child.document,'$.displayThreadRootId'))='null'
       AND instr(tree.path,',' || child.id || ',')=0 LIMIT 1`).get(...args, input.roomId)
   const limit = Math.max(1, Math.min(100, input.limit ?? 40))
   const rows = db.prepare(`${descendants}, page AS MATERIALIZED (

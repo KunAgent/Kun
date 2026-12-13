@@ -37,7 +37,7 @@ describe('WriteAssistantPanel presentation view', () => {
     useChatStore.setState({ route: 'write', activeThreadId: 'thr_write', workspaceRoot: '/workspace' })
     ;(globalThis as { window?: unknown }).window = {
       addEventListener: vi.fn(), removeEventListener: vi.fn(), requestAnimationFrame: vi.fn(() => 1),
-      cancelAnimationFrame: vi.fn(), setInterval, clearInterval, innerHeight: 900, innerWidth: 1400,
+      cancelAnimationFrame: vi.fn(), setTimeout, clearTimeout, setInterval, clearInterval, innerHeight: 900, innerWidth: 1400,
       kunGui: {
         platform: 'darwin', getSettings: vi.fn(async () => ({ ok: true, settings: {} })),
         runtimeRequest: vi.fn(async () => ({ ok: true, status: 200, body: '{"sessions":[]}' }))

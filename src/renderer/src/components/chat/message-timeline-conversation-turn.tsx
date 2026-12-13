@@ -7,8 +7,8 @@ import { useChatStore } from '../../store/chat-store'
 import { deriveTurnSections, groupTurnProcessTimeline } from './derive-turn-sections'
 import { OrderedTurnTimeline } from './message-timeline-ordered-timeline'
 import { VirtualProcessTimeline } from './VirtualProcessTimeline'
-import { GeneratedFilesPanel, MessageBubble } from './message-timeline-bubbles'
-import { GeneratedDocumentFilesPanel } from './GeneratedDocumentFilesPanel'
+import { MessageBubble } from './message-timeline-bubbles'
+import { TurnArtifacts } from './TurnArtifacts'
 import {
   generatedDocumentArtifactsForTurn,
   type GeneratedDocumentArtifact,
@@ -20,10 +20,6 @@ import {
 } from './message-timeline-process'
 import { ComponentPrototypeCard } from './ComponentPrototypeCard'
 import { DiagramPrototypeCard } from './DiagramPrototypeCard'
-import { DesignOpenCard } from './DesignOpenCard'
-import { groupDesignOpenBlocks } from '../../agent/design-open-request'
-import { latestReportOpenBlocks } from '../../agent/report-open-request'
-import { ReportOpenCard } from './ReportOpenCard'
 import { ConversationVisualizationCard } from './ConversationVisualizationCard'
 import { AppSurfaceBlocks } from '../../app-surfaces/AppSurfaceBlocks'
 import { ChartRenderer, ChartSkeleton } from './ChartRenderer'
@@ -44,7 +40,6 @@ import { LiveTurnProgressRow } from './message-timeline-live-progress'
 import { GmailRequestedCards } from './gmail-tool-card'
 import { AgentDispatchGroup } from './AgentDispatchCard'
 import { TurnInlineDecisionCards } from './InlineDecisionCard'
-import { PptDeckCards } from './PptDeckCard'
 import { useTurnUndo } from './turn-undo-controls'
 import {
   parseDelegateDetail,
@@ -408,10 +403,6 @@ export function ConversationTurn({
         <AgentDispatchGroup blocks={workProcessBlocks} readOnly={!allowMainThreadActions} />
       ) : null}
 
-      {!hasOrderedTimeline && !isProcessing ? (
-        <PptDeckCards blocks={workProcessBlocks} readOnly={!allowMainThreadActions} />
-      ) : null}
-
       {!hasOrderedTimeline
         ? runtimeErrorsBeforeFinalContent.map((block) => (
             <TimelineRuntimeError key={block.id} block={block} />
@@ -433,14 +424,6 @@ export function ConversationTurn({
           block={block}
           workspaceRoot={filePreviewWorkspaceRoot}
         />
-      ))}
-
-      {groupDesignOpenBlocks(designOpenBlocks).map((group) => (
-        <DesignOpenCard key={group[0].id} blocks={group} threadId={threadId} requestTurnLive={isProcessing} />
-      ))}
-
-      {latestReportOpenBlocks(reportOpenBlocks).map((block) => (
-        <ReportOpenCard key={block.id} block={block} threadId={threadId} requestTurnLive={isProcessing} />
       ))}
 
       {assistantContentBlocks.map((block) => (
@@ -505,28 +488,6 @@ export function ConversationTurn({
         <TurnUsageRow usage={turnUsage} stale={turnUsageStale} />
       ) : null}
 
-      {!isProcessing ? (
-        <GeneratedFilesPanel blocks={generatedFileBlocks} placement="turn" />
-      ) : null}
-
-      <GeneratedDocumentFilesPanel
-        files={generatedDocuments}
-        workspaceRoot={filePreviewWorkspaceRoot}
-        onPreview={onPreviewGeneratedDocument
-          ? (file) => onPreviewGeneratedDocument(file, filePreviewWorkspaceRoot)
-          : undefined}
-        onOpenAll={
-          onOpenGeneratedDocuments && threadId && generatedDocumentTurnId
-            ? (files) => onOpenGeneratedDocuments({
-                threadId,
-                turnId: generatedDocumentTurnId,
-                workspaceRoot: filePreviewWorkspaceRoot,
-                files: [...files]
-              })
-            : undefined
-        }
-      />
-
       {reviewBlocks.map((review) => (
         <ReviewSummaryCard key={review.id} review={review} />
       ))}
@@ -572,6 +533,21 @@ export function ConversationTurn({
         />
       ) : null}
 
+      <TurnArtifacts
+        threadId={threadId}
+        turnId={generatedDocumentTurnId}
+        workspaceRoot={filePreviewWorkspaceRoot}
+        live={isProcessing}
+        readOnly={!allowMainThreadActions}
+        designBlocks={designOpenBlocks}
+        reportBlocks={reportOpenBlocks}
+        deckBlocks={workProcessBlocks}
+        fileBlocks={generatedFileBlocks}
+        documents={generatedDocuments}
+        onPreview={onPreviewGeneratedDocument}
+        onOpenAll={onOpenGeneratedDocuments}
+      />
+
       {/* Mobile shows archive-earlier-history inside the thread details sheet (U9). */}
       {surface !== 'mobile' && allowMainThreadActions && hasSettledResultEvidence && forkTurnId ? (
         <div className="flex justify-end pt-6" data-archive-history-action>
@@ -590,7 +566,9 @@ export function ConversationTurn({
         <LiveTurnProgressRow
           tool={liveToolBlock}
           thinking={showLiveThinking}
-          waitingForModel={!liveToolBlock && latestWorkBlock?.kind === 'tool'}
+          modelLabel={turn.user?.modelLabel}
+          waitingForModel={!liveToolBlock && (!latestWorkBlock || latestWorkBlock.kind === 'tool')}
+          replying={!liveToolBlock && latestWorkBlock?.kind === 'assistant'}
           activityLabel={liveChildActivityLabel}
           awaitingUserInput={awaitingUserInput}
           durationMs={durationMs}

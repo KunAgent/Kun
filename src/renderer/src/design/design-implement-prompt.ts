@@ -44,11 +44,21 @@ export function buildImplementDesignPrompt(options: ImplementDesignOptions): str
       : "- Detect this project's stack (framework, styling, component library) from its files and config; do NOT introduce a new stack or dependency unless necessary.",
     '- Reuse existing components, design tokens and conventions where they exist; only create new ones when needed.',
     "- Reproduce the design's structure and visual intent faithfully — it is the visual contract — but express it idiomatically in the project's real code, not by pasting the mockup's inline HTML/CSS verbatim.",
+    '- For data-kun-icon SVGs, verify the collection:name and data-kun-component hint against the target project. Reuse matching installed components, preserving variant, size, stroke, color and accessible names; otherwise retain the inline SVG with unique internal IDs and applicable license notices. Do not install an icon package just for a mockup.',
     '- Wire up the implied interactions and states.',
     "- After implementing, run the project's build/typecheck (use its package scripts) and fix any errors you introduced.",
     "- Then re-render or re-read your implementation and compare it back against the design's layout, spacing, color, type and states; call out any intentional deviations.",
     '- When done, summarize which files you created or changed and any follow-ups.'
   ].filter(Boolean)
+  const snapshot = options.designContext?.patternSnapshot
+  if (snapshot) {
+    lines.push('', 'Locked interaction requirements for the approved scope:',
+      'Confirm applicable states and recovery against the design notes and actual capabilities. Examples are not product data, thresholds or permissions. No reference library is required.',
+      ...snapshot.cards.flatMap(card => [
+        `${card.id}@${card.revision}: ${card.body.split('\n').filter(line => !line.startsWith('示例（')).join('\n')}`,
+        `Verify in the product: ${card.checks.join(', ')}. Report untested behavior separately.`
+      ]))
+  }
   const contextLines = formatDesignContextLines(options.designContext)
   if (contextLines.length > 0) lines.push('', ...contextLines)
   lines.push('', ...DESIGN_CRAFT_LINES)

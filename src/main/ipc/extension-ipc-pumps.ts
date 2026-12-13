@@ -1,6 +1,5 @@
 import {
-  dialog,
-  webContents
+  dialog
 } from 'electron'
 import {
   join

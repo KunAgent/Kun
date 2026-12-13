@@ -12,6 +12,7 @@ import {
 } from './guided-tour-store'
 import { currentGuidedMode, GUIDED_TOURS } from './guided-tour-steps'
 import { dueGuidedTour } from './GuidedTourHost'
+import { resolveWriteRailItems } from '../write/write-side-rail-items'
 
 const viewport = { width: 1440, height: 900 }
 const pop = { width: 340, height: 190 }
@@ -159,6 +160,22 @@ describe('guided tour scheduling', () => {
 })
 
 describe('guided tour content', () => {
+  it('points the Work resource steps at tools available before opening a document or searching', () => {
+    const rail = document.createElement('div')
+    for (const { id } of resolveWriteRailItems({
+      assistantRunning: false, reviewCount: 0, referenceCount: 0, documentTools: false
+    })) {
+      const button = document.createElement('button')
+      button.dataset.writeRailItem = id
+      rail.append(button)
+    }
+    for (const id of ['papers', 'artifacts']) {
+      const step = GUIDED_TOURS.work.steps.find((entry) => entry.id === id)!
+      expect(rail.querySelector<HTMLElement>(step.selector)?.dataset.writeRailItem).toBe(id)
+      expect(step.side).toBe('left')
+    }
+  })
+
   it('starts every tour with an intro and ends it with a last card', () => {
     for (const tour of Object.values(GUIDED_TOURS)) {
       expect(tour.steps[0]?.kind, tour.id).toBe('intro')

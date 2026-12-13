@@ -7,7 +7,7 @@ import {
 } from '../../services/project-board-service.js'
 import { ExecutionTaskError } from '../../services/execution-task-service.js'
 import type { ThreadService } from '../../services/thread-service.js'
-import { getProjectBoardCard, patchProjectBoardCard, patchProjectBoardCardStatuses, patchThreadTodoStatus } from './project-boards.js'
+import { getProjectBoardCard, getProjectBoardSnapshot, patchProjectBoardCard, patchProjectBoardCardStatuses, patchThreadTodoStatus } from './project-boards.js'
 
 function request(body: unknown): Request {
   return new Request('http://localhost/v1/project-boards/cards/status', {
@@ -34,6 +34,19 @@ describe('legacy todo status route execution-task errors', () => {
       undefined, 'thread', 'task', request({ status: 'completed' }))
     expect(response.status).toBe(status)
     expect(JSON.parse((response as { body: string }).body)).toMatchObject({ code })
+  })
+})
+
+describe('conversation board snapshot route', () => {
+  it('passes a read-only scope and rejects an empty scope without a project fallback', async () => {
+    const snapshot = vi.fn().mockResolvedValue({ workspaceRoot: '/p', revision: 0, cards: [], truncated: false,
+      counts: { pending: 0, inProgress: 0, completed: 0, archived: 0, total: 0 } })
+    const service = { snapshot } as unknown as ProjectBoardService
+    const url = 'http://localhost/v1/project-boards/snapshot?workspace=%2Fp&threadId='
+    expect((await getProjectBoardSnapshot(service, new Request(url + 'thread-a'))).status).toBe(200)
+    expect(snapshot).toHaveBeenCalledWith({ workspace: '/p', threadId: 'thread-a', readOnly: true, includeArchived: false })
+    expect((await getProjectBoardSnapshot(service, new Request(url))).status).toBe(400)
+    expect(snapshot).toHaveBeenCalledTimes(1)
   })
 })
 

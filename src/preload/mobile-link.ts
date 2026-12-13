@@ -1,3 +1,4 @@
+import { ACCOUNT_COMPUTERS_CHANNELS as accountComputers } from '../shared/account-computers'
 import { CONTROL_PACKAGE_CHANNELS as control } from '../shared/control-package'
 import { ipcRenderer } from 'electron'
 import { COMPUTER_ACCESS_CHANNELS as computers } from '../shared/computer-access'
@@ -8,6 +9,11 @@ import {
   type MobileLinkApi
 } from '../shared/mobile-link'
 export const mobileLink: MobileLinkApi = {
+  accountComputers: {
+    list: () => ipcRenderer.invoke(accountComputers.list),
+    addCurrent: () => ipcRenderer.invoke(accountComputers.addCurrent),
+    remove: id => ipcRenderer.invoke(accountComputers.remove, id)
+  },
   htmlSync: {
     targets: () => ipcRenderer.invoke(htmlSync.targets),
     prepare: (target, selection) => ipcRenderer.invoke(htmlSync.command, { target, command: { ...selection, action: 'prepare' } }),

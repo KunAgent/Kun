@@ -22,6 +22,7 @@ export type UsageRow = {
   source?: string | null
   harness_id?: string | null
   relation?: string | null
+  workspace?: string | null
   usage_json: string
 }
 
@@ -50,26 +51,38 @@ export function usageRowFromEvent(event: UsageRuntimeEvent): UsageRow {
     source: event.legacyHarness ? LEGACY_HARNESS_USAGE_SOURCE : event.source ?? null,
     harness_id: event.harnessId ?? null,
     relation: null,
-    usage_json: JSON.stringify(event.usage)
+    usage_json: JSON.stringify({ ...event.usage, usageAccountId: event.accountId })
   }
 }
 
-export function usageRecordsFromRows(rows: UsageRow[]): SessionUsageRecord[] {
+export function usageRecordsFromRows(rows: Iterable<UsageRow>): SessionUsageRecord[] {
+  return Array.from(iterateUsageRecordsFromRows(rows))
+}
+
+export function* iterateUsageRecordsFromRows(
+  rows: Iterable<UsageRow>,
+  range?: { from: string; to: string } | null
+): Generator<SessionUsageRecord> {
   const folds = new Map<string, UsageDeltaFold>()
-  const records: SessionUsageRecord[] = []
   for (const row of rows) {
     const usage = parseUsageSnapshot(row.usage_json)
     if (!usage) continue
-    const fold = folds.get(row.thread_id) ?? new UsageDeltaFold()
-    folds.set(row.thread_id, fold)
+    let fold = folds.get(row.thread_id)
+    if (!fold) {
+      fold = new UsageDeltaFold()
+      folds.set(row.thread_id, fold)
+    }
     const legacy = row.source === LEGACY_HARNESS_USAGE_SOURCE
-    const delta = fold.next(usage, legacy)
-    if (!delta) continue
-    records.push({
+    const delta = fold.next(usage, legacy, row.seq)
+    // The predecessor seeds the fold but must not contribute to the requested window.
+    if (!delta || (range && (row.timestamp < range.from || row.timestamp >= range.to))) continue
+    yield {
       threadId: row.thread_id,
       ...(row.turn_id ? { turnId: row.turn_id } : {}),
       ...(row.model ? { model: row.model } : {}),
       ...(row.provider_id ? { providerId: row.provider_id } : {}),
+      ...(usage.usageAccountId ? { accountId: usage.usageAccountId } : {}),
+      ...(row.workspace ? { workspace: row.workspace } : {}),
       ...(legacy ? { source: 'harness-reported' as const }
         : row.source === 'native' || row.source === 'harness-gateway' || row.source === 'harness-reported' || row.source === 'public-gateway' || row.source === 'utility'
           ? { source: row.source }
@@ -81,12 +94,13 @@ export function usageRecordsFromRows(rows: UsageRow[]): SessionUsageRecord[] {
         : row.relation === 'task' ? { relation: 'primary' as const } : {}),
       completedAt: row.timestamp,
       usage: delta
-    })
+    }
   }
-  return records
 }
 
-export function latestUsageSnapshotsFromRows(rows: UsageRow[]): SessionLatestUsageSnapshot[] {
+export function latestUsageSnapshotsFromRows(
+  rows: Pick<UsageRow, 'thread_id' | 'seq' | 'usage_json'>[]
+): SessionLatestUsageSnapshot[] {
   return rows.flatMap((row) => {
     const usage = parseUsageSnapshot(row.usage_json)
     if (!usage) return []
@@ -121,12 +135,17 @@ export function addColumnIfMissing(db: BetterSqliteDatabase, table: string, colu
 
 export const METADATA_COMPACT_MIN_BYTES = 1_000_000
 
-export async function appendJsonlLine(path: string, value: unknown): Promise<void> {
+export async function appendJsonlLine(
+  path: string,
+  value: unknown,
+  options: { sync?: boolean } = {}
+): Promise<void> {
+  const line = `${JSON.stringify(value)}\n`
   await mkdir(dirname(path), { recursive: true })
   const handle = await open(path, 'a')
   try {
-    await handle.writeFile(`${JSON.stringify(value)}\n`, 'utf-8')
-    await handle.sync()
+    await handle.writeFile(line, 'utf-8')
+    if (options.sync !== false) await handle.sync()
   } finally {
     await handle.close()
   }

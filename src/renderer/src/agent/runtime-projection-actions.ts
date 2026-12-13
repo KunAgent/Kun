@@ -109,4 +109,3 @@ export type RuntimeProjectionAction = RuntimeProjectionActionPayload & {
   seq?: number
 }
 
-export type RuntimeProjectionActionBatch = readonly RuntimeProjectionAction[]

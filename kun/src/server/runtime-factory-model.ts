@@ -16,7 +16,6 @@ import {
   type ModelClient,
   LlmDebugRecorder,
   DEFAULT_MODEL_ENDPOINT_FORMAT,
-  type ModelEndpointFormat,
   LegacyProviderCredentialMigrationService,
   materializeLegacyProviderCredential,
   providerIdFromCredentialSource,
@@ -347,38 +346,33 @@ export function providerScopedModelCapabilities(
     const base = scopeBuiltInModelCapability({ providerId, presetSource: provider?.presetSource,
       baseUrl: provider?.baseUrl, kind: provider?.kind, endpointFormat: provider?.endpointFormat, endpoints: provider?.endpoints, model }, fallback(model, providerId),
       Boolean(resolveModelContextProfile(model, MODEL_CONTEXT_PROFILES)))
+    const declaredDefaults: Partial<ReturnType<typeof modelCapabilitiesForModel>> = {}
+    const evidence = { ...base.evidence }
+    for (const field of ['contextWindowTokens', 'inputModalities', 'outputModalities', 'messageParts', 'supportsToolCalling', 'supportsReasoning'] as const) {
+      const baseStatus = evidence[field]?.status
+      const fallbackEvidence = providerFallback.evidence?.[field]
+      if (baseStatus === 'declared' || baseStatus === 'verified' || fallbackEvidence?.status !== 'declared') continue
+      const value = providerFallback[field]
+      if (value === undefined) continue
+      Object.assign(declaredDefaults, { [field]: Array.isArray(value) ? [...value] : value })
+      evidence[field] = fallbackEvidence
+    }
+    if (providerFallback.reasoning && providerFallback.evidence?.reasoning) {
+      evidence.reasoning = providerFallback.evidence.reasoning
+    }
+    if (providerFallback.serviceTiers && providerFallback.evidence?.serviceTiers) {
+      evidence.serviceTiers = providerFallback.evidence.serviceTiers
+    }
     return {
       ...base,
+      ...declaredDefaults,
+      ...(Object.keys(evidence).length ? { evidence } : {}),
       ...(providerFallback.reasoning ? { reasoning: providerFallback.reasoning } : {}),
       ...(providerFallback.serviceTiers
         ? { serviceTiers: [...providerFallback.serviceTiers] }
         : {})
     }
   }
-}
-
-export function shouldUpgradeProviderReasoning(
-  providerId: string,
-  endpointFormat: ModelEndpointFormat | undefined,
-  model: string,
-  configured: ReturnType<typeof modelCapabilitiesForModel>['reasoning'],
-  fallback: ReturnType<typeof modelCapabilitiesForModel>['reasoning']
-): boolean {
-  if (!configured || !fallback) return false
-  const placeholder = configured.requestProtocol === 'none' &&
-    fallback.requestProtocol !== 'none' &&
-    configured.defaultEffort === 'auto' &&
-    configured.supportedEfforts.every((effort) => effort === 'auto' || effort === 'off')
-  const chatResponsesMismatch =
-    endpointFormat === 'chat_completions' &&
-    configured.requestProtocol === 'openai-responses' &&
-    fallback.requestProtocol === 'openai-chat-completions' &&
-    (
-      (providerId.toLowerCase().includes('kimi-code') && model.trim().toLowerCase() === 'k3') ||
-      (providerId.toLowerCase().includes('opencode-go') &&
-        model.trim().toLowerCase().endsWith('grok-4.5'))
-    )
-  return placeholder || chatResponsesMismatch
 }
 
 export function agentSdkProviderIdsForOptions(options: KunServeRuntimeOptions): Set<string> {

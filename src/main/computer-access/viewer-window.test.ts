@@ -82,6 +82,36 @@ it('rejects fullscreen IPC after the main frame leaves the verified viewer URL',
     .toThrow('UNTRUSTED_DESKTOP_VIEWER')
   expect(window.setFullScreen).not.toHaveBeenCalled()
 })
+it('isolates password operations from generic viewer IPC and requires the verified focused frame and original grant', async () => {
+  let allowed = true
+  const service = fixture(undefined, () => allowed)
+  const macRecovery = vi.fn(async () => ({ status: async () => 'permission' }))
+  Object.assign(service, { macRecovery })
+  await viewer!.open('host')
+  const window = h.windows[0], contents = window.webContents
+  const event = { sender: contents, senderFrame: contents.mainFrame }
+  const unlock = h.handlers.get('computer-viewer:unlock')!
+  const invoke = h.handlers.get('computer-viewer:invoke')!
+  for (const operation of ['status', 'prepare', 'submit'])
+    await expect(invoke(event, 'desktop.unlock.' + operation, {})).rejects.toThrow('DESKTOP_UNSUPPORTED')
+  expect(() => unlock({ ...event, senderFrame: { url: contents.mainFrame.url } })).toThrow('UNTRUSTED_DESKTOP_VIEWER')
+  window.focused = false
+  await expect(unlock(event)).resolves.toBe('unavailable')
+  expect(macRecovery).not.toHaveBeenCalled()
+  window.focused = true
+  await expect(unlock(event)).resolves.toBe('permission')
+  allowed = false
+  await expect(unlock(event)).resolves.toBe('unavailable')
+  expect(macRecovery).toHaveBeenCalledTimes(1)
+})
+it('never returns raw recovery errors to the viewer', async () => {
+  const service = fixture()
+  Object.assign(service, { macRecovery: async () => { throw Error('untrusted response body') } })
+  await viewer!.open('host')
+  const contents = h.windows[0].webContents
+  await expect(h.handlers.get('computer-viewer:lock-status')!({ sender: contents, senderFrame: contents.mainFrame }))
+    .resolves.toBe('unavailable')
+})
 it('waits for native fullscreen, coalesces clicks and follows an exit performed through system controls', async () => {
   fixture(); await viewer!.open('host')
   const window = h.windows[0], contents = window.webContents

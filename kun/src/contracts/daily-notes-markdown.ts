@@ -111,34 +111,32 @@ export function formatTaskMeta(link: DailyNoteLinkSpec | null, quadrant: DailyNo
 export function parseDailyNoteTasks(markdown: string): DailyNoteTask[] {
   const rawLines = markdown.split('\n')
   const lineOffsets: number[] = []
+  // An indented list can contain a fenced example with checkbox-looking code.
+  // Remember both ends so a task subtree can carry the example intact.
+  const fences = new Map<number, number>()
+  let opening: { line: number; marker: string } | undefined
   let cursor = 0
-  for (const raw of rawLines) {
+  for (const [line, raw] of rawLines.entries()) {
     lineOffsets.push(cursor)
     cursor += raw.length + 1
+    const marker = /^[ \t]*(`{3,}|~{3,})/.exec(raw)?.[1]
+    if (!marker) continue
+    if (!opening) opening = { line, marker }
+    else if (marker[0] === opening.marker[0] && marker.length >= opening.marker.length && raw.trim() === marker) {
+      fences.set(opening.line, line)
+      opening = undefined
+    }
   }
+  if (opening) fences.set(opening.line, rawLines.length - 1)
 
   const tasks: DailyNoteTask[] = []
-  let fenceChar = ''
-  let fenceLen = 0
 
   for (let line = 0; line < rawLines.length; line++) {
+    const fenceEnd = fences.get(line)
+    if (fenceEnd !== undefined) { line = fenceEnd; continue }
     const raw = rawLines[line]
     const source = raw.endsWith('\r') ? raw.slice(0, -1) : raw
     const offset = lineOffsets[line]
-    const fence = FENCE.exec(source)
-    if (fence) {
-      const marker = fence[1]
-      if (!fenceChar) {
-        fenceChar = marker[0]
-        fenceLen = marker.length
-      } else if (marker[0] === fenceChar && marker.length >= fenceLen && source.slice(fence[0].length).trim() === '') {
-        fenceChar = ''
-        fenceLen = 0
-      }
-      continue
-    }
-    if (fenceChar) continue
-
     const match = TASK.exec(source)
     if (!match) continue
 
@@ -183,7 +181,7 @@ export function parseDailyNoteTasks(markdown: string): DailyNoteTask[] {
       break
     }
 
-    const minBodyLen = Math.min(1, rest.length)
+    const minBodyLen = link || quadrant ? 0 : Math.min(1, rest.length)
     const trimmedLen = Math.max(minBodyLen, working.trimEnd().length)
     const metaFrom = bodyFrom + trimmedLen
     const end = offset + source.length
@@ -213,7 +211,16 @@ export function parseDailyNoteTasks(markdown: string): DailyNoteTask[] {
       const nextSource = nextRaw.endsWith('\r') ? nextRaw.slice(0, -1) : nextRaw
       if (!nextSource.trim()) continue
       const nextIndent = /^\s*/.exec(nextSource)![0].length
-      if (nextIndent <= taskIndent || FENCE.test(nextSource)) break
+      if (nextIndent <= taskIndent) break
+      const endOfFence = fences.get(next)
+      if (endOfFence !== undefined) {
+        for (let codeLine = next; codeLine <= endOfFence; codeLine++) {
+          if (rawLines[codeLine].trim()) subLineCount++
+        }
+        next = endOfFence
+        subtreeEnd = lineOffsets[next] + rawLines[next].replace(/\r$/, '').length
+        continue
+      }
       subLineCount += 1
       subtreeEnd = lineOffsets[next] + nextSource.length
     }

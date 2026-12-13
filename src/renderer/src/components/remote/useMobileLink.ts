@@ -7,6 +7,8 @@ import { useKunAccount } from '../account/useKunAccount'
 import { useAccountEntitlements } from '../account/useAccountEntitlements'
 import { publishMobilePairings } from './mobile-pairing-store'
 import { computerRemoteAllowed } from '@shared/computer-membership'
+import { REMOTE_MACHINE_LIMIT } from '@shared/account-computers'
+import { remoteMachineLimitMessage } from '../../computer-viewer/errors'
 
 export type MobileLinkBusy = 'start' | 'stop' | 'other' | null
 
@@ -42,6 +44,7 @@ export function useMobileLink() {
     ? '这台电脑的远控设备授权已失效或被撤销。请重置远控设备，再开启连接并重新配对手机。'
     : 'This computer\'s remote device authorization is invalid or revoked. Reset the remote device, then enable access and pair your phone again.'
   function failureMessage(code: string): string {
+    if (code.includes(REMOTE_MACHINE_LIMIT)) return remoteMachineLimitMessage(zh)
     if (code.includes('DEVICE_AUTHORIZATION_REQUIRED')) return deviceRejected
     if (code.includes('vip_mobile_remote_required') || code === 'VIP_REQUIRED') return vipRequired
     if (code.includes('ENTITLEMENTS_UNAVAILABLE')) return membershipUnknown
@@ -110,6 +113,8 @@ export function useMobileLink() {
     computerAllowed,
     computerMembershipState,
     refreshMembership: membership.refresh,
+    setComputerScopes: (id: string, scopes: MobileLinkScope[]) => api && signedIn && computerAllowed
+      ? action(() => api.setScopes(id, scopes)) : Promise.resolve(false),
     setComputerHost: async (enabled: boolean) => {
       if (!api?.computers || !accountId || (enabled && !computerAllowed)) return
       const serial = ++operation.current

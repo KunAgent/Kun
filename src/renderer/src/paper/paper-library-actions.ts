@@ -10,7 +10,7 @@ import { usePaperModeStore } from './paper-mode-store'
 import { rememberPaperSpace } from './paper-mode-actions'
 import { paperImportParentDir } from './paper-import-target'
 import { ensurePaperSpace, openPaperSpaceItem, refreshPaperSpace, paperSpaceReadingSettings } from './paper-space'
-import { paperSpaceItemKey, usePaperSpaceStore } from './paper-space-store'
+import { findPaperSpaceItem, paperSpaceItemKey, paperSpaceRootKey, usePaperSpaceStore } from './paper-space-store'
 
 function paperNotice(notice: { tone: 'info' | 'success' | 'error'; message: string }): void {
   usePaperStore.getState().setNotice(notice)
@@ -26,7 +26,6 @@ export async function addPdfToPaperLibrary(input: {
   t: PaperTranslate
 }): Promise<void> {
   const { t } = input
-  const state = useWriteWorkspaceStore.getState()
   const library = await ensurePaperSpace().catch((error: unknown) => {
     paperNotice({ tone: 'error', message: error instanceof Error ? error.message : String(error) }); return ''
   })
@@ -49,8 +48,11 @@ export async function addPdfToPaperLibrary(input: {
       })
       return
     }
-    if (normalizePath(useWriteWorkspaceStore.getState().workspaceRoot) !== library) return
-    usePaperModeStore.getState().refreshEntries()
+    await refreshPaperSpace()
+    const mountedKey = paperSpaceRootKey(useWriteWorkspaceStore.getState().workspaceRoot)
+    if (mountedKey && mountedKey === paperSpaceRootKey(library)) {
+      usePaperModeStore.getState().refreshEntries()
+    }
     void rememberPaperSpace(library)
     usePaperStore.getState().setNotice({
       tone: 'success',
@@ -60,7 +62,7 @@ export async function addPdfToPaperLibrary(input: {
         run: () => {
           void refreshPaperSpace().then(() => {
             const source = result.workspaceRoot ?? library
-            const item = usePaperSpaceStore.getState().items.find((paper) => paper.libraryRoot === source && paper.entry.unitDir === result.unitDir)
+            const item = findPaperSpaceItem(usePaperSpaceStore.getState(), source, result.unitDir)
             if (item) void openPaperSpaceItem(item)
           })
         }

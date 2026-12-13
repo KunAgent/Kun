@@ -3,11 +3,7 @@
  * dependency surface is large and mostly structural, so it lives beside
  * `acp-runtime.ts` and is re-exported from it for existing import sites.
  */
-import type {
-  HarnessDefinition,
-  HarnessId,
-  HarnessRoute
-} from '../../contracts/harness.js'
+import type { HarnessDefinition, HarnessId } from '../../contracts/harness.js'
 import type {
   ApprovalPolicy,
   ApprovalReviewer,

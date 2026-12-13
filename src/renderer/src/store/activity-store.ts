@@ -71,10 +71,6 @@ export function setPetOverlayActivityLive(live: boolean): void {
   petLiveWaiters.clear()
 }
 
-export function petOverlayKeepsActivityLive(): boolean {
-  return petOverlayLive
-}
-
 /** Idempotent: restarting bumps the generation so stale loops stop writing. */
 export function startActivityFeed(deps: ActivityFeedDeps = defaultDeps()): void {
   feedGeneration += 1

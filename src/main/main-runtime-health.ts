@@ -9,6 +9,10 @@ import {
 } from './runtime/kun-adapter'
 import { KunRuntimeHealthMonitor } from './runtime/kun-runtime-health-monitor'
 import {
+  DesktopRuntimeIdleController,
+  resolveDesktopRuntimeIdleStopMs
+} from './runtime/desktop-runtime-idle-controller'
+import {
   markCanonicalKunRuntimeMigrationRuntimeVerified,
   runtimeMigrationNeedsThreadInventory
 } from './runtime-data-dir-migration'
@@ -105,9 +109,14 @@ export const RUNTIME_HUNG_CONFIRM_MS = 10_000
 // UI feels permanently offline, while still requiring multiple failures before
 // treating a live process as unresponsive.
 const RUNTIME_WATCHDOG_INTERVAL_MS = 10_000
-export const runtimeSupervisor = new KunRuntimeSupervisor<AppSettingsV1>({
+export const runtimeSupervisor: KunRuntimeSupervisor<AppSettingsV1> = new KunRuntimeSupervisor({
   deps: {
     loadSettings: async () => {
+      // After a failed replacement there may be no child handle left. Reading
+      // settings from the dead Manager cannot be a prerequisite for relaunch.
+      if (mainState.managerRecoveryPending && mainState.settledRuntimeSettings) {
+        return runtimeSupervisor.latestOr(mainState.settledRuntimeSettings)
+      }
       try { return await mainState.store.load() } catch (error) {
         const manager = desktopProcessStack.managerChild()
         if (manager && (manager.exitCode !== null || manager.signalCode !== null) && mainState.settledRuntimeSettings) {
@@ -124,7 +133,7 @@ export const runtimeSupervisor = new KunRuntimeSupervisor<AppSettingsV1>({
       if (!healthy) forgetRecentRuntimeVerification()
       return healthy
     },
-    isChildRunning: () => kunRuntimeAdapter.isChildRunning(),
+    isChildRunning: () => !mainState.managerRecoveryPending && kunRuntimeAdapter.isChildRunning(),
     isStopped: () => runtimeShutdown.isStoppedForQuit || isAppQuitInProgress(),
     publish: (full) => {
       logWarn('runtime-status', `${full.state} (${full.source})${full.message ? `: ${full.message}` : ''}`)
@@ -138,6 +147,29 @@ export const runtimeSupervisor = new KunRuntimeSupervisor<AppSettingsV1>({
   watchdogIntervalMs: RUNTIME_WATCHDOG_INTERVAL_MS
 })
 mainState.waitForRuntimeOperationsIdle = () => runtimeSupervisor.waitForIdle()
+export const desktopRuntimeIdleController = new DesktopRuntimeIdleController<AppSettingsV1>({
+  idleStopMs: resolveDesktopRuntimeIdleStopMs(process.env),
+  isStartupReady: () => mainState.startupState.isReady(),
+  isStoppingForQuit: () => desktopProcessStack.isStopping() || runtimeShutdown.isQuitInProgress,
+  hasPendingLifecycleOperation: () => runtimeSupervisor.hasPendingOperation(),
+  isChildRunning: () => kunRuntimeAdapter.isChildRunning(),
+  hasActiveWindow: () => BrowserWindow.getAllWindows().some(
+    (win) => !win.isDestroyed() && win.isVisible() && !win.isMinimized()
+  ),
+  canAutoStart: managedKunHostCanAutoStart,
+  loadSettings: async () => {
+    try { return await mainState.store.load() } catch {
+      return mainState.settledRuntimeSettings
+    }
+  },
+  setManagedRuntimeExpected: (expected) => runtimeSupervisor.setManagedRuntimeExpected(expected),
+  onBeforeIdleStop: () => forgetRecentRuntimeVerification(),
+  stopIdleRuntime: (settings, stillIdle) => kunRuntimeAdapter.stopSharedAndWait(settings, stillIdle, true),
+  ensureRuntime: (settings) => mainState.ensureRuntime(settings),
+  onWarn: (source, message, details) => logWarn(source, message, details)
+})
+mainState.markRuntimeAwake = () => desktopRuntimeIdleController.markAwake()
+mainState.disposeRuntimeIdleController = () => desktopRuntimeIdleController.dispose()
 
 export function publishRuntimeStatus(status: Omit<KunRuntimeStatus, 'at'>): void {
   runtimeSupervisor.publish(status)
@@ -214,6 +246,7 @@ export function scheduleRuntimeMigrationHistoryVerification(): void {
 
 /** Record a healthy runtime and announce recovery without erasing recent crash attempts. */
 export function noteRuntimeHealthy(source: string, settings?: AppSettingsV1): void {
+  desktopRuntimeIdleController.markAwake()
   // A stale lifecycle operation may finish after the user disabled auto-start.
   // Promote expectation only from the latest persisted intent, never from the
   // operation's captured snapshot.
@@ -236,14 +269,9 @@ export function handleUnexpectedKunExit(info: KunUnexpectedExitInfo): void {
   runtimeSupervisor.handleUnexpectedExit(info)
 }
 
-export function startRuntimeWatchdog(): void {
-  runtimeSupervisor.startWatchdog()
-}
-
 export function stopRuntimeWatchdog(): void {
   runtimeSupervisor.stopWatchdog()
 }
-
 
 export function runtimeFingerprint(settings: AppSettingsV1): string {
   return stableSettingsStringify(resolveKunRuntimeSettings(settings))

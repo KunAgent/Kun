@@ -3,8 +3,9 @@ import { join, resolve } from 'node:path'
 import type { ThreadRecord } from '../../contracts/threads.js'
 import { ThreadSchemaReadable } from '../../contracts/threads.js'
 import type { TurnItem } from '../../contracts/items.js'
-import { readJsonlTail, serializedArrayBytesUpTo, serializedBytes } from '../file/file-session-jsonl.js'
+import { forEachJsonlTailLine, serializedArrayBytesUpTo, serializedBytes } from '../file/file-session-jsonl.js'
 import { JsonlFileAccessCoordinator } from '../file/jsonl-file-access.js'
+import { touchBoundedMap, type BoundedCacheStats } from '../../shared/bounded-collection.js'
 import {
   accumulateTurnMetadata,
   hydrateThreadItems,
@@ -13,13 +14,14 @@ import {
   type ThreadMetadataLine
 } from './hybrid-thread-projection.js'
 
-const THREAD_RECORD_CACHE_LIMIT = 128
-const DEFAULT_THREAD_RECORD_CACHE_MAX_BYTES = 16 * 1024 * 1024
-// Mirrors keep incremental read state per thread. Metadata mirrors are small
-// (turn fields plus the latest snapshot); item mirrors hold raw TurnItems and
-// are capped much lower since hydrated records already carry the data.
-const METADATA_MIRROR_LIMIT = 256
-const ITEMS_MIRROR_LIMIT = 16
+const THREAD_RECORD_CACHE_LIMIT = 64
+const DEFAULT_THREAD_RECORD_CACHE_MAX_BYTES = 8 * 1024 * 1024
+// Mirrors keep incremental read state per thread under explicit entry and byte
+// budgets so oversized or long-idle histories cannot accumulate unbounded heap.
+const METADATA_MIRROR_LIMIT = 128
+const DEFAULT_METADATA_MIRROR_MAX_BYTES = 4 * 1024 * 1024
+const ITEMS_MIRROR_LIMIT = 8
+const DEFAULT_ITEMS_MIRROR_MAX_BYTES = 8 * 1024 * 1024
 
 type FileMark = {
   ino: number | null
@@ -31,24 +33,35 @@ type MetadataMirror = FileMark & {
   recovered: Map<string, RecoveredTurnMetadata>
   latest: ThreadRecord | null
   record: ThreadRecord | null
+  bytes: number
+  lastAccessedAt: number
 }
 
 type ItemsMirror = FileMark & {
   byId: Map<string, TurnItem>
+  itemBytes: Map<string, number>
   order: string[]
+  bytes: number
+  lastAccessedAt: number
 }
 
 /** Owns canonical JSONL/legacy reads, recovery precedence, and record caching. */
 export class HybridThreadDocumentRepository {
   private readonly dataDir: string
   private readonly cacheMaxBytes: number
+  private readonly metadataMirrorMaxBytes: number
+  private readonly itemsMirrorMaxBytes: number
+  private readonly now: () => number
   private readonly fileAccess: JsonlFileAccessCoordinator
   private cacheBytes = 0
+  private metadataMirrorBytes = 0
+  private itemsMirrorBytes = 0
   private readonly cache = new Map<string, {
     metadataSig: string
     itemsSig: string
     record: ThreadRecord
     bytes: number
+    lastAccessedAt: number
   }>()
   // Both logs are append-only between compaction rewrites. Mirrors fold only
   // the appended tail so per-item mutations no longer re-parse full history.
@@ -57,6 +70,9 @@ export class HybridThreadDocumentRepository {
 
   constructor(dataDir: string, options: {
     cacheMaxBytes?: number
+    metadataMirrorMaxBytes?: number
+    itemsMirrorMaxBytes?: number
+    now?: () => number
     fileAccess?: JsonlFileAccessCoordinator
   } = {}) {
     this.dataDir = resolve(dataDir, 'threads')
@@ -65,12 +81,46 @@ export class HybridThreadDocumentRepository {
       1,
       Math.floor(options.cacheMaxBytes ?? DEFAULT_THREAD_RECORD_CACHE_MAX_BYTES)
     )
+    this.metadataMirrorMaxBytes = Math.max(
+      1,
+      Math.floor(options.metadataMirrorMaxBytes ?? DEFAULT_METADATA_MIRROR_MAX_BYTES)
+    )
+    this.itemsMirrorMaxBytes = Math.max(
+      1,
+      Math.floor(options.itemsMirrorMaxBytes ?? DEFAULT_ITEMS_MIRROR_MAX_BYTES)
+    )
+    this.now = options.now ?? Date.now
   }
 
   invalidate(threadId: string): void {
     this.removeCachedRecord(threadId)
-    this.metadataMirrors.delete(threadId)
-    this.itemsMirrors.delete(threadId)
+    this.removeMetadataMirror(threadId)
+    this.removeItemsMirror(threadId)
+  }
+
+  clear(): void {
+    this.cache.clear()
+    this.cacheBytes = 0
+    this.metadataMirrors.clear()
+    this.metadataMirrorBytes = 0
+    this.itemsMirrors.clear()
+    this.itemsMirrorBytes = 0
+  }
+
+  evictIdle(maxIdleMs: number, now = this.now()): void {
+    if (maxIdleMs <= 0) {
+      this.clear()
+      return
+    }
+    for (const [threadId, entry] of [...this.cache]) {
+      if (now - entry.lastAccessedAt >= maxIdleMs) this.removeCachedRecord(threadId)
+    }
+    for (const [threadId, entry] of [...this.metadataMirrors]) {
+      if (now - entry.lastAccessedAt >= maxIdleMs) this.removeMetadataMirror(threadId)
+    }
+    for (const [threadId, entry] of [...this.itemsMirrors]) {
+      if (now - entry.lastAccessedAt >= maxIdleMs) this.removeItemsMirror(threadId)
+    }
   }
   threadDir(threadId: string): string { return join(this.dataDir, threadId) }
   metadataPath(threadId: string): string { return join(this.threadDir(threadId), 'metadata.jsonl') }
@@ -84,6 +134,7 @@ export class HybridThreadDocumentRepository {
     ])
     const cached = this.cache.get(threadId)
     if (cached && cached.metadataSig === metadataSig && cached.itemsSig === itemsSig) {
+      cached.lastAccessedAt = this.now()
       this.cache.delete(threadId)
       this.cache.set(threadId, cached)
       return cached.record
@@ -104,17 +155,25 @@ export class HybridThreadDocumentRepository {
     return this.fileAccess.withRead(path, async () => {
       const info = await stat(path).catch(() => null)
       if (!info) {
-        this.metadataMirrors.delete(threadId)
+        this.removeMetadataMirror(threadId)
         return null
       }
       const mark = fileMark(info)
-      const mirror = touch(this.metadataMirrors, threadId)
+      const now = this.now()
+      const mirror = touchBoundedMap(this.metadataMirrors, threadId)
       if (mirror && isContinuation(mirror, mark)) {
+        mirror.lastAccessedAt = now
         if (mark.byteOffset === mirror.byteOffset) return mirror.record
-        const { lines, endOffset } = await readJsonlTail(path, mirror.byteOffset)
-        foldMetadataLines(threadId, mirror, lines)
+        // Detach before mutating so accounting subtracts the prior byte total
+        // and a mid-stream failure never leaves a half-folded mirror cached.
+        this.removeMetadataMirror(threadId)
+        const endOffset = await forEachJsonlTailLine(path, mirror.byteOffset, (line) => {
+          foldMetadataLine(threadId, mirror, line)
+        })
+        finalizeMetadataMirror(mirror)
         mirror.byteOffset = endOffset
         mirror.mtimeMs = mark.mtimeMs
+        this.storeMetadataMirror(threadId, mirror)
         return mirror.record
       }
       const fresh: MetadataMirror = {
@@ -122,12 +181,16 @@ export class HybridThreadDocumentRepository {
         byteOffset: 0,
         recovered: new Map(),
         latest: null,
-        record: null
+        record: null,
+        bytes: 0,
+        lastAccessedAt: now
       }
-      const { lines, endOffset } = await readJsonlTail(path, 0)
-      foldMetadataLines(threadId, fresh, lines)
+      const endOffset = await forEachJsonlTailLine(path, 0, (line) => {
+        foldMetadataLine(threadId, fresh, line)
+      })
+      finalizeMetadataMirror(fresh)
       fresh.byteOffset = endOffset
-      setBounded(this.metadataMirrors, threadId, fresh, METADATA_MIRROR_LIMIT)
+      this.storeMetadataMirror(threadId, fresh)
       return fresh.record
     })
   }
@@ -144,6 +207,26 @@ export class HybridThreadDocumentRepository {
     }
   }
 
+  memoryStats(): {
+    records: BoundedCacheStats
+    metadataMirrors: BoundedCacheStats
+    itemsMirrors: BoundedCacheStats
+  } {
+    return {
+      records: this.cacheStats(),
+      metadataMirrors: {
+        entries: this.metadataMirrors.size,
+        bytes: this.metadataMirrorBytes,
+        maxBytes: this.metadataMirrorMaxBytes
+      },
+      itemsMirrors: {
+        entries: this.itemsMirrors.size,
+        bytes: this.itemsMirrorBytes,
+        maxBytes: this.itemsMirrorMaxBytes
+      }
+    }
+  }
+
   private async readLegacyThread(threadId: string): Promise<ThreadRecord | null> {
     try {
       const parsed = ThreadSchemaReadable.safeParse(JSON.parse(await readFile(this.legacyThreadPath(threadId), 'utf-8')))
@@ -156,24 +239,38 @@ export class HybridThreadDocumentRepository {
     return this.fileAccess.withRead(path, async () => {
       const info = await stat(path).catch(() => null)
       if (!info) {
-        this.itemsMirrors.delete(threadId)
+        this.removeItemsMirror(threadId)
         return []
       }
       const mark = fileMark(info)
-      const mirror = touch(this.itemsMirrors, threadId)
+      const now = this.now()
+      const mirror = touchBoundedMap(this.itemsMirrors, threadId)
       if (mirror && isContinuation(mirror, mark)) {
+        mirror.lastAccessedAt = now
         if (mark.byteOffset === mirror.byteOffset) return materializeItems(mirror)
-        const { lines, endOffset } = await readJsonlTail(path, mirror.byteOffset)
-        foldItemLines(mirror, lines)
+        this.removeItemsMirror(threadId)
+        const endOffset = await forEachJsonlTailLine(path, mirror.byteOffset, (line, lineBytes) => {
+          foldItemLine(mirror, line, lineBytes)
+        })
         mirror.byteOffset = endOffset
         mirror.mtimeMs = mark.mtimeMs
+        this.storeItemsMirror(threadId, mirror)
         return materializeItems(mirror)
       }
-      const fresh: ItemsMirror = { ...mark, byteOffset: 0, byId: new Map(), order: [] }
-      const { lines, endOffset } = await readJsonlTail(path, 0)
-      foldItemLines(fresh, lines)
+      const fresh: ItemsMirror = {
+        ...mark,
+        byteOffset: 0,
+        byId: new Map(),
+        itemBytes: new Map(),
+        order: [],
+        bytes: 0,
+        lastAccessedAt: now
+      }
+      const endOffset = await forEachJsonlTailLine(path, 0, (line, lineBytes) => {
+        foldItemLine(fresh, line, lineBytes)
+      })
       fresh.byteOffset = endOffset
-      setBounded(this.itemsMirrors, threadId, fresh, ITEMS_MIRROR_LIMIT)
+      this.storeItemsMirror(threadId, fresh)
       return materializeItems(fresh)
     })
   }
@@ -190,7 +287,7 @@ export class HybridThreadDocumentRepository {
     if (bytes > this.cacheMaxBytes / 2 || bytes > this.cacheMaxBytes) {
       return
     }
-    this.cache.set(threadId, { ...entry, bytes })
+    this.cache.set(threadId, { ...entry, bytes, lastAccessedAt: this.now() })
     this.cacheBytes += bytes
     while (
       this.cache.size > THREAD_RECORD_CACHE_LIMIT ||
@@ -206,6 +303,49 @@ export class HybridThreadDocumentRepository {
     const cached = this.cache.get(threadId)
     if (cached) this.cacheBytes = Math.max(0, this.cacheBytes - cached.bytes)
     this.cache.delete(threadId)
+  }
+
+  private storeMetadataMirror(threadId: string, mirror: MetadataMirror): void {
+    this.removeMetadataMirror(threadId)
+    mirror.bytes = mirror.record ? serializedBytes(mirror.record) : 0
+    if (mirror.bytes > this.metadataMirrorMaxBytes) return
+    this.metadataMirrors.set(threadId, mirror)
+    this.metadataMirrorBytes += mirror.bytes
+    while (
+      this.metadataMirrors.size > METADATA_MIRROR_LIMIT ||
+      this.metadataMirrorBytes > this.metadataMirrorMaxBytes
+    ) {
+      const oldest = this.metadataMirrors.keys().next().value
+      if (oldest === undefined) break
+      this.removeMetadataMirror(oldest)
+    }
+  }
+
+  private removeMetadataMirror(threadId: string): void {
+    const existing = this.metadataMirrors.get(threadId)
+    if (existing) this.metadataMirrorBytes = Math.max(0, this.metadataMirrorBytes - existing.bytes)
+    this.metadataMirrors.delete(threadId)
+  }
+
+  private storeItemsMirror(threadId: string, mirror: ItemsMirror): void {
+    this.removeItemsMirror(threadId)
+    if (mirror.bytes > this.itemsMirrorMaxBytes) return
+    this.itemsMirrors.set(threadId, mirror)
+    this.itemsMirrorBytes += mirror.bytes
+    while (
+      this.itemsMirrors.size > ITEMS_MIRROR_LIMIT ||
+      this.itemsMirrorBytes > this.itemsMirrorMaxBytes
+    ) {
+      const oldest = this.itemsMirrors.keys().next().value
+      if (oldest === undefined) break
+      this.removeItemsMirror(oldest)
+    }
+  }
+
+  private removeItemsMirror(threadId: string): void {
+    const existing = this.itemsMirrors.get(threadId)
+    if (existing) this.itemsMirrorBytes = Math.max(0, this.itemsMirrorBytes - existing.bytes)
+    this.itemsMirrors.delete(threadId)
   }
 }
 
@@ -239,64 +379,46 @@ function isContinuation(mirror: FileMark, mark: FileMark): boolean {
   return true
 }
 
-function touch<V>(map: Map<string, V>, key: string): V | undefined {
-  const value = map.get(key)
-  if (value !== undefined) {
-    map.delete(key)
-    map.set(key, value)
-  }
-  return value
-}
-
-function setBounded<V>(map: Map<string, V>, key: string, value: V, limit: number): void {
-  map.delete(key)
-  map.set(key, value)
-  while (map.size > limit) {
-    const oldest = map.keys().next().value
-    if (oldest === undefined) break
-    map.delete(oldest)
-  }
-}
-
-function foldMetadataLines(
+function foldMetadataLine(
   threadId: string,
   mirror: MetadataMirror,
-  lines: string[]
+  line: string
 ): void {
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    let entry: ThreadMetadataLine | undefined
-    try {
-      entry = JSON.parse(trimmed) as ThreadMetadataLine
-    } catch {
-      continue
-    }
-    if (entry?.kind !== 'thread_metadata' || entry.thread?.id !== threadId) continue
-    const parsed = ThreadSchemaReadable.safeParse(entry.thread)
-    if (!parsed.success) continue
-    accumulateTurnMetadata(mirror.recovered, parsed.data)
-    mirror.latest = parsed.data
+  const trimmed = line.trim()
+  if (!trimmed) return
+  let entry: ThreadMetadataLine | undefined
+  try {
+    entry = JSON.parse(trimmed) as ThreadMetadataLine
+  } catch {
+    return
   }
+  if (entry?.kind !== 'thread_metadata' || entry.thread?.id !== threadId) return
+  const parsed = ThreadSchemaReadable.safeParse(entry.thread)
+  if (!parsed.success) return
+  accumulateTurnMetadata(mirror.recovered, parsed.data)
+  mirror.latest = parsed.data
+}
+
+function finalizeMetadataMirror(mirror: MetadataMirror): void {
   mirror.record = mirror.latest
     ? normalizeThreadMetadataFromRecovered(mirror.latest, mirror.recovered)
     : null
 }
 
-function foldItemLines(mirror: ItemsMirror, lines: string[]): void {
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    try {
-      const item = JSON.parse(trimmed) as TurnItem
-      if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) continue
-      if (!mirror.byId.has(item.id)) mirror.order.push(item.id)
-      mirror.byId.set(item.id, item)
-    } catch {
-      // A malformed complete line is skipped exactly like a full scan does;
-      // an in-flight partial line is never consumed past its newline anyway.
-      continue
-    }
+function foldItemLine(mirror: ItemsMirror, line: string, lineBytes: number): void {
+  const trimmed = line.trim()
+  if (!trimmed) return
+  try {
+    const item = JSON.parse(trimmed) as TurnItem
+    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) return
+    if (!mirror.byId.has(item.id)) mirror.order.push(item.id)
+    const previousBytes = mirror.itemBytes.get(item.id) ?? 0
+    mirror.byId.set(item.id, item)
+    mirror.itemBytes.set(item.id, lineBytes)
+    mirror.bytes = Math.max(0, mirror.bytes - previousBytes + lineBytes)
+  } catch {
+    // A malformed complete line is skipped exactly like a full scan does;
+    // an in-flight partial line is never consumed past its newline anyway.
   }
 }
 

@@ -5,6 +5,8 @@ import { wakeMessage } from '@kun/assistant-agent/prompts'
 import type { AssistantTaskView, AssistantView } from '@shared/assistant-mailbox'
 import { taskHeadline } from './assistant-format'
 import { useCopyFeedback } from './useCopyFeedback'
+import { useComposerPrediction, type ComposerPredictionCompletion } from '../chat/composer-prediction'
+import { ComposerPredictionPreview } from '../chat/composer-prediction-preview'
 
 const FORM = 'flex w-full max-w-[760px] flex-col gap-2 rounded-[22px] border border-ds-border bg-ds-card px-4 pb-2.5 pt-3 shadow-composer'
 const CHIP = 'inline-flex h-[30px] items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50'
@@ -22,7 +24,8 @@ export function AssistantComposerPlaceholder({ text }: { text: string }): ReactE
  * Everything typed here goes to the assistant: a new task, or, while a blocked task is being
  * answered, a reply about that task. Enter sends; Shift+Enter starts a new line.
  */
-export function AssistantComposer({ assistant, draft, onDraft, replyTo, onClearReply, busy, onSend, focusSignal }: {
+export function AssistantComposer({ assistant, draft, onDraft, replyTo, onClearReply, busy, onSend, focusSignal,
+  predictionCompletion, predictionAvailable }: {
   assistant: AssistantView
   draft: string
   onDraft: (value: string) => void
@@ -31,15 +34,27 @@ export function AssistantComposer({ assistant, draft, onDraft, replyTo, onClearR
   busy: boolean
   onSend: (input: { body: string; deadline?: string }) => Promise<boolean>
   focusSignal: number
+  predictionCompletion?: ComposerPredictionCompletion | null
+  predictionAvailable?: boolean
 }): ReactElement {
   const { t, i18n } = useTranslation('common')
   const [deadlineOpen, setDeadlineOpen] = useState(false)
   const [deadline, setDeadline] = useState('')
+  const [composing, setComposing] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
   const { copied, copy } = useCopyFeedback()
   useEffect(() => { if (focusSignal) field.current?.focus() }, [focusSignal])
   const body = draft.trim()
   const ready = body.length > 0 && !busy
+  const prediction = useComposerPrediction({
+    target: predictionAvailable && !replyTo ? `assistant:${assistant.id}` : null,
+    completion: predictionCompletion,
+    value: draft,
+    available: !busy,
+    blocked: composing || deadlineOpen || Boolean(deadline) || assistant.pendingToAssistant > 0,
+    onAccept: (text) => { onDraft(text); field.current?.focus() }
+  })
+  const placeholder = t(replyTo ? 'assistantReplyPlaceholder' : 'assistantComposerPlaceholder', { name: assistant.name })
 
   const submit = async (): Promise<void> => {
     if (!ready) return
@@ -57,18 +72,23 @@ export function AssistantComposer({ assistant, draft, onDraft, replyTo, onClearR
       <span className="min-w-0 truncate">{t('assistantReplyingTo', { title: taskHeadline(replyTo.title, replyTo.body) })}</span>
       <button type="button" onClick={onClearReply} aria-label={t('assistantReplyCancel')} className="text-ds-faint hover:text-ds-ink"><X size={13} /></button>
     </div> : null}
-    <label className="flex">
-      <span className="sr-only">{t('assistantComposerField')}</span>
+    <div className="grid min-w-0 text-[14px] leading-[22px]">
       <textarea ref={field} rows={2} value={draft} maxLength={8000}
-        placeholder={replyTo ? t('assistantReplyPlaceholder', { name: assistant.name }) : t('assistantComposerPlaceholder', { name: assistant.name })}
-        onChange={(event) => onDraft(event.target.value)}
+        aria-label={t('assistantComposerField')}
+        placeholder={prediction.suggestion ? undefined : placeholder}
+        onChange={(event) => { prediction.dismiss(); onDraft(event.currentTarget.value) }}
+        onCompositionStart={() => { setComposing(true); prediction.dismiss() }}
+        onCompositionEnd={() => setComposing(false)}
         onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (prediction.onKeyDown(event) || event.key !== 'Enter' || event.shiftKey || composing || event.nativeEvent.isComposing || event.keyCode === 229) return
           event.preventDefault()
           void submit()
         }}
-        className="max-h-[200px] min-h-[44px] w-full resize-none bg-transparent text-[14px] leading-[22px] text-ds-ink outline-none placeholder:text-ds-faint" />
-    </label>
+        className="col-start-1 row-start-1 max-h-[200px] min-h-[44px] w-full resize-none bg-transparent text-ds-ink outline-none placeholder:text-ds-faint" />
+      {prediction.suggestion ? <div className="pointer-events-none col-start-1 row-start-1">
+        <ComposerPredictionPreview text={prediction.suggestion} onAccept={prediction.accept} />
+      </div> : null}
+    </div>
     <div className="flex flex-wrap items-center gap-1">
       {replyTo ? null : <button type="button" aria-pressed={deadlineOpen} onClick={() => setDeadlineOpen((open) => !open)} className={CHIP}>
         <Clock size={14} aria-hidden="true" />{t('assistantDeadlineButton')}</button>}

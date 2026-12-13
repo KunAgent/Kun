@@ -40,7 +40,7 @@ import type { ComposerReasoningEffort } from '../chat/FloatingComposerModelPicke
 import { SubagentReturnBar } from '../chat/message-timeline-empty'
 import { WriteAssistantSparkleIcon } from './WriteAssistantIcons'
 import { WriteAssistantEmptyState } from './WriteAssistantEmptyState'
-import { WorkHomeHero, WorkHomeSpaceChip, WorkKunAvatar } from './WorkHomeEmptyState'
+import { WorkHomeActions, WorkHomeHero, WorkKunAvatar } from './WorkHomeEmptyState'
 import { WorkHomeCards } from './WorkHomeCards'
 import {
   useWorkAssistantAlone,
@@ -57,7 +57,9 @@ import { useWorkSessionStore } from '../../write/work-session-store'
 import { prepareWorkSessionForSend } from '../../write/work-session-actions'
 import { workAssistantHarnessId } from '../../write/work-assistant-agent'
 import { AgentIcon } from '../agent-icon'
+import { WritePanelTabbed } from './WriteRightPanelHeader'
 import './work-stage.css'
+import './work-home.css'
 import { WritePresentationViewChip } from './WritePresentationViewChip'
 import { useChildThreadViewer } from './useChildThreadViewer'
 import { useWorkComposerReferenceProps } from './use-work-composer-references'
@@ -72,6 +74,7 @@ import {
 type Props = {
   input?: string
   setInput?: (value: string) => void
+  predictionVisible?: boolean
   mode: 'plan' | 'agent' | 'auto'
   setMode: (value: 'plan' | 'agent' | 'auto') => void
   busy: boolean
@@ -131,6 +134,7 @@ const PAPER_VIEW_LABEL_KEYS: Record<WritePaperViewId, string> = {
 export function WriteAssistantPanel({
   input: inputProp,
   setInput: setInputProp,
+  predictionVisible = true,
   mode,
   setMode,
   busy,
@@ -214,12 +218,15 @@ export function WriteAssistantPanel({
   const alone = useWorkAssistantAlone()
   const swapSlots = useWorkSlotsStore((state) => state.swap)
   const stageChrome = useContext(WorkStageChromeContext)
+  const tabbed = useContext(WritePanelTabbed)
   const detachedKey = useWorkContextStore((s) => s.detachedKey)
   // A removed chip only applies to the item it was removed from.
   useEffect(() => {
     if (detachedKey && detachedKey !== contextKey) useWorkContextStore.getState().attach()
   }, [contextKey, detachedKey])
   const listedTitle = useWorkSessionStore((s) => s.titles)
+  const composerSpeedTier = useChatStore((s) => s.composerSpeedTier)
+  const setComposerSpeedTier = useChatStore((s) => s.setComposerSpeedTier)
   const sessionTitle = useChatStore((s) => {
     const thread = s.threads.find((candidate) => candidate.id === s.activeThreadId)
     return workSessionDisplayTitle(thread?.title, thread?.titleAuto, thread?.id)
@@ -407,7 +414,7 @@ export function WriteAssistantPanel({
               <ArrowLeftRight className="h-4 w-4" strokeWidth={1.75} />
             </button>
           )}
-          {stage ? null : (
+          {stage || tabbed ? null : (
             <button
               type="button"
               onClick={onCollapse}
@@ -496,9 +503,7 @@ export function WriteAssistantPanel({
               compactCards={!stage}
             />
           </div>
-        ) : stage ? (
-          <WorkHomeHero />
-        ) : (
+        ) : home ? null : (
           <WriteAssistantEmptyState
             papersSurface={paperContext}
             paperContextLabel={paperContextLabel}
@@ -515,6 +520,7 @@ export function WriteAssistantPanel({
       </div>
 
       <div className="write-assistant-footer ds-sidebar-surface-chrome shrink-0 border-t border-ds-border-muted px-3 pb-3 pt-3">
+        {home ? <WorkHomeHero /> : null}
         {stage ? <WorkSessionFileChips /> : null}
         {!viewingChildThread && presentationView ? (
           <WritePresentationViewChip view={presentationView} />
@@ -574,8 +580,7 @@ export function WriteAssistantPanel({
             ))}
           </div>
         ) : null}
-        {home ? <WorkHomeSpaceChip /> : null}
-        {viewingChildThread ? null : <WorkPaperSearchChip />}
+        {viewingChildThread || home ? null : <WorkPaperSearchChip />}
         {viewingChildThread ? (
           <SubagentReturnBar
             parentTitle={t('writeAssistant')}
@@ -584,6 +589,7 @@ export function WriteAssistantPanel({
         ) : (
           <FloatingComposer
             variant="compact"
+            predictionContext={{ threadId: predictionVisible ? activeThreadId : null, blocks }}
             agentSwitcher
             {...referenceProps}
             workspaceRootOverride={workspaceRoot}
@@ -602,6 +608,8 @@ export function WriteAssistantPanel({
             disabledSkillIds={disabledSkillIds}
             composerReasoningEffort={composerReasoningEffort}
             composerFastMode={composerFastMode}
+            composerSpeedTier={composerSpeedTier}
+            onComposerSpeedTierChange={setComposerSpeedTier}
             onComposerModelChange={setComposerModel}
             onComposerReasoningEffortChange={setComposerReasoningEffort}
             onComposerFastModeChange={setComposerFastMode}
@@ -631,7 +639,12 @@ export function WriteAssistantPanel({
             onConfigureProviders={onConfigureProviders}
           />
         )}
-        {home ? <WorkHomeCards /> : null}
+        {home ? (
+          <>
+            <WorkHomeActions />
+            <WorkHomeCards />
+          </>
+        ) : null}
       </div>
     </aside>
   )

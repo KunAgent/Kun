@@ -1,20 +1,7 @@
 import type {
-  ImageGenerationProtocol,
-  MusicGenerationProtocol,
-  ModelEndpointFormat,
-  ModelProviderImageCapabilityV1,
-  ModelProviderMusicCapabilityV1,
-  ModelProviderModelProfileV1,
   ModelProviderEndpointsV1,
   ModelProviderPresetMode,
-  ModelProviderProfileV1,
-  ModelProviderReasoningCapabilityV1,
-  ModelProviderSpeechCapabilityV1,
-  ModelProviderTextToSpeechCapabilityV1,
-  ModelProviderVideoCapabilityV1,
-  SpeechToTextProtocol,
-  TextToSpeechProtocol,
-  VideoGenerationProtocol
+  ModelProviderProfileV1
 } from './app-settings-types'
 import {
   DEFAULT_MODEL_REQUEST_RETRY_HTTP_STATUS_CODES,
@@ -23,14 +10,9 @@ import {
   MODEL_REQUEST_RETRY_DEFAULTS_VERSION
 } from './app-settings-types'
 import {
-  CODEX_RESPONSES_REASONING,
-  MINIMAX_BUILT_IN_REASONING,
-  MINIMAX_M3_REASONING,
   ModelProviderPreset,
-  ModelProviderTokenPlanPreset,
   ModelProviderTokenPlanRegion,
-  TOKEN_PLAN_PROVIDER_ID_SUFFIX,
-  XIAOMI_REASONING
+  TOKEN_PLAN_PROVIDER_ID_SUFFIX
 } from './model-provider-preset-types'
 import { MODEL_PROVIDER_PRESETS } from './model-provider-preset-catalog'
 

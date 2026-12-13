@@ -40,10 +40,25 @@ describe('Figma REST request shape', () => {
     expect(url.searchParams.has('depth')).toBe(false)
   })
 
+  it('allows getMe through the real FigmaRestTransport with no query string', async () => {
+    const request = vi.fn<typeof fetch>(async () => json({ id: 'u1', handle: 'alice', email: 'alice@example.com' }))
+    const me = await client(request).getMe({ token: TOKEN })
+    expect(me).toEqual({ id: 'u1', handle: 'alice', email: 'alice@example.com' })
+    expect(request).toHaveBeenCalledOnce()
+    const [url, init] = request.mock.calls[0]!
+    expect(String(url)).toBe('https://api.figma.com/v1/me')
+    expect(init?.method).toBe('GET')
+    expect(init?.redirect).toBe('error')
+    expect(init?.headers).toMatchObject({ 'X-Figma-Token': TOKEN })
+  })
+
   it('never requests an arbitrary host or a non-read path', () => {
+    expect(assertFigmaDestination('https://api.figma.com/v1/me').pathname).toBe('/v1/me')
     expect(assertFigmaDestination(`https://api.figma.com/v1/files/${KEY}`).pathname).toBe(`/v1/files/${KEY}`)
     expect(assertFigmaDestination(`https://api.figma.com/v1/images/${KEY}`).pathname).toBe(`/v1/images/${KEY}`)
     for (const url of [
+      'https://api.figma.com/v1/me?extra=1',
+      'https://api.figma.com/v1/me/extra',
       `https://evil.example/v1/files/${KEY}`,
       `http://api.figma.com/v1/files/${KEY}`,
       `https://api.figma.com/v1/projects/${KEY}`,

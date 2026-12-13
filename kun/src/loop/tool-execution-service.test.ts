@@ -600,6 +600,33 @@ describe('ToolExecutionService', () => {
     expect(registry.list()).toEqual([])
   })
 
+  it.each([undefined, 'background_subagent'] as const)('persists parallel identity on running and terminal call updates (%s)', async (messageSource) => {
+    const setup = makeService()
+    const parallelBatchId = 'parallel-1'
+    const result = await setup.service.executeSafely({
+      threadId: 'thread_1', turnId: 'turn_1', call, parallelBatchId,
+      context: { ...context, ...(messageSource ? { messageSource } : {}) },
+      deferSettledPresentation: true
+    })
+    const callItemId = 'item_tool_turn_1_call_1'
+    expect(setup.turns.updateItem).toHaveBeenCalledExactlyOnceWith('thread_1', callItemId, {
+      status: 'running',
+      meta: { toolPresentation: expect.objectContaining({
+        source: 'native', state: 'running', canCancel: messageSource === undefined, parallelBatchId
+      }) }
+    })
+
+    await setup.service.persistResult('thread_1', 'turn_1', call, result)
+    expect(setup.turns.updateItem).toHaveBeenNthCalledWith(2, 'thread_1', callItemId, {
+      status: 'completed', finishedAt: '2026-07-10T00:00:00.000Z',
+      meta: { toolPresentation: expect.objectContaining({
+        source: 'native', state: 'completed', canCancel: false, parallelBatchId
+      }) }
+    })
+    expect(setup.turns.applyItem).toHaveBeenCalledExactlyOnceWith('thread_1', result.item)
+    expect(setup.lifecycle).toEqual(['update', 'update', 'apply', 'compact'])
+  })
+
   it('does not advertise foreground cancellation for detached execution', async () => {
     const registry = new ToolCancellationRegistry()
     const setup = makeService({ toolCancellation: registry })

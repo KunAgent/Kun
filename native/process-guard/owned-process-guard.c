@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -52,6 +53,7 @@ typedef struct {
   uint64_t birth_usec;
   int64_t owner_loss_grace_ms;
   bool track_descendants;
+  bool pgid_active;
   KnownProc *known;
   size_t known_len;
   size_t known_cap;
@@ -75,6 +77,7 @@ static int g_exit_code = 0;
 static pid_t g_owner_pid = 0;
 static uint64_t g_owner_sec = 0;
 static uint64_t g_owner_usec = 0;
+static bool g_owner_birth_readable = false;
 static int g_identity_ticks = 0;
 static int g_sweep_phase = 0;
 
@@ -96,31 +99,61 @@ static void clear_snapshot(void) {
   g_snapshot_len = 0;
 }
 
+typedef enum {
+  PID_LIVE = 0,
+  PID_GONE = 1,
+  PID_UNREADABLE = 2
+} PidState;
+
 #ifdef __APPLE__
-static bool pid_birth(pid_t pid, uint64_t *sec, uint64_t *usec) {
-  if (pid < 2) return false;
+static PidState inspect_pid_birth(pid_t pid, uint64_t *sec, uint64_t *usec) {
+  if (pid < 2) return PID_GONE;
   struct proc_bsdinfo info;
+  errno = 0;
   int n = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, (int)sizeof(info));
-  if (n != (int)sizeof(info)) return false;
-  if (info.pbi_status == SZOMB) return false;
+  if (n != (int)sizeof(info)) {
+    if (errno == ESRCH) return PID_GONE;
+    return PID_UNREADABLE;
+  }
+  if (info.pbi_status == SZOMB) return PID_GONE;
   *sec = (uint64_t)info.pbi_start_tvsec;
   *usec = (uint64_t)info.pbi_start_tvusec;
-  return true;
+  return PID_LIVE;
+}
+
+static bool pid_birth(pid_t pid, uint64_t *sec, uint64_t *usec) {
+  return inspect_pid_birth(pid, sec, usec) == PID_LIVE;
 }
 
 static bool ensure_snapshot(void) {
   if (g_snapshot_valid) return true;
-  int bytes = proc_listallpids(NULL, 0);
-  if (bytes <= 0) return false;
-  size_t count = (size_t)bytes / sizeof(pid_t) + 64;
-  pid_t *pids = (pid_t *)malloc(count * sizeof(pid_t));
-  if (!pids) return false;
-  int actual = proc_listallpids(pids, (int)(count * sizeof(pid_t)));
-  if (actual <= 0) {
-    free(pids);
-    return false;
+  /* proc_listallpids() returns a PID count (unlike proc_listpids(), which returns bytes). */
+  int expected = proc_listallpids(NULL, 0);
+  if (expected <= 0) return false;
+  size_t count = (size_t)expected + 64;
+  size_t max_count = (size_t)INT_MAX / sizeof(pid_t);
+  pid_t *pids = NULL;
+  int actual = 0;
+  for (int attempt = 0; attempt < 3; attempt++) {
+    if (count > max_count) {
+      free(pids);
+      return false;
+    }
+    pid_t *next = (pid_t *)realloc(pids, count * sizeof(pid_t));
+    if (!next) {
+      free(pids);
+      return false;
+    }
+    pids = next;
+    actual = proc_listallpids(pids, (int)(count * sizeof(pid_t)));
+    if (actual <= 0) {
+      free(pids);
+      return false;
+    }
+    if ((size_t)actual < count) break;
+    count *= 2;
   }
-  size_t npids = (size_t)actual / sizeof(pid_t);
+  size_t npids = (size_t)actual;
   ProcRow *rows = (ProcRow *)realloc(g_snapshot, (npids + 1) * sizeof(ProcRow));
   if (!rows) {
     free(pids);
@@ -170,11 +203,13 @@ static bool is_digits_only(const char *s) {
   return true;
 }
 
-static bool read_linux_proc_stat(pid_t pid, pid_t *ppid, pid_t *pgid, uint64_t *ticks) {
+static PidState read_linux_proc_stat_state(pid_t pid, pid_t *ppid, pid_t *pgid, uint64_t *ticks) {
   char path[64];
   snprintf(path, sizeof(path), "/proc/%ld/stat", (long)pid);
   int fd = open(path, O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return false;
+  if (fd < 0) {
+    return (errno == ENOENT || errno == ESRCH) ? PID_GONE : PID_UNREADABLE;
+  }
   char buf[4096];
   size_t total = 0;
   while (total < sizeof(buf) - 1) {
@@ -186,23 +221,39 @@ static bool read_linux_proc_stat(pid_t pid, pid_t *ppid, pid_t *pgid, uint64_t *
     } else if (errno == EINTR) {
       continue;
     } else {
+      int err = errno;
       close(fd);
-      return false;
+      return (err == ENOENT || err == ESRCH) ? PID_GONE : PID_UNREADABLE;
     }
   }
   close(fd);
   buf[total] = '\0';
-  return parse_linux_proc_stat(buf, ppid, pgid, ticks);
+  if (parse_linux_proc_stat(buf, ppid, pgid, ticks)) return PID_LIVE;
+  const char *rparen = strrchr(buf, ')');
+  if (rparen && rparen[1] == ' ') {
+    char st = rparen[2];
+    if (st == 'Z' || st == 'X' || st == 'x') return PID_GONE;
+  }
+  return PID_UNREADABLE;
+}
+
+static bool read_linux_proc_stat(pid_t pid, pid_t *ppid, pid_t *pgid, uint64_t *ticks) {
+  return read_linux_proc_stat_state(pid, ppid, pgid, ticks) == PID_LIVE;
+}
+
+static PidState inspect_pid_birth(pid_t pid, uint64_t *sec, uint64_t *usec) {
+  if (pid < 2) return PID_GONE;
+  pid_t ppid = 0, pgid = 0;
+  uint64_t ticks = 0;
+  PidState state = read_linux_proc_stat_state(pid, &ppid, &pgid, &ticks);
+  if (state != PID_LIVE) return state;
+  *sec = ticks;
+  *usec = 0;
+  return PID_LIVE;
 }
 
 static bool pid_birth(pid_t pid, uint64_t *sec, uint64_t *usec) {
-  if (pid < 2) return false;
-  pid_t ppid = 0, pgid = 0;
-  uint64_t ticks = 0;
-  if (!read_linux_proc_stat(pid, &ppid, &pgid, &ticks)) return false;
-  *sec = ticks;
-  *usec = 0;
-  return true;
+  return inspect_pid_birth(pid, sec, usec) == PID_LIVE;
 }
 
 static bool ensure_snapshot(void) {
@@ -294,16 +345,32 @@ static int collect_members(Group *g, pid_t **out_live, size_t *out_len) {
   }
   size_t cap = g_snapshot_len > 16 ? g_snapshot_len : 16;
   pid_t *live = (pid_t *)malloc(cap * sizeof(pid_t));
-  pid_t *pgids = (pid_t *)malloc(cap * sizeof(pid_t));
+  pid_t *pgids = (pid_t *)malloc((cap + 1) * sizeof(pid_t));
   if (!live || !pgids) {
     free(live);
     free(pgids);
     snprintf(g->last_error, sizeof(g->last_error), "Out of memory collecting owned group");
     return -1;
   }
+  if (g->pgid_active) {
+    bool has_pgid_member = false;
+    for (size_t i = 0; i < g_snapshot_len; i++) {
+      const ProcRow *r = &g_snapshot[i];
+      if (r->pid == g->pid && (r->sec != g->birth_sec || r->usec != g->birth_usec)) {
+        /* Leader PID was recycled: retire pgid matching so unrelated processes
+           are never killed while verified known descendants can still be reaped. */
+        g->pgid_active = false;
+        break;
+      }
+      if (r->pgid == g->pid) has_pgid_member = true;
+    }
+    if (!has_pgid_member) g->pgid_active = false;
+  }
   size_t live_len = 0;
   size_t pgid_len = 0;
-  pgids[pgid_len++] = g->pid;
+  if (g->pgid_active) {
+    pgids[pgid_len++] = g->pid;
+  }
 
   for (size_t i = 0; i < g_snapshot_len; i++) {
     const ProcRow *r = &g_snapshot[i];
@@ -325,10 +392,8 @@ static int collect_members(Group *g, pid_t **out_live, size_t *out_len) {
       bool by_ppid = g->track_descendants && pid_in_list(live, live_len, r->ppid);
       if (!by_pgid && !by_ppid) continue;
       if (r->pid == g->pid && (r->sec != g->birth_sec || r->usec != g->birth_usec)) {
-        free(live);
-        free(pgids);
-        snprintf(g->last_error, sizeof(g->last_error), "Owned group leader identity changed");
-        return -1;
+        g->pgid_active = false;
+        continue;
       }
       live[live_len++] = r->pid;
       upsert_known(g, r->pid, r->sec, r->usec);
@@ -353,13 +418,13 @@ static bool signal_group(Group *g, int sig) {
     free(live);
     return true;
   }
-  if (kill(-g->pid, sig) != 0 && errno != ESRCH) {
+  if (g->pgid_active && kill(-g->pid, sig) != 0 && errno != ESRCH) {
     int err = errno;
     free(live);
     snprintf(g->last_error, sizeof(g->last_error), "killpg failed: %s", strerror(err));
     return false;
   }
-  if (g->track_descendants) {
+  if (g->track_descendants || !g->pgid_active) {
     for (size_t i = 0; i < live_len; i++) {
       pid_t pid = live[i];
       KnownProc *k = find_known(g, pid);
@@ -452,13 +517,22 @@ static void begin_stop(Group *g, int64_t grace_ms, int64_t timeout_ms, int64_t i
 }
 
 static bool owner_dead(void) {
-  if (kill(g_owner_pid, 0) != 0 && errno == ESRCH) return true;
+  int kill_rc = kill(g_owner_pid, 0);
+  int kill_err = kill_rc == 0 ? 0 : errno;
+  if (kill_rc != 0 && kill_err == ESRCH) return true;
   g_identity_ticks++;
-  if (g_identity_ticks < 50) return false;
+  if (kill_rc == 0 && g_identity_ticks < 50) return false;
+  if (kill_rc != 0 && kill_err == EPERM && g_identity_ticks < 10) return false;
   g_identity_ticks = 0;
   uint64_t sec = 0, usec = 0;
-  if (!pid_birth(g_owner_pid, &sec, &usec)) return false;
-  return sec != g_owner_sec || usec != g_owner_usec;
+  PidState state = inspect_pid_birth(g_owner_pid, &sec, &usec);
+  if (state == PID_GONE) return true;
+  if (state == PID_LIVE) {
+    g_owner_birth_readable = true;
+    return sec != g_owner_sec || usec != g_owner_usec;
+  }
+  /* PID became unreadable after previously verifying owner birth (e.g. recycled by another UID). */
+  return kill_rc != 0 && kill_err == EPERM && g_owner_birth_readable;
 }
 
 static void owner_lost(void) {
@@ -540,6 +614,7 @@ static void handle_line(const char *line) {
     g->birth_usec = usec;
     g->owner_loss_grace_ms = grace;
     g->track_descendants = track;
+    g->pgid_active = true;
     upsert_known(g, g->pid, sec, usec);
     send_reply(id, NULL);
   } else if (strstr(line, "\"type\":\"stop\"")) {
@@ -603,7 +678,7 @@ static bool tick(void) {
     }
   }
   size_t remaining = active_group_count();
-  if (g_disconnected) {
+  if (g_disconnected || g_shutdown_requested) {
     bool all_expired = true;
     for (size_t i = 0; i < MAX_GROUPS; i++) {
       if (g_groups[i].active && (!g_groups[i].has_deadline || t < g_groups[i].deadline_ms)) {
@@ -629,6 +704,12 @@ int main(void) {
   const char *env_birth = getenv("KUN_PROCESS_STACK_OWNER_BIRTH");
   if (!parse_birth_string(env_birth, &g_owner_sec, &g_owner_usec)) {
     if (!pid_birth(g_owner_pid, &g_owner_sec, &g_owner_usec)) return 1;
+    g_owner_birth_readable = true;
+  } else {
+    uint64_t probe_sec = 0, probe_usec = 0;
+    if (inspect_pid_birth(g_owner_pid, &probe_sec, &probe_usec) == PID_LIVE) {
+      g_owner_birth_readable = true;
+    }
   }
 
   int flags = fcntl(STDIN_FILENO, F_GETFL, 0);

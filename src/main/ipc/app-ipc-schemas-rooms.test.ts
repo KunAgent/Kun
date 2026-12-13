@@ -41,6 +41,11 @@ describe('Rooms desktop HTTP boundary', () => {
     ...['recovery', 'deliveries', 'compare'].map((part) => [`/v1/rooms/room-1/tasks/task-1/${part}`, ['GET']]),
     ['/v1/rooms/room-1/tasks/task-1/deliveries/delivery-1', ['GET']],
     ['/v1/agents/agent-1/setup', ['POST']],
+    ['/v1/agents/agent-default-kun/memory-imports?conversationId=room-1&days=7', ['GET', 'POST']],
+    ['/v1/agents/agent-default-kun/memory-imports/import-1/revoke', ['POST']],
+    ['/v1/agents/agent-default-kun/memory-maintenance?conversationId=room-1', ['GET', 'POST']],
+    ['/v1/agents/agent-default-kun/memories/mem-1/impact-preview', ['POST']],
+    ['/v1/agents/agent-default-kun/memory-operations/confirm', ['POST']],
     ...['resolve', 'apply', 'cancel', 'open', 'validate'].map((action) => [`/v1/rooms/room-1/tasks/task-1/integrations/integration-1/${action}`, ['POST']]),
     ...['cancel', 'retry', 'retry-review', 'review', 'accept', 'apply', 'recover'].map((action) => [`/v1/rooms/room-1/tasks/task-1/${action}`, ['POST']])
   ])('allows modeled methods for %s', (path, methods) => {
@@ -49,6 +54,9 @@ describe('Rooms desktop HTTP boundary', () => {
     }
   })
   it.each([
+    '/v1/agents/agent-default-kun/memory-imports//revoke',
+    '/v1/agents/agent-default-kun/memories/mem-1/erase',
+    '/v1/agents/agent-default-kun/memory-operations/confirm/extra',
     '/v1/rooms/room-1/delete', '/v1/rooms//messages',
     '/v1/rooms/room-1/topics/topic-1/retry', '/v1/rooms/room-1/topics//stop',
     '/v1/rooms/room-1/topics/topic-1/stop/extra',

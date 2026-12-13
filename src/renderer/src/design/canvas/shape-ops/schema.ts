@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { CanvasShapePreset, DevicePreset } from '../canvas-types'
+import type { CanvasShapePreset } from '../canvas-types'
 
 const ShapeTypeSchema = z.enum([
   'rect',

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { PaperLibraryEntry, PaperLibraryEntriesResult } from '@shared/paper/paper-library-types'
 import type { PaperLibraryApi } from '@shared/paper/kun-gui-api-paper'
+import { paperSpaceRootKey } from '../../paper/paper-space-store'
+import { matchMobilePaperLibrary } from './mobile-paper-library-root'
 import { paperResourceKey } from './paper-resource-key'
 import type { MobilePaperRoute } from './mobile-paper-route'
 
@@ -45,25 +47,41 @@ export async function findMobilePaperResource(
   libraries: readonly string[], preferred: string, paperKey: string, papersDir: string,
   list: ListPapers, knownRoute?: MobilePaperRoute | null
 ): Promise<{ root: string; entry: PaperLibraryEntry } | null> {
-  if (knownRoute && libraries.includes(knownRoute.root) &&
+  if (knownRoute && matchMobilePaperLibrary(libraries, knownRoute.root) &&
     paperResourceKey(knownRoute.root, knownRoute.unitDir) === paperKey) {
     const result = await list({ workspaceRoot: knownRoute.root, papersDir })
     if (!result.ok) throw new Error(result.message)
     const entry = result.entries.find((item) => item.unitDir === knownRoute.unitDir)
     return entry ? { root: knownRoute.root, entry } : null
   }
-  const roots = [...new Set([preferred, ...libraries].filter((root) => Boolean(root) && libraries.includes(root)))]
+  const matchedPreferred = matchMobilePaperLibrary(libraries, preferred)
+  const ordered = [matchedPreferred, ...libraries].filter((root) => Boolean(root.trim()) && Boolean(matchMobilePaperLibrary(libraries, root)))
+  const groups = new Map<string, { root: string; aliases: string[] }>()
+  for (const root of ordered) {
+    const key = paperSpaceRootKey(root) || root
+    const existing = groups.get(key)
+    if (existing) {
+      if (!existing.aliases.includes(root)) existing.aliases.push(root)
+    } else {
+      groups.set(key, { root, aliases: [root] })
+    }
+  }
   let firstError: string | null = null
   let found: { root: string; entry: PaperLibraryEntry } | null = null
+  let foundCanonical = ''
   let ambiguous = false
-  for (const root of roots) {
+  for (const { root, aliases } of groups.values()) {
     try {
       const result = await list({ workspaceRoot: root, papersDir })
       if (!result.ok) { firstError ??= result.message; continue }
-      const entry = result.entries.find((item) => paperResourceKey(root, item.unitDir) === paperKey)
+      const canonicalKey = result.workspaceRoot ? (paperSpaceRootKey(result.workspaceRoot) || result.workspaceRoot) : ''
+      const entry = result.entries.find((item) => aliases.some((alias) => paperResourceKey(alias, item.unitDir) === paperKey))
       if (entry) {
-        if (found) ambiguous = true
-        else found = { root, entry }
+        if (found && (!canonicalKey || canonicalKey !== foundCanonical)) ambiguous = true
+        else if (!found) {
+          found = { root, entry }
+          foundCanonical = canonicalKey
+        }
       }
     } catch (cause) { firstError ??= String(cause) }
   }

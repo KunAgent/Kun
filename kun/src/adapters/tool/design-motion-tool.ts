@@ -1,5 +1,6 @@
 import { LocalToolHost, type LocalTool } from './local-tool-host.js'
 import { validateStructuredArgumentBudget } from './structured-argument-budget.js'
+import { isRecord } from '../../shared/value-utils.js'
 
 export const DESIGN_MOTION_SET_TIMELINE_TOOL_NAME = 'design_motion_set_timeline'
 export const DESIGN_MOTION_UPSERT_KEYFRAMES_TOOL_NAME = 'design_motion_upsert_keyframes'
@@ -598,10 +599,6 @@ function boundedNumber(
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
   if (exclusiveMinimum ? value <= minimum : value < minimum) return undefined
   return value <= maximum ? value : undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function oneOf<const T extends readonly string[]>(value: unknown, values: T): T[number] | undefined {

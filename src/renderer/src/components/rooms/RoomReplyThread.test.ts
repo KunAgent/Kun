@@ -57,6 +57,16 @@ describe('reply thread drawer', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it('supplies only the desktop reply branch to the active composer', async () => {
+    await act(async () => {
+      renderer = create(createElement(RoomReplyThread, { room, messageId: 'nested', active: true, tasks: [], onSend: send,
+        predictionActivity: { ready: true, responding: false }, onPin: vi.fn(), onTask, onRun, onMember, onOpenContent }))
+    })
+    expect(renderer!.root.findByType(RoomComposer).props.predictionSource).toEqual({
+      ready: true, responding: false, messages: [root, first, nested]
+    })
+  })
+
   it('keeps one independent draft while selecting a nested reply target and sends only after explicit submission', async () => {
     await render()
     const row = renderer!.root.findAllByType(RoomMessageRow).find((value) => value.props.message.id === 'nested')!

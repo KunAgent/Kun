@@ -4,16 +4,20 @@ import {
   cloudStatus,
   configureTodoSync,
   ensureCloudAttachment,
+  notebookIdentity,
   notebookRecentlyVisible,
   onNotebookChange,
   syncAccountNotes,
   verifyNotebookScope
 } from './account-sync'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { dailyNoteRevision, type DailyNotePages } from '../../../kun/src/adapters/file/daily-note-files'
+import { moveDailyNoteOutline } from '../../../kun/src/contracts/daily-note-outline'
+import { dailyNoteTaskIdSchema } from '../../shared/daily-notes-organization'
 import {
   appendDailyNoteTaskChange, applyDailyNoteChange, findMatchingDailyNoteTask,
   formatKunDispatchUrl, parseDailyNoteTasks, setDailyNoteTaskLinkChange, toggleDailyNoteTaskChange,
@@ -22,7 +26,7 @@ import {
 import {
   DAILY_NOTES_CHANNELS as channels, isNoteDay, localNoteDay,
   type DailyNoteChangedEvent, type DailyNoteDockPayload, type DailyNoteLinkSummary, type DailyNoteSendRequest,
-  type DailyNoteSendResult, type DailyNoteStartThreadRequest, type DailyNoteStartThreadResult,
+  type DailyNoteSendResult, type DailyNoteStartThreadRequest, type DailyNoteStartThreadResult, type DailyNoteTaskSelection,
   type DailyNoteTargetsSnapshot, type DailyNotesAppearance, type DailyNotesContext,
   type DailyNotesWorkbenchCommand
 } from '../../shared/daily-notes'
@@ -311,6 +315,60 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     return result
   }
 
+  async function moveTask(
+    fromDay: string, toDay: string, task: DailyNoteTaskSelection, expectedRevision: string,
+    scope: string | undefined, requireSender: () => BrowserWindow
+  ): Promise<boolean> {
+    requireSender()
+    if (!scope) throw Error('ACCOUNT_CHANGED')
+    verifyNotebookScope(scope)
+    if (!isNoteDay(fromDay) || !isNoteDay(toDay) || fromDay === toDay ||
+        !task || !Number.isSafeInteger(task.line) || task.line < 0 ||
+        (task.taskId !== undefined && !dailyNoteTaskIdSchema.safeParse(task.taskId).success) ||
+        typeof expectedRevision !== 'string' || !expectedRevision || expectedRevision.length > 180) return false
+
+    const identity = notebookIdentity()
+    const book = activeNotebook()
+    const authorize = () => {
+      requireSender()
+      verifyNotebookScope(identity)
+    }
+    const { line, taskId } = task
+    const request = {
+      id: randomBytes(32).toString('hex'),
+      fingerprint: createHash('sha256').update(JSON.stringify([fromDay, toDay, line, taskId, expectedRevision])).digest('hex')
+    }
+    // Abort the transaction rather than reconciling or recording a rejected edit.
+    const notMoved = new Error('Task not moved')
+    const update = (pages: DailyNotePages) => {
+      authorize()
+      const from = pages[fromDay] ?? ''
+      const revision = book ? book.revision(fromDay, from) : dailyNoteRevision(fromDay, from)
+      if (revision !== expectedRevision) throw notMoved
+      const tasks = parseDailyNoteTasks(from)
+      const matches = tasks.filter(candidate => taskId === undefined ? candidate.line === line : candidate.taskId === taskId)
+      if (matches.length !== 1 || matches[0].line !== line) throw notMoved
+      const { nextFrom, nextTo, movedCount } = moveDailyNoteOutline(from, pages[toDay] ?? '', { selections: [{ line, taskId }] })
+      if (!movedCount) throw notMoved
+      pages[toDay] = nextTo
+      pages[fromDay] = nextFrom
+      return true
+    }
+    try {
+      if (book) await book.edit(request, update, authorize)
+      else await store.edit(request, [toDay, fromDay], update)
+    } catch (error) {
+      if (error === notMoved) return false
+      throw error
+    }
+    if (identity === notebookIdentity()) {
+      void ensureDirWatcher()
+      scheduleExternalChange(fromDay)
+      scheduleExternalChange(toDay)
+    }
+    return true
+  }
+
   async function rollover(fromDay: string, toDay: string) {
     const result = await currentStore().rollover(fromDay, toDay)
     if (result.movedCount > 0) {
@@ -405,6 +463,8 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     requireNote(event); verifyNotebookScope(scope);
     return rollover(fromDay, toDay)
   })
+  ipcMain.handle(channels.moveTask, (event, fromDay, toDay, task, expectedRevision, scope) =>
+    moveTask(fromDay, toDay, task, expectedRevision, scope, () => requireNote(event)))
   ipcMain.handle(channels.sendToKun, (event, request: DailyNoteSendRequest) => {
     requireNote(event)
     if (!request || !Array.isArray(request.items) || request.items.length === 0) {
@@ -491,6 +551,8 @@ export function registerDailyNotesIpc({ getMainWindow, getAppearance, developmen
     requireWorkbench(event); verifyNotebookScope(scope);
     return rollover(fromDay, toDay)
   })
+  ipcMain.handle(channels.workbenchMoveTask, (event, fromDay, toDay, task, expectedRevision, scope) =>
+    moveTask(fromDay, toDay, task, expectedRevision, scope, () => requireWorkbench(event)))
   ipcMain.handle(channels.workbenchAppendTask, async (event, input: {
     day?: string; text: string; quadrant?: DailyNoteQuadrant | null; linkLabel?: string; linkUrl?: string
   }) => {

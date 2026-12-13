@@ -1,22 +1,6 @@
-import { resolve, relative, isAbsolute } from 'node:path'
-import { isPublicRuntimeEvent, type RuntimeEvent } from '../contracts/events.js'
-import type {
-  ExtensionAgentProfileSnapshot,
-  ExtensionRunBudget,
-  ExtensionThreadVisibility,
-  ExtensionToolCatalogEpoch,
-  ThreadRecord,
-  ThreadSummary
-} from '../contracts/threads.js'
+import { type RuntimeEvent } from '../contracts/events.js'
 import type { UsageSnapshot } from '../contracts/usage.js'
-import type { ExtensionProviderBinding } from '../contracts/extension-providers.js'
-import type { EventBus } from '../ports/event-bus.js'
 import type { SessionStore } from '../ports/session-store.js'
-import type { ThreadService } from './thread-service.js'
-import { TurnConflictError, type TurnService } from './turn-service.js'
-import type {
-  ExtensionAgentProfileRegistry
-} from './extension-agent-profile-registry.js'
 import { type BufferedAgentEvent, type ExtensionAgentAuthorizer, type ExtensionAgentEvent, type ExtensionAuthorizationRequest, type ExtensionPrincipal, MAX_REPLAY_RECORD_BYTES } from './extension-agent-service-contracts.js'
 import { ManagedSubscription } from './extension-agent-service-subscription.js'
 import { normalizeOwnedWorkspace, projectEvent } from './extension-agent-service-projection.js'

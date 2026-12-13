@@ -4,6 +4,8 @@ import { ArrowUp, HandMetal, Loader2, Lock, Paperclip, Undo2, Users, X } from 'l
 import { getProvider } from '../../agent/registry'
 import { formatRuntimeError } from '../../lib/format-runtime-error'
 import { createClientTurnRequestId } from '../../store/chat-store-thread-actions-support'
+import { useComposerPrediction, type ComposerPredictionCompletion } from '../chat/composer-prediction'
+import { ComposerPredictionPreview } from '../chat/composer-prediction-preview'
 import type { WorkerRowData } from './worker-row-data'
 import { sendWorkerLocalInput } from './worker-local-input'
 import { uploadWorkerLocalAttachment } from './worker-local-attachment'
@@ -18,6 +20,7 @@ import { WorkerQuestionCard } from './WorkerParts'
 export function WorkerComposer({
   row,
   draft,
+  predictionCompletion,
   updateDraft,
   answerBusy,
   onAnswer,
@@ -26,6 +29,7 @@ export function WorkerComposer({
 }: {
   row: WorkerRowData
   draft: WorkerDraft
+  predictionCompletion?: ComposerPredictionCompletion | null
   updateDraft: (update: (current: WorkerDraft) => WorkerDraft) => void
   answerBusy: boolean
   onAnswer: (questionId: string, answer: string) => void
@@ -37,9 +41,11 @@ export function WorkerComposer({
   const [controlOverride, setControlOverride] = useState<'manager' | 'user' | null>(null)
   const [actionBusy, setActionBusy] = useState<'send' | 'control' | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [composing, setComposing] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<{ status: 'queued' | 'sent'; position?: number } | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const actionBusyRef = useRef(false)
 
   useEffect(() => setControlOverride(null), [workerId, row.control])
@@ -49,6 +55,21 @@ export function WorkerComposer({
   const available = row.state === 'active' && !row.child
   const hasInput = Boolean(draft.text.trim() || (!question && draft.attachments.length))
   const canSend = available && !actionBusy && !uploading && hasInput && !(question && answerBusy)
+  const prediction = useComposerPrediction({
+    target: available ? `thread:${workerId}` : null,
+    completion: predictionCompletion,
+    value: draft.text,
+    available,
+    blocked: Boolean(composing || question || actionBusy || uploading || draft.attachments.length),
+    beforeRequest: async (signal) => {
+      const queue = await getProvider().getQueuedTurns?.(workerId)
+      return !signal.aborted && !queue?.queuedTurns.length
+    },
+    onAccept: (text) => {
+      updateDraft((current) => ({ ...current, text, requestId: null }))
+      inputRef.current?.focus()
+    }
+  })
 
   if (!available) {
     return (
@@ -196,21 +217,34 @@ export function WorkerComposer({
               ))}
             </div>
           ) : null}
-          <textarea
-            value={draft.text}
-            onChange={(event) => updateDraft((current) => ({ ...current, text: event.target.value, requestId: null }))}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault()
-                void sendDraft()
-              }
-            }}
-            rows={2}
-            aria-label={question ? t('workersQuestion.answerPlaceholder') : t('workerInput.placeholder', { name: row.label })}
-            placeholder={question ? t('workersQuestion.answerPlaceholder') : t('workerInput.placeholder', { name: row.label })}
-            className="w-full resize-none bg-transparent text-[13px] leading-[1.55] text-ds-ink outline-none placeholder:text-ds-faint"
-            data-worker-draft={workerId}
-          />
+          <div className="grid min-w-0 text-[13px] leading-[1.55]">
+            <textarea
+              ref={inputRef}
+              value={draft.text}
+              onChange={(event) => {
+                const text = event.target.value
+                prediction.dismiss()
+                updateDraft((current) => ({ ...current, text, requestId: null }))
+              }}
+              onCompositionStart={() => { setComposing(true); prediction.dismiss() }}
+              onCompositionEnd={() => setComposing(false)}
+              onKeyDown={(event) => {
+                if (prediction.onKeyDown(event)) return
+                if (event.key === 'Enter' && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                  event.preventDefault()
+                  void sendDraft()
+                }
+              }}
+              rows={2}
+              aria-label={question ? t('workersQuestion.answerPlaceholder') : t('workerInput.placeholder', { name: row.label })}
+              placeholder={prediction.suggestion ? undefined : question ? t('workersQuestion.answerPlaceholder') : t('workerInput.placeholder', { name: row.label })}
+              className="col-start-1 row-start-1 w-full resize-none bg-transparent text-ds-ink outline-none placeholder:text-ds-faint"
+              data-worker-draft={workerId}
+            />
+            {prediction.suggestion ? <div className="pointer-events-none col-start-1 row-start-1">
+              <ComposerPredictionPreview text={prediction.suggestion} onAccept={prediction.accept} />
+            </div> : null}
+          </div>
           <div className="flex min-w-0 items-center gap-1.5">
             {!question ? (
               <>

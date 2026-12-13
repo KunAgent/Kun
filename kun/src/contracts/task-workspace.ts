@@ -80,6 +80,85 @@ export const ChangeRequestSnapshotSchema = z.object({
 }).strict()
 export type ChangeRequestSnapshot = z.infer<typeof ChangeRequestSnapshotSchema>
 
+const WorkspaceOidSchema = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+const ReclaimVersionSchema = z.string().regex(/^[a-f0-9]{64}$/)
+const ReclaimPathSchema = z.string().min(1).max(4_096).regex(/^[^\r\n\0]+$/)
+const ReclaimWorkspaceIdSchema = z.string().regex(/^tws_[a-z0-9]{8,32}$/)
+const GitFileIdentitySchema = z.tuple([
+  z.string().regex(/^\d{1,30}$/), z.string().regex(/^\d{1,30}$/), z.string().regex(/^-?\d{1,30}$/)
+])
+
+export const TaskWorkspaceReclaimGitIdentitySchema = z.object({
+  workspaceId: ReclaimWorkspaceIdSchema,
+  path: ReclaimPathSchema,
+  repositoryRoot: ReclaimPathSchema,
+  branch: z.string().min(1).max(256),
+  baseRevision: WorkspaceOidSchema,
+  commonDir: ReclaimPathSchema,
+  gitDir: ReclaimPathSchema,
+  commonFile: GitFileIdentitySchema,
+  adminFile: GitFileIdentitySchema,
+  checkoutFile: GitFileIdentitySchema,
+  dotGitFile: GitFileIdentitySchema
+}).strict()
+
+const ReclaimEvidenceFields = {
+  version: z.literal(1), workspaceId: ReclaimWorkspaceIdSchema, baseRevision: WorkspaceOidSchema,
+  tree: ReclaimVersionSchema
+}
+const ReclaimTargetRefSchema = z.string().min(12).max(4_096).startsWith('refs/heads/')
+export const TaskWorkspaceDeliveryEvidenceSchema = z.discriminatedUnion('kind', [
+  z.object({ ...ReclaimEvidenceFields, kind: z.literal('apply-patch'), patchDigest: ReclaimVersionSchema,
+    targetRef: ReclaimTargetRefSchema, target: ReclaimVersionSchema }).strict(),
+  z.object({ ...ReclaimEvidenceFields, kind: z.literal('merge-branch'), headRevision: WorkspaceOidSchema,
+    targetRef: ReclaimTargetRefSchema }).strict(),
+  z.object({ ...ReclaimEvidenceFields, kind: z.literal('no-change') }).strict(),
+  z.object({ ...ReclaimEvidenceFields, kind: z.literal('research'),
+    report: z.object({ path: ReclaimPathSchema, oid: ReclaimVersionSchema }).strict() }).strict()
+])
+
+const TaskWorkspaceReclaimGitEnvironmentSchema = z.record(
+  ReclaimPathSchema.refine((path) => !path.includes('\\') && path.split('/').every((part) =>
+    part && part !== '.' && part !== '..' && part !== '.git')),
+  ReclaimVersionSchema
+)
+
+export const TaskWorkspaceAdeOwnershipSchema = z.object({
+  kind: z.enum(['dispatch', 'worker']),
+  ownerId: z.string().min(1).max(128),
+  /** Explicitly reusable worktrees are never reclaimed automatically. */
+  reusable: z.boolean().optional(),
+  closedAt: z.string().datetime().optional()
+}).strict()
+export type TaskWorkspaceAdeOwnership = z.infer<typeof TaskWorkspaceAdeOwnershipSchema>
+
+export const TaskWorkspaceReclamationSchema = z.object({
+  status: z.enum(['pending', 'reclaiming', 'reclaimed', 'kept']),
+  reason: z.string().max(2_048).optional(),
+  eligibleAt: z.string().datetime().optional(),
+  pinned: z.boolean().optional(),
+  branchKept: z.boolean().optional(),
+  /** Journal intent distinguishes an automatic retry from an explicit action. */
+  operation: z.enum(['automatic', 'manual', 'discard']).optional(),
+  requestVersion: ReclaimVersionSchema.optional(),
+  /** Bound to the original branch tip before any physical changes. */
+  branchTip: WorkspaceOidSchema.optional()
+}).strict()
+export type TaskWorkspaceReclamation = z.infer<typeof TaskWorkspaceReclamationSchema>
+
+export const TaskWorkspaceReclaimPreviewSchema = z.object({
+  workspaceId: z.string(),
+  version: ReclaimVersionSchema,
+  classification: z.enum(['safe', 'attention', 'in-use']),
+  reason: z.string().max(2_048),
+  estimatedBytes: z.number().int().nonnegative().optional(),
+  eligibleAt: z.string().datetime().optional()
+}).strict()
+export type TaskWorkspaceReclaimPreview = z.infer<typeof TaskWorkspaceReclaimPreviewSchema>
+
+export const ReclaimTaskWorkspaceRequestSchema = z.object({ version: ReclaimVersionSchema }).strict()
+export const KeepTaskWorkspaceRequestSchema = z.object({ keep: z.boolean() }).strict()
+
 export const TaskWorkspaceRecordSchema = z.object({
   workspaceId: z.string().regex(/^tws_[a-z0-9]{8,32}$/),
   ownerThreadId: z.string().min(1),          // initiator: manager thread, one-to-one thread, or Graph thread
@@ -101,6 +180,27 @@ export const TaskWorkspaceRecordSchema = z.object({
   environmentFill: TaskWorkspaceEnvironmentFillSchema.optional(),
   changedFiles: z.array(z.string().max(4_096)).max(10_000).default([]),
   patchArtifactId: z.string().optional(),
+  adeOwnership: TaskWorkspaceAdeOwnershipSchema.optional(),
+  reclamation: TaskWorkspaceReclamationSchema.optional(),
+  /** Server-captured allocation identity and the pre-setup environment baseline. */
+  reclaimGitIdentity: TaskWorkspaceReclaimGitIdentitySchema.optional(),
+  reclaimGitEnvironment: TaskWorkspaceReclaimGitEnvironmentSchema.optional(),
+  deliveryEvidence: TaskWorkspaceDeliveryEvidenceSchema.optional(),
+  delivery: z.discriminatedUnion('mode', [
+    z.object({
+      mode: z.literal('apply-patch'),
+      baseRevision: WorkspaceOidSchema,
+      patchDigest: ReclaimVersionSchema,
+      patchArtifactId: z.string().optional()
+    }).strict(),
+    z.object({
+      mode: z.literal('merge-branch'),
+      baseRevision: WorkspaceOidSchema,
+      headRevision: WorkspaceOidSchema,
+      targetRef: z.string(),
+      patchArtifactId: z.string().optional()
+    }).strict()
+  ]).optional(),
   /** Latest known forge change-request state; refreshed on poll. */
   changeRequest: ChangeRequestSnapshotSchema.optional(),
   lastError: z.string().max(2_048).optional(),
@@ -132,7 +232,8 @@ export type IntegrateTaskWorkspaceRequest = z.infer<typeof IntegrateTaskWorkspac
 
 /** POST /v1/task-workspaces/:id/discard request body. */
 export const DiscardTaskWorkspaceRequestSchema = z.object({
-  confirm: z.literal(true).optional()
+  confirm: z.literal(true).optional(),
+  version: ReclaimVersionSchema.optional()
 }).strict()
 export type DiscardTaskWorkspaceRequest = z.infer<typeof DiscardTaskWorkspaceRequestSchema>
 
@@ -180,8 +281,10 @@ export type TaskWorkspaceIntegratePreview = z.infer<typeof TaskWorkspaceIntegrat
 
 /** Preview returned with HTTP 409 when discard lacks `confirm: true`. */
 export const TaskWorkspaceDiscardPreviewSchema = z.object({
-  uncommittedFiles: z.number().int().nonnegative(),
-  unpushedCommits: z.number().int().nonnegative()
+  uncommittedFiles: z.number().int().nonnegative().optional(),
+  unpushedCommits: z.number().int().nonnegative().optional(),
+  version: ReclaimVersionSchema.optional(),
+  reason: z.string().max(2_048).optional()
 }).strict()
 export type TaskWorkspaceDiscardPreview = z.infer<typeof TaskWorkspaceDiscardPreviewSchema>
 
@@ -202,6 +305,7 @@ export const TaskWorkspaceEventPayloadSchema = z.object({
   state: TaskWorkspaceStateSchema,
   progress: TaskWorkspaceProgressSchema.optional(),
   setup: TaskWorkspaceSetupSchema.optional(),
+  reclamation: TaskWorkspaceReclamationSchema.optional(),
   workspace: z.object({
     path: z.string().max(4_096),
     sourceRoot: z.string().max(4_096).optional(),

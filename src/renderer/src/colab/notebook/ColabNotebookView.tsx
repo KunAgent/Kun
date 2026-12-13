@@ -3,10 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   AlertCircle,
   AlertTriangle,
-  Cpu,
-  FolderOpen,
   Loader2,
-  NotebookPen,
   Plug,
   Plus,
   Sparkles,
@@ -20,6 +17,7 @@ import type { ColabKunChatHost } from './ColabKunPane'
 import { ColabNotebookCell } from './ColabNotebookCell'
 import { ColabRightSidebar } from './ColabRightSidebar'
 import { NotebookCommandBar } from './NotebookCommandBar'
+import { NotebookEmptyState } from './NotebookEmptyState'
 import { NotebookPullView } from './NotebookPullView'
 import { NotebookStatusBar } from './NotebookStatusBar'
 import { NotebookTopbar } from './NotebookTopbar'
@@ -49,6 +47,7 @@ export function ColabNotebookView({
   const runtime = useColabNotebookRuntime(workspaceRoot)
 
   const cells = useColabNotebookStore((s) => s.cells)
+  const hasNotebooks = useColabNotebookStore((s) => s.notebooks.length > 0)
   const activePath = useColabNotebookStore((s) => s.activePath)
   const loadError = useColabNotebookStore((s) => s.loadError)
   const selectedCellId = useColabNotebookStore((s) => s.selectedCellId)
@@ -255,84 +254,49 @@ export function ColabNotebookView({
 
       <div data-colab-notebook-editor className="ds-no-drag flex min-h-0 flex-1 overflow-hidden">
         <div
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-ds-surface-subtle/35 pb-16"
+          className={`min-h-0 min-w-0 flex-1 overflow-y-auto bg-ds-canvas ${activePath ? 'pb-16' : ''}`}
           onMouseDown={() => selectedCellId && selectCell(null)}
         >
           {!activePath ? (
-            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <NotebookPen className="h-8 w-8 text-amber-500" strokeWidth={1.6} />
-              <p className="max-w-[380px] text-[13px] text-ds-muted">
-                {runtime.wsKey ? t('colabNb.pickNotebook') : t('colabNb.noWorkspace')}
-              </p>
-              {runtime.wsKey ? (
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void createNotebook(runtime.wsKey)}
-                    className="inline-flex items-center gap-1.5 rounded-[8px] bg-accent px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:opacity-90"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    {t('colabNb.newNotebook')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void importLocalNotebooks(runtime.wsKey)}
-                    className="inline-flex items-center gap-1.5 rounded-[8px] border border-ds-border bg-ds-card px-3 py-1.5 text-[12.5px] font-medium text-ds-ink hover:bg-ds-hover"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    {t('colabNb.importLocalBtn')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={configureExecution}
-                    className="inline-flex items-center gap-1.5 rounded-[8px] border border-ds-border bg-ds-card px-3 py-1.5 text-[12.5px] font-medium text-ds-ink hover:bg-ds-hover"
-                  >
-                    <Cpu className="h-3.5 w-3.5 text-accent" />
-                    {t('colabNb.connectRuntimeBtn')}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void chooseWorkspace({ createThreadAfter: false, selectThreadAfter: false })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-[8px] border border-ds-border bg-ds-card px-3.5 py-1.5 text-[12.5px] font-medium text-ds-ink hover:bg-ds-hover"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  {t('colabNb.chooseProject')}
-                </button>
-              )}
-              {inlineDriveNotice ? (
-                <div className="mt-2 w-full max-w-[520px] text-left">{inlineDriveNotice}</div>
-              ) : null}
-            </div>
+            <NotebookEmptyState
+              hasWorkspace={Boolean(runtime.wsKey)}
+              hasNotebooks={hasNotebooks}
+              showConnectHint={!sessionId && !connecting}
+              onCreate={() => void createNotebook(runtime.wsKey)}
+              onImport={() => void importLocalNotebooks(runtime.wsKey)}
+              onChooseWorkspace={() =>
+                void chooseWorkspace({ createThreadAfter: false, selectThreadAfter: false })
+              }
+              onConnect={configureExecution}
+            >
+              {inlineDriveNotice}
+            </NotebookEmptyState>
           ) : loadError ? (
             <div className="mx-auto max-w-[720px] px-7 py-10 text-[13px] text-red-500">
               {t('colabNb.loadFailed', { message: loadError })}
             </div>
           ) : (
-            <div className="flex flex-col">
-              <div className="mx-auto w-full max-w-[960px] px-7">
-                <NotebookCommandBar
-                  cellCount={cells.length}
-                  hasCodeCells={codeCellIds.length > 0}
-                  hasRuntime={Boolean(sessionId)}
-                  busy={busy}
-                  kunBusy={kunBusy}
-                  dirty={dirty}
-                  saving={saving}
-                  runningCellNumber={runningCellNumber}
-                  queueLength={queue.length}
-                  onAddCode={() => addCell('code')}
-                  onAddText={() => addCell('markdown')}
-                  onRunAll={handleRunAll}
-                  onInterrupt={() => void interrupt()}
-                  onRestart={() => sessionId && void restartKernel(sessionId)}
-                  onClearOutputs={clearOutputs}
-                  onSave={() => void saveNotebook()}
-                />
+            <div className="mx-auto flex w-full max-w-[840px] flex-col">
+              <NotebookCommandBar
+                cellCount={cells.length}
+                hasCodeCells={codeCellIds.length > 0}
+                hasRuntime={Boolean(sessionId)}
+                busy={busy}
+                kunBusy={kunBusy}
+                dirty={dirty}
+                saving={saving}
+                runningCellNumber={runningCellNumber}
+                queueLength={queue.length}
+                onAddCode={() => addCell('code')}
+                onAddText={() => addCell('markdown')}
+                onRunAll={handleRunAll}
+                onInterrupt={() => void interrupt()}
+                onRestart={() => sessionId && void restartKernel(sessionId)}
+                onClearOutputs={clearOutputs}
+                onSave={() => void saveNotebook()}
+              />
 
+              <div className="px-7">
                 {!sessionId && !connecting && !offlineBannerDismissed ? (
                   <div
                     role="status"
@@ -449,19 +413,14 @@ export function ColabNotebookView({
                       {docStem}
                     </h2>
                   ) : null}
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-ds-faint">
-                    <span>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-ds-muted">
+                    <span className="rounded-md border border-ds-border bg-ds-card px-1.5 py-0.5 text-[11px]">
                       {usingJupyter && runtime.jupyterSession
                         ? runtime.jupyterSession.kernelName
                         : 'Python 3'}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{t('colabNb.cellsCount', { count: cells.length })}</span>
                     {docLocation ? (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="truncate">{docLocation}</span>
-                      </>
+                      <span className="min-w-0 truncate" title={docLocation}>{docLocation}</span>
                     ) : null}
                   </div>
                 </div>
@@ -483,7 +442,7 @@ export function ColabNotebookView({
                     />
                     {index < cells.length - 1 ? (
                       <div
-                        className="group/insert mx-auto flex h-5 w-full max-w-[960px] items-center px-7"
+                        className="group/insert flex h-5 w-full items-center px-7"
                         onMouseDown={(event) => event.stopPropagation()}
                       >
                         <div className="ml-[52px] flex flex-1 items-center gap-2 opacity-0 transition-opacity focus-within:opacity-100 group-hover/insert:opacity-100">
@@ -523,7 +482,7 @@ export function ColabNotebookView({
                 ))}
               </div>
 
-              <div className="mx-auto w-full max-w-[960px] px-7">
+              <div className="px-7">
                 <div
                   className="ml-[52px] mt-3.5 flex flex-wrap gap-2"
                   onMouseDown={(e) => e.stopPropagation()}

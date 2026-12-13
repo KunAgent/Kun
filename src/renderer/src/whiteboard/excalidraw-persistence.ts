@@ -49,7 +49,6 @@ export function pendingExcalidrawDraft(workspaceRoot: string, identityId: string
   return _pendingSaves.has(key) || _saveErrors.has(key) || _inFlightSaves.has(key) ? _liveScenes.get(key) ?? null : null
 }
 
-
 export function excalidrawScenePath(identityId: string, baseDir: string): string {
   return `${baseDir}/${identityId}/${EXCALIDRAW_SCENE_FILE}`
 }
@@ -293,21 +292,6 @@ export async function discardPendingExcalidrawScene(
   for (const listener of _saveErrorListeners.get(key) ?? []) listener('')
   _pendingSaves.delete(key)
   _sceneMtimes.delete(key)
-}
-
-export async function cancelPendingExcalidrawScene(
-  workspaceRoot: string,
-  identityId: string,
-  baseDir: string
-): Promise<void> {
-  const key = excalidrawSceneKey(workspaceRoot, identityId, baseDir)
-  _cancelledSaveKeys.add(key)
-  const timer = _saveTimers.get(key)
-  if (timer) clearTimeout(timer)
-  _saveTimers.delete(key)
-  _pendingSaves.delete(key)
-  const writes = _inFlightSaves.get(key)
-  if (writes?.size) await Promise.all([...writes])
 }
 
 export async function loadExcalidrawScene(

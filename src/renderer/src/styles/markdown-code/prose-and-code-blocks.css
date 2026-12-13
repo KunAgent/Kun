@@ -4,7 +4,7 @@
   line-height: 1.5;
 }
 
-.ds-markdown .space-y-4 > :not([hidden]) ~ :not([hidden]) {
+.ds-markdown:where(:not(.ds-chat-answer)) .space-y-4 > :not([hidden]) ~ :not([hidden]) {
   margin-top: 0.45rem;
 }
 

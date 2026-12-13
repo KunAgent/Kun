@@ -1,0 +1,203 @@
+.kq-summary-list {
+  container: quota-summary / inline-size;
+  font-variant-numeric: tabular-nums;
+  gap: 11px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* Shared grid keeps every window aligned across provider groups. */
+.kq-summary-columns,
+.kq-summary-rows .kq-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 95px min(20%, 72px) 47px;
+  column-gap: 9px;
+  align-items: center;
+  padding: 0 12px;
+}
+
+.kq-summary-columns {
+  color: var(--kq-faint);
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.kq-summary-columns span:first-child {
+  margin-left: -9px;
+  text-align: left;
+}
+
+.kq-summary-columns span:last-child {
+  grid-column: 3 / 5;
+}
+
+.kq-summary-name,
+.kq-summary-identity,
+.kq-summary-balance {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.kq-summary-name {
+  min-height: 26px;
+  padding: 0 3px;
+}
+
+.kq-summary-name[data-balance='true'] {
+  min-height: 38px;
+}
+
+.kq-summary-name button {
+  min-height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.kq-summary-identity > :first-child,
+.kq-summary-identity > svg,
+.kq-summary-cost {
+  flex: none;
+}
+
+.kq-summary-identity > svg:last-child {
+  color: var(--kq-muted);
+  opacity: 0;
+}
+
+.kq-summary-identity:is(:hover, :focus-visible) > svg:last-child {
+  opacity: 1;
+}
+
+.kq-summary-identity strong,
+.kq-summary-identity small,
+.kq-summary-rows .kq-meter > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kq-summary-name strong {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+
+.kq-summary-name small {
+  color: var(--kq-faint);
+  font-size: 12px;
+}
+
+.kq-summary-name .kq-summary-cost {
+  display: grid;
+  width: 26px;
+  place-items: center;
+  margin-left: auto;
+  color: var(--kq-faint);
+}
+
+.kq-summary-cost:hover,
+.kq-summary-cost[aria-expanded='true'] {
+  background: var(--kq-hover);
+}
+
+.kq-summary-balance {
+  flex: none;
+  margin: 0 9px 0 auto;
+}
+
+.kq-summary-rows {
+  margin-top: 5px;
+  padding: 5px 0;
+  border-radius: var(--kq-radius-card);
+  background: var(--kq-summary-panel, var(--kq-subtle));
+}
+
+.kq-summary-rows .kq-meter {
+  min-height: 27px;
+}
+
+.kq-summary-reset {
+  color: var(--kq-muted);
+  font-size: 12.5px;
+  text-align: right;
+}
+
+.kq-summary-rows .kq-track {
+  height: 5px;
+}
+
+.kq-summary-rows .kq-meter-value {
+  margin-block: 0;
+  min-height: 24px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.kq-summary-rows .kq-detail-row {
+  padding: 4px 12px;
+  border: none;
+}
+
+.kq-summary-provider .kq-local-cost,
+.kq-summary-provider .kq-reminder {
+  margin-top: 5px;
+}
+
+.kq-summary-placeholder span {
+  height: 9px;
+  border-radius: 5px;
+  background: var(--kq-track);
+}
+
+.kq-summary-placeholder .kq-summary-name span:first-child {
+  width: 18px;
+  height: 18px;
+}
+
+.kq-summary-placeholder .kq-summary-name span:nth-child(2) { width: 88px; }
+.kq-summary-placeholder .kq-summary-name span:last-child { width: 34px; }
+.kq-summary-placeholder .kq-meter span:first-child { width: 55%; }
+.kq-summary-placeholder .kq-meter span:nth-child(2) { width: 64%; justify-self: end; }
+.kq-summary-placeholder .kq-meter span:nth-child(3) { height: 5px; }
+.kq-summary-placeholder .kq-meter span:last-child { width: 30px; justify-self: end; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .kq-summary-placeholder span { animation: kq-pulse 1.4s ease-in-out infinite; }
+}
+
+@container quota-summary (min-width: 445px) {
+  .kq-summary-columns,
+  .kq-summary-rows .kq-meter {
+    grid-template-columns: minmax(0, 1fr) 112px min(26%, 174px) 48px;
+    column-gap: 12px;
+  }
+}
+
+@container quota-summary (max-width: 359px) {
+  .kq-summary-columns,
+  .kq-summary-rows .kq-meter {
+    grid-template-columns: minmax(0, 1fr) 86px 15% 42px;
+    column-gap: 5px;
+    padding: 0 9px;
+  }
+}
+
+@container quota-summary (max-width: 304px) {
+  .kq-summary-columns,
+  .kq-summary-rows .kq-meter {
+    grid-template-columns: minmax(0, 1fr) 85px 43px;
+  }
+
+  .kq-summary-columns span:last-child { grid-column: 3; }
+  .kq-summary-rows .kq-meter { row-gap: 2px; padding-block: 3px 6px; }
+  .kq-summary-rows .kq-meter > :nth-child(3) { grid-area: 2 / 1 / 3 / -1; }
+  .kq-summary-rows .kq-meter > :last-child { grid-area: 1 / 3; }
+  .kq-summary-rows .kq-meter > span:first-child { white-space: normal; overflow-wrap: anywhere; }
+  .kq-summary-columns { overflow-wrap: anywhere; }
+}

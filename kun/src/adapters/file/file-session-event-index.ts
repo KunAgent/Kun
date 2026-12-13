@@ -3,10 +3,12 @@ import { appendFile, mkdir, open, readFile, rm, stat, truncate, writeFile } from
 import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { atomicWriteFile } from './atomic-write.js'
+import { setBoundedMap, touchBoundedMap } from '../../shared/bounded-collection.js'
 
 export const EVENT_INDEX_RECORD_BYTES = 16
 export const EVENT_INDEX_SEQ_STEP = 256
 export const EVENT_INDEX_BYTE_STEP = 1024 * 1024
+const EVENT_INDEX_STATE_CACHE_MAX_THREADS = 512
 
 /** Bound for the single-line read used to cross-check an indexed seek target. */
 const DEFAULT_MAX_LINE_BYTES = 4 * 1024 * 1024
@@ -140,7 +142,7 @@ export class FileSessionEventIndex {
       lastIndexedOffset: input.recordOffset
     }
     await atomicWriteFile(eventIndexStatePath(input.sourcePath), JSON.stringify(next))
-    this.stateCache.set(input.threadId, next)
+    setBoundedMap(this.stateCache, input.threadId, next, EVENT_INDEX_STATE_CACHE_MAX_THREADS)
     this.appendedEntries += 1
   }
 
@@ -283,10 +285,10 @@ export class FileSessionEventIndex {
   }
 
   private async readState(threadId: string, sourcePath: string): Promise<EventIndexState | undefined> {
-    const cached = this.stateCache.get(threadId)
+    const cached = touchBoundedMap(this.stateCache, threadId)
     if (cached) return cached
     const state = await readEventIndexState(sourcePath)
-    if (state) this.stateCache.set(threadId, state)
+    if (state) setBoundedMap(this.stateCache, threadId, state, EVENT_INDEX_STATE_CACHE_MAX_THREADS)
     return state
   }
 }

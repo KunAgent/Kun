@@ -279,7 +279,7 @@ describe('goal auto-resume (issue #370)', () => {
     // A repetition stall with no real progress is a genuine stop: relaunching
     // would just reproduce the filler, so no auto-resume is scheduled.
     expect(status).toBe('completed')
-    expect((await h.threads.getGoal(h.threadId))?.status).toBe('active')
+    expect((await h.threads.getGoal(h.threadId))?.status).toBe('blocked')
     expect(timer.pending()).toHaveLength(0)
   })
 

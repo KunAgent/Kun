@@ -35,3 +35,66 @@ it('warms Runtime public metadata with exact pricing while preserving user limit
   expect(cached?.evidence?.catalog.status).toBe('unknown')
   expect(fetcher).toHaveBeenCalledTimes(1)
 })
+
+it('matches models/-prefixed Google Gemini API ids against unprefixed models.dev entries', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'kun-public-catalog-gemini-')); dirs.push(dataDir)
+  const { modelCapabilitiesForProviderModel } = await import('../loop/model-context-profile.js')
+  const registry = new ModelConnectionRegistry({
+    dataDir,
+    credentials: new ExtensionCredentialStore({ dataDir, profileId: 'test' }),
+    modelCapabilities: (model, profile) => modelCapabilitiesForProviderModel({
+      providerId: profile?.id,
+      presetSource: profile?.presetSource,
+      baseUrl: profile?.baseUrl,
+      endpointFormat: profile?.endpointFormat,
+      endpoints: profile?.endpoints,
+      kind: profile?.kind,
+      model
+    })
+  })
+  await registry.initialize()
+  await registry.connect({
+    expectedRevision: 0,
+    id: 'gemini-api',
+    name: 'Google Gemini API',
+    kind: 'http',
+    authType: 'api-key',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    endpointFormat: 'chat_completions',
+    presetSource: 'gemini-api',
+    models: ['models/gemini-4-hydrogen'],
+    credential: 'fixture-key',
+    probe: false,
+    select: false
+  })
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    google: {
+      name: 'Google',
+      models: {
+        'gemini-4-hydrogen': {
+          limit: { context: 1_048_576, output: 65_536 },
+          cost: { input: 0.5, output: 3 },
+          modalities: { input: ['text', 'image'], output: ['text'] },
+          reasoning: true,
+          tool_call: true
+        }
+      }
+    }
+  })))
+  await refreshPublicCatalogs(registry)
+  const snapshot = await registry.snapshot()
+  const model = snapshot.providers[0]?.modelCapabilities?.['models/gemini-4-hydrogen']
+  expect(model).toMatchObject({
+    contextWindowTokens: 1_048_576,
+    maxOutputTokens: 65_536,
+    inputModalities: ['text', 'image'],
+    messageParts: ['text', 'image_url'],
+    supportsReasoning: true,
+    pricing: { inputUsdPerMillion: 0.5, outputUsdPerMillion: 3 },
+    reasoning: {
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh'],
+      defaultEffort: 'high',
+      requestProtocol: 'openai-chat-completions'
+    }
+  })
+})

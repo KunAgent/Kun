@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { offlineAgentSdkHarness, offlineAgentProfileConfig } from '../../tests/helpers/offline-agent-sdk-harness.js'
 import { LocalToolHost } from '../adapters/tool/local-tool-host.js'
 import { createImmutablePrefix } from '../cache/immutable-prefix.js'
-import { makeAssistantTextItem, makeToolCallItem, makeToolResultItem } from '../domain/item.js'
+import { makeAssistantTextItem } from '../domain/item.js'
 import type { ModelStreamChunk } from '../ports/model-client.js'
 import { createChildAgentExecutor } from './child-agent-executor.js'
 

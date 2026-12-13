@@ -1,16 +1,47 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { arxivIdFromDoi, stripArxivVersion } from '@shared/paper/paper-ids'
+import { titleKey } from '@shared/paper/paper-search'
 import type { PaperImportHintMeta } from '@shared/paper/paper-types'
-import type { PaperVenueCatalogEntry } from '@shared/paper/paper-library-types'
+import type { PaperLibraryEntry, PaperVenueCatalogEntry } from '@shared/paper/paper-library-types'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
+import { matchMobilePaperLibrary } from './mobile-paper-library-root'
 import './mobile-paper.css'
 
 type Card = { id: string; title: string; detail: string; input: string; meta: PaperImportHintMeta }
 type Source = 'feeds' | 'today' | 'venue'
 const VENUE_PAGE_SIZE = 50
-type Props = { root: string; papersDir: string; onBusyChange: (busy: boolean) => void; onImported: () => void }
+type Props = {
+  root: string
+  papersDir: string
+  libraryEntries?: readonly PaperLibraryEntry[]
+  onBusyChange: (busy: boolean) => void
+  onImported: () => void
+}
 
-export function MobilePaperBrowse({ root, papersDir, onBusyChange, onImported }: Props) {
+function cardArxivKey(arxivId: string | undefined, doi: string | undefined): string {
+  if (arxivId) return stripArxivVersion(arxivId).toLowerCase()
+  return arxivIdFromDoi(doi)?.toLowerCase() ?? ''
+}
+
+function cardInLibrary(entries: readonly PaperLibraryEntry[] | undefined, card: Card): boolean {
+  if (!entries?.length) return false
+  const wantArxiv = cardArxivKey(card.meta.arxivId, card.meta.doi)
+  const wantDoi = card.meta.doi?.toLowerCase()
+  const wantTitle = card.meta.title ? titleKey(card.meta.title) : ''
+  return entries.some((entry) => {
+    const entryArxiv = cardArxivKey(entry.meta.arxivId, entry.meta.doi)
+    if (wantArxiv && entryArxiv && entryArxiv === wantArxiv) return true
+    if (wantDoi && entry.meta.doi?.toLowerCase() === wantDoi) return true
+    if (card.meta.coolId && entry.meta.coolPapers?.id === card.meta.coolId) return true
+    if (wantTitle && entry.meta.title && titleKey(entry.meta.title) === wantTitle) {
+      return !card.meta.year || !entry.meta.year || entry.meta.year === card.meta.year
+    }
+    return false
+  })
+}
+
+export function MobilePaperBrowse({ root, papersDir, libraryEntries, onBusyChange, onImported }: Props) {
   const { t } = useTranslation('common')
   const paperMode = useWriteWorkspaceStore((state) => state.paperMode)
   const [source, setSource] = useState<Source>('today')
@@ -22,6 +53,7 @@ export function MobilePaperBrowse({ root, papersDir, onBusyChange, onImported }:
   const [cards, setCards] = useState<Card[]>([])
   const [loading, setLoading] = useState(false)
   const [importing, setImporting] = useState(false)
+  const importingRef = useRef(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const serial = useRef(0)
@@ -34,7 +66,7 @@ export function MobilePaperBrowse({ root, papersDir, onBusyChange, onImported }:
   useEffect(() => () => { if (job.current) void window.kunGui.paperCancel({ requestId: job.current }) }, [])
 
   const load = async (): Promise<void> => {
-    if (loading || importing || !root || !paperMode.libraries.includes(root)) return
+    if (loading || importing || !root || !matchMobilePaperLibrary(paperMode.libraries, root)) return
     const request = ++serial.current
     setLoading(true); setError(''); setCards([]); setMessage('')
     try {
@@ -54,7 +86,7 @@ export function MobilePaperBrowse({ root, papersDir, onBusyChange, onImported }:
         if (request === serial.current) setCards(result.items.map((item) => ({
           id: item.arxivId, title: item.title, detail: `${item.categories.join('、')} · ${item.publishedAt || result.date}`,
           input: item.arxivId, meta: { title: item.title, authors: item.authors, abstract: item.abstract,
-            arxivId: item.arxivId, year: item.publishedAt?.slice(0, 4) }
+            arxivId: item.arxivId, year: item.publishedAt?.match(/\b\d{4}\b/)?.[0] }
         })))
       } else {
         if (!venue) throw new Error(t('mobileWorkPaperChooseVenueFirst'))
@@ -65,7 +97,7 @@ export function MobilePaperBrowse({ root, papersDir, onBusyChange, onImported }:
           setCards(result.items.map((item) => ({ id: item.coolId, title: item.title,
             detail: `${venue} · ${item.group || ''} · ${item.authors.slice(0, 3).join(', ')}`,
             input: item.coolId, meta: { title: item.title, authors: item.authors, abstract: item.abstract,
-              coolId: item.coolId, pdfUrl: item.pdfUrl, sourceUrl: item.sourceUrl }
+              year: venue.match(/\b(?:19|20)\d{2}\b/)?.[0], coolId: item.coolId, pdfUrl: item.pdfUrl, sourceUrl: item.sourceUrl }
           })))
         }
       }
@@ -82,7 +114,8 @@ export function MobilePaperBrowse({ root, papersDir, onBusyChange, onImported }:
     finally { setLoading(false) }
   }
   const importCard = async (card: Card): Promise<void> => {
-    if (importing || !paperMode.libraries.includes(root)) return
+    if (importingRef.current || importing || !matchMobilePaperLibrary(paperMode.libraries, root)) return
+    importingRef.current = true
     const requestId = crypto.randomUUID()
     job.current = requestId
     setImporting(true); setError(''); setMessage(t('mobileWorkPaperImportingNamed', { title: card.title }))
@@ -92,7 +125,7 @@ export function MobilePaperBrowse({ root, papersDir, onBusyChange, onImported }:
       if (!result.ok) throw new Error(result.message)
       onImported(); setMessage(t('mobileWorkPaperImportedNamed', { title: card.title }))
     } catch (cause) { setError(String(cause)) }
-    finally { job.current = null; setImporting(false) }
+    finally { job.current = null; importingRef.current = false; setImporting(false) }
   }
   return <section className="kun-mobile-paper-browse">
     <nav aria-label={t('mobileWorkPaperBrowse')} className="kun-mobile-paper-actions">
@@ -119,10 +152,14 @@ export function MobilePaperBrowse({ root, papersDir, onBusyChange, onImported }:
       onClick={() => void load()}>{loading ? t('mobileWorkPaperLoading') : t('mobileWorkPaperLoad')}</button>
     {message ? <p role="status">{message}</p> : null}
     {error ? <p role="alert">{error}</p> : null}
-    <ul className="kun-mobile-paper-list">{cards.map((card) => <li key={card.id}>
-      <strong>{card.title}</strong><p>{card.detail}</p>
-      <button type="button" disabled={importing} onClick={() => void importCard(card)}>{t('mobileWorkPaperImportToLibrary')}</button>
-    </li>)}</ul>
+    <ul className="kun-mobile-paper-list">{cards.map((card) => {
+      const owned = cardInLibrary(libraryEntries, card)
+      return <li key={card.id}>
+        <strong>{card.title}</strong><p>{card.detail}</p>
+        {owned ? <small>{t('mobileWorkPaperInLibrary')}</small>
+          : <button type="button" disabled={importing} onClick={() => void importCard(card)}>{t('mobileWorkPaperImportToLibrary')}</button>}
+      </li>
+    })}</ul>
     {!loading && !cards.length && !error ? <p role="status">{t('mobileWorkPaperPickSource')}</p> : null}
   </section>
 }

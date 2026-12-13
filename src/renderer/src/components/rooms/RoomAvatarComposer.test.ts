@@ -2,15 +2,16 @@ import { createElement, useState, type ReactElement, type ReactNode } from 'reac
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  KUN_AVATAR_DEFAULT_PARTS, KUN_AVATAR_PRESETS, KUN_AVATAR_CATALOG, KUN_AVATAR_SCENES, getKunAvatarConflicts,
-  type RoomAvatarReference
+  KUN_AVATAR_DEFAULT_PARTS, KUN_AVATAR_PRESETS, KUN_AVATAR_CATALOG, KUN_AVATAR_SCENES, getKunAvatarConflicts, createKunWardrobe,
+  type KunWardrobe, type RoomAvatarReference
 } from '@shared/rooms-api'
 import { RoomAvatarComposer, editableKunAvatarParts } from './RoomAvatarComposer'
 import { avatarItemLayers } from './RoomAvatarItemArt'
 import { RoomAvatarPicker } from './RoomAvatarPicker'
 import { RoomUserAvatarEditor } from './RoomUserAvatarEditor'
 
-const mocks = vi.hoisted(() => ({ request: vi.fn(), save: vi.fn(), cache: vi.fn(), profile: {
+const mocks = vi.hoisted(() => ({ request: vi.fn(), save: vi.fn(), cache: vi.fn(),
+  mode: 'account', wardrobe: null as KunWardrobe | null, profile: {
   revision: 7, profile: { avatar: { kind: 'builtin', id: 'coder' } }
 } }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'en' },
@@ -25,7 +26,7 @@ vi.mock('./agent-client', () => ({ useAgentResource: () => ({ data: mocks.profil
 // Dressing up needs a signed-in account (a guest sees a sign-in card instead); these tests exercise the editor itself,
 // so they stand in for a signed-in user whose wardrobe locks nothing.
 vi.mock('./room-wardrobe', async (importOriginal) => ({ ...await importOriginal<typeof import('./room-wardrobe')>(),
-  useWardrobe: () => ({ mode: 'account', unlockAll: true, wardrobe: null, revision: 1, error: '', loaded: true }),
+  useWardrobe: () => ({ mode: mocks.mode, unlockAll: !mocks.wardrobe, wardrobe: mocks.wardrobe, revision: 1, error: '', loaded: true }),
   canChangeKunAppearance: () => true, requireKunAppearanceLogin: () => true }))
 
 let renderer: ReactTestRenderer
@@ -36,7 +37,7 @@ const changeCategory = (category: string) => act(() => renderer.root.findByProps
 const click = (label: string) => act(() => button(label).props.onClick())
 async function mount(node: ReactElement) { await act(async () => { renderer = create(node) }) }
 
-beforeEach(() => { vi.clearAllMocks(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true) })
+beforeEach(() => { vi.clearAllMocks(); mocks.mode = 'account'; mocks.wardrobe = null; vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true) })
 afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 function ComposerHarness({ initial }: { initial: RoomAvatarReference }) {
@@ -45,6 +46,30 @@ function ComposerHarness({ initial }: { initial: RoomAvatarReference }) {
 }
 
 describe('layered avatar editor drafts', () => {
+  it.each([false, true])('shows rewards only on remote web (%s) without removing avatar controls', async (remote) => {
+    vi.stubGlobal('window', { kunGui: { isRemoteWeb: remote } })
+    mocks.wardrobe = { ...createKunWardrobe(1), feathers: 40, roles: [KUN_AVATAR_PRESETS[0].id] }
+    await mount(createElement(RoomAvatarPicker, { id: 'agent', label: 'Agent', onChange: vi.fn() }))
+    click('roomsAvatarChoose')
+    const check = () => {
+      const buttons = renderer.root.findAllByType('button')
+      expect(buttons.some((node) => node.props['data-shelf-open'] === 'ten')).toBe(remote)
+      expect(buttons.some((node) => node.props['data-locked'] === true)).toBe(remote)
+      expect(button('roomsAvatarUpload')).toBeDefined()
+      expect(button('agentsSave')).toBeDefined()
+    }
+    check()
+    await act(async () => renderer.update(createElement(RoomUserAvatarEditor, { onClose: vi.fn() })))
+    check()
+  })
+
+  it('gives desktop guests a sign-in action without linking them to retired rewards', async () => {
+    mocks.mode = 'guest'
+    await mount(createElement(RoomAvatarPicker, { id: 'agent', label: 'Agent', onChange: vi.fn() }))
+    click('roomsAvatarChoose')
+    expect(button('kunAccountGuestSignIn')).toBeDefined()
+    expect(renderer.root.findAllByProps({ 'data-wardrobe-guest': true })).toHaveLength(0)
+  })
   it('keeps a builtin intact on open and discards edits when cancelled', async () => {
     const onChange = vi.fn(), initial: RoomAvatarReference = { kind: 'builtin', id: 'coder' }
     await mount(createElement(RoomAvatarPicker, { id: 'agent', label: 'Agent', avatar: initial, onChange }))

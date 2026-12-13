@@ -5,7 +5,7 @@ import { runtimeProcessIsAlive } from '../server/runtime-process-identity.js'
 export type ManagerOwnerLossHandle = {
   beginDrain(): void
   close(): Promise<void>
-  discovery: { appOwner?: AppSessionOwner }
+  discovery: { appOwner?: AppSessionOwner; pid?: number }
   state: { snapshot(): Array<{ registration: RuntimeRegistration }> }
 }
 
@@ -71,10 +71,16 @@ export async function drainManagerAfterOwnerLoss(
   options: { deadlineMs?: number; fetchImpl?: typeof fetch; wait?: 'owned' | 'all' } = {}
 ): Promise<void> {
   handle.beginDrain()
-  const owned = ownedManagerRuntimes(handle)
-  const waiting = options.wait === 'all'
+  const managerPid = handle.discovery.pid
+  const isExternal = (runtime: RuntimeRegistration): boolean =>
+    managerPid === undefined || runtime.pid !== managerPid
+  // In-process co-hosted Runtimes share Manager's PID and are stopped via
+  // hostedRuntime.stopActive() before drain; waiting for runtimeProcessIsAlive
+  // on our own PID can never observe process exit.
+  const owned = ownedManagerRuntimes(handle).filter(isExternal)
+  const waiting = (options.wait === 'all'
     ? handle.state.snapshot().map(({ registration }) => registration)
-    : owned
+    : owned).filter(isExternal)
   const fetchImpl = options.fetchImpl ?? fetch
   await Promise.allSettled(owned.map(async (runtime) => {
     if (!runtimeProcessIsAlive(runtime.pid, runtime)) return

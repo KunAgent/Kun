@@ -13,6 +13,7 @@ import type { RegisterUnit } from '../contracts/activity.js'
 import { graphParentAuthorityToolNames } from '../graph/graph-tool-boundary.js'
 import type { CapabilityToolSpec } from '../adapters/tool/capability-registry.js'
 import type { TurnRunOutcome } from '../loop/turn-execution-types.js'
+import { ModelReasoningEffort } from '../contracts/capabilities-core.js'
 
 type GraphAuthorityDefaults = {
   model: string
@@ -235,7 +236,8 @@ export function createGraphRuntimeStartOptions(input: {
           ...(configuredWorkerModel ? [configuredWorkerModel.model] : [])
         ])],
         allowedProviderIds: allowedProviders,
-        reasoningEffort: sourceTurn?.reasoningEffort ?? 'off',
+        reasoningEffort: sourceTurn?.reasoningEffort
+          ? ModelReasoningEffort.safeParse(sourceTurn.reasoningEffort).data ?? 'auto' : 'off',
         approvalPolicy:
           sourceTurn?.approvalPolicy ??
           thread?.approvalPolicy ??

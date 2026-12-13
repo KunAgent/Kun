@@ -391,11 +391,3 @@ export async function clearTuiUpdateTransaction(installRoot: string): Promise<vo
   }
 }
 
-/** True when the installed release already satisfies the update target. */
-export function installedReleaseSatisfies(
-  installed: { version: string } | null,
-  targetVersion: string
-): boolean {
-  if (!installed || !semver.valid(installed.version)) return false
-  return semver.gte(installed.version, targetVersion)
-}

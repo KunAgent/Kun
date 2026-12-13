@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BarChart3 } from 'lucide-react'
+import { KubaiBarChart as BarChart3 } from '../icons/kubai-main-icons'
 import type { Room, RoomPoll } from '@shared/rooms-api'
 import { roomPath, roomRequestId, roomsRequest } from './rooms-client'
 import { RoomPopover } from './RoomPopover'

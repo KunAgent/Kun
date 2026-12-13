@@ -71,16 +71,17 @@ export class FileTeamStore {
   }
 
   /** Enumerate every persisted team (startup reconciliation, Mission Control). */
-  async list(): Promise<TeamRecord[]> {
+  async list(strict = false): Promise<TeamRecord[]> {
     let entries: string[] = []
     try {
       entries = await readdir(adeTeamsDir(this.dataDir))
-    } catch {
+    } catch (error) {
+      if (strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       return []
     }
     const teams: TeamRecord[] = []
     for (const entry of entries) {
-      const team = await this.readFile(entry)
+      const team = await this.readFile(entry, strict)
       if (team) teams.push(team)
     }
     return teams.sort((left, right) => left.createdAt.localeCompare(right.createdAt))
@@ -136,8 +137,8 @@ export class FileTeamStore {
     await rm(adeTeamDir(this.dataDir, managerThreadId), { recursive: true, force: true })
   }
 
-  private async readFile(managerThreadId: string): Promise<TeamRecord | null> {
-    const file = await readAdeJson(adeTeamFile(this.dataDir, managerThreadId), TeamFileSchema, () => null)
+  private async readFile(managerThreadId: string, strict = false): Promise<TeamRecord | null> {
+    const file = await readAdeJson(adeTeamFile(this.dataDir, managerThreadId), TeamFileSchema, () => null, strict)
     return file?.team ?? null
   }
 

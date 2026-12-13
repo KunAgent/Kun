@@ -2,15 +2,7 @@ import type { GuiDesignArtifactMessageContext } from '../store/chat-store-messag
 import type { PaperTurnContext } from '@shared/paper/paper-turn-context'
 import type { HarnessGatewayBinding } from '../../../../kun/src/contracts/harness-gateway-binding.js'
 import { getKunThreadDetail } from './kun-runtime-thread-detail'
-import type {
-  AgentProvider,
-  ChatBlock,
-  NormalizedThread,
-  ReviewTarget,
-  ThreadEventSink,
-  ThreadUsageSnapshot,
-  UserInputAnswer
-} from './types'
+import type { AgentProvider, NormalizedThread } from './types'
 import type { WriteTurnContext } from './write-turn-context'
 import type { ThreadListOptions, ThreadListPage } from './provider-types'
 import { getKunRuntimeSettings } from '@shared/app-settings-kun-defaults'
@@ -20,37 +12,14 @@ import type {
   SandboxMode as KunSandboxMode
 } from '@shared/app-settings'
 import {
-  KUN_ATTACHMENT_DIAGNOSTICS_PATH,
-  KUN_ATTACHMENTS_PATH,
   KUN_HEALTH_PATH,
-  KUN_MEMORY_DIAGNOSTICS_PATH,
-  KUN_MEMORY_PATH,
-  KUN_MCP_OAUTH_PATH,
-  KUN_RUNTIME_INFO_PATH,
-  KUN_RUNTIME_TOOLS_PATH,
-  KUN_SKILLS_PATH,
   KUN_THREADS_CONTENT_SEARCH_PATH,
-  kunThreadCompactPath,
   kunThreadEventsPath,
-  kunThreadForkPath,
-  kunThreadGoalPath,
-  kunThreadReviewPath,
-  kunThreadRewindPath,
-  kunThreadTodosPath,
-  kunThreadInterruptPath,
-  kunThreadToolCancelPath,
-  kunThreadPath,
-  kunThreadSteerPath,
   kunThreadTurnsPath,
-  kunAttachmentContentPath,
-  kunUserInputPath,
-  kunMemoryRecordPath,
-  kunMcpOAuthServerPath,
-  kunSessionResumePath,
   normalizeThreadMode,
   type KunThreadMode
 } from '@shared/kun-endpoints'
-import { parseRuntimeErrorBody, runtimeErrorToError, type RuntimeError } from '@shared/runtime-error'
+import { runtimeErrorToError } from '@shared/runtime-error'
 import { createKunActivityClient } from './kun-activity-client'
 import { createKunTaskWorkspaceClient } from './kun-task-workspace-client'
 import { createKunReviewClient } from './kun-review-client'
@@ -63,39 +32,11 @@ import {
   workspaceMissingError
 } from '../lib/workspace-availability'
 import type {
-  CoreAttachmentDiagnosticsJson,
-  CoreAttachmentContentResponseJson,
-  CoreAttachmentMetadataJson,
-  CoreAttachmentTextFallbackJson,
-  CoreAttachmentUploadResponseJson,
-  CoreMemoryDiagnosticsJson,
-  CoreMemoryListResponseJson,
-  CoreMemoryRecordJson,
-  CoreMcpOAuthClearResponseJson,
-  CoreMcpOAuthAuthorizeResponseJson,
-  CoreMcpOAuthDiagnosticJson,
-  CoreMcpOAuthDiagnosticsResponseJson,
-  CoreResumeSessionResponseJson,
-  CoreRuntimeInfoJson,
-  CoreRuntimeEventJson,
-  CoreRuntimeSkillJson,
-  CoreRuntimeSkillsResponseJson,
-  CoreRuntimeToolDiagnosticsJson,
-  CoreStartReviewResponseJson,
-  CoreClearThreadGoalResponseJson,
-  CoreClearThreadTodosResponseJson,
-  CoreCancelToolCallResponseJson,
   CoreStartTurnResponseJson,
-  CoreThreadGoalResponseJson,
   CoreThreadJson,
-  CoreThreadSummaryJson,
-  CoreThreadTodosResponseJson
+  CoreThreadSummaryJson
 } from './kun-contract'
-import {
-  buildQuery,
-  dispatchKunRuntimeEvents,
-  threadFromCore
-} from './kun-mapper'
+import { buildQuery, threadFromCore } from './kun-mapper'
 import { rendererRuntimeClient } from './runtime-client'
 import { sharedDefaultModelSelection } from './kun-runtime-shared-default'
 import type { ComposerContextAttachment } from '@kun/extension-api'
@@ -109,20 +50,6 @@ import type {
   DesignTaskProfile,
   DesignTaskProfileInput
 } from './design-task-profile'
-
-function normalizeApprovalPolicy(value: string | undefined): NormalizedThread['approvalPolicy'] {
-  switch (value) {
-    case 'always':
-    case 'auto':
-    case 'on-request':
-    case 'untrusted':
-    case 'suggest':
-    case 'never':
-      return value
-    default:
-      return undefined
-  }
-}
 
 /**
  * GUI-side adapter for the Kun HTTP/SSE contract.
@@ -175,9 +102,17 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
     return { interrupt: true, stream: true, approvals: true, attachFiles: true, review: true }
   }
 
+  private supportsDesignPatterns = false
+
   async connect(): Promise<void> {
+    this.supportsDesignPatterns = false
     const health = await rendererRuntimeClient.runtimeRequest(KUN_HEALTH_PATH, 'GET')
-    if (health.ok) return
+    if (health.ok) {
+      try {
+        this.supportsDesignPatterns = JSON.parse(health.body)?.designPatternVersion === 1
+      } catch { /* A legacy probe may only return a status string. */ }
+      return
+    }
     logRuntimeProbeFailure(KUN_HEALTH_PATH, health.status)
     throw runtimeErrorToError(readRuntimeError(health.body, `runtime unhealthy (${health.status || 0})`))
   }
@@ -300,6 +235,10 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
   readonly createChangeRequest = this.taskWorkspaces.createChangeRequest
   readonly getTaskWorkspaceIntegratePreview = this.taskWorkspaces.getTaskWorkspaceIntegratePreview
   readonly integrateTaskWorkspace = this.taskWorkspaces.integrateTaskWorkspace
+  readonly getTaskWorkspace = this.taskWorkspaces.getTaskWorkspace
+  readonly previewTaskWorkspaceReclaim = this.taskWorkspaces.previewTaskWorkspaceReclaim
+  readonly reclaimTaskWorkspace = this.taskWorkspaces.reclaimTaskWorkspace
+  readonly keepTaskWorkspace = this.taskWorkspaces.keepTaskWorkspace
   readonly previewTaskWorkspaceDiscard = this.taskWorkspaces.previewTaskWorkspaceDiscard
   readonly discardTaskWorkspace = this.taskWorkspaces.discardTaskWorkspace
   readonly cleanupTaskWorkspace = this.taskWorkspaces.cleanupTaskWorkspace
@@ -453,7 +392,7 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
       /** Harness credential path; absent = the harness's default. */
       gatewayBinding?: HarnessGatewayBinding; credentialMode?: 'native-login' | 'provider' | 'kun-gateway'
       reasoningEffort?: string
-      serviceTier?: 'priority'
+      serviceTier?: 'priority' | 'ultrafast'
       subagentResume?: { childId: string; expectedResumeCount: number }
       messageSource?: 'design_continuation'
       displayText?: string
@@ -540,8 +479,8 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
     if (options?.reasoningEffort?.trim()) {
       body.reasoningEffort = options.reasoningEffort.trim()
     }
-    if (options?.serviceTier === 'priority') {
-      body.serviceTier = 'priority'
+    if (options?.serviceTier === 'priority' || options?.serviceTier === 'ultrafast') {
+      body.serviceTier = options.serviceTier
     }
     if (options?.displayText?.trim() && options.displayText.trim() !== text.trim()) {
       body.displayText = options.displayText.trim()
@@ -578,7 +517,8 @@ export class KunRuntimeProvider extends KunRuntimeThreadServices implements Agen
       body.agentSurface = options.agentSurface
     }
     if (options?.designProfile) {
-      body.designProfile = options.designProfile
+      const { patternSnapshot, ...legacy } = options.designProfile
+      body.designProfile = patternSnapshot && !this.supportsDesignPatterns ? legacy : options.designProfile
     }
     if (options?.designDocumentTarget) {
       body.designDocumentTarget = options.designDocumentTarget

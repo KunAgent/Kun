@@ -1,21 +1,7 @@
-import { useEffect, useState, type ReactElement } from 'react'
 import type { WriteExportFormat } from '@shared/write-export'
-import type { WritePreviewMode, WriteSaveStatus } from '../../write/write-workspace-store'
+import type { WriteSaveStatus } from '../../write/write-workspace-store'
 import { parseWriteMarkdown } from '../../write/tiptap/markdown-manager'
 
-export const WRITE_PREVIEW_DEBOUNCE_MS = 60
-
-/**
- * Preview re-render debounce that scales with document size: small files keep
- * the near-instant 60ms feel while large documents stop re-parsing the whole
- * Markdown tree on every keystroke.
- */
-export function writePreviewDebounceMs(contentLength: number): number {
-  if (contentLength < 30_000) return WRITE_PREVIEW_DEBOUNCE_MS
-  if (contentLength < 120_000) return 180
-  if (contentLength < 300_000) return 320
-  return 500
-}
 export const INLINE_AGENT_WIDTH = 280
 export const INLINE_AGENT_GAP = 8
 export const INLINE_AGENT_VIEWPORT_MARGIN = 16
@@ -32,14 +18,6 @@ export type WriteNotice = {
 export type WriteDocumentStats = {
   characterCount: number
   wordCount: number
-}
-
-export type WriteModeMenuItem = {
-  mode: WritePreviewMode
-  label: string
-  shortLabel: string
-  icon: ReactElement
-  active: boolean
 }
 
 export type WriteInlineAgentPosition = {
@@ -65,11 +43,6 @@ export type WriteInlineAgentPlacement = {
 
 export function isMarkdownFile(filePath: string): boolean {
   return /\.(md|markdown|mdx)$/i.test(filePath)
-}
-
-/** `.mdx` keeps out of rich mode entirely: embedded JSX would be rewritten. */
-export function isMdxFile(filePath: string | null | undefined): boolean {
-  return typeof filePath === 'string' && /\.mdx$/i.test(filePath)
 }
 
 export function formatSaveLabel(status: WriteSaveStatus, t: (key: string) => string): string {
@@ -188,17 +161,6 @@ export function computeWriteDocumentStatsCached(content: string, isMarkdown: boo
 export function clamp(value: number, min: number, max: number): number {
   if (max < min) return min
   return Math.min(Math.max(value, min), max)
-}
-
-export function useDebouncedValue<T>(value: T, delayMs: number): T {
-  const [debounced, setDebounced] = useState(value)
-
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => setDebounced(value), delayMs)
-    return () => window.clearTimeout(timeoutId)
-  }, [value, delayMs])
-
-  return debounced
 }
 
 export function inlineAgentPosition(selection: {
@@ -326,14 +288,6 @@ function currentBodyZoom(): number {
 
 function validCoordinateScale(value: number): number {
   return Number.isFinite(value) && value > 0 ? value : 1
-}
-
-export function modeButtonClass(active: boolean): string {
-  return `inline-flex h-8 items-center justify-center rounded-lg px-2.5 text-[13px] transition ${
-    active
-      ? 'bg-white text-ds-ink shadow-sm ring-1 ring-ds-border-muted dark:bg-white/10 dark:ring-white/10'
-      : 'text-ds-faint hover:bg-white/70 hover:text-ds-ink dark:hover:bg-white/8'
-  }`
 }
 
 export function toolbarIconButtonClass(active = false): string {

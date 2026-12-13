@@ -1,4 +1,4 @@
-import { ManagerRuntime } from './manager-runtime.js'
+
 import { describe, expect, it } from 'vitest'
 import type { HarnessDefinition, HarnessStatus } from '../contracts/harness.js'
 import type { HarnessCapabilities } from '../contracts/harness-capabilities.js'
@@ -18,9 +18,9 @@ import {
   makeHarness,
   turnRecord,
   workerRecord,
-  workerThread,
-  type AdeStores
+  workerThread
 } from './manager-controls-test-support.js'
+import { ManagerRuntime } from './manager-runtime.js'
 import type { ManagerRuntimeDeps } from './manager-runtime.js'
 
 /** Cross-review: — ephemeral read-only reviewer, exclusion, merge. */
@@ -67,7 +67,7 @@ async function seeded(
 ) {
   const stores = await setupAdeStores()
   const harness = makeHarness(stores, {
-    harnesses: opts.harnesses ?? [def('kun'), def('claude-code'), def('cursor')],
+    harnesses: opts.harnesses ?? [def('kun'), def('claude-code'), def('cursor-cli')],
     capabilities: ALL_SUPPORTED,
     statusFor: (id) => ({ ...READY, harnessId: id }),
     ...('selector' in opts ? { selector: opts.selector } : { selector: SELECTOR }),

@@ -1,18 +1,25 @@
-import { lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { STORAGE_RELOCATION_PROGRESS_MESSAGE_MAX_LENGTH } from '../../shared/storage-relocation'
 
+const pathMocks = vi.hoisted(() => ({
+  hardenStorageDestinationAcl: vi.fn(async () => undefined),
+  validateDestinationPath: vi.fn((input: { destinationRoot: string; restoreDefault?: boolean }) => input.destinationRoot)
+}))
+
 vi.mock('./paths', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./paths')>()
   return {
     ...actual,
-    validateDestinationPath: (input: { destinationRoot: string }) => input.destinationRoot
+    hardenStorageDestinationAcl: pathMocks.hardenStorageDestinationAcl,
+    validateDestinationPath: pathMocks.validateDestinationPath
   }
 })
 
 import { StorageRelocationEngine } from './engine'
+import { ensureDestinationForOperation } from './engine-support'
 
 const fixedVolume = async (path: string) => ({
   root: path,
@@ -56,7 +63,12 @@ function engine(input: Fixture, healthCheck?: () => Promise<void>): StorageReloc
 
 describe('storage relocation engine recovery', () => {
   let input: Fixture
-  beforeEach(async () => { input = await fixture() })
+  beforeEach(async () => {
+    input = await fixture()
+    pathMocks.hardenStorageDestinationAcl.mockClear()
+    pathMocks.validateDestinationPath.mockReset()
+    pathMocks.validateDestinationPath.mockImplementation((args: { destinationRoot: string }) => args.destinationRoot)
+  })
 
   it('moves, moves again, and restores while preserving logical paths and content', async () => {
     const relocation = engine(input)
@@ -173,5 +185,79 @@ describe('storage relocation engine recovery', () => {
       pending: { phase: 'failed', message: expectedMessage }
     })
     expect(recovered.pending?.message).toHaveLength(STORAGE_RELOCATION_PROGRESS_MESSAGE_MAX_LENGTH)
+  })
+
+  it('never hardens destination ACL during restore-default, symlink destinations, or unexpected entries', async () => {
+    const relocation = engine(input)
+    const movePlan = await relocation.preflightMove(input.destinationD)
+    await relocation.schedule(movePlan, false)
+    await relocation.runPending()
+    expect(pathMocks.hardenStorageDestinationAcl).toHaveBeenCalledTimes(1)
+    expect(pathMocks.hardenStorageDestinationAcl).toHaveBeenCalledWith(input.destinationD)
+
+    pathMocks.hardenStorageDestinationAcl.mockClear()
+    const restorePlan = await relocation.preflightRestoreDefault()
+    await relocation.schedule(restorePlan, false)
+    await relocation.runPending()
+    expect(pathMocks.hardenStorageDestinationAcl).not.toHaveBeenCalled()
+
+    const linkTarget = join(input.homeDir, '..', 'real-target')
+    const linkDest = join(input.homeDir, '..', 'link-dest')
+    await mkdir(linkTarget, { recursive: true })
+    await symlink(linkTarget, linkDest, 'dir')
+    const baseJournal = {
+      schemaVersion: 1 as const,
+      operationId: '123e4567-e89b-42d3-a456-426614174000',
+      kind: 'move' as const,
+      phase: 'copying' as const,
+      sourceHome: input.homeDir,
+      destinationRoot: linkDest,
+      controlRoot: relocation.store.controlRoot,
+      roots: [],
+      uniqueBytes: 0,
+      requiredBytes: 1,
+      startedAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-01T00:00:00.000Z'
+    }
+    await expect(ensureDestinationForOperation(baseJournal)).rejects.toThrow(/unsafe_reparse_point/)
+    expect(pathMocks.hardenStorageDestinationAcl).not.toHaveBeenCalled()
+
+    const nestedThroughLink = join(linkDest, 'nested', 'KunData')
+    await expect(ensureDestinationForOperation({ ...baseJournal, destinationRoot: nestedThroughLink }))
+      .rejects.toThrow(/unsafe_reparse_point/)
+    expect(await readdir(linkTarget)).toEqual([])
+    expect(pathMocks.hardenStorageDestinationAcl).not.toHaveBeenCalled()
+
+    const fileAncestor = join(input.homeDir, '..', 'file-ancestor')
+    await writeFile(fileAncestor, 'not a dir')
+    await expect(ensureDestinationForOperation({ ...baseJournal, destinationRoot: join(fileAncestor, 'KunData') }))
+      .rejects.toThrow(/invalid_destination/)
+    expect(pathMocks.hardenStorageDestinationAcl).not.toHaveBeenCalled()
+
+    const dirtyDest = join(input.homeDir, '..', 'dirty-dest')
+    await mkdir(dirtyDest, { recursive: true })
+    await writeFile(join(dirtyDest, 'user-file.txt'), 'keep')
+    await expect(ensureDestinationForOperation({ ...baseJournal, destinationRoot: dirtyDest }))
+      .rejects.toThrow(/destination_not_empty/)
+    expect(pathMocks.hardenStorageDestinationAcl).not.toHaveBeenCalled()
+  })
+
+  it('validates destination before persisting journal or activeOperation in schedule()', async () => {
+    const relocation = engine(input)
+    const plan = await relocation.preflightMove(input.destinationD)
+
+    pathMocks.validateDestinationPath.mockImplementationOnce(() => {
+      throw new Error('invalid_destination: A drive or user-profile root cannot own Kun data directly.')
+    })
+    await expect(relocation.schedule({ ...plan, destinationRoot: input.homeDir }, false))
+      .rejects.toThrow(/invalid_destination/)
+    expect(await relocation.store.activeOperationId()).toBeNull()
+    await expect(relocation.status()).resolves.toMatchObject({ state: 'default' })
+
+    await mkdir(input.destinationD, { recursive: true })
+    await writeFile(join(input.destinationD, 'existing.txt'), 'keep')
+    await expect(relocation.schedule(plan, false)).rejects.toThrow(/destination_not_empty/)
+    expect(await relocation.store.activeOperationId()).toBeNull()
+    await expect(relocation.status()).resolves.toMatchObject({ state: 'default' })
   })
 })

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { getProviderCatalogPreset, type ProviderCatalogPreset } from '@kun/provider-catalog'
 import {
@@ -19,6 +19,15 @@ const GROK_CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828'
 const GROK_ISSUER = 'https://auth.x.ai'
 const GROK_CLIENT_VERSION = '0.2.106'
 const SESSION_TTL_MS = 10 * 60 * 1000
+const TERMINAL_SESSION_TTL_MS = 5 * 60 * 1000
+const MAX_RETAINED_TERMINAL_SESSIONS = 32
+const MAX_OAUTH_RESPONSE_BYTES = 1024 * 1024
+const CALLBACK_HEADERS = {
+  'content-type': 'text/plain; charset=utf-8',
+  'cache-control': 'no-store',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'none'"
+} as const
 const GROK_SCOPES = [
   'openid', 'profile', 'email', 'offline_access', 'grok-cli:access', 'api:access',
   'conversations:read', 'conversations:write', 'workspaces:read', 'workspaces:write'
@@ -44,6 +53,7 @@ type OAuthSession = {
   userCode?: string
   interval?: number
   expiresAt: number
+  finishedAt?: number
   message?: string
   deviceCode?: string
   credentials?: OAuthCredentials
@@ -51,7 +61,8 @@ type OAuthSession = {
   abort?: AbortController
   snapshot?: ModelConnectionOAuthStatus['snapshot']
   server?: Server
-  grok?: { tokenEndpoint: string; redirectUri: string; verifier: string; state: string }
+  grok?: { tokenEndpoint: string; redirectUri: string; verifier: string; state: string; consumed: boolean; exchanging: boolean }
+  commitPromise?: Promise<void>
   fetch?: typeof fetch
 }
 
@@ -78,6 +89,10 @@ export class ModelConnectionOAuthService {
   async status(sessionId: string): Promise<ModelConnectionOAuthStatus> {
     const session = this.requireSession(sessionId)
     if (session.status !== 'pending') return project(session)
+    if (session.commitPromise) {
+      await session.commitPromise
+      return project(session)
+    }
     if (this.now() >= session.expiresAt) {
       this.finish(session, 'failed', 'OAuth session expired.')
       return project(session)
@@ -85,19 +100,48 @@ export class ModelConnectionOAuthService {
     if (session.input.provider === 'chatgpt' && !session.credentials) {
       await this.pollChatGpt(session)
     }
-    if (session.credentials || session.claudeToken) await this.commit(session)
+    if (session.credentials || session.claudeToken || session.commitPromise) await this.commit(session)
     return project(session)
   }
 
   async submit(sessionId: string, code: string): Promise<ModelConnectionOAuthStatus> {
     const session = this.requireSession(sessionId)
-    if (session.input.provider !== 'grok' || !session.grok || session.status !== 'pending') {
+    if (session.status === 'pending' && this.now() >= session.expiresAt) {
+      this.finish(session, 'failed', 'OAuth session expired.')
+      throw new Error('OAuth session expired.')
+    }
+    if (
+      session.input.provider !== 'grok' ||
+      !session.grok ||
+      session.status !== 'pending' ||
+      session.grok.consumed ||
+      session.grok.exchanging
+    ) {
       throw new Error('Grok OAuth session is not accepting an authorization code')
     }
     const parsed = parsePastedCode(code)
-    if (parsed.state && parsed.state !== session.grok.state) throw new Error('OAuth state mismatch')
-    session.credentials = await this.exchangeGrok(session.grok, parsed.code, session.fetch)
-    await this.commit(session)
+    if (parsed.isCallbackUrl) {
+      if (!parsed.state || !timingSafeTextEqual(parsed.state, session.grok.state)) {
+        throw new Error('OAuth state mismatch')
+      }
+    } else if (parsed.state !== undefined && !timingSafeTextEqual(parsed.state, session.grok.state)) {
+      throw new Error('OAuth state mismatch')
+    }
+    const grok = session.grok
+    grok.exchanging = true
+    let credentials: OAuthCredentials
+    try {
+      credentials = await this.exchangeGrok(grok, parsed.code, session.fetch)
+    } catch (error) {
+      grok.exchanging = false
+      throw error
+    }
+    grok.exchanging = false
+    grok.consumed = true
+    if (session.status === 'pending') {
+      session.credentials = credentials
+      await this.commit(session)
+    }
     return project(session)
   }
 
@@ -108,7 +152,14 @@ export class ModelConnectionOAuthService {
   }
 
   close(): void {
-    for (const session of this.sessions.values()) session.server?.close()
+    for (const session of this.sessions.values()) {
+      if (session.status === 'pending') {
+        this.finish(session, 'cancelled', 'OAuth login cancelled.')
+      } else {
+        session.abort?.abort()
+        session.server?.close()
+      }
+    }
     this.sessions.clear()
   }
 
@@ -131,7 +182,11 @@ export class ModelConnectionOAuthService {
       abort: new AbortController()
     })
     void this.options.claude.setupToken(10 * 60 * 1000, session.abort?.signal).then(
-      (token) => { session.claudeToken = token; session.message = undefined },
+      (token) => {
+        if (session.status !== 'pending') return
+        session.claudeToken = token
+        session.message = undefined
+      },
       (error) => this.finish(session, 'failed', safeError(error))
     )
     return project(session)
@@ -159,11 +214,19 @@ export class ModelConnectionOAuthService {
     const fetcher = session.fetch ?? this.fetch
     const response = await fetcher(`${CHATGPT_ISSUER}/api/accounts/deviceauth/token`, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ device_auth_id: session.deviceCode, user_code: session.userCode })
+      body: JSON.stringify({ device_auth_id: session.deviceCode, user_code: session.userCode }),
+      signal: AbortSignal.timeout(15_000)
     })
-    if (response.status === 403 || response.status === 404) return
-    if (!response.ok) throw new Error(`ChatGPT device authorization failed with HTTP ${response.status}`)
+    if (response.status === 403 || response.status === 404) {
+      await response.body?.cancel().catch(() => undefined)
+      return
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new Error(`ChatGPT device authorization failed with HTTP ${response.status}`)
+    }
     const authorization = await jsonObject(response)
     const authorizationCode = stringValue(authorization.authorization_code)
     const verifier = stringValue(authorization.code_verifier)
@@ -176,6 +239,7 @@ export class ModelConnectionOAuthService {
     const refreshToken = stringValue(tokens.refresh_token)
     const accountId = tokenClaim(tokens.id_token, accessToken, 'account')
     if (!accessToken || !refreshToken || !accountId) throw new Error('ChatGPT token exchange is incomplete')
+    if (session.status !== 'pending') return
     session.credentials = {
       kind: 'codex-oauth', accessToken, refreshToken,
       expiresAt: this.now() + (Number(tokens.expires_in) || 3600) * 1000,
@@ -187,35 +251,92 @@ export class ModelConnectionOAuthService {
   private async startGrok(input: ModelConnectionOAuthStartRequest): Promise<ModelConnectionOAuthStatus> {
     const fetcher = await this.fetchFor(input, 'grok-subscription')
     const discovery = await getJson(fetcher, `${GROK_ISSUER}/.well-known/openid-configuration`)
-    const authorizationEndpoint = stringValue(discovery.authorization_endpoint)
-    const tokenEndpoint = stringValue(discovery.token_endpoint)
-    if (!authorizationEndpoint || !tokenEndpoint) throw new Error('Grok OIDC discovery is incomplete')
+    const authorizationEndpoint = assertGrokEndpoint(
+      stringValue(discovery.authorization_endpoint),
+      'authorization_endpoint'
+    )
+    const tokenEndpoint = assertGrokEndpoint(
+      stringValue(discovery.token_endpoint),
+      'token_endpoint'
+    )
     const verifier = randomBytes(32).toString('base64url')
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     const state = randomBytes(32).toString('base64url')
     const nonce = randomBytes(16).toString('base64url')
     const session = this.createSession(input, { fetch: fetcher })
     const server = createServer((request, response) => {
-      const url = new URL(request.url ?? '/', 'http://127.0.0.1')
-      if (url.pathname !== '/callback') { response.writeHead(404).end('Not found'); return }
-      const code = url.searchParams.get('code')
-      if (!code || url.searchParams.get('state') !== state) {
-        response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('Invalid OAuth callback.')
+      if (request.method !== 'GET') {
+        response.writeHead(405, CALLBACK_HEADERS).end('Method not allowed.')
         return
       }
-      void this.exchangeGrok(session.grok!, code, session.fetch).then((credentials) => {
+      const grok = session.grok
+      if (!grok) {
+        response.writeHead(503, CALLBACK_HEADERS).end('OAuth callback not ready.')
+        return
+      }
+      const expectedHost = new URL(grok.redirectUri).host.toLowerCase()
+      const requestHost = request.headers.host?.trim().toLowerCase()
+      if (!requestHost || requestHost !== expectedHost) {
+        response.writeHead(400, CALLBACK_HEADERS).end('Invalid host.')
+        return
+      }
+      let url: URL
+      try {
+        url = new URL(request.url ?? '/', `http://${expectedHost}`)
+      } catch {
+        response.writeHead(400, CALLBACK_HEADERS).end('Invalid OAuth callback.')
+        return
+      }
+      if (url.pathname !== '/callback') {
+        response.writeHead(404, CALLBACK_HEADERS).end('Not found')
+        return
+      }
+      if (session.status !== 'pending' || this.now() >= session.expiresAt) {
+        if (session.status === 'pending' && this.now() >= session.expiresAt) {
+          this.finish(session, 'failed', 'OAuth session expired.')
+        }
+        response.writeHead(410, CALLBACK_HEADERS).end('OAuth session expired.')
+        return
+      }
+      const code = url.searchParams.get('code')
+      const returnedState = url.searchParams.get('state')
+      if (!code || !returnedState || !timingSafeTextEqual(returnedState, grok.state)) {
+        response.writeHead(400, CALLBACK_HEADERS).end('Invalid OAuth callback.')
+        return
+      }
+      if (grok.consumed || grok.exchanging) {
+        response.writeHead(409, CALLBACK_HEADERS).end('OAuth callback already used.')
+        return
+      }
+      grok.exchanging = true
+      grok.consumed = true
+      void this.exchangeGrok(grok, code, session.fetch).then((credentials) => {
+        grok.exchanging = false
+        if (session.status !== 'pending') {
+          response.writeHead(410, CALLBACK_HEADERS).end('OAuth session is no longer active.')
+          return
+        }
         session.credentials = credentials
-        response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
+        response.writeHead(200, CALLBACK_HEADERS)
           .end('Kun connected to Grok. You can close this page and return to the terminal.')
       }, (error) => {
-        session.message = safeError(error)
-        response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('Grok login failed.')
+        grok.exchanging = false
+        if (session.status === 'pending') {
+          this.finish(session, 'failed', safeError(error))
+        }
+        response.writeHead(400, CALLBACK_HEADERS).end('Grok login failed.')
       })
     })
-    const port = await listenLoopback(server)
+    let port: number
+    try {
+      port = await listenLoopback(server)
+    } catch (error) {
+      this.sessions.delete(session.id)
+      throw error
+    }
     const redirectUri = `http://127.0.0.1:${port}/callback`
     session.server = server
-    session.grok = { tokenEndpoint, redirectUri, verifier, state }
+    session.grok = { tokenEndpoint, redirectUri, verifier, state, consumed: false, exchanging: false }
     const params = new URLSearchParams({
       response_type: 'code', client_id: GROK_CLIENT_ID, redirect_uri: redirectUri,
       scope: GROK_SCOPES, code_challenge: challenge, code_challenge_method: 'S256',
@@ -248,6 +369,16 @@ export class ModelConnectionOAuthService {
   }
 
   private async commit(session: OAuthSession): Promise<void> {
+    if (session.commitPromise) return session.commitPromise
+    if ((!session.credentials && !session.claudeToken) || session.status !== 'pending') return
+    const run = this.commitOnce(session).finally(() => {
+      session.commitPromise = undefined
+    })
+    session.commitPromise = run
+    return run
+  }
+
+  private async commitOnce(session: OAuthSession): Promise<void> {
     if ((!session.credentials && !session.claudeToken) || session.status !== 'pending') return
     try {
       if (session.input.provider === 'claude') {
@@ -305,7 +436,9 @@ export class ModelConnectionOAuthService {
   }
 
   private finish(session: OAuthSession, status: OAuthSession['status'], message?: string): void {
+    if (session.status !== 'pending') return
     session.status = status
+    session.finishedAt = this.now()
     session.message = message
     session.credentials = undefined
     session.claudeToken = undefined
@@ -331,10 +464,27 @@ export class ModelConnectionOAuthService {
   }
 
   private expireSessions(): void {
-    for (const session of this.sessions.values()) {
-      if (session.status === 'pending' && this.now() >= session.expiresAt) {
-        this.finish(session, 'failed', 'OAuth session expired.')
+    const now = this.now()
+    const terminalIds: string[] = []
+    for (const [id, session] of this.sessions.entries()) {
+      if (session.status === 'pending') {
+        if (now >= session.expiresAt) {
+          this.finish(session, 'failed', 'OAuth session expired.')
+          this.sessions.delete(id)
+        }
+        continue
       }
+      const expired = now >= session.expiresAt ||
+        (session.finishedAt !== undefined && now - session.finishedAt >= TERMINAL_SESSION_TTL_MS)
+      if (expired) {
+        this.sessions.delete(id)
+      } else {
+        terminalIds.push(id)
+      }
+    }
+    const overflow = terminalIds.length - MAX_RETAINED_TERMINAL_SESSIONS
+    for (let index = 0; index < overflow; index += 1) {
+      this.sessions.delete(terminalIds[index]!)
     }
   }
 
@@ -382,17 +532,23 @@ async function listenLoopback(server: Server): Promise<number> {
 }
 
 async function getJson(fetchImpl: typeof fetch, url: string): Promise<Record<string, unknown>> {
-  const response = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) })
-  if (!response.ok) throw new Error(`OAuth request failed with HTTP ${response.status}`)
+  const response = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(15_000) })
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new Error(`OAuth request failed with HTTP ${response.status}`)
+  }
   return jsonObject(response)
 }
 
 async function postJson(fetchImpl: typeof fetch, url: string, body: Record<string, string>): Promise<Record<string, unknown>> {
   const response = await fetchImpl(url, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
     signal: AbortSignal.timeout(15_000)
   })
-  if (!response.ok) throw new Error(`OAuth request failed with HTTP ${response.status}`)
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new Error(`OAuth request failed with HTTP ${response.status}`)
+  }
   return jsonObject(response)
 }
 
@@ -404,18 +560,66 @@ async function postForm(
 ): Promise<Record<string, unknown>> {
   const response = await fetchImpl(url, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
     body: new URLSearchParams(body),
     signal: AbortSignal.timeout(15_000)
   })
-  if (!response.ok) throw new Error(`OAuth token exchange failed with HTTP ${response.status}`)
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new Error(`OAuth token exchange failed with HTTP ${response.status}`)
+  }
   return jsonObject(response)
 }
 
 async function jsonObject(response: Response): Promise<Record<string, unknown>> {
-  const value = await response.json() as unknown
+  const declared = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > MAX_OAUTH_RESPONSE_BYTES) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new Error('OAuth response exceeds maximum allowed size')
+  }
+  if (!response.body) throw new Error('OAuth response was not an object')
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const next = await reader.read()
+      if (next.done) break
+      total += next.value.byteLength
+      if (total > MAX_OAUTH_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => undefined)
+        throw new Error('OAuth response exceeds maximum allowed size')
+      }
+      chunks.push(next.value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const value = JSON.parse(Buffer.concat(chunks, total).toString('utf8')) as unknown
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('OAuth response was not an object')
   return value as Record<string, unknown>
+}
+
+function assertGrokEndpoint(raw: string | undefined, label: string): string {
+  if (!raw) throw new Error('Grok OIDC discovery is incomplete')
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error(`Grok OIDC ${label} is invalid`)
+  }
+  if (url.protocol !== 'https:' || url.origin !== GROK_ISSUER || url.username || url.password || url.hash) {
+    throw new Error(`Grok OIDC ${label} must use ${GROK_ISSUER}`)
+  }
+  return url.toString()
+}
+
+function timingSafeTextEqual(left: string, right: string): boolean {
+  const leftBytes = Buffer.from(left, 'utf8')
+  const rightBytes = Buffer.from(right, 'utf8')
+  if (leftBytes.byteLength !== rightBytes.byteLength) return false
+  return timingSafeEqual(leftBytes, rightBytes)
 }
 
 function stringValue(value: unknown): string | undefined {
@@ -446,16 +650,23 @@ function decodeJwt(token: string | undefined): Record<string, unknown> | undefin
   catch { return undefined }
 }
 
-function parsePastedCode(value: string): { code: string; state?: string } {
+function parsePastedCode(value: string): { code: string; state?: string; isCallbackUrl: boolean } {
   const trimmed = value.trim()
-  if (/^https?:\/\//iu.test(trimmed)) {
-    const url = new URL(trimmed)
+  if (trimmed.includes('://') || trimmed.includes('?')) {
+    let url: URL
+    try {
+      url = trimmed.includes('://')
+        ? new URL(trimmed)
+        : new URL(trimmed.startsWith('?') || trimmed.startsWith('/') ? trimmed : `/${trimmed}`, 'http://127.0.0.1')
+    } catch {
+      throw new Error('Callback URL is invalid')
+    }
     const code = url.searchParams.get('code')
     if (!code) throw new Error('Callback URL does not contain an authorization code')
-    return { code, state: url.searchParams.get('state') ?? undefined }
+    return { code, state: url.searchParams.get('state') ?? undefined, isCallbackUrl: true }
   }
   if (!trimmed) throw new Error('Authorization code is required')
-  return { code: trimmed }
+  return { code: trimmed, isCallbackUrl: false }
 }
 
 function safeError(error: unknown): string {

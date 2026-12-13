@@ -2,7 +2,9 @@
 import { act, createElement as h } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mountDesktop, organization, today } from './desktop-test-fixture'
+import { mountDesktop, organization, slots, tasks, today } from './desktop-test-fixture'
+import { DesktopNoteSurface, type DesktopHostProps } from './host/desktop-host'
+import { toBatchTask } from './host/task-batch'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -67,7 +69,7 @@ describe('DailyNotesDesktop', () => {
     await click(button('Completed', sidebar()))
     expect(rows()).toEqual(['Done task'])
     await click(button('Work', sidebar()))
-    expect(sidebar().textContent).not.toContain('Roadmap')
+    expect(button('Roadmap', sidebar()).closest('[hidden]')).not.toBeNull()
   })
 
   it('uses tag intersection across lists, shows no results, and clearing does not write', async () => {
@@ -306,7 +308,7 @@ describe('DailyNotesDesktop', () => {
 
   it('changes date order only in the view and renders quick-note collapse only when wired in expanded layouts', async () => {
     const { onChange, onAdd, rerender } = await mountDesktop(root, { initialScope: { kind: 'all' } })
-    expect(host.textContent).not.toContain('Collapse to Quick Note')
+    expect(host.querySelector('[aria-label="Collapse to Quick Note"]')).toBeNull()
     const sort = button('By date', main())
     expect(rows()).toEqual(['Review mockup', 'Legacy task', 'Compile notes', 'Outside this week', 'Done task'])
     await click(sort)
@@ -324,6 +326,137 @@ describe('DailyNotesDesktop', () => {
     await rerender({ onCollapseToQuickNote, layout: 'medium' })
     await click(button('Collapse to Quick Note'))
     expect(onCollapseToQuickNote).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the wide inspector mounted with or without a selection and groups Today by completion', async () => {
+    await mountDesktop(root, { tasks: [...tasks, { ...tasks[4]!, id: 'done-today', day: today, text: 'Done today' }] })
+    const rail = one('.dnt-inspector')
+    expect(rail.textContent).toContain('Select a task to see its details.')
+    const [pending, completed] = main().querySelectorAll<HTMLElement>('.dnt-date-section')
+    expect(pending?.textContent).toContain('To do')
+    expect(pending?.textContent).toContain('1 of 3 completed')
+    expect(completed?.textContent).toContain('Done today')
+    expect(pending?.textContent).not.toContain('Done today')
+    await click(one('[data-task-id="review"]'))
+    expect(one('.dnt-inspector')).toBe(rail)
+    expect(rail.querySelector('[data-detail-id="review"]')).not.toBeNull()
+    await click(button('Close', rail))
+    expect(one('.dnt-inspector')).toBe(rail)
+    expect(rail.textContent).toContain('Select a task to see its details.')
+    const toggle = button('Task navigation')
+    await click(toggle)
+    expect(sidebar().hidden).toBe(true)
+    expect(one('.dnt-inspector')).toBe(rail)
+    await click(toggle)
+    expect(sidebar().hidden).toBe(false)
+  })
+
+  it('shows full Today progress even when no tasks are left to do', async () => {
+    await mountDesktop(root, { tasks: [{ ...tasks[0]!, done: true }] })
+    expect(main().querySelector('.dnt-section-progress')?.textContent).toBe('1 of 1 completed')
+  })
+
+  it('links to earlier open tasks without mutating them', async () => {
+    const { onChange, onToggle } = await mountDesktop(root, {
+      tasks: [...tasks, { ...tasks[4]!, id: 'earlier-open', done: false, text: 'Earlier open task' }]
+    })
+    expect(main().textContent).toContain('1 open task from earlier days')
+    await click(button('View earlier tasks'))
+    expect(rows()).toEqual(['Earlier open task'])
+    expect(document.activeElement).toBe(main().querySelector('h1'))
+    expect(main().querySelector('.dnt-add')).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+    expect(onToggle).not.toHaveBeenCalled()
+  })
+
+  it('lets the user write the next draft while saving and ignores duplicate submits', async () => {
+    const { onAdd } = await mountDesktop(root)
+    let finish!: (saved: boolean) => void
+    onAdd.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const input = one<HTMLInputElement>('.dnt-add input')
+    const submit = button('Add task', main())
+    await type(input, '  First task  ')
+    await click(submit)
+    expect(document.activeElement).toBe(input)
+    expect(input.disabled || input.readOnly).toBe(false)
+    expect(submit.disabled).toBe(true)
+    await type(input, 'Next task')
+    await act(async () => { input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    expect(onAdd).toHaveBeenCalledExactlyOnceWith({ title: 'First task', day: today, listId: null })
+    await act(async () => { finish(true) })
+    expect(input.value).toBe('Next task')
+    expect(submit.disabled).toBe(false)
+    await click(submit)
+    expect(onAdd).toHaveBeenLastCalledWith({ title: 'Next task', day: today, listId: null })
+    expect(input.value).toBe('')
+  })
+
+  it('ignores IME confirmation and retains a draft after a rejected note write', async () => {
+    const { onAdd } = await mountDesktop(root)
+    onAdd.mockRejectedValueOnce(new Error('write failed'))
+    const input = one<HTMLInputElement>('.dnt-add input')
+    await type(input, '新待办')
+    act(() => { input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })) })
+    const confirm = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true })
+    act(() => { input.dispatchEvent(confirm) })
+    expect(confirm.defaultPrevented).toBe(true)
+    expect(onAdd).not.toHaveBeenCalled()
+    act(() => { input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })) })
+    const legacyConfirm = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true })
+    act(() => { input.dispatchEvent(legacyConfirm) })
+    expect(legacyConfirm.defaultPrevented).toBe(true)
+    expect(onAdd).not.toHaveBeenCalled()
+    await click(button('Add task', main()))
+    expect(onAdd).toHaveBeenCalledOnce()
+    expect(input.value).toBe('新待办')
+    expect(one('.dnt-error').textContent).toBe('Could not save the change. Try again.')
+  })
+
+  it('keeps a saved task in Inbox when filing fails and does not retain its submitted draft', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1180 } as DOMRect)
+    const noteTask = { taskId: 'new-task', line: 0, parentLine: null, indent: 0, text: 'Saved task', done: false, quadrant: null }
+    let markdown = ''
+    const addTask = vi.fn<DesktopHostProps['operations']['addTask']>().mockResolvedValueOnce(null).mockImplementation(async () => {
+      markdown = '- [ ] Saved task'
+      return toBatchTask(today, noteTask)
+    })
+    const mutateOrganization = vi.fn().mockResolvedValue({ status: 'rejected', code: 'list-not-found' })
+    const hostProps: DesktopHostProps = {
+      locale: 'en-US', today, selected: '2026-11-29', surface: 'window', identity: 'test-scope',
+      days: [], loading: false, viewMode: 'page', dateLabel: today, chrome: {},
+      cloud: { status: null, capabilities: {} },
+      organizationBridge: {
+        readOrganization: async () => ({ ...organization, revision: 1 }), mutateOrganization
+      },
+      readNote: async day => ({ markdown: day === today ? markdown : '', revision: 'note-1' }),
+      canWriteDay: () => true,
+      parseTasks: value => value ? [noteTask] : [],
+      slots: { ...slots, renderCompact: () => null },
+      operations: { addTask, toggleTask: async () => true, changeQuadrant: async () => true,
+        changeView: async () => true, beforeResize: async () => true, pinned: false, canPin: false, canDock: false }
+    }
+    await act(async () => { root.render(h(DesktopNoteSurface, hostProps)) })
+    await click(button('Roadmap', sidebar()))
+    const input = one<HTMLInputElement>('.dnt-add input')
+    await type(input, 'Saved task')
+    const submit = button('Add task', main())
+    await click(submit)
+    expect(input.value).toBe('Saved task')
+    expect(one('.dnt-error').textContent).toBe('Could not save the change. Try again.')
+    expect(mutateOrganization).not.toHaveBeenCalled()
+
+    await click(submit)
+    expect(addTask).toHaveBeenCalledTimes(2)
+    expect(addTask).toHaveBeenLastCalledWith({ title: 'Saved task', day: today, listId: 'roadmap' })
+    expect(mutateOrganization).toHaveBeenCalledWith(expect.objectContaining({
+      mutation: { kind: 'set-task-organization', taskId: 'new-task', listId: 'roadmap' }
+    }))
+    expect(input.value).toBe('')
+    expect(one('.dnt-error').textContent).toBe('Task saved to Inbox. It could not be added to the selected list.')
+    await act(async () => { input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    expect(addTask).toHaveBeenCalledTimes(2)
+    await click(button('Inbox', sidebar()))
+    expect(rows()).toEqual(['Saved task'])
   })
 
   it('keeps host quick-add, check, quadrant and calendar slots connected', async () => {

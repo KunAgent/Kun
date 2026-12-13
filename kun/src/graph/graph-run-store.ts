@@ -10,7 +10,6 @@ import {
   GraphDomainEventV1Schema,
   GraphEventEnvelopeV1Schema,
   GraphRunIdSchema,
-  GraphRunV1Schema,
   type GraphCommandResultV1,
   type GraphDomainEventV1,
   type GraphEventEnvelopeV1,

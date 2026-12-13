@@ -6,6 +6,7 @@ import type { ModelCapabilityMetadata } from '../../contracts/capabilities.js'
 import type { ModelRoutePoolConfig } from '../../contracts/model-route-pool.js'
 import { LOCAL_MODEL_GATEWAY_PROVIDER_ID } from '../../contracts/model-route-pool.js'
 import type { ModelClient, ModelRequest, ModelStreamChunk } from '../../ports/model-client.js'
+import { kunUltraMode } from '../../ports/model-client.js'
 import { RoutePoolHealthStore, RoutePoolModelClient } from './route-pool-model-client.js'
 
 const capability = (model: string): ModelCapabilityMetadata => ({
@@ -68,6 +69,27 @@ class FakeDirect implements ModelClient {
 }
 
 describe('RoutePoolModelClient', () => {
+  it('resolves Kun Ultra against each actual failover member and respects a configured effort pin', async () => {
+    const seen: ModelRequest[] = []
+    const route = pool()
+    route.targets[1]!.effort = 'low'
+    const direct = new FakeDirect((input) => {
+      seen.push(input)
+      return input.providerId === 'provider-b' ? successfulChunks() : [
+        { kind: 'error', message: 'limited', failure: { category: 'rate_limit', httpStatus: 429, failoverAllowed: true } }
+      ]
+    })
+    const client = new RoutePoolModelClient(direct, [route], (id) => ({ ...capability(id),
+      parallelTools: id === 'kimi', reasoning: { supportedEfforts: id === 'kimi' ? ['medium', 'high'] : ['low', 'xhigh'],
+        defaultEffort: 'low', requestProtocol: 'openai-responses' } }))
+    await drain(client.stream(request({ [kunUltraMode]: { allowParallelTools: true }, reasoningEffort: 'max',
+      parallelToolCalls: true, tools: [{ name: 'read', description: 'Read a file', inputSchema: { type: 'object' } }] })))
+    expect(seen.map((member) => [member.providerId, member.reasoningEffort, member.parallelToolCalls])).toEqual([
+      ['provider-a', 'high', true], ['provider-b', 'low', undefined]
+    ])
+    expect(seen.every((member) => member[kunUltraMode] === undefined)).toBe(true)
+  })
+
   it('fails over before content and attributes the selected target', async () => {
     const direct = new FakeDirect((input) => input.providerId === 'provider-a'
       ? [

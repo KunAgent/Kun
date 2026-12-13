@@ -1,68 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ChatBlock, NormalizedThread, ToolBlock } from '../../agent/types'
 import { useChatStore } from '../../store/chat-store'
-import {
-  ConversationTurn,
-  MessageTimeline,
-  TimelineRuntimeError,
-  liveTurnProgressClass,
-  timelineBottomPaddingClass,
-  resultPreviewSourcesForTurn,
-  summarizeToolBlock,
-  timelineTurnIsProcessing
-} from './MessageTimeline'
+import { ConversationTurn, resultPreviewSourcesForTurn } from './MessageTimeline'
 import {
   GeneratedFilesPanel,
   MessageBubble,
-  generatedMediaScrollAvailability,
-  turnMetricsLabel
+  generatedMediaScrollAvailability
 } from './message-timeline-bubbles'
-import {
-  describeProcessSection,
-  ProcessSectionRow,
-  groupProcessSections,
-  summarizeProcessWork
-} from './message-timeline-process'
-import {
-  TimelineFilePreviewWorkspaceProvider,
-  timelineFilePreviewWorkspaceRoot,
-  useTimelineFilePreviewWorkspaceRoot
-} from './timeline-file-preview-workspace'
-import { readGeneratedWorkspaceImagePreview } from './generated-media-preview'
-
-const labels: Record<string, string> = {
-  toolActionCommand: 'Ran command',
-  toolBuiltinRead: 'Read',
-  toolBuiltinWrite: 'Write',
-  toolBuiltinEdit: 'Edit',
-  toolBuiltinGrep: 'Search',
-  toolBuiltinFind: 'Find',
-  toolBuiltinLs: 'List',
-  toolBuiltinBash: 'Bash',
-  toolBuiltinBackgroundShell: 'Background shell',
-  toolActionBackgroundShellRead: 'Read background shell',
-  toolActionBackgroundShellList: 'List background shells',
-  workingToolAction: 'Working {{action}}',
-  thinkingNow: 'Thinking…',
-  turnMetricsTtft: 'Avg TTFT {{value}}',
-  turnMetricsTps: 'Avg {{value}} tok/s',
-  groupReadFiles: 'Read {{count}} files',
-  groupReadFile: 'Read 1 file',
-  groupSearched: 'Searched {{count}} times',
-  groupSearchedOnce: 'Searched once',
-  groupEditedFiles: 'Edited {{count}} files',
-  groupEditedFile: 'Edited 1 file',
-  groupRanCommands: 'Ran {{count}} commands',
-  groupRanCommand: 'Ran 1 command'
-}
-
-const t = (key: string, opts?: Record<string, unknown>) =>
-  (labels[key] ?? (key === 'toolActionCommand' ? 'Ran command' : key)).replace(
-    /\{\{(\w+)\}\}/g,
-    (_match, name: string) => String(opts?.[name] ?? '')
-  )
+import { ProcessSectionRow, groupProcessSections } from './message-timeline-process'
 
 const activeThread: NormalizedThread = {
   id: 'thr_1',
@@ -585,7 +532,9 @@ describe('MessageTimeline Kun runtime metadata smoke', () => {
 
     expect(html).toContain('data-generated-document-card="true"')
     expect(html).toContain('summary.docx')
-    expect(html).toContain('data-generated-document-all="true"')
+    expect(html).toContain('data-turn-artifacts="2"')
+    expect(html.indexOf('The report is ready.')).toBeLessThan(html.indexOf('data-turn-artifacts'))
+    expect(html).not.toContain('data-generated-document-all="true"')
     expect(html).toContain('data-generated-media-carousel')
     expect(html).toContain('chart.png')
   })

@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
-import { ChevronRight, Focus } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
+import { KubaiFocus as Focus } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { kunWardrobeRules } from '@shared/rooms-api'
 import { useChatStore } from '../../store/chat-store'
@@ -82,12 +83,10 @@ export function SidebarKunStatus({ onOpen = toggleWardrobePage }: { onOpen?: () 
   )
 }
 
-/**
- * Focus mode uses a label and track without a redundant icon. Narrow footer bars
- * replace both with one icon; the accessible switch name and state stay intact.
- */
-export function SidebarFocusModeSwitch({ enabled, onChange }: {
+/** The account dock shortens the label but always keeps the track in place. */
+export function SidebarFocusModeSwitch({ enabled, onChange, dock = false }: {
   enabled: boolean
+  dock?: boolean
   onChange: (enabled: boolean) => void
 }): ReactElement {
   const { t } = useTranslation('common')
@@ -102,7 +101,8 @@ export function SidebarFocusModeSwitch({ enabled, onChange }: {
       onClick={() => onChange(!enabled)}
       className="ds-focus-mode-switch"
     >
-      <Focus className="ds-focus-mode-switch-icon" strokeWidth={1.8} aria-hidden="true" />
+      {dock ? <span className="ds-focus-mode-switch-long">{t('whatsNewFocusTag')}</span>
+        : <Focus className="ds-focus-mode-switch-icon" strokeWidth={1.8} aria-hidden="true" />}
       <span className="ds-focus-mode-switch-label">{t('focusMode')}</span>
       <span className="ds-focus-mode-switch-track" aria-hidden="true">
         <span className="ds-focus-mode-switch-thumb" />

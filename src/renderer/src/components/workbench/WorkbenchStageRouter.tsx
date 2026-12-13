@@ -13,6 +13,7 @@ import { closeWardrobePage } from '../wardrobe/wardrobe-route'
 import { useArtifactLibraryStore } from '../../artifacts/artifact-library-store'
 import { WorkTabStrip } from '../write/WorkTabStrip'
 import { useComposerDraftText } from '../../store/composer-draft-store'
+import { AgentChatStage, WorkPaperHost, WriteWorkspaceView } from './workbench-mode-stages'
 import '../write/work-tabs.css'
 
 const PluginMarketplaceView = lazy(() =>
@@ -29,15 +30,6 @@ const WorkflowView = lazy(() =>
 )
 const WorkflowRunPanel = lazy(() =>
   import('../workflow/WorkflowRunPanel').then((module) => ({ default: module.WorkflowRunPanel }))
-)
-const WriteWorkspaceView = lazy(() =>
-  import('../write/WriteWorkspaceView').then((module) => ({ default: module.WriteWorkspaceView }))
-)
-const WorkPaperHost = lazy(() =>
-  import('../write/WorkPaperHost').then((module) => ({ default: module.WorkPaperHost }))
-)
-const AgentChatStage = lazy(() =>
-  import('../rooms/AgentChatStage').then((module) => ({ default: module.AgentChatStage }))
 )
 const AgentChatPickerHost = lazy(() =>
   import('../rooms/AgentChatPickerHost').then((module) => ({ default: module.AgentChatPickerHost }))

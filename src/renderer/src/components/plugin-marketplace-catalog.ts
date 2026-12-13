@@ -8,6 +8,7 @@ import {
   GUI_SCHEDULE_MCP_SERVER_ID,
   buildMcpConfig,
   buildRemoteMcpConfig,
+  buildRemoteMcpServer,
   isJsonRecord,
   mcpConfigHasServer,
   mcpServerDescription,
@@ -187,11 +188,6 @@ export function overlaySystemManagedMcpDiagnostics(
   })
 }
 
-export function skillNameLooksValid(raw: string): boolean {
-  const value = raw.trim()
-  return !!value && value !== '.' && value !== '..' && !/[\\/]/.test(value)
-}
-
 export const RECOMMENDED_ITEMS: MarketplaceItem[] = [
   {
     id: GUI_SCHEDULE_MCP_SERVER_ID,
@@ -318,6 +314,19 @@ export const RECOMMENDED_ITEMS: MarketplaceItem[] = [
         { env: { BRAVE_API_KEY: '' } }
       ),
     supplyChain: { source: 'mcp', packageName: '@modelcontextprotocol/server-brave-search', version: '0.6.2', permissions: ['command', 'network', 'secret'] }
+  },
+  {
+    id: 'x-api',
+    kind: 'mcp',
+    categories: ['search'],
+    titleKey: 'pluginMcpXApiTitle',
+    descriptionKey: 'pluginMcpXApiDesc',
+    mcpHeaderHintKey: 'pluginMcpXApiHeaderHint',
+    group: 'recommended',
+    mcpConfig: () => ({ servers: {
+      'x-api': { ...buildRemoteMcpServer('https://api.x.com/mcp?read_only=true'), headers: { Authorization: '' }, enabled: false }
+    } }),
+    supplyChain: { source: 'remote-mcp', permissions: ['network', 'secret'] }
   },
   {
     id: 'code-review',

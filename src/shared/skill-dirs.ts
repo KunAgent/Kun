@@ -38,12 +38,3 @@ export const COMMON_GLOBAL_SKILL_DIRS: readonly CommonSkillDir[] = [
   { id: 'global-deepseek', scope: 'global', relativePath: '.kun/skills', labelKey: 'pluginSkillRootGlobalDeepseek' }
 ]
 
-/**
- * All common skill directory conventions, project roots first. This is the
- * single source of truth shared by backend discovery (`skill-service`) and the
- * settings UI so the two never drift.
- */
-export const COMMON_SKILL_DIRS: readonly CommonSkillDir[] = [
-  ...COMMON_WORKSPACE_SKILL_DIRS,
-  ...COMMON_GLOBAL_SKILL_DIRS
-]

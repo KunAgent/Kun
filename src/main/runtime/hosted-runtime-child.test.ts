@@ -1,11 +1,18 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { isNativeServiceManagerChild } from '../../../kun/src/manager/manager-launch.js'
 import {
+  confirmHostedRuntimeStartup,
   extractServeCliArgs,
   isHostedRuntimeChild,
   stopHostedRuntimeChild,
   tryLaunchHostedRuntimeInManager
 } from './hosted-runtime-child'
+import { waitForKunStartup } from './kun-runtime-health-monitor'
+
+vi.mock('../../../kun/src/manager/manager-launch.js', () => ({
+  isNativeServiceManagerChild: vi.fn(() => false)
+}))
 
 function fakeManagerChild() {
   const sent: Array<Record<string, unknown>> = []
@@ -31,6 +38,7 @@ function fakeManagerChild() {
 describe('hosted-runtime-child', () => {
   const prevFlag = process.env.KUN_CONSOLIDATED_RUNTIME
   afterEach(() => {
+    vi.useRealTimers()
     if (prevFlag === undefined) delete process.env.KUN_CONSOLIDATED_RUNTIME
     else process.env.KUN_CONSOLIDATED_RUNTIME = prevFlag
   })
@@ -59,6 +67,93 @@ describe('hosted-runtime-child', () => {
       launchArgs: ['entry.js', 'serve', '--port', '4096'],
       env: {}
     })).toBeNull()
+  })
+
+  it('uses the separate Runtime path for a native Manager with live IPC', () => {
+    const { emitter, sent } = fakeManagerChild()
+    vi.mocked(isNativeServiceManagerChild).mockReturnValueOnce(true)
+    expect(tryLaunchHostedRuntimeInManager({
+      binaryPath: '', hasManagerBinding: true, managerChild: emitter as never,
+      launchArgs: ['entry.js', 'serve'], env: {}
+    })).toBeNull()
+    expect(sent).toEqual([])
+  })
+
+  it('keeps ownership across a delayed start ACK only for this registered GUI launch', async () => {
+    vi.useFakeTimers()
+    const { emitter, sent } = fakeManagerChild()
+    const child = tryLaunchHostedRuntimeInManager({ binaryPath: '', hasManagerBinding: true,
+      managerChild: emitter as never, launchArgs: ['entry.js', 'serve'], env: {} })!
+    const { requestId, instanceId } = sent[0]
+    expect(instanceId).toEqual(expect.any(String))
+    const exact = { instanceId: String(instanceId), pid: emitter.pid, port: 4096, clientOwnerKind: 'gui' }
+    for (const wrong of [null, { ...exact, instanceId: 'previous' }, { ...exact, pid: 1 },
+      { ...exact, port: 4097 }, { ...exact, clientOwnerKind: 'tui' }]) {
+      await expect(confirmHostedRuntimeStartup(child, 4096, async () => wrong)).resolves.toBe(false)
+    }
+    const ready = waitForKunStartup(child, 4096, { healthPollMs: 100, timeoutMs: 5_000,
+      probeHealth: (port) => confirmHostedRuntimeStartup(child, port, async () => exact) })
+    const exit = vi.fn()
+    child.on('exit', exit)
+    await vi.advanceTimersByTimeAsync(100)
+    await ready
+    await vi.advanceTimersByTimeAsync(65_000)
+    expect(exit).not.toHaveBeenCalled()
+    emitter.emit('message', { type: 'kun-hosted-runtime-started', requestId, pid: emitter.pid, startupInfo: { port: 4096 } })
+    await expect(confirmHostedRuntimeStartup(child, 4096, async () => null)).resolves.toBe(true)
+    emitter.emit('exit', null, 'SIGTERM')
+    expect(exit).toHaveBeenCalledExactlyOnceWith(null, 'SIGTERM')
+    expect(emitter.listenerCount('message')).toBe(0)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('keeps the startup deadline and consumes a late confirmed stop without leaking a child', async () => {
+    vi.useFakeTimers()
+    const { emitter, sent } = fakeManagerChild()
+    const child = tryLaunchHostedRuntimeInManager({ binaryPath: '', hasManagerBinding: true,
+      managerChild: emitter as never, launchArgs: ['entry.js', 'serve'], env: {} })!
+    const timedOut = expect(waitForKunStartup(child, 4096, { timeoutMs: 1_000,
+      probeHealth: (port) => confirmHostedRuntimeStartup(child, port, async () => null) })).rejects.toThrow('within 1000ms')
+    await vi.advanceTimersByTimeAsync(1_000)
+    await timedOut
+    const late = expect(stopHostedRuntimeChild(child, 500)).rejects.toThrow('timed out')
+    await vi.advanceTimersByTimeAsync(2_500)
+    await late
+    expect(child.exitCode).toBeNull()
+    emitter.emit('message', { type: 'kun-hosted-runtime-stopped', requestId: sent[1].requestId })
+    expect(child.exitCode).toBe(0)
+    expect(emitter.listenerCount('message')).toBe(0)
+  })
+
+  it('propagates an explicit launch failure but ignores a reply for another request', () => {
+    const { emitter, sent } = fakeManagerChild()
+    const child = tryLaunchHostedRuntimeInManager({ binaryPath: '', hasManagerBinding: true,
+      managerChild: emitter as never, launchArgs: ['entry.js', 'serve'], env: {} })!
+    const failure = { type: 'kun-hosted-runtime-error', message: 'ENOSPC' }
+    emitter.emit('message', { ...failure, requestId: -1 })
+    expect(child.exitCode).toBeNull()
+    emitter.emit('message', { ...failure, requestId: sent[0].requestId })
+    expect(child.exitCode).toBe(1)
+    expect(emitter.listenerCount('message')).toBe(0)
+  })
+
+  it('keeps the hosted child alive and retries when cleanup is not confirmed', async () => {
+    const { emitter, sent } = fakeManagerChild()
+    const child = tryLaunchHostedRuntimeInManager({
+      binaryPath: '', hasManagerBinding: true, managerChild: emitter as never,
+      launchArgs: ['entry.js', 'serve'], env: {}
+    })!
+    const exit = vi.fn()
+    child.on('exit', exit)
+    emitter.emit('message', { type: 'kun-hosted-runtime-started', requestId: sent[0].requestId, startupInfo: {} })
+    const first = stopHostedRuntimeChild(child)
+    emitter.emit('message', { type: 'kun-hosted-runtime-error', requestId: sent[1].requestId, message: 'cleanup pending' })
+    await expect(first).rejects.toThrow('cleanup pending')
+    expect(exit).not.toHaveBeenCalled()
+    const retry = stopHostedRuntimeChild(child)
+    emitter.emit('message', { type: 'kun-hosted-runtime-stopped', requestId: sent[2].requestId })
+    await expect(retry).resolves.toBe(true)
+    expect(exit).toHaveBeenCalledWith(0, null)
   })
 
   it('forwards ready marker and stops hosted runtime without killing the manager', async () => {

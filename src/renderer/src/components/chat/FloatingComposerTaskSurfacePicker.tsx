@@ -8,7 +8,8 @@ import {
   type ReactElement
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Code2, Palette, type LucideIcon } from 'lucide-react'
+import { Check, ChevronDown, Palette, type LucideIcon } from 'lucide-react'
+import { KubaiCode as Code2 } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 
 export type ComposerTaskSurface = 'code' | 'design'

@@ -10,6 +10,7 @@ import {
 } from '../../../kun/src/manager/manager-client.js'
 import { waitForPidExit } from '../kun-process-ports'
 import { stopSharedRuntimeForReplacement } from './kun-serve-replacement'
+import { isRecord } from '../../../kun/src/shared/value-utils'
 
 const HANDOFF_PROBE_ATTEMPTS = 3
 const HANDOFF_PROBE_TIMEOUT_MS = 3_000
@@ -141,6 +142,3 @@ function parseNonnegativeInteger(value: string | null): number | undefined {
   return Number.isSafeInteger(parsed) ? parsed : undefined
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
-import { Feather, Shirt, Sparkles } from 'lucide-react'
+import { Feather } from 'lucide-react'
+import { KubaiShirt as Shirt, KubaiSparkles as Sparkles } from '../icons/kubai-main-icons'
 import { useTranslation } from 'react-i18next'
 import { kunWardrobeRules, kunWardrobeProgress, type KunWardrobeDrop } from '@shared/rooms-api'
 import { WardrobeBottleIcon } from './RoomWardrobeBottle'

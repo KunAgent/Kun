@@ -310,7 +310,7 @@ export function PaperVenuePane({
 
       <ul className="space-y-2">
         {visible.map((item) => (
-          <VenueRow key={item.coolId} item={item} workspaceRoot={workspaceRoot} t={t} />
+          <VenueRow key={item.coolId} item={item} venue={discover.venue} workspaceRoot={workspaceRoot} t={t} />
         ))}
       </ul>
 
@@ -398,10 +398,12 @@ function LinkChip({ label, url, icon }: { label: string; url: string; icon?: Rea
 
 function VenueRow({
   item,
+  venue,
   workspaceRoot,
   t
 }: {
   item: PaperVenueItem
+  venue: string
   workspaceRoot: string
   t: Translate
 }): ReactElement {
@@ -420,7 +422,20 @@ function VenueRow({
             </p>
           ) : null}
         </div>
-        <ImportButton input={item.coolId} workspaceRoot={workspaceRoot} t={t} />
+        <ImportButton
+          input={item.coolId}
+          meta={{
+            title: item.title,
+            authors: item.authors,
+            abstract: item.abstract,
+            year: venue.match(/\b(?:19|20)\d{2}\b/)?.[0],
+            coolId: item.coolId,
+            pdfUrl: item.pdfUrl,
+            sourceUrl: item.sourceUrl
+          }}
+          workspaceRoot={workspaceRoot}
+          t={t}
+        />
       </div>
       {item.abstract ? <ExpandableAbstract text={item.abstract} /> : null}
       <div className="mt-2 flex flex-wrap items-center gap-1.5">

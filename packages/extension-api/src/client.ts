@@ -30,29 +30,21 @@ import {
 } from './agent.js'
 import {
   JsonObjectSchema,
-  JsonValueSchema,
-  LocalIdSchema,
   type JsonObject,
   type JsonValue
 } from './common.js'
 import { ExtensionApiError } from './errors.js'
 import {
-  ComposerContextAttachmentRequestSchema,
-  ComposerContextAttachmentSchema
-} from './composer-context.js'
-import {
   JobCancelRequestSchema,
   JobCancellationResultSchema,
   JobEventNotificationSchema,
-  JobEventSchema,
   JobGetRequestSchema,
   JobListRequestSchema,
   JobPageSchema,
   JobSnapshotSchema,
   JobSubscribeRequestSchema,
   JobSubscriptionResponseSchema,
-  type JobEvent,
-  type JobSnapshot
+  type JobEvent
 } from './jobs.js'
 import {
   DisposableStore,
@@ -63,7 +55,6 @@ import {
 } from './lifecycle.js'
 import {
   ModelProviderDeclarationSchema,
-  ModelProviderRequestSchema,
   ProviderStatusSchema
 } from './providers.js'
 import {
@@ -102,9 +93,7 @@ import {
   HostMessageSchema,
   ConfigurationChangeEventSchema,
   LocaleSchema,
-  NetworkRequestSchema,
   NetworkResponseSchema,
-  NotificationOptionsSchema,
   ThemeSchema,
   WorkspaceFileSchema,
   type AgentApi,
@@ -118,7 +107,6 @@ import {
   type MediaApi,
   type ModelProvidersApi,
   type NetworkApi,
-  type ScopedStorageApi,
   type SecretStorageApi,
   type StorageApi,
   type ThreadsApi,
@@ -130,7 +118,6 @@ import {
   ExtensionToolDeclarationSchema,
   ToolInvocationSchema,
   ToolResultSchema,
-  type CancellationToken,
   type ExtensionToolHandler
 } from './tools.js'
 
@@ -142,8 +129,16 @@ import {
   appendBoundedAgentEvent,
   appendBoundedJobEvent,
   cancellationFromContext,
+  createCommandsApi,
+  createConfigurationApi,
+  createNetworkApi,
+  createRoomsApi,
+  createSecretStorageApi,
+  createStorageApi,
+  createUiApi,
   mergeAgentEvents,
   mergeJobEvents,
+  registerProvider,
   requestParsed,
   toWire,
   updateJobSubscriptionState,
@@ -153,16 +148,6 @@ import {
   MAX_ORPHAN_AGENT_SUBSCRIPTIONS,
   MAX_ORPHAN_JOB_SUBSCRIPTIONS
 } from './client-internals.js'
-import {
-  createCommandsApi,
-  createConfigurationApi,
-  createNetworkApi,
-  createSecretStorageApi,
-  createStorageApi,
-  createUiApi
-} from './client-ui-apis.js'
-import { registerProvider } from './client-provider-registration.js'
-import { createRoomsApi } from './client-rooms-api.js'
 import type { RoomsApi } from './rooms.js'
 
 export class ExtensionHostClient implements Disposable {
@@ -611,7 +596,6 @@ export class ExtensionHostClient implements Disposable {
       list: (path = '.') => requestParsed(transport, 'workspace.list', { path }, z.array(JsonObjectSchema))
     }
   }
-
 
   #handleNotification(method: string, params: JsonValue | undefined): void {
     try {

@@ -6,7 +6,6 @@ import { normalizePath } from '../../../write/write-workspace-store-helpers'
  * a root/group not present is expanded by default.
  */
 
-const WORKSPACES_KEY = 'kun.paper.sidebar.collapsedWorkspaces'
 const GROUPS_KEY = 'kun.paper.sidebar.collapsedGroups'
 
 function readStringSet(raw: string | null): Set<string> {
@@ -24,19 +23,6 @@ function write(key: string, value: unknown): void {
   } catch {
     // Storage unavailable: collapse state lasts for this session only.
   }
-}
-
-/** Workspace roots the user collapsed. */
-export function readCollapsedWorkspaces(): ReadonlySet<string> {
-  try {
-    return readStringSet(window.localStorage.getItem(WORKSPACES_KEY))
-  } catch {
-    return new Set()
-  }
-}
-
-export function writeCollapsedWorkspaces(collapsed: ReadonlySet<string>): void {
-  write(WORKSPACES_KEY, [...collapsed])
 }
 
 /** Collapsed group names inside `libraryRoot`. */

@@ -1,6 +1,7 @@
 import { Loader2, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import { settingsButtonClass } from './settings-button'
+import { XGrokConnectionCard } from './XGrokConnectionCard'
 import {
   AppConnectionsClientError,
   checkApp,
@@ -114,7 +115,9 @@ export function ConnectionsSettingsSection({ ctx }: { ctx?: Record<string, any> 
       ) : null}
 
       <div className="space-y-3">
-        {apps.map((group) => (
+        {apps.map((group) => group.primary?.kind === 'native_x_grok' ? (
+          <XGrokConnectionCard key={group.appId} initialConnection={group.primary} />
+        ) : (
           <section key={group.appId} className="rounded-xl border border-ds-border bg-ds-card p-3">
             <div className="flex items-baseline justify-between gap-2">
               <h3 className="text-[13px] font-semibold text-ds-ink">{group.name}</h3>

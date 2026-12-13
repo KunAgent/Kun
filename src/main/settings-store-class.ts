@@ -1,53 +1,11 @@
-import { chmod, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { atomicWriteFile } from '../../kun/src/adapters/file/atomic-write.js'
+import { SETTINGS_FILE_NAME } from './settings-file-paths'
 import {
-  SETTINGS_FILE_NAME,
-  settingsReadCandidates
-} from './settings-file-paths'
-import {
-  applyKunRuntimePatch,
-  DEFAULT_GUI_UPDATE_CHANNEL,
-  DEFAULT_CHECKPOINT_CLEANUP_ENABLED,
-  DEFAULT_CHECKPOINT_CLEANUP_INTERVAL_DAYS,
-  DEFAULT_GIT_CHECKPOINT_CREATE_ENABLED,
-  DEFAULT_CURSOR_SPOTLIGHT_COLOR,
-  DEFAULT_GIT_BRANCH_PREFIX,
-  DEFAULT_LOG_RETENTION_DAYS,
-  DEFAULT_WRITE_WORKSPACE_ROOT,
-  DEFAULT_WRITE_WELCOME_FILE_NAME,
-  defaultClawSettings,
-  defaultKunRuntimeSettings,
-  defaultModelProviderSettings,
-  defaultDesignSettings,
-  defaultScheduleSettings,
-  defaultWorkflowSettings,
-  getKunRuntimeSettings,
   kunRuntimeTuningDefaultsMigrationNeeded,
-  mergeModelProviderSettings,
-  defaultWriteSettings,
-  mergeClawSettings,
-  mergeAppBehaviorSettings,
-  mergeDesignSettings,
-  mergeScheduleSettings,
-  mergeWorkflowSettings,
-  mergeWriteSettings,
-  defaultTerminalSettings,
-  mergeTerminalSettings,
-  DEFAULT_CHAT_CONTENT_MAX_WIDTH_PX,
-  DEFAULT_COMPOSER_SEND_KEY,
-  DEFAULT_UI_FONT_SCALE,
-  normalizeAppBehaviorSettings,
-  normalizeCheckpointCleanupSettings,
-  normalizeGitBranchPrefix,
-  normalizeKeyboardShortcuts,
-  normalizeAppSettings,
   type AppSettingsPatch,
-  type AppSettingsV1,
-  type ClawImChannelV1,
-  type ClawImConversationV1,
-  type KunRuntimeTuningSettingsV1
+  type AppSettingsV1
 } from '../shared/app-settings'
 
 import {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, rm, symlink, readFile } from 'node:fs/promises'
 import { readdirSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -285,12 +285,61 @@ describe('worktree branch checkout — integration with real git', () => {
 
     await removeGitBranchWorktree({
       workspaceRoot: repoRoot,
-      worktreePath: result.worktreePath
-    })
+      worktreePath: result.worktreePath,
+      runtimeRequest: async () => ({ ok: true, body: '{"records":[]}' })
+    }, worktreeRoot)
     const afterRemove = await listGitBranchWorktrees(repoRoot, worktreeRoot)
     expect(afterRemove.ok).toBe(true)
     if (!afterRemove.ok) throw new Error('unreachable')
     expect(afterRemove.worktrees.map((item) => item.path)).not.toContain(result.worktreePath)
+  })
+})
+
+describe('generic worktree removal ownership guard', () => {
+  it('rejects an unlisted task checkout even through a desktop-shaped alias', async () => {
+    const root = join(sandbox, 'managed')
+    const parent = join(root, 'tasks', 'project')
+    await mkdir(parent, { recursive: true })
+    const target = join(parent, 'task')
+    execFileSync('git', ['-C', repoRoot, 'worktree', 'add', '--detach', target], { stdio: 'pipe' })
+    await symlink(parent, join(root, 'abcd'), 'junction')
+    for (const worktreePath of [target, join(root, 'abcd', 'task')]) {
+      await expect(removeGitBranchWorktree({
+        workspaceRoot: repoRoot,
+        worktreePath,
+        runtimeRequest: async () => ({ ok: true, body: '{"records":[]}' })
+      }, root)).rejects.toThrow('Not a desktop branch worktree')
+    }
+    expect(await realpath(target)).toBe(join(await realpath(parent), 'task'))
+  })
+
+  it('refuses a registered ADE worktree through an aliased parent directory', async () => {
+    const result = await createGitBranchWorktree(repoRoot, 'kun/task-example', join(sandbox, 'managed'))
+    if (!result.ok) throw new Error(result.message)
+    const alias = join(sandbox, 'alias')
+    await symlink(join(sandbox, 'managed'), alias, 'junction')
+    const sentinel = join(result.worktreePath, 'unsaved.txt')
+    await writeFile(sentinel, 'keep this')
+    await expect(removeGitBranchWorktree({
+      workspaceRoot: repoRoot,
+      worktreePath: join(alias, relative(join(repoRoot, 'managed'), result.worktreePath)),
+      runtimeRequest: async () => ({ ok: true, body: JSON.stringify({ records: [{ isolation: 'worktree', path: result.worktreePath }] }) })
+    }, join(sandbox, 'managed'))).rejects.toThrow('Kun task workspaces cannot be removed here')
+    expect(await readFile(sentinel, 'utf8')).toBe('keep this')
+  })
+
+  it.each(['offline', 'malformed'] as const)('preserves the worktree when the registry is %s', async (failure) => {
+    const result = await createGitBranchWorktree(repoRoot, 'ordinary', join(sandbox, 'branches'))
+    if (!result.ok) throw new Error(result.message)
+    await expect(removeGitBranchWorktree({
+      workspaceRoot: repoRoot,
+      worktreePath: result.worktreePath,
+      runtimeRequest: async () => {
+        if (failure === 'offline') throw new Error('connection refused')
+        return { ok: true, body: '{}' }
+      }
+    }, join(sandbox, 'branches'))).rejects.toThrow('Cannot verify task workspace ownership')
+    expect(await realpath(result.worktreePath)).toBe(result.worktreePath)
   })
 })
 

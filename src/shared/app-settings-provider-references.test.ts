@@ -55,6 +55,7 @@ describe('listModelProviderReferences', () => {
           textToSpeech: { providerId: 'prov-a' },
           musicGeneration: { providerId: 'prov-a' },
           videoGeneration: { providerId: 'prov-a' },
+          composerPrediction: { providerId: 'prov-a' },
           promptOptimization: { providerId: 'prov-a' },
           fastContext: { providerId: 'prov-a', model: 'm1' },
           lab: {
@@ -67,7 +68,7 @@ describe('listModelProviderReferences', () => {
     const kinds = modelProviderReferenceKinds(settings, 'prov-a')
     for (const kind of [
       'image', 'speech', 'textToSpeech', 'music', 'video',
-      'promptOptimization', 'fastContext', 'autoPlanBuild', 'graph'
+      'composerPrediction', 'promptOptimization', 'fastContext', 'autoPlanBuild', 'graph'
     ]) {
       expect(kinds).toContain(kind)
     }

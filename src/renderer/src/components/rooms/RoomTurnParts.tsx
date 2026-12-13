@@ -1,8 +1,22 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { Check, ChevronRight, CircleAlert, CircleCheck, CircleSlash, FileText, LoaderCircle, PanelRightOpen,
-  ShieldCheck, ShieldX, Terminal, X } from 'lucide-react'
+import {
+  Check,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleSlash,
+  LoaderCircle,
+  ShieldCheck,
+  ShieldX,
+  X
+} from 'lucide-react'
+import {
+  KubaiFileText as FileText,
+  KubaiPanelRight as PanelRightOpen,
+  KubaiTerminal as Terminal
+} from '../icons/kubai-main-icons'
 import { useRoomRunSteps } from './useRoomRunSteps'
 import { changedFiles, durationParts, isDecidedApproval, isLiveRun, isToolStep, runElapsedMs, stepClock,
   stepCounts, stepGroup, stepSpanMs, stepsBetween, type RoomApprovalStep, type RoomToolStep } from './room-turn-steps'

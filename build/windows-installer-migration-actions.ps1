@@ -43,7 +43,21 @@ function Get-JournalRecords($Journal) {
   throw 'The preservation journal contains no recovery records.'
 }
 
-function Get-ValidatedJournalRecord($Record) {
+function Get-ManualPreservationRoot([string]$Source) {
+  return Join-Path $Source ('.kun-installer-preserved-' + (Get-PathHash $Source))
+}
+
+function Assert-NoManualCleanupStaging([string]$Root) {
+  if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-Path -LiteralPath $Root -PathType Container)) { return }
+  Assert-SafeInstallRoot $Root 'Manual cleanup source'
+  foreach ($entry in @(Get-ChildItem -LiteralPath $Root -Force)) {
+    if ($entry.Name -match '^\.kun-cleanup-[0-9a-f]{12}$') {
+      throw "Retained manual cleanup staging requires inspection before continuing: $($entry.FullName)"
+    }
+  }
+}
+
+function Get-ValidatedJournalRecord($Record, [bool]$AllowManualStash = $false) {
   $source = Normalize-FullPath ([string]$Record.Source)
   $target = Normalize-FullPath ([string]$Record.Target)
   $stash = Normalize-FullPath ([string]$Record.Stash)
@@ -58,8 +72,12 @@ function Get-ValidatedJournalRecord($Record) {
   if (-not (Test-PathEqual $target (Get-JournalTarget))) {
     throw "The preservation journal record target does not match the current transaction: $target"
   }
-  if (-not (Test-PathEqual $stash (Get-PreservationRoot $source))) {
+  $manualStash = $AllowManualStash -and (Test-PathEqual $stash (Get-ManualPreservationRoot $source))
+  if (-not $manualStash -and -not (Test-PathEqual $stash (Get-PreservationRoot $source))) {
     throw "The preservation journal references an unexpected recovery directory: $stash"
+  }
+  if ($manualStash -and (-not (Test-PathEqual $destination $source) -or -not (Test-PathEqual $target $source))) {
+    throw "The manual preservation journal must restore files to their original directory: $source"
   }
   if (-not (Test-PathEqual $destination $source) -and -not (Test-PathEqual $destination $target)) {
     throw "The preservation journal references an unexpected restore destination: $destination"
@@ -72,12 +90,31 @@ function Get-ValidatedJournalRecord($Record) {
     throw "The preservation content directory is a reparse point: $content"
   }
 
+  if ($manualStash) {
+    . (Join-Path $PSScriptRoot 'windows-installer-migration-payload-copy.ps1')
+    [KunInstallerPayloadCopy]::ValidateTreeIfPresent($stash)
+    foreach ($path in @($stash, $content)) {
+      if ((Test-Path -LiteralPath $path) -and -not (Test-Path -LiteralPath $path -PathType Container)) {
+        throw "The manual preservation directory is not a directory: $path"
+      }
+    }
+    if ((Test-Path -LiteralPath $stash -PathType Container) -and
+        (Get-ChildItem -LiteralPath $stash -Force | Where-Object { $_.Name -ne 'content' })) {
+      throw "The manual preservation directory contains unexpected files: $stash"
+    }
+    if ((Test-Path -LiteralPath $content -PathType Container) -and
+        (Get-ChildItem -LiteralPath $content -Force | Where-Object { $Record.Entries -notcontains $_.Name })) {
+      throw "The manual preservation directory contains unrecorded files: $content"
+    }
+  }
+
   return @{
     Source = $source
     Target = $target
     RestoreDestination = $destination
     Stash = $stash
     Content = $content
+    ManualStash = $manualStash
   }
 }
 
@@ -90,7 +127,7 @@ function Invoke-RestoreJournal {
   $validatedRecords = @()
   $collisionNames = @()
   foreach ($recordValue in (Get-JournalRecords $journal)) {
-    $record = Get-ValidatedJournalRecord $recordValue
+    $record = Get-ValidatedJournalRecord $recordValue (-not (Test-AutomaticUpdateRequested))
     $validatedRecords += $record
     if (-not (Test-Path -LiteralPath $record.Content -PathType Container)) {
       continue
@@ -129,20 +166,42 @@ function Invoke-RestoreJournal {
   foreach ($record in $validatedRecords) {
     if (-not (Test-Path -LiteralPath $record.Content -PathType Container)) {
       if (Test-Path -LiteralPath $record.Stash) {
-        Remove-Item -LiteralPath $record.Stash -Recurse -Force
+        if ($record.ManualStash) {
+          [KunInstallerPayloadCopy]::RemoveEmptyDirectory($record.Stash, 5000)
+          if (Test-Path -LiteralPath $record.Stash) {
+            throw "The manual preservation directory still contains files: $($record.Stash)"
+          }
+        } else {
+          Remove-Item -LiteralPath $record.Stash -Recurse -Force
+        }
       }
       continue
     }
 
-    [IO.Directory]::CreateDirectory($record.RestoreDestination) | Out-Null
+    if (-not $record.ManualStash) {
+      [IO.Directory]::CreateDirectory($record.RestoreDestination) | Out-Null
+    }
     foreach ($entry in @(Get-ChildItem -LiteralPath $record.Content -Force)) {
-      Move-Item -LiteralPath $entry.FullName -Destination (Join-Path $record.RestoreDestination $entry.Name)
+      $destination = Join-Path $record.RestoreDestination $entry.Name
+      if ($record.ManualStash) {
+        [KunInstallerPayloadCopy]::MoveEntry($entry.FullName, $destination, 10000)
+      } else {
+        Move-Item -LiteralPath $entry.FullName -Destination $destination
+      }
       $movedEntries += 1
       if ($movedEntries -eq 1) {
         Invoke-InstallerFaultPoint 'restore.after_first_entry'
       }
     }
-    Remove-Item -LiteralPath $record.Stash -Recurse -Force
+    if ($record.ManualStash) {
+      [KunInstallerPayloadCopy]::RemoveEmptyDirectory($record.Content, 5000)
+      [KunInstallerPayloadCopy]::RemoveEmptyDirectory($record.Stash, 5000)
+      if (Test-Path -LiteralPath $record.Stash) {
+        throw "The manual preservation directory still contains files: $($record.Stash)"
+      }
+    } else {
+      Remove-Item -LiteralPath $record.Stash -Recurse -Force
+    }
   }
 
   Remove-Journal
@@ -153,7 +212,14 @@ function Write-PrepareDiagnostic([string]$Phase) {
 }
 
 function Invoke-Prepare {
+  $isAutomatic = Test-AutomaticUpdateRequested
+  if (-not $isAutomatic) {
+    foreach ($path in @(Get-JournalTransactionPaths)) {
+      Assert-NoManualCleanupStaging $path
+    }
+  }
   Write-PrepareDiagnostic 'restore-journal'
+  Clear-StaleEmptyJournalForPrepare
   Invoke-RestoreJournal
 
   Write-PrepareDiagnostic 'resolve-paths'
@@ -172,7 +238,7 @@ function Invoke-Prepare {
   if ((Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath $target -PathType Container)) {
     throw "The target exists but is not a directory: $target"
   }
-  Assert-TargetVolumeReadyAndWritable $target
+  Assert-TargetVolumeReadyAndWritable $target (-not $isAutomatic)
   foreach ($source in $registeredSources) {
     Assert-SafeInstallRoot $source 'Source'
     if (-not (Test-Path -LiteralPath $source)) {
@@ -217,6 +283,14 @@ function Invoke-Prepare {
     $sources += $source
   }
 
+  if (-not $isAutomatic) {
+    foreach ($source in $sources) {
+      if (-not (Test-PathEqual $source $target) -and
+          ((Test-PathWithin $source $target) -or (Test-PathWithin $target $source))) {
+        throw "The old installation and new target overlap: $source -> $target"
+      }
+    }
+  }
   $targetIsSource = $sources | Where-Object { Test-PathEqual $_ $target }
   if (-not $targetIsSource -and (Test-Path -LiteralPath $target -PathType Container)) {
     $targetEntries = @(Get-ChildItem -LiteralPath $target -Force)
@@ -238,14 +312,43 @@ function Invoke-Prepare {
     foreach ($directory in $knownDirectories) {
       Assert-NoReparsePointsInTree $directory 'Recognized application directory'
     }
+    if (-not $isAutomatic) {
+      foreach ($entry in ($entries | Where-Object { -not $_.PSIsContainer -and (Test-KnownApplicationEntry $_) })) {
+        if (Test-ReparsePoint $entry.FullName) {
+          throw "Recognized application file is a reparse point: $($entry.FullName)"
+        }
+      }
+    }
     $unknown = @($entries | Where-Object {
       -not (Test-KnownApplicationEntry $_) -and -not (Test-InstallerSelfEntry $_ $source)
     })
     $stash = Get-PreservationRoot $source
-    if ($unknown.Count -gt 0) {
-      if (Test-Path -LiteralPath $stash) {
-        throw "A preservation directory already exists without a recoverable journal: $stash"
+    if (-not $isAutomatic) {
+      $manualStash = Get-ManualPreservationRoot $source
+      if ((Test-Path -LiteralPath $manualStash) -and -not (Test-JournalPreservationRootBlocksRecovery $manualStash)) {
+        # No files were moved if Prepare stopped before journaling the stash.
+        Remove-EmptyManualPreservationRoot $manualStash
+        $unknown = @($unknown | Where-Object { -not (Test-PathEqual $_.FullName $manualStash) })
       }
+      foreach ($path in @($stash, $manualStash)) {
+        if (Test-Path -LiteralPath $path) {
+          throw "A preservation directory already exists without a recoverable journal: $path"
+        }
+      }
+      # Only the in-place payload is extracted over the old directory. User
+      # files at retired paths can stay put; cleanup never touches them.
+      if (Test-PathEqual $source $target) {
+        if ($unknown.Count -gt 0) {
+          foreach ($entry in $unknown) {
+            Assert-NoReparsePointsInTree $entry 'Preserved installation content'
+          }
+          $stash = $manualStash
+        }
+      } else {
+        $unknown = @()
+      }
+    } elseif ($unknown.Count -gt 0 -and (Test-Path -LiteralPath $stash)) {
+      throw "A preservation directory already exists without a recoverable journal: $stash"
     }
     $preparedSources += @{
       Source = $source
@@ -260,7 +363,7 @@ function Invoke-Prepare {
     Write-BlockingProcessDiagnostic $stopResult
     throw 'Unable to stop verified application processes before migration.'
   }
-  if (Test-AutomaticUpdateRequested) {
+  if ($isAutomatic) {
     Write-PrepareDiagnostic 'initialize-transaction'
     Initialize-UpdateTransaction
   }
@@ -271,33 +374,58 @@ function Invoke-Prepare {
     Phase = 'preserving'
     Records = @()
   }
-  foreach ($set in $preparedSources) {
-    $record = @{
-      Source = $set.Source
-      Target = $target
-      RestoreDestination = if (Test-PathEqual $set.Source $target) { $target } else { $set.Source }
-      Stash = $set.Stash
-      Entries = @($set.Unknown | ForEach-Object { $_.Name })
+  try {
+    foreach ($set in $preparedSources) {
+      $record = @{
+        Source = $set.Source
+        Target = $target
+        RestoreDestination = if (Test-PathEqual $set.Source $target) { $target } else { $set.Source }
+        Stash = $set.Stash
+        Entries = @($set.Unknown | ForEach-Object { $_.Name })
+      }
+      $content = Join-Path $set.Stash 'content'
+      if (-not $isAutomatic -and $set.Unknown.Count -gt 0) {
+        # Claim the empty stash before authorizing it in the journal; write the
+        # journal before moving any files. A crash here leaves only empty dirs.
+        . (Join-Path $PSScriptRoot 'windows-installer-migration-payload-copy.ps1')
+        [KunInstallerPayloadCopy]::CreateNewDirectory($set.Stash)
+        [KunInstallerPayloadCopy]::CreateNewDirectory($content)
+      }
+      $journal.Records += $record
+      Write-Journal $journal
+      if ($set.Unknown.Count -eq 0) {
+        continue
+      }
+      if ($isAutomatic) {
+        [IO.Directory]::CreateDirectory($content) | Out-Null
+      }
+      $stashItem = Get-Item -LiteralPath $set.Stash -Force
+      $stashItem.Attributes = $stashItem.Attributes -bor [IO.FileAttributes]::Hidden
+      foreach ($entry in $set.Unknown) {
+        $destination = Join-Path $content $entry.Name
+        if ($isAutomatic) {
+          Move-Item -LiteralPath $entry.FullName -Destination $destination
+        } else {
+          [KunInstallerPayloadCopy]::MoveEntry($entry.FullName, $destination, 10000)
+        }
+      }
     }
-    $journal.Records += $record
-    Write-Journal $journal
-    if ($set.Unknown.Count -eq 0) {
-      continue
-    }
-    $content = Join-Path $set.Stash 'content'
-    [IO.Directory]::CreateDirectory($content) | Out-Null
-    $stashItem = Get-Item -LiteralPath $set.Stash -Force
-    $stashItem.Attributes = $stashItem.Attributes -bor [IO.FileAttributes]::Hidden
-    foreach ($entry in $set.Unknown) {
-      Move-Item -LiteralPath $entry.FullName -Destination (Join-Path $content $entry.Name)
-    }
-  }
 
-  $journal.Phase = 'preserved'
-  if ($journal.Records.Count -gt 0) {
-    Write-Journal $journal
+    $journal.Phase = 'preserved'
+    if ($journal.Records.Count -gt 0) {
+      Write-Journal $journal
+    }
+    Write-InstallerResult ([string]$staleSourceMask)
+  } catch {
+    if (-not $isAutomatic) {
+      try {
+        Invoke-RestoreJournal
+      } catch {
+        Write-InstallerDiagnostic "PREPARE_JOURNAL_RETAINED error=$($_.Exception.Message)"
+      }
+    }
+    throw
   }
-  Write-InstallerResult ([string]$staleSourceMask)
 }
 
 function Assert-FallbackCleanupSource([string]$Source) {
@@ -319,6 +447,34 @@ function Assert-FallbackCleanupSource([string]$Source) {
   Assert-ApplicationSourceIdentity $Source
 }
 
+function Write-CleanupOccupancyDiagnostic([string]$BlockedPath, [string]$SourceRoot) {
+  $holders = @()
+  try {
+    $rmHolders = @([KunInstallerPayloadCopy]::FindLockingProcesses($BlockedPath) | Where-Object {
+      -not [string]::IsNullOrWhiteSpace([string]$_)
+    })
+    $holders += $rmHolders
+  } catch {
+    Write-InstallerDiagnostic "CLEANUP_LOCK_PROBE path=$BlockedPath error=$($_.Exception.Message)"
+  }
+  try {
+    $currentPid = 0
+    [void][int]::TryParse((Get-EnvironmentValue 'KUN_INSTALLER_SELF_PID'), [ref]$currentPid)
+    foreach ($proc in @(Get-VerifiedAppProcesses @($SourceRoot) $currentPid)) {
+      $holders += ("app-pid=$([int]$proc.ProcessId) name=$([string]$proc.Name)")
+    }
+  } catch {
+    Write-InstallerDiagnostic "CLEANUP_APP_PROCESS_PROBE path=$SourceRoot error=$($_.Exception.Message)"
+  }
+  $uniqueHolders = @($holders | Select-Object -Unique)
+  $summary = if ($uniqueHolders.Count -eq 0) { 'none-identified' } else { ($uniqueHolders -join ', ') }
+  Write-InstallerDiagnostic "CLEANUP_BLOCKED path=$BlockedPath holders=$summary"
+  if ($uniqueHolders.Count -eq 0) {
+    return ''
+  }
+  return ($uniqueHolders -join ', ')
+}
+
 function Invoke-FallbackCleanup {
   $source = Normalize-FullPath (Get-EnvironmentValue 'KUN_INSTALLER_SOURCE')
   if ([string]::IsNullOrWhiteSpace($source) -or -not (Test-Path -LiteralPath $source -PathType Container)) {
@@ -326,6 +482,7 @@ function Invoke-FallbackCleanup {
   }
   Assert-SafeInstallRoot $source 'Source'
   Assert-FallbackCleanupSource $source
+  Assert-NoManualCleanupStaging $source
 
   $knownEntries = @(Get-ChildItem -LiteralPath $source -Force | Where-Object {
     (Test-KnownApplicationEntry $_) -and -not (Test-InstallerSelfEntry $_ $source)
@@ -333,14 +490,121 @@ function Invoke-FallbackCleanup {
   foreach ($entry in $knownEntries) {
     if ($entry.PSIsContainer) {
       Assert-NoReparsePointsInTree $entry 'Recognized application directory'
+    } elseif (Test-ReparsePoint $entry.FullName) {
+      throw "Recognized application file is a reparse point: $($entry.FullName)"
     }
   }
-  foreach ($entry in $knownEntries) {
-    Remove-KnownApplicationEntry $entry
+
+  $target = Normalize-FullPath (Get-EnvironmentValue 'KUN_INSTALLER_TARGET')
+  $isInPlace = (-not [string]::IsNullOrWhiteSpace($target)) -and (Test-PathEqual $source $target)
+  . (Join-Path $PSScriptRoot 'windows-installer-migration-payload-copy.ps1')
+
+  # An in-place install need not be able to create anything next to itself.
+  # A retired root can still be removed transactionally when sibling staging
+  # is available; if its parent denies creation, stage inside and retain it.
+  $stageInsideSource = $isInPlace
+  $trashRoot = ''
+  $moved = @()
+  $blockedPath = $source
+  try {
+    if ($knownEntries.Count -gt 0) {
+      $leaf = '.kun-cleanup-' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
+      if (-not $stageInsideSource) {
+        $blockedPath = Join-Path (Split-Path -Parent $source) $leaf
+        try {
+          Assert-SafeInstallRoot $blockedPath 'Manual cleanup staging'
+          [KunInstallerPayloadCopy]::CreateNewDirectory($blockedPath)
+          $trashRoot = $blockedPath
+        } catch {
+          $reason = $_.Exception.GetBaseException()
+          if ($reason -isnot [ComponentModel.Win32Exception] -or $reason.NativeErrorCode -ne 5) { throw }
+          $stageInsideSource = $true
+        }
+      }
+      if ($stageInsideSource) {
+        $blockedPath = Join-Path $source $leaf
+        Assert-SafeInstallRoot $blockedPath 'Manual cleanup staging'
+        [KunInstallerPayloadCopy]::CreateNewDirectory($blockedPath)
+        $trashRoot = $blockedPath
+      }
+      Write-InstallerDiagnostic "CLEANUP_STAGING path=$trashRoot insideSource=$stageInsideSource"
+      try {
+        $trashItem = Get-Item -LiteralPath $trashRoot -Force
+        $trashItem.Attributes = $trashItem.Attributes -bor [IO.FileAttributes]::Hidden
+      } catch {
+        # Hidden attribute is cosmetic; ignore failures on long or restricted paths.
+      }
+      foreach ($entry in $knownEntries) {
+        $entrySource = Normalize-FullPath $entry.FullName
+        $entryStaged = Join-Path $trashRoot $entry.Name
+        $blockedPath = $entrySource
+        [KunInstallerPayloadCopy]::MoveEntry($entrySource, $entryStaged, 10000)
+        $moved += @{ Source = $entrySource; Staged = $entryStaged }
+        if ($moved.Count -eq 1) { Invoke-InstallerFaultPoint 'cleanup.after_first_move' }
+      }
+    }
+
+    if (-not $stageInsideSource -and @(Get-ChildItem -LiteralPath $source -Force).Count -eq 0) {
+      $blockedPath = $source
+      [KunInstallerPayloadCopy]::RemoveEmptyDirectory($source, 10000)
+    }
+  } catch {
+    $failureMessage = $_.Exception.Message
+    $holderSummary = Write-CleanupOccupancyDiagnostic $blockedPath $source
+    $holderDetail = if ([string]::IsNullOrWhiteSpace($holderSummary)) { '' } else { " Locking processes: $holderSummary." }
+    $rollbackFailures = @()
+    for ($index = $moved.Count - 1; $index -ge 0; $index -= 1) {
+      $item = $moved[$index]
+      try {
+        [KunInstallerPayloadCopy]::MoveEntry([string]$item.Staged, [string]$item.Source, 10000)
+      } catch {
+        $rollbackFailures += ("$($item.Source): $($_.Exception.Message)")
+      }
+    }
+    if ($rollbackFailures.Count -eq 0) {
+      if (-not [string]::IsNullOrWhiteSpace($trashRoot)) {
+        try {
+          [KunInstallerPayloadCopy]::RemoveEmptyDirectory($trashRoot, 5000)
+        } catch {
+          Write-InstallerDiagnostic "CLEANUP_STAGING_DIR_RETAINED path=$trashRoot error=$($_.Exception.Message)"
+        }
+      }
+      Write-InstallerDiagnostic "CLEANUP_ROLLBACK outcome=restored count=$($moved.Count)"
+      try {
+        Invoke-RestoreJournal
+      } catch {
+        Write-InstallerDiagnostic "CLEANUP_JOURNAL_RETAINED error=$($_.Exception.Message)"
+      }
+      throw "Could not remove previous application files because $blockedPath is in use or inaccessible ($failureMessage).$holderDetail The existing installation was kept unchanged."
+    }
+    Write-InstallerDiagnostic (
+      "CLEANUP_ROLLBACK outcome=incomplete restored=$($moved.Count - $rollbackFailures.Count) " +
+      "failed=$($rollbackFailures.Count) staging=$trashRoot"
+    )
+    throw "Could not clean $blockedPath ($failureMessage).$holderDetail Rollback could not restore all staged entries from ${trashRoot}: $($rollbackFailures -join '; ')"
   }
 
-  if (@(Get-ChildItem -LiteralPath $source -Force).Count -eq 0) {
-    Remove-Item -LiteralPath $source -Force
+  if (-not [string]::IsNullOrWhiteSpace($trashRoot)) {
+    try {
+      foreach ($item in $moved) {
+        [KunInstallerPayloadCopy]::Remove([string]$item.Staged)
+      }
+      [KunInstallerPayloadCopy]::RemoveEmptyDirectory($trashRoot, 5000)
+      if (Test-Path -LiteralPath $trashRoot) {
+        throw 'The staging directory is not empty.'
+      }
+    } catch {
+      # The payload has left its original paths. A locked stage must not
+      # prevent replacement; keep the directory and its diagnostic location.
+      Write-InstallerDiagnostic "CLEANUP_STAGING_DEFERRED path=$trashRoot error=$($_.Exception.Message)"
+      if (-not [string]::IsNullOrWhiteSpace($ResultPath)) {
+        try {
+          Write-InstallerResult 'staging-retained'
+        } catch {
+          Write-InstallerDiagnostic "CLEANUP_RESULT_FAILED error=$($_.Exception.Message)"
+        }
+      }
+    }
   }
 }
 
@@ -372,11 +636,25 @@ function Remove-EmptyLegacyContainers {
     }
   }
 
+  $isAutomatic = Test-AutomaticUpdateRequested
+  $target = Normalize-FullPath (Get-EnvironmentValue 'KUN_INSTALLER_TARGET')
   foreach ($candidate in @($candidates | Select-Object -Unique)) {
+    if (-not $isAutomatic -and (Test-PathWithin $target $candidate)) { continue }
     if ((Test-Path -LiteralPath $candidate -PathType Container) -and
         @(Get-ChildItem -LiteralPath $candidate -Force).Count -eq 0) {
       Assert-SafeInstallRoot $candidate 'Empty legacy container'
-      Remove-Item -LiteralPath $candidate -Force
+      if ($isAutomatic) {
+        Remove-Item -LiteralPath $candidate -Force
+      } else {
+        . (Join-Path $PSScriptRoot 'windows-installer-migration-payload-copy.ps1')
+        try {
+          [KunInstallerPayloadCopy]::RemoveEmptyDirectory($candidate, 5000)
+        } catch {
+          $reason = $_.Exception.GetBaseException()
+          if ($reason -isnot [ComponentModel.Win32Exception] -or $reason.NativeErrorCode -notin @(5, 32, 33)) { throw }
+          Write-InstallerDiagnostic "CLEANUP_EMPTY_LEGACY_DIR_RETAINED path=$candidate error=$($_.Exception.Message)"
+        }
+      }
     }
   }
 }

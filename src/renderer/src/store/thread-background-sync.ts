@@ -70,6 +70,7 @@ export function createBackgroundThreadSync(deps: BackgroundThreadSyncDependencie
   let stopped = false
   let generation = 0
   let inFlight = 0
+  let pausedUntil = 0
   let queued = false
   let historyRevision = codexReferenceRevision()
 
@@ -206,8 +207,8 @@ export function createBackgroundThreadSync(deps: BackgroundThreadSyncDependencie
         })
       } else entries.get(id)!.thread = thread
     }
-    if (deps.canRequest?.() === false) return
     const now = Date.now()
+    if (now < pausedUntil || deps.canRequest?.() === false) return
     const provider = deps.getProvider()
     const probing = typeof provider.getThreadStates === 'function' || typeof provider.getThreadState === 'function'
     const probes: Entry[] = []
@@ -276,13 +277,22 @@ export function createBackgroundThreadSync(deps: BackgroundThreadSyncDependencie
         entry.retryAt = 0
       }).catch((error) => {
         if (controller.signal.aborted) return
-        if (getRuntimeErrorCode(error) === 'not_found') {
+        const code = getRuntimeErrorCode(error)
+        if (code === 'thread_read_overloaded' || code === 'service_manager_unavailable') {
+          // The bottleneck is shared. Do not immediately refill both slots
+          // with a different conversation from the same overloaded Runtime.
+          pausedUntil = Date.now() + RETRY_MS
+        }
+        if (code === 'not_found') {
           invalidateThreadSnapshot(thread.id)
           entry.unavailable = fingerprint
           recent.delete(thread.id)
         }
         entry.retryAt = Date.now() + RETRY_MS
       }).finally(() => {
+        if (!controller.signal.aborted && generation === requestGeneration && Date.now() - now >= 2_000) {
+          pausedUntil = Math.max(pausedUntil, Date.now() + 5_000)
+        }
         entry.controller = undefined
         inFlight -= 1
         schedule()
@@ -301,6 +311,7 @@ export function createBackgroundThreadSync(deps: BackgroundThreadSyncDependencie
       generation += 1
       for (const [id, entry] of entries) cancel(id, entry)
       clearThreadSnapshotCache()
+      pausedUntil = 0
       connected = false
       historyRevision = codexReferenceRevision()
     }

@@ -2,10 +2,7 @@ import type { OpError } from './shape-ops'
 import { useProjectDesignSystemStore } from './project-design-system-store'
 import { persistNativeDesignSystemToProjectDesignMd } from './use-project-design-system-sync'
 import { useDesignWorkspaceStore } from '../design-workspace-store'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
+import { isRecord } from '../../../../../kun/src/shared/value-utils'
 
 export function isDesignSystemCanvasTool(toolName: unknown): boolean {
   return toolName === 'design_system' || toolName === 'design_system_template'

@@ -133,6 +133,23 @@ export function WorkspaceFileMissingCard({ t, path, onRetry, onCloseTab }: Missi
   )
 }
 
+export function WorkspaceLocalImageConsentCard({ t, path, onConfirm }: {
+  t: Translate
+  path: string
+  onConfirm: () => void
+}): ReactElement {
+  return (
+    <div className="ds-file-preview-state">
+      <span className="ds-file-preview-state-badge"><FileTypeIcon path={path} size={30} /></span>
+      <div className="ds-file-preview-state-title">{t('filePreviewLocalImageTitle')}</div>
+      <p className="ds-file-preview-state-body m-0">{t('filePreviewLocalImageConsent')}</p>
+      <div className="ds-file-preview-state-actions">
+        <button type="button" className="ds-file-preview-button is-primary" onClick={onConfirm}>{t('filePreviewConfirmLocalImage')}</button>
+      </div>
+    </div>
+  )
+}
+
 type ErrorProps = FileActions & {
   t: Translate
   path?: string

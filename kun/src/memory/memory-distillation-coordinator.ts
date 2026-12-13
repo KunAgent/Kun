@@ -8,7 +8,7 @@ import {
   type MemoryDistillationDecisionRequest,
   type PendingMemoryCandidate
 } from '../contracts/memory-distillation-runtime.js'
-import type { MemoryCandidate, MemoryCandidateAssessmentInput } from '../contracts/memory-distillation.js'
+import type { MemoryCandidateAssessmentInput } from '../contracts/memory-distillation.js'
 import type { MemoryRecord, MemorySourceEvidence } from '../contracts/memory.js'
 import type { ModelClient, ModelRequest } from '../ports/model-client.js'
 import type { ThreadStore } from '../ports/thread-store.js'

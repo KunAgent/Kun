@@ -1,11 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { lstat, open, opendir } from 'node:fs/promises'
 import type { BigIntStats } from 'node:fs'
-import type { FileHandle } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { TextDecoder } from 'node:util'
-import type { Database as BetterSqliteDatabase } from 'better-sqlite3'
-import { AttachmentMetadata, type AttachmentMetadata as AttachmentMetadataType } from '../contracts/attachments.js'
+import { AttachmentMetadata } from '../contracts/attachments.js'
 import { RuntimeEvent } from '../contracts/events.js'
 import { TurnItem } from '../contracts/items.js'
 import {
@@ -16,11 +11,10 @@ import {
   type ThreadStoreDoctorLimits,
   type ThreadStoreMetadataSource
 } from '../contracts/thread-store-diagnostics.js'
-import { isSafeThreadId } from '../contracts/thread-id.js'
 import { ThreadSchema, type ThreadRecord } from '../contracts/threads.js'
 import { readBoundedFile, ScanBudget } from './thread-store-doctor-stability.js'
 import { AttachmentInspector, type ReadonlyIndexState } from './thread-store-doctor-attachments.js'
-import { globalSqliteIssue, inspectSqliteIndex, openReadonlyIndex, sqliteIndex } from './thread-store-doctor-sqlite.js'
+import { globalSqliteIssue, inspectSqliteIndex, openReadonlyIndex } from './thread-store-doctor-sqlite.js'
 import { collectThreadAttachmentIds, decodeUtf8, hasIncompleteStatus, isJsonWhitespaceOnly, isRecord, isRecoverable, issue, listThreadIds, normalizeLimits, worseStatus } from './thread-store-doctor-support.js'
 
 export const ATTACHMENT_ID_PATTERN = /^att_[0-9a-f]{24}$/

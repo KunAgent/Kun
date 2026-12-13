@@ -1,7 +1,6 @@
 import type { ServerRuntime } from '../../server/routes/server-runtime.js'
 import type { LocalCall } from '../runtime/local-call.js'
-import type { Envelope, RemoteScope } from '../contracts.js'
-import { receiptKey, type Receipt } from '../requests/receipts.js'
+import type { Envelope } from '../contracts.js'
 import { directActivity } from '../../agents/agent-direct-service.js'
 import { allowedThread } from '../authorization/thread-access.js'
 import type { RemoteAgentConversations } from '../agents/conversations.js'

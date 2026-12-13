@@ -115,4 +115,122 @@ describe('package supply-chain audit', () => {
       autoUpdate: true
     })).toMatchObject({ allowed: false, requiresConsent: true })
   })
+
+  it('rejects SemVer downgrades and requires consent for 0.x minor bumps', () => {
+    expect(evaluateUpdate({
+      current: { name: 'tool', version: '1.2.3' },
+      next: { name: 'tool', version: '1.2.2' },
+      autoUpdate: true
+    })).toMatchObject({ allowed: false, requiresConsent: true, reason: expect.stringContaining('downgrade') })
+
+    expect(evaluateUpdate({
+      current: { name: 'tool', version: '1.2.3' },
+      next: { name: 'tool', version: '1.2.3-rc.1' },
+      autoUpdate: true
+    })).toMatchObject({ allowed: false, requiresConsent: true, reason: expect.stringContaining('downgrade') })
+
+    expect(evaluateUpdate({
+      current: { name: 'tool', version: '1.2.3-beta.2' },
+      next: { name: 'tool', version: '1.2.3-beta.1' },
+      autoUpdate: true
+    })).toMatchObject({ allowed: false, requiresConsent: true, reason: expect.stringContaining('downgrade') })
+
+    expect(evaluateUpdate({
+      current: { name: 'tool', version: '1.2.3-beta.10' },
+      next: { name: 'tool', version: '1.2.3-beta.2' },
+      autoUpdate: true
+    })).toMatchObject({ allowed: false, requiresConsent: true, reason: expect.stringContaining('downgrade') })
+
+    expect(evaluateUpdate({
+      current: { name: 'tool', version: '0.1.0' },
+      next: { name: 'tool', version: '0.2.0' },
+      autoUpdate: true
+    })).toMatchObject({ allowed: false, requiresConsent: true, reason: expect.stringContaining('0.x minor') })
+
+    expect(evaluateUpdate({
+      current: { name: 'tool', version: '0.1.0' },
+      next: { name: 'tool', version: '0.1.1' },
+      autoUpdate: true
+    })).toMatchObject({ allowed: true, requiresConsent: false })
+  })
+
+  it('requires consent on identity, publisher, signature, or hash downgrade/stripping', () => {
+    const base = {
+      name: 'tool',
+      packageName: '@acme/tool',
+      publisher: 'acme',
+      version: '1.2.3',
+      signed: true,
+      signatureBase64: 'c2ln',
+      contentHash: 'abc123'
+    }
+    const nextBase = { ...base, version: '1.2.4' }
+
+    expect(evaluateUpdate({ current: base, next: nextBase, autoUpdate: true })).toMatchObject({
+      allowed: true,
+      requiresConsent: false
+    })
+    expect(evaluateUpdate({ current: base, next: { ...nextBase, name: 'other' }, autoUpdate: true })).toMatchObject({
+      allowed: false,
+      requiresConsent: true
+    })
+    expect(evaluateUpdate({ current: base, next: { ...nextBase, packageName: '@evil/tool' }, autoUpdate: true })).toMatchObject({
+      allowed: false,
+      requiresConsent: true
+    })
+    expect(evaluateUpdate({ current: base, next: { ...nextBase, packageName: undefined }, autoUpdate: true })).toMatchObject({
+      allowed: false,
+      requiresConsent: true
+    })
+    expect(evaluateUpdate({ current: base, next: { ...nextBase, publisher: 'evil' }, autoUpdate: true })).toMatchObject({
+      allowed: false,
+      requiresConsent: true
+    })
+    expect(evaluateUpdate({ current: base, next: { ...nextBase, publisher: undefined }, autoUpdate: true })).toMatchObject({
+      allowed: false,
+      requiresConsent: true
+    })
+    expect(evaluateUpdate({ current: base, next: { ...nextBase, signed: false }, autoUpdate: true })).toMatchObject({
+      allowed: false,
+      requiresConsent: true
+    })
+    expect(evaluateUpdate({ current: base, next: { ...nextBase, signatureBase64: undefined }, autoUpdate: true })).toMatchObject({
+      allowed: false,
+      requiresConsent: true
+    })
+    expect(evaluateUpdate({ current: base, next: { ...nextBase, contentHash: undefined }, autoUpdate: true })).toMatchObject({
+      allowed: false,
+      requiresConsent: true
+    })
+  })
+
+  it('normalizes permission strings case-insensitively with trimming', () => {
+    const content = Buffer.from('pkg')
+    const audited = auditPackage({
+      source: 'mcp',
+      manifest: {
+        name: 'tool',
+        version: '1.0.0',
+        publisher: 'acme',
+        contentHash: computeContentHash(content),
+        permissions: ['  SHELL ', 'Network', 'network']
+      },
+      content,
+      strict: true
+    })
+    expect(audited.sensitivePermissions).toEqual(['shell', 'network'])
+    expect(audited.installable).toBe(false)
+
+    expect(evaluateUpdate({
+      current: { name: 'tool', version: '1.0.0', permissions: [' NETWORK '] },
+      next: { name: 'tool', version: '1.0.1', permissions: ['network'] },
+      autoUpdate: true
+    })).toMatchObject({ allowed: true, requiresConsent: false })
+
+    expect(evaluateUpdate({
+      current: { name: 'tool', version: '1.0.0', permissions: ['network'] },
+      next: { name: 'tool', version: '1.0.1', permissions: ['  EXEC '] },
+      autoUpdate: true
+    })).toMatchObject({ allowed: false, requiresConsent: true })
+  })
 })

@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { readBrowserStorageItem, writeBrowserStorageItem } from '../../lib/browser-storage'
 import { getCanvasDocumentContentBounds } from './canvas-placement'
 import { useProjectDesignSystemStore } from './project-design-system-store'
-import type { CanvasDocument, Rect, ViewBox } from './canvas-types'
+import { shapeGeometry, type CanvasDocument, type Rect, type ViewBox } from './canvas-types'
 
 export const DESIGN_SYSTEM_BOARD_WIDTH = 1240
 export const DESIGN_SYSTEM_BOARD_HEIGHT = 700
@@ -76,9 +76,23 @@ export function setDesignSystemBoardRect(
   }
 }
 
-export function commitDesignSystemBoardRect(documentKey: string): void {
-  const rect = useDesignSystemBoardLayoutStore.getState().rects[documentKey]
-  if (rect) writeBrowserStorageItem(storageKey(documentKey), JSON.stringify(rect))
+// Frames can arrive after the position has been saved on an empty canvas.
+export function resolveDesignSystemBoardRect(
+  document: CanvasDocument,
+  viewBox: ViewBox,
+  position: Rect | null
+): Rect {
+  if (!position) return defaultDesignSystemBoardRect(document, viewBox)
+  const occupied = document.objects[document.rootId]?.children.some((id) => {
+    const shape = document.objects[id]
+    // Running image placeholders reposition themselves around the board.
+    if (!shape?.visible || shape.aiImageHolder) return false
+    const box = shapeGeometry(shape).selrect
+    return box.width > 0 && box.height > 0 &&
+      position.x < box.x + box.width && position.x + position.width > box.x &&
+      position.y < box.y + box.height && position.y + position.height > box.y
+  })
+  return occupied ? defaultDesignSystemBoardRect(document, viewBox) : position
 }
 
 export function visibleDesignSystemBoardRect(
@@ -91,7 +105,7 @@ export function visibleDesignSystemBoardRect(
   const system = useProjectDesignSystemStore.getState()
   if (system.workspaceRoot && !documentKey.startsWith(`${system.workspaceRoot}\0`)) return null
   if (!system.document || system.status === 'loading' || system.status === 'missing') return null
-  return storedDesignSystemBoardRect(documentKey) ?? defaultDesignSystemBoardRect(document, viewBox)
+  return resolveDesignSystemBoardRect(document, viewBox, storedDesignSystemBoardRect(documentKey))
 }
 
 export function translateDesignSystemBoardRect(

@@ -1,14 +1,12 @@
 import i18n from '../../i18n'
 import { readBrowserStorageItem } from '../../lib/browser-storage'
 import {
-  artifactDesignMdPathOf,
-  deleteArtifactDir,
   inferSvgArtifactNode,
   parseArtifactMeta,
   reconstructArtifact,
   serializeArtifactMeta
 } from '../design-artifact-persistence'
-import { deleteDocumentDir, documentsIndexPath, parseDocumentsIndex } from '../design-document-persistence'
+import { documentsIndexPath, parseDocumentsIndex } from '../design-document-persistence'
 import { migrateRegistryToDoc, readDesignThreadRegistry, saveDesignThreadRegistry } from '../design-thread-registry'
 import { hydrateDesignChatMetaForDoc } from '../design-chat-transcript'
 import { normalizeDesignTarget } from '../design-context'

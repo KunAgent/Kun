@@ -2,7 +2,6 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { JobEventSchema, JobSnapshotSchema } from '@kun/extension-api'
 import { extensionWorkspaceKey } from '../extensions/paths.js'
 import { ExtensionJobStore } from './extension-job-store.js'
 import {
@@ -56,26 +55,6 @@ function jobInput(overrides: Partial<ExtensionJobCreateInput> = {}): ExtensionJo
 
 function caller() {
   return { extensionId: 'video.editor', workspaceIds: [WORKSPACE_ID] }
-}
-
-async function persistRunning(
-  store: ExtensionJobStore,
-  jobId: string,
-  cancelRequested = false
-): Promise<void> {
-  const timestamp = new Date().toISOString()
-  await store.mutate(jobId, (record) => ({
-    snapshot: {
-      ...record.snapshot,
-      state: 'running',
-      executionAttempt: 1,
-      startedAt: timestamp,
-      updatedAt: timestamp,
-      ...(cancelRequested ? { cancelRequestedAt: timestamp } : {})
-    },
-    ...(cancelRequested ? { cancellationReason: 'shutdown_request' } : {}),
-    event: { type: cancelRequested ? 'cancellation-requested' : 'state' }
-  }))
 }
 
 function controllableExecutor(kind: string): {

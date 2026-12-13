@@ -102,6 +102,40 @@ describe('createBatchedStoreAccess', () => {
     expect(observed).toEqual([1])
     expect(store.state().value).toBe(2)
   })
+
+  it('drops queued patches and afterCommit effects when canCommit returns false (H46c)', async () => {
+    const store = makeStore()
+    let allowed = true
+    const batch = createBatchedStoreAccess(store.set, store.get, () => allowed)
+    const effect = vi.fn()
+
+    await batch.run(async () => {
+      batch.set({ value: 42, flag: true })
+      batch.afterCommit(effect)
+      expect(batch.get()).toEqual({ value: 42, flag: true })
+      allowed = false
+    })
+
+    expect(store.set).not.toHaveBeenCalled()
+    expect(store.state()).toEqual({ value: 0, flag: false })
+    expect(effect).not.toHaveBeenCalled()
+
+    // Also verify canCommit checked inside set(latest => ...) when state flips at commit time.
+    let checks = 0
+    const deferredStore = makeStore()
+    const batchLateFlip = createBatchedStoreAccess(
+      deferredStore.set,
+      deferredStore.get,
+      () => ++checks === 1
+    )
+    const lateEffect = vi.fn()
+    await batchLateFlip.run(async () => {
+      batchLateFlip.set({ value: 99 })
+      batchLateFlip.afterCommit(lateEffect)
+    })
+    expect(deferredStore.state()).toEqual({ value: 0, flag: false })
+    expect(lateEffect).not.toHaveBeenCalled()
+  })
 })
 
 describe('dispatchKunRuntimeEvents batching', () => {

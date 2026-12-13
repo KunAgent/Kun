@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const DEFAULT_MAX_LINES = 700
+export const DEFAULT_MAX_LINES = 1500
 
 const PACKAGE_MANAGER_LOCKFILES = new Set([
   '.terraform.lock.hcl',

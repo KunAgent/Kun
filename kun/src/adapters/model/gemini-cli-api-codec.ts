@@ -342,12 +342,21 @@ export async function readGeminiError(response: Response): Promise<{
 export async function geminiRetryDelayMs(
   response: Response,
   initialDelayMs: number,
-  attempt: number
+  attempt: number,
+  parsedRetryAfterMs?: number
 ): Promise<number> {
   const headerDelay = parseRetryAfterMs(response.headers.get('retry-after'))
   if (headerDelay !== undefined) return headerDelay
-  if (response.status === 429) {
-    const text = (await response.clone().text().catch(() => '')).slice(0, MAX_ERROR_BODY_BYTES)
+  if (parsedRetryAfterMs !== undefined && Number.isFinite(parsedRetryAfterMs) && parsedRetryAfterMs >= 0) {
+    return Math.min(60_000, Math.round(parsedRetryAfterMs))
+  }
+  if (response.status === 429 && !response.bodyUsed) {
+    let text = ''
+    try {
+      text = (await response.clone().text()).slice(0, MAX_ERROR_BODY_BYTES)
+    } catch {
+      text = ''
+    }
     const providerDelay = parseGoogleRetryDurationMs(text)
     if (providerDelay !== undefined) return Math.min(60_000, providerDelay)
   }

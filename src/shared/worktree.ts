@@ -64,14 +64,3 @@ export interface SyncResult {
  */
 export const WORKTREE_HAS_CHANGES_PREFIX = 'WORKTREE_HAS_CHANGES:'
 
-export function parseWorktreeHasChangesError(
-  message: string
-): { poolIndex: number; changesCount: number } | null {
-  if (!message.startsWith(WORKTREE_HAS_CHANGES_PREFIX)) return null
-  const parts = message.slice(WORKTREE_HAS_CHANGES_PREFIX.length).split(':')
-  if (parts.length !== 2) return null
-  const poolIndex = Number(parts[0])
-  const changesCount = Number(parts[1])
-  if (!Number.isFinite(poolIndex) || !Number.isFinite(changesCount)) return null
-  return { poolIndex, changesCount }
-}

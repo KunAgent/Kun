@@ -19,6 +19,7 @@ import { ACP_READINESS_TIMEOUT_MS } from './acp-readiness-probe.js'
 import { raceProbeAbort } from './probe-abort.js'
 import { nativeAgentNetworkEnv } from './native-agent-network.js'
 import { codexMetadataProbeArgs } from './codex-executable.js'
+import { errorMessage } from '../shared/value-utils.js'
 
 export type CodexHandshakeProbeDeps = {
   spawn?: HarnessSpawnFn
@@ -28,10 +29,6 @@ export type CodexHandshakeProbeDeps = {
   env?: Record<string, string>
   includeModels?: boolean
   resolveSecretEnv?: HarnessSecretRefResolver
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** Never throws: every failure mode maps to `ok:false` + a short detail. */

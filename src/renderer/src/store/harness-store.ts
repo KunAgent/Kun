@@ -149,11 +149,6 @@ let pollGeneration = 0
 let catalogGeneration = 0
 let now = (): number => Date.now()
 
-/** Test seam: vitest fake timers need a clock they can advance. */
-export function setHarnessStoreNow(next: () => number): void {
-  now = next
-}
-
 function anyRowDetecting(rows: AdeHarnessRow[]): boolean {
   return rows.some(
     (row) => row.status.detecting === true || row.status.installed === 'unknown'
@@ -306,9 +301,15 @@ export function invalidateHarnessModels(id: string): void {
 }
 
 let pendingClaudeAccounts: Promise<void> | undefined
+const pendingClaudeModelDetails = new Map<string, Promise<void>>()
+const attemptedClaudeModelDetails = new Set<string>()
 export function publishClaudeAccounts(snapshot: { accounts: HarnessAccount[]; revision: number }): void {
   useHarnessStore.setState((state) => snapshot.revision < (state.claudeAccountsRevision ?? -1) ? state : {
-    claudeAccounts: snapshot.accounts, claudeAccountsRevision: snapshot.revision, claudeAccountsError: undefined
+    claudeAccounts: snapshot.accounts.map((account) => {
+      if (account.modelInfo || snapshot.revision !== state.claudeAccountsRevision) return account
+      const cached = state.claudeAccounts?.find((entry) => entry.id === account.id)?.modelInfo
+      return cached ? { ...account, modelInfo: cached } : account
+    }), claudeAccountsRevision: snapshot.revision, claudeAccountsError: undefined
   })
 }
 export function loadClaudeAccounts(): Promise<void> {
@@ -330,6 +331,23 @@ export async function refreshClaudeAccountModels(accountId: string): Promise<voi
   const { revision } = await client.list()
   const snapshot = await client.refreshModels(accountId, revision)
   if (generation === generationFor('claude-code')) publishClaudeAccounts(snapshot)
+}
+
+export function loadClaudeAccountModelDetails(accountId: string): Promise<void> {
+  const generation = generationFor('claude-code')
+  const key = JSON.stringify([accountId, useHarnessStore.getState().claudeAccountsRevision, generation])
+  if (attemptedClaudeModelDetails.has(key)) return Promise.resolve()
+  const pending = pendingClaudeModelDetails.get(key)
+  if (pending) return pending
+  const request = harnessAccountsClient('claude-code').modelDetails(accountId).then((snapshot) => {
+    attemptedClaudeModelDetails.add(key)
+    if (generation === generationFor('claude-code')) publishClaudeAccounts(snapshot)
+  }, (error) => {
+    attemptedClaudeModelDetails.add(key)
+    throw error
+  }).finally(() => pendingClaudeModelDetails.delete(key))
+  pendingClaudeModelDetails.set(key, request)
+  return request
 }
 
 const NATIVE_CATALOG_SEED_KEY = 'kun.native-model-catalog.v1'
@@ -496,37 +514,49 @@ function refreshSessionModels(harnessId: string): void {
 export function receiveHarnessSessionState(state: AdeHarnessSessionState): void {
   const threadId = state.threadId.trim()
   if (!threadId || !state.harnessId.trim()) return
-  useHarnessStore.setState((current) => ({
-    sessions: {
-      ...current.sessions,
-      [threadId]: {
-        harnessId: state.harnessId,
-        ...(state.commands !== undefined
-          ? { commands: state.commands }
-          : current.sessions[threadId]?.commands !== undefined
-            ? { commands: current.sessions[threadId]!.commands }
-            : {}),
-        ...(state.currentModeId !== undefined
-          ? { currentModeId: state.currentModeId }
-          : current.sessions[threadId]?.currentModeId !== undefined
-            ? { currentModeId: current.sessions[threadId]!.currentModeId }
-            : {}),
-        ...(state.agents !== undefined
-          ? { agents: state.agents }
-          : current.sessions[threadId]?.harnessId === state.harnessId && current.sessions[threadId]?.agents
-            ? { agents: current.sessions[threadId]!.agents }
-            : {}),
-        ...(state.settings !== undefined
-          ? { settings: state.settings }
-          : current.sessions[threadId]?.harnessId === state.harnessId && current.sessions[threadId]?.settings
-            ? { settings: current.sessions[threadId]!.settings }
-            : {}),
-        updatedAt: new Date().toISOString()
+  useHarnessStore.setState((current) => {
+    const previous = current.sessions[threadId]
+    const sameHarness = previous?.harnessId === state.harnessId
+    return {
+      sessions: {
+        ...current.sessions,
+        [threadId]: {
+          harnessId: state.harnessId,
+          ...(state.commands !== undefined ? { commands: state.commands } : sameHarness && previous?.commands !== undefined ? { commands: previous.commands } : {}),
+          ...(state.currentModeId !== undefined ? { currentModeId: state.currentModeId } : sameHarness && previous?.currentModeId !== undefined ? { currentModeId: previous.currentModeId } : {}),
+          ...(state.agents !== undefined ? { agents: state.agents } : sameHarness && previous?.agents ? { agents: previous.agents } : {}),
+          ...(state.settings !== undefined ? { settings: state.settings } : sameHarness && previous?.settings ? { settings: previous.settings } : {}),
+          updatedAt: new Date().toISOString()
+        }
       }
     }
-  }))
+  })
   const harness = useHarnessStore.getState().rows.find((row) => row.definition.id === state.harnessId)
   if (harness?.definition.transport === 'acp') refreshSessionModels(state.harnessId)
+}
+
+/** Seed persisted `harness_session_state` on thread reopen without overwriting newer live fields. */
+export function hydrateHarnessSessionState(state: AdeHarnessSessionState | null | undefined): void {
+  if (!state) return
+  const threadId = state.threadId.trim()
+  if (!threadId || !state.harnessId.trim()) return
+  useHarnessStore.setState((current) => {
+    const previous = current.sessions[threadId]
+    if (previous && previous.harnessId !== state.harnessId) return current
+    return {
+      sessions: {
+        ...current.sessions,
+        [threadId]: {
+          harnessId: state.harnessId,
+          ...(previous?.commands !== undefined ? { commands: previous.commands } : state.commands !== undefined ? { commands: state.commands } : {}),
+          ...(previous?.currentModeId !== undefined ? { currentModeId: previous.currentModeId } : state.currentModeId !== undefined ? { currentModeId: state.currentModeId } : {}),
+          ...(previous?.agents ? { agents: previous.agents } : state.agents ? { agents: state.agents } : {}),
+          ...(previous?.settings ? { settings: previous.settings } : state.settings ? { settings: state.settings } : {}),
+          updatedAt: previous?.updatedAt ?? new Date().toISOString()
+        }
+      }
+    }
+  })
 }
 
 /**

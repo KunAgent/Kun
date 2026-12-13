@@ -111,6 +111,49 @@ describe('Agent dispatch card', () => {
   const header = () => renderer!.root.findByType('header')
   const headerIcons = () => header().findAll((node) => typeof node.type === 'string' && node.props['data-agent-icon'])
 
+  it('renders a single live worker without a rollup, duplicate clock or repeated title', async () => {
+    state.intent = fixture({ state: 'running', target: { workerIds: ['w1'], dispatchIds: ['d1'] } })
+    state.intent.recommendation.title = 'Connect panels'
+    state.intent.recommendation.assignments = [{ ...routes[0], label: 'Connect panels', workspaceIsolation: 'worktree' }]
+    state.dispatches = [{ dispatchId: 'd1', workerId: 'w1', teamId: 'parent', title: 'Connect panels', state: 'accepted',
+      startedAt: '2026-10-22T02:00:00.000Z', createdAt: '', updatedAt: '' }]
+    const text = await render()
+    const root = renderer!.root
+    expect(headerIcons()).toHaveLength(1)
+    expect(root.findAllByProps({ 'data-dispatch-group-elapsed': true })).toHaveLength(0)
+    expect(root.findByProps({ 'data-dispatch-elapsed': true }).children).toEqual(['0:18'])
+    expect(root.findAll((node) => node.children.includes('Connect panels'))).toHaveLength(1)
+    expect(text).not.toContain('dispatchIntent.group.working')
+    expect(text).not.toContain('dispatchIntent.status.running')
+    expect(text).toContain('dispatchIntent.worker.working')
+    const toggle = root.findAllByType('button').find((node) => node.children.includes('dispatchIntent.showDetails'))!
+    const details = root.findByProps({ id: toggle.props['aria-controls'] })
+    expect(details.props.hidden).toBe(true)
+    await act(async () => toggle.props.onClick())
+    expect(details.props.hidden).toBe(false)
+    expect(details.findAll((node) => node.children.includes('dispatchIntent.isolatedWorkspaceHint'))).toHaveLength(1)
+    await act(async () => root.findByProps({ 'aria-label': 'dispatchIntent.viewProgress' }).props.onClick())
+    expect(preview).toHaveBeenCalledWith('w1', 'Connect panels')
+  })
+
+  it('shows the single-worker failure reason outside the details panel', async () => {
+    state.intent = fixture({ state: 'failed', target: { workerIds: ['w1'], dispatchIds: ['d1'] } })
+    state.intent.recommendation.assignments = [{ ...routes[0], label: 'Review' }]
+    state.dispatches = [{ dispatchId: 'd1', workerId: 'w1', teamId: 'parent', title: 'Review', state: 'failed',
+      failureReason: 'Layout check failed', createdAt: '', updatedAt: '' }]
+    await render()
+    expect(header().findByProps({ role: 'status' }).findByType('span').children).toContain('Layout check failed')
+  })
+
+  it.each(['pending', 'passed'] as const)('keeps a finished batch’s %s verdict visible when folded', async (verdict) => {
+    state.intent = fixture({ state: 'completed', target: { workerIds: ['w1', 'w2'], dispatchIds: ['d1', 'd2'] } })
+    state.dispatches = [1, 2].map((index) => ({ dispatchId: `d${index}`, workerId: `w${index}`, teamId: 'parent',
+      title: 'Task', state: 'completed', createdAt: '', updatedAt: '', verdict: { status: verdict, checks: [] } }))
+    await render()
+    await act(async () => header().findByType('button').props.onClick())
+    expect(header().findByProps({ 'data-dispatch-review': verdict === 'pending' ? 'awaiting_review' : 'passed' })).toBeDefined()
+  })
+
   it('shows a short safe Markdown result above task details without nested scrolling', async () => {
     state.intent = fixture({ state: 'completed', resultSummary: '## Findings\r\n- Fixed the preview\r\nTests passed' })
     const text = await render()
@@ -251,6 +294,22 @@ describe('Agent dispatch card', () => {
     await act(async () => { renderer!.root.findAll((node) => node.type === 'button' && node.props['data-route-picker'])[0].props.onClick() })
     expect(hints()).toHaveLength(0)
     expect(state.act).not.toHaveBeenCalled()
+  })
+
+  it('confirms a held batch selection once without a later timer resume', async () => {
+    state.intent = fixture()
+    await render()
+    state.act.mockImplementationOnce(async () => {
+      state.intent = fixture({ state: 'paused', revision: 3, deadline: undefined })
+      return state.intent
+    })
+    await act(async () => { renderer!.root.findAll(node => node.type === 'button' && node.props['data-route-picker'])[1].props.onClick() })
+    await act(async () => { renderer!.update(createElement(AgentDispatchGroup, { blocks: [block] })) })
+    await act(async () => { await renderer!.root.findByType(AgentDispatchIntentControls).props.onStart() })
+    await act(async () => { vi.advanceTimersByTime(11_000) })
+    expect(state.act).toHaveBeenCalledTimes(2)
+    expect(state.act).toHaveBeenLastCalledWith('update', { recommendation: { assignments: [routes[0],
+      { agentId: 'codex', model: 'gpt-5', credentialMode: 'native-login' }] } }, true)
   })
 
   it('switches one worker route from a counting-down batch card', async () => {

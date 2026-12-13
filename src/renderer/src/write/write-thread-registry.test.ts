@@ -298,6 +298,24 @@ describe('write-thread-registry', () => {
     expect(forgetWriteThread('thread-1', withoutThread2).workspaces[workspace]).toBeUndefined()
   })
 
+  it('removes stale Code bindings without disturbing file history or unloaded Work sessions', () => {
+    const workspace = '/Users/zxy/workspace'
+    const file = `${workspace}/draft.md`
+    const registry = markWriteThread(workspace, 'stale-code',
+      markWriteThread(workspace, 'work', emptyWriteThreadRegistry(), file), file)
+    const codeThreads = Array.from({ length: 1000 }, (_, index) => ({
+      ...thread(`code-${index}`, workspace), agentSurface: 'code' as const
+    }))
+    const hydrated = hydrateWriteThreadRegistry([
+      ...codeThreads, { ...thread('stale-code', workspace), agentSurface: 'code' }
+    ], [workspace], registry)
+
+    expect(hydrated.workspaces[workspace]).toEqual({
+      activeThreadId: 'work', threadIds: ['work'],
+      fileThreadIds: { [file]: 'work' }, fileThreadHistoryIds: { [file]: ['work'] }
+    })
+  })
+
   it('hydrates leaked write assistant threads from configured write workspaces', () => {
     const leaked = {
       ...thread('write-thread', '/Users/zxy/.deepseekgui/write_workspace'),

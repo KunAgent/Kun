@@ -9,7 +9,7 @@ import {
 import { useCanvasMotionStore } from '../motion/canvas-motion-store'
 import { applyAutoKey } from '../motion/canvas-motion-mutations'
 import type { CanvasDocument, CanvasShape } from './canvas-types'
-import { createEmptyDocument, createShapeId, isArtifactFrame, ROOT_SHAPE_ID } from './canvas-types'
+import { createEmptyDocument, createShapeId, isArtifactFrame } from './canvas-types'
 import { useCanvasUndoStore } from './canvas-undo-store'
 import type { CanvasChange, MotionPatch, ShapePatch } from './canvas-undo-store'
 import { useCanvasSelectionStore } from './canvas-selection-store'
@@ -24,8 +24,7 @@ import {
   collectDescendants,
   hasValidReparentAncestry,
   owningFrameIdForParent,
-  reorderCanvasChildren,
-  withDescendants
+  reorderCanvasChildren
 } from './canvas-shape-tree'
 
 export { collectDescendants, withDescendants } from './canvas-shape-tree'

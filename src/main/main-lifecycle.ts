@@ -5,9 +5,7 @@ import { DesktopShutdownSteps } from './runtime/desktop-shutdown-steps'
 import { beginOwnedProcessShutdown, shutdownOwnedProcesses } from '../../kun/src/process/owned-process.js'
 import { closeManagerClientAdmission } from '../../kun/src/manager/manager-client-lifetime.js'
 import {
-  app,
-  protocol,
-  session
+  app
 } from 'electron'
 import {
   resolveNamedPreloadPath
@@ -64,12 +62,7 @@ import {
 import {
   stopComputerUseHost
 } from './computer-use/computer-use-host'
-import {
-  developmentRendererUrl,
-  extensionViewSessions,
-  mainState,
-  type GuiUpdaterModule
-} from './main-app-context'
+import { extensionViewSessions, mainState, type GuiUpdaterModule } from './main-app-context'
 
 export function emitClawChannelActivity(payload: { channelId: string; threadId: string }): void {
   if (!mainState.mainWindow || mainState.mainWindow.isDestroyed()) return
@@ -172,6 +165,7 @@ export function syncCheckpointCleanupTimer(settings: AppSettingsV1): void {
 }
 
 export const runtimeShutdown = new ManagedRuntimeShutdownCoordinator(async () => {
+  mainState.disposeRuntimeIdleController?.()
   const terminal = runtimeShutdown.isQuitRequested || runtimeShutdown.isStorageRelocationQuit
   desktopProcessStack.beginStop(terminal)
   beginOwnedProcessShutdown()
@@ -319,7 +313,6 @@ export async function readGuiUpdateState(): Promise<GuiUpdateState> {
     }
   }
 }
-
 
 export function installDevPreviewWebviewGuards(options: {
   viewProtocols: ExtensionViewProtocolRegistry

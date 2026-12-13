@@ -380,6 +380,9 @@ function escapeFileContextAttribute(value: string): string {
     .replaceAll('>', '&gt;')
 }
 
+const COMPOSER_FILE_CONTEXT_HEADER = 'The user referenced these workspace files. Use them as context for the request.'
+const COMPOSER_FILE_CONTEXT_REQUEST = 'User request:'
+
 export function buildComposerFileContextPrompt(
   userPrompt: string,
   files: ComposerFileContextEntry[]
@@ -395,11 +398,18 @@ export function buildComposerFileContextPrompt(
   })
 
   return [
-    'The user referenced these workspace files. Use them as context for the request.',
+    COMPOSER_FILE_CONTEXT_HEADER,
     '',
     ...fileBlocks,
     '',
-    'User request:',
+    COMPOSER_FILE_CONTEXT_REQUEST,
     userPrompt.trim() || 'Please review the referenced workspace file(s).'
   ].join('\n')
+}
+
+export function composerFileContextUserText(text: string): string {
+  if (!text.startsWith(`${COMPOSER_FILE_CONTEXT_HEADER}\n\n`)) return text
+  const marker = `\n</workspace_file>\n\n${COMPOSER_FILE_CONTEXT_REQUEST}\n`
+  const index = text.lastIndexOf(marker)
+  return index < 0 ? '' : text.slice(index + marker.length)
 }

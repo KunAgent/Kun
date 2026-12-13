@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { act, create as createRenderer } from 'react-test-renderer'
-import { Bot, UserRound, Zap } from 'lucide-react'
+import { UserRound } from 'lucide-react'
+import { KubaiBot as Bot, KubaiZap as Zap } from '../icons/kubai-main-icons'
 import {
   FloatingComposerActionMenu,
   calculateActionMenuPlacement,

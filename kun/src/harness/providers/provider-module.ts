@@ -178,6 +178,8 @@ export type ProviderAcpHooks = {
     modes?: AcpSessionModes | null }, permissionMode: string | undefined): Promise<void>
   /** Category label for a model option value (Devin groups fusion models). */
   modelCategory?(value: string): NonNullable<HarnessModelInfo['category']>
+  /** Fallback context window size when no live `usage_update` has reported this model yet. */
+  contextWindowTokens?(model: string | undefined): number | undefined
   /** Report a known-empty reasoning list when no thought_level option exists. */
   readonly emptyEffortsWithoutThoughtLevel?: boolean
   /** Walk unprobed models in the base probe session so every model's thought_level is known up front. */

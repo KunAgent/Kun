@@ -30,7 +30,7 @@ const { render, unmountAll } = mountTracker()
 afterEach(unmountAll)
 
 beforeEach(() => {
-  useWorkerViewStore.setState({ drafts: {}, labels: {} })
+  useWorkerViewStore.setState({ drafts: {}, labels: {}, seats: {} })
   vi.clearAllMocks()
   provider.getTeamOverview.mockResolvedValue(teamOverview())
   provider.getThreadDetail.mockResolvedValue({ blocks: [], latestSeq: 1 })
@@ -84,12 +84,20 @@ describe('WorkersPanel', () => {
     const sections = byData(renderer, 'data-workers-section').map((node) => node.props['data-workers-section'])
     expect(sections).toEqual(['needs-you', 'working'])
     const text = JSON.stringify(renderer.toJSON())
-    expect(text).toContain('claude-code · opus · 4.1M tok')
+    expect(byData(renderer, 'data-worker-engine').map(textOf)).toEqual(['Claude Code', 'Kun'])
+    expect(text).toContain('opus · 4.1M tok')
     expect(text).toContain('"+","90"')
     expect(text).toContain('7.97M')
     expect(text).toContain('ship behind a flag?')
     const activity = byData(renderer, 'data-worker-activity').map(textOf)
-    expect(activity).toEqual(['Waiting on your answer', 'Reading files'])
+    expect(activity).toEqual(['Waiting on your answer', 'Working · Reading files'])
+    const live = byData(renderer, 'data-worker-open', 'wrk_2')[0]!
+    const icons = live.findAllByType('svg')
+    expect(icons[0]?.props).toMatchObject({ 'data-wf-pack': 'blocks', 'data-wf-motion': 'off' })
+    expect(icons[1]?.props['data-kubai-icon']).toBe('rotate-cw')
+    expect(live.findByProps({ 'data-size': 32 }).findByType('svg')).toBe(icons[0])
+    expect(byData(renderer, 'data-workers-summary')[0]!.findAllByType('svg').some((svg) =>
+      svg.props['data-wf-id'] === icons[0]!.props['data-wf-id'])).toBe(true)
     expect(byData(renderer, 'data-workers-summary')).toHaveLength(1)
   })
 

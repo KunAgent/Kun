@@ -1,4 +1,5 @@
 @import './usage-panel/panel.css';
 @import './usage-panel/quota.css';
 @import './usage-panel/quota-lists.css';
+@import './usage-panel/quota-summary.css';
 @import './usage-panel/quota-loading.css';

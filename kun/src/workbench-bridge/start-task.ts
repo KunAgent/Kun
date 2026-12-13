@@ -1,7 +1,14 @@
 import { redactSecretText } from '../config/secret-redaction.js'
 import { agentStableId } from '../agents/agent-identity-service.js'
 import { kunToolPermissionModeSettings } from '../contracts/policy.js'
+import type { PatrolEvent } from '../contracts/github-patrol.js'
+import type { Room } from '../contracts/rooms.js'
+import { matchesPatrolWorkspace } from '../rooms/github-patrol-workspace.js'
 import type { ThreadRecord } from '../contracts/threads.js'
+import type { StartTurnRequest } from '../contracts/turns.js'
+import { ThreadExecutionBusyError } from '../ports/thread-execution-lease.js'
+import { restartSourceIsCurrent } from '../domain/queue-execution-state.js'
+import { disconnectSourceId, hasOriginalWorkspace, hasUserSteering, isTransportDisconnect, ownsTarget } from './disconnect-recovery.js'
 import type { WorkbenchLink } from '../contracts/workbench-links.js'
 import { TurnConflictError, ThreadClosingError } from '../services/turn-service.js'
 import type { RoomStoredDocument } from '../rooms/room-store.js'
@@ -19,7 +26,8 @@ export const workbenchThreadId = (linkId: string, replacementCount = 0) => repla
 export const workbenchTurnKey = (linkId: string) => 'workbench-' + linkId
 
 const fail = async (bridge: WorkbenchBridge, link: WorkbenchLink, error: string) => {
-  const wakes = (link.origin.kind === 'tool' || link.origin.kind === 'series') &&
+  const wakes = (link.origin.kind === 'tool' || link.origin.kind === 'series' ||
+    (link.origin.kind === 'user' && link.origin.action === 'github_patrol')) &&
     (link.request.report === 'final' || link.request.report === 'failure')
   const sanitized = redactSecretText(error).slice(0, 2000)
   await updateWorkbenchLink(bridge.store, link.roomId, link.id, (current) => current.cancelRequested ? null :
@@ -27,12 +35,14 @@ const fail = async (bridge: WorkbenchBridge, link: WorkbenchLink, error: string)
   if (wakes) bridge.reportPending.add(link.id)
 }
 
-/** First turn (or rate-limit auto-resume turn) of a handed-over task, built by the host from the card the user accepted. */
+/** Initial prompt or continuation of the original accepted task. */
 export function taskPrompt(link: WorkbenchLink, agentName: string): string {
   const request = link.request
-  if ((link.usageLimitRetries ?? 0) > 0) {
+  const reconnect = disconnectSourceId(link)
+  if (reconnect || (link.usageLimitRetries ?? 0) > 0) {
     return [
-      'Previous execution paused due to a provider usage or rate limit and has resumed automatically.',
+      reconnect ? 'The model connection was interrupted. Continue in this same session. Check the outcome of interrupted operations before retrying; do not repeat completed side effects.' :
+        'Previous execution paused due to a provider usage or rate limit and has resumed automatically.',
       'Inspect the current workspace and prior turns, preserve already completed work, and finish the remaining task cleanly.',
       `Original goal:\n${request.goal || request.title}`,
       request.acceptance ? `Acceptance criteria:\n${request.acceptance}` : ''
@@ -55,9 +65,17 @@ export function taskPrompt(link: WorkbenchLink, agentName: string): string {
 export async function startTaskLink(bridge: WorkbenchBridge, row: RoomStoredDocument<WorkbenchLink>): Promise<void> {
   let link = row.value
   if (await reconcileWorkbenchCancellation(bridge, link)) return
+  const reconnect = disconnectSourceId(link)
+  if (reconnect && link.admissionAttempted) {
+    // A lost receipt can outlive the model or permission settings that admitted it.
+    const target = link.threadId && await bridge.deps.threads.getMetadata(link.threadId)
+    if (target && ownsTarget(link, target)) return admitFirstTurn(bridge, link, target, '')
+    return fail(bridge, link, 'The original Code session is no longer available.')
+  }
+  if (reconnect && link.dispatchIntentId && !bridge.agentDispatch) return
   if (link.dispatchIntentId && bridge.agentDispatch) {
     const intent = await bridge.agentDispatch.get(link.dispatchIntentId)
-    if (!intent || intent.takenOver) {
+    if (!intent || intent.takenOver || (reconnect && (intent.cancellationRequested || ['failed', 'cancelled', 'completed'].includes(intent.state)))) {
       await updateWorkbenchLink(bridge.store, link.roomId, link.id, () => ({ status: 'cancelled', cancelRequested: true }))
       return
     }
@@ -73,6 +91,17 @@ export async function startTaskLink(bridge: WorkbenchBridge, row: RoomStoredDocu
     return void await fail(bridge, link, error instanceof Error ? error.message : String(error))
   }
   const code = link.surface === 'code'
+  if (link.origin.kind === 'user' && link.origin.action === 'github_patrol') {
+    const event = link.origin.eventId ? await bridge.store.get<PatrolEvent>('github_patrol_event', link.origin.eventId) : undefined
+    const room = await bridge.store.get<Room>('room', link.roomId)
+    if (!event || event.roomId !== link.roomId || event.value.linkId !== link.id || !room ||
+      room.value.conversationKind !== 'user_agent' || room.value.archivedAt || room.value.deletedAt ||
+      room.value.privateWorkspace !== root || !room.value.members.some(member => member.id === link.memberId &&
+        member.participantAgentId === link.participantAgentId && member.enabled && !member.removedAt) ||
+      !await matchesPatrolWorkspace(root, event.value.repository)) {
+      return void await fail(bridge, link, 'GitHub 巡检的本地项目已变更，无法继续排查。')
+    }
+  }
   if ((code ? scope.policy.code === 'off' : scope.policy.work === 'off' || scope.policy.work === 'read')) {
     return void await fail(bridge, link, 'This Agent is no longer allowed to start tasks here.')
   }
@@ -104,6 +133,8 @@ export async function startTaskLink(bridge: WorkbenchBridge, row: RoomStoredDocu
   try {
     const request = await validateExecution(bridge, link.roomId, link.request, code)
     if (code) bridge.harnesses?.assertCapabilityCeiling(request, link.dispatchCapabilities)
+    if (link.origin.kind === 'user' && link.origin.action === 'github_patrol' &&
+      (request.execution?.model?.harnessId ?? 'kun') !== 'kun') throw new Error('GitHub 巡检只支持 Kun 只读排查')
     if (JSON.stringify(request) !== JSON.stringify(link.request)) {
       await updateWorkbenchLink(bridge.store, link.roomId, link.id, () => ({ request }))
       link = { ...link, request }
@@ -113,6 +144,24 @@ export async function startTaskLink(bridge: WorkbenchBridge, row: RoomStoredDocu
   }
   const threadId = link.threadId ?? workbenchThreadId(link.id, link.dispatchReplacementCount)
   let thread = await bridge.deps.threads.getMetadata(threadId)
+  if (reconnect) {
+    if (!thread || !ownsTarget(link, thread) || thread.status === 'archived' || thread.status === 'deleted' ||
+      !await hasOriginalWorkspace(bridge, link, thread, directory)) {
+      return fail(bridge, link, 'The original Code session or workspace is unavailable. No new task was started.')
+    }
+    const previous = thread.turns.find((turn) => turn.id === reconnect)
+    if (!previous || !isTransportDisconnect(previous)) return fail(bridge, link, 'The interrupted turn is unavailable.')
+    if (link.userTookOver || hasUserSteering(previous) || thread.turns.at(-1)?.id !== reconnect ||
+      !restartSourceIsCurrent(thread, reconnect)) {
+      await updateWorkbenchLink(bridge.store, link.roomId, link.id, (current) =>
+        current.clientRequestId !== link.clientRequestId || current.admissionAttempted ? null :
+          { status: 'cancelled', userTookOver: true, turnId: previous.id, clientRequestId: previous.clientRequestId })
+      return
+    }
+    if (!await bridge.deps.proveStopped?.(thread.id, reconnect)) {
+      return fail(bridge, link, 'Cannot verify that the previous execution stopped. Check Code before continuing.')
+    }
+  }
   if (!thread) {
     const model = link.request.execution?.model ?? bridge.deps.model()
     const permission = link.request.execution?.permission
@@ -149,8 +198,8 @@ export async function startTaskLink(bridge: WorkbenchBridge, row: RoomStoredDocu
   if (link.dispatchCapabilities && JSON.stringify(thread.workbenchOrigin?.capabilityCeiling) !== JSON.stringify(link.dispatchCapabilities)) {
     thread = await bridge.deps.threads.update(thread.id, { workbenchOrigin: { ...thread.workbenchOrigin!, capabilityCeiling: link.dispatchCapabilities } })
   }
-  if (link.dispatchAuthority) thread = await bridge.deps.threads.update(thread.id, link.dispatchAuthority)
-  else if (ceiling) thread = await bridge.deps.threads.update(thread.id, ceiling)
+  if (!reconnect && link.dispatchAuthority) thread = await bridge.deps.threads.update(thread.id, link.dispatchAuthority)
+  else if (!link.dispatchAuthority && ceiling) thread = await bridge.deps.threads.update(thread.id, ceiling)
   await admitFirstTurn(bridge, link, thread, scope.name)
 }
 
@@ -199,9 +248,10 @@ async function admitFirstTurn(bridge: WorkbenchBridge, link: WorkbenchLink, thre
     return
   }
   if (!await claimWorkbenchAdmission(bridge, link, clientRequestId)) return
-  const model = link.request.execution?.model ?? bridge.deps.model()
+  const reconnect = disconnectSourceId(link)
+  const model = link.request.execution?.model ?? (reconnect ? thread : bridge.deps.model())
   try {
-    const admitted = await bridge.deps.turns.enqueueTurn({ threadId: thread.id, request: {
+    const request: StartTurnRequest = {
       prompt: taskPrompt(link, agentName), displayText: link.request.title.slice(0, 8000), clientRequestId,
       model: model.model, ...(model.providerId ? { providerId: model.providerId } : {}), ...(model.accountId ? { accountId: model.accountId } : {}),
       ...(link.request.execution?.model?.harnessId ? { harnessId: link.request.execution.model.harnessId } : {}),
@@ -213,10 +263,28 @@ async function admitFirstTurn(bridge: WorkbenchBridge, link: WorkbenchLink, thre
       ...(link.dispatchAuthority ?? {}),
       ...(planPath ? { guiPlan: { operation: 'draft' as const, fixedPath: true, workspaceRoot: thread.workspace, relativePath: planPath,
         planId: `${thread.workspace}:${planPath}`, sourceRequest: link.request.goal, title: link.request.title } } : {}),
-      orchestration: link.request.execution?.orchestration ?? 'direct', attachmentIds: [], composerContexts: [], fileReferences: [], enqueueIfBusy: true } })
+      orchestration: link.request.execution?.orchestration ?? 'direct', attachmentIds: [], composerContexts: [], fileReferences: [], enqueueIfBusy: !reconnect }
+    // Recheck the failed source inside the TurnService mutation lock. Never queue a
+    // reconnect behind a user turn that won the race after the stop proof.
+    const admitted = reconnect
+      ? await bridge.deps.turns.startTurn({ threadId: thread.id, request }, {
+          expectedLatestFailedTurnId: reconnect,
+          // Only fresh admissions fire this callback. Do not hold the room lane
+          // or the turn mutation fence while the model runs.
+          onAdmitted: ({ threadId, turnId }) => {
+            void bridge.deps.runTurn(threadId, turnId).catch(async () => {
+              await bridge.deps.turns.finishTurn({ threadId, turnId, status: 'failed', code: 'continuation_launch_failed',
+                error: 'The reconnected Code session could not start.', severity: 'error' })
+            }).catch(() => console.warn('[kun] failed to settle Code reconnect:', turnId))
+          }
+        })
+      : await bridge.deps.turns.enqueueTurn({ threadId: thread.id, request })
     await recordWorkbenchAdmission(bridge, link, clientRequestId, admitted.turnId)
   } catch (error) {
     const known = error instanceof TurnConflictError || error instanceof ThreadClosingError
+    if (reconnect && (known || error instanceof ThreadExecutionBusyError)) {
+      return fail(bridge, link, 'The original Code session changed before the reconnect could start. No task was queued.')
+    }
     if (known) await updateWorkbenchLink(bridge.store, link.roomId, link.id, (current) => ({ status: current.cancelRequested ? 'cancelled' : 'failed', admissionAttempted: false,
       error: (error as Error).message.slice(0, 2000) }))
     // Otherwise leave admissionAttempted set: the next tick reconciles this exact admission.

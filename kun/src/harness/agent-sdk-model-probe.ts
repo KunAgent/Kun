@@ -10,12 +10,12 @@ import { harnessExecutableIdentity } from './harness-executable-identity.js'
 import { raceProbeAbort } from './probe-abort.js'
 import { spawnOwnedSdkProcess } from '../runtime/agent-sdk/owned-sdk-process.js'
 import { tmpdir } from 'node:os'
-import type { SdkApi } from '../runtime/agent-sdk/sdk-protocol.js'
+import type { SdkApi, SdkQueryResult } from '../runtime/agent-sdk/sdk-protocol.js'
 import type { HarnessTestHandshake } from '../contracts/harness-test.js'
 import type { HarnessDefinition, HarnessId } from '../contracts/harness.js'
 import type { HarnessModelCatalog, HarnessModelInfo } from '../contracts/harness-models.js'
 import { sdkProcessBaseEnv } from '../runtime/agent-sdk/sdk-process-environment.js'
-import { buildScopedEnv } from '../runtime/agent-sdk/sdk-options-builder.js'
+import { buildScopedEnv, normalizeClaudeOAuthToken } from '../runtime/agent-sdk/sdk-options-builder.js'
 import { nativeAgentNetworkEnv, nativeAgentNetworkStatus } from './native-agent-network.js'
 import { redactApprovalSensitiveText } from '../domain/approval.js'
 
@@ -54,12 +54,11 @@ export type AgentSdkModelProbeDeps = {
 }
 
 type ProbeModelRow = {
-  value?: string; resolvedModel?: string; displayName?: string; description?: string
+  value?: string; resolvedModel?: string; modelId?: string; id?: string; displayName?: string; description?: string
   supportsEffort?: boolean; supportedEffortLevels?: string[]
 }
 
-/** Kun levels the SDK path can send (sdk-options-builder); `xhigh` has no Kun level. */
-const SDK_KUN_EFFORTS = ['low', 'medium', 'high', 'max']
+const SDK_KUN_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 
 function rowEfforts(row: ProbeModelRow): Pick<HarnessModelInfo, 'reasoningEfforts'> {
   if (row.supportsEffort === false) return { reasoningEfforts: [] }
@@ -77,7 +76,7 @@ export function agentSdkModelCatalog(rows: readonly ProbeModelRow[]): HarnessMod
   let defaultRow: ProbeModelRow | undefined
   let defaultId: string | undefined
   for (const row of rows) {
-    const id = row.resolvedModel ?? row.value
+    const id = row.resolvedModel || row.modelId || row.id || row.value
     if (!id) continue
     if (row.value === 'default') {
       if (!defaultId) { defaultId = id; defaultRow = row }
@@ -92,8 +91,10 @@ export function agentSdkModelCatalog(rows: readonly ProbeModelRow[]): HarnessMod
   }
   if (defaultId) {
     const row = info.get(defaultId)
-    if (row) row.isDefault = true
-    else info.set(defaultId, { id: defaultId, isDefault: true, ...rowEfforts(defaultRow ?? {}) })
+    if (row) {
+      row.isDefault = true
+      if (row.reasoningEfforts === undefined) Object.assign(row, rowEfforts(defaultRow ?? {}))
+    } else info.set(defaultId, { id: defaultId, isDefault: true, ...rowEfforts(defaultRow ?? {}) })
     // Present the recommended model first, as Claude Code does.
     const first = info.get(defaultId)!
     info.delete(defaultId)
@@ -111,7 +112,43 @@ function loadAgentSdk(): Promise<SdkApi> {
   return sharedSdkPromise
 }
 
-async function* emptyProbePrompt(): AsyncIterable<never> {}
+// Keep the control channel open until the last request completes, without starting a turn.
+function emptyProbePrompt(done: Promise<void>): AsyncIterable<never> {
+  return {
+    [Symbol.asyncIterator]: () => ({
+      async next() {
+        await done
+        return { done: true, value: undefined }
+      },
+      async return() {
+        return { done: true, value: undefined }
+      }
+    })
+  }
+}
+
+async function probeUltracode(query: SdkQueryResult, catalog: HarnessModelCatalog, signal: AbortSignal): Promise<void> {
+  const candidates = catalog.modelInfo.filter((model) => model.reasoningEfforts?.includes('xhigh'))
+  if (!candidates.length || !query.setModel || !query.applyFlagSettings || !query.getSettings) return
+  // Flag settings affect only this disposable query. The applied value accounts for the
+  // selected model, CLI version, subscription and managed workflow settings.
+  try {
+    await raceProbeAbort(query.applyFlagSettings({ effortLevel: 'xhigh', ultracode: true }), signal)
+  } catch {
+    // Older CLIs lack this optional control; their advertised model efforts still apply.
+    return
+  }
+  for (const model of candidates) {
+    if (signal.aborted) return
+    try {
+      await raceProbeAbort(query.setModel(model.id), signal)
+      const settings = await raceProbeAbort(query.getSettings(), signal)
+      if (settings.applied?.ultracode === true) model.reasoningEfforts?.push('ultracode')
+    } catch {
+      // A model can become unavailable between listing and selection.
+    }
+  }
+}
 
 export class AgentSdkModelProbe {
   private revision = 0
@@ -149,6 +186,13 @@ export class AgentSdkModelProbe {
    */
   async probe(definition: HarnessDefinition): Promise<string[]> {
     return (await this.probeCatalog(definition)).models
+  }
+
+  /** A saved subscription must never read or populate the system login's catalog cache. */
+  probeAccountCatalog(definition: HarnessDefinition, credential: string, signal: AbortSignal): Promise<HarnessModelCatalog> {
+    const token = normalizeClaudeOAuthToken(credential)
+    if (!token) throw new Error('Claude Code account credential unavailable')
+    return this.probeUncached(definition, { CLAUDE_CODE_OAUTH_TOKEN: token }, signal)
   }
 
   /** Never throws; a failed probe returns an empty catalog. */
@@ -208,9 +252,13 @@ export class AgentSdkModelProbe {
     signal.throwIfAborted()
     const sdk = await raceProbeAbort((this.deps.loadSdk ?? loadAgentSdk)(), signal)
     signal?.throwIfAborted()
+    let finishPrompt!: () => void
+    const done = new Promise<void>((resolve) => { finishPrompt = resolve })
     const query = sdk.query({
-      prompt: emptyProbePrompt(),
+      prompt: emptyProbePrompt(done),
       options: {
+        persistSession: false,
+        settingSources: [],
         spawnClaudeCodeProcess: spawnOwnedSdkProcess,
         cwd: tmpdir(),
         env: { ...buildScopedEnv({ ...sdkProcessBaseEnv(), ...nativeAgentNetworkEnv(definition) }), ...env },
@@ -222,8 +270,11 @@ export class AgentSdkModelProbe {
     try {
       const rows = await raceProbeAbort(query.supportedModels?.() ?? Promise.resolve([]), signal)
       if (accountResult) accountResult(await raceProbeAbort(query.accountInfo?.() ?? Promise.resolve(undefined), signal))
-      return agentSdkModelCatalog((rows ?? []) as ProbeModelRow[])
+      const catalog = agentSdkModelCatalog((rows ?? []) as ProbeModelRow[])
+      if (!accountResult) await probeUltracode(query, catalog, signal)
+      return catalog
     } finally {
+      finishPrompt()
       try {
         query.close?.()
       } catch {

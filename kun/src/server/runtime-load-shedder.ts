@@ -19,16 +19,6 @@ export function optionalRuntimeWorkPaused(): boolean {
   return foregroundReads > 0 || Date.now() < overloadUntil
 }
 
-export function runtimeLoadState(): {
-  foregroundReads: number
-  overloadCooldownMs: number
-} {
-  return {
-    foregroundReads,
-    overloadCooldownMs: Math.max(0, overloadUntil - Date.now())
-  }
-}
-
 export function resetRuntimeLoadStateForTests(): void {
   foregroundReads = 0
   overloadUntil = 0

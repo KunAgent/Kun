@@ -24,7 +24,7 @@ function harnessFixture(probeModels?: (definition: import('../contracts/harness.
   const disabled: string[] = []
   const enabledProfiles: HarnessEnabledProfile[] = BUILTIN_HARNESSES.flatMap((definition) =>
     definition.credentialModes.map((credentialMode) => ({ harnessId: definition.id, credentialMode,
-      ...(credentialMode !== 'native-login' ? { providerId: definition.id === 'cursor' ? 'cursor' : 'p1' } : {}) })))
+      ...(credentialMode !== 'native-login' ? { providerId: 'p1' } : {}) })))
   const catalog = new HarnessCatalog({ custom: () => [], disabled: () => disabled, enabledProfiles: () => enabledProfiles })
   const statuses = new Map<string, HarnessStatus>(catalog.list().map((def) => [def.id, {
     harnessId: def.id, installed: 'yes', login: 'signed-in', checkedAt: '2026-10-01T00:00:00.000Z'
@@ -35,7 +35,7 @@ function harnessFixture(probeModels?: (definition: import('../contracts/harness.
   const runtime = { handlesProvider: () => true, handlesRoute: () => true, capabilities: () => undefined,
     capabilitiesV2: () => ({ statuses: allSupportedStatuses(), facts: { sandbox: 'native', usageReporting: 'exact', compactionOwner: 'harness' } }),
     runTurn: async () => 'completed' } as unknown as DelegatedTurnRuntime
-  const runtimes = new HarnessRuntimeMap({ 'codex-app-server': runtime, 'agent-sdk': runtime, acp: runtime, 'cursor-sdk': runtime })
+  const runtimes = new HarnessRuntimeMap({ 'codex-app-server': runtime, 'agent-sdk': runtime, acp: runtime })
   let routerEnabled = true
   const readiness = { configurationSignature: () => 'offline-fixture', prepareTurn: vi.fn(async () => undefined), releaseTurn: vi.fn() }
   const router = new HarnessRouter({ enabled: () => routerEnabled, catalog, readiness, runtimes: () => runtimes.get(),
@@ -49,7 +49,7 @@ function harnessFixture(probeModels?: (definition: import('../contracts/harness.
       useProxy: false, configured: true, credentialStatus: 'ready', models: ['work-model'] },
     { id: 'cursor', accountId: 'cursor-account', name: 'Cursor', kind: 'cursor-sdk', authType: 'subscription', endpointFormat: 'chat_completions',
       useProxy: false, configured: true, models: ['cursor-model'] }] })
-  const models = new Map<string, string[]>([['codex', ['codex-test']]])
+  const models = new Map<string, string[]>([['codex', ['codex-test']], ['cursor-cli', ['cursor-model']]])
   const service = new WorkbenchHarnessService({ catalog, detector, runtimes, router,
     ...(probeModels ? { probeModels: async (definition: import('../contracts/harness.js').HarnessDefinition) => {
       const discovered = await probeModels(definition); models.set(definition.id, discovered); return discovered
@@ -207,7 +207,7 @@ describe('Code harness discovery and validation', () => {
     await expect(h.service.resolve(request)).rejects.toThrow('signed out')
   })
 
-  it('dispatches the selected Claude and Cursor accounts with zero model providers', async () => {
+  it('dispatches a named Claude account and Cursor CLI with zero model providers', async () => {
     const h = harnessFixture()
     h.snapshot.providers = []
     h.enabledProfiles.push({ harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'claude-work' })
@@ -215,7 +215,7 @@ describe('Code harness discovery and validation', () => {
     const request = h.request()
     for (const route of [
       { harnessId: 'claude-code', credentialMode: 'native-login', providerId: 'claude-work', accountId: 'billing-work', model: 'work-model' },
-      { harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor', accountId: 'cursor-account', model: 'cursor-model' }
+      { harnessId: 'cursor-cli', credentialMode: 'native-login', model: 'cursor-model' }
     ] as const) {
       request.execution!.model = route
       expect(await h.service.resolve(request)).toMatchObject(route)
@@ -246,7 +246,7 @@ describe('Code harness discovery and validation', () => {
     gateway.execution!.model.model = 'kun/other/test-model'
     await expect(h.service.resolve(gateway)).rejects.toThrow('do not match')
     gateway.execution!.model = { harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor', model: 'cursor-model', accountId: 'stale-account' }
-    await expect(h.service.resolve(gateway)).rejects.toThrow('account is unavailable')
+    await expect(h.service.resolve(gateway)).rejects.toThrow('Unknown Code Agent: cursor')
   })
 
   it.each(['plan', 'auto', 'goal', 'graph'] as const)('rejects external %s work before creating a task', async (mode) => {
@@ -279,10 +279,10 @@ describe('Rooms handoff to Code harnesses', () => {
     expect(view.output).toMatchObject({ task: { execution: { model: f.h.native } } })
   })
 
-  it('allows a Code-only provider but preserves confirmation, persona and permission boundaries', async () => {
+  it('allows Cursor CLI but preserves confirmation, persona and permission boundaries', async () => {
     const f = await fixture()
     const created = await f.run('create_code_task', { title: 'Use Cursor', goal: 'Fix', projectRoot: f.project,
-      execution: { mode: 'direct', model: { harnessId: 'cursor', credentialMode: 'provider', providerId: 'cursor', model: 'cursor-model' } } })
+      execution: { mode: 'direct', model: { harnessId: 'cursor-cli', credentialMode: 'native-login', model: 'cursor-model' } } })
     expect(created.isError).not.toBe(true)
     const id = (created.output as { linkId: string }).linkId
     await expect(confirmWorkbenchLink(f.bridge, f.room.id, id, { clientRequestId: 'escalate', expectedRevision: (await f.row(id)).revision,

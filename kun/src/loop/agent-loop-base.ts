@@ -3,6 +3,7 @@ import { flushDurableSteering } from '../services/durable-steering.js'
 import { createImmutablePrefix, type ImmutablePrefix } from '../cache/immutable-prefix.js'
 import type { PipelineStage } from '../contracts/events.js'
 import { makeUserItem } from '../domain/item.js'
+import { goalRevision } from '../domain/remote-policy-revision.js'
 import { ThreadItemProjectionService } from '../services/thread-item-projection.js'
 import type {
   ModelRoundOutcome,
@@ -229,7 +230,7 @@ export abstract class AgentLoopBase {
       suppressToolCalls: (input, reason) => this.toolCallDispatcher.suppressAll(input, reason),
       rememberFailure: (turnId, failure) => this.rememberTurnFailure(turnId, failure),
       hasTurnMadeProgress: (turnId) => this.goalTurns.hasMadeProgress(turnId),
-      suppressGoalResume: (turnId) => this.goalTurns.suppressResume(turnId),
+      suppressGoalResume: (turnId, reason) => this.goalTurns.suppressResume(turnId, reason),
       ...(opts.receipts ? { receipts: opts.receipts } : {})
     })
     this.turnContextResolver = new TurnContextResolver({
@@ -272,6 +273,7 @@ export abstract class AgentLoopBase {
       get toolArgumentRepair() { return opts.toolArgumentRepair },
       get turnLimits() { return opts.turnLimits },
       get finalAnswerOnlyStep() { return opts.finalAnswerOnlyStep },
+      readOnlyChild: opts.readOnlyChild,
       get graphHarnessSummary() { return opts.graphHarnessSummary },
       get adeManagerContext() { return opts.adeManagerContext },
       get taskSuggestionContext() { return opts.taskSuggestionContext },
@@ -412,7 +414,9 @@ export abstract class AgentLoopBase {
   }
 
   protected async dispatchToolCalls(input: ToolDispatchInput): Promise<ToolDispatchOutcome> {
-    const thread = await this.opts.threadStore.get(input.threadId)
+    const thread = this.opts.threadStore.getMetadata
+      ? await this.opts.threadStore.getMetadata(input.threadId)
+      : await this.opts.threadStore.get(input.threadId)
     const turn = thread?.turns.find((candidate) => candidate.id === input.turnId)
     // Resolve the durable ceiling again before execution, including callbacks
     // that otherwise capture a per-turn request's broader approval settings.
@@ -447,6 +451,12 @@ export abstract class AgentLoopBase {
       await this.toolCallDispatcher.suppressAll(input, 'Frozen paper reading has no tools or context expansion')
       return 'budget_exhausted'
     }
+    const revision = input.activeGoalRevision
+    if (revision && (!thread || goalRevision(thread.goal, thread.goalPolicyRevision) !== revision)) {
+      await this.toolCallDispatcher.suppressAll(input, 'The goal changed or stopped before this tool call could run.')
+      this.goalTurns.suppressResume(input.turnId)
+      return 'goal_stopped'
+    }
     const used = turn?.extensionToolInvocations ?? 0
     const maximum = thread?.extensionBudget?.maxToolInvocations
     if (maximum !== undefined && used + input.calls.length > maximum) {
@@ -466,12 +476,13 @@ export abstract class AgentLoopBase {
       dispatch: input,
       context,
       stormBreaker: this.toolStormBreakers.get(input.turnId),
-      canContinue: () => this.goalTurns.checkProgressBudget(input.threadId, input.turnId),
-      ...(thread?.roomContext?.kind === 'conversation' && thread.goal?.status === 'active'
-        ? { maxParallelCalls: () => this.goalTurns.remainingProgressCalls(input.turnId) } : {}),
+      ...(revision && thread ? {
+        canContinue: () => this.goalTurns.checkProgressBudget(input.threadId, input.turnId, revision),
+        maxParallelCalls: () => this.goalTurns.remainingProgressCalls(input.turnId, thread)
+      } : {}),
       onToolExecuted: (toolName, result) => {
         executed += 1
-        this.goalTurns.noteToolExecuted(input.turnId, toolName, result,
+        if (revision) this.goalTurns.noteToolExecuted(input.turnId, toolName, result,
           result.item.kind === 'tool_result' ? callsById.get(result.item.callId) : undefined)
       }
     })
@@ -480,7 +491,9 @@ export abstract class AgentLoopBase {
         extensionToolInvocations: used + executed
       })
     }
-    if (!await this.goalTurns.checkProgressBudget(input.threadId, input.turnId)) return 'budget_exhausted'
+    if (outcome === 'aborted') return outcome
+    if (revision && (outcome === 'budget_exhausted' ||
+      !await this.goalTurns.checkProgressBudget(input.threadId, input.turnId, revision))) return 'goal_stopped'
     return outcome
   }
 

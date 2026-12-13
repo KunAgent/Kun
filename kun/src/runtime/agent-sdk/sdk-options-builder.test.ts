@@ -278,6 +278,18 @@ describe('assembleSdkOptions', () => {
     expect(assembleSdkOptions({ ...base, reasoningEffort: 'off' })).not.toHaveProperty('effort')
   })
 
+  test('enables the native Workflow tool only for Ultracode and retains the approval gate', () => {
+    const options = assembleSdkOptions({ ...base, reasoningEffort: 'ultracode' })
+    expect(options).toMatchObject({ effort: 'xhigh', thinking: { type: 'adaptive' }, settings: { ultracode: true } })
+    expect(options.tools).toContain('Workflow')
+    expect(options.allowedTools).not.toContain('Workflow')
+    const xhigh = assembleSdkOptions({ ...base, reasoningEffort: 'xhigh' })
+    expect(xhigh.effort).toBe('xhigh')
+    expect(xhigh.settings).toBeUndefined()
+    expect(xhigh.tools).not.toContain('Workflow')
+    expect(() => assembleSdkOptions({ ...base, reasoningEffort: 'ultracode', allowSdkBuiltins: false })).toThrow('Workflow')
+  })
+
   test('hands canonical extra roots to the SDK without widening tool approval', () => {
     const opts = assembleSdkOptions({ ...base, additionalDirectories: ['/work/lib', '/work/web'] })
     expect(opts.additionalDirectories).toEqual(['/work/lib', '/work/web'])

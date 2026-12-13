@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { USER_ATTENTION_CHANNEL } from '../shared/user-attention'
 
 type Handler = (event: unknown, payload: unknown) => Promise<unknown>
 

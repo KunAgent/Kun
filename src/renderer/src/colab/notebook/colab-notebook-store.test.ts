@@ -55,8 +55,8 @@ afterEach(() => {
 const lastExecId = (): string => execute.mock.calls[execute.mock.calls.length - 1][0].execId
 
 describe('colab notebook store', () => {
-  it('defaults the Kun chat sidebar to open', () => {
-    expect(useColabNotebookStore.getState().sidePanelOpen).toBe(true)
+  it('starts with the Notebook tool panel collapsed', () => {
+    expect(useColabNotebookStore.getInitialState().sidePanelOpen).toBe(false)
   })
 
   it('runs queued cells in order, streams outputs and numbers executions', () => {
@@ -308,7 +308,7 @@ describe('ColabNotebookCell and ColabNotebookView', () => {
     expect(stripped).toBe(code)
   })
 
-  it('manages runtime picker, modal import dialog, right panel tabs, and pinned sidebar runtime card while keeping Kun mounted', async () => {
+  it('manages runtime picker, modal import dialog, and the persistent tool rail without remounting Kun', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     const first = createCell('code', 'a = 1')
     const workspaceRoot = '/tmp/demo'
@@ -319,12 +319,18 @@ describe('ColabNotebookCell and ColabNotebookView', () => {
       }]
     }))
     const jupyterConnect = vi.fn()
+    const focusRailButton = vi.fn()
+    const addEventListener = vi.fn<(type: string, listener: (event: KeyboardEvent) => void) => void>()
     const priorWindow = window
-    vi.stubGlobal('window', { ...priorWindow, kunGui: { ...priorWindow.kunGui, jupyterListNotebooks, jupyterConnect } })
+    vi.stubGlobal('window', {
+      ...priorWindow,
+      addEventListener,
+      kunGui: { ...priorWindow.kunGui, jupyterListNotebooks, jupyterConnect }
+    })
     useChatStore.setState({ workspaceRoot })
     useColabNotebookStore.setState({
       workspaceRoot, notebooks: ['train.ipynb', 'eval.ipynb'], activePath: 'train.ipynb', cells: [first], selectedCellId: first.id,
-      loadError: null, dirty: false, sidePanelOpen: true, sidePanelTab: 'kun', kernelPickerOpen: false
+      loadError: null, dirty: false, sidePanelOpen: false, sidePanelTab: 'kun', kernelPickerOpen: false
     })
     useJupyterStore.getState().setSnapshot({ servers: [{
       id: 'lab', name: 'Research Lab', baseUrl: 'https://jupyter.example', hasAuth: true,
@@ -337,16 +343,26 @@ describe('ColabNotebookCell and ColabNotebookView', () => {
         renderer = create(createElement(Fragment, null,
           createElement(ColabSidebarContent, { workspaceRoot }),
           createElement(ColabNotebookView, { leftSidebarCollapsed: false, onToggleLeftSidebar: () => undefined })
-        ))
+        ), {
+          createNodeMock: ({ props }) => {
+            const toolId = (props as { 'data-colab-rail-tool'?: string })['data-colab-rail-tool']
+            return toolId ? { focus: () => focusRailButton(toolId) } : null
+          }
+        })
       })
       const { root } = renderer!
       const sidebar = root.findByType(ColabSidebarContent)
       const stage = root.findByType(ColabNotebookView)
       const chat = stage.findByType(ColabKunPane)
       const rightAside = () => stage.findByProps({ id: 'colab-kun-sidebar' })
+      const railTools = () => stage.findAllByType('button').filter((button) => button.props['data-colab-rail-tool'])
+      const tool = (id: string) => stage.findByProps({ 'data-colab-rail-tool': id })
+      const editorCell = stage.findByProps({ 'data-cell-id': first.id })
 
       expect(JSON.stringify(renderer!.toJSON())).toContain('Run all')
-      expect(rightAside().props.hidden).toBe(false)
+      expect(rightAside().props.hidden).toBe(true)
+      expect(railTools().map((button) => button.props['data-colab-rail-tool'])).toEqual(['kun', 'variables', 'files', 'resources'])
+      expect(railTools().every((button) => button.props['aria-pressed'] === false)).toBe(true)
       expect(sidebar.findAllByProps({ 'data-colab-connections': true })).toHaveLength(0)
       expect(sidebar.findByProps({ 'data-colab-runtime-card': 'offline' })).toBeDefined()
       expect(stage.findByProps({ 'data-colab-status-bar': true })).toBeDefined()
@@ -393,25 +409,71 @@ describe('ColabNotebookCell and ColabNotebookView', () => {
       expect(stage.findByProps({ 'aria-label': 'experiments/analysis.ipynb' }).props.checked).toBe(true)
       expect(jupyterListNotebooks).toHaveBeenCalledTimes(1)
 
-      // Right sidebar shows 4 tabs (hiding Colab-only Ports when not on Colab) and keeps ColabKunPane mounted
-      const tabs = rightAside().findAllByProps({ role: 'tab' })
-      expect(tabs).toHaveLength(4)
-      await act(async () => tabs[1]!.props.onClick())
-      expect(useColabNotebookStore.getState().sidePanelTab).toBe('variables')
-      expect(stage.findByType(ColabKunPane)).toBe(chat)
-      await act(async () => tabs[3]!.props.onClick())
-      expect(useColabNotebookStore.getState().sidePanelTab).toBe('resources')
-      expect(stage.findByType(ColabKunPane)).toBe(chat)
-      await act(async () => tabs[0]!.props.onClick())
-      expect(useColabNotebookStore.getState().sidePanelTab).toBe('kun')
+      await act(async () => stage.findByProps({ 'aria-label': 'Cancel' }).props.onClick())
+      for (const [id, title] of [
+        ['variables', 'Variables'], ['files', 'Files'], ['resources', 'Resources'], ['kun', 'Kun Assistant']
+      ]) {
+        await act(async () => tool(id).props.onClick())
+        expect(rightAside().props.hidden).toBe(false)
+        expect(rightAside().props['data-colab-right-sidebar']).toBe(id)
+        expect(rightAside().findByProps({ 'data-colab-right-header': true }).findByType('h2').children).toEqual([title])
+        expect(railTools().filter((button) => button.props['aria-pressed'])).toEqual([tool(id)])
+      }
 
-      // Collapse and reopen via topbar Kun toggle
+      // A second click collapses the active tool; the header button returns focus to it.
+      await act(async () => tool('kun').props.onClick())
+      expect(rightAside().props.hidden).toBe(true)
+      expect(railTools().every((button) => button.props['aria-pressed'] === false)).toBe(true)
+      await act(async () => tool('variables').props.onClick())
       await act(async () => rightAside().findByProps({ 'aria-label': 'Hide side panel (⌘J)' }).props.onClick())
       expect(rightAside().props.hidden).toBe(true)
+      expect(focusRailButton).toHaveBeenLastCalledWith('variables')
       expect(stage.findByType(ColabKunPane)).toBe(chat)
-      await act(async () => stage.findByProps({ 'data-colab-kun-toggle': true }).props.onClick())
-      expect(rightAside().props.hidden).toBe(false)
-      expect(stage.findByType(ColabKunPane)).toBe(chat)
+      expect(stage.findByProps({ 'data-cell-id': first.id })).toBe(editorCell)
+      expect(useColabNotebookStore.getState().selectedCellId).toBe(first.id)
+
+      // Resizing uses the visible panel width, and won't take over the editor on a narrow stage.
+      await act(async () => tool('variables').props.onClick())
+      expect(rightAside().props.style.width).toBe(352)
+      const resize = rightAside().findByProps({ role: 'separator' }).props.onPointerDown
+      type Move = (event: { clientX: number; pointerId: number }) => void
+      const drag = (stageWidth: number, visibleWidth: number, delta: number) => {
+        const listeners = new Map<string, Move>()
+        const handle = {
+          parentElement: {
+            getBoundingClientRect: () => ({ width: visibleWidth }),
+            parentElement: { clientWidth: stageWidth }
+          },
+          setPointerCapture: vi.fn(),
+          addEventListener: (name: string, listener: Move) => listeners.set(name, listener),
+          removeEventListener: (name: string) => listeners.delete(name)
+        }
+        resize({ button: 0, clientX: 600, pointerId: 1, preventDefault: vi.fn(), currentTarget: handle })
+        listeners.get('pointermove')?.({ clientX: 600 - delta, pointerId: 1 })
+        listeners.get('lostpointercapture')?.({ clientX: 600 - delta, pointerId: 1 })
+        expect(listeners.has('pointermove')).toBe(false)
+      }
+      await act(async () => drag(1220, 352, 400))
+      expect(rightAside().props.style.width).toBe(520)
+      await act(async () => drag(700, 322, -12))
+      expect(rightAside().props.style.width).toBe(310)
+      await act(async () => drag(1220, 310, -350))
+      expect(rightAside().props.style.width).toBe(296)
+      await act(async () => tool('variables').props.onClick())
+      await act(async () => tool('files').props.onClick())
+      expect(rightAside().props.style.width).toBe(296)
+
+      const pressPanelShortcut = () => act(async () => {
+        const preventDefault = vi.fn()
+        for (const [type, listener] of addEventListener.mock.calls) {
+          if (type === 'keydown') listener({ key: 'j', metaKey: true, preventDefault } as unknown as KeyboardEvent)
+        }
+        expect(preventDefault).toHaveBeenCalled()
+      })
+      await pressPanelShortcut()
+      expect(rightAside().props.hidden).toBe(true)
+      await pressPanelShortcut()
+      expect(tool('files').props['aria-pressed']).toBe(true)
     } finally {
       if (renderer) await act(async () => renderer?.unmount())
       useNotebookPullStore.setState({ task: null, visible: false })
@@ -554,8 +616,8 @@ describe('ColabNotebookCell and ColabNotebookView', () => {
             node.findAllByType('span').some((s) => s.children.includes(text))
         )!
 
-      // Kernel picker defaults to Colab when Colab is running, showing unmanaged banner, guards, and all 5 right-sidebar tabs
-      expect(stage.findByProps({ id: 'colab-kun-sidebar' }).findAllByProps({ role: 'tab' })).toHaveLength(5)
+      // A Colab runtime exposes the Ports tool alongside the four standard tools.
+      expect(stage.findByProps({ 'data-colab-rail-tool': 'ports' }).props['aria-pressed']).toBe(true)
       expect(stage.findByProps({ 'data-colab-kernel-section': 'colab' })).toBeDefined()
       expect(stage.findByProps({ 'data-colab-untracked-list': true })).toBeDefined()
       await act(async () => stage.findByProps({ 'data-colab-guards-toggle': true }).props.onClick())
@@ -619,8 +681,15 @@ describe('ColabNotebookCell and ColabNotebookView', () => {
     const workspaceRoot = '/tmp/demo'
     const first = createCell('code', 'import sys; print(sys.executable)')
     const jupyterConnect = vi.fn(async () => ({ ok: false as const, message: 'mocked' }))
+    const colabNotebookVariables = vi.fn(async () => ({
+      ok: true as const,
+      variables: [{ name: 'df', typeName: 'DataFrame', summary: '150 × 5' }]
+    }))
     const priorWindow = window
-    vi.stubGlobal('window', { ...priorWindow, kunGui: { ...priorWindow.kunGui, jupyterConnect } })
+    vi.stubGlobal('window', {
+      ...priorWindow,
+      kunGui: { ...priorWindow.kunGui, jupyterConnect, colabNotebookVariables }
+    })
 
     const nowIso = new Date().toISOString()
     useChatStore.setState({ workspaceRoot })
@@ -651,9 +720,11 @@ describe('ColabNotebookCell and ColabNotebookView', () => {
       const stage = renderer!.root.findByType(ColabNotebookView)
       const rightAside = stage.findByProps({ id: 'colab-kun-sidebar' })
 
-      // Left sidebar card shows Local Jupyter; right sidebar hides Colab-only Ports tab and falls back cleanly to Resources
+      // Jupyter hides the Colab-only Ports tool and falls back cleanly to Resources.
       expect(sidebar.findByProps({ 'data-colab-runtime-card': 'jupyter' })).toBeDefined()
-      expect(rightAside.findAllByProps({ role: 'tab' })).toHaveLength(4)
+      expect(stage.findAllByProps({ 'data-colab-rail-tool': 'ports' })).toHaveLength(0)
+      expect(stage.findByProps({ 'data-colab-rail-tool': 'resources' }).props['aria-pressed']).toBe(true)
+      expect(rightAside.props['data-colab-right-sidebar']).toBe('resources')
       const resourcesPane = stage.findByProps({ 'data-colab-tab-pane': 'resources' })
       expect(JSON.stringify(renderer!.toJSON())).toContain('Local Jupyter')
 
@@ -663,6 +734,15 @@ describe('ColabNotebookCell and ColabNotebookView', () => {
       expect(jupyterConnect).toHaveBeenCalledWith({
         workspaceRoot, serverId: 'local-1', kernelName: 'pytorch-gpu'
       })
+
+      await act(async () => stage.findByProps({ 'data-colab-rail-tool': 'variables' }).props.onClick())
+      expect(colabNotebookVariables).toHaveBeenCalledWith({ sessionId: 'jpy-local-1' })
+      const table = rightAside.findByType('table')
+      expect(table.findAllByType('th').map((node) => node.children[0])).toEqual(['Name', 'Type', 'Summary', 'df'])
+      expect(table.findAllByType('td').map((node) => node.children[0])).toEqual(['DataFrame', '150 × 5'])
+      colabNotebookVariables.mockClear()
+      await act(async () => rightAside.findByProps({ 'aria-label': 'Refresh' }).props.onClick())
+      expect(colabNotebookVariables).toHaveBeenCalledWith({ sessionId: 'jpy-local-1' })
     } finally {
       if (renderer) await act(async () => renderer?.unmount())
       useJupyterStore.getState().setSnapshot({ servers: [], sessions: [] })

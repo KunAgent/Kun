@@ -49,10 +49,6 @@ const BY_URL = new Map<string, VendorFile>(
   VENDOR_FILES.flatMap((entry) => entry.urls.map((url) => [url, entry] as const))
 )
 
-export function genUiVendorUrls(): string[] {
-  return [...BY_URL.keys()]
-}
-
 export function isGenUiVendorUrl(url: string): boolean {
   return BY_URL.has(url.split('#')[0]!)
 }

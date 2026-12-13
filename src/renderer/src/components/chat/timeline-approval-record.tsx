@@ -1,6 +1,7 @@
 import { useId, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, Clock3, X } from 'lucide-react'
+import { ChevronRight, X } from 'lucide-react'
+import { KubaiClock as Clock3 } from '../icons/kubai-main-icons'
 import type { ChatBlock } from '../../agent/types'
 import { ApprovalDetails } from './ApprovalDetails'
 import { ApprovalEmailPreview } from './ApprovalEmailPreview'

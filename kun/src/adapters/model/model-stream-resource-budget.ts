@@ -1,3 +1,4 @@
+import type { ToolCallProviderMetadata } from '../../contracts/items.js'
 import type { ModelStreamChunk } from '../../ports/model-client.js'
 
 export type PendingToolCall = {
@@ -9,6 +10,7 @@ export type PendingToolCall = {
   argumentParts: string[]
   argumentBytes: number
   argumentFragments: number
+  providerMetadata?: ToolCallProviderMetadata
 }
 
 export const TOOL_ARGUMENT_PART_COMPACTION_WINDOW = 256

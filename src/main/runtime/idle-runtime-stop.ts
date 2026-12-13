@@ -14,7 +14,8 @@ export async function reserveIdleRuntimeStop(input: {
   baseUrl: string
   headers: Headers
   fetch?: typeof fetch
-}): Promise<number> {
+  preserveRoomReminders?: boolean
+}): Promise<{ expiresAt: number; release: () => Promise<void> }> {
   try {
     const fetchImpl = input.fetch ?? fetch
     const info = await fetchImpl(`${input.baseUrl}/v1/runtime/info`, {
@@ -32,13 +33,24 @@ export async function reserveIdleRuntimeStop(input: {
     const runtimeInstanceId = runtime.instanceId
     const result = await requestManagerJson(input.manager, '/v1/manager/reserve-idle-stop', {
       method: 'POST', timeoutMs: 2_000, maxAttempts: 1, fetch: fetchImpl,
-      body: { managerInstanceId, runtimeInstanceId, pid: input.pid }
-    }) as { managerInstanceId?: string; runtimeInstanceId?: string; pid?: number; expiresAt?: number }
+      body: { managerInstanceId, runtimeInstanceId, pid: input.pid,
+        ...(input.preserveRoomReminders ? { preserveRoomReminders: true } : {}) }
+    }) as { managerInstanceId?: string; runtimeInstanceId?: string; pid?: number; expiresAt?: number; reservationId?: string }
     if (result.managerInstanceId !== managerInstanceId || result.runtimeInstanceId !== runtimeInstanceId ||
         result.pid !== input.pid || typeof result.expiresAt !== 'number' || !Number.isSafeInteger(result.expiresAt)) {
       throw runtimeStopDeferred()
     }
-    return result.expiresAt
+    if (input.preserveRoomReminders && !result.reservationId) throw runtimeStopDeferred()
+    return {
+      expiresAt: result.expiresAt,
+      release: async () => {
+        if (!result.reservationId) return
+        await requestManagerJson(input.manager, '/v1/manager/release-idle-stop', {
+          method: 'POST', timeoutMs: 2_000, maxAttempts: 1, fetch: fetchImpl,
+          body: { managerInstanceId, runtimeInstanceId, pid: input.pid, reservationId: result.reservationId }
+        })
+      }
+    }
   } catch {
     throw runtimeStopDeferred()
   }

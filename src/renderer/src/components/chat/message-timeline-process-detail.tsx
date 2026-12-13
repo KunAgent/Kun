@@ -21,7 +21,7 @@ import {
   parseToolBlockPayload,
   summarizeBackgroundShellToolBlock
 } from './message-timeline-tools'
-import { isFastContextToolBlock } from './fast-context-card-copy'
+import { firstUsefulLine, isFastContextToolBlock, readFastContextInputTasks } from './fast-context-card-copy'
 import { InjectedMemoryMetaChip } from './injected-memory-meta-chip'
 import { KnowledgeEvidenceDetail, parseKnowledgeEvidence } from './KnowledgeEvidenceDetail'
 import {
@@ -284,6 +284,28 @@ export function summarizeToolBlock(
 ): string {
   const rawSummary = block.summary?.trim() ?? ''
   const toolName = toolNameForBlock(block)
+  if (isFastContextToolBlock(block)) {
+    const label = builtInToolLabel('fast_context', t) || humanizeToolName('fast_context')
+    const inputTasks = readFastContextInputTasks(block)
+    const joinedTaskTitles = inputTasks
+      .map((task) => firstUsefulLine(task.title, 48))
+      .filter((value): value is string => typeof value === 'string' && !/^fast\s*context(?: retrieval)?$/i.test(value))
+      .join(' · ')
+    const payload = parseToolBlockPayload(block)
+    const childLabel =
+      block.meta?.child && typeof block.meta.child === 'object'
+        ? (typeof (block.meta.child as { childLabel?: unknown }).childLabel === 'string'
+          ? (block.meta.child as { childLabel: string }).childLabel
+          : undefined)
+        : undefined
+    const title =
+      joinedTaskTitles ||
+      firstUsefulLine(typeof payload.title === 'string' ? payload.title : undefined, 72) ||
+      firstUsefulLine(childLabel, 72) ||
+      firstUsefulLine(inputTasks[0]?.query, 72)
+    if (title) return `${label} ${summarizeProcessText(title, 72)}`
+    return label
+  }
   if (block.meta?.acpKind || rawSummary.startsWith('acp:') || (block.meta?.toolPresentation as { source?: string } | undefined)?.source === 'acp') {
     const p = readToolPresentation(block)
     const target = p.kind === 'execute' ? p.command : p.kind === 'search' ? p.query : p.filePath
@@ -309,19 +331,6 @@ export function summarizeToolBlock(
 
   if (toolName === 'background_shell') {
     return summarizeBackgroundShellToolBlock(block, t)
-  }
-
-  if (isFastContextToolBlock(block)) {
-    const payload = parseToolBlockPayload(block)
-    const title =
-      (typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim() : undefined) ||
-      (block.meta?.child && typeof block.meta.child === 'object'
-        ? (typeof (block.meta.child as { childLabel?: unknown }).childLabel === 'string'
-          ? (block.meta.child as { childLabel: string }).childLabel.trim()
-          : undefined)
-        : undefined)
-    if (title) return `${label} ${summarizeProcessText(title, 72)}`
-    return label
   }
 
   if ((toolName === 'read_file' || toolName === 'read') && filePath) {

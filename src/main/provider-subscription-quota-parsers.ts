@@ -1,45 +1,7 @@
-import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
-import { validateClaudeSubscriptionToken } from '../shared/claude-subscription-auth'
-import type { ModelProviderProfileV1 } from '../shared/app-settings'
 import type { ProviderQuotaMetric } from '../shared/provider-quota'
 import { parseAntigravityQuotaSummary } from '../../kun/src/services/antigravity-quota-pools.js'
 import { parseCursorSubscriptionQuota as parseCursorSubscriptionQuotaImpl } from '../../kun/src/services/cursor-subscription-quota.js'
-import {
-  GeminiCliOAuthSource
-} from '../../kun/src/adapters/model/gemini-cli-oauth.js'
-import { geminiCliRequestHeaders } from '../../kun/src/adapters/model/provider-cli-identity.js'
-import {
-  readOpenCodeGoLocalQuota,
-  type OpenCodeGoLocalQuotaResult
-} from '../../kun/src/services/opencode-go-local-quota.js'
-import {
-  clearOpenCodeGoCookieCache,
-  getOpenCodeGoCookieFailureReason,
-  OPENCODE_GO_KEYCHAIN_MESSAGE,
-  OPENCODE_GO_SIGN_IN_MESSAGE,
-  resolveOpenCodeGoCookie as resolveOpenCodeGoCookieImpl
-} from '../../kun/src/services/provider-subscription-quota.js'
-import {
-  fetchOpenCodeGoWebQuota as fetchOpenCodeGoWebQuotaImpl,
-  OpenCodeGoWebQuotaError,
-  type OpenCodeGoWebQuotaResult
-} from '../../kun/src/services/opencode-go-web-quota.js'
-import {
-  codexUserAgent,
-  parseCodexCredentials,
-  refreshCodexToken,
-  type CodexOAuthCredentials
-} from './codex-auth'
-import {
-  isGrokCredentialExpired,
-  parseGrokCredentials,
-  refreshGrokToken,
-  type GrokOAuthCredentials
-} from './grok-auth'
 
 import {
   ProtobufScan,

@@ -25,6 +25,7 @@ import type {
 } from './app-settings-types-kun-services'
 import { normalizeEnabledProfiles } from './harness-enablement'
 import { normalizeAdeProjectDefaultsMap } from './ade-project-defaults'
+import { isRecord } from '../../kun/src/shared/value-utils'
 
 /**
  * Settings normalization for `agents.kun.harnesses` / `agents.kun.ade`.
@@ -34,9 +35,6 @@ import { normalizeAdeProjectDefaultsMap } from './ade-project-defaults'
 
 /** Builtin harness ids; custom entries colliding with these are dropped. */
 export { BUILTIN_HARNESS_IDS } from '../../kun/src/contracts/builtin-harness-ids.js'
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const nonEmpty = (value: unknown, max = 1_024): string | undefined =>
   typeof value === 'string' && value.trim() && value.length <= max

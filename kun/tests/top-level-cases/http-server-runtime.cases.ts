@@ -1,17 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { dispatchRequest } from '../../src/server/http-server.js'
-import { createApprovalRequest } from '../../src/domain/approval.js'
-import { makeAssistantTextItem, makeToolCallItem, makeToolResultItem } from '../../src/domain/item.js'
-import { encodeSseEvent } from '../../src/server/sse.js'
-import { buildHarness, readJson, readSseEvents, usageSnapshot } from '../http-server-test-harness.js'
-import type { TurnItem } from '../../src/contracts/items.js'
-import {
-  createApprovalConsentToken,
-  KUN_APPROVAL_CONSENT_HEADER
-} from '../../src/server/approval-consent.js'
+import { buildHarness, readJson } from '../http-server-test-harness.js'
+import { createApprovalConsentToken } from '../../src/server/approval-consent.js'
 
 describe('HTTP server', () => {
   let dataDir = ''
@@ -22,20 +15,12 @@ describe('HTTP server', () => {
     await rm(dataDir, { recursive: true, force: true })
   })
 
-  const approvalConsent = (approvalId: string, decision: 'allow' | 'deny') =>
-    createApprovalConsentToken({
-      runtimeToken: 'tok-1',
-      approvalId,
-      decision,
-      expiresAt: Date.now() + 30_000
-    })
-
   it('returns 200 on /health without auth', async () => {
     const h = buildHarness()
     const response = await dispatchRequest(h.router, new Request('http://localhost/health'))
     expect(response.status).toBe(200)
     const body = await readJson(response)
-    expect(body).toEqual({ status: 'ok', service: 'kun', mode: 'serve' })
+    expect(body).toEqual({ status: 'ok', service: 'kun', mode: 'serve', designPatternVersion: 1 })
   })
 
   it('returns runtime info with accurate CLI and disabled provider capability defaults', async () => {

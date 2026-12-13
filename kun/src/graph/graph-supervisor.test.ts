@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   GraphReviewResultV1Schema,
-  GraphRunSummaryV1Schema,
   type GraphDomainEventV1,
   type GraphNodeAttemptV1,
   type GraphRunV1
